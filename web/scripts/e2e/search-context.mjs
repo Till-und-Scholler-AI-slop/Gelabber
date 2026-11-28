@@ -1,4 +1,4 @@
-/* global process, document, sessionStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel */
+/* global process, document, sessionStorage, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel */
 // Local browser integration for scoped search navigation; no physical-device claim.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -102,6 +102,12 @@ async function actor(label, credentials) {
     locale: "de-DE",
   });
   contexts.push(context);
+  // Told about the desktop app already: its toast comes 3 s after the
+  // workspace opens, stays 10 s, and the list makes room for it (80 px),
+  // which moves the end under the checks that measure where the list stands.
+  await context.addInitScript(() =>
+    localStorage.setItem("gelabber.desktopApp.offered", "1"),
+  );
   const page = await context.newPage();
   const frames = [];
   page.on("websocket", (ws) =>
@@ -237,9 +243,9 @@ try {
   // Establish real history-reading intent once rows and composer are
   // measured: the draft's file chip makes the composer taller and the list
   // shorter, so the list is placed only after it is drawn and the list holds
-  // still. The phone viewport below is 64px taller and clamps this small gap
-  // to end; that geometry change must not turn an upward scroll into a read
-  // of latest.
+  // still. The phone viewport below makes the list taller than this small
+  // gap and clamps it to its end; that geometry change must not turn into a
+  // read of latest.
   await member.page
     .locator("form")
     .last()
@@ -257,10 +263,7 @@ try {
       // The composer may still be growing or shrinking (its animation) when
       // the list is placed: a list the app left where it was put, whose gap
       // the layout changed around it, is placed again, at most three times.
-      // So is a list the browser clamped to its end because it grew taller
-      // than the gap: the app did not move it. A list the app moved is not,
-      // and fails where it is used (a pull back to the end leaves the list's
-      // visible height as it was). A move down
+      // A list the app moved is not, and fails where it is used. A move down
       // that ends near the end is the reader coming back to it (the list
       // pins), so a place below the current one is reached as the first
       // was: from the end, upwards.
@@ -285,7 +288,6 @@ try {
         }
         el.scrollTop = el.scrollHeight - el.clientHeight - offset;
         const placed = el.scrollTop;
-        const placedVisible = el.clientHeight;
         still = 0;
         last = state();
         // At most 2 s of frames: a list that never holds says so.
@@ -296,9 +298,8 @@ try {
           last = now;
         }
         const [height, visible, top] = last;
-        const gap = height - top - visible;
-        const clamped = visible > placedVisible && gap <= 1;
-        if ((top !== placed && !clamped) || Math.abs(gap - offset) <= 2) break;
+        if (top !== placed || Math.abs(height - top - visible - offset) <= 2)
+          break;
       }
       const [height, visible, top] = last;
       return {
@@ -394,17 +395,15 @@ try {
   await check(
     "touch opens the same old target at a phone viewport",
     async () => {
-      // The reader in the history behind the context, a little above the
-      // end: since the fixture placed them, the search above the list made
-      // it 80 px shorter and they kept their place, 120 px from the end. The
-      // phone viewport makes the list taller by 126 px or more, so from 40
-      // px it is clamped to its end, a move the reader did not make; from
-      // 120 px it was only clamped when the list grew enough. Reads wait
-      // while the search is open, so the way to the end reads nothing.
-      await until(
-        () => settleList(0, hiddenLog),
-        (state) => state.held && state.gap <= 1,
-        "hidden-history-end-before-phone",
+      // The reader in the history behind the context, 40 px above the end,
+      // whatever the checks before left: the phone viewport makes the list
+      // taller by about 126 px, so it is clamped to its end, a move the
+      // reader did not make. Reads wait while the search is open, so the way
+      // to the end reads nothing.
+      const end = await settleList(0, hiddenLog);
+      assert.ok(
+        end.held && end.gap <= 1,
+        `hidden-history-end-before-phone: ${JSON.stringify(end)}`,
       );
       const before = await leaveEnd(40, hiddenLog);
       assert.ok(
