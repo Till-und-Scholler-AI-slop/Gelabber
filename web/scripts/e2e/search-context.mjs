@@ -1,4 +1,4 @@
-/* global process, document, sessionStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel */
+/* global process, document, sessionStorage, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel */
 // Local browser integration for scoped search navigation; no physical-device claim.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -83,9 +83,13 @@ const check = async (name, run) => {
           2,
         ),
       );
-    // The next checks still run; settle() at the end decides.
-    failures.push({ name, message: error.message });
-    console.log(`FAIL ${name}: ${error.message}`);
+    // The next checks still run; settle() at the end decides. A wait that
+    // ran out (until) says what it saw last, and what else it was given.
+    const message = error.metrics
+      ? `${error.message} ${JSON.stringify(error.metrics)}`
+      : error.message;
+    failures.push({ name, message });
+    console.log(`FAIL ${name}: ${message}`);
     return;
   }
   checks.push(name);
@@ -98,6 +102,12 @@ async function actor(label, credentials) {
     locale: "de-DE",
   });
   contexts.push(context);
+  // Told about the desktop app already: its toast comes 3 s after the
+  // workspace opens, stays 10 s, and the list makes room for it (80 px),
+  // which moves the end under the checks that measure where the list stands.
+  await context.addInitScript(() =>
+    localStorage.setItem("gelabber.desktopApp.offered", "1"),
+  );
   const page = await context.newPage();
   const frames = [];
   page.on("websocket", (ws) =>
@@ -213,6 +223,7 @@ try {
     .first()
     .click();
   const log = member.page.getByRole("log", { name: "Nachrichten" });
+  const hiddenLog = member.page.locator('[role="log"]');
   await log.waitFor();
   await until(
     () => log.getAttribute("aria-busy"),
@@ -232,9 +243,9 @@ try {
   // Establish real history-reading intent once rows and composer are
   // measured: the draft's file chip makes the composer taller and the list
   // shorter, so the list is placed only after it is drawn and the list holds
-  // still. The phone viewport below is 64px taller and clamps this small gap
-  // to end; that geometry change must not turn an upward scroll into a read
-  // of latest.
+  // still. The phone viewport below makes the list taller than this small
+  // gap and clamps it to its end; that geometry change must not turn into a
+  // read of latest.
   await member.page
     .locator("form")
     .last()
@@ -242,8 +253,10 @@ try {
     .waitFor();
   // Places the list `offset` px from its end, waits until its height, visible
   // height and position hold for 5 frames, and reads where it stands.
-  const settleList = (offsetFromEnd) =>
-    log.evaluate(async (el, offset) => {
+  // `list` is `log`, or `hiddenLog` while the search context hides it: a
+  // hidden list is in no accessibility tree, so `log` does not find it.
+  const settleList = (offsetFromEnd, list = log) =>
+    list.evaluate(async (el, offset) => {
       const state = () => [el.scrollHeight, el.clientHeight, el.scrollTop];
       let still = 0;
       let last = state();
@@ -306,7 +319,7 @@ try {
   // wheel moves 25 px here and 85 to 105 px on a CI runner, too far for this
   // place. The list must stay where the move put it, also when its height
   // changed at the same time (GEL-461).
-  const leaveEnd = (offset) => settleList(offset);
+  const leaveEnd = (offset, list) => settleList(offset, list);
   // One move, no retry: a list pulled back to its end fails here.
   const near = await leaveEnd(40);
   assert.ok(
@@ -382,15 +395,36 @@ try {
   await check(
     "touch opens the same old target at a phone viewport",
     async () => {
+      // The reader in the history behind the context, 40 px above the end,
+      // whatever the checks before left: the phone viewport makes the list
+      // taller by about 126 px, so it is clamped to its end, a move the
+      // reader did not make. Reads wait while the search is open, so the way
+      // to the end reads nothing.
+      const end = await settleList(0, hiddenLog);
+      assert.ok(
+        end.held && end.gap <= 1,
+        `hidden-history-end-before-phone: ${JSON.stringify(end)}`,
+      );
+      const before = await leaveEnd(40, hiddenLog);
+      assert.ok(
+        before.held && before.gap > 16 && before.gap < 64,
+        `hidden-history-place-before-phone: ${JSON.stringify(before)}`,
+      );
       await member.page.setViewportSize({ width: 390, height: 844 });
       await until(
         () =>
-          member.page
-            .locator('[role="log"]')
-            .evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
-        (distance) => distance <= 16,
+          hiddenLog.evaluate((el) => ({
+            gap: el.scrollHeight - el.scrollTop - el.clientHeight,
+            height: el.scrollHeight,
+            visible: el.clientHeight,
+            top: el.scrollTop,
+          })),
+        (list) => list.gap <= 16,
         "larger-viewport-clamps-hidden-history",
-      );
+      ).catch((error) => {
+        error.metrics = { ...error.metrics, before };
+        throw error;
+      });
       await contextRegion()
         .getByRole("button", { name: "Zurück zu den Treffern" })
         .tap();

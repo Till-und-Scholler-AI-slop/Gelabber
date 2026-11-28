@@ -48,6 +48,11 @@ async function actor(label) {
     locale: "de-DE",
   });
   contexts.push(context);
+  // Told about the desktop app already: the room its toast takes for 10 s
+  // would change the list's height under the checks that measure it.
+  await context.addInitScript(() =>
+    window.localStorage.setItem("gelabber.desktopApp.offered", "1"),
+  );
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
   page.on("pageerror", (error) => errors.push(error.message));
