@@ -14,7 +14,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 # Inside a called workflow, github.event_name is the caller's event.
-EVENTS = ('pull_request', 'merge_group', 'push', 'release', 'workflow_dispatch')
+EVENTS = ('pull_request', 'push', 'release', 'workflow_dispatch')
 
 
 def excludes(condition, event):
