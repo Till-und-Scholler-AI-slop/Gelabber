@@ -284,7 +284,7 @@ class Workflow(unittest.TestCase):
         self.ci = workflow_data.load('ci.yml')
 
     def test_pull_requests_and_pushes_are_not_path_filtered(self):
-        for event in ('pull_request', 'push', 'merge_group'):
+        for event in ('pull_request', 'push'):
             with self.subTest(event=event):
                 self.assertFalse({'paths', 'paths-ignore'} & set(self.ci['on'][event] or {}))
 
@@ -296,8 +296,7 @@ class Workflow(unittest.TestCase):
     def test_a_push_runs_the_areas_since_its_starting_point(self):
         # GEL-360: a merge into a version branch no longer runs every area;
         # GEL-363: it starts at the last commit whose push run passed.
-        self.assertEqual(areas_step()['env']['BEFORE'], '${{ steps.reuse.outputs.since || github.event.before '
-                                                        '|| github.event.merge_group.base_sha }}')
+        self.assertEqual(areas_step()['env']['BEFORE'], '${{ steps.reuse.outputs.since || github.event.before }}')
         before = 'a' * 40
         ran, commands = run_areas({'EVENT': 'push', 'BEFORE': before}, ['backend/api/src/main.rs'])
         self.assertEqual(ran, {'backend', 'deploy'})

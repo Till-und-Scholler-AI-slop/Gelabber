@@ -23,9 +23,6 @@ MODES = {
                      {'needs.changes.outputs.candidate': 'false'}),
     'release candidate': ('ci.yml', 'desktop', PULL_REQUEST,
                           {'needs.changes.outputs.candidate': 'true'}),
-    'merge queue': ('ci.yml', 'desktop', {'github.event_name': 'merge_group',
-                                         'github.ref': 'refs/heads/gh-readonly-queue/v0.14/pr-1-0123'},
-                    {'needs.changes.outputs.candidate': ''}),
     'push to v*': ('ci.yml', 'desktop', {'github.event_name': 'push', 'github.ref': 'refs/heads/v0.14'},
                    {'needs.changes.outputs.candidate': ''}),
     'push to main': ('ci.yml', 'desktop', {'github.event_name': 'push', 'github.ref': 'refs/heads/main'},
@@ -41,7 +38,7 @@ MODES = {
 ALL = frozenset(MODES)
 CI = frozenset(mode for mode, (caller, *_) in MODES.items() if caller == 'ci.yml')
 BUILT = ALL - {'release from prebuilt'}
-PACKAGED = ALL - {'pull request', 'merge queue'}
+PACKAGED = ALL - {'pull request'}
 
 # The table: job -> modes it runs in.
 JOBS = {
@@ -291,9 +288,9 @@ class Expressions(unittest.TestCase):
         self.assertIs(self.value("needs.x-y.outputs.n != ''", needs_x_y_outputs_n='1'), True)
 
     def test_precedence_and_negation(self):
-        text = "(github.event_name != 'pull_request' && github.event_name != 'merge_group') || inputs.c"
+        text = "(github.event_name != 'pull_request' && github.event_name != 'release') || inputs.c"
         for event, flag, expected in (('pull_request', False, False), ('pull_request', True, True),
-                                      ('merge_group', False, False), ('push', False, True)):
+                                      ('release', False, False), ('push', False, True)):
             with self.subTest(event=event, flag=flag):
                 self.assertEqual(bool(self.value(text, github_event_name=event, inputs_c=flag)), expected)
         self.assertIs(self.value('!inputs.c && true', inputs_c=False), True)
