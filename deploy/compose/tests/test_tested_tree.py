@@ -83,6 +83,12 @@ class StandsForTest(unittest.TestCase):
     def test_same_tree_with_every_area(self):
         self.assertTrue(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), TREE))
 
+    def test_a_record_of_an_older_run_still_stands(self):
+        # Runs before GEL-474 also recorded the commit they were tested on; their records live 30 days.
+        tested = {**tested_tree.record(ALL, SHA, TREE, candidate=True), 'base': 'd' * 40}
+        self.assertTrue(tested_tree.stands_for(tested, TREE))
+        self.assertTrue(tested_tree.stands_for(tested, TREE, candidate=True))
+
     def test_another_tree_or_fewer_areas_are_no_reuse(self):
         self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), 'f' * 40))
         self.assertFalse(tested_tree.stands_for(tested_tree.record({**ALL, 'desktop': 'false'}, SHA, TREE), TREE))

@@ -49,8 +49,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      # A run that already passed this exact tree: on main the release PR's
-      # (GEL-357). Then nothing runs again.
+      # Where the push's changes start; on main also the release PR's run that
+      # already passed this exact tree (GEL-357). Then nothing runs again.
       - name: Run that passed this tree
         id: reuse
         if: github.event_name == 'push'

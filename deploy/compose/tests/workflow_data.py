@@ -24,7 +24,8 @@ def load(name):
 
 
 def names():
-    return sorted(path.name for path in WORKFLOWS.glob('*.yml'))
+    """Every workflow file; GitHub runs both endings."""
+    return sorted(path.name for path in [*WORKFLOWS.glob('*.yml'), *WORKFLOWS.glob('*.yaml')])
 
 
 def triggers(workflow):
