@@ -41,7 +41,7 @@ use crate::auth::session::CurrentUser;
 use crate::config::PreviewConfig;
 use crate::error::ApiError;
 use crate::limits::{MINUTE, PREVIEW_SERVER_FACTOR};
-use crate::state::AppState;
+use crate::state::{AppState, Worker};
 use crate::storage::StoreError;
 
 use self::net::{FetchError, Fetcher, Kind, Policy};
@@ -59,7 +59,7 @@ const WORKERS: usize = 4;
 const QUEUE: usize = 256;
 /// Largest preview image in pixels; the bytes are capped by `net`.
 const IMAGE_MAX_EDGE: u32 = 4096;
-const SWEEP_EVERY: Duration = Duration::from_secs(3600);
+pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 /// How long a stored image may wait for its row before cleanup removes it.
 const PENDING_SECS: f64 = 600.0;
 const YOUTUBE_OEMBED: &str = "https://www.youtube.com/oembed";
@@ -100,8 +100,30 @@ struct Inner {
     /// oEmbed endpoint and thumbnail origin; tests use stand-ins.
     youtube: (String, String),
     /// Each job with its message's author, who pays for stored images.
-    queue: mpsc::Sender<(Uuid, Job)>,
-    receiver: Mutex<Option<mpsc::Receiver<(Uuid, Job)>>>,
+    queue: mpsc::Sender<Queued>,
+    receiver: Mutex<Option<mpsc::Receiver<Queued>>>,
+    /// Jobs queued or running ([`LinkPreviews::settled`]).
+    pending: Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+/// A job with its author and its count in [`Inner::pending`].
+type Queued = (Uuid, Job, Pending);
+
+/// One count in [`Inner::pending`], taken back when the job ends or is
+/// dropped (a full queue, a panic).
+struct Pending(Arc<tokio::sync::watch::Sender<usize>>);
+
+impl Pending {
+    fn start(pending: &Arc<tokio::sync::watch::Sender<usize>>) -> Self {
+        pending.send_modify(|count| *count += 1);
+        Self(pending.clone())
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
 }
 
 #[derive(Debug)]
@@ -134,8 +156,17 @@ impl LinkPreviews {
                 youtube: (YOUTUBE_OEMBED.to_owned(), YOUTUBE_THUMBNAILS.to_owned()),
                 queue,
                 receiver: Mutex::new(Some(receiver)),
+                pending: Arc::new(tokio::sync::watch::Sender::new(0)),
             }),
         }
+    }
+
+    /// Waits until every job queued so far has ended: a card or a fetch
+    /// not there by then does not come.
+    pub async fn settled(&self) {
+        let mut pending = self.inner.pending.subscribe();
+        // The sender lives in `self`, so the wait cannot end without zero.
+        let _ = pending.wait_for(|count| *count == 0).await;
     }
 
     /// Tests: YouTube's oEmbed endpoint and thumbnail origin elsewhere.
@@ -160,6 +191,9 @@ pub fn router() -> Router<AppState> {
 
 /// Starts the workers and the hourly sweep once per state.
 pub fn start(state: AppState) {
+    let Some(every) = state.workers.link_previews else {
+        return;
+    };
     let Some(previews) = &state.previews else {
         return;
     };
@@ -169,7 +203,7 @@ pub fn start(state: AppState) {
     let workers = Arc::new(Semaphore::new(WORKERS));
     let jobs = state.clone();
     tokio::spawn(async move {
-        while let Some((author_id, job)) = receiver.recv().await {
+        while let Some((author_id, job, pending)) = receiver.recv().await {
             let Ok(permit) = workers.clone().acquire_owned().await else {
                 break;
             };
@@ -177,18 +211,20 @@ pub fn start(state: AppState) {
             tokio::spawn(async move {
                 process(&state, author_id, job).await;
                 drop(permit);
+                drop(pending);
             });
         }
     });
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(SWEEP_EVERY);
+        let mut tick = tokio::time::interval(every);
         loop {
             tick.tick().await;
             if state.db.is_closed() {
                 break;
             }
-            if let Err(err) = sweep(&state.db).await {
-                warn!(error = %err, "link preview sweep failed");
+            match sweep(&state.db).await {
+                Ok(_) => state.worker_passes.finished(Worker::PreviewSweep),
+                Err(err) => warn!(error = %err, "link preview sweep failed"),
             }
         }
     });
@@ -219,7 +255,8 @@ pub fn enqueue(state: &AppState, author_id: Uuid, job: Job) {
             return;
         }
     }
-    if let Err(err) = previews.inner.queue.try_send((author_id, job)) {
+    let pending = Pending::start(&previews.inner.pending);
+    if let Err(err) = previews.inner.queue.try_send((author_id, job, pending)) {
         warn!(error = %err, "link preview queue full; previews skipped");
     }
 }
@@ -235,7 +272,12 @@ pub fn request_host(headers: &HeaderMap) -> Option<String> {
 }
 
 async fn process(state: &AppState, author_id: Uuid, job: Job) {
-    let deadline = tokio::time::Instant::now() + JOB_BUDGET;
+    let budget = state
+        .previews
+        .as_ref()
+        .and_then(|previews| previews.policy().job_budget)
+        .unwrap_or(JOB_BUDGET);
+    let deadline = tokio::time::Instant::now() + budget;
     // An edit keeps the card a link already has: it is not fetched again,
     // and a slow site cannot take it away by spending the budget.
     let existing: HashMap<String, Uuid> = sqlx::query_as(

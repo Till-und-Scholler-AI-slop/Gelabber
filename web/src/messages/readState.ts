@@ -6,6 +6,13 @@ import {
 import { useEffect, useState } from "react";
 import { api } from "../api/client.ts";
 import {
+  isReadState,
+  isReadSync,
+  reportMalformed,
+  whole,
+  wholeRows,
+} from "../api/wire.ts";
+import {
   scopeGeneration,
   stampHolds,
   useUserId,
@@ -23,13 +30,13 @@ export type ReadState = {
   read_message_id: string | null;
   read_at: string | null;
   /** Read position and the membership it belongs to; the newest message
-   * when the counts were taken. Absent from older APIs. */
-  read_order?: number | null;
-  membership_at?: string;
-  latest_order?: number | null;
+   * when the counts were taken. */
+  read_order: number | null;
+  membership_at: string;
+  latest_order: number | null;
   unread_count: number;
-  /** Unread messages that mention the user. Absent from older APIs. */
-  mention_count?: number;
+  /** Unread messages that mention the user. */
+  mention_count: number;
   /** Effective notification level of the conversation (notifyLevel.ts). */
   level?: "all" | "mentions" | "none";
   /** A mute of the conversation or its server; see `muted_until`. */
@@ -39,23 +46,30 @@ export type ReadState = {
 };
 export const readKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "unread"] as const;
+const readRows = (value: unknown) =>
+  wholeRows(value, isReadState, "read state");
+const readRow = (value: unknown) => whole(value, isReadState, "read state");
 export const listReadState = (signal?: AbortSignal) =>
-  api<ReadState[]>("/messages/unread", { signal });
+  api<unknown>("/messages/unread", { signal }).then(readRows);
 /** Every text channel of a server read to its newest message (#245). The
  * answer is the rows that moved. */
 export const markServerRead = (serverId: string) =>
-  api<ReadState[]>(`/servers/${serverId}/read`, { method: "PUT" });
+  api<unknown>(`/servers/${serverId}/read`, { method: "PUT" }).then(readRows);
 /** One conversation up to its newest message, wherever the view is. */
 export const markChannelRead = (channelId: string) =>
-  api<ReadState>(`/channels/${channelId}/read`, { method: "PUT", body: {} });
+  api<unknown>(`/channels/${channelId}/read`, { method: "PUT", body: {} }).then(
+    readRow,
+  );
 /** Everything, or only the direct messages. */
 export const markAllRead = (scope: "all" | "dms") =>
-  api<ReadState[]>("/messages/read-all", { method: "PUT", body: { scope } });
+  api<unknown>("/messages/read-all", { method: "PUT", body: { scope } }).then(
+    readRows,
+  );
 export const markRead = (channelId: string, messageId: string) =>
-  api<ReadState>(`/channels/${channelId}/read`, {
+  api<unknown>(`/channels/${channelId}/read`, {
     method: "PUT",
     body: { message_id: messageId },
-  });
+  }).then(readRow);
 
 const readingView = create<{
   channel: string | null;
@@ -289,7 +303,8 @@ export function useReadBridge() {
     // Read on another device or tab (#244): the badge and the notification
     // go here too, without waiting for the next snapshot.
     const stopSync = gateway.onAccount((frame) => {
-      if (frame.op === "rd") applyReadSync(client, stamp, frame.d);
+      if (frame.op === "rd")
+        applyReadSync(client, stamp, wholeSyncRows(frame.d));
     });
     return () => {
       stopRecovery();
@@ -300,25 +315,33 @@ export function useReadBridge() {
 
 type Position = Pick<
   ReadState,
-  "read_at" | "read_order" | "membership_at" | "latest_order"
+  "read_order" | "membership_at" | "latest_order"
 >;
-const order = (value: number | null | undefined) => value ?? -Infinity;
-const readAt = (row: Position) =>
-  row.read_at ? Date.parse(row.read_at) : -Infinity;
+const order = (value: number | null) => value ?? -Infinity;
 
 /** How `next` relates to `current`, ordered as the server orders cursors:
- * a newer membership wins, then the further position, then the later count.
- * Older APIs carry no orders; their read time decides. */
+ * a newer membership wins, then the further position, then the later count. */
 function compare(next: Position, current: Position): number {
-  if (next.membership_at && current.membership_at) {
-    const joined =
-      Date.parse(next.membership_at) - Date.parse(current.membership_at);
-    if (joined) return joined;
-    if (order(next.read_order) !== order(current.read_order))
-      return order(next.read_order) > order(current.read_order) ? 1 : -1;
-    return order(next.latest_order) >= order(current.latest_order) ? 0 : -1;
+  const joined =
+    Date.parse(next.membership_at) - Date.parse(current.membership_at);
+  if (joined) return joined;
+  if (order(next.read_order) !== order(current.read_order))
+    return order(next.read_order) > order(current.read_order) ? 1 : -1;
+  return order(next.latest_order) >= order(current.latest_order) ? 0 : -1;
+}
+
+/** The whole rows of a read-sync frame; the others are reported and left
+ *  out. */
+function wholeSyncRows(value: unknown): ReadSync[] {
+  if (!Array.isArray(value)) {
+    reportMalformed("read sync", value);
+    return [];
   }
-  return readAt(next) >= readAt(current) ? 0 : -1;
+  return value.filter((row): row is ReadSync => {
+    if (isReadSync(row)) return true;
+    reportMalformed("read sync", row);
+    return false;
+  });
 }
 
 /** Read positions from elsewhere into the cached rows. Forward only: a row
@@ -328,9 +351,7 @@ function compare(next: Position, current: Position): number {
 export function applyReadSync(
   client: QueryClient,
   stamp: ScopeStamp,
-  rows: readonly (Omit<ReadSync, "mention_count"> & {
-    mention_count?: number;
-  })[],
+  rows: readonly ReadSync[],
 ): void {
   if (!stampHolds(stamp) || rows.length === 0) return;
   const byChannel = new Map(rows.map((row) => [row.channel_id, row]));
@@ -358,7 +379,7 @@ export function applyReadSync(
         membership_at: next.membership_at,
         latest_order: next.latest_order,
         unread_count: next.unread_count,
-        mention_count: next.mention_count ?? 0,
+        mention_count: next.mention_count,
       };
     }),
   );

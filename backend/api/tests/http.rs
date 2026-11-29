@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use gelabber_api::{AppState, Config, app};
+use gelabber_api::{AppState, Config, Workers, app};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
@@ -30,13 +30,13 @@ async fn get(state: AppState, path: &str) -> (StatusCode, Value) {
     (status, json)
 }
 
-/// Binds and immediately releases a loopback port so that connecting to it is
-/// refused instead of hanging.
-async fn closed_port() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    addr
+/// A loopback port that refuses connections instead of hanging: bound but
+/// not listening, and kept bound while the socket lives, so nothing else
+/// takes it in between.
+fn closed_port() -> (SocketAddr, tokio::net::TcpSocket) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    (socket.local_addr().unwrap(), socket)
 }
 
 /// A TCP server that accepts connections and never answers, simulating a
@@ -55,7 +55,7 @@ async fn silent_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
 
 #[tokio::test]
 async fn health_answers_without_dependencies() {
-    let unreachable = closed_port().await;
+    let (unreachable, _bound) = closed_port();
     let state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
 
     let (status, body) = get(state, "/health").await;
@@ -66,8 +66,8 @@ async fn health_answers_without_dependencies() {
 
 #[tokio::test]
 async fn ready_reports_each_refused_dependency() {
-    let postgres = closed_port().await;
-    let redis = closed_port().await;
+    let (postgres, _postgres_bound) = closed_port();
+    let (redis, _redis_bound) = closed_port();
     let state = AppState::from_config(&config(postgres, redis, 2000)).unwrap();
 
     let started = Instant::now();
@@ -166,7 +166,9 @@ async fn counting_server() -> (
 async fn ready_probes_once_for_a_burst() {
     let (postgres, pg_accepted, pg_task) = counting_server().await;
     let (redis, redis_accepted, redis_task) = counting_server().await;
-    let state = AppState::from_config(&config(postgres, redis, 300)).unwrap();
+    let mut state = AppState::from_config(&config(postgres, redis, 300)).unwrap();
+    // Only `/ready` may connect: the workers would try the pool too.
+    state.workers = Workers::none();
     let app = app(state);
 
     let burst = (0..20).map(|_| {
@@ -182,21 +184,18 @@ async fn ready_probes_once_for_a_burst() {
         .unwrap();
     assert_eq!(again.status(), StatusCode::SERVICE_UNAVAILABLE);
 
-    // The app's background workers also try the pool and Redis, so allow a
-    // few more than the one probe; a probe per request would be 21 each.
+    // One probe for the burst and the request after it; a probe per
+    // request would be 21 each.
     let ordering = std::sync::atomic::Ordering::SeqCst;
     let (pg, redis) = (pg_accepted.load(ordering), redis_accepted.load(ordering));
-    assert!(
-        pg < 10 && redis < 10,
-        "postgres {pg}, redis {redis} connections"
-    );
+    assert_eq!((pg, redis), (1, 1), "postgres and redis connections");
     pg_task.abort();
     redis_task.abort();
 }
 
 #[tokio::test]
 async fn metrics_is_prometheus_text_and_health_stays_json() {
-    let unreachable = closed_port().await;
+    let (unreachable, _bound) = closed_port();
     let state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
     let app = app(state);
 

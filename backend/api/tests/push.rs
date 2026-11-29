@@ -8,16 +8,13 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::{Router, routing};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use common::{Client, SESSION};
-use futures_util::{SinkExt, StreamExt};
+use common::Client;
+use common::ws::{self, Ws};
 use gelabber_api::push::webpush::{Vapid, decrypt};
 use gelabber_api::{AppState, Config, app};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::header::COOKIE;
 use uuid::Uuid;
 
 struct Hit {
@@ -97,7 +94,7 @@ fn push_state_for(
         "REDIS_URL" => Some(redis.clone()),
         "API_SESSION_TTL_HOURS" => Some(ttl_hours.to_string()),
         "API_WS_HEARTBEAT_MS" => Some("40".to_owned()),
-        "API_WS_DEAD_MS" => Some("5000".to_owned()),
+        "API_WS_DEAD_MS" => Some(common::WS_DEAD_MS.to_string()),
         "VAPID_PRIVATE_KEY" => private.clone(),
         "VAPID_SUBJECT" => Some("mailto:admin@test.example".to_owned()),
         "PUSH_ALLOWED_HOSTS" => Some("127.0.0.1".to_owned()),
@@ -105,7 +102,10 @@ fn push_state_for(
         _ => None,
     })
     .expect("push test config");
-    AppState::with_pool(&config, pool).expect("state")
+    let mut state = AppState::with_pool(&config, pool).expect("state");
+    // The last-call tests run its sweep by hand.
+    state.workers.last_call = None;
+    state
 }
 
 /// A browser's subscription keys; the private half decrypts what it gets.
@@ -131,9 +131,23 @@ impl Browser {
         json!({"endpoint": self.endpoint, "keys": {"p256dh": self.public, "auth": self.auth}})
     }
 
-    fn open(&self, hit: &Hit) -> Value {
+    /// The push message as it arrives, declared notification and all.
+    fn message(&self, hit: &Hit) -> Value {
         let plain = decrypt(&self.private, &self.auth, &hit.body).expect("decrypts");
         serde_json::from_slice(&plain).unwrap()
+    }
+
+    /// What the service worker reads of it (`pushed` in `web/public/sw.js`):
+    /// the declared notification's `data`, with its `title` and `body`.
+    fn open(&self, hit: &Hit) -> Value {
+        let message = self.message(hit);
+        assert_eq!(message["web_push"], 8030, "{message}");
+        let declared = &message["notification"];
+        let mut read = declared["data"].clone();
+        assert!(read.is_object(), "{message}");
+        read["title"] = declared["title"].clone();
+        read["body"] = declared["body"].clone();
+        read
     }
 }
 
@@ -415,7 +429,7 @@ async fn a_push_declares_its_notification(pool: PgPool) {
     let bob = b.user_id().to_owned();
     let message = post(&mut a, &dm, "hallo").await;
     let id = message["id"].as_str().unwrap();
-    let payload = browser.open(&next(&mut hits).await);
+    let payload = browser.message(&next(&mut hits).await);
     // A declarative push message: a browser that knows them shows this
     // without the worker's help.
     assert_eq!(payload["web_push"], 8030);
@@ -440,18 +454,13 @@ async fn a_push_declares_its_notification(pool: PgPool) {
             },
         })
     );
-    // And what a worker from before v0.12 reads.
-    assert_eq!(payload["title"], "Ada");
-    assert_eq!(payload["body"], "hallo");
-    assert_eq!(payload["path"], format!("/d/{dm}"));
-    assert_eq!(payload["message"], id);
 
     // A recall replaces it without a sound.
     let r = a
         .send(Method::DELETE, &format!("/api/messages/{id}"), None)
         .await;
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
-    let recalled = browser.open(&next(&mut hits).await);
+    let recalled = browser.message(&next(&mut hits).await);
     let declared = &recalled["notification"];
     assert_eq!(declared["body"], "Nachricht gelöscht");
     assert_eq!(declared["tag"], format!("gelabber:{bob}:{dm}"));
@@ -475,7 +484,7 @@ async fn a_declared_notification_leads_to_the_public_address(pool: PgPool) {
     let browser = Browser::new(&service, "sub/bob");
     subscribe(&mut b, &browser).await;
     post(&mut a, &channel, "plain").await;
-    let payload = browser.open(&next(&mut hits).await);
+    let payload = browser.message(&next(&mut hits).await);
     assert_eq!(
         payload["notification"]["navigate"],
         format!("https://chat.test.example/s/{server}/c/{channel}")
@@ -490,6 +499,7 @@ async fn a_declared_notification_leads_to_the_public_address(pool: PgPool) {
 #[sqlx::test]
 async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         server,
@@ -516,6 +526,7 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     let second = self::channel(&mut a, &server, "zwei").await;
     level(&mut b, "servers", &server, json!("mentions")).await;
     post(&mut a, &second, "plain").await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 1").await;
     let hit = next(&mut hits).await;
     assert_eq!(hit.headers["urgency"], "high");
@@ -551,6 +562,7 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     post(&mut a, &channel, &format!("<@{bob}> stumm")).await;
     // The push is sent in the background; let it pass the mute check
     // before the mute is lifted.
+    settled(&state).await;
     post(&mut a, &dm, "marker 1b").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1b");
     b.send(
@@ -566,6 +578,7 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     )
     .await;
     post(&mut a, &channel, &format!("<@{bob}> nichts")).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 2").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
 }
@@ -737,6 +750,7 @@ async fn a_long_failing_subscription_is_removed(pool: PgPool) {
 #[sqlx::test]
 async fn a_message_no_service_took_costs_no_subscription(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         dm,
@@ -758,8 +772,7 @@ async fn a_message_no_service_took_costs_no_subscription(pool: PgPool) {
     for _ in 0..3 {
         next(&mut hits).await;
     }
-    // The gone one going shows the cleanup ran.
-    let left = endpoints_settled(&pool, 2).await;
+    let left = endpoints_settled(&state, &pool).await;
     assert_eq!(left.len(), 2, "{left:?}");
     assert!(left[0].ends_with("/big/old"), "{left:?}");
     assert!(left[1].ends_with("/fail/old"), "{left:?}");
@@ -782,12 +795,14 @@ async fn endpoints_left(pool: &PgPool, expected: usize) -> Vec<String> {
     left
 }
 
-/// Like [`endpoints_left`], then a moment more: the gone row is deleted
-/// before the failed ones, so reaching `expected` alone proves nothing.
-async fn endpoints_settled(pool: &PgPool, expected: usize) -> Vec<String> {
-    endpoints_left(pool, expected).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    endpoints_left(pool, expected).await
+/// The endpoints left once every push decided so far is done ([`settled`]):
+/// a delivery deletes the gone and failed rows before it ends.
+async fn endpoints_settled(state: &AppState, pool: &PgPool) -> Vec<String> {
+    settled(state).await;
+    sqlx::query_scalar::<_, String>("SELECT endpoint FROM push_subscriptions ORDER BY endpoint")
+        .fetch_all(pool)
+        .await
+        .unwrap()
 }
 
 /// A service that refuses a subscription (400, 403 after a key change)
@@ -823,6 +838,7 @@ async fn a_refused_subscription_is_removed_at_once(pool: PgPool) {
 #[sqlx::test]
 async fn a_refusal_of_every_push_keeps_the_subscriptions(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         dm,
@@ -844,8 +860,8 @@ async fn a_refusal_of_every_push_keeps_the_subscriptions(pool: PgPool) {
     for _ in 0..3 {
         next(&mut hits).await;
     }
-    // The gone one going shows the cleanup ran; both refused ones stay.
-    let left = endpoints_settled(&pool, 2).await;
+    // The gone one goes; both refused ones stay.
+    let left = endpoints_settled(&state, &pool).await;
     assert_eq!(left.len(), 2, "{left:?}");
     assert!(left[0].ends_with("/denied/new"), "{left:?}");
     assert!(left[1].ends_with("/denied/old"), "{left:?}");
@@ -854,6 +870,7 @@ async fn a_refusal_of_every_push_keeps_the_subscriptions(pool: PgPool) {
 #[sqlx::test]
 async fn a_lively_channel_pushes_once_in_a_while(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         channel,
@@ -871,6 +888,7 @@ async fn a_lively_channel_pushes_once_in_a_while(pool: PgPool) {
     // push to arrive.
     post(&mut a, &channel, "zwei").await;
     post(&mut a, &channel, "drei").await;
+    settled(&state).await;
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
     // A mention is not held back by the lines before it.
@@ -901,6 +919,7 @@ async fn crowd(pool: &PgPool, server: &str, total: i64) {
 #[sqlx::test]
 async fn a_large_server_pushes_ordinary_messages_only_where_someone_chose_all(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         server,
@@ -923,6 +942,7 @@ async fn a_large_server_pushes_ordinary_messages_only_where_someone_chose_all(po
     crowd(&pool, &server, 51).await;
     let second = self::channel(&mut a, &server, "zwei").await;
     post(&mut a, &second, "gross").await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 1").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
     // A mention still does.
@@ -938,6 +958,7 @@ async fn a_large_server_pushes_ordinary_messages_only_where_someone_chose_all(po
     let fourth = self::channel(&mut a, &server, "vier").await;
     level(&mut b, "channels", &fourth, json!("mentions")).await;
     post(&mut a, &fourth, "nicht hier").await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 2").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
     // An "all" on one channel alone is enough for that channel.
@@ -948,18 +969,18 @@ async fn a_large_server_pushes_ordinary_messages_only_where_someone_chose_all(po
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "nur hier");
 }
 
-type Ws =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-async fn connect(addr: std::net::SocketAddr, client: &Client) -> Ws {
-    let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
-    request.headers_mut().insert(
-        COOKIE,
-        format!("{SESSION}={}", client.jar[SESSION])
-            .parse()
-            .unwrap(),
-    );
-    tokio_tungstenite::connect_async(request).await.unwrap().0
+/// Until every push decided so far has gone out or been dropped: what
+/// was not pushed by then is not pushed at all.
+async fn settled(state: &AppState) {
+    let push = state.push.as_ref().expect("push on");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while push.deliveries_under_way() > 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "pushes still under way after 5 s"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 async fn focus_is(state: &AppState, user: &str, on: bool) {
@@ -997,12 +1018,8 @@ async fn a_page_in_front_holds_pushes_back(pool: PgPool) {
         .await
         .unwrap();
 
-    let mut ws = connect(addr, &b).await;
-    ws.send(Message::Text(
-        json!({"op":"f","on":true}).to_string().into(),
-    ))
-    .await
-    .unwrap();
+    let mut ws = ws::connect(addr, &b).await;
+    ws::send(&mut ws, json!({"op":"f","on":true})).await;
     focus_is(&state, b.user_id(), true).await;
     // In front, but showing something else: the page does not subscribe to
     // this conversation, so the push still goes.
@@ -1010,37 +1027,19 @@ async fn a_page_in_front_holds_pushes_back(pool: PgPool) {
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "anderswo");
 
     // A page in front that follows the conversation holds the push back.
-    ws.send(Message::Text(
-        json!({"op":"s","s":dm,"c":dm}).to_string().into(),
-    ))
-    .await
-    .unwrap();
-    loop {
-        let frame = ws.next().await.expect("socket open").expect("frame");
-        if let Message::Text(text) = frame
-            && serde_json::from_str::<Value>(text.as_str()).unwrap()["op"] == "ok"
-        {
-            break;
-        }
-    }
+    ws::send(&mut ws, json!({"op":"s","s":dm,"c":dm})).await;
+    ws::until(&mut ws, |f| f["op"] == "ok").await;
     post(&mut a, &dm, "gesehen").await;
-    // The push runs after the answer; let it look at the focus first.
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    ws.send(Message::Text(
-        json!({"op":"f","on":false}).to_string().into(),
-    ))
-    .await
-    .unwrap();
+    // The push runs after the answer; it has looked at the focus once it
+    // is settled.
+    settled(&state).await;
+    ws::send(&mut ws, json!({"op":"f","on":false})).await;
     focus_is(&state, b.user_id(), false).await;
     post(&mut a, &dm, "weg").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "weg");
 
     // A closed socket gives its focus up.
-    ws.send(Message::Text(
-        json!({"op":"f","on":true}).to_string().into(),
-    ))
-    .await
-    .unwrap();
+    ws::send(&mut ws, json!({"op":"f","on":true})).await;
     focus_is(&state, b.user_id(), true).await;
     // While it is in front, wherever: an ordinary message of a server
     // channel stays off the phone, a mention there does not.
@@ -1075,6 +1074,7 @@ async fn receipts_are(pool: &PgPool, message: &str, expected: i64) {
 #[sqlx::test]
 async fn a_deleted_message_recalls_its_push(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         dm,
@@ -1127,8 +1127,8 @@ async fn a_deleted_message_recalls_its_push(pool: PgPool) {
         .send(Method::DELETE, &format!("/api/messages/{old}"), None)
         .await;
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
-    let late = tokio::time::timeout(Duration::from_millis(300), hits.recv()).await;
-    assert!(late.is_err(), "no recall past the TTL");
+    settled(&state).await;
+    assert!(hits.try_recv().is_err(), "no recall past the TTL");
 }
 
 #[sqlx::test]
@@ -1229,6 +1229,7 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
 #[sqlx::test]
 async fn a_hidden_channel_pushes_nothing(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         server,
@@ -1261,6 +1262,7 @@ async fn a_hidden_channel_pushes_nothing(pool: PgPool) {
     let bob = b.user_id().to_owned();
     post(&mut a, &channel, "@everyone Essen").await;
     post(&mut a, &channel, &format!("<@{bob}> schau mal")).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
 }
@@ -1329,6 +1331,7 @@ async fn requests_ring_once(pool: PgPool) {
         .await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
 
+    settled(&state).await;
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
 }
@@ -1374,15 +1377,12 @@ async fn nothing_pushes_from_someone_blocked(pool: PgPool) {
 
     post(&mut a, &channel, &format!("<@{bob}> hallo")).await;
     post(&mut a, &channel, "@everyone Essen").await;
+    settled(&state).await;
     post(&mut c, &channel, &format!("<@{bob}> marker")).await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["body"], "@Bob marker");
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), hits.recv())
-            .await
-            .is_err(),
-        "nothing from Ada"
-    );
+    settled(&state).await;
+    assert!(hits.try_recv().is_err(), "nothing from Ada");
 }
 
 /// Do not disturb (#590) holds back every push, DMs and mentions alike,
@@ -1390,6 +1390,7 @@ async fn nothing_pushes_from_someone_blocked(pool: PgPool) {
 #[sqlx::test]
 async fn do_not_disturb_holds_back_every_push_until_it_ends(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         channel,
@@ -1417,6 +1418,7 @@ async fn do_not_disturb_holds_back_every_push_until_it_ends(pool: PgPool) {
     post(&mut a, &channel, "@everyone leise alle").await;
     // Bob's pushes are decided in the background; Ada's marker lets them
     // pass the check before the mode ends.
+    settled(&state).await;
     post(&mut b, &dm, "marker").await;
     let hit = next(&mut hits).await;
     assert_eq!(hit.path, "sub/ada");
@@ -1441,6 +1443,7 @@ async fn do_not_disturb_holds_back_every_push_until_it_ends(pool: PgPool) {
     )
     .await;
     post(&mut a, &dm, "wieder leise").await;
+    settled(&state).await;
     post(&mut b, &dm, "marker 2").await;
     assert_eq!(ada_browser.open(&next(&mut hits).await)["body"], "marker 2");
     let r = b
@@ -1492,12 +1495,8 @@ async fn here_pushes_to_an_invisible_member(pool: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    let mut ws = connect(addr, &b).await;
-    ws.send(Message::Text(
-        json!({"op":"s","s":server}).to_string().into(),
-    ))
-    .await
-    .unwrap();
+    let mut ws = ws::connect(addr, &b).await;
+    ws::send(&mut ws, json!({"op":"s","s":server})).await;
     let server_id = Uuid::parse_str(&server).unwrap();
     let bob = Uuid::parse_str(b.user_id()).unwrap();
     for _ in 0..100 {
@@ -1570,6 +1569,7 @@ async fn do_not_disturb_holds_back_requests(pool: PgPool) {
     let request = request.body["id"].as_str().unwrap().to_owned();
     post(&mut cara, &request, "hallo").await;
     // Bob's marker reaches Ada; nothing reached Bob before it.
+    settled(&state).await;
     post(&mut b, &dm, "marker").await;
     let hit = next(&mut hits).await;
     assert_eq!(hit.path, "sub/ada");
@@ -1635,7 +1635,7 @@ async fn a_session_about_to_end_says_so_once(pool: PgPool) {
         "Du warst länger nicht hier. Öffne Gelabber, damit Benachrichtigungen auf diesem Gerät weiter ankommen."
     );
     assert_eq!(payload["path"], "/");
-    assert_eq!(payload["notification"]["navigate"], "/");
+    assert_eq!(bob_browser.message(&hit)["notification"]["navigate"], "/");
     // A notification of its own: no conversation's tag.
     assert_eq!(payload["channel"], Uuid::nil().to_string());
     assert_eq!(payload.get("recall"), None);
@@ -1689,13 +1689,14 @@ async fn at_the_end_of_its_life_a_session_asks_for_a_new_sign_in(pool: PgPool) {
     .unwrap();
 
     assert_eq!(sweep(&state).await.unwrap(), 1);
-    let payload = bob_browser.open(&next(&mut hits).await);
+    let hit = next(&mut hits).await;
+    let payload = bob_browser.open(&hit);
     assert_eq!(payload["title"], "Notifications are about to stop");
     assert_eq!(
         payload["body"],
         "The sign-in on this device ends soon. Sign in again to keep notifications coming."
     );
-    assert_eq!(payload["notification"]["lang"], "en");
+    assert_eq!(bob_browser.message(&hit)["notification"]["lang"], "en");
 
     // Using the app renews nothing now, and brings no second notice.
     let r = b.send(Method::GET, "/api/auth/session", None).await;
@@ -1818,26 +1819,14 @@ async fn sig(ws: &mut Ws, server: &str, channel: &str, t: &str, k: Option<&str>)
     if let Some(k) = k {
         frame["k"] = json!(k);
     }
-    ws.send(Message::Text(frame.to_string().into()))
-        .await
-        .unwrap();
-    loop {
-        let heard = tokio::time::timeout(Duration::from_secs(5), ws.next())
-            .await
-            .expect("the voice frame comes back")
-            .expect("socket open")
-            .expect("frame");
-        if let Message::Text(text) = heard {
-            let heard: Value = serde_json::from_str(text.as_str()).unwrap();
-            if heard["op"] == "sig"
-                && heard["t"] == t
-                && heard["c"] == channel
-                && k.is_none_or(|k| heard["k"] == k)
-            {
-                return;
-            }
-        }
-    }
+    ws::send(ws, frame).await;
+    ws::until(ws, |heard| {
+        heard["op"] == "sig"
+            && heard["t"] == t
+            && heard["c"] == channel
+            && k.is_none_or(|k| heard["k"] == k)
+    })
+    .await;
 }
 
 /// Joins the voice channel and goes live there.
@@ -1873,7 +1862,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
         .wait_ready(Duration::from_secs(2))
         .await
         .unwrap();
-    let mut ada = connect(addr, &a).await;
+    let mut ada = ws::connect(addr, &a).await;
 
     go_live(&mut ada, &server, &lounge).await;
     let hit = next(&mut hits).await;
@@ -1890,6 +1879,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     // Off and on again within the cooldown: not again.
     sig(&mut ada, &server, &lounge, "u", Some("s")).await;
     sig(&mut ada, &server, &lounge, "p", Some("s")).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 1").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
 
@@ -1897,6 +1887,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     level(&mut b, "servers", &server, json!("mentions")).await;
     let second = voice(&mut a, &server, "Zwei").await;
     go_live(&mut ada, &server, &second).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 2").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
 
@@ -1913,10 +1904,11 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     assert_eq!(payload["body"], "");
 
     // Bob sits in a voice channel of the server: his app shows it.
-    let mut bob = connect(addr, &b).await;
+    let mut bob = ws::connect(addr, &b).await;
     sig(&mut bob, &server, &lounge, "j", None).await;
     let fourth = voice(&mut a, &server, "Vier").await;
     go_live(&mut ada, &server, &fourth).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 3").await;
     assert_eq!(
         browser.open(&next(&mut hits).await)["title"],
@@ -1952,12 +1944,13 @@ async fn a_call_that_begins_pushes_who_asked(pool: PgPool) {
         .wait_ready(Duration::from_secs(2))
         .await
         .unwrap();
-    let mut ada = connect(addr, &a).await;
+    let mut ada = ws::connect(addr, &a).await;
     let asks = |voice: bool, level: Value| json!({"level": level, "muted": false, "voice": voice});
     let server_path = format!("/api/servers/{server}/notification-settings");
 
     // Nobody asked: quiet, whatever the level.
     sig(&mut ada, &server, &lounge, "j", None).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 1").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
 
@@ -1980,13 +1973,11 @@ async fn a_call_that_begins_pushes_who_asked(pool: PgPool) {
 
     // Out and back in within the cooldown: no second ring.
     // (Frames are handled in order: the join's echo says the leave is done.)
-    ada.send(Message::Text(
-        json!({"op": "sig", "t": "l", "s": server, "c": second})
-            .to_string()
-            .into(),
-    ))
-    .await
-    .unwrap();
+    ws::send(
+        &mut ada,
+        json!({"op": "sig", "t": "l", "s": server, "c": second}),
+    )
+    .await;
     sig(&mut ada, &server, &second, "j", None).await;
     // Someone who joins a call under way starts none: Cara sits down in a
     // channel of her own, which rings, and Ada joining her rings nobody.
@@ -2004,11 +1995,12 @@ async fn a_call_that_begins_pushes_who_asked(pool: PgPool) {
         .await;
     assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
     let third = voice(&mut a, &server, "Drei").await;
-    let mut cara_ws = connect(addr, &cara).await;
+    let mut cara_ws = ws::connect(addr, &cara).await;
     sig(&mut cara_ws, &server, &third, "j", None).await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["body"], "Cara ist im Sprachkanal Drei.");
     sig(&mut ada, &server, &third, "j", None).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 2").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
 
@@ -2030,6 +2022,7 @@ async fn a_call_that_begins_pushes_who_asked(pool: PgPool) {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let fifth = voice(&mut a, &server, "Fuenf").await;
     sig(&mut ada, &server, &fifth, "j", None).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker 3").await;
     assert_eq!(
         browser.open(&next(&mut hits).await)["title"],
@@ -2074,7 +2067,7 @@ async fn a_second_seat_in_the_call_rings_nobody(pool: PgPool) {
         .await
         .unwrap();
 
-    let mut phone = connect(addr, &a).await;
+    let mut phone = ws::connect(addr, &a).await;
     sig(&mut phone, &server, &lounge, "j", None).await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["body"], "Ada ist im Sprachkanal Lounge.");
@@ -2082,8 +2075,9 @@ async fn a_second_seat_in_the_call_rings_nobody(pool: PgPool) {
     // As if the cooldown had run out: Ada's second device sits down beside
     // the first, and nobody hears of a call beginning.
     state.limiter.refund("push-call", &lounge);
-    let mut laptop = connect(addr, &a).await;
+    let mut laptop = ws::connect(addr, &a).await;
     sig(&mut laptop, &server, &lounge, "j", None).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
     assert!(hits.try_recv().is_err());
@@ -2139,6 +2133,7 @@ async fn crowd_settings_left(pool: &PgPool, server: &str, left: i64) {
 #[sqlx::test]
 async fn an_ordinary_message_pages_no_crowd(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         server,
@@ -2154,6 +2149,7 @@ async fn an_ordinary_message_pages_no_crowd(pool: PgPool) {
     crowd_settings(&pool, &server, "all", false).await;
     let first = self::channel(&mut a, &server, "eins").await;
     post(&mut a, &first, "an alle").await;
+    settled(&state).await;
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
     post(&mut a, &first, &format!("<@{bob}> du")).await;
@@ -2194,10 +2190,11 @@ async fn a_call_rings_no_crowd(pool: PgPool) {
         .wait_ready(Duration::from_secs(2))
         .await
         .unwrap();
-    let mut ada = connect(addr, &a).await;
+    let mut ada = ws::connect(addr, &a).await;
 
     let lounge = voice(&mut a, &server, "Lounge").await;
     sig(&mut ada, &server, &lounge, "j", None).await;
+    settled(&state).await;
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
 

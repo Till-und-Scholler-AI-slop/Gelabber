@@ -1,11 +1,15 @@
 //! Transactional message/discovery outbox, serialized per channel.
 use super::{EventDraft, EventKind, Gateway};
-use crate::{AppState, error::ApiError};
+use crate::{AppState, Worker, error::ApiError};
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use uuid::Uuid;
+
+/// How often the delivery worker looks for rows between wakes: a write
+/// wakes it, so this only catches a wake that was lost.
+pub(crate) const POLL: Duration = Duration::from_millis(200);
 
 /// Writers take this before modifying messages; delivery takes the same lock.
 /// IDs allocated while held therefore follow committed channel write order.
@@ -164,6 +168,9 @@ pub async fn deliver_pending(state: &AppState, limit: usize) -> Result<usize, Ap
 }
 impl Gateway {
     pub fn ensure_delivery(&self, state: AppState) {
+        let Some(poll) = state.workers.delivery else {
+            return;
+        };
         if self
             .connections
             .inner
@@ -175,7 +182,10 @@ impl Gateway {
         tokio::spawn(async move {
             while !state.db.is_closed() {
                 let full = match deliver_pending(&state, 32).await {
-                    Ok(delivered) => delivered == 32,
+                    Ok(delivered) => {
+                        state.worker_passes.finished(Worker::Delivery);
+                        delivered == 32
+                    }
                     Err(err) => {
                         tracing::debug!(error = err.code(), "outbox delivery will retry");
                         false
@@ -185,7 +195,7 @@ impl Gateway {
                 // Otherwise wait for the next write's wake, or the poll.
                 if !full {
                     let wake = state.connections.inner.delivery_wake.notified();
-                    let _ = tokio::time::timeout(Duration::from_millis(200), wake).await;
+                    let _ = tokio::time::timeout(poll, wake).await;
                 }
             }
         });

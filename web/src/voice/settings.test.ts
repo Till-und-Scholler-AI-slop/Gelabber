@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useLocale } from "../i18n/locale.ts";
 
@@ -32,34 +32,17 @@ import {
   PLAYBACK_SLIDER_MAX,
   playbackSliderPosition,
   playbackSliderVolume,
-  type SourceAudioShare,
   asProcessingMode,
   AUDIO_PROCESSING,
+  GATE_THRESHOLD_DEFAULT,
+  GATE_THRESHOLD_MAX,
+  GATE_THRESHOLD_MIN,
+  noteStreamProfileApply,
+  playbackSliderFill,
+  type MediaSettings,
 } from "./settings.ts";
 afterEach(resetMediaSettingsForTests);
 
-/** The web client of v0.5.2 on the same storage, as after a rollback of the
- * server. It reads `shareSourceAudio === true` and knows nothing of the newer
- * choice; its next save (any slider) writes the keys it knows and drops the
- * rest. `pressed` is its own "Ton teilen" being set. Answers what it shares. */
-async function v05Client(pressed?: boolean): Promise<boolean> {
-  const storage = useMediaSettings.persist.getOptions().storage!;
-  const saved = await storage.getItem("gelabber.media");
-  const known = { ...saved?.state } as Record<string, unknown>;
-  delete known.sourceAudioShare;
-  const shareSourceAudio = pressed ?? known.shareSourceAudio === true;
-  await storage.setItem("gelabber.media", {
-    state: { ...known, shareSourceAudio } as never,
-    version: 0,
-  });
-  return shareSourceAudio;
-}
-
-/** This client again, loading what is stored now. */
-async function v06Client(): Promise<SourceAudioShare> {
-  await useMediaSettings.persist.rehydrate();
-  return useMediaSettings.getState().sourceAudioShare;
-}
 describe("capture and explicit bandwidth preferences", () => {
   it("defaults to enhanced speech with no application bitrate cap", () => {
     expect(useMediaSettings.getState().processingMode).toBe("enhanced");
@@ -425,34 +408,26 @@ describe("stream sound: the stored choice", () => {
     expect(useMediaSettings.getState().sourceAudioShare).toBe("auto");
   });
 
-  it("reads the old boolean: false was nobody's choice, true was", async () => {
-    // Up to v0.5 the default was stored as false like a deliberate "off".
-    expect(await reloadWith({ shareSourceAudio: false })).toBe("auto");
-    expect(await reloadWith({ shareSourceAudio: true })).toBe("on");
+  it("has no choice from the boolean alone (settings saved by v0.5 and earlier)", async () => {
+    expect(await reloadWith({ shareSourceAudio: true })).toBe("auto");
     expect(await reloadWith({ quality: "high" })).toBe("auto");
-    // The old key is storage only: it does not linger in the state.
+    // A key this version does not know does not reach the state.
     expect(useMediaSettings.getState()).not.toHaveProperty("shareSourceAudio");
   });
 
-  it("keeps an explicit off apart from the old default across reloads", async () => {
+  it("keeps an explicit off across reloads", async () => {
     useMediaSettings.getState().patch({ sourceAudioShare: "off" });
     const saved = (await storage().getItem("gelabber.media"))!;
-    // Next to it the boolean an older client reads: not switched on.
-    expect(saved.state).toMatchObject({
-      sourceAudioShare: "off",
-      shareSourceAudio: false,
-    });
+    expect(saved.state).toMatchObject({ sourceAudioShare: "off" });
     resetMediaSettingsForTests();
     await storage().setItem("gelabber.media", saved);
     await useMediaSettings.persist.rehydrate();
     expect(useMediaSettings.getState().sourceAudioShare).toBe("off");
-    // The new choice wins over a leftover of the old boolean.
+    // What a browser that last ran v0.6 to v0.14.0 holds: the boolean next
+    // to the choice. The choice is read.
     expect(
       await reloadWith({ sourceAudioShare: "off", shareSourceAudio: true }),
     ).toBe("off");
-    expect(
-      await reloadWith({ sourceAudioShare: "on", shareSourceAudio: false }),
-    ).toBe("on");
   });
 
   it("takes anything else for no choice", async () => {
@@ -463,71 +438,26 @@ describe("stream sound: the stored choice", () => {
   });
 });
 
-describe("stream sound: a rollback to v0.5 and back", () => {
-  const choose = (sourceAudioShare: SourceAudioShare) =>
-    useMediaSettings.getState().patch({ sourceAudioShare });
-  const stored = async () =>
-    (await useMediaSettings.persist
-      .getOptions()
-      .storage!.getItem("gelabber.media"))!.state as Record<string, unknown>;
-
-  it("leaves the old client its boolean: switched on stays on there", async () => {
-    choose("on");
-    expect(await stored()).toMatchObject({
-      sourceAudioShare: "on",
-      shareSourceAudio: true,
+describe("stream sound: the entry of v0.6 to v0.14", () => {
+  it("is removed when the settings load", async () => {
+    const KEY = "gelabber.media.source-audio-share";
+    const stored = new Map([
+      [KEY, "off"],
+      ["gelabber.other", "kept"],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
     });
-    expect(await v05Client()).toBe(true);
-    // Its save has dropped the newer key; the boolean still says on.
-    expect(await stored()).not.toHaveProperty("sourceAudioShare");
-    expect(await v06Client()).toBe("on");
-
-    // Neither an off nor no choice is anything it would share.
-    choose("off");
-    expect(await v05Client()).toBe(false);
-    choose("auto");
-    expect(await v05Client()).toBe(false);
-  });
-
-  it("finds an off again that the old client could not keep", async () => {
-    choose("off");
-    expect(await v05Client()).toBe(false);
-    expect(await stored()).not.toHaveProperty("sourceAudioShare");
-    expect(await v06Client()).toBe("off");
-    // And saves it as before.
-    useMediaSettings.getState().patch({ outputVolume: 0.5 });
-    expect(await stored()).toMatchObject({
-      sourceAudioShare: "off",
-      shareSourceAudio: false,
-    });
-  });
-
-  it("takes what was switched in the old client over what it had stored", async () => {
-    // Off here, switched on there.
-    choose("off");
-    expect(await v05Client(true)).toBe(true);
-    expect(await v06Client()).toBe("on");
-    // On here, switched off there: the old client read the on, so its false
-    // is the user's off.
-    choose("on");
-    expect(await v05Client(false)).toBe(false);
-    expect(await v06Client()).toBe("off");
-    // On here and left alone there stays on.
-    choose("on");
-    expect(await v05Client()).toBe(true);
-    expect(await v06Client()).toBe("on");
-    // On, off again there, both in the old client, after an off here.
-    choose("off");
-    await v05Client(true);
-    await v05Client(false);
-    expect(await v06Client()).toBe("off");
-  });
-
-  it("has nothing to restore for a client that never chose", async () => {
-    expect(await v05Client()).toBe(false);
-    expect(await v06Client()).toBe("auto");
-    expect(await v05Client(true)).toBe(true);
-    expect(await v06Client()).toBe("on");
+    try {
+      vi.resetModules();
+      await import("./settings.ts");
+      expect([...stored.keys()]).toEqual(["gelabber.other"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
 
@@ -572,5 +502,136 @@ describe("push-to-talk key: the stored label", () => {
     });
     await useMediaSettings.persist.rehydrate();
     expect(useMediaSettings.getState().pttKeyLabel).toBe("Z");
+  });
+});
+
+describe("every setting on its own", () => {
+  const storage = () => useMediaSettings.persist.getOptions().storage!;
+  const settingsOf = (state: MediaSettings): MediaSettings =>
+    Object.fromEntries(
+      Object.keys(DEFAULT_MEDIA_SETTINGS).map((key) => [
+        key,
+        state[key as keyof MediaSettings],
+      ]),
+    ) as MediaSettings;
+  async function reload() {
+    const saved = await storage().getItem("gelabber.media");
+    resetMediaSettingsForTests();
+    await storage().setItem("gelabber.media", saved!);
+    await useMediaSettings.persist.rehydrate();
+    return settingsOf(useMediaSettings.getState());
+  }
+  // A choice other than the default for every setting.
+  const CHOSEN: MediaSettings = {
+    audioInputId: "mic-2",
+    audioOutputId: "headset",
+    videoInputId: "cam-2",
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    outputVolume: 1.6,
+    inputGain: 1.5,
+    sourceAudioShare: "on",
+    sourceAudioApp: "player",
+    sourceAudioVolume: 0.5,
+    sourceAudioMuted: true,
+    quality: "high",
+    processingMode: "browser",
+    economyMode: true,
+    cameraProfile: "economy",
+    screenProfile: "detail",
+    screenMode: "sharp",
+    videoUploadLimit: 5_000_000,
+    callSounds: false,
+    callSoundVolume: 0.8,
+    otherMuteSounds: false,
+    messageToasts: false,
+    desktopNotify: true,
+    messageSound: false,
+    voiceInput: "ptt",
+    pttKey: "KeyV",
+    pttKeyLabel: "V",
+    pttReleaseDelay: 400,
+    gateAuto: false,
+    gateThresholdDb: -62,
+  };
+
+  it("changes the one setting it is given and keeps the others", () => {
+    for (const key of Object.keys(CHOSEN) as (keyof MediaSettings)[])
+      for (const [from, to] of [
+        [DEFAULT_MEDIA_SETTINGS, CHOSEN],
+        [CHOSEN, DEFAULT_MEDIA_SETTINGS],
+      ]) {
+        resetMediaSettingsForTests();
+        useMediaSettings.getState().patch(from);
+        useMediaSettings.getState().patch({ [key]: to[key] });
+        expect(settingsOf(useMediaSettings.getState()), key).toEqual({
+          ...from,
+          [key]: to[key],
+        });
+      }
+  });
+
+  it("remembers every choice, and every default, across a reload", async () => {
+    expect(await reload()).toEqual(DEFAULT_MEDIA_SETTINGS);
+    useMediaSettings.getState().patch(CHOSEN);
+    expect(await reload()).toEqual(CHOSEN);
+  });
+
+  it("keeps the sounds on, the upload unlimited and no app or key chosen for settings saved before them", async () => {
+    await storage().setItem("gelabber.media", { state: {} as never });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState()).toMatchObject({
+      callSounds: true,
+      otherMuteSounds: true,
+      messageSound: true,
+      videoUploadLimit: 0,
+      sourceAudioApp: "",
+      pttKey: "",
+    });
+  });
+
+  it("keeps the browser's filters for a saved filter that was only partly off", async () => {
+    for (const state of [
+      { noiseSuppression: false, autoGainControl: true },
+      { noiseSuppression: true, autoGainControl: false },
+    ]) {
+      await storage().setItem("gelabber.media", { state: state as never });
+      await useMediaSettings.persist.rehydrate();
+      expect(
+        useMediaSettings.getState().processingMode,
+        JSON.stringify(state),
+      ).toBe("browser");
+    }
+  });
+
+  it("keeps the input sensitivity inside the slider's range", () => {
+    const threshold = (value: number) => {
+      useMediaSettings.getState().patch({ gateThresholdDb: value });
+      return useMediaSettings.getState().gateThresholdDb;
+    };
+    expect(threshold(-62.4)).toBe(-62);
+    expect(threshold(-200)).toBe(GATE_THRESHOLD_MIN);
+    expect(threshold(12)).toBe(GATE_THRESHOLD_MAX);
+    expect(threshold(Number.NaN)).toBe(GATE_THRESHOLD_DEFAULT);
+  });
+
+  it("notes a profile change on the stream it was made for", () => {
+    noteStreamProfileApply("screen", "next");
+    expect(useMediaSettings.getState()).toMatchObject({
+      cameraProfileApply: "idle",
+      screenProfileApply: "next",
+    });
+    noteStreamProfileApply("camera", "live");
+    expect(useMediaSettings.getState()).toMatchObject({
+      cameraProfileApply: "live",
+      screenProfileApply: "next",
+    });
+  });
+
+  it("fills a playback slider up to its knob", () => {
+    expect(playbackSliderFill(0)).toBe("0%");
+    expect(playbackSliderFill(1)).toBe("50%");
+    expect(playbackSliderFill(MAX_PLAYBACK_VOLUME)).toBe("100%");
   });
 });

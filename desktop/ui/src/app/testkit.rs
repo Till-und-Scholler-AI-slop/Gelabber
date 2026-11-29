@@ -1,14 +1,39 @@
 //! For kittest tests of whole screens: a stand-in Gelabber API on a local
-//! port (enough of it for the app to start signed in or out), and a
+//! port (enough of it for the app to start signed in or out), with its
+//! gateway when a test asks for it ([`FakeApi::with_gateway`]), and a
 //! harness around the [`Launcher`] that steps until a condition holds.
+//!
+//! Requests go to the stand-in API on other threads, in real time, and its
+//! answers change the layout. So a click waits until the app is idle and
+//! checks where it lands ([`click`], [`click_node`]). With
+//! `GELABBER_TEST_API_DELAY_MS` set, every answer comes that much later: a
+//! test that clicks too early then fails every time instead of once in a
+//! while. Run the whole-app tests so:
+//!
+//! `GELABBER_TEST_API_DELAY_MS=400 cargo test --manifest-path desktop/Cargo.toml -p gelabber-ui --lib`
+//!
+//! Idle ([`wait_until_idle`]) knows the stand-in's requests, the client's
+//! requests and its timers for later work (`Client::scheduled`: retries,
+//! the unread debounce), and the images loading. With the stand-in's
+//! gateway it also knows a signed-in client whose gateway is not open yet
+//! (connecting, the reconnect wait) and frames a test pushed that are not
+//! sent yet; the wait after the gateway is ready and the recovery round it
+//! starts are the client's own work (`busy`). It does not know the
+//! client's 400 ms ticker (typing, idle), a page's own delay before it
+//! asks (`request_repaint_after`: the chat search, the GIF picker, the
+//! directory's search), the moment between the gateway opening and the
+//! client starting its recovery, or a pushed frame the client has received
+//! and not handled yet. A test of those waits for what it expects to see.
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -55,7 +80,7 @@ pub fn lena() -> Value {
         "id": LENA, "email": "lena@example.test", "name": "Lena", "avatar_url": null,
         "created_at": "2026-01-01T00:00:00Z", "bio": null, "pronouns": null,
         "status_text": null, "accent_color": null, "banner_color": null,
-        "banner_url": null, "avatar_decoration": null
+        "banner_url": null, "avatar_decoration": null, "locale": "de"
     })
 }
 
@@ -64,6 +89,252 @@ pub struct FakeApi {
     pub origin: String,
     /// `METHOD /path` of every request, in order.
     pub seen: Arc<Mutex<Vec<String>>>,
+    /// Requests read and not yet answered.
+    answering: Arc<AtomicUsize>,
+    /// Its `/ws`, served when started [`FakeApi::with_gateway`]; otherwise
+    /// the upgrade is refused, as before the gateway was asked for.
+    pub gateway: Arc<Gateway>,
+}
+
+/// The stand-in gateway: answers each subscription with an `ok` at the
+/// topic's last pushed sequence number of [`EPOCH`], keeps every frame the
+/// app sends, and sends the app the frames a test pushes, on every open
+/// socket. Its frames are written by hand after the API's protocol
+/// (`backend/api/src/gateway/protocol.rs`); only the live tests against a
+/// real API notice when that changes. An `op` the API does not take fails
+/// the test when the stand-in goes.
+#[derive(Default)]
+pub struct Gateway {
+    serving: bool,
+    received: Mutex<Vec<Value>>,
+    unknown: Mutex<Vec<Value>>,
+    sockets: Mutex<Vec<std::sync::mpsc::Sender<Value>>>,
+    /// Frames pushed and not yet written to a socket.
+    queued: AtomicUsize,
+    /// The last `n` pushed per topic (`s`, `c`).
+    sequence: Mutex<std::collections::HashMap<(String, Option<String>), u64>>,
+}
+
+/// How often the stand-in gateway sends `h`, as the API's does: the client
+/// drops a socket that stays silent for its `dead` time (30 s) and
+/// reconnects, which would start a recovery round in a long test.
+const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// The `ep` of every topic of the stand-in gateway.
+pub const EPOCH: &str = "00000000-0000-4000-8000-0000000000e0";
+
+/// The `op`s the API's gateway takes from a client (`ClientFrame` in
+/// backend/api/src/gateway/protocol.rs).
+const CLIENT_OPS: [&str; 7] = ["h", "s", "u", "sig", "f", "p", "y"];
+
+impl Gateway {
+    /// Sends `frame` to the app on every open socket.
+    pub fn push(&self, frame: Value) {
+        if let (Some(s), Some(n)) = (frame["s"].as_str(), frame["n"].as_u64()) {
+            let topic = (s.to_owned(), frame["c"].as_str().map(str::to_owned));
+            self.sequence.lock().insert(topic, n);
+        }
+        self.sockets.lock().retain(|socket| {
+            self.queued.fetch_add(1, Ordering::SeqCst);
+            let sent = socket.send(frame.clone()).is_ok();
+            if !sent {
+                self.queued.fetch_sub(1, Ordering::SeqCst);
+            }
+            sent
+        });
+    }
+
+    /// Whether the app subscribed to server `s` (and channel `c`).
+    pub fn subscribed(&self, s: &str, c: Option<&str>) -> bool {
+        self.received
+            .lock()
+            .iter()
+            .any(|f| f["op"] == "s" && f["s"] == s && f["c"].as_str() == c)
+    }
+
+    fn serve(&self, stream: TcpStream, key: &str) {
+        use tungstenite::protocol::Role;
+        let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+        let mut head = stream.try_clone().expect("clone");
+        let switching = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\
+             sec-websocket-accept: {accept}\r\n\r\n"
+        );
+        if head.write_all(switching.as_bytes()).is_err() {
+            return;
+        }
+        // Reads give up after a moment, so frames pushed meanwhile go out.
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(10)));
+        let mut socket = tungstenite::WebSocket::from_raw_socket(stream, Role::Server, None);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.sockets.lock().push(tx);
+        let outbox = Outbox {
+            gateway: self,
+            rx: Some(rx),
+        };
+        let rx = outbox.rx.as_ref().expect("receiver");
+        let mut beat = Instant::now();
+        loop {
+            // Written here, not pushed: it is no work idle waits for.
+            if beat.elapsed() >= HEARTBEAT {
+                beat = Instant::now();
+                if socket.send(json!({"op": "h"}).to_string().into()).is_err() {
+                    return;
+                }
+            }
+            while let Ok(frame) = rx.try_recv() {
+                let sent = socket.send(frame.to_string().into());
+                self.queued.fetch_sub(1, Ordering::SeqCst);
+                if sent.is_err() {
+                    return;
+                }
+            }
+            match socket.read() {
+                Ok(tungstenite::Message::Text(text)) => {
+                    let Ok(frame) = serde_json::from_str::<Value>(text.as_str()) else {
+                        continue;
+                    };
+                    if !CLIENT_OPS.contains(&frame["op"].as_str().unwrap_or_default()) {
+                        self.unknown.lock().push(frame.clone());
+                    }
+                    if frame["op"] == "s" {
+                        let topic = (
+                            frame["s"].as_str().unwrap_or_default().to_owned(),
+                            frame["c"].as_str().map(str::to_owned),
+                        );
+                        let n = self.sequence.lock().get(&topic).copied().unwrap_or(0);
+                        let mut ok = json!({"op": "ok", "s": frame["s"], "n": n, "ep": EPOCH});
+                        if !frame["c"].is_null() {
+                            ok["c"] = frame["c"].clone();
+                        }
+                        if socket.send(ok.to_string().into()).is_err() {
+                            return;
+                        }
+                    }
+                    self.received.lock().push(frame);
+                }
+                Ok(tungstenite::Message::Close(_)) => return,
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e))
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+/// A socket's queue of pushed frames. When the socket ends, what is still
+/// queued is no longer counted, or idle would wait for it for good; under
+/// the sockets' lock, so no push lands in between.
+struct Outbox<'a> {
+    gateway: &'a Gateway,
+    rx: Option<std::sync::mpsc::Receiver<Value>>,
+}
+
+impl Drop for Outbox<'_> {
+    fn drop(&mut self) {
+        let _sockets = self.gateway.sockets.lock();
+        if let Some(rx) = self.rx.take() {
+            while rx.try_recv().is_ok() {
+                self.gateway.queued.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+impl Drop for FakeApi {
+    fn drop(&mut self) {
+        let unknown = self.gateway.unknown.lock();
+        if !unknown.is_empty() && !std::thread::panicking() {
+            panic!("the app sent the gateway frames the API does not take: {unknown:?}");
+        }
+    }
+}
+
+/// How long every answer of the stand-in API waits: `GELABBER_TEST_API_DELAY_MS`.
+fn answer_delay() -> Option<Duration> {
+    let ms: u64 = std::env::var("GELABBER_TEST_API_DELAY_MS")
+        .ok()?
+        .parse()
+        .ok()?;
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
+/// The stand-in API of the app this test thread launched last
+/// ([`launcher`], [`FakeApi::watch`]): its requests in flight and its log.
+struct Watched {
+    answering: Arc<AtomicUsize>,
+    seen: Arc<Mutex<Vec<String>>>,
+    gateway: Arc<Gateway>,
+}
+
+thread_local! {
+    static WATCHED: RefCell<Option<Watched>> = const { RefCell::new(None) };
+}
+
+fn answering() -> usize {
+    WATCHED.with(|w| {
+        w.borrow()
+            .as_ref()
+            .map_or(0, |w| w.answering.load(Ordering::SeqCst))
+    })
+}
+
+/// The last requests the stand-in saw, for a failure's message.
+fn last_seen() -> String {
+    WATCHED.with(|w| {
+        w.borrow().as_ref().map_or_else(String::new, |w| {
+            let seen = w.seen.lock();
+            let from = seen.len().saturating_sub(12);
+            format!("; the stand-in saw last: {:?}", &seen[from..])
+        })
+    })
+}
+
+/// The watched stand-in's gateway, when it serves one.
+fn watched_gateway() -> Option<Arc<Gateway>> {
+    WATCHED.with(|w| {
+        w.borrow()
+            .as_ref()
+            .filter(|w| w.gateway.serving)
+            .map(|w| w.gateway.clone())
+    })
+}
+
+/// Work on its way that the next frames depend on: requests, the client's
+/// timers and images, and with the stand-in's gateway a client signed in
+/// whose gateway is not open yet and frames a test pushed that are not out.
+fn pending(harness: &mut Harness<'_, Launcher>) -> bool {
+    let gateway = watched_gateway();
+    let (scheduled, connecting) = harness.state_mut().app().map_or((false, false), |app| {
+        let client = app.client();
+        let connecting = gateway.is_some()
+            && client.with_state(|s| {
+                s.me().is_some() && s.gateway != gelabber_client::GatewayStatus::Open
+            });
+        (client.scheduled() > 0, connecting)
+    });
+    let queued = gateway.is_some_and(|g| g.queued.load(Ordering::SeqCst) > 0);
+    answering() > 0 || scheduled || connecting || queued || harness.state().busy()
+}
+
+/// Counts a request as in flight until it is answered or the connection ends.
+struct Answering<'a>(&'a AtomicUsize);
+
+impl<'a> Answering<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl FakeApi {
@@ -71,19 +342,73 @@ impl FakeApi {
         signed_in: bool,
         route: impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static,
     ) -> Self {
+        Self::launch(signed_in, false, route)
+    }
+
+    /// [`FakeApi::start`] that also serves the gateway (`/ws`): see [`Gateway`].
+    pub fn with_gateway(
+        signed_in: bool,
+        route: impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static,
+    ) -> Self {
+        Self::launch(signed_in, true, route)
+    }
+
+    fn launch(
+        signed_in: bool,
+        serving: bool,
+        route: impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let origin = format!("http://{}", listener.local_addr().expect("addr"));
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
         let state = Arc::new(Mutex::new(signed_in));
         let route: Arc<Route> = Arc::new(route);
-        let (log, flag) = (seen.clone(), state.clone());
+        let answering: Arc<AtomicUsize> = Arc::default();
+        let gateway = Arc::new(Gateway {
+            serving,
+            ..Gateway::default()
+        });
+        let (log, flag, count, ws) = (
+            seen.clone(),
+            state.clone(),
+            answering.clone(),
+            gateway.clone(),
+        );
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (log, flag, route) = (log.clone(), flag.clone(), route.clone());
-                std::thread::spawn(move || serve(stream, &log, &flag, &*route));
+                let (log, flag, route, count, ws) = (
+                    log.clone(),
+                    flag.clone(),
+                    route.clone(),
+                    count.clone(),
+                    ws.clone(),
+                );
+                std::thread::spawn(move || serve(stream, &log, &flag, &*route, &count, &ws));
             }
         });
-        Self { origin, seen }
+        Self {
+            origin,
+            seen,
+            answering,
+            gateway,
+        }
+    }
+
+    /// Makes [`wait_until_idle`] on this thread wait for this API's answers;
+    /// [`launcher`] does it, a harness built by hand calls it.
+    pub fn watch(&self) {
+        WATCHED.with(|w| {
+            *w.borrow_mut() = Some(Watched {
+                answering: self.answering.clone(),
+                seen: self.seen.clone(),
+                gateway: self.gateway.clone(),
+            })
+        });
+    }
+
+    /// Requests read and not yet answered.
+    pub fn answering(&self) -> usize {
+        self.answering.load(Ordering::SeqCst)
     }
 
     pub fn saw(&self, request: &str) -> bool {
@@ -91,7 +416,14 @@ impl FakeApi {
     }
 }
 
-fn serve(stream: TcpStream, log: &Mutex<Vec<String>>, signed_in: &Mutex<bool>, route: &Route) {
+fn serve(
+    stream: TcpStream,
+    log: &Mutex<Vec<String>>,
+    signed_in: &Mutex<bool>,
+    route: &Route,
+    answering: &AtomicUsize,
+    gateway: &Gateway,
+) {
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
     let mut out = stream;
     loop {
@@ -104,7 +436,12 @@ fn serve(stream: TcpStream, log: &Mutex<Vec<String>>, signed_in: &Mutex<bool>, r
             parts.next().unwrap_or("").to_owned(),
             parts.next().unwrap_or("").to_owned(),
         );
+        // The gateway's socket stays open for the whole test: it is no
+        // request in flight (`pending` counts a gateway that is not open).
+        let upgrade = gateway.serving && target.split('?').next() == Some("/ws");
+        let _answering = (!upgrade).then(|| Answering::new(answering));
         let mut length = 0;
+        let mut websocket_key = None;
         loop {
             let mut header = String::new();
             if reader.read_line(&mut header).unwrap_or(0) == 0 {
@@ -114,11 +451,17 @@ fn serve(stream: TcpStream, log: &Mutex<Vec<String>>, signed_in: &Mutex<bool>, r
             if header.is_empty() {
                 break;
             }
-            if let Some((name, value)) = header.split_once(':')
-                && name.eq_ignore_ascii_case("content-length")
-            {
-                length = value.trim().parse().unwrap_or(0);
+            if let Some((name, value)) = header.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = value.trim().parse().unwrap_or(0);
+                } else if name.eq_ignore_ascii_case("sec-websocket-key") {
+                    websocket_key = Some(value.trim().to_owned());
+                }
             }
+        }
+        if upgrade && let Some(key) = websocket_key {
+            log.lock().push(format!("{method} /ws"));
+            return gateway.serve(out, &key);
         }
         let mut body = vec![0; length];
         if reader.read_exact(&mut body).is_err() {
@@ -130,6 +473,10 @@ fn serve(stream: TcpStream, log: &Mutex<Vec<String>>, signed_in: &Mutex<bool>, r
         log.lock().push(format!("{method} {path}"));
         let reply =
             route(&method, &path, &body).unwrap_or_else(|| default(&method, &path, signed_in));
+        // The route ran (a test may read what it kept); only the answer is late.
+        if let Some(delay) = answer_delay() {
+            std::thread::sleep(delay);
+        }
         let text = reply.body.to_string();
         let mut head = format!(
             "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n",
@@ -153,7 +500,9 @@ fn default(method: &str, path: &str, signed_in: &Mutex<bool>) -> Reply {
         Value::Null
     };
     match (method, path) {
-        ("GET", "/auth/session") => Reply::json(json!({"user": user, "csrf_token": "csrf"})),
+        ("GET", "/auth/session") => {
+            Reply::json(json!({"user": user, "csrf_token": "csrf", "operator": false}))
+        }
         ("GET", "/auth/mail") => Reply::json(json!({"enabled": true})),
         ("POST", "/auth/logout") => {
             *signed_in.lock() = false;
@@ -168,6 +517,20 @@ fn default(method: &str, path: &str, signed_in: &Mutex<bool>) -> Reply {
             Reply::json(json!({"version": 1, "revision": 0, "active": "dark", "customThemes": []}))
         }
         _ => Reply::error(404, "not_found"),
+    }
+}
+
+/// `/auth/session` and `/me` of Lena with English as her account's
+/// language, for tests of the English interface.
+pub fn english_account(method: &str, path: &str) -> Option<Reply> {
+    let mut user = lena();
+    user["locale"] = "en".into();
+    match (method, path) {
+        ("GET", "/auth/session") => Some(Reply::json(
+            json!({"user": user, "csrf_token": "csrf", "operator": false}),
+        )),
+        ("GET", "/me") => Some(Reply::json(user)),
+        _ => None,
     }
 }
 
@@ -197,7 +560,7 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
         "id": HOME, "name": "Wohnzimmer", "owner_id": LENA, "icon_url": null,
         "created_at": "2026-01-01T00:00:00Z", "role": "owner",
         "permissions": ["manage_server", "manage_channels", "join_voice"],
-        "member_permissions": []
+        "blocked": false, "member_permissions": []
     });
     let category = |n: u8, name: &str| {
         json!({"id": format!("00000000-0000-4000-8000-0000000000b{n}"), "server_id": HOME,
@@ -248,9 +611,8 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
 
 /// The label of the node that has focus, if any.
 pub fn focused_label(harness: &Harness<'_, Launcher>) -> Option<String> {
-    use egui_kittest::kittest::NodeT;
     harness
-        .query_all(egui_kittest::kittest::By::new().predicate(|n| n.is_focused()))
+        .query_all(By::new().predicate(|n| n.is_focused()))
         .next()
         .map(|n| n.accesskit_node().label().unwrap_or_default())
 }
@@ -258,39 +620,295 @@ pub fn focused_label(harness: &Harness<'_, Launcher>) -> Option<String> {
 /// The app on `api` at `route`, headless (accessibility tree only).
 pub fn launcher(api: &FakeApi, route: &str) -> Harness<'static, Launcher> {
     let client = gelabber_client::Client::new(&api.origin).expect("client");
+    launcher_with(api, client, route)
+}
+
+/// The app with `client` (on `api`) at `route`.
+pub fn launcher_with(
+    api: &FakeApi,
+    client: gelabber_client::Client,
+    route: &str,
+) -> Harness<'static, Launcher> {
+    api.watch();
     let route = route.to_owned();
     Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .with_max_steps(10_000)
+        // Building runs the app until it stops asking for frames, at most
+        // this many. A spinner never stops, and these steps do not wait:
+        // 10,000 of them took 7 to 10 s, so a request held at the stand-in
+        // ran into the client's 10 s timeout before the test saw the app
+        // (GEL-425). The waits below step it from here on.
+        .with_max_steps(4)
         .with_step_dt(1.0 / 60.0)
         .build_eframe(move |cc| Launcher::with_app(cc, client.clone(), Some(route.clone())))
 }
 
-/// Steps (in real time: requests go to another thread) until `done`.
+/// How long [`wait_for`] and the helpers on it give the app.
+const PATIENCE: Duration = Duration::from_secs(15);
+/// Frames in a row the tree must stay the same for the app to count as idle.
+const STILL_FRAMES: usize = 3;
+
+/// Steps (in real time: requests go to another thread) until `check`
+/// passes, and fails with its last word when it never does.
+fn step_until<'h>(
+    harness: &mut Harness<'h, Launcher>,
+    mut check: impl FnMut(&mut Harness<'h, Launcher>) -> Result<(), String>,
+) {
+    let start = Instant::now();
+    loop {
+        let why = match check(harness) {
+            Ok(()) => return,
+            Err(why) => why,
+        };
+        assert!(
+            start.elapsed() < PATIENCE,
+            "timed out waiting for {why}{}",
+            last_seen()
+        );
+        harness.step();
+        // Real time only for work on other threads; frames alone need none.
+        if pending(harness) {
+            std::thread::sleep(Duration::from_millis(10));
+        } else {
+            std::thread::yield_now();
+        }
+    }
+}
+
+/// Polls `done` until it holds, for work on other threads that no harness
+/// steps (a worker, a download, the client's state); fails as [`wait_for`].
+pub fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < PATIENCE, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Steps until `done`.
 pub fn wait_for(
     harness: &mut Harness<'_, Launcher>,
     what: &str,
     done: impl Fn(&Harness<'_, Launcher>) -> bool,
 ) {
-    let start = Instant::now();
-    while !done(harness) {
-        assert!(
-            start.elapsed() < Duration::from_secs(15),
-            "timed out waiting for {what}"
-        );
-        harness.step();
-        std::thread::sleep(Duration::from_millis(10));
+    wait_until(harness, what, |h| done(h));
+}
+
+/// Steps until `done`, which may reach into the app ([`Launcher::app`]).
+pub fn wait_until<'h>(
+    harness: &mut Harness<'h, Launcher>,
+    what: &str,
+    mut done: impl FnMut(&mut Harness<'h, Launcher>) -> bool,
+) {
+    step_until(harness, |h| {
+        if done(h) {
+            Ok(())
+        } else {
+            Err(what.to_owned())
+        }
+    });
+}
+
+/// Steps until the app shows `path`.
+pub fn wait_for_path(harness: &mut Harness<'_, Launcher>, path: &str) {
+    wait_until(harness, path, |h| {
+        h.state_mut()
+            .app()
+            .is_some_and(|app| app.nav().route().path() == path)
+    });
+}
+
+/// Every node with what it says and where it lies, as one number.
+fn fingerprint(harness: &Harness<'_, Launcher>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for node in harness.query_all(By::new()) {
+        let node = node.accesskit_node();
+        node.locate().0.hash(&mut hasher);
+        format!("{:?}", node.data()).hash(&mut hasher);
     }
+    hasher.finish()
+}
+
+/// Steps until the app has nothing on its way: no request at the stand-in
+/// API, none in the client, no image loading, and the accessibility tree
+/// the same for a few frames. A click aimed before then can land where a
+/// node lay before an answer moved it.
+pub fn wait_until_idle(harness: &mut Harness<'_, Launcher>) {
+    let mut last = None;
+    let mut still = 0;
+    step_until(harness, |h| {
+        let print = fingerprint(h);
+        let answering = answering();
+        let busy = pending(h);
+        // Frames count as still only once nothing is on its way: an answer
+        // that just came in changes the tree on a later frame.
+        still = if answering == 0 && !busy && last.replace(print) == Some(print) {
+            still + 1
+        } else {
+            last = Some(print);
+            0
+        };
+        if answering > 0 {
+            Err(format!(
+                "the app to settle: {answering} requests at the stand-in API"
+            ))
+        } else if busy {
+            Err("the app to settle: the client is busy or has a timer set".into())
+        } else if still < STILL_FRAMES {
+            Err("the app to settle: the tree keeps changing".into())
+        } else {
+            Ok(())
+        }
+    });
+}
+
+/// The node with accesskit id `id`.
+fn node_by_id<'a>(
+    harness: &'a Harness<'_, Launcher>,
+    id: egui::accesskit::NodeId,
+) -> Option<egui_kittest::Node<'a>> {
+    harness
+        .query_all(By::new())
+        .find(|n| n.accesskit_node().locate().0 == id)
+}
+
+/// The node and the nodes it lies in, innermost first.
+fn with_ancestors(node: &egui_kittest::Node<'_>) -> Vec<egui::accesskit::NodeId> {
+    let mut ids = vec![node.accesskit_node().locate().0];
+    let mut up = node.accesskit_node().parent();
+    while let Some(parent) = up {
+        ids.push(parent.locate().0);
+        up = parent.parent();
+    }
+    ids
+}
+
+/// Clicks the node `pick` names, once the app is idle ([`wait_until_idle`]),
+/// as [`click_now`] does.
+pub fn click_node(
+    harness: &mut Harness<'_, Launcher>,
+    what: &str,
+    pick: impl Fn(&Harness<'_, Launcher>) -> Option<egui::accesskit::NodeId>,
+) {
+    wait_until_idle(harness);
+    click_now(harness, what, pick);
+}
+
+/// Clicks the node `pick` names without waiting for the app, once it lies
+/// still: for a test whose point is a click while a request is on its way,
+/// or before the app's own retry. The pointer goes
+/// there first, and egui's own hit test must name that node, one it lies
+/// in or one in it (for a disabled node: one around it) before the button
+/// goes down; a click that would land elsewhere fails at once, with the
+/// node's rectangle.
+pub fn click_now(
+    harness: &mut Harness<'_, Launcher>,
+    what: &str,
+    pick: impl Fn(&Harness<'_, Launcher>) -> Option<egui::accesskit::NodeId>,
+) {
+    // Where it lay a frame before: an answer that just came in may still
+    // move it.
+    let mut last = None;
+    step_until(harness, |h| {
+        let Some(place) = pick(h).and_then(|id| node_by_id(h, id)).map(|n| n.rect()) else {
+            let labels: Vec<String> = h
+                .query_all(By::new())
+                .filter_map(|n| n.accesskit_node().label())
+                .collect();
+            return Err(format!("{what} to click; the labels: {labels:?}"));
+        };
+        if last.replace(place) == Some(place) {
+            Ok(())
+        } else {
+            Err(format!("{what} to lie still"))
+        }
+    });
+    let id = pick(harness).expect("the picked node");
+    let rect = node_by_id(harness, id).expect("the picked node").rect();
+    let window = harness.ctx.content_rect();
+    assert!(
+        window.contains(rect.center()),
+        "{what} at {rect:?} lies outside the window {window:?}"
+    );
+    harness.hover_at(rect.center());
+    // egui gives a press to what its hit test found for the pointer, from
+    // the frame before. Read that hit in a frame whose tree is the one of
+    // the frame before it, so it comes from the widgets the press meets.
+    // (After the press it cannot be read: a click that closes a menu runs a
+    // second pass without the press.)
+    let mut last = None;
+    step_until(harness, |h| {
+        let print = fingerprint(h);
+        if last.replace(print) == Some(print) {
+            Ok(())
+        } else {
+            Err(format!("{what} to lie still under the pointer"))
+        }
+    });
+    let node = node_by_id(harness, id)
+        .unwrap_or_else(|| panic!("{what} at {rect:?} went away under the pointer"));
+    assert_eq!(node.rect(), rect, "{what} moved under the pointer");
+    let around = with_ancestors(&node);
+    let disabled = node.accesskit_node().is_disabled();
+    // Whether the node takes a click itself.
+    let clickable = harness.ctx.viewport(|v| {
+        v.prev_pass.widgets.layers().any(|(_, widgets)| {
+            widgets
+                .iter()
+                .any(|w| w.id.accesskit_id() == id && w.sense.senses_click())
+        })
+    });
+    let hit = harness
+        .ctx
+        .viewport(|v| v.hits.click.map(|w| w.id.accesskit_id()));
+    let hit_node = hit.and_then(|hit| node_by_id(harness, hit));
+    // The node or one in it; one it lies in only when the node takes no
+    // click itself (a label in a row); for a disabled node, which takes
+    // none, what lies around it (a dialog's backdrop), not a neighbour.
+    let lands = hit == Some(id)
+        || hit_node.is_some_and(|n| with_ancestors(&n)[1..].contains(&id))
+        || (!clickable && hit.is_some_and(|hit| around.contains(&hit)))
+        || (disabled && hit_node.is_some_and(|n| n.rect().contains_rect(rect)));
+    if !lands {
+        let other = hit_node.map(|n| format!("{:?} at {:?}", n.accesskit_node().label(), n.rect()));
+        panic!(
+            "a click on {what} at {rect:?} would land on {}",
+            other.unwrap_or_else(|| format!("{hit:?}"))
+        );
+    }
+    node.click();
+    harness.step();
+}
+
+/// The accesskit id of `node`, for a [`click_node`] pick.
+pub fn id_of(node: egui_kittest::Node<'_>) -> egui::accesskit::NodeId {
+    node.accesskit_node().locate().0
+}
+
+/// Clicks the one node labelled `label` ([`click_node`]).
+pub fn click(harness: &mut Harness<'_, Launcher>, label: &str) {
+    click_node(harness, label, |h| {
+        let mut all = h.query_all_by_label(label);
+        let one = all.next()?;
+        assert!(all.next().is_none(), "more than one node labelled {label}");
+        Some(one.accesskit_node().locate().0)
+    });
+}
+
+/// Clicks the one node with `role` and `label` ([`click_node`]).
+pub fn click_role(harness: &mut Harness<'_, Launcher>, role: egui::accesskit::Role, label: &str) {
+    click_node(harness, label, |h| {
+        h.query_by_role_and_label(role, label)
+            .map(|n| n.accesskit_node().locate().0)
+    });
 }
 
 /// Steps until a node labelled `label` is in the tree and lies where it
-/// lay a frame before. A click goes to the place a node had when the test
-/// asked for it, and a node that only just showed may still move: the auth
-/// pages centre their column by the height of the pass before, so a frame
-/// that got an answer between its two passes is drawn once with the column
-/// off by half of what came in (GEL-78).
+/// lay a frame before: a node that only just showed may still move (the
+/// auth pages centre their column by the height of the pass before,
+/// GEL-78). A click needs more than that and waits for itself ([`click`]).
 pub fn wait_for_label(harness: &mut Harness<'_, Launcher>, label: &str) {
-    use egui_kittest::kittest::NodeT;
     let last = std::cell::Cell::new(None);
     wait_for(harness, label, |h| {
         let place = h
@@ -305,6 +923,27 @@ pub fn wait_for_text(harness: &mut Harness<'_, Launcher>, text: &str) {
     wait_for(harness, text, |h| h.query_by_label_contains(text).is_some());
 }
 
+/// [`click_role`] without waiting for the app ([`click_now`]).
+pub fn click_role_now(
+    harness: &mut Harness<'_, Launcher>,
+    role: egui::accesskit::Role,
+    label: &str,
+) {
+    click_now(harness, label, |h| {
+        h.query_by_role_and_label(role, label).map(id_of)
+    });
+}
+
+/// Clicks the last node with `role` and `label`: a dialog's button over
+/// the page's of the same name ([`click_node`]).
+pub fn click_last(harness: &mut Harness<'_, Launcher>, role: egui::accesskit::Role, label: &str) {
+    click_node(harness, label, |h| {
+        h.query_all_by_label(label)
+            .rfind(|n| n.accesskit_node().role() == role)
+            .map(id_of)
+    });
+}
+
 /// The user panel's avatar button, which opens the account popover: the
 /// lowest button named after `name` (an unread feedback reply adds to its
 /// name).
@@ -312,7 +951,6 @@ pub fn account_button<'a>(
     harness: &'a Harness<'_, Launcher>,
     name: &str,
 ) -> Option<egui_kittest::Node<'a>> {
-    use egui_kittest::kittest::NodeT;
     harness
         .query_all_by_role(egui::accesskit::Role::Button)
         .filter(|n| {
@@ -328,6 +966,28 @@ pub fn open_account(harness: &mut Harness<'_, Launcher>, name: &str) {
     wait_for(harness, "the user panel", |h| {
         account_button(h, name).is_some()
     });
-    account_button(harness, name).expect("the avatar").click();
+    click_node(harness, "the avatar", |h| {
+        account_button(h, name).map(|n| n.accesskit_node().locate().0)
+    });
     wait_for_label(harness, "Abmelden");
+}
+
+/// Frames pushed to a socket that ended before it sent them are no longer
+/// waited for: idle would otherwise never come again.
+#[test]
+fn frames_left_on_an_ended_socket_are_not_waited_for() {
+    let gateway = Gateway::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    gateway.sockets.lock().push(tx);
+    gateway.push(json!({"op": "h"}));
+    gateway.push(json!({"op": "h"}));
+    assert_eq!(gateway.queued.load(Ordering::SeqCst), 2);
+    drop(Outbox {
+        gateway: &gateway,
+        rx: Some(rx),
+    });
+    assert_eq!(gateway.queued.load(Ordering::SeqCst), 0);
+    // A push after the socket ended is not counted either.
+    gateway.push(json!({"op": "h"}));
+    assert_eq!(gateway.queued.load(Ordering::SeqCst), 0);
 }

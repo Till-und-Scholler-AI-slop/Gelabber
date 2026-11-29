@@ -68,9 +68,9 @@ Run the checks of the area you touched:
 | Area | Commands |
 |---|---|
 | Backend (`backend/`) | `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, the tests as described in [AGENTS.md](AGENTS.md) |
-| Web (`web/`) | `npm run lint`, `npm test`, `npm run test:checks`, `npm run build` |
+| Web (`web/`) | `npx playwright install chromium-headless-shell` once, then `npm run lint`, `npm test`, `npm run test:checks`, `npm run build` |
 | Desktop (`desktop/`) | `cargo fmt`, `cargo clippy` and `cargo test` as in [desktop/README.md](desktop/README.md) |
-| Deployment and workflows | `python3 -m unittest discover -s deploy/compose/tests` |
+| Deployment and workflows | `python3 -m pip install --require-hashes --target ~/.cache/gelabber-pyyaml -r deploy/compose/tests/requirements.txt` once (the pinned PyYAML; Debian's Python needs `python3-pip`), then `PYTHONPATH=~/.cache/gelabber-pyyaml python3 -m unittest discover -s deploy/compose/tests` |
 
 CI runs the areas a pull request touches; `ci-ok` is the one required
 check.
@@ -78,7 +78,7 @@ check.
 A few habits of this repository:
 
 - A fix comes with a test that fails without it, where the code can be
-  tested.
+  tested. The other rules for tests are in [AGENTS.md](AGENTS.md#tests).
 - Both clients speak German and English: interface text goes into the
   catalogs in both languages ([docs/i18n.md](docs/i18n.md)). The German is
   informal ("du"); match the wording around it.

@@ -25,6 +25,7 @@ const me = {
   id: "jonas",
   name: "Jonas",
   email: "jonas@test.invalid",
+  locale: "de",
   avatar_url: null,
   created_at,
 };
@@ -71,6 +72,7 @@ const listItem: Server = {
   role: "member",
   permissions: ["moderate_members", "send_messages"],
   member_permissions: ["send_messages"],
+  blocked: false,
 };
 const detail: ServerDetail = {
   ...listItem,

@@ -11,15 +11,20 @@ is the order of the work; check each step's result before the next one.
 
 1. **Scope.** The Linear milestone vX.Y.Z has no open issue that should
    ship; move the rest to the next milestone. CI on the development line's head is
-   green.
+   green, and so is the last Extended E2E push run on it (its issue "Extended
+   E2E fails on vX.Y" is closed). Compatibility code due in vX.Y fails
+   `deploy/compose/tests/test_compat_markers.py` once the version is
+   bumped; remove it with its tests in a pull request of its own to the
+   development line first.
 2. **Branch.** `release/vX.Y.Z` from the development line, then
    `git merge origin/main`, so hotfixes on `main` stay in.
 3. **Version.** Bump the same files as the last release commit:
    `git show --stat "$(git log origin/main --grep '^release: v' -1 --format=%h)"`
    (workspace manifests and lock files, `web/src/version.ts`, the image tags
    in `deploy/compose/compose.yaml`, `deploy/README.md`). Then
-   `python3 -m unittest discover -s deploy/compose/tests` (it checks that the
-   versions agree).
+   `PYTHONPATH=~/.cache/gelabber-pyyaml python3 -m unittest discover -s deploy/compose/tests`
+   with the pinned PyYAML installed as `AGENTS.md` (Commands) says (it checks
+   that the versions agree).
 4. **Notes.** `.github/release-notes/vX.Y.Z.md`, short, in the shape of
    `v0.12.0.md` (notes before it are longer and follow an older shape):
    - `# Gelabber vX.Y.Z`, then two or three sentences on what the release
@@ -28,9 +33,11 @@ is the order of the work; check each step's result before the next one.
      saying what changed for people using it and ending with its PRs and
      Linear IDs, e.g. `#651 (GEL-27)`. A change without a PR names its
      commit. The detail stays in the PR.
-   - `## Upgrade notes`: backup, migrations by number, new or changed
-     `.env` variables, image pins, rollback, order (server, then clients)
-     and what breaks older clients.
+   - `## Upgrade notes`: the versions it upgrades from in one step (the
+     previous minor version, see `deploy/README.md` "Supported upgrades"),
+     backup, migrations by number, new or changed `.env` variables, image
+     pins, rollback, order (server, then clients) and what breaks older
+     clients.
    - A last line linking the compare view `vPREV...vX.Y.Z`.
 
    The notes describe what ships. Pending tests and follow-ups go into
@@ -39,7 +46,8 @@ is the order of the work; check each step's result before the next one.
    upgrade traps that came up before: image pins that must move together,
    new required `.env` variables, and migrations that cannot be undone.
 5. **Pull request** `release: vX.Y.Z` to `main`. A maintainer merges it once
-   `ci-ok` is green; no second approval is needed. **Merging it deploys
+   `ci-ok` is green; no second approval is needed. Extended E2E runs on it by
+   itself; a red run there is understood before the merge. **Merging it deploys
    production:** `release.yml` moves `latest` and the server's Watchtower
    pulls it. So the merge needs an explicit go from a maintainer, never only
    an agent's decision, and before it the operator takes a backup

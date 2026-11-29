@@ -82,12 +82,17 @@ function rows(count: number, start = 1): Message[] {
       Date.UTC(2026, 8, 28, 9, 0, start + index),
     ).toISOString(),
     edited_at: null,
+    reactions: [],
+    mentions: [],
+    mention_everyone: false,
+    revision: 1,
     attachments: [],
   }));
 }
 const ada = {
   id: "user-a",
   email: "a@example.com",
+  locale: "de",
   name: "A",
   avatar_url: null,
   created_at: "2026-09-28T09:00:00Z",

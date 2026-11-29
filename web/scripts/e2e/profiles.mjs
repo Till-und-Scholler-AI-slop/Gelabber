@@ -18,7 +18,15 @@ export const profiles = {
       "forced-track-arrival-reorder-source-identity",
       "rejected-native-sdp-keeps-voice-other-source-no-ghost",
       "session-audio-mute-deafen-volume-playback-retry",
+      "active-call-responsive-controls",
     ],
+    // Scenarios of the suite this profile leaves out, each with its reason;
+    // run.mjs prints them at the start of the run. None at present.
+    leftOut: {},
+    // Known to fail, each with the issue that ends it and its reason (and
+    // site): such a FAIL keeps the gate green; another FAIL or a PASS turns
+    // it red, a PASS until the entry goes (selection.mjs).
+    expectedFailures: {},
   },
   core: {
     suite: "core",
@@ -26,6 +34,7 @@ export const profiles = {
       "account-session-reload-login",
       "channel-chat-create-edit-delete-converges",
       "new-dm-connected-recipient-discovers-without-refetch",
+      "new-message-request-connected-recipient-discovers-without-refetch",
       "channel-jpeg-png-webp-bind-reload-byte-equal",
       "dm-jpeg-png-webp-bind-reload-byte-equal",
       "background-event-before-first-open-55-history-paging",

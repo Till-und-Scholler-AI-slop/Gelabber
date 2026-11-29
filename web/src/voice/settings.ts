@@ -6,11 +6,7 @@
 import { create } from "zustand";
 import type { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
-import {
-  createJSONStorage,
-  persist,
-  type PersistStorage,
-} from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import {
   asVoiceInputMode,
   clampReleaseDelay,
@@ -74,8 +70,8 @@ export function isLocalFilter(mode: AudioProcessingMode): boolean {
   return mode === "enhanced" || mode === "strong";
 }
 
-/** Sound for a share: the user's own choice, or "auto" while he has made
- * none. Up to v0.5 this was a boolean, off by default. */
+/** Sound for a share: the user's own choice, or "auto" while they have made
+ * none. */
 export type SourceAudioShare = "auto" | "on" | "off";
 export function asSourceAudioShare(value: unknown): SourceAudioShare {
   return value === "on" || value === "off" ? value : "auto";
@@ -285,62 +281,15 @@ function mediaStorage() {
 }
 
 const SETTINGS_KEY = "gelabber.media";
-/** The stream-sound choice once more, in an entry of its own. A web client
- * up to v0.5 on the same storage (the server rolled back, and updated again
- * later) rewrites the settings with the keys it knows; this entry it leaves
- * alone. */
-const SOURCE_AUDIO_SHARE_KEY = "gelabber.media.source-audio-share";
+const settingsStorage = createJSONStorage<MediaSettings>(mediaStorage)!;
 
-/** The settings as they are stored: with the stream-sound choice also as the
- * boolean a web client up to v0.5 reads. Only "on" is a choice it knows. */
-type StoredMediaSettings = MediaSettings & { shareSourceAudio: boolean };
-
-const backing = mediaStorage();
-// Undefined only for a getter that throws.
-const settingsJson = createJSONStorage<StoredMediaSettings>(() => backing)!;
-
-/** The choice as this client stored it last, if it ever did. */
-function keptSourceAudioShare(): SourceAudioShare | null {
-  try {
-    const kept = backing.getItem(SOURCE_AUDIO_SHARE_KEY);
-    return kept === "auto" || kept === "on" || kept === "off" ? kept : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Saves the settings and, in step with them, the choice in its own entry.
- * Settings without a choice, which this client never writes, leave that
- * entry as it is. */
-const settingsStorage: PersistStorage<StoredMediaSettings> = {
-  getItem: (name) => settingsJson.getItem(name),
-  setItem: (name, value) => {
-    settingsJson.setItem(name, value);
-    const choice: unknown =
-      name === SETTINGS_KEY ? value.state.sourceAudioShare : undefined;
-    if (choice !== "auto" && choice !== "on" && choice !== "off") return;
-    try {
-      backing.setItem(SOURCE_AUDIO_SHARE_KEY, choice);
-    } catch {
-      // The settings themselves are saved; only a rollback loses an "off".
-    }
-  },
-  removeItem: (name) => {
-    settingsJson.removeItem(name);
-    if (name === SETTINGS_KEY) backing.removeItem(SOURCE_AUDIO_SHARE_KEY);
-  },
-};
-
-/** The choice where a web client up to v0.5 saved last and dropped ours. Its
- * true is "on". Its false was the default as well as a choice, and its
- * control had moved out of sight, so by itself it is no choice; it stands for
- * the "off" this client had stored before it, which that boolean cannot
- * hold. After an "on" of ours, which that client read as true, a false is
- * its user switching sound off there. */
-function restoredSourceAudioShare(sharedBefore: boolean): SourceAudioShare {
-  if (sharedBefore) return "on";
-  const kept = keptSourceAudioShare();
-  return kept === "off" || kept === "on" ? "off" : "auto";
+// v0.6 to v0.14 kept the stream-sound choice in an entry of its own as well,
+// for a rollback to v0.5. Nothing reads it any more; a browser that last ran
+// v0.14 still has it. Remove in v0.16, when v0.14 leaves the support window.
+try {
+  mediaStorage().removeItem("gelabber.media.source-audio-share");
+} catch {
+  // Storage that refuses it keeps a copy nobody reads.
 }
 
 /** Session registers this so a slider change hits the live peer without reload. */
@@ -583,16 +532,10 @@ export const useMediaSettings = create<MediaSettingsState>()(
     {
       name: SETTINGS_KEY,
       storage: settingsStorage,
-      partialize: (state): StoredMediaSettings => ({
-        ...snapshot(state),
-        shareSourceAudio: state.sourceAudioShare === "on",
-      }),
+      partialize: (state): MediaSettings => snapshot(state),
       merge: (persisted, current) => {
         if (!persisted || typeof persisted !== "object") return current;
-        // `shareSourceAudio` is the boolean of v0.5 and earlier. It is stored
-        // for such a client and is not part of the settings here.
-        const { shareSourceAudio: sharedBefore, ...stored } =
-          persisted as Partial<MediaSettings> & { shareSourceAudio?: unknown };
+        const stored = persisted as Partial<MediaSettings>;
         const text = (value: unknown, fallback: string) =>
           typeof value === "string" ? value : fallback;
         const flag = (value: unknown, fallback: boolean) =>
@@ -657,10 +600,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           ),
           screenMode: asScreenMode(stored.screenMode),
           videoUploadLimit: clampVideoUploadLimit(stored.videoUploadLimit),
-          sourceAudioShare:
-            "sourceAudioShare" in stored
-              ? asSourceAudioShare(stored.sourceAudioShare)
-              : restoredSourceAudioShare(sharedBefore === true),
+          sourceAudioShare: asSourceAudioShare(stored.sourceAudioShare),
           sourceAudioApp:
             typeof stored.sourceAudioApp === "string"
               ? stored.sourceAudioApp

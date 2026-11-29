@@ -41,7 +41,7 @@ use crate::limits::{
     FEEDBACK_PUBLIC_PER_HOUR, HOUR, MailBudget,
 };
 use crate::mail::Mail;
-use crate::state::AppState;
+use crate::state::{AppState, Worker};
 use crate::token;
 
 /// Largest form body. Browsers percent-encode every byte of a non-ASCII
@@ -51,7 +51,7 @@ const BODY_MAX: usize = 64 * 1024;
 /// How long a confirmation link holds.
 const CONFIRM_HOURS: i32 = 24;
 /// How often the sweeper runs.
-const SWEEP_EVERY: Duration = Duration::from_secs(10 * 60);
+pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(10 * 60);
 
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 
@@ -331,17 +331,21 @@ async fn confirm(
 /// either way, and a sweep racing the first requests made tests that expire
 /// an entry by hand flaky.
 pub fn start(state: AppState) {
+    let Some(every) = state.workers.feedback_sweep else {
+        return;
+    };
     if state.feedback_worker_started.swap(true, Ordering::AcqRel) {
         return;
     }
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(SWEEP_EVERY).await;
+            tokio::time::sleep(every).await;
             if state.db.is_closed() {
                 break;
             }
-            if let Err(err) = sweep(&state).await {
-                warn!(error = ?err, "feedback sweep failed");
+            match sweep(&state).await {
+                Ok(_) => state.worker_passes.finished(Worker::FeedbackSweep),
+                Err(err) => warn!(error = ?err, "feedback sweep failed"),
             }
         }
     });

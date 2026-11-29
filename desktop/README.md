@@ -6,15 +6,12 @@ with a native media core instead of a browser's WebRTC, and no web view.
 
 Status: the native app replaces the Tauri app from 0.9 on. The Tauri app
 (a Tauri 2 window around the web client, released from v0.5.0 to 0.8.x) was
-removed in 0.9 without a fallback; its installs update into the native app
-(Windows: its updater runs the native installer; Arch: the package
-`gelabber-desktop` is the native app from 0.9 on). The web client's settings
-come along in `legacy-settings.json`, which the Tauri app's export of 0.8.10
-writes; an update from 0.8.9 or older reads the same
-entries from the Tauri app's WebView storage instead (WebView2 on Windows,
-WebKitGTK on Linux). The web client has dropped its Tauri code; a Tauri
-app that still loads it only gets the notice to update
-(`web/src/tauriApp.ts`).
+removed in 0.9 without a fallback. On Arch the package `gelabber-desktop` is
+the native app from 0.9 on. On Windows the Tauri app's updater installed the
+native app up to 0.13; from 0.14.0 on no `latest.json` is uploaded, so it finds
+no update and the native app is installed by hand. Up to 0.14.0 the native app took over the Tauri
+app's settings on its first start; 0.14.1 dropped that import, and the web
+client dropped its Tauri code.
 
 ## Layout
 
@@ -22,7 +19,7 @@ app that still loads it only gets the notice to update
 |---|---|
 | `native/` | C++ media core: libmediasoupclient + libwebrtc behind a C ABI (`include/gelabber_media.h`), built as one shared library |
 | `native/libwebrtc.env` | Pins: libwebrtc M140 commit, libmediasoupclient commit, libsdptransform tag |
-| `native/scripts/` | Reproducible libwebrtc builds (Linux, Windows); a test desktop session with a ScreenCast portal |
+| `native/scripts/` | Reproducible libwebrtc builds (Linux, Windows), the check whether the `libwebrtc-packages` release holds a package (`libwebrtc-stored.sh`) and the fetch of a stored Linux package against its listed SHA-256 (`libwebrtc-fetch.sh`, used by `desktop-native.yml` and `e2e-extended.yml`); a test desktop session with a ScreenCast portal |
 | `native/patches/` | Patches applied to libwebrtc; `libmediasoupclient/` to libmediasoupclient |
 | `native/tests/app_audio_mix_test.cc` | The source-audio mix against simulated sound cards whose clocks are off; plain C++, built and run by `core/tests/voice.rs` with the host's compiler |
 | `native/tests/pipewire_chunk_test.cc` | Application sound on Linux stays inside PipeWire's buffer whatever offset and size a chunk carries; plain C++, built and run by `core/tests/voice.rs` like the mix test |
@@ -35,9 +32,11 @@ app that still loads it only gets the notice to update
 | `core/tests/screen_capture.rs` | Screen capture through the portal, H264, mediasoup, native decode, and the screen as the web client shares it: VP8 in two simulcast layers (`GELABBER_TEST_SCREEN=1`); on Windows the primary monitor through Windows.Graphics.Capture as VP8 in two layers (`GELABBER_TEST_SCREEN_MONITOR=1`) |
 | `core/tests/voice.rs` | Microphone modes, RNNoise, DeepFilterNet3, device selection, Opus through mediasoup, playout (`GELABBER_TEST_AUDIO=1`) |
 | `i18n/` | Rust crate `gelabber-i18n`: the interface text in German and English, one catalog per namespace, and the check that no text is left outside them (docs/i18n.md) |
+| `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |
-| `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice and its "Server wechseln …" in the user menu, the references of the scenes `setup*`, `update-*` and those with `desktop` |
-| `packaging/native/` | The packages: `tarball.sh` (Linux), `windows/installer.nsi` (NSIS), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
+| `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
+| `packaging/native/` | The packages: `tarball.sh` and `check-core.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `build-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
+| `packaging/lint.sh` | shellcheck and PSScriptAnalyzer over the packaging scripts, as CI runs them (`--install <dir>` fetches the pinned versions) |
 | `packaging/arch/` | The pacman package `gelabber-desktop` (`arch/native/PKGBUILD`) and repository; see its README |
 | `packaging/icons/` | The app icon (`icon.png`, `icon.ico`) for the packages and the installer |
 | `packaging/updater.pub` | The public key updates are checked with (see "Updates") |
@@ -63,10 +62,7 @@ Server and settings: in the Tauri app's config directory
 `%APPDATA%\io.github.till-und-scholler-ai-slop.gelabber`), with its
 `desktop.json` (docs/native/platform.md). Server choice, first match wins:
 `--server <url>`, `GELABBER_SERVER`, `server` in `desktop.json`, else the
-setup screen. On the first start, while it has no `settings.json` of its
-own, it takes over `legacy-settings.json` (the Tauri app's export) and the
-files of earlier native builds in `~/.config/gelabber/`
-(`ui/src/platform/legacy.rs`). `GELABBER_SMOKE=<seconds>` makes the app end
+setup screen. `GELABBER_SMOKE=<seconds>` makes the app end
 after that long, with 0 once it painted its setup or login screen; CI's
 smoke tests use it.
 
@@ -76,10 +72,8 @@ else the system's (Linux: `LC_ALL`, then `LC_MESSAGES`, then `LANG`;
 Windows: the user's locale), else English. Signed in, it follows the
 account's language (`user.locale`): on sign-in, on the gateway frame `lc`
 and after a change under Einstellungen → Darstellung → Sprache, and keeps
-it in `settings.json` for the next start. Against a server older than
-v0.10 the account has no language, so the Sprache section is hidden and
-the device's choice stays. The text lives in the `gelabber-i18n` crate
-(`i18n/`); tests and the parity tool start in German.
+it in `settings.json` for the next start. The text lives in the
+`gelabber-i18n` crate (`i18n/`); tests and the parity tool start in German.
 
 Parity with the web client, against a seeded local stack (in `web/`:
 `node scripts/parity/seed.mjs`, then `node scripts/parity/shots.mjs <web-dir>`):
@@ -186,8 +180,8 @@ pwsh desktop\native\scripts\build-libwebrtc-windows.ps1 -Work C:\webrtc -Package
 $env:GELABBER_LIBWEBRTC_DIR = 'C:\libwebrtc-package'
 # MSVC's tools stop at 260 characters; the CMake and Meson trees are deep.
 $env:CARGO_TARGET_DIR = 'C:\t'
-# The C runtime linked statically, as in the release: without it the app
-# needs the Visual C++ redistributable.
+# The C runtime linked statically, as in the release (desktop/native/windows-build.env):
+# without it the app needs the Visual C++ redistributable.
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
 cargo build --release --locked --manifest-path desktop\Cargo.toml -p gelabber-media-core
 cargo build --release --locked --manifest-path desktop\Cargo.toml -p gelabber
@@ -210,6 +204,13 @@ The installer, from what was just built, with NSIS (`makensis`): stage
 ```powershell
 makensis /DVERSION=<version> /DFILEVERSION=<x.y.z.0> /DSOURCE=<folder> /DOUTFILE=gelabber-native-windows-x64-setup.exe desktop\packaging\native\windows\installer.nsi
 ```
+
+`desktop\packaging\native\windows\build-installer.ps1` does both, as CI
+does, with `CARGO_TARGET_DIR`, `RUNNER_TEMP` (the staging folder's parent),
+`GITHUB_STEP_SUMMARY` and `DESKTOP_VERSION`
+(`desktop/packaging/native/version.sh`) set. The other scripts there are
+CI's checks of what was built: `check-binaries.ps1` (dumpbin), and
+`install-test.ps1`, which installs into the account it runs in.
 
 `<version>` is the one of `desktop/Cargo.toml`. CI builds a release only
 when its tag is that version (`v<version>`). The smoke test starts
@@ -238,11 +239,11 @@ puts the tests' mediasoup on it; the CI job tries which one works.
 |---|---|---|
 | Core: loopback call, video sinks; with their switches screen capture and voice | `cargo test --manifest-path desktop/Cargo.toml`; `GELABBER_TEST_SCREEN=1`, `GELABBER_TEST_AUDIO=1` inside `native/scripts/fake-desktop-session.sh`; on Windows `GELABBER_TEST_SCREEN_MONITOR=1` | CI, Linux and Windows (voice: Linux) |
 | App: starts, paints its setup screen and ends (`GELABBER_SMOKE`) | `packaging/native/smoke.sh <gelabber>`; on Windows the job starts `gelabber.exe` itself | CI, Linux (lavapipe under Xvfb, also the installed Arch package) and Windows |
-| Packages: names, files and arguments against the app and the Tauri app's installs | `python3 -m unittest discover -s desktop/packaging/tests` | CI |
+| Packages: names, files and arguments against the app and the Tauri app's installs | `python3 -m unittest discover -s desktop/packaging/tests`, with the pinned PyYAML as [AGENTS.md](../AGENTS.md#commands) installs it (`PYTHONPATH`) | CI |
 | Install, update and removal: Windows (the setup, then again as the updater runs it, then the uninstaller), Arch (`pacman -S`, a newer pkgrel with `-Syu`, `-Rns`, `install.sh`) | job `core-windows` (after merge), `packaging/arch/repo.sh test` | CI |
-| Native client calls (gelabber-call): a call on the seeded stack with Chromium people from `web/scripts/parity/call.mjs`, without devices (`GELABBER_FAKE_MEDIA=1`: dummy audio, test pattern camera and Live; speaking from the received bitrate, the own meter beeping like Chromium's fake microphone) | `GELABBER_TEST_SERVER=http://127.0.0.1:5180 cargo test -p gelabber-call --features media --test live -- --ignored` | **only locally** |
-| Native client voice end to end (gelabber-ui): the real app in egui_kittest joins, mutes, deafens, turns the camera on, draws Jonas' camera, switches Raster/Fokus/Kino, fails Go Live without a portal (`GELABBER_FAKE_SCREEN=0`), watches a Live and sets a volume, checked in the Chromium people's pages (`ui/tests/voice_observer.mjs`) | `GELABBER_TEST_SERVER=http://127.0.0.1:5180 cargo test -p gelabber-ui --features media --test voice_live -- --ignored` | **only locally** |
-| Third-party notices | `python3 -m unittest discover -s desktop/packaging/tests`, `packaging/third-party-notices.py --check` | CI |
+| Against a seeded stack (API, media server, Vite and `web/scripts/parity/seed.mjs`): the client's sign-in, workspace, messages, typing, presence, kick, attachments, reconnect and account switch (`client/tests/live.rs`); signed in after a restart (`ui`, `platform::session`); a native call with Chromium people from `web/scripts/parity/call.mjs` without devices (`GELABBER_FAKE_MEDIA=1`: dummy audio, test pattern camera and Live; speaking from the received bitrate), with mute, camera, reconnect, Live and watching (`call/tests/live.rs`) | `GELABBER_TEST_SERVER=http://127.0.0.1:5180 desktop/live-tests.sh`; with the stack started and seeded too: `desktop/live-stack.sh <logs> [<tag> <web>]` | CI after merges (`e2e-extended.yml`, job `desktop-live`), against a server of this tree and against the previous minor's newest release (the release `.github/workflows/scripts/previous_release.sh` names: its published API and media images, and its web client, seed and `call.mjs` with its Playwright's Chromium; the desktop tests and the fixture file the seed writes are this tree's), as the app supports both |
+| The client's models against the API's answers, recorded into `client/tests/fixtures/` from a freshly seeded parity stack whose API runs with the parity environment only (a GIF key, mail, TURN or other operators change the answers). `models.rs` fails on a fixture that differs from its hash in `recorded.json`, a guard against stray edits, not a lock. Ids and times are stable placeholders (times keep their order and carry microseconds, as the server's do), so recording again changes little more than what changed: invite codes, the CSRF token, the media ticket, the presigned link and the order of a reaction's users still change every time; `recorded.json` names the recorder's tree and the commit the API was built from (`GELABBER_API_BUILD=<commit>` when recording; the recorder checks it is a commit). `--check` compares keys and value types, not values: it fails when the API no longer sends a key or type a fixture holds, and warns when it sends a new one. Gateway frames are compared per kind: `op` and `t`, an `e` on a channel or on the server, a `p` snapshot or update; the elements of other lists are pooled, so a key that only some of them carry (a message's reply) is checked only as a whole. Shapes every recording leaves empty are never compared (message attachments, `ice_servers`, `customThemes`) | `cargo test -p gelabber-client --test models`; record with `node desktop/client/tests/record-fixtures.mjs http://127.0.0.1:5180`, compare with `--check` | CI on pull requests; `--check` after merges (`e2e-extended.yml`, job `desktop-live`) |
+| Third-party notices | `python3 -m unittest discover -s desktop/packaging/tests` (with the pinned PyYAML, as above), `packaging/third-party-notices.py --check` | CI |
 
 ## Third-party notices
 

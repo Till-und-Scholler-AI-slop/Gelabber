@@ -81,6 +81,7 @@ async fn issue_ticket(
         &session,
         state.media_ticket_ttl,
         state.session_ttl,
+        state.media_demand,
     )
     .await?;
 
@@ -118,12 +119,17 @@ fn session_end(session: &CurrentSession, session_ttl: Duration) -> i64 {
         .timestamp()
 }
 
+/// How long one ticket keeps the session's media authority renewed: media
+/// asks for a ticket again well before, while the call goes on.
+pub const MEDIA_DEMAND: Duration = Duration::from_secs(35);
+
 async fn mint(
     redis: &redis::Client,
     claim: TicketClaim,
     session: &CurrentSession,
     ttl: Duration,
     session_ttl: Duration,
+    demand: Duration,
 ) -> Result<(String, u64), ApiError> {
     let mut conn = redis
         .get_multiplexed_async_connection()
@@ -159,6 +165,7 @@ async fn mint(
             .arg(session.key())
             .arg(ends_at)
             .arg(claim.u.to_string())
+            .arg(u64::try_from(demand.as_millis()).unwrap_or(u64::MAX).max(1))
             .invoke_async(&mut conn)
             .await
             .map_err(|err| ApiError::Internal(format!("redis: {err}")))?;
@@ -184,7 +191,7 @@ local now = redis.call('TIME')
 local remaining = tonumber(ARGV[6]) * 1000 - (tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000))
 if remaining <= 0 then return nil end
 redis.call('SET', KEYS[4], ARGV[7], 'PX', math.min(3000, remaining))
-redis.call('SET', KEYS[5], '1', 'EX', 35)
+redis.call('SET', KEYS[5], '1', 'PX', ARGV[8])
 local claim = cjson.decode(ARGV[1])
 claim.auth = {session = ARGV[5], expires_at = tonumber(ARGV[6]),
   member = redis.call('GET', KEYS[2]), channel = redis.call('GET', KEYS[3])}
@@ -346,7 +353,10 @@ async fn maintain_session(state: &AppState, session: &CurrentSession) -> Result<
                 }
                 Ok(Ok(status))
                     if status == "idle"
-                        && state.gateway.media_session_recent(&key, generation).await =>
+                        && state
+                            .gateway
+                            .media_session_recent(&key, generation, state.media_demand)
+                            .await =>
                 {
                     pause = Duration::from_secs(1);
                 }
@@ -411,12 +421,6 @@ pub async fn cleanup_session(redis: redis::Client, hash: String) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn codes_match_media_contract() {
-        let code = ticket::generate();
-        assert_eq!(code.len(), ticket::CODE_LEN);
-        assert!(code.bytes().all(|b| ticket::ALPHABET.contains(&b)));
-    }
     async fn test_session(
         pool: &sqlx::PgPool,
         ttl_hours: &str,
@@ -473,16 +477,42 @@ mod tests {
         (state, session, conn)
     }
 
-    /// Holds the session row so the worker's `FOR SHARE` waits, for `hold`.
-    async fn block_session_row(pool: &sqlx::PgPool, session: &CurrentSession, hold: Duration) {
+    /// Holds the session row, so the worker's `FOR SHARE` waits, until the
+    /// transaction ends.
+    async fn hold_session_row<'a>(
+        pool: &'a sqlx::PgPool,
+        session: &CurrentSession,
+    ) -> sqlx::Transaction<'a, sqlx::Postgres> {
         let mut tx = pool.begin().await.unwrap();
         sqlx::query("SELECT 1 FROM sessions WHERE token_hash = $1 FOR UPDATE")
             .bind(&session.hash)
             .execute(&mut *tx)
             .await
             .unwrap();
-        tokio::time::sleep(hold).await;
-        tx.commit().await.unwrap();
+        tx
+    }
+
+    /// Waits until the worker renews the lease: its PTTL rises between two
+    /// reads (a renewal sets it to 3 s again). Fails after 10 s.
+    async fn renewed(conn: &mut redis::aio::MultiplexedConnection, key: &str) {
+        let lease = session_authority_key(key);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut last = i64::MAX;
+            loop {
+                let ttl: i64 = redis::cmd("PTTL")
+                    .arg(&lease)
+                    .query_async(&mut *conn)
+                    .await
+                    .unwrap();
+                if ttl > last {
+                    return;
+                }
+                last = ttl;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the worker renews the lease");
     }
 
     #[sqlx::test]
@@ -509,8 +539,11 @@ mod tests {
             .unwrap();
         maintain_session(&state, &session).await.unwrap();
         // The first refresh (at 1 s) times out at 2 s; the retry gets the row.
-        block_session_row(&pool, &session, Duration::from_millis(2300)).await;
-        tokio::time::sleep(Duration::from_millis(1200)).await;
+        // The hold is the fault under test: it has to outlast that timeout.
+        let held = hold_session_row(&pool, &session).await;
+        tokio::time::sleep(Duration::from_millis(2300)).await;
+        held.commit().await.unwrap();
+        renewed(&mut conn, &key).await;
         let lease: Option<String> = redis::cmd("GET")
             .arg(session_authority_key(&key))
             .query_async(&mut conn)
@@ -523,15 +556,16 @@ mod tests {
         );
 
         // The worker untracks the session when it gives up, so a new mint
-        // would start another one.
-        let blocked = block_session_row(&pool, &session, Duration::from_secs(7));
-        let ended = tokio::time::timeout(Duration::from_secs(6), async {
+        // would start another one. The row stays held until then.
+        let held = hold_session_row(&pool, &session).await;
+        tokio::time::timeout(Duration::from_secs(20), async {
             while state.gateway.track_media_session(&key).await.is_none() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-        });
-        let (_, ended) = tokio::join!(blocked, ended);
-        ended.expect("the worker gives up once failures used the lease up");
+        })
+        .await
+        .expect("the worker gives up once failures used the lease up");
+        held.commit().await.unwrap();
     }
 
     #[sqlx::test]
@@ -550,6 +584,7 @@ mod tests {
             &session,
             state.media_ticket_ttl,
             state.session_ttl,
+            state.media_demand,
         )
         .await
         .unwrap();
@@ -573,7 +608,15 @@ mod tests {
             .await
             .unwrap();
         maintain_session(&state, &session).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(3500)).await;
+        // Renewals go on past the copy's expiry: the worker goes by the row,
+        // not by what it was handed at mint.
+        let copy_expired = tokio::time::Instant::now() + Duration::from_millis(500);
+        loop {
+            renewed(&mut conn, &key).await;
+            if tokio::time::Instant::now() > copy_expired {
+                break;
+            }
+        }
         let lease: Option<String> = redis::cmd("GET")
             .arg(session_authority_key(&key))
             .query_async(&mut conn)

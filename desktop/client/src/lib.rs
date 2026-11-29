@@ -77,6 +77,8 @@ struct Inner {
     runtime: Option<tokio::runtime::Runtime>,
     http: Http,
     busy: AtomicUsize,
+    /// Timers set for later work (a retry, a debounce), see [`Client::scheduled`].
+    scheduled: AtomicUsize,
     repaint: RwLock<Option<Repaint>>,
     voice_hook: RwLock<Option<VoiceHook>>,
     voice_jobs: Mutex<Option<tokio::sync::mpsc::UnboundedSender<VoiceJob>>>,
@@ -117,6 +119,17 @@ impl Drop for Inner {
     }
 }
 
+/// A timer of [`Client::scheduled`], counted until it drops.
+pub(crate) struct Timer(Weak<Inner>);
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.scheduled.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
 /// Cheap to clone; all clones share one connection, cookie jar and state.
 #[derive(Clone)]
 pub struct Client {
@@ -138,6 +151,7 @@ impl Client {
                 runtime: Some(runtime),
                 http,
                 busy: AtomicUsize::new(0),
+                scheduled: AtomicUsize::new(0),
                 repaint: RwLock::new(None),
                 voice_hook: RwLock::new(None),
                 voice_jobs: Mutex::new(None),
@@ -243,6 +257,19 @@ impl Client {
     /// True while any request started through [`Self::spawn`] is running.
     pub fn busy(&self) -> bool {
         self.inner.busy.load(Ordering::Acquire) > 0
+    }
+
+    /// Timers set for later work that have not finished it yet: a session
+    /// check's or a resync's retry, the unread counts' debounce. The app's
+    /// tests wait for them as for a request; the UI does not show them.
+    pub fn scheduled(&self) -> usize {
+        self.inner.scheduled.load(Ordering::Acquire)
+    }
+
+    /// Counts a timer in [`Self::scheduled`] until the returned guard drops.
+    pub(crate) fn timer(&self) -> Timer {
+        self.inner.scheduled.fetch_add(1, Ordering::AcqRel);
+        Timer(self.weak())
     }
 
     /// Runs `work` on the client runtime, counted by [`Self::busy`], and
@@ -475,7 +502,11 @@ mod tests {
         let key = format!("server:{id}");
         let wait = |done: &dyn Fn() -> bool| {
             let start = Instant::now();
-            while !done() && start.elapsed() < std::time::Duration::from_secs(5) {
+            while !done() {
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(5),
+                    "waited 5 s"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         };
@@ -521,8 +552,9 @@ mod tests {
         client.open_server(id);
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert_eq!(loads(), 0);
-        let old = Instant::now().checked_sub(std::time::Duration::from_secs(61));
-        let Some(old) = old else { return };
+        let old = Instant::now()
+            .checked_sub(std::time::Duration::from_secs(61))
+            .expect("a monotonic clock older than 61 s: run it again in a minute");
         client.write(|s| s.server_fetched.insert(id, old));
         for _ in 0..5 {
             client.open_server(id);
@@ -549,7 +581,7 @@ mod tests {
             s.session = Session::Authenticated(Box::new(
                 serde_json::from_value(serde_json::json!({
                     "id": me, "email": "ich@example.test", "name": "Ich",
-                    "created_at": "2026-10-01T00:00:00Z",
+                    "created_at": "2026-10-01T00:00:00Z", "locale": "de",
                 }))
                 .unwrap(),
             ));

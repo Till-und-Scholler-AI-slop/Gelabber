@@ -193,6 +193,7 @@ export function configureVoice(next: Partial<VoiceDeps>): void {
       next.fetchTicket ?? voice.deps?.fetchTicket ?? requestMediaTicket,
     openMedia: next.openMedia ?? voice.deps?.openMedia ?? openMediaSocket,
     onError: next.onError ?? voice.deps?.onError ?? notifyError,
+    random: next.random ?? voice.deps?.random ?? Math.random,
   };
   ensureBound();
 }
@@ -210,6 +211,7 @@ function ensureBound(): void {
       fetchTicket: requestMediaTicket,
       openMedia: openMediaSocket,
       onError: notifyError,
+      random: Math.random,
     };
   }
   gateway.onSig(onSig);
@@ -1525,8 +1527,7 @@ export function setLiveViewMode(
   if (state.sourceWatchSupported) sendViewMode(userId, mode);
 }
 
-/** A gateway from before GEL-32 does not know the choice: the Live then
- * plays as its owner set it. */
+/** Best effort: without an answer the Live plays as its owner set it. */
 function sendViewMode(userId: string, mode: LiveViewMode | null): void {
   void voice.seat
     .request("viewMode", { u: userId, sharp: mode ? mode === "sharp" : null })

@@ -22,6 +22,7 @@ const user = {
   id: "retention-user",
   name: "R",
   email: "r@example.test",
+  locale: "de",
   avatar_url: null,
   created_at: "2026-09-28T00:00:00Z",
 };
@@ -33,6 +34,10 @@ function row(channel: string, n: number): Message {
     content: "x".repeat(1000),
     created_at: new Date(Date.UTC(2026, 8, 28, 9, 0, 0, n)).toISOString(),
     edited_at: null,
+    reactions: [],
+    mentions: [],
+    mention_everyone: false,
+    revision: 1,
     attachments: [],
   };
 }
@@ -122,11 +127,14 @@ describe("bounded live message retention", () => {
   });
 
   it("bounds tombstones and the floors of open channels", async () => {
+    // Enough rows to cross the limit in every channel, and no more: each
+    // event is real cache work.
+    const rows = ENTITY_LIMIT + 100;
     for (const channel of ["a", "b", "c"]) {
       await client.fetchInfiniteQuery(options(channel));
-      for (let n = 0; n < 2_000; n++) create(channel, n);
+      for (let n = 0; n < rows; n++) create(channel, n);
     }
-    for (let n = 0; n < 2_000; n++) event("d", row("idle", n));
+    for (let n = 0; n < rows; n++) event("d", row("idle", n));
     expect(retainedEntityCount(client)).toBeLessThanOrEqual(4 * ENTITY_LIMIT);
   });
 

@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use gelabber_api::AppState;
 use gelabber_api::account::deletion;
 use gelabber_api::mail::Mailer;
@@ -13,15 +13,12 @@ use gelabber_api::storage::StoreError;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use uuid::Uuid;
 
 use common::Client;
+use common::ws::{self, connect, until};
 
 const PASSWORD: &str = "password123";
-
-type Ws =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn signed_up(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
@@ -99,22 +96,51 @@ async fn post(client: &mut Client, channel_id: &str, body: Value) -> Value {
     res.body
 }
 
-/// Runs purge passes until the account's row is gone (the app's own worker
-/// may get there first).
-async fn purged(state: &AppState, user_id: Uuid) {
-    for _ in 0..500 {
-        deletion::purge_pending(state).await.unwrap();
-        let left: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)")
-            .bind(user_id)
-            .fetch_one(&state.db)
-            .await
-            .unwrap();
-        if !left {
-            return;
+/// The purge and storage cleanup workers are off: the tests run their
+/// passes by hand ([`purged`], `cleanup::delete_pending`), so an account
+/// stays as phase one left it, and a queued object stays queued, until then.
+fn state(pool: PgPool) -> AppState {
+    let mut state = common::state(pool);
+    state.workers.account_purge = None;
+    state.workers.storage_cleanup = None;
+    state
+}
+
+fn ws_state(pool: PgPool) -> AppState {
+    let mut state = common::ws_state(pool);
+    state.workers.account_purge = None;
+    state.workers.storage_cleanup = None;
+    state
+}
+
+async fn serve(pool: PgPool) -> (std::net::SocketAddr, AppState) {
+    let state = ws_state(pool);
+    (common::serve_ws_state(state.clone()).await, state)
+}
+
+/// Waits until `mailer` has taken `count` mails, and returns them.
+async fn mails(mailer: &Mailer, count: usize) -> Vec<gelabber_api::mail::Sent> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while mailer.outbox().len() < count {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("account {user_id} was not purged");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{count} mails expected: {:?}", mailer.outbox()));
+    let sent = mailer.outbox();
+    assert_eq!(sent.len(), count, "{sent:?}");
+    sent
+}
+
+/// One purge pass removes the account's row.
+async fn purged(state: &AppState, user_id: Uuid) {
+    deletion::purge_pending(state).await.unwrap();
+    let left: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert!(!left, "account {user_id} was not purged");
 }
 
 async fn count(pool: &PgPool, sql: &'static str, id: Uuid) -> i64 {
@@ -125,64 +151,9 @@ async fn count(pool: &PgPool, sql: &'static str, id: Uuid) -> i64 {
         .unwrap()
 }
 
-async fn socket(addr: std::net::SocketAddr, client: &Client) -> Ws {
-    let mut req = format!("ws://{addr}/ws").into_client_request().unwrap();
-    req.headers_mut().insert(
-        "cookie",
-        format!("{}={}", common::SESSION, client.jar[common::SESSION])
-            .parse()
-            .unwrap(),
-    );
-    let (ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
-    ws
-}
-
-/// The next frame `want` accepts, answering heartbeats on the way.
-async fn next_frame(ws: &mut Ws, want: impl Fn(&Value) -> bool) -> Value {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if let Message::Text(raw) = ws.next().await.expect("open socket").expect("frame") {
-                let frame: Value = serde_json::from_str(&raw).unwrap();
-                if frame["op"] == "h" {
-                    ws.send(Message::Text(json!({ "op": "h" }).to_string().into()))
-                        .await
-                        .unwrap();
-                }
-                if want(&frame) {
-                    return frame;
-                }
-            }
-        }
-    })
-    .await
-    .expect("frame")
-}
-
-/// Whether the socket ends (or errors) within a few seconds.
-async fn closes(ws: &mut Ws) -> bool {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            match ws.next().await {
-                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return true,
-                Some(Ok(Message::Text(raw))) => {
-                    let frame: Value = serde_json::from_str(&raw).unwrap();
-                    if frame["op"] == "h" {
-                        let _ = ws
-                            .send(Message::Text(json!({ "op": "h" }).to_string().into()))
-                            .await;
-                    }
-                }
-                Some(Ok(_)) => {}
-            }
-        }
-    })
-    .await
-    .unwrap_or(false)
-}
-
 #[sqlx::test]
 async fn an_owner_is_told_which_servers_to_hand_over_first(pool: PgPool) {
-    let state = common::state(pool.clone());
+    let state = state(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
     let home = create_server(&mut ada, "Wohnzimmer").await;
@@ -221,7 +192,7 @@ async fn an_owner_is_told_which_servers_to_hand_over_first(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_wrong_password_is_refused_and_counts_like_a_failed_login(pool: PgPool) {
-    let state = common::state(pool);
+    let state = state(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
 
     let res = delete_me(&mut ada, json!({})).await;
@@ -248,7 +219,7 @@ async fn a_wrong_password_is_refused_and_counts_like_a_failed_login(pool: PgPool
 
 #[sqlx::test]
 async fn deleting_ends_every_session_and_leaves_every_server_at_once(pool: PgPool) {
-    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let (addr, state) = serve(pool.clone()).await;
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut ada_phone = signed_in(&state, "ada@example.com").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
@@ -258,16 +229,16 @@ async fn deleting_ends_every_session_and_leaves_every_server_at_once(pool: PgPoo
     join(&mut ada, &code).await;
     let ada_id = ada.user_id().to_owned();
 
-    let mut bob_ws = socket(addr, &bob).await;
+    let mut bob_ws = connect(addr, &bob).await;
     bob_ws
         .send(Message::Text(
             json!({ "op": "s", "s": server_id }).to_string().into(),
         ))
         .await
         .unwrap();
-    next_frame(&mut bob_ws, |f| f["op"] == "ok").await;
-    let mut phone_ws = socket(addr, &ada_phone).await;
-    next_frame(&mut phone_ws, |f| f["op"] == "h" || f["op"] == "hello").await;
+    until(&mut bob_ws, |f| f["op"] == "ok").await;
+    let mut phone_ws = connect(addr, &ada_phone).await;
+    until(&mut phone_ws, |f| f["op"] == "h" || f["op"] == "hello").await;
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
@@ -281,7 +252,7 @@ async fn deleting_ends_every_session_and_leaves_every_server_at_once(pool: PgPoo
     assert!(!ada.jar.contains_key(common::SESSION));
 
     // Members see the person leave.
-    let frame = next_frame(&mut bob_ws, |f| f["op"] == "e" && f["d"]["k"] == "x").await;
+    let frame = until(&mut bob_ws, |f| f["op"] == "e" && f["d"]["k"] == "x").await;
     assert_eq!(frame["t"], "d", "{frame}");
     assert_eq!(frame["s"], server_id.as_str(), "{frame}");
     assert_eq!(frame["i"], ada_id.as_str(), "{frame}");
@@ -297,7 +268,7 @@ async fn deleting_ends_every_session_and_leaves_every_server_at_once(pool: PgPoo
     assert!(!members.contains(&ada_id.as_str()), "{members:?}");
 
     // The other device is signed out and its socket closed.
-    assert!(closes(&mut phone_ws).await, "the phone's socket stays open");
+    ws::closed(&mut phone_ws).await;
     let res = ada_phone.send(Method::GET, "/api/me", None).await;
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);
     // Nobody can sign in, read the card or open a DM any more.
@@ -319,7 +290,7 @@ async fn deleting_ends_every_session_and_leaves_every_server_at_once(pool: PgPoo
 #[sqlx::test]
 async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
-    let state = common::state(pool.clone());
+    let state = state(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
     let mut cara = signed_up(&state, "cara@example.com", "Cara").await;
@@ -472,19 +443,17 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
                 .unwrap();
         assert_eq!(reserved, Some(0), "{key}");
     }
-    // Every object is deleted by the storage worker.
+    // One pass of the storage worker deletes every object that is due.
+    gelabber_api::attachments::cleanup::delete_pending(&state, 32)
+        .await
+        .unwrap();
     let avatar_key = avatar_url.trim_start_matches("/api/").to_owned();
     let banner_key = banner_url.trim_start_matches("/api/").to_owned();
     for key in [format!("att/{sent_file}"), avatar_key, banner_key] {
-        let mut gone = false;
-        for _ in 0..250 {
-            if matches!(state.store.head(&key).await, Err(StoreError::NotFound)) {
-                gone = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(gone, "{key} is still stored");
+        assert!(
+            matches!(state.store.head(&key).await, Err(StoreError::NotFound)),
+            "{key} is still stored"
+        );
     }
 
     // Bob's own message stays, without her reaction.
@@ -525,7 +494,7 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
 
 #[sqlx::test]
 async fn invites_go_at_once_and_the_address_is_free_after_the_purge(pool: PgPool) {
-    let state = common::state(pool);
+    let state = state(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
     let server = create_server(&mut bob, "Team").await;
@@ -558,7 +527,7 @@ async fn invites_go_at_once_and_the_address_is_free_after_the_purge(pool: PgPool
 
 #[sqlx::test]
 async fn a_dm_goes_on_both_sides_and_the_peer_is_told(pool: PgPool) {
-    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let (addr, state) = serve(pool.clone()).await;
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
@@ -575,15 +544,15 @@ async fn a_dm_goes_on_both_sides_and_the_peer_is_told(pool: PgPool) {
     post(&mut ada, &dm, json!({ "content": "hi" })).await;
     post(&mut bob, &dm, json!({ "content": "hey" })).await;
 
-    let mut bob_ws = socket(addr, &bob).await;
-    next_frame(&mut bob_ws, |f| f["op"] == "h" || f["op"] == "hello").await;
+    let mut bob_ws = connect(addr, &bob).await;
+    until(&mut bob_ws, |f| f["op"] == "h" || f["op"] == "hello").await;
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
     purged(&state, ada_id).await;
 
     // Delivered although Bob can no longer read the channel.
-    let frame = next_frame(&mut bob_ws, |f| f["op"] == "dm").await;
+    let frame = until(&mut bob_ws, |f| f["op"] == "dm").await;
     assert_eq!(frame["c"], dm.as_str(), "{frame}");
     let list = bob.send(Method::GET, "/api/dms", None).await;
     assert_eq!(list.status, StatusCode::OK);
@@ -601,7 +570,7 @@ async fn a_dm_goes_on_both_sides_and_the_peer_is_told(pool: PgPool) {
 
 #[sqlx::test]
 async fn the_purge_mails_the_old_address_in_its_language(pool: PgPool) {
-    let mut state = common::state(pool.clone());
+    let mut state = state(pool.clone());
     let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
     state.mail = Some(mailer.clone());
     // With mail on, a registration must be confirmed before it signs in.
@@ -609,6 +578,8 @@ async fn the_purge_mails_the_old_address_in_its_language(pool: PgPool) {
     ada.bootstrap().await;
     let res = ada.register("ada@example.com", PASSWORD, "Ada").await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    // The confirmation mail goes out in the background; it is the first.
+    mails(&mailer, 1).await;
     sqlx::query(
         "UPDATE users SET email_verified_at = now(), registration_pending = false, locale = 'en' \
          WHERE email = 'ada@example.com'",
@@ -619,27 +590,19 @@ async fn the_purge_mails_the_old_address_in_its_language(pool: PgPool) {
     let res = ada.login("ada@example.com", PASSWORD).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
-    let before = mailer.outbox().len();
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
     purged(&state, ada_id).await;
-    for _ in 0..200 {
-        if mailer.outbox().len() > before {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let sent = mailer.outbox();
+    let sent = mails(&mailer, 2).await;
     let last = sent.last().expect("a mail");
-    assert_eq!(sent.len(), before + 1, "{sent:?}");
     assert_eq!(last.to, "ada@example.com");
     assert_eq!(last.subject, "Your Gelabber account has been deleted");
 }
 
 #[sqlx::test]
 async fn an_account_without_a_password_confirms_with_its_address(pool: PgPool) {
-    let state = common::state(pool.clone());
+    let state = state(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
     sqlx::query("UPDATE users SET password_hash = NULL WHERE id = $1")
@@ -682,7 +645,7 @@ async fn an_account_without_a_password_confirms_with_its_address(pool: PgPool) {
 async fn a_provider_sign_in_does_not_find_an_account_under_deletion(pool: PgPool) {
     use gelabber_api::auth::oidc::link::{self, Identity, SignIn};
 
-    let state = common::state(pool.clone());
+    let state = state(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
     sqlx::query(
@@ -693,13 +656,6 @@ async fn a_provider_sign_in_does_not_find_an_account_under_deletion(pool: PgPool
     .execute(&pool)
     .await
     .unwrap();
-    // Keep the row from being purged while the lookups run.
-    let mut hold = pool.begin().await.unwrap();
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('account-purge'), hashtext($1::text))")
-        .bind(ada_id)
-        .execute(&mut *hold)
-        .await
-        .unwrap();
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
     let marked = count(
@@ -719,14 +675,13 @@ async fn a_provider_sign_in_does_not_find_an_account_under_deletion(pool: PgPool
     };
     let found = link::sign_in(&mut conn, &identity).await.unwrap();
     assert_eq!(found, SignIn::New { takeover: None });
-    hold.rollback().await.unwrap();
 }
 
 /// A server created while the deletion runs is either seen by it (409) or
 /// refused, never left owned by a deleted account.
 #[sqlx::test]
 async fn a_server_created_during_the_deletion_is_never_left_behind(pool: PgPool) {
-    let state = common::state(pool.clone());
+    let state = state(pool.clone());
     let ada = signed_up(&state, "ada@example.com", "Ada").await;
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
     let browser = |client: &Client| {
@@ -758,8 +713,8 @@ async fn a_server_created_during_the_deletion_is_never_left_behind(pool: PgPool)
             )
             .await
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!create.is_finished(), "the create waits for the row");
+    // The create waits for the row.
+    common::lock_waiters(&pool, 1).await;
     deleting.rollback().await.unwrap();
     let res = create.await.unwrap();
     // Rolled back, so this time the account is alive and the server made.
@@ -794,7 +749,7 @@ async fn a_server_created_during_the_deletion_is_never_left_behind(pool: PgPool)
             )
             .await
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    common::lock_waiters(&pool, 1).await;
     deleting.commit().await.unwrap();
     let res = create.await.unwrap();
     assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
@@ -811,7 +766,7 @@ async fn a_server_created_during_the_deletion_is_never_left_behind(pool: PgPool)
 /// that waited for it then answers 409.
 #[sqlx::test]
 async fn a_deletion_waits_for_a_server_being_created(pool: PgPool) {
-    let state = common::state(pool.clone());
+    let state = state(pool.clone());
     let ada = signed_up(&state, "ada@example.com", "Ada").await;
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
 
@@ -831,8 +786,8 @@ async fn a_deletion_waits_for_a_server_being_created(pool: PgPool) {
     deleter.csrf = ada.csrf.clone();
     let delete =
         tokio::spawn(async move { delete_me(&mut deleter, json!({ "password": PASSWORD })).await });
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(!delete.is_finished(), "the deletion waits for the row");
+    // The deletion waits for the row.
+    common::lock_waiters(&pool, 1).await;
     creating.commit().await.unwrap();
     let res = delete.await.unwrap();
     assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
@@ -847,7 +802,7 @@ async fn a_deletion_waits_for_a_server_being_created(pool: PgPool) {
 async fn a_released_reservation_needs_no_ledger_row(pool: PgPool) {
     use gelabber_api::attachments::cleanup;
 
-    let state = common::state(pool.clone());
+    let state = state(pool.clone());
     let uploader = Uuid::new_v4();
     for key in ["att/orphan", "att/reserved"] {
         state
@@ -878,18 +833,18 @@ async fn a_released_reservation_needs_no_ledger_row(pool: PgPool) {
             .unwrap()
         }
     };
-    let mut deleted = false;
-    for _ in 0..100 {
-        cleanup::delete_pending(&state, 32).await.unwrap();
-        if !queued("att/orphan").await {
-            deleted = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(deleted, "the queued object was not deleted");
-    // Past its retry delay, the reserved one is still waiting.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    cleanup::delete_pending(&state, 32).await.unwrap();
+    assert!(
+        !queued("att/orphan").await,
+        "the queued object was not deleted"
+    );
+    // Tried again once its retry delay is over, the reserved one still waits.
+    sqlx::query(
+        "UPDATE storage_cleanup SET next_attempt = now() WHERE object_key = 'att/reserved'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     cleanup::delete_pending(&state, 32).await.unwrap();
     assert!(queued("att/reserved").await);
     assert!(state.store.fetch("att/reserved").await.is_ok());
@@ -900,7 +855,7 @@ async fn a_released_reservation_needs_no_ledger_row(pool: PgPool) {
 /// the smaller count. A declined request stays until the purge.
 #[sqlx::test]
 async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
-    let mut state = common::ws_state(pool.clone());
+    let mut state = ws_state(pool.clone());
     state.directory = true;
     let addr = common::serve_ws_state(state.clone()).await;
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -932,12 +887,12 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
     .await
     .unwrap();
 
-    let mut ada_ws = socket(addr, &ada).await;
+    let mut ada_ws = connect(addr, &ada).await;
     ada_ws
         .send(Message::Text(json!({ "op": "h" }).to_string().into()))
         .await
         .unwrap();
-    next_frame(&mut ada_ws, |f| f["op"] == "h").await;
+    until(&mut ada_ws, |f| f["op"] == "h").await;
     let res = lena
         .send(
             Method::POST,
@@ -946,19 +901,12 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let frame = next_frame(&mut ada_ws, |f| f["op"] == "jq").await;
+    let frame = until(&mut ada_ws, |f| f["op"] == "jq").await;
     assert_eq!(frame, json!({ "op": "jq", "s": keller, "n": 1 }));
 
-    // Keep the row from being purged while the checks before the purge run.
-    let mut hold = pool.begin().await.unwrap();
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('account-purge'), hashtext($1::text))")
-        .bind(lena_id)
-        .execute(&mut *hold)
-        .await
-        .unwrap();
     let res = delete_me(&mut lena, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
-    let frame = next_frame(&mut ada_ws, |f| f["op"] == "jq").await;
+    let frame = until(&mut ada_ws, |f| f["op"] == "jq").await;
     assert_eq!(frame, json!({ "op": "jq", "s": keller, "n": 0 }));
     let res = ada
         .send(
@@ -980,7 +928,6 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
         left,
         vec![(Uuid::parse_str(&werkstatt).unwrap(), "declined".to_owned())]
     );
-    hold.rollback().await.unwrap();
 }
 
 /// Feedback outlives its sender's account (#542): the entry stays for the
@@ -988,7 +935,7 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
 /// account leaves its replies as operator replies without an author.
 #[sqlx::test]
 async fn feedback_stays_unlinked_and_its_image_is_queued(pool: PgPool) {
-    let mut state = common::state(pool.clone());
+    let mut state = state(pool.clone());
     state.operators = std::sync::Arc::new(std::collections::HashSet::from([
         "lena@example.com".to_owned(),
         "max@example.com".to_owned(),

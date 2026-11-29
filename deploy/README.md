@@ -66,16 +66,16 @@ If the proxy in front instead writes a port into `Host` that the browser does no
 Since v0.8 it also limits where the app may load from and connect to, once the web container knows the MinIO origin. `compose.yaml` hands it `MINIO_PUBLIC_ENDPOINT`, the same value the API signs upload and attachment links with, and the policy then adds:
 
 - `default-src 'self'`
-- `connect-src 'self' <MinIO origin> ipc: http://ipc.localhost`: the API, the gateway and media WebSockets, presigned uploads, and the desktop app's native part (`ipc:` on Linux, `http://ipc.localhost` on Windows)
+- `connect-src 'self' <MinIO origin>`: the API, the gateway and media WebSockets, presigned uploads
 - `img-src 'self' data: blob: https: <MinIO origin>`: attachments, upload previews, and link avatars, which may sit on any https host
 - `media-src 'self' data: blob: <MinIO origin>`: video and audio attachments, call sounds, microphone test clips
 - `style-src 'self' 'unsafe-inline'`
 
-With `ATTACHMENT_DELIVERY=proxy` (see "Attachments through the API") the web container gets the same setting and the policy names no MinIO origin at all: `connect-src 'self' ipc: http://ipc.localhost`, `img-src 'self' data: blob: https:`, `media-src 'self' data: blob:`.
+With `ATTACHMENT_DELIVERY=proxy` (see "Attachments through the API") the web container gets the same setting and the policy names no MinIO origin at all: `connect-src 'self'`, `img-src 'self' data: blob: https:`, `media-src 'self' data: blob:`.
 
 The origin is scheme, host and port of `MINIO_PUBLIC_ENDPOINT`; the web container's log names it at startup. Without the variable, with a value no policy can name (an IPv6 address, a host with `_`) or with a web container from a `compose.yaml` before v0.8 (an update of the images alone), the policy keeps these directives out, as in v0.7.1, and the log says so. Set `MINIO_PUBLIC_ENDPOINT` in `.env`, not in the `api` service: a value only the API has breaks uploads and attachments in the browser with a Content-Security-Policy error in its console. After changing it, recreate `web` together with `api` (`docker compose up -d api web`).
 
-A policy you set for the app host on your own proxy is enforced in addition to this one: a request has to pass both. If it sets `connect-src` or `default-src`, it must let the desktop app reach its native part: add `ipc:` (Linux) and `http://ipc.localhost` (Windows) to `connect-src`, for example `connect-src 'self' ipc: http://ipc.localhost`. Without `connect-src`, `default-src` applies. Without these sources the app falls back to a slow path: it keeps working, but video in its tiles stays at 320×180 with 15 frames per second, and the tile reports "Geringe Bildqualität" (low picture quality) with the Content-Security-Policy as the reason. Browsers and the installed PWA are not affected. To drop the stack's policy, remove the header on your proxy: Caddy `header -Content-Security-Policy` in the app's site block, Nginx `proxy_hide_header Content-Security-Policy;`.
+A policy you set for the app host on your own proxy is enforced in addition to this one: a request has to pass both. The native desktop app (since 0.9) does not load the web client, so no policy affects it. To drop the stack's policy, remove the header on your proxy: Caddy `header -Content-Security-Policy` in the app's site block, Nginx `proxy_hide_header Content-Security-Policy;`.
 
 **Without the Compose Caddy:** the overlay publishes web/api/media (and MinIO) on loopback. Template: `deploy/compose/Caddyfile.homelab` (two active site blocks: app + MinIO).
 
@@ -198,8 +198,6 @@ Since #196 the API signs in to MinIO as a bucket-scoped user, not as root. `mini
 4. Check in the app that an existing attachment still loads and a new upload works.
 
 If `minio-init` fails (for example `MINIO_APP_PASSWORD` shorter than 8 characters), Compose has already removed the old API container and does not start the new one: Gelabber is down until you fix `.env` and run `docker compose up -d` again. `docker compose logs minio-init` names the cause. Changing `MINIO_APP_PASSWORD` later: edit `.env`, `docker compose up -d` (`minio-init` sets the new password, the API is recreated with it). Renaming `MINIO_APP_USER` leaves the old user in MinIO; remove it with `mc admin user remove` if you want. Links the API signed as root before the switch stay valid until they expire, because root still exists. A changed `MINIO_APP_PASSWORD` ends links signed with the old one at once: open pages show missing images until a reload, and uploads in flight fail once.
-
-Rollback to an API before v0.7 needs the old `compose.yaml` too (it reads only `MINIO_ROOT_*`); see "Rollout and rollback". The MinIO user can stay, it is unused then.
 
 ### MinIO on 443
 
@@ -652,11 +650,6 @@ separate gate: even additive SQL changes can fail on the SQLx migration
 ledger. That is why an image change does not replace the tested restore of the
 matching old DB/object store pair.
 
-The full local drill is described in [Upgrade/Storage/Restore](../docs/upgrade-storage-restore.md).
-It uses only its own throwaway containers and runs a real rollback to an old
-API binary; the older `deploy/tools/check-chat-migration-restore.py` stays available
-as a quick schema/data drill without object store or binary acceptance.
-
 ## PostgreSQL major upgrade
 
 A release that moves the bundled PostgreSQL to a new major version (v0.12.1:
@@ -727,7 +720,7 @@ The existing separate GitHub Actions layer caches for API and media stay. Cold b
 
 The slow local cache acceptance starts with `python3 backend/build/check-rust-cache.py --baseline-ref <commit-before-cache-change> --output /tmp/gelabber-rust-cache`. It checks source, shared, version and feature changes in buildx caches of their own and compares three different source rebuilds with the previous Dockerfiles. JSON and full logs contain the cache hits and the measured run times of the build stage, without image export; at least 20 percent improvement is checked. `--keep-images` then exports images from the unchanged source state for a separate readiness check. This runner belongs to local acceptance and does not run in CI.
 
-The Compose default is the published version `v0.14.0`. Existing release tags are not overwritten. MinIO independently uses the existing CE pin `RELEASE.2025-10-15T17-29-55Z`. Org packages can be private: `docker login ghcr.io` or build locally. All stack pins stay. The source build sets `CARGO_HTTP_CAINFO`. Behind a TLS-inspecting proxy the build stops when crates.io's certificate does not verify; `docker build --build-arg TRUST_PRESENTED_CRATES_CA=true` (or `docker compose build --build-arg TRUST_PRESENTED_CRATES_CA=true api media`) makes `backend/build/rust-build-ca.sh` trust the chain the proxy presents, for the build stage only.
+The Compose default is the published version `v0.14.1`. Existing release tags are not overwritten. MinIO independently uses the existing CE pin `RELEASE.2025-10-15T17-29-55Z`. Org packages can be private: `docker login ghcr.io` or build locally. All stack pins stay. The source build sets `CARGO_HTTP_CAINFO`. Behind a TLS-inspecting proxy the build stops when crates.io's certificate does not verify; `docker build --build-arg TRUST_PRESENTED_CRATES_CA=true` (or `docker compose build --build-arg TRUST_PRESENTED_CRATES_CA=true api media`) makes `backend/build/rust-build-ca.sh` trust the chain the proxy presents, for the build stage only.
 
 CI runs every area for each push to main, so that deploy/workflow changes have a definite CI SHA too. Pushes that arrive while a run is going wait in one queue, and GitHub keeps only the newest waiting run: the commits in between get no CI run and no images. A pull request runs only the areas its files touch (`.github/workflows/scripts/changes.py`); `ci-ok` sums them up. CI builds the touched images for a PR without pushing. The image workflow starts on main only after a successful `CI` push run of the same SHA; failed/cancelled CI starts no publish job.
 
@@ -742,9 +735,56 @@ Candidate sets are **not releases**. A finished hotfix gets a new workspace/Comp
 
 If an alias update was interrupted or was missing for an older release: start `Release` on **main** with its `tag` and `image_run_id` and turn on **refresh_latest_only**. That repairs only the aliases of the stable GitHub release currently published as latest, without builds, new releases or changes to fixed tags. For v0.2.5: `tag=v0.2.5`, `image_run_id=36549037951`. All four aliases are written one by one; on an error the workflow stays red and can be started again.
 
+## Supported upgrades
+
+An upgrade is supported from the previous minor version in one step: a
+v0.14 release from any v0.13 release (all patch releases of a minor version
+count as one). On an older version, upgrade through each minor version in
+between, to its latest patch release: from v0.12.1, for example, to v0.13.1,
+then to v0.14. The latest patch release of each minor version is in the
+[releases list](https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases).
+Read the upgrade notes of every release on the way.
+
+Before the first step:
+
+- **Find the running version.** `/health` and `/ready` do not report it.
+  Each published image carries it as a label:
+  `docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$(docker compose ps -q api)"`.
+  `docker compose images` shows the tag when the images are pinned by tag.
+- **Pause Watchtower**, or whatever else pulls `latest` for you, until the
+  last step is done. It would take the server straight to the newest
+  release, past the steps in between.
+- **Take a backup** as in "Backup". Going back means restoring it: once a
+  step has applied migrations, an older API does not start against the
+  database.
+
+Each step is one rollout as in "Rollout and rollback with exact digests",
+with that release's `image-set.env` (attached to its GitHub release) and
+the checkout at that release's tag: `compose.yaml` and the `Caddyfile`
+belong to the set and change from step to step too. Wait until `/ready`
+answers before the next step: the API applies the step's migrations when it
+starts.
+
+The data in the database is carried across a step by its migrations, which
+every later release keeps. Code that reads what an older version left
+elsewhere (Redis, a browser's storage, an app's settings) stays only as long
+as that step is supported.
+
+A server supports the web client and the desktop apps of its own minor
+version and of the one before. The web client comes with the server's
+image set. The desktop apps follow the newest release (the Windows app
+updates itself every 6 hours, Arch gets it with `pacman -Syu`), and the
+server's download links point at the newest release too, whatever version
+the server runs.
+An app works with servers one minor version apart from its own, either way,
+not further: so keep the server at most one minor version behind the newest
+release, or your users' apps move past what it supports.
+
 ## Rollout and rollback with exact digests
 
 After acceptance, download the set from the released release and archive it permanently with the deployment. For the first migration, record the previous set **actually running**: capture `docker compose images` / container inspect and registry digests; do not assume that an old mutable tag matches the running container. Save this old set as `previous.env` (all four image variables). Credentials stay in `.env` only, not in the manifest.
+
+The set pins MinIO by the digest the release was built with, so a later rebuild of the MinIO tag (its build image changed) does not reach a server that follows the set. `minio-init`'s `mc` is not in the set: it comes from its pinned tag, which is rebuilt the same way, so every release gets the newest `mc` build.
 
 ```bash
 cd deploy/compose
@@ -776,10 +816,10 @@ A `caddy reload` is not enough for this. The proxy mounts `./Caddyfile` as a sin
 
 **Do not run this step with the homelab overlay (`compose.homelab.yaml`, your own Caddy in front).** The overlay only puts the bundled `proxy` into the `bundled-caddy` profile; a service named explicitly starts anyway. `up … proxy` would therefore start the bundled Caddy on `${GELABBER_HTTP_BIND:-127.0.0.1}:${GELABBER_HTTP_PORT:-80}`: next to your own Caddy, which usually holds port 80 already (the start fails), or, with a wider `GELABBER_HTTP_BIND`, open on the network without TLS. Homelab operators instead carry the change from `deploy/compose/Caddyfile.homelab` (v0.6: `header_up Host {hostport}`) into their own Caddy's configuration and reload it there (v0.7.1: `header_up X-Forwarded-For {client_ip}` on the API upstreams; v0.8: the same line on the media upstream).
 
-**v0.4 → v0.3.1 does not work through an image change:** migrations
-0010/0011 change the SQLx migration ledger. Before starting v0.3.1, the
-PostgreSQL/MinIO snapshot pair backed up before the upgrade must be restored
-to tested targets. Changes since that backup are lost.
+**Going back over a migration does not work through an image change:** the
+older API does not start against the newer SQLx migration ledger. Restore
+the PostgreSQL/MinIO snapshot pair backed up before the upgrade to tested
+targets instead; changes since that backup are lost.
 
 Only with proven schema/ledger compatibility, use the archived previous
 complete API/web/media set (no single old media image):
@@ -790,7 +830,7 @@ docker compose --env-file .env --env-file previous.env pull --policy always api 
 docker compose --env-file .env --env-file previous.env up -d --no-deps --no-build --pull never --force-recreate minio minio-init api web media
 ```
 
-Here too the Caddyfile belongs to the set. The v0.6 Caddyfile (`{hostport}`) fits an API from 0.6 on: an older API compares `Origin` and `Host` literally and refuses every WebSocket handshake with 403 as soon as a proxy in front writes out the default port (`Host: example.com:443`). With the old Caddyfile the same configuration worked. For a rollback to 0.5.x, therefore also reset the checkout to the old tag and recreate the proxy as above, with `previous.env`; with the homelab overlay, restore the old line in your own Caddy instead. The same holds for `compose.yaml` from v0.7 on: it hands the API only the bucket-scoped MinIO user (#196), which an API before v0.7 does not read, so for a rollback below v0.7 reset the checkout to the old tag before the commands above (the old one has no `minio-init` service; drop it from the commands).
+Here too the Caddyfile and `compose.yaml` belong to the set: when the release you go back from changed them, reset the checkout to the previous release's tag before the commands above and recreate the proxy as above, with `previous.env`; with the homelab overlay, restore the old lines in your own Caddy instead.
 
 No `down -v`, do not delete or rename volumes: Postgres/MinIO data stays on the same volumes. An image rollback does **not** replace a database restore; before releases, migrations must be checked for backward compatibility and backups made. After incompatible migrations the separately tested restore is required. Readiness alone is not a media/storage acceptance.
 

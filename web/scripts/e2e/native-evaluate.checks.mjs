@@ -2,10 +2,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { nativeEvaluate, NativeInterfaceFailure } from "./native-evaluate.mjs";
-test("pending native evaluation is bounded, fails visibly, and never yields fabricated media data", async () => {
+test("pending native evaluation is bounded, fails visibly, and never yields fabricated media data", async (t) => {
+  // The mocked clock moves only on tick(): the evaluation stays pending for
+  // its whole budget and fails the moment the budget is spent, however
+  // slowly the machine runs.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   const actor = { page: { evaluate: () => new Promise(() => {}) } };
+  let outcome = "pending";
+  const evaluation = nativeEvaluate(actor, function sample() {}, undefined, 50);
+  evaluation.then(
+    () => (outcome = "resolved"),
+    () => (outcome = "rejected"),
+  );
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+  await settle();
+  t.mock.timers.tick(49);
+  await settle();
+  assert.equal(outcome, "pending", "the evaluation ended before its budget");
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(outcome, "rejected", "the evaluation outlived its budget");
   await assert.rejects(
-    nativeEvaluate(actor, function sample() {}, undefined, 2),
+    evaluation,
     (e) =>
       e instanceof NativeInterfaceFailure &&
       e.metrics.testError &&
@@ -161,6 +181,8 @@ function peerSnapshotFixture(peers) {
     document: { querySelectorAll: () => [] },
     setTimeout,
     clearTimeout,
+    // The sample reads the test's clock, mocked or not.
+    Date,
   });
   return vm.runInContext(`(${sample.toString()})`, context);
 }
@@ -193,7 +215,11 @@ test("actual sample skips native getters for an already closed peer", async () =
   assert.equal(calls, 0);
 });
 
-test("actual sample reports a close-racing pending getStats as unavailable and still samples the next live peer", async () => {
+test("actual sample reports a close-racing pending getStats as unavailable and still samples the next live peer", async (t) => {
+  // A mocked clock: the closing peer's stats wait runs out at exactly 45 of
+  // the 50 ms, and the live peer is sampled with 5 ms left, however slowly
+  // the machine runs.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const retired = {
     connectionState: "connected",
     getStats: () => {
@@ -213,9 +239,12 @@ test("actual sample reports a close-racing pending getStats as unavailable and s
     getSenders: () => [],
     getReceivers: () => [],
   };
-  const snapshot = await peerSnapshotFixture([retired, live])({
+  const pending = peerSnapshotFixture([retired, live])({
     deadlineEpochMs: Date.now() + 50,
   });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  t.mock.timers.tick(45);
+  const snapshot = await pending;
   assertUnavailableClosedPeer(snapshot.peers[0]);
   assert.equal(snapshot.peers[1].connection, "connected");
   assert.equal(liveCalls, 1);

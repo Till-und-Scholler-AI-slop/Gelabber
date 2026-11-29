@@ -761,15 +761,6 @@ mod tests {
         assert!(harness.query_by_label("Wechseln zu").is_none());
     }
 
-    /// Steps in real time for `ms` (requests go to another thread).
-    fn settle(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, ms: u64) {
-        let start = std::time::Instant::now();
-        while start.elapsed() < std::time::Duration::from_millis(ms) {
-            harness.step();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-
     /// A channel of a server whose detail fails to load: the shell and the
     /// chat page open the same view, so the failed load is not asked again
     /// and again (each flip of the view refetched it).
@@ -789,7 +780,7 @@ mod tests {
         let asked = || api.seen.lock().iter().filter(|r| **r == detail).count();
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         crate::app::testkit::wait_for(&mut harness, "the detail request", |_| asked() > 0);
-        settle(&mut harness, 1500);
+        crate::app::testkit::wait_until_idle(&mut harness);
         assert_eq!(asked(), 1, "{:?}", api.seen.lock());
     }
 
@@ -797,13 +788,17 @@ mod tests {
     /// panel and the server's overview.
     #[test]
     fn the_shell_speaks_english() {
-        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
+        use crate::app::testkit::{
+            FakeApi, HOME, english_account, launcher, wait_for_label, workspace,
+        };
         use crate::platform::paths::testing::TempConfig;
         use egui_kittest::kittest::Queryable;
 
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         let _config = TempConfig::new("shell-english");
-        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let api = FakeApi::start(true, |method, path, _| {
+            english_account(method, path).or_else(|| workspace(method, path))
+        });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut harness, "Overview");
         for label in ["Direct messages", "Add server", "Invite", "Settings"] {

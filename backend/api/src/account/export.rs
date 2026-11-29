@@ -60,11 +60,11 @@ use crate::avatars::ImageKind;
 use crate::error::ApiError;
 use crate::i18n::{self, Locale};
 use crate::mail::Mail;
-use crate::state::AppState;
+use crate::state::{AppState, Worker};
 use crate::storage::{ObjectStore, StoreError};
 
 /// How often the worker looks for work without being woken.
-const TICK: Duration = Duration::from_secs(5);
+pub(crate) const TICK: Duration = Duration::from_secs(5);
 /// Rows per database page.
 const PAGE: i64 = 500;
 /// Claims an export gets before it is `failed`.
@@ -86,17 +86,29 @@ pub struct ExportView {
 
 /// Starts the export worker once per process (see the module comment).
 pub fn start(state: AppState) {
+    let Some(tick) = state.workers.account_export else {
+        return;
+    };
     if state.export_worker_started.swap(true, Ordering::AcqRel) {
         return;
     }
     tokio::spawn(async move {
         while !state.db.is_closed() {
-            if let Err(err) = sweep(&state).await {
-                warn!(error = ?err, "export retention sweep failed");
-            }
+            let swept = match sweep(&state).await {
+                Ok(_) => true,
+                Err(err) => {
+                    warn!(error = ?err, "export retention sweep failed");
+                    false
+                }
+            };
             // One export at a time; after one, look for the next at once.
             let busy = match run_once(&state).await {
-                Ok(worked) => worked,
+                Ok(worked) => {
+                    if swept {
+                        state.worker_passes.finished(Worker::AccountExport);
+                    }
+                    worked
+                }
                 Err(err) => {
                     warn!(error = ?err, "export pass failed");
                     false
@@ -104,7 +116,7 @@ pub fn start(state: AppState) {
             };
             if !busy {
                 let wake = state.account_export.notified();
-                let _ = tokio::time::timeout(TICK, wake).await;
+                let _ = tokio::time::timeout(tick, wake).await;
             }
         }
     });
@@ -279,7 +291,7 @@ async fn publish(
     info!(%user_id, size, "data export ready");
 
     if let Some(mailer) = state.mail.clone() {
-        tokio::spawn(async move {
+        mailer.clone().spawn(async move {
             let mail = Mail::ExportReady { expires_at };
             match mailer.send(&email, &mail, locale).await {
                 Ok(()) => info!(%user_id, kind = mail.kind(), "account mail sent"),

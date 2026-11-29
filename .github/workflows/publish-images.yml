@@ -85,9 +85,7 @@ jobs:
           # The layer cache is the image's own buildcache tag: the registry
           # keeps it, where the Actions cache evicted it under its quota.
           # Only main writes it; pull requests read it.
-          cache-from: |
-            type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache
-            type=gha,scope=${{ matrix.name }}
+          cache-from: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache
           cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache,mode=max
       - name: Record digest
         env:
@@ -104,7 +102,8 @@ jobs:
   promote:
     needs: publish
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    # Up to 15 of them waiting for publish-minio.yml (minio_source.wait_for).
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: read

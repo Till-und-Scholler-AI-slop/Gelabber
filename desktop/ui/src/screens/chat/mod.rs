@@ -1004,13 +1004,10 @@ fn row_action(
                 name,
                 text,
             } => {
-                let content =
-                    client.with_state(|s| s.find_message(message).map(|m| m.content.clone()));
                 pane.alt = Some(alt_text::AltDialog::new(
                     alt_text::AltTarget::Sent {
                         message,
                         attachment,
-                        content,
                     },
                     &name,
                     text.as_deref(),
@@ -1437,11 +1434,10 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                 if let alt_text::AltTarget::Sent {
                     message,
                     attachment,
-                    content,
                 } = &dialog.target
                 {
                     let text = alt_text::normalised(&text).unwrap_or_default();
-                    client.edit_alt_text(*message, *attachment, content.as_deref(), &text);
+                    client.edit_alt_text(*message, *attachment, &text);
                     dialog.saving = true;
                 } else {
                     pane.alt = None;
@@ -1617,6 +1613,7 @@ mod tests {
 
 #[cfg(test)]
 mod page_tests {
+    use crate::app::testkit::{click, click_role};
     use egui_kittest::kittest::Queryable;
     use serde_json::json;
 
@@ -1652,6 +1649,146 @@ mod page_tests {
             }
             _ => workspace(method, path),
         }
+    }
+
+    /// A message event on #allgemein as the gateway sends it: `n` on the
+    /// stand-in gateway's epoch, the message as `d`.
+    fn created_event(n: u64, message: &serde_json::Value) -> serde_json::Value {
+        use crate::app::testkit::{ALLGEMEIN, EPOCH, HOME};
+        json!({"op": "e", "t": "c", "s": HOME, "c": ALLGEMEIN, "n": n, "ep": EPOCH,
+               "i": message["id"], "d": message, "r": message["revision"]})
+    }
+
+    /// The messages of #allgemein the stand-in holds: what the test sent or
+    /// pushed, as the API would have them.
+    type Kept = std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>;
+
+    /// The stand-in API with its gateway: Wohnzimmer, Lena may write, and
+    /// #allgemein's history is `kept`. A sent message joins `kept`.
+    fn live_api(kept: &Kept) -> FakeApi {
+        use crate::app::testkit::{ALLGEMEIN, LENA};
+        let kept = kept.clone();
+        FakeApi::with_gateway(true, move |method, path, body| match (method, path) {
+            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                let messages = kept.lock().clone();
+                Some(Reply::json(
+                    json!({"messages": messages, "has_more": false}),
+                ))
+            }
+            ("POST", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                let body: serde_json::Value = serde_json::from_str(body).ok()?;
+                let message = json!({
+                    "id": "00000000-0000-4000-8000-000000000201",
+                    "channel_id": ALLGEMEIN,
+                    "author": {"id": LENA, "name": "Lena", "avatar_url": null},
+                    "content": body["content"],
+                    "created_at": "2026-11-27T12:00:00Z",
+                    "edited_at": null,
+                    "revision": 1,
+                    "created_order": 1,
+                    "nonce": body["nonce"],
+                });
+                kept.lock().push(message.clone());
+                Some(Reply::json(message))
+            }
+            _ => {
+                let mut reply = workspace(method, path)?;
+                if let Some(list) = reply
+                    .body
+                    .get_mut("permissions")
+                    .and_then(|p| p.as_array_mut())
+                {
+                    list.push(json!("send_messages"));
+                }
+                Some(reply)
+            }
+        })
+    }
+
+    /// #allgemein open, its topic subscribed, and the round of recovery the
+    /// gateway's opening starts behind it: its requests are seen after
+    /// `GET /ws`, and idle waits for the rest of it.
+    fn open_live(api: &FakeApi) -> egui_kittest::Harness<'static, crate::setup::Launcher> {
+        use crate::app::testkit::{ALLGEMEIN, HOME, wait_until_idle};
+        let mut harness = launcher(api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(
+            &mut harness,
+            "the subscription and the recovery round",
+            |_| {
+                let seen = api.seen.lock();
+                let after = seen
+                    .iter()
+                    .position(|r| r == "GET /ws")
+                    .map_or(&seen[..0], |at| &seen[at..]);
+                api.gateway.subscribed(HOME, Some(ALLGEMEIN))
+                    && ["GET /servers", "GET /dms", "GET /messages/unread"]
+                        .iter()
+                        .all(|r| after.iter().any(|s| s == r))
+            },
+        );
+        wait_until_idle(&mut harness);
+        harness
+    }
+
+    /// Text typed into the composer and sent with Enter goes to the API and
+    /// shows once, also when the gateway brings it back to its author, as
+    /// the real one does (GEL-376).
+    #[test]
+    fn a_message_sent_through_the_app_shows_once() {
+        use crate::app::testkit::{ALLGEMEIN, wait_until_idle};
+        use egui::accesskit::Role;
+        let _config = TempConfig::new("send-message");
+        let kept = Kept::default();
+        let api = live_api(&kept);
+        let mut harness = open_live(&api);
+        click(&mut harness, "Nachricht an #allgemein");
+        harness.event(egui::Event::Text("Hallo aus der App".into()));
+        harness.key_press(egui::Key::Enter);
+        wait_for(&mut harness, "the message at the API", |_| {
+            !kept.lock().is_empty()
+        });
+        let message = kept.lock()[0].clone();
+        assert_eq!(message["content"], "Hallo aus der App");
+        assert!(message["nonce"].is_string(), "{message}");
+        api.gateway.push(created_event(1, &message));
+        // Frames come in order: once the next one is drawn, the echo was read.
+        let later = history_message(2, "Und noch eine");
+        kept.lock().push(later.clone());
+        api.gateway.push(created_event(2, &later));
+        wait_for_label(&mut harness, "Und noch eine");
+        wait_until_idle(&mut harness);
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Label, "Hallo aus der App")
+                .is_some()
+        );
+        // Drawn rows with one id share one node, so the count is the store's.
+        let id: uuid::Uuid = message["id"].as_str().expect("id").parse().expect("uuid");
+        let channel: uuid::Uuid = ALLGEMEIN.parse().expect("uuid");
+        let rows = harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .client()
+            .with_state(|s| {
+                s.messages(channel)
+                    .map_or(0, |h| h.messages.iter().filter(|m| m.id == id).count())
+            });
+        assert_eq!(rows, 1, "the sent message, once");
+    }
+
+    /// Another person's message arrives over the gateway while the channel
+    /// is open and is drawn (GEL-376).
+    #[test]
+    fn a_message_from_another_person_arrives_live() {
+        let _config = TempConfig::new("receive-message");
+        let kept = Kept::default();
+        let api = live_api(&kept);
+        let mut harness = open_live(&api);
+        let message = history_message(1, "Seid ihr heute Abend da?");
+        kept.lock().push(message.clone());
+        api.gateway.push(created_event(1, &message));
+        wait_for_label(&mut harness, "Seid ihr heute Abend da?");
     }
 
     /// `DmChannelPage`: the conversation's own fetch failed, so the page
@@ -1826,10 +1963,7 @@ mod page_tests {
         // while the window is in the background.
         let read = format!("PUT /channels/{ALLGEMEIN}/read");
         let marks = || api.seen.lock().iter().filter(|r| **r == read).count();
-        for _ in 0..20 {
-            harness.step();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::app::testkit::wait_until_idle(&mut harness);
         let before = marks();
         assert_eq!(before, 0);
         harness.input_mut().focused = true;
@@ -1878,7 +2012,7 @@ mod page_tests {
         harness.run_steps(4);
         // ↑ in the empty composer edits my last message.
         wait_for_label(&mut harness, "Nachricht an #allgemein");
-        harness.get_by_label("Nachricht an #allgemein").click();
+        click(&mut harness, "Nachricht an #allgemein");
         harness.run_steps(2);
         harness.key_press(egui::Key::ArrowUp);
         wait_for_label(&mut harness, "Speichern");
@@ -2021,9 +2155,7 @@ mod page_tests {
             "Zur Nachricht von Jonas: Film oder Spiel heute?",
         );
         harness.run_steps(2);
-        harness
-            .get_by_role_and_label(Role::Label, "Film oder Spiel heute?")
-            .click();
+        click_role(&mut harness, Role::Label, "Film oder Spiel heute?");
         let context = format!("GET /channels/{ALLGEMEIN}/messages/{hit}/context");
         wait_for(&mut harness, "the hit in its context", |_| {
             api.saw(&context)
@@ -2059,10 +2191,10 @@ mod page_tests {
         let home = crate::app::testkit::HOME;
         let mut harness = launcher(&api, &format!("/s/{home}/c/{spiele}"));
         wait_for_label(&mut harness, "Nachricht an #spiele");
-        harness.get_by_label("allgemein").click();
+        click(&mut harness, "allgemein");
         wait_for_label(&mut harness, "Nachricht an #allgemein");
         harness.run_steps(4);
-        harness.get_by_label("Emoji einfügen").click();
+        click(&mut harness, "Emoji einfügen");
         wait_for(&mut harness, "the picker", |h| {
             h.query_all_by_label("Emoji einfügen").count() > 1
         });
@@ -2087,6 +2219,9 @@ mod page_tests {
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         let _config = TempConfig::new("chat-english");
         let api = FakeApi::start(true, |method, path, _| {
+            if let Some(account) = crate::app::testkit::english_account(method, path) {
+                return Some(account);
+            }
             let mut reply = workspace(method, path)?;
             if let Some(list) = reply
                 .body
@@ -2104,7 +2239,7 @@ mod page_tests {
         harness.get_by_label("Search");
         assert!(harness.query_by_label("Nachricht an #allgemein").is_none());
         harness.run_steps(4);
-        harness.get_by_label("Insert emoji").click();
+        click(&mut harness, "Insert emoji");
         // The picker's title is the button's label.
         wait_for(&mut harness, "the picker", |h| {
             h.query_all_by_label("Insert emoji").count() > 1

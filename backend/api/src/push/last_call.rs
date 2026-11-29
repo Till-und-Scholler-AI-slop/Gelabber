@@ -18,13 +18,17 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use super::{Outcome, Payload, Target, navigate, send, settle};
-use crate::{error::ApiError, i18n, state::AppState};
+use crate::{
+    error::ApiError,
+    i18n,
+    state::{AppState, Worker},
+};
 
 /// How long before a session's end its subscriptions are told, at most.
 const AHEAD: Duration = Duration::from_secs(48 * 3600);
 
 /// How often sessions about to end are looked for.
-const SWEEP_EVERY: Duration = Duration::from_secs(15 * 60);
+pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(15 * 60);
 
 /// Subscriptions told per sweep step; the next step takes the rest.
 const SWEEP_BATCH: i64 = 200;
@@ -151,6 +155,9 @@ pub async fn sweep(state: &AppState) -> Result<usize, ApiError> {
 }
 
 pub fn start(state: AppState) {
+    let Some(every) = state.workers.last_call else {
+        return;
+    };
     let Some(push) = state.push.as_ref() else {
         return;
     };
@@ -163,15 +170,17 @@ pub fn start(state: AppState) {
     tokio::spawn(async move {
         // The first sweep waits a round: a starting process should not add to
         // the boot rush on the pool, and nothing here is urgent.
-        let first = tokio::time::Instant::now() + SWEEP_EVERY;
-        let mut tick = tokio::time::interval_at(first, SWEEP_EVERY);
+        let first = tokio::time::Instant::now() + every;
+        let mut tick = tokio::time::interval_at(first, every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
             if state.db.is_closed() {
                 break;
             }
-            round(&state).await;
+            if round(&state).await {
+                state.worker_passes.finished(Worker::LastCall);
+            }
         }
     });
 }
@@ -179,15 +188,15 @@ pub fn start(state: AppState) {
 /// One round of the worker: sweep steps while each settles a whole batch. A
 /// step that leaves some due again ends the round, and the next round tries
 /// them: with the push service down, the next step would only claim the same
-/// batch again, as fast as the service fails.
-pub async fn round(state: &AppState) {
+/// batch again, as fast as the service fails. False when a step failed.
+pub async fn round(state: &AppState) -> bool {
     loop {
         match sweep(state).await {
             Ok(n) if n as i64 >= SWEEP_BATCH => continue,
-            Ok(_) => break,
+            Ok(_) => return true,
             Err(error) => {
                 warn!(error = error.code(), "last call sweep failed");
-                break;
+                return false;
             }
         }
     }

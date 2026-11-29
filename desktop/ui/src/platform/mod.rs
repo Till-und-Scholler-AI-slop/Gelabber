@@ -8,7 +8,6 @@ pub mod aumid;
 pub mod files;
 pub mod idle;
 pub mod instance;
-pub mod legacy;
 pub mod notify;
 mod open;
 pub mod paths;
@@ -22,7 +21,6 @@ pub mod state;
 pub mod system_colors;
 pub mod tray;
 pub mod update;
-pub mod webview;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
@@ -735,9 +733,12 @@ mod tests {
         };
         pass(&mut platform, &mut app, egui::vec2(900.0, 700.0));
         assert_eq!(platform.stored.window.unwrap().width, 900.0);
-        std::thread::sleep(Duration::from_millis(600));
-        pass(&mut platform, &mut app, egui::vec2(1000.0, 700.0));
-        assert_eq!(platform.stored.window.unwrap().width, 1000.0);
+        // Real time is what is under test: the tick comes due on the
+        // platform's own clock while the input's time stays at 10 s.
+        crate::app::testkit::eventually("the tick on the platform's clock", || {
+            pass(&mut platform, &mut app, egui::vec2(1000.0, 700.0));
+            platform.stored.window.unwrap().width == 1000.0
+        });
         drop(config);
     }
 
@@ -850,7 +851,8 @@ pub(crate) mod testing {
     }
 
     /// A session bus of its own without service files, or none where
-    /// dbus-daemon is missing (headless CI).
+    /// dbus-daemon is not installed: the test then calls
+    /// `gelabber_testing::missing`. Any other failure fails the test.
     pub fn private_bus(name: &str) -> Option<(Daemon, String)> {
         const CONFIG: &str = r#"<busconfig>
           <type>session</type>
@@ -866,17 +868,28 @@ pub(crate) mod testing {
             "gelabber-ui-bus-{}-{name}.conf",
             std::process::id()
         ));
-        std::fs::write(&config, CONFIG).ok()?;
-        let mut daemon = Command::new("dbus-daemon")
+        std::fs::write(&config, CONFIG).expect("the bus configuration");
+        let spawned = Command::new("dbus-daemon")
             .arg(format!("--config-file={}", config.display()))
             .args(["--nofork", "--print-address"])
             .stdout(Stdio::piped())
-            .spawn()
-            .ok()?;
-        let output = daemon.stdout.take();
+            .spawn();
+        let mut daemon = match spawned {
+            Ok(daemon) => daemon,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(error) => panic!("dbus-daemon: {error}"),
+        };
+        let output = daemon.stdout.take().expect("piped");
         let daemon = Daemon(daemon);
         let mut address = String::new();
-        BufReader::new(output?).read_line(&mut address).ok()?;
+        BufReader::new(output)
+            .read_line(&mut address)
+            .expect("the bus address");
+        assert!(
+            !address.trim().is_empty(),
+            "dbus-daemon printed no address (it exited, or rejected {})",
+            config.display()
+        );
         let _ = std::fs::remove_file(config);
         Some((daemon, address.trim().to_owned()))
     }

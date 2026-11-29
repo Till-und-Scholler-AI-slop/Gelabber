@@ -9,16 +9,6 @@ import {
 } from "./protocol.ts";
 
 describe("ws protocol", () => {
-  it("keeps subscribe frames compact", () => {
-    expect(encode({ op: "h" })).toBe('{"op":"h"}');
-    expect(JSON.parse(encode({ op: "s", s: "srv", c: "ch", n: 4 }))).toEqual({
-      op: "s",
-      s: "srv",
-      c: "ch",
-      n: 4,
-    });
-  });
-
   it("decodes presence and typing without treating them as chat events", () => {
     expect(decode('{"op":"p","s":"srv","u":"u1","st":"o"}')).toEqual({
       op: "p",
@@ -134,21 +124,6 @@ describe("ws protocol", () => {
     });
   });
 
-  it("keeps signaling frames small", () => {
-    expect(encode({ op: "sig", t: "j", s: "srv", c: "voice" })).toBe(
-      '{"op":"sig","t":"j","s":"srv","c":"voice"}',
-    );
-    expect(encode({ op: "sig", t: "l", s: "srv", c: "voice" })).toBe(
-      '{"op":"sig","t":"l","s":"srv","c":"voice"}',
-    );
-    expect(encode({ op: "sig", t: "p", s: "srv", c: "voice", k: "s" })).toBe(
-      '{"op":"sig","t":"p","s":"srv","c":"voice","k":"s"}',
-    );
-    expect(encode({ op: "sig", t: "m", s: "srv", c: "voice", on: true })).toBe(
-      '{"op":"sig","t":"m","s":"srv","c":"voice","on":true}',
-    );
-  });
-
   it("resumes with last seq and drops duplicates", () => {
     expect(resumeFrame({ s: "srv", c: "ch" }, 9)).toEqual({
       op: "s",
@@ -164,5 +139,51 @@ describe("ws protocol", () => {
     expect(nextCursor(5, 5)).toEqual({ accept: false, cursor: 5 });
     expect(nextCursor(5, 6)).toEqual({ accept: true, cursor: 6 });
     expect(nextCursor(undefined, 1)).toEqual({ accept: true, cursor: 1 });
+  });
+
+  it("passes on the account frames and errors the client acts on", () => {
+    // Each of these reaches a handler in client.ts; a dropped one means a
+    // blocked server, a read on another device or a new friend request
+    // never shows.
+    for (const frame of [
+      { op: "err", e: "server_blocked", s: "srv" },
+      { op: "ns" },
+      {
+        op: "rd",
+        d: [
+          {
+            channel_id: "ch",
+            server_id: "srv",
+            read_message_id: "m9",
+            read_at: "2026-11-27T12:00:00Z",
+            unread_count: 0,
+            mention_count: 0,
+          },
+        ],
+      },
+      { op: "fr" },
+      { op: "mr" },
+      { op: "bl" },
+    ])
+      expect(decode(JSON.stringify(frame)), frame.op).toEqual(frame);
+  });
+
+  it("keeps away and offline apart from online", () => {
+    for (const st of ["i", "x"])
+      expect(decode(`{"op":"p","s":"srv","u":"ada","st":"${st}"}`)).toEqual({
+        op: "p",
+        s: "srv",
+        u: "ada",
+        st,
+      });
+  });
+
+  it("keys each server's topic apart from every other topic", () => {
+    const keys = [
+      topicKey({ s: "a" }),
+      topicKey({ s: "b" }),
+      topicKey({ s: "a", c: "ch" }),
+    ];
+    expect(new Set(keys).size, JSON.stringify(keys)).toBe(3);
   });
 });

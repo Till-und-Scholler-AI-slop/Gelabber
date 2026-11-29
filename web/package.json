@@ -1,7 +1,7 @@
 {
   "name": "gelabber-web",
   "private": true,
-  "version": "0.14.0",
+  "version": "0.14.1",
   "type": "module",
   "engines": {
     "node": ">=26.8.2"
@@ -18,20 +18,19 @@
     "test:phone-smoke": "node scripts/smoke-phone-layout.mjs",
     "test:chat-scroll-smoke": "node scripts/smoke-chat-scroll.mjs",
     "test:member-list-smoke": "node scripts/smoke-member-list.mjs",
-    "test:screen-sharpness-smoke": "node scripts/smoke-screen-sharpness.mjs",
+    "measure:screen-sharpness": "node scripts/smoke-screen-sharpness.mjs",
     "test:lazy-parts-smoke": "node scripts/smoke-lazy-parts.mjs",
     "test:browser-smoke": "node scripts/smoke-two-browsers.mjs",
     "test:e2e-app": "node scripts/e2e/run.mjs",
     "test:e2e-harness": "node scripts/e2e/harness.checks.mjs",
     "test:checks": "node scripts/checks.mjs",
     "test:call-sounds-smoke": "node scripts/smoke-call-sounds.mjs",
-    "test:call-soak": "node scripts/e2e/call-soak.mjs",
     "test:e2e-held-renderer-control": "node scripts/e2e/held-renderer-native-control.mjs",
-    "test:e2e-webapp-recovery": "node scripts/e2e/webapp-recovery.mjs",
     "test:e2e-accessibility": "node scripts/e2e/webapp-accessibility.mjs",
     "test:audio-smoke": "node scripts/smoke-audio-processing.mjs",
     "test:audio-dsp": "node scripts/audio/benchmark-rnnoise.mjs",
     "test:e2e-chat-workflows": "node scripts/e2e/chat-workflows.mjs",
+    "test:e2e-server": "node scripts/e2e/server-checks.mjs",
     "test:reactions-smoke": "node scripts/smoke-reactions.mjs",
     "test:e2e-search-context": "node scripts/e2e/search-context.mjs",
     "test:field-gallery": "node scripts/field-gallery.mjs",
@@ -55,6 +54,7 @@
     "@types/react-dom": "19.3.0",
     "@typescript/typescript6": "6.0.2",
     "@vitejs/plugin-react": "6.3.0",
+    "@vitest/browser-playwright": "5.1.1",
     "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.8",
@@ -64,6 +64,7 @@
     "typescript": "7.0.2",
     "typescript-eslint": "8.73.0",
     "vite": "8.3.8",
-    "vitest": "5.1.1"
+    "vitest": "5.1.1",
+    "vitest-browser-react": "2.3.0"
   }
 }

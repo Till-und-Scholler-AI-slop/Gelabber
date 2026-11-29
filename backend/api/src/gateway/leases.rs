@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+/// How long a voice seat lives without a refresh.
 pub const VOICE_LEASE_MS: u64 = 5000;
 /// Most Lives one seat watches at once, the media service's `WATCH_LIMIT`.
 pub const WATCH_LIMIT: usize = 64;
@@ -18,10 +19,8 @@ struct SeatRecord {
     c: Uuid,
     m: bool,
     d: bool,
-    #[serde(deserialize_with = "known_kinds")]
     p: HashSet<TrackKind>,
-    /// Owners whose Live this seat watches. Seats written before #521 have none.
-    #[serde(default)]
+    /// Owners whose Live this seat watches.
     w: HashSet<Uuid>,
 }
 
@@ -32,16 +31,6 @@ pub struct VoiceJoin {
     /// The channel held no seat before, none of this user's other sockets
     /// either: a call begins.
     pub opened: bool,
-}
-
-/// A seat an API from before #353 wrote can still list the old Go Live
-/// (`l`/`la`) until its lease runs out; those kinds are skipped, not an error.
-fn known_kinds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<HashSet<TrackKind>, D::Error> {
-    let raw = Vec::<serde_json::Value>::deserialize(d)?;
-    Ok(raw
-        .into_iter()
-        .filter_map(|kind| serde_json::from_value(kind).ok())
-        .collect())
 }
 
 // All indexes are leases too. Reads atomically prune expired/missing seats;
@@ -176,6 +165,11 @@ impl VoiceRoster {
             p: seat.pubs.clone(),
             w: seat.watches.clone(),
         })?;
+        let lease = self
+            .connections
+            .inner
+            .voice_lease_ms
+            .load(std::sync::atomic::Ordering::Relaxed);
         self.connections
             .with_conn(|mut conn| {
                 let raw = raw.clone();
@@ -185,7 +179,7 @@ impl VoiceRoster {
                         .key(room_key(c))
                         .key(server_key(seat.server_id))
                         .arg(raw)
-                        .arg(VOICE_LEASE_MS)
+                        .arg(lease)
                         .invoke_async::<i32>(&mut conn)
                         .await
                 }
@@ -762,6 +756,10 @@ mod tests {
     use std::time::Duration;
     use tokio::sync::mpsc;
 
+    /// How long a call may take that must not wait on a lock the test
+    /// holds: one that waits never ends, so this only has to outlast Redis.
+    const NOT_WAITING: Duration = Duration::from_secs(5);
+
     fn gateway() -> Gateway {
         Gateway::new(
             redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
@@ -777,6 +775,24 @@ mod tests {
         let (tx, rx) = mpsc::channel(128);
         let (id, _) = g.attach_session(u, Uuid::new_v4().to_string(), tx).await;
         (id, rx)
+    }
+    /// The next frame for a socket, within 5 s.
+    async fn roster(rx: &mut mpsc::Receiver<ServerFrame>) -> ServerFrame {
+        tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("a roster frame within 5 s")
+            .expect("socket channel open")
+    }
+    /// Until no seat in channel `c` is left, within `wait`: their lease ran
+    /// out.
+    async fn until_no_seat_in(g: &Gateway, c: Uuid, wait: Duration) {
+        tokio::time::timeout(wait, async {
+            while !g.voice.records(room_key(c)).await.unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the seat's lease runs out");
     }
     async fn redis() -> redis::aio::MultiplexedConnection {
         redis::Client::open(std::env::var("REDIS_URL").unwrap())
@@ -882,7 +898,7 @@ mod tests {
 
     #[tokio::test]
     async fn partial_join_failure_is_not_renewed_and_all_indexes_are_bounded() {
-        let g = gateway();
+        let g = gateway().with_voice_lease(Duration::from_millis(300));
         let (u, s, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (id, _rx) = socket(&g, u).await;
         // Redis script writes the seat then fails on a corrupt server index.
@@ -896,7 +912,21 @@ mod tests {
             .unwrap();
         assert!(g.join_voice(id, u, s, c).await.is_err());
         assert!(!g.in_voice(id, s, c).await);
-        tokio::time::sleep(Duration::from_millis(5200)).await;
+        // The seat the script wrote before it failed runs out with its lease,
+        // the corrupt index after its second.
+        until_no_seat_in(&g, c, Duration::from_secs(5)).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while redis::cmd("EXISTS")
+                .arg(server_key(s))
+                .query_async::<bool>(&mut redis().await)
+                .await
+                .unwrap()
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the corrupt index runs out");
         g.refresh_voice(id).await.unwrap();
         assert!(g.voice_snapshot(s).await.unwrap().is_empty());
         assert!(g.voice.records(room_key(c)).await.unwrap().is_empty());
@@ -905,7 +935,10 @@ mod tests {
 
     #[tokio::test]
     async fn passive_watcher_gets_replacement_roster_after_crash_lease_expires() {
-        let a = gateway();
+        // Long enough for the watcher's first roster to see the seat on a
+        // busy machine, and short enough that the wait below proves this
+        // lease rather than the default 5 s one.
+        let a = gateway().with_voice_lease(Duration::from_secs(2));
         let b = gateway();
         let (u, s, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (id, _rx) = socket(&a, u).await;
@@ -914,12 +947,12 @@ mod tests {
         b.watch_server(watcher, s).await;
         b.refresh_rosters().await;
         assert!(
-            matches!(rx.recv().await,Some(ServerFrame::Sig { snap: Some(rows), .. }) if rows.len()==1)
+            matches!(roster(&mut rx).await, ServerFrame::Sig { snap: Some(rows), .. } if rows.len()==1)
         );
-        tokio::time::sleep(Duration::from_millis(5200)).await;
+        until_no_seat_in(&b, c, Duration::from_secs(4)).await;
         b.refresh_rosters().await;
         assert!(
-            matches!(rx.recv().await,Some(ServerFrame::Sig { snap: Some(rows), .. }) if rows.is_empty())
+            matches!(roster(&mut rx).await, ServerFrame::Sig { snap: Some(rows), .. } if rows.is_empty())
         );
         a.detach(id).await;
         b.detach(watcher).await;
@@ -931,15 +964,17 @@ mod tests {
         let (u, s) = (Uuid::new_v4(), Uuid::new_v4());
         let (id, mut rx) = socket(&g, u).await;
         g.watch_server(id, s).await;
+        // Held for the rest of the test: a call that waits on it never
+        // ends, so the deadline only has to outlast one that does not.
         let busy = g.connections.inner.voice_ops.lock().await;
         assert!(matches!(
-            tokio::time::timeout(Duration::from_millis(200), g.refresh_voice(id)).await,
+            tokio::time::timeout(NOT_WAITING, g.refresh_voice(id)).await,
             Ok(Ok(()))
         ));
         // The roster pass does not wait on it either, and still reaches a
         // socket without a seat.
         assert!(
-            tokio::time::timeout(Duration::from_millis(200), g.refresh_rosters())
+            tokio::time::timeout(NOT_WAITING, g.refresh_rosters())
                 .await
                 .is_ok()
         );
@@ -1070,32 +1105,6 @@ mod tests {
         assert_eq!(seat.pubs, HashSet::from([TrackKind::A]));
         g.detach(owner).await;
         g.detach(other_tab).await;
-    }
-
-    #[tokio::test]
-    async fn seats_written_with_the_old_go_live_still_read() {
-        let g = gateway();
-        let (u, s, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        let id = Uuid::new_v4();
-        let raw = serde_json::json!({
-            "id": id, "u": u, "s": s, "c": c, "m": false, "d": false,
-            "p": ["a", "l", "la"],
-        });
-        redis::Script::new(WRITE_SEAT)
-            .key(seat_key(id))
-            .key(room_key(c))
-            .key(server_key(s))
-            .arg(raw.to_string())
-            .arg(VOICE_LEASE_MS)
-            .invoke_async::<i32>(&mut redis().await)
-            .await
-            .unwrap();
-        let rows = g.voice.records(room_key(c)).await.unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].p, HashSet::from([TrackKind::A]));
-        // Written before watches were kept: it watches nothing.
-        assert!(rows[0].w.is_empty());
-        assert_eq!(g.voice_snapshot(s).await.unwrap().len(), 1);
     }
 
     /// Everything a join replays to the newcomer is marked as replay, the
@@ -1331,12 +1340,23 @@ mod tests {
             unreachable!()
         };
         assert_eq!(t, SigKind::L);
-        assert!(
-            tokio::time::timeout(Duration::from_millis(300), next_about(&mut rx, u))
-                .await
-                .is_err()
-        );
-        for id in [first, second, peer] {
+        // A seat taken after the leave: its announcement reaches the peer
+        // after anything the leave published, so nothing about `u` may
+        // come before it.
+        let newcomer = Uuid::new_v4();
+        let (marker, _rm) = socket(&g, newcomer).await;
+        g.join_voice(marker, newcomer, s, c).await.unwrap();
+        loop {
+            let frame = roster(&mut rx).await;
+            match &frame {
+                ServerFrame::Sig { u: Some(who), .. } if *who == newcomer => break,
+                ServerFrame::Sig { u: Some(who), .. } => {
+                    assert_ne!(*who, u, "more about {u} after its `l`: {frame:?}")
+                }
+                _ => {}
+            }
+        }
+        for id in [first, second, peer, marker] {
             g.detach(id).await;
         }
     }

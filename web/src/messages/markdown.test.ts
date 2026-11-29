@@ -17,6 +17,84 @@ const link = (href: string, suppressed = false): Inline => ({
   suppressed,
 });
 
+// The parser's work on a hostile input, counted instead of timed so the
+// bound holds on any machine: each call of a string method below, plus the
+// characters it scans or copies, and each regular-expression `exec` or
+// `test`. They are wrapped only while the parse runs, which is
+// synchronous, so nothing else is counted.
+//
+// Invisible to the count: a plain `src[k]` loop that makes none of these
+// calls, backtracking inside one regular expression, and `new URL` in
+// `safeHref`. `slice` charges every character it copies, so `src.slice(i)`
+// at each `<` (for the mention and angle-link patterns) counts the rest of
+// the string there; an input with many `<` would look quadratic to this
+// count although it is not.
+type StringMethod = (this: string, ...args: unknown[]) => unknown;
+const scanned: Record<
+  string,
+  (self: string, args: unknown[], result: unknown) => number
+> = {
+  startsWith: () => 1,
+  includes: () => 1,
+  indexOf: (self, args, result) =>
+    (result === -1 ? self.length : Number(result) + 1) - Number(args[1] ?? 0),
+  slice: (_self, _args, result) => String(result).length,
+  split: (self) => self.length,
+  substr: (_self, _args, result) => String(result).length,
+  substring: (_self, _args, result) => String(result).length,
+  lastIndexOf: (self) => self.length,
+  charAt: () => 1,
+  charCodeAt: () => 1,
+  codePointAt: () => 1,
+  at: () => 1,
+  endsWith: () => 1,
+  match: (self) => self.length,
+  replace: (self) => self.length,
+  search: (self) => self.length,
+};
+function parseWork(src: string): number {
+  const proto = String.prototype as unknown as Record<string, StringMethod>;
+  const saved = Object.keys(scanned).map(
+    (name) => [name, proto[name]] as const,
+  );
+  let work = 0;
+  for (const [name, original] of saved)
+    proto[name] = function (...args) {
+      const result = original.apply(this, args);
+      work += 1 + scanned[name](this, args, result);
+      return result;
+    };
+  const re = RegExp.prototype as unknown as Record<
+    string,
+    (this: RegExp, s: string) => unknown
+  >;
+  const reSaved = (["exec", "test"] as const).map(
+    (name) => [name, re[name]] as const,
+  );
+  for (const [name, original] of reSaved)
+    re[name] = function (input) {
+      work += 1;
+      return original.call(this, input);
+    };
+  try {
+    parseInline(src);
+  } finally {
+    for (const [name, original] of saved) proto[name] = original;
+    for (const [name, original] of reSaved) re[name] = original;
+  }
+  return work;
+}
+
+/** Doubling the input at most doubles the work, with room for a little
+ * more: a parser that rescans (the slow paths these tests guard) about
+ * triples to quadruples it. */
+function expectLinearWork(make: (n: number) => string, n: number) {
+  const once = parseWork(make(n));
+  expect(parseWork(make(2 * n)), make(4).slice(0, 12)).toBeLessThanOrEqual(
+    2.5 * once + 1_000,
+  );
+}
+
 describe("inline markdown", () => {
   it("formats the Discord subset", () => {
     expect(parseInline("**b** *i* _i_ __u__ ~~s~~ ||x|| `c`")).toEqual([
@@ -205,13 +283,11 @@ describe("inline markdown", () => {
     expect(safeHref("HTTPS://Example.com")).toBe("https://example.com/");
   });
 
-  it("stays fast on pathological input", () => {
-    const started = performance.now();
-    parseInline("*a _b ~~c ||d **e __f ".repeat(90));
-    parseInline("**".repeat(1000));
-    parseInline("*a".repeat(1000));
-    parseInline("`".repeat(2000));
-    expect(performance.now() - started).toBeLessThan(500);
+  it("stays linear on pathological input", () => {
+    expectLinearWork((n) => "*a _b ~~c ||d **e __f ".repeat(n), 45);
+    expectLinearWork((n) => "**".repeat(n), 500);
+    expectLinearWork((n) => "*a".repeat(n), 500);
+    expectLinearWork((n) => "`".repeat(n), 1000);
   });
 });
 
@@ -278,26 +354,23 @@ describe("preview URLs", () => {
     ]);
   });
 
-  it("stays fast on many unclosed marks", () => {
-    // 20k characters take ~5 ms here and took over a second while the parser
-    // was quadratic, so the generous limit still catches a regression on a
-    // slow runner.
+  it("stays linear on many unclosed marks", () => {
+    // The parser was quadratic here once: it searched for a closer again
+    // after every opener of a mark that had none.
     for (const unit of ["*a ", "_a "]) {
-      const src = unit.repeat(Math.floor(20000 / unit.length));
-      const start = performance.now();
+      const src = unit.repeat(2000);
       expect(parseInline(src)).toEqual([text(src)]);
-      expect(performance.now() - start, unit).toBeLessThan(500);
+      expectLinearWork((n) => unit.repeat(n), 1000);
     }
   });
 
-  it("stays fast on a bare link with many trailing brackets", () => {
+  it("stays linear on a bare link with many trailing brackets", () => {
     // Trimming used to rescan the URL for every trailing bracket, and every
     // unclosed mark around it repeated that.
-    // Ten 2000-character messages took ~1.8 s that way and take ~1 ms now.
-    const src = "||**__~~*_http://a.b/" + ")".repeat(1960) + " _*~~__**||";
-    const start = performance.now();
-    for (let i = 0; i < 10; i++) parseInline(src);
-    expect(performance.now() - start).toBeLessThan(500);
+    expectLinearWork(
+      (n) => "||**__~~*_http://a.b/" + ")".repeat(n) + " _*~~__**||",
+      980,
+    );
     expect(previewUrls(parseMessage("(http://a.b/(c)))]"))).toEqual([
       "http://a.b/(c)",
     ]);
@@ -330,5 +403,162 @@ describe("plain text", () => {
     // Only a cut excerpt: a whole message keeps what it typed.
     expect(plainText("so **halb")).toBe("so **halb");
     expect(plainText("a * b…")).toBe("a * b…");
+  });
+});
+
+describe("edges the parser has to get right", () => {
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+  it("keeps the text right before and after a code block", () => {
+    expect(parseMessage("a```b```c")).toEqual([
+      { type: "paragraph", children: [text("a")] },
+      { type: "codeblock", lang: null, text: "b" },
+      { type: "paragraph", children: [text("c")] },
+    ]);
+  });
+
+  it("leaves an escaped fence as text", () => {
+    expect(parseMessage("\\```not code```")).toEqual([
+      { type: "paragraph", children: [text("```not code```")] },
+    ]);
+  });
+
+  it("keeps a quote between the lines around it", () => {
+    expect(parseMessage("intro\n> q\noutro")).toEqual([
+      { type: "paragraph", children: [text("intro")] },
+      { type: "quote", children: [text("q")] },
+      { type: "paragraph", children: [text("outro")] },
+    ]);
+  });
+
+  it("drops one space of padding on each side of inline code only", () => {
+    expect(parseInline("` a `")).toEqual([{ type: "code", text: "a" }]);
+    expect(parseInline("` <b>`")).toEqual([{ type: "code", text: " <b>" }]);
+    expect(parseInline("`ab `")).toEqual([{ type: "code", text: "ab " }]);
+    expect(parseInline("`   `")).toEqual([{ type: "code", text: "   " }]);
+  });
+
+  it("returns for generated inputs of its marks and never adds text", () => {
+    // mulberry32 with a fixed seed: the same 3000 inputs on every run.
+    let seed = 430;
+    const random = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    const chars = [
+      "*",
+      "_",
+      "~",
+      "|",
+      "`",
+      "\\",
+      "<",
+      ">",
+      "[",
+      "]",
+      " ",
+      "a",
+      "b",
+    ];
+    const shown = (nodes: Inline[]): string =>
+      nodes
+        .map((node) =>
+          "text" in node
+            ? node.text
+            : "children" in node
+              ? shown(node.children)
+              : "",
+        )
+        .join("");
+    for (let k = 0; k < 3000; k++) {
+      let src = "";
+      for (let n = 1 + random(24); n > 0; n--)
+        src += chars[random(chars.length)];
+      expect(
+        shown(parseInline(src)).length,
+        JSON.stringify(src),
+      ).toBeLessThanOrEqual(src.length);
+    }
+  });
+
+  it("finds a closing mark past links and mentions", () => {
+    expect(parseInline("*a <https://x.example/*> b*")).toEqual([
+      {
+        type: "em",
+        children: [text("a "), link("https://x.example/*", true), text(" b")],
+      },
+    ]);
+    expect(parseInline(`<@${id}> *a <https://x.example/*> b*`)).toEqual([
+      { type: "mention", userId: id },
+      text(" "),
+      {
+        type: "em",
+        children: [text("a "), link("https://x.example/*", true), text(" b")],
+      },
+    ]);
+  });
+
+  it("formats marks at the end of a message and inside words", () => {
+    expect(parseInline("_end_")).toEqual([
+      { type: "em", children: [text("end")] },
+    ]);
+    expect(parseInline("*a*b")).toEqual([
+      { type: "em", children: [text("a")] },
+      text("b"),
+    ]);
+    expect(parseInline("a**b**c a||d||")).toEqual([
+      text("a"),
+      { type: "strong", children: [text("b")] },
+      text("c a"),
+      { type: "spoiler", children: [text("d")] },
+    ]);
+    expect(parseInline("a_b_")).toEqual([text("a_b_")]);
+    expect(parseInline("* a*")).toEqual([text("* a*")]);
+    expect(parseInline("~~a~~~")).toEqual([
+      { type: "strike", children: [text("a")] },
+      text("~"),
+    ]);
+  });
+
+  it("starts a link or mention only at its own angle bracket", () => {
+    expect(parseInline("1 < 2 <https://a.example/>")).toEqual([
+      text("1 < 2 "),
+      link("https://a.example/", true),
+    ]);
+    expect(parseInline(`1 < 2 <@${id}>`)).toEqual([
+      text("1 < 2 "),
+      { type: "mention", userId: id },
+    ]);
+    expect(parseInline("<http://a.example/>")).toEqual([
+      link("http://a.example/", true),
+    ]);
+    expect(parseInline("<https://:80>")).toEqual([text("<https://:80>")]);
+  });
+
+  it("links a capitalised URL and leaves an unbalanced bracket out", () => {
+    expect(parseInline("Https://a.example")).toEqual([
+      {
+        type: "link",
+        href: "https://a.example/",
+        text: "Https://a.example",
+        suppressed: false,
+      },
+    ]);
+    expect(parseInline("https://a.example/[c]]")).toEqual([
+      link("https://a.example/[c]"),
+      text("]"),
+    ]);
+  });
+
+  it("previews links inside formatting", () => {
+    expect(
+      previewUrls(parseMessage("**https://a.example** _https://b.example_")),
+    ).toEqual(["https://a.example/", "https://b.example/"]);
+  });
+
+  it("keeps @everyone in plain text", () => {
+    expect(plainText("hey @everyone")).toBe("hey @everyone");
   });
 });
