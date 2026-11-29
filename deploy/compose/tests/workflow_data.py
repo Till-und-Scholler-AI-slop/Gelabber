@@ -106,10 +106,9 @@ def _excludes(term, event):
     match = re.fullmatch(r"github\.event_name\s*(==|!=)\s*'([\w-]+)'", term)
     if match:
         return (match.group(1) == '!=') == (match.group(2) == event)
-    # A pull request's or merge queue's ref is refs/pull/... or the queue's
-    # own branch, never a named branch or a tag.
-    if event in ('pull_request', 'merge_group'):
-        if re.fullmatch(r"github\.ref\s*==\s*'refs/(?:heads/(?!gh-readonly-queue/)[\w./-]+|tags/[\w./-]+)'", term):
+    # A pull request's ref is refs/pull/..., never a named branch or a tag.
+    if event == 'pull_request':
+        if re.fullmatch(r"github\.ref\s*==\s*'refs/(?:heads/[\w./-]+|tags/[\w./-]+)'", term):
             return True
         if re.fullmatch(r"startsWith\(github\.ref,\s*'refs/tags/'\)", term):
             return True

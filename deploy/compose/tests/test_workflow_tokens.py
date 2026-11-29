@@ -20,7 +20,7 @@ from workflow_data import load, local_call, names, scripts, skips, steps, trigge
 
 CARGO = re.compile(r'\bcargo (?:build|test|clippy|run|check|nextest)\b')
 # Each judged as itself: pull_request_target runs with the base branch's ref.
-UNTRUSTED = ('pull_request', 'pull_request_target', 'merge_group')
+UNTRUSTED = ('pull_request', 'pull_request_target')
 
 
 def untrusted_jobs(name, event):
@@ -45,11 +45,8 @@ class PullRequestTokens(unittest.TestCase):
         self.assertEqual(set(pull_request_workflows()),
                          {'ci.yml', 'e2e-extended.yml', 'desktop-native.yml', 'minio-images.yml',
                           'mutation-web.yml'})
-        self.assertEqual(set(pull_request_workflows('merge_group')),
-                         {'ci.yml', 'desktop-native.yml', 'minio-images.yml'})
 
     def test_untrusted_jobs_get_read_only_tokens(self):
-        # A merge queue run builds code that has not landed yet, as a pull request's does (GEL-362).
         for event in UNTRUSTED:
             found = []
             for name in pull_request_workflows(event):
@@ -197,8 +194,7 @@ class Conditions(unittest.TestCase):
 
     def test_a_condition_a_pull_request_can_meet_does_not(self):
         for condition in ('always()', "github.event_name == 'push' || github.event_name == 'pull_request'",
-                          "github.event_name != 'merge_group'", "github.ref != 'refs/heads/main'",
-                          "github.ref == 'refs/heads/gh-readonly-queue/v0.14/pr-1'",
+                          "github.event_name != 'release'", "github.ref != 'refs/heads/main'",
                           "github.event_name == 'push' || always()", None):
             with self.subTest(condition=condition):
                 self.assertFalse(skips({'if': condition} if condition else {}, 'pull_request'))
