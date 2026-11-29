@@ -7,8 +7,7 @@
 #     The version line comes from the refs in BASE_REF and REF_NAME, as
 #     GitHub names them (github.base_ref, github.ref_name); without them,
 #     from the checked-out branch:
-#     - a version branch vX.Y as BASE_REF or REF_NAME, or the one of a merge
-#       queue (gh-readonly-queue/vX.Y/...), is the line;
+#     - a version branch vX.Y as BASE_REF or REF_NAME is the line;
 #     - main, release/* and hotfix/* take the workspace version in
 #       backend/Cargo.toml (the release branch has bumped it);
 #     - any other branch belongs to the development line, the newest vX.Y
@@ -37,9 +36,6 @@ version_line() {
     case "$ref" in
       v[0-9]*.[0-9]*)
         if echo "$ref" | grep -Eq '^v[0-9]+\.[0-9]+$'; then echo "$ref"; return; fi ;;
-      gh-readonly-queue/v*)
-        queued=$(echo "$ref" | sed -n 's#^gh-readonly-queue/\(v[0-9][0-9]*\.[0-9][0-9]*\)/.*#\1#p')
-        if [ -n "$queued" ]; then echo "$queued"; return; fi ;;
     esac
   done
   ref=${REF_NAME:-}

@@ -93,8 +93,6 @@ class PreviousRelease(unittest.TestCase):
             ('push to main', '', 'main', 'v0.13.1 3'),
             ('push to v0.14', '', 'v0.14', 'v0.13.1 3'),
             ('push to v0.15', '', 'v0.15', 'v0.14.0 4'),
-            ('merge queue on v0.14', '', 'gh-readonly-queue/v0.14/pr-7-abc', 'v0.13.1 3'),
-            ('merge queue on v0.15', '', 'gh-readonly-queue/v0.15/pr-8-abc', 'v0.14.0 4'),
             ('run by hand on a feature branch', '', 'fix/gel-1-thing', 'v0.14.0 4'),
             ('run by hand on a release branch', '', 'release/v0.14.1', 'v0.13.1 3'),
             ('no refs, checked out v0.15', '', '', 'v0.14.0 4'),
