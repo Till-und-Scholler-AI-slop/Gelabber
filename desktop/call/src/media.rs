@@ -283,6 +283,16 @@ pub(crate) fn apply_volumes(inner: &Arc<Inner>) {
     }
 }
 
+/// The volume the core plays `user`'s voice at, once it is received.
+pub(crate) fn voice_volume(inner: &Arc<Inner>, user: Uuid) -> Option<f64> {
+    let seat = inner.media.current()?.seat()?;
+    let consumers = seat.consumers.lock();
+    consumers
+        .values()
+        .find(|r| r.k == Kind::A && r.owner == user)
+        .and_then(|r| r.played)
+}
+
 pub(crate) fn set_camera(inner: &Arc<Inner>, on: bool) {
     let Some(session) = inner.media.current() else {
         return;
@@ -2014,15 +2024,15 @@ impl Session {
         let Some(seat) = self.seat() else { return };
         let deafened = inner.read(|s| s.deafened);
         let settings = inner.settings();
-        let consumers: Vec<(Arc<Mutex<core::Consumer>>, f64)> = seat
-            .consumers
-            .lock()
-            .values()
-            .filter(|r| r.kind == "audio")
-            .map(|r| (r.consumer.clone(), r.volume(&inner, &settings, deafened)))
-            .collect();
-        for (consumer, volume) in consumers {
-            let _ = consumer.lock().set_volume(volume);
+        // Set and kept under one hold of `consumers`, as `set_paused` does:
+        // two callers at once (the UI, the push-to-talk timer) leave what
+        // the core plays and `played` the same.
+        let mut consumers = seat.consumers.lock();
+        for r in consumers.values_mut().filter(|r| r.kind == "audio") {
+            let volume = r.volume(&inner, &settings, deafened);
+            if r.consumer.lock().set_volume(volume).is_ok() {
+                r.played = Some(volume);
+            }
         }
     }
 
@@ -2898,6 +2908,8 @@ struct Received {
     paused: bool,
     /// The frame sink's flag of a video.
     sink: Option<Arc<AtomicBool>>,
+    /// The volume the core took last, for a sound.
+    played: Option<f64>,
 }
 
 fn received_key(k: Kind, owner: Uuid) -> Option<VideoKey> {
@@ -3795,8 +3807,10 @@ impl Seat {
         let kind = if media == "video" { "video" } else { "audio" };
         let paused = event["paused"].as_bool().unwrap_or(false);
         let mut sink = None;
+        let mut played = None;
         if kind == "audio" {
-            let _ = consumer.set_volume(received_volume(k, owner, &inner, &settings, deafened));
+            let volume = received_volume(k, owner, &inner, &settings, deafened);
+            played = consumer.set_volume(volume).is_ok().then_some(volume);
         } else if let Some(video) = received_key(k, owner) {
             // The sink before `consumerReady` resumes it: the first key
             // frame reaches it.
@@ -3817,6 +3831,7 @@ impl Seat {
             kind,
             paused,
             sink,
+            played,
         };
         let gone = !self.wanted(k, owner)
             || self.closed.load(Ordering::Acquire)

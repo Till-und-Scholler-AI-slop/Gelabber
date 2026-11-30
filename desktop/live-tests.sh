@@ -29,6 +29,7 @@ live() {
 
 # One at a time: they share the seeded people.
 live whole -p gelabber-client --test live -- --ignored --test-threads=1
-live part -p gelabber-ui --lib platform::session::tests::signed_in_after_a_restart -- --ignored --exact
+live part -p gelabber-ui --features media --lib platform::session::tests::signed_in_after_a_restart -- --ignored --exact
+live part -p gelabber-ui --features media --lib screens::voice::tests::live -- --ignored --test-threads=1
 live whole -p gelabber-call --features media --test live -- --ignored --nocapture
 exit "$status"

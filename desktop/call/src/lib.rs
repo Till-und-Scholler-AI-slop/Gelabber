@@ -960,6 +960,19 @@ impl Call {
         self.volumes_changed();
     }
 
+    /// The volume the media core plays `user`'s voice at (1.0 = 100 %, 0
+    /// when muted for me or deafened), once their voice is received here:
+    /// where [`Self::set_volume`] and [`Self::set_user_muted`] arrive.
+    pub fn voice_volume(&self, user: Uuid) -> Option<f64> {
+        #[cfg(feature = "media")]
+        return media::voice_volume(&self.inner, user);
+        #[cfg(not(feature = "media"))]
+        {
+            let _ = user;
+            None
+        }
+    }
+
     /// Every person's level, to keep across starts.
     pub fn volumes(&self) -> HashMap<Uuid, UserVolume> {
         self.inner.volumes.lock().clone()
