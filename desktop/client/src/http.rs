@@ -3,7 +3,7 @@
 //! non-safe request).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use parking_lot::RwLock;
@@ -277,6 +277,8 @@ pub struct Http {
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
+    /// Sign-outs sent with their own session on their way; see `Cookies`.
+    signing_out: Arc<AtomicUsize>,
 }
 
 #[derive(Clone)]
@@ -304,11 +306,17 @@ fn accept_language() -> &'static str {
     }
 }
 
-/// The client's cookies: the jar, except that a sign-out's answer does not
-/// clear the session cookie. `sign_out` takes it out of the jar before it
-/// sends, and the answer can come after another account signed in, whose
-/// cookie the clear would end on this client (GEL-482).
-struct Cookies(Arc<reqwest::cookie::Jar>);
+/// The client's cookies: the jar, except that the answer to a sign-out
+/// sent with its own session does not clear the session cookie, while one
+/// is on its way (`signing_out`). `sign_out` takes the session out of the
+/// jar before it sends, and the answer can come after another account
+/// signed in, whose cookie the clear would end on this client (GEL-482).
+/// Any other sign-out, such as [`Http::logout`], leaves the clearing to the
+/// server's answer (GEL-485).
+struct Cookies {
+    jar: Arc<reqwest::cookie::Jar>,
+    signing_out: Arc<AtomicUsize>,
+}
 
 impl reqwest::cookie::CookieStore for Cookies {
     fn set_cookies(
@@ -317,14 +325,15 @@ impl reqwest::cookie::CookieStore for Cookies {
         url: &url::Url,
     ) {
         let path = url.path();
-        let sign_out = path.ends_with("/api/auth/logout") || path.ends_with("/api/auth/logout-all");
+        let sign_out = self.signing_out.load(Ordering::Acquire) > 0
+            && (path.ends_with("/api/auth/logout") || path.ends_with("/api/auth/logout-all"));
         let mut kept = cookie_headers
             .filter(|value| !(sign_out && value.as_bytes().starts_with(b"gelabber_session=")));
-        self.0.set_cookies(&mut kept, url);
+        self.jar.set_cookies(&mut kept, url);
     }
 
     fn cookies(&self, url: &url::Url) -> Option<header::HeaderValue> {
-        self.0.cookies(url)
+        self.jar.cookies(url)
     }
 }
 
@@ -332,6 +341,7 @@ impl Http {
     pub fn new(server: &str) -> Result<Self, ApiError> {
         let base = url::Url::parse(server).map_err(|e| ApiError::Transport(e.to_string()))?;
         let jar = Arc::new(reqwest::cookie::Jar::default());
+        let signing_out = Arc::new(AtomicUsize::new(0));
         let mut headers = header::HeaderMap::new();
         headers.insert(
             header::ACCEPT,
@@ -339,7 +349,10 @@ impl Http {
         );
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
-            .cookie_provider(Arc::new(Cookies(jar.clone())))
+            .cookie_provider(Arc::new(Cookies {
+                jar: jar.clone(),
+                signing_out: signing_out.clone(),
+            }))
             .default_headers(headers)
             .user_agent(user_agent)
             .timeout(REQUEST_TIMEOUT)
@@ -367,6 +380,7 @@ impl Http {
             unauthenticated: Arc::new(RwLock::new(None)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
+            signing_out,
         })
     }
 
@@ -802,7 +816,20 @@ impl Http {
             "/auth/logout"
         };
         let cookie = held.as_ref().map(|h| h.cookie.as_str());
-        let bytes = self.execute_as(Method::POST, path, None, cookie).await?;
+        /// Counts the sign-out as on its way until it ends, however it ends.
+        struct OnItsWay<'a>(&'a AtomicUsize);
+        impl Drop for OnItsWay<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        let on_its_way = cookie.map(|_| {
+            self.signing_out.fetch_add(1, Ordering::AcqRel);
+            OnItsWay(&self.signing_out)
+        });
+        let bytes = self.execute_as(Method::POST, path, None, cookie).await;
+        drop(on_its_way);
+        let bytes = bytes?;
         let mut current = self.held.write();
         if current.as_ref().map(|h| &h.cookie) == held.as_ref().map(|h| &h.cookie) {
             *current = None;
@@ -1386,6 +1413,33 @@ mod tests {
         let last = posts().pop().unwrap();
         assert!(last.starts_with("POST /api/auth/logout "), "{last}");
         assert!(!last.contains("gelabber_session"), "{last}");
+    }
+
+    /// A sign-out sent with the jar's session ([`Http::logout`]) leaves
+    /// the clearing to the server's answer: the cookie goes (GEL-485).
+    #[test]
+    fn a_plain_sign_out_takes_the_servers_clear() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, _) = serve(|head| {
+            let (status, extra, body) = if head.starts_with("GET ") {
+                ("200 OK", "", r#"{"user":null,"csrf_token":"c"}"#)
+            } else {
+                (
+                    "200 OK",
+                    "Set-Cookie: gelabber_session=; Path=/; Max-Age=0\r\n",
+                    r#"{"csrf_token":"d"}"#,
+                )
+            };
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        });
+        let http = Http::new(&base).unwrap();
+        http.restore_session_cookie("a");
+        runtime.block_on(http.logout()).unwrap();
+        assert_eq!(http.session_cookie(), None);
     }
 
     /// A sign-out refused for its CSRF token is sent again, and account B
