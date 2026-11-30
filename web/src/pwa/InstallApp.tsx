@@ -47,6 +47,11 @@ function DesktopBrowserHint({ state }: { state: InstallState }) {
     case "safari":
       return t("desktopBrowser.safari");
     case "firefox":
+      // Firefox installs web apps on Windows only (since Firefox 143).
+      if (state.desktop === "windows")
+        return t("desktopBrowser.firefoxWindows", {
+          platform: DESKTOP_PLATFORM_LABEL.windows,
+        });
       return state.desktop
         ? t("desktopBrowser.firefoxDesktopApp", {
             platform: DESKTOP_PLATFORM_LABEL[state.desktop],

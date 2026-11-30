@@ -39,10 +39,15 @@ describe("install panel", () => {
     expect(render({ browser: "safari" })).toContain(
       "„Ablage“ › „Zum Dock hinzufügen“",
     );
-    const firefox = render({ browser: "firefox", desktop: "windows" });
-    expect(firefox).toContain("Firefox kann keine Web-Apps installieren.");
-    expect(firefox).toContain("Desktop-App für Windows");
-    expect(firefox).not.toContain("Adressleiste");
+    // Firefox installs web apps on Windows since version 143.
+    const windows = render({ browser: "firefox", desktop: "windows" });
+    expect(windows).toContain("Web-App-Schaltfläche in der Adressleiste");
+    expect(windows).toContain("Desktop-App für Windows");
+    expect(windows).not.toContain("kann keine Web-Apps");
+    const linux = render({ browser: "firefox", desktop: "linux" });
+    expect(linux).toContain("Firefox kann keine Web-Apps installieren.");
+    expect(linux).toContain("Desktop-App für Linux");
+    expect(linux).not.toContain("Adressleiste");
     // macOS has no desktop app to point to.
     const mac = render({ browser: "firefox" });
     expect(mac).toContain("in Chrome oder Edge");

@@ -48,7 +48,8 @@ export type DesktopBrowser = "chromium" | "safari" | "firefox" | "other";
 /**
  * The desktop browser family, as far as the user agent tells: Chromium
  * (Chrome, Edge) shows an install icon in the address bar, Safari on macOS
- * has File › Add to Dock, Firefox installs no web apps. Anything else gets
+ * has File › Add to Dock, Firefox installs web apps only on Windows (Add to
+ * taskbar, since Firefox 143). Anything else gets
  * the generic hint.
  */
 export function desktopBrowser(nav: {

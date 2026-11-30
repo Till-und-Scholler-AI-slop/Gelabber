@@ -61,6 +61,8 @@ export const pwa = defineCatalog(
       "Firefox kann keine Web-Apps installieren. Öffne Gelabber dafür in Chrome oder Edge.",
     "desktopBrowser.firefoxDesktopApp":
       "Firefox kann keine Web-Apps installieren. Nimm die Desktop-App für {platform} oder öffne Gelabber in Chrome oder Edge.",
+    "desktopBrowser.firefoxWindows":
+      "Klicke in Firefox auf die Web-App-Schaltfläche in der Adressleiste, oder nimm die Desktop-App für {platform}.",
     "install.online": "Die App braucht weiterhin eine Internetverbindung.",
   },
   {
@@ -115,6 +117,8 @@ export const pwa = defineCatalog(
       "Firefox cannot install web apps. Open Gelabber in Chrome or Edge for that.",
     "desktopBrowser.firefoxDesktopApp":
       "Firefox cannot install web apps. Use the desktop app for {platform}, or open Gelabber in Chrome or Edge.",
+    "desktopBrowser.firefoxWindows":
+      "In Firefox, click the web app button (“Add to taskbar”) in the address bar, or use the desktop app for {platform}.",
     "install.online": "The app still needs an internet connection.",
   },
 );
