@@ -724,6 +724,14 @@ fn range(
         *value = ((raw - min) / step).round() * step + min;
     }
     if response.has_focus() {
+        // The arrows are the slider's, not egui's spatial focus moves: the
+        // focus stays on it, as on a range input (GEL-481).
+        let arrows = egui::EventFilter {
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            ..Default::default()
+        };
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows));
         let (l, r) = ui.input(|i| {
             (
                 i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowDown),
@@ -1305,6 +1313,48 @@ pub fn action_row_badged(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every arrow key moves a focused slider one step, and the focus
+    /// stays on it (GEL-481); a second slider below does not take it.
+    #[test]
+    fn a_slider_keeps_the_focus_for_every_arrow_key() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, value: &mut f64| {
+                crate::fonts::install(ui.ctx());
+                slider_named(ui, "first", "Erster", value, (0.0, 200.0, 1.0), false);
+                let mut other = 0.0;
+                slider_named(
+                    ui,
+                    "second",
+                    "Zweiter",
+                    &mut other,
+                    (0.0, 200.0, 1.0),
+                    false,
+                );
+            },
+            100.0,
+        );
+        harness.run();
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        let focused = |h: &egui_kittest::Harness<'_, f64>| {
+            h.get_by_label("Erster").accesskit_node().is_focused()
+        };
+        assert!(focused(&harness), "Tab reaches the first slider");
+        for (key, want) in [
+            (egui::Key::ArrowLeft, 99.0),
+            (egui::Key::ArrowLeft, 98.0),
+            (egui::Key::ArrowDown, 97.0),
+            (egui::Key::ArrowRight, 98.0),
+            (egui::Key::ArrowUp, 99.0),
+        ] {
+            harness.key_press(key);
+            harness.run();
+            assert_eq!(*harness.state(), want, "after {key:?}");
+            assert!(focused(&harness), "the focus left after {key:?}");
+        }
+    }
 
     /// The note under a switch describes it, as `aria-describedby` does on
     /// the web; a plain switch row has no description.
