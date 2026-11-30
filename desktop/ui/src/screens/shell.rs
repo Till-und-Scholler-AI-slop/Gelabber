@@ -24,6 +24,7 @@ mod rail;
 pub(crate) mod row_menu;
 mod state;
 pub(crate) mod user_panel;
+pub mod version_notice;
 
 use egui::{Key, Modifiers, Rect, Ui, UiBuilder, pos2};
 use gelabber_client::{ChannelKind, OpState, View};

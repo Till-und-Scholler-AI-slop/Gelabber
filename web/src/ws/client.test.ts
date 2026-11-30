@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Gateway, type SocketEvent, type SocketLike } from "./client.ts";
 import type { ChatEvent } from "./protocol.ts";
+import { useServerVersion } from "../serverVersion.ts";
 
 class FakeSocket implements SocketLike {
   sent: string[] = [];
@@ -223,6 +224,36 @@ describe("gateway client", () => {
     sockets[1]?.emit("message", '{"op":"resync"}');
     expect(sockets[1]?.sent).toEqual(['{"op":"s","s":"srv","c":"ch"}']);
     gateway.stop();
+  });
+
+  // GEL-283: a socket that comes back after an upgrade learns of it.
+  it("takes the server's version from a subscribe ack", () => {
+    useServerVersion.setState({ server: null });
+    const sockets: FakeSocket[] = [];
+    const gateway = new Gateway({
+      url: "ws://test/ws",
+      retryMs: 10,
+      maxRetryMs: 10,
+      heartbeatMs: 10_000,
+      deadMs: 20_000,
+      open: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    gateway.setTopics([{ s: "srv", c: "ch" }]);
+    gateway.start();
+    sockets[0]?.emit("open");
+    sockets[0]?.emit("message", '{"op":"ok","s":"srv","c":"ch","n":2}');
+    expect(useServerVersion.getState().server).toBeNull();
+    sockets[0]?.emit(
+      "message",
+      '{"op":"ok","s":"srv","c":"ch","n":2,"v":"0.15.1"}',
+    );
+    expect(useServerVersion.getState().server).toBe("0.15.1");
+    gateway.stop();
+    useServerVersion.setState({ server: null });
   });
 
   it("resubscribes with last seq after a drop and ignores duplicate events", async () => {

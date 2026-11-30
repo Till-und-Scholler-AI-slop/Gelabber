@@ -11,6 +11,11 @@ const fixture = vi.hoisted(() => ({
     operator: false,
   },
   feedback: undefined as { enabled: boolean; unread: number } | undefined,
+  install: { standalone: false },
+}));
+vi.mock("../pwa/install.ts", () => ({
+  useInstallation: (select: (state: { standalone: boolean }) => unknown) =>
+    select(fixture.install),
 }));
 vi.mock("../voice/session.ts", () => ({
   useVoice: Object.assign(
@@ -69,6 +74,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 import { useConfirm } from "./confirm.ts";
 import { logOut } from "./logout.ts";
 import { accountStep } from "./accountKeys.ts";
+import { mayReload } from "./reload.ts";
 import { AccountMenu, UserPanel } from "./UserPanel.tsx";
 import { ownPresence, panelSubtitle } from "./userPresence.ts";
 
@@ -279,5 +285,44 @@ describe("user panel", () => {
       expect(html()).not.toContain("unread-dot");
       expect(html()).not.toContain("neue Antwort");
     }
+  });
+});
+
+// The installed app has no browser menu: "Neu laden" is in the account menu
+// (GEL-283), and a reload ends a call.
+describe("reloading the installed app", () => {
+  beforeEach(() => {
+    fixture.voice = { status: "idle" };
+  });
+  afterEach(() => {
+    useConfirm.setState({ pending: null });
+    fixture.install = { standalone: false };
+    fixture.session = { user: null, operator: false };
+  });
+
+  it("offers Neu laden only in the installed app, before Abmelden", () => {
+    fixture.session = { user: lena, operator: false };
+    expect(menuLabels(menuMarkup())).toEqual(["Profil bearbeiten", "Abmelden"]);
+    fixture.install = { standalone: true };
+    expect(menuLabels(menuMarkup())).toEqual([
+      "Profil bearbeiten",
+      "Neu laden",
+      "Abmelden",
+    ]);
+  });
+
+  it("reloads at once outside a call", async () => {
+    await expect(mayReload()).resolves.toBe(true);
+    expect(useConfirm.getState().pending).toBeNull();
+  });
+
+  it("asks first during a call", async () => {
+    fixture.voice = { status: "joined" };
+    const result = mayReload();
+    const pending = useConfirm.getState().pending;
+    expect(pending?.title).toBe("Während des Anrufs neu laden?");
+    expect(pending?.confirmLabel).toBe("Neu laden");
+    useConfirm.getState().answer(pending!.id, false);
+    await expect(result).resolves.toBe(false);
   });
 });

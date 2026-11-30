@@ -30,6 +30,13 @@ export const shell = defineCatalog(
     "lazyPart.newVersionInCall":
       "Vermutlich gibt es eine neue Version. Lade die Seite nach dem Anruf neu.",
     "lazyPart.reload": "Seite neu laden",
+    "version.newVersion": "Neue Version verfügbar.",
+    "version.newVersionInCall":
+      "Neue Version verfügbar. Lade die Seite nach dem Anruf neu.",
+    "version.reload": "Neu laden",
+    "version.unsupportedTitle": "Diese Seite ist veraltet",
+    "version.unsupported":
+      "Der Server läuft mit einer neueren Version von Gelabber. Lade die Seite neu, um weiterzumachen.",
     "lazyPart.serverSettingsFailed":
       "Die Servereinstellungen konnten nicht geladen werden.",
     "presence.o": "Online",
@@ -67,6 +74,9 @@ export const shell = defineCatalog(
     "userPanel.accountLabel": "Benutzerkonto",
     "userPanel.editProfile": "Profil bearbeiten",
     "userPanel.signOut": "Abmelden",
+    "userPanel.reload": "Neu laden",
+    "userPanel.reloadInCallTitle": "Während des Anrufs neu laden?",
+    "userPanel.reloadInCallMessage": "Damit verlässt du den Anruf.",
     "userPanel.status": "Status",
     "userPanel.saving": "Speichert…",
     "userPanel.operator": "Betrieb",
@@ -230,6 +240,13 @@ export const shell = defineCatalog(
     "lazyPart.newVersionInCall":
       "There is probably a new version. Reload the page after the call.",
     "lazyPart.reload": "Reload page",
+    "version.newVersion": "A new version is available.",
+    "version.newVersionInCall":
+      "A new version is available. Reload the page after the call.",
+    "version.reload": "Reload",
+    "version.unsupportedTitle": "This page is out of date",
+    "version.unsupported":
+      "The server runs a newer version of Gelabber. Reload the page to carry on.",
     "lazyPart.serverSettingsFailed": "The server settings couldn’t be loaded.",
     "presence.o": "Online",
     "presence.i": "Away",
@@ -266,6 +283,9 @@ export const shell = defineCatalog(
     "userPanel.accountLabel": "User account",
     "userPanel.editProfile": "Edit profile",
     "userPanel.signOut": "Sign out",
+    "userPanel.reload": "Reload",
+    "userPanel.reloadInCallTitle": "Reload during the call?",
+    "userPanel.reloadInCallMessage": "You will leave the call.",
     "userPanel.status": "Status",
     "userPanel.saving": "Saving…",
     "userPanel.operator": "Operations",

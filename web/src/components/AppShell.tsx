@@ -30,6 +30,7 @@ import { useMessageToastsBridge } from "../messages/useMessageToasts.ts";
 import { RouteErrorPage } from "../pages/RouteErrorPage.tsx";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { ConnectionNotice } from "./ConnectionNotice.tsx";
+import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
 import { InvitePromptHost } from "./InviteDialog.tsx";
 import { isChromeLongPress } from "./longPress.ts";
 import { MessageToasts } from "./MessageToasts.tsx";
@@ -118,13 +119,16 @@ export function AppShell() {
           getResetKey={() => pathname}
           errorComponent={RouteErrorPage}
         >
-          <SessionRecoveryNotice>
-            <Outlet />
-          </SessionRecoveryNotice>
+          <VersionGate>
+            <SessionRecoveryNotice>
+              <Outlet />
+            </SessionRecoveryNotice>
+          </VersionGate>
         </CatchBoundary>
       </div>
       {user ? <AuthenticatedRealtime key={user.id} /> : null}
       {user ? <ConnectionNotice /> : null}
+      <VersionNotice />
       <Toasts />
       <MessageToasts />
       <ConfirmHost />
