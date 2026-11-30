@@ -174,10 +174,11 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Install real browsers and SQL fixture client
+      # PulseAudio: Firefox runs an AudioContext only with an audio output (GEL-417).
+      - name: Install real browsers, SQL fixture client and sound server
         run: |
           set -euo pipefail
-          .github/workflows/scripts/apt-install.sh postgresql-client
+          .github/workflows/scripts/apt-install.sh postgresql-client pulseaudio pulseaudio-utils
           npm ci --prefix web
           .github/workflows/scripts/playwright-browsers.sh chromium firefox
 
@@ -236,6 +237,9 @@ jobs:
           GELABBER_SERVER_CHECKS_REPORT: /tmp/gelabber-server-checks
         run: |
           set -euo pipefail
+          # A null sink as the speakers for Firefox's audio context (GEL-417).
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=gelabber-speakers >/dev/null
           backend/target/debug/gelabber-api >/tmp/gelabber-checks-api.log 2>&1 &
           api=$!
           # Native ICE needs an address that is not loopback, as for the fault runs.
@@ -450,7 +454,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --manifest-path desktop/Cargo.toml -p gelabber-client --test live --no-run
-          cargo test --locked --manifest-path desktop/Cargo.toml -p gelabber-ui --lib --no-run
+          cargo test --locked --manifest-path desktop/Cargo.toml -p gelabber-ui --features media --lib --no-run
           cargo test --locked --manifest-path desktop/Cargo.toml -p gelabber-call --features media --test live --no-run
 
       - name: Node

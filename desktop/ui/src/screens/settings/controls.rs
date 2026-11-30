@@ -513,10 +513,20 @@ pub fn radio_card(
 
 /// A 20px `.ui-check` radio painted at `min` (no interaction of its own).
 pub fn radio_mark(ui: &mut Ui, min: Pos2, checked: bool) {
+    radio_mark_of(ui, min, checked, false);
+}
+
+/// [`radio_mark`] of a card that cannot be chosen yet: dimmed.
+pub fn radio_mark_of(ui: &mut Ui, min: Pos2, checked: bool, disabled: bool) {
     let rect = Rect::from_min_size(min, Vec2::splat(20.0));
     let mut value = checked;
     place(ui, UiBuilder::new().max_rect(rect), |ui| {
-        ui.add(Checkbox::new(&mut value).radio().decorative());
+        ui.add(
+            Checkbox::new(&mut value)
+                .radio()
+                .decorative()
+                .disabled(disabled),
+        );
     });
 }
 

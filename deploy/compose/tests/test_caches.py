@@ -1,4 +1,5 @@
 """The Actions caches cache-cleanup.yml deletes (.github/workflows/scripts/caches.py)."""
+from datetime import datetime
 import importlib.util
 from pathlib import Path
 import unittest
@@ -16,14 +17,18 @@ def load():
 
 caches = load()
 DEBIAN = 'v0-rust-native-debian-af417170b5b2208ed4e554cb708ffb466c341721e756cf990843b331916bc5d2-Linux-x64'
+LINUX = 'v0-rust-core-linux-Linux-x64-2d3e5bdd-947bdb6b'
+WINDOWS = 'v0-rust-1-core-windows-Windows_NT-x64-744a7afe-578b7d58'
+NOW = datetime.fromisoformat('2026-11-29T12:00:00Z')
 
 
-def cache(number, key, ref='refs/heads/main', created='2026-11-24T00:00:00Z'):
-    return {'id': number, 'key': key, 'ref': ref, 'created_at': created, 'size_in_bytes': 10**9}
+def cache(number, key, ref='refs/heads/main', created='2026-11-24T00:00:00Z', used=None, size=10**9):
+    return {'id': number, 'key': key, 'ref': ref, 'created_at': created,
+            'last_accessed_at': used or created, 'size_in_bytes': size}
 
 
 def deleted(entries, development='v0.14'):
-    return sorted(cache_id for cache_id, *_ in caches.superseded(entries, development))
+    return sorted(cache_id for cache_id, *_ in caches.superseded(entries, development, NOW))
 
 
 class KindTest(unittest.TestCase):
@@ -46,19 +51,55 @@ class KindTest(unittest.TestCase):
 class SupersededTest(unittest.TestCase):
     def test_only_the_newest_generation_stays(self):
         entries = [cache(1, 'v0-rust-core-linux-Linux-x64-2d3e5bdd-12f24d94', created='2026-11-23T14:54:37Z'),
-                   cache(2, 'v0-rust-core-linux-Linux-x64-2d3e5bdd-947bdb6b', created='2026-11-24T12:51:08Z')]
+                   cache(2, LINUX, created='2026-11-24T12:51:08Z')]
         self.assertEqual(deleted(entries), [1])
 
     def test_main_and_the_development_line_keep_their_own(self):
-        key = 'v0-rust-core-linux-Linux-x64-2d3e5bdd-947bdb6b'
-        self.assertEqual(deleted([cache(1, key), cache(2, key, ref='refs/heads/v0.14')]), [])
+        self.assertEqual(deleted([cache(1, LINUX), cache(2, LINUX, ref='refs/heads/v0.14')]), [])
 
-    def test_older_version_branches_and_pull_requests_go(self):
-        key = 'v0-rust-1-core-windows-Windows_NT-x64-744a7afe-578b7d58'
-        entries = [cache(1, key, ref='refs/heads/v0.13'),
-                   cache(2, 'node-cache-Linux-x64-npm-5f98175b', ref='refs/pull/748/merge'),
-                   cache(3, key, ref='refs/heads/v0.14')]
+    def test_idle_older_version_branches_and_pull_requests_go(self):
+        entries = [cache(1, WINDOWS, ref='refs/heads/v0.13'),
+                   cache(2, 'node-cache-Linux-x64-npm-5f98175b', ref='refs/pull/748/merge',
+                         created='2026-11-29T11:00:00Z'),
+                   cache(3, WINDOWS, ref='refs/heads/v0.14')]
         self.assertEqual(deleted(entries), [1, 2])
+
+    def test_the_line_before_keeps_its_newest_while_it_gets_pushes(self):
+        # v0.15 was cut on 27 Nov; v0.14.1 was still built on v0.14 (GEL-478).
+        entries = [cache(1, LINUX, ref='refs/heads/v0.14', created='2026-11-20T00:00:00Z'),
+                   cache(2, 'v0-rust-core-linux-Linux-x64-2d3e5bdd-12f24d94', ref='refs/heads/v0.14',
+                         created='2026-11-28T17:00:00Z'),
+                   cache(3, WINDOWS, ref='refs/heads/v0.14', created='2026-11-22T00:00:00Z',
+                         used='2026-11-28T17:05:00Z'),
+                   cache(4, LINUX, ref='refs/heads/v0.15', created='2026-11-27T19:00:00Z')]
+        self.assertEqual(deleted(entries, development='v0.15'), [1])
+
+    def test_a_branch_is_in_use_while_any_of_its_caches_is(self):
+        # Only the web job ran lately; the branch's Rust caches stay with it.
+        entries = [cache(1, LINUX, ref='refs/heads/v0.14', created='2026-11-20T00:00:00Z'),
+                   cache(2, 'node-cache-Linux-x64-npm-5f98175b', ref='refs/heads/v0.14',
+                         created='2026-11-27T00:00:00Z')]
+        self.assertEqual(deleted(entries, development='v0.15'), [])
+
+    def test_an_older_branch_without_pushes_loses_all_its_caches(self):
+        entries = [cache(1, LINUX, ref='refs/heads/v0.14', created='2026-11-20T00:00:00Z',
+                         used='2026-11-25T11:00:00Z'),
+                   cache(2, WINDOWS, ref='refs/heads/v0.14', created='2026-11-20T00:00:00Z'),
+                   cache(3, LINUX, ref='refs/heads/v0.15', created='2026-11-10T00:00:00Z')]
+        # The development line keeps its caches however long it idles.
+        self.assertEqual(deleted(entries, development='v0.15'), [1, 2])
+
+    def test_over_budget_the_older_line_gives_way_least_recently_used_first(self):
+        gb = 10**9
+        entries = [cache(1, LINUX, ref='refs/heads/v0.15', size=3 * gb),
+                   cache(2, WINDOWS, ref='refs/heads/v0.15', size=2 * gb),
+                   cache(3, LINUX, ref='refs/heads/v0.14', used='2026-11-29T08:00:00Z', size=2 * gb),
+                   cache(4, WINDOWS, ref='refs/heads/v0.14', used='2026-11-28T08:00:00Z', size=2 * gb),
+                   cache(5, DEBIAN, ref='refs/heads/v0.14', used='2026-11-29T09:00:00Z', size=gb // 2),
+                   cache(6, 'index-media-1-f921bd05#28', size=gb)]
+        # 10.5 GB with the layers this script leaves alone; dropping cache 4 leaves 8.5,
+        # cache 3 then 6.5 GB.
+        self.assertEqual(deleted(entries, development='v0.15'), [3, 4])
 
     def test_other_branches_and_families_stay(self):
         entries = [cache(1, 'index-media-1-f921bd05#28'), cache(2, 'index-media-1-f921bd05#29'),

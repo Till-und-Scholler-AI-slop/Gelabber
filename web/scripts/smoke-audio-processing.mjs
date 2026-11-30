@@ -1,25 +1,24 @@
 // Local native AudioWorklet/recording acceptance. Start Vite on 5179 first.
+// Firefox runs an AudioContext only with an audio output: on Linux a sound
+// server such as PulseAudio (GEL-417); Chromium runs it without one.
 /* global process, console, window, document, URL, navigator, RTCPeerConnection, setTimeout */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chromium, firefox } from "playwright";
 import { settle } from "./e2e/expected-failures.mjs";
+import { missing } from "./prerequisite.mjs";
 
 // Known failures, each under the issue that ends it (e2e/expected-failures.mjs).
-// Firefox stops at the first probe, so its later steps (strong mode, A/B
-// recording, dialog, playback) run only in Chromium until GEL-417 is fixed.
-const EXPECTED_FAILURES = {
-  firefox: {
-    issue: "GEL-417",
-    message:
-      /^\{"requested":"enhanced","actual":"browser","message":"Lokaler Rauschfilter nicht verfügbar/,
-  },
-};
+const EXPECTED_FAILURES = {};
 const passed = [];
 const failed = [];
 const url = new URL(process.env.GELABBER_AUDIO_URL ?? "http://127.0.0.1:5179");
 assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(url.hostname));
 const results = [];
-for (const engine of [chromium, firefox]) {
+const engines = [chromium];
+if (process.platform !== "linux" || soundServer()) engines.push(firefox);
+else missing("a sound server for Firefox (`pactl info` failed)");
+for (const engine of engines) {
   const browser = await engine.launch(
     engine === chromium
       ? {
@@ -385,3 +384,13 @@ for (const engine of [chromium, firefox]) {
 }
 console.log(JSON.stringify(results, null, 2));
 assert.deepEqual(settle(EXPECTED_FAILURES, { passed, failed }), []);
+
+/** Whether a PulseAudio server (or PipeWire's) answers. */
+function soundServer() {
+  try {
+    execFileSync("pactl", ["info"], { stdio: "ignore", timeout: 5_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}

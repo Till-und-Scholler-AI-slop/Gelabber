@@ -216,6 +216,14 @@ pub fn error_message(code: &str) -> &'static str {
 
 type Hook = Arc<dyn Fn() + Send + Sync>;
 
+/// The session cookie's value in a `Cookie` header.
+pub(crate) fn session_in(cookies: Option<&str>) -> Option<&str> {
+    cookies?
+        .split("; ")
+        .find_map(|kv| kv.strip_prefix("gelabber_session="))
+        .filter(|v| !v.is_empty())
+}
+
 /// What a download is for; each kind has its own byte cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Download {
@@ -359,11 +367,24 @@ impl Http {
     /// The session cookie's value, so the desktop app can keep the sign-in
     /// across restarts.
     pub fn session_cookie(&self) -> Option<String> {
-        self.cookie_header()?
-            .split("; ")
-            .find_map(|kv| kv.strip_prefix("gelabber_session="))
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned)
+        session_in(self.cookie_header().as_deref()).map(str::to_owned)
+    }
+
+    /// The `Cookie` header for a request to `url`, read from the jar once
+    /// and sent as it is (the jar is then not read again on the way), so
+    /// the session a 401 answers is known; `session` is one no longer in
+    /// the jar (an unconfirmed sign-out).
+    fn cookies_for(&self, url: &str, session: Option<&str>) -> Option<String> {
+        let jar = url::Url::parse(url)
+            .ok()
+            .and_then(|url| self.jar.cookies(&url))
+            .and_then(|v| v.to_str().ok().map(str::to_owned));
+        match (jar, session) {
+            // A Cookie header of our own replaces the jar's: send both.
+            (Some(jar), Some(session)) => Some(format!("{jar}; gelabber_session={session}")),
+            (None, Some(session)) => Some(format!("gelabber_session={session}")),
+            (jar, None) => jar,
+        }
     }
 
     /// Puts a remembered session cookie back before the first request.
@@ -404,9 +425,17 @@ impl Http {
         *self.unauthenticated.write() = Some(hook);
     }
 
-    /// Runs the hook of [`Self::set_unauthenticated_hook`] (a 401 that did
-    /// not come over REST, e.g. on the gateway upgrade).
-    pub(crate) fn report_unauthenticated(&self) {
+    /// Runs the hook of [`Self::set_unauthenticated_hook`] for a 401 to a
+    /// request sent with the session cookie `sent` (also one that did not
+    /// come over REST, e.g. on the gateway upgrade). Only while that is
+    /// still the jar's session: a request sent before a sign-out, or
+    /// without a cookie meanwhile, says nothing about a session signed in
+    /// since (GEL-422).
+    pub(crate) fn report_unauthenticated(&self, sent: Option<&str>) {
+        if sent != self.session_cookie().as_deref() {
+            tracing::debug!("401 for an earlier session ignored");
+            return;
+        }
         let hook = self.unauthenticated.read().clone();
         if let Some(hook) = hook {
             hook();
@@ -470,9 +499,9 @@ impl Http {
         }
         let mut retried = false;
         loop {
-            let mut req = self
-                .client
-                .request(method.clone(), self.url(&format!("/api{path}")));
+            let url = self.url(&format!("/api{path}"));
+            let cookies = self.cookies_for(&url, session);
+            let mut req = self.client.request(method.clone(), url);
             if write && let Some(token) = self.csrf.read().clone() {
                 req = req.header("X-CSRF-Token", token);
             }
@@ -482,11 +511,8 @@ impl Http {
             // The interface's language, as the browser sends its own: Klipy
             // picks the GIF locale from it.
             req = req.header(header::ACCEPT_LANGUAGE, accept_language());
-            if let Some(session) = session {
-                // A Cookie header of our own replaces the jar's: send both.
-                let jar = self.cookie_header().map(|c| format!("{c}; "));
-                let value = format!("{}gelabber_session={session}", jar.unwrap_or_default());
-                req = req.header(header::COOKIE, value);
+            if let Some(cookies) = &cookies {
+                req = req.header(header::COOKIE, cookies.as_str());
             }
             match &body {
                 Some(Body::Json(json)) => {
@@ -517,10 +543,7 @@ impl Http {
                 continue;
             }
             if error.is_unauthenticated() {
-                let hook = self.unauthenticated.read().clone();
-                if let Some(hook) = hook {
-                    hook();
-                }
+                self.report_unauthenticated(session_in(cookies.as_deref()));
             }
             *refusal = Some(bytes.to_vec());
             return Err(error);
@@ -801,14 +824,17 @@ impl Http {
     ) -> Result<u64, DownloadError> {
         use tokio::io::AsyncWriteExt;
 
-        let mut res = self
+        let url = self.url(path);
+        let cookies = self.cookies_for(&url, None);
+        let mut req = self
             .client
-            .get(self.url(path))
+            .get(url)
             // Large archives: no limit on the whole, only on silence.
-            .timeout(DOWNLOAD_TOTAL)
-            .send()
-            .await
-            .map_err(ApiError::from_reqwest)?;
+            .timeout(DOWNLOAD_TOTAL);
+        if let Some(cookies) = &cookies {
+            req = req.header(header::COOKIE, cookies.as_str());
+        }
+        let mut res = req.send().await.map_err(ApiError::from_reqwest)?;
         self.track_clock(&res);
         let status = res.status();
         if !status.is_success() {
@@ -822,7 +848,7 @@ impl Http {
             }
             let error = envelope(status, &body, wait);
             if error.is_unauthenticated() {
-                self.report_unauthenticated();
+                self.report_unauthenticated(session_in(cookies.as_deref()));
             }
             return Err(error.into());
         }
