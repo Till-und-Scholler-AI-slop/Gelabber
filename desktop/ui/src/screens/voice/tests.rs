@@ -214,3 +214,8 @@ fn who_watches_each_live() {
 // The interface in egui_kittest: the call bar, tiles and the overview.
 #[path = "tests_drawn.rs"]
 mod drawn;
+
+// The drawn app in a real call against the seeded stack (GEL-437).
+#[cfg(feature = "media")]
+#[path = "tests_live.rs"]
+mod live;
