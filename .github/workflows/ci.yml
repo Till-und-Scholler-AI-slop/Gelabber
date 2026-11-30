@@ -1,4 +1,4 @@
-# PR gate: `changes` picks the areas a pull request, merge queue entry or push
+# PR gate: `changes` picks the areas a pull request or push
 # touches and only their jobs run; ci-ok is the one required check. Manual runs run all.
 name: CI
 
@@ -10,9 +10,6 @@ on:
         type: boolean
         default: false
   pull_request:
-  # The version branches' merge queue tests what will land (GEL-362); its runs
-  # are treated as a pull request's: read-only, no packages, no cache saved.
-  merge_group:
   push:
     branches: [main, "v[0-9]*"]
 
@@ -52,8 +49,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      # A run that already passed this exact tree: on main the release PR's
-      # (GEL-357), on v* the merge queue's (GEL-362). Then nothing runs again.
+      # Where the push's changes start; on main also the release PR's run that
+      # already passed this exact tree (GEL-357). Then nothing runs again.
       - name: Run that passed this tree
         id: reuse
         if: github.event_name == 'push'
@@ -68,8 +65,6 @@ jobs:
           echo "since=$since" | tee -a "$GITHUB_OUTPUT"
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             python3 .github/workflows/scripts/tested_tree.py find >> "$GITHUB_OUTPUT"
-          else
-            SINCE="$since" python3 .github/workflows/scripts/tested_tree.py find-queue >> "$GITHUB_OUTPUT"
           fi
 
       # A release or hotfix pull request to main packages its apps as the
@@ -99,7 +94,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           CANDIDATE: ${{ steps.candidate.outputs.candidate }}
           REUSED_RUN: ${{ steps.reuse.outputs.run }}
-          BEFORE: ${{ steps.reuse.outputs.since || github.event.before || github.event.merge_group.base_sha }}
+          BEFORE: ${{ steps.reuse.outputs.since || github.event.before }}
         run: |
           set -euo pipefail
           if [ "$CANDIDATE" = true ]; then
@@ -113,7 +108,7 @@ jobs:
           elif [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "A push to main that reuses no run checks every area." | tee -a "$GITHUB_STEP_SUMMARY"
             python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
-          elif { [ "$EVENT" = push ] || [ "$EVENT" = merge_group ]; } && [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+          elif [ "$EVENT" = push ] && [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
               && git fetch --quiet --depth=1 origin "$BEFORE" && git cat-file -e "$BEFORE^{commit}"; then
             echo "Areas changed since $BEFORE." | tee -a "$GITHUB_STEP_SUMMARY"
             git -c core.quotePath=false diff --no-renames --name-only "$BEFORE" HEAD | python3 .github/workflows/scripts/changes.py >> "$GITHUB_OUTPUT"
@@ -136,15 +131,14 @@ jobs:
           fi
 
       - name: Record the tested tree
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         env:
           AREAS: ${{ toJSON(steps.areas.outputs) }}
           CANDIDATE: ${{ steps.candidate.outputs.candidate }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: python3 .github/workflows/scripts/tested_tree.py record
 
       - name: Upload the tested tree
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tested-tree
@@ -243,6 +237,33 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             git diff -z --no-renames --name-only HEAD^1 HEAD
           fi | python3 .github/workflows/scripts/rust_tests.py --event "$EVENT" --base "$BASE_REF" | tee -a "$GITHUB_OUTPUT"
+
+      # The upgrade test starts from the previous release's schema (GEL-413);
+      # the script picks the version line from the event's refs.
+      - name: Previous release for the upgrade test
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          script=.github/workflows/scripts/previous_release.sh
+          read -r tag migration < <(sh "$script" --fetch)
+          echo "UPGRADE_FROM=$tag" >> "$GITHUB_ENV"
+          echo "UPGRADE_FROM_MIGRATION=$migration" >> "$GITHUB_ENV"
+          # Servers refuse a changed released migration and run an inserted one out of order;
+          # they run the line's own newest release too, once it has one (GEL-444).
+          sh "$script" --check "$tag" "$migration"
+          own=$(sh "$script" --own --fetch)
+          if [ -n "$own" ]; then
+            read -r own_tag own_migration <<<"$own"
+            sh "$script" --check "$own_tag" "$own_migration"
+          fi
+          newest=$(find backend/api/migrations -name '*.sql' | sed -n 's#.*/0*\([0-9][0-9]*\)_[^/]*\.sql$#\1#p' | sort -n | tail -1)
+          if [ "$newest" -eq "$migration" ]; then
+            note="$tag ends at migration $migration like this tree; no migration to upgrade across"
+            echo "::notice title=Upgrade test::$note"
+            echo "$note" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Login to GHCR for pinned test MinIO
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -414,7 +435,8 @@ jobs:
           zizmor --format github .github/workflows
 
       # Expressions, needs/outputs, runner labels and shell scripts in the
-      # workflows; shellcheck at warning level, its style notes are not gated.
+      # workflows, and the workflows' own scripts (scripts/*.sh); shellcheck
+      # at warning level, its style notes are not gated.
       - name: Check workflows with actionlint
         env:
           ACTIONLINT_VERSION: 1.7.12
@@ -435,6 +457,7 @@ jobs:
           "$tools/actionlint" --version
           "$tools/shellcheck" --version
           "$tools/actionlint" -shellcheck "$tools/shellcheck" -pyflakes=
+          "$tools/shellcheck" .github/workflows/scripts/*.sh
 
       # backup.sh encrypts with age; in CI the two tests with the real one
       # fail without it instead of skipping (GEL-375).
@@ -540,7 +563,7 @@ jobs:
   images:
     name: Image ${{ matrix.name }}
     needs: changes
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.images != '[]'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.images != '[]'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
@@ -593,7 +616,7 @@ jobs:
   minio:
     name: MinIO images
     needs: changes
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.minio == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.minio == 'true'
     uses: ./.github/workflows/minio-images.yml
     with:
       build: ${{ needs.changes.outputs.minio-build == 'true' }}
@@ -609,7 +632,7 @@ jobs:
     uses: ./.github/workflows/desktop-native.yml
     with:
       # Packages after merge, for manual runs and for release candidates; never for other pull requests.
-      package: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') || needs.changes.outputs.candidate == 'true' }}
+      package: ${{ github.event_name != 'pull_request' || needs.changes.outputs.candidate == 'true' }}
       candidate: ${{ needs.changes.outputs.candidate == 'true' }}
 
   # A libwebrtc package that a push built goes into the libwebrtc-packages
@@ -618,7 +641,7 @@ jobs:
     name: Store libwebrtc packages
     needs: desktop
     if: >-
-      !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' &&
+      !cancelled() && github.event_name != 'pull_request' &&
       (needs.desktop.outputs.libwebrtc-linux-store != '' || needs.desktop.outputs.libwebrtc-windows-store != '')
     permissions:
       contents: write

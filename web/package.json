@@ -1,7 +1,7 @@
 {
   "name": "gelabber-web",
   "private": true,
-  "version": "0.14.0",
+  "version": "0.14.1",
   "type": "module",
   "engines": {
     "node": ">=26.8.2"
@@ -18,7 +18,7 @@
     "test:phone-smoke": "node scripts/smoke-phone-layout.mjs",
     "test:chat-scroll-smoke": "node scripts/smoke-chat-scroll.mjs",
     "test:member-list-smoke": "node scripts/smoke-member-list.mjs",
-    "test:screen-sharpness-smoke": "node scripts/smoke-screen-sharpness.mjs",
+    "measure:screen-sharpness": "node scripts/smoke-screen-sharpness.mjs",
     "test:lazy-parts-smoke": "node scripts/smoke-lazy-parts.mjs",
     "test:browser-smoke": "node scripts/smoke-two-browsers.mjs",
     "test:e2e-app": "node scripts/e2e/run.mjs",
@@ -30,6 +30,7 @@
     "test:audio-smoke": "node scripts/smoke-audio-processing.mjs",
     "test:audio-dsp": "node scripts/audio/benchmark-rnnoise.mjs",
     "test:e2e-chat-workflows": "node scripts/e2e/chat-workflows.mjs",
+    "test:e2e-server": "node scripts/e2e/server-checks.mjs",
     "test:reactions-smoke": "node scripts/smoke-reactions.mjs",
     "test:e2e-search-context": "node scripts/e2e/search-context.mjs",
     "test:field-gallery": "node scripts/field-gallery.mjs",
@@ -38,9 +39,9 @@
     "test:load-call": "node scripts/load/call.mjs"
   },
   "dependencies": {
-    "@tanstack/react-query": "5.108.2",
+    "@tanstack/react-query": "5.108.3",
     "@tanstack/react-router": "1.170.46",
-    "@tanstack/react-virtual": "3.14.26",
+    "@tanstack/react-virtual": "3.14.28",
     "mediasoup-client": "3.26.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

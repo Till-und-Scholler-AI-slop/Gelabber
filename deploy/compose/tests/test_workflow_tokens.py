@@ -20,7 +20,7 @@ from workflow_data import load, local_call, names, scripts, skips, steps, trigge
 
 CARGO = re.compile(r'\bcargo (?:build|test|clippy|run|check|nextest)\b')
 # Each judged as itself: pull_request_target runs with the base branch's ref.
-UNTRUSTED = ('pull_request', 'pull_request_target', 'merge_group')
+UNTRUSTED = ('pull_request', 'pull_request_target')
 
 
 def untrusted_jobs(name, event):
@@ -43,12 +43,10 @@ def pull_request_workflows(event='pull_request'):
 class PullRequestTokens(unittest.TestCase):
     def test_the_walk_finds_ci_and_what_it_calls(self):
         self.assertEqual(set(pull_request_workflows()),
-                         {'ci.yml', 'e2e-extended.yml', 'desktop-native.yml', 'minio-images.yml'})
-        self.assertEqual(set(pull_request_workflows('merge_group')),
-                         {'ci.yml', 'desktop-native.yml', 'minio-images.yml'})
+                         {'ci.yml', 'e2e-extended.yml', 'desktop-native.yml', 'minio-images.yml',
+                          'mutation-web.yml'})
 
     def test_untrusted_jobs_get_read_only_tokens(self):
-        # A merge queue run builds code that has not landed yet, as a pull request's does (GEL-362).
         for event in UNTRUSTED:
             found = []
             for name in pull_request_workflows(event):
@@ -59,6 +57,14 @@ class PullRequestTokens(unittest.TestCase):
             with self.subTest(event=event):
                 self.assertEqual(found, [], f'These run for {event} with a write token; grant '
                                  f'writes only to jobs whose `if:` skips {event}')
+
+    def test_no_workflow_runs_for_a_merge_queue(self):
+        # Write jobs skip only pull requests: a merge queue run would get a write token
+        # on code that has not landed. The queue support was removed (GEL-362, GEL-474).
+        found = [name for name in names() if 'merge_group' in triggers(load(name))]
+        self.assertEqual(found, [], 'These run for merge_group, which no write job skips; there is no merge '
+                         'queue (GEL-474): bring back its support in every write condition before '
+                         'a ruleset adds one')
 
     def test_workflows_a_pull_request_calls_ask_for_no_write(self):
         # GitHub checks a call against the caller's grant before any `if:`.
@@ -196,8 +202,7 @@ class Conditions(unittest.TestCase):
 
     def test_a_condition_a_pull_request_can_meet_does_not(self):
         for condition in ('always()', "github.event_name == 'push' || github.event_name == 'pull_request'",
-                          "github.event_name != 'merge_group'", "github.ref != 'refs/heads/main'",
-                          "github.ref == 'refs/heads/gh-readonly-queue/v0.14/pr-1'",
+                          "github.event_name != 'release'", "github.ref != 'refs/heads/main'",
                           "github.event_name == 'push' || always()", None):
             with self.subTest(condition=condition):
                 self.assertFalse(skips({'if': condition} if condition else {}, 'pull_request'))
