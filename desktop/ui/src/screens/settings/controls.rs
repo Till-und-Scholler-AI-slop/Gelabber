@@ -732,18 +732,18 @@ fn range(
             ..Default::default()
         };
         ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows));
-        let (l, r) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowDown),
-                i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowUp),
-            )
+        if response.gained_focus() {
+            // egui reads the filter from the next frame on: one before the
+            // first arrow, also for focus that came without input.
+            ui.ctx().request_repaint();
+        }
+        // Each press a step, also several in one slow frame (key repeat).
+        let steps = ui.input(|i| {
+            let presses = |a, b| (i.num_presses(a) + i.num_presses(b)) as f64;
+            presses(egui::Key::ArrowRight, egui::Key::ArrowUp)
+                - presses(egui::Key::ArrowLeft, egui::Key::ArrowDown)
         });
-        if l {
-            *value -= step;
-        }
-        if r {
-            *value += step;
-        }
+        *value += steps * step;
     }
     *value = value.clamp(min, max);
     if let Some(label) = label {
@@ -1354,6 +1354,15 @@ mod tests {
             assert_eq!(*harness.state(), want, "after {key:?}");
             assert!(focused(&harness), "the focus left after {key:?}");
         }
+        // Tab still leaves it.
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        assert!(
+            harness
+                .get_by_label("Zweiter")
+                .accesskit_node()
+                .is_focused()
+        );
     }
 
     /// The note under a switch describes it, as `aria-describedby` does on
