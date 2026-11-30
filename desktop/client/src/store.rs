@@ -222,7 +222,7 @@ pub fn rejected_uploads(error: &ApiError) -> Option<Vec<(Option<usize>, String, 
 pub fn failure_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     Some(match kind {
-        "server_update" => servers::error_server_not_saved(),
+        "server_update" | "member_permissions" => servers::error_server_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
         "create_category" => servers::error_category_not_created(),
@@ -588,6 +588,9 @@ pub struct State {
     /// How often each op failed: a view that waits for an answer compares
     /// counts, which an op failing between two frames still changes.
     pub failures: HashMap<String, u64>,
+    /// The newest "Alle Mitglieder" write the server took, by server: an
+    /// older one's refusal after it says nothing (GEL-452).
+    pub member_permissions_taken: HashMap<Uuid, u64>,
     /// Registration answered with a confirmation mail ("Postfach prüfen").
     pub verification_sent: bool,
     /// The server ended the session (`Sitzung abgelaufen.` on the login page).

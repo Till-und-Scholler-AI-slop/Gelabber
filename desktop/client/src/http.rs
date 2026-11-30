@@ -85,6 +85,13 @@ impl ApiError {
         self.code() == "unauthenticated"
     }
 
+    /// Whether the server may have applied the request although it did not
+    /// say so: it ran out of time, the connection broke, or a gateway in
+    /// front of the server answered for it (502, 504).
+    pub fn outcome_unknown(&self) -> bool {
+        matches!(self.code(), "timeout" | "network") || matches!(self.status(), Some(502 | 504))
+    }
+
     /// The server hid or removed the thing (`not_found`/`forbidden`).
     pub fn is_gone(&self) -> bool {
         matches!(self.code(), "not_found" | "forbidden")
