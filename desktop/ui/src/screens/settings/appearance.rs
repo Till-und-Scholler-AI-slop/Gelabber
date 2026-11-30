@@ -171,7 +171,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::RadioButton, !unavailable, checked, label)
         });
-        let fill = eased(ui.ctx(), wid, response.hovered(), c.panel, c.hover);
+        // egui says no hover for a disabled widget; the web's card keeps its
+        // `:hover` and shows `cursor: not-allowed`.
+        let pointed = response.hovered() || (unavailable && response.contains_pointer());
+        let fill = eased(ui.ctx(), wid, pointed, c.panel, c.hover);
         let painter = ui.painter();
         if response.has_focus() && keyboard_focus(ui.ctx()) {
             focus_ring(painter, rect, theme.radius.md, &theme);
@@ -249,7 +252,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             ui.painter(),
             pos2(x, rect.top() + 77.0 + text::UI.line_px() + 2.0),
         );
-        if response.hovered() {
+        if pointed {
             ui.ctx().set_cursor_icon(if unavailable {
                 egui::CursorIcon::NotAllowed
             } else {
@@ -583,7 +586,7 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, card_w: f32) {
 
 #[cfg(test)]
 mod tab_tests {
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use gelabber_i18n::Locale;
     use serde_json::json;
 
@@ -704,7 +707,6 @@ mod tab_tests {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-        use egui_kittest::kittest::NodeT;
         let _locale = gelabber_i18n::on_this_thread(Locale::De);
         let _config = TempConfig::new("appearance-themes-load");
         let release = Arc::new(AtomicBool::new(false));
@@ -758,7 +760,13 @@ mod tab_tests {
             });
             harness.run_steps(2);
         }
-        assert!(!api.saw("PUT /me/themes"));
+        // A choice would check the card in the frame of the click.
+        let checked = harness.get_by_label("Hell").accesskit_node().toggled();
+        assert_eq!(checked, Some(egui::accesskit::Toggled::False));
+        assert_eq!(
+            harness.output().platform_output.cursor_icon,
+            egui::CursorIcon::NotAllowed
+        );
         // Loaded: the card can be chosen, and the choice is saved.
         release.store(true, Ordering::Relaxed);
         wait_for(&mut harness, "the document", |h| !light(h));
@@ -776,11 +784,12 @@ mod tab_tests {
         let _config = TempConfig::new("appearance-tab");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/settings/darstellung");
-        // The account's document decides which radio is checked.
-        wait_for(&mut harness, "the theme document", |_| {
-            api.saw("GET /me/themes")
+        // The account's document decides which radio is checked, and the
+        // cards take no focus before it is there.
+        wait_for(&mut harness, "the theme document", |h| {
+            h.query_by_label("Dunkel")
+                .is_some_and(|n| !n.accesskit_node().is_disabled())
         });
-        harness.run_steps(20);
         let mut order = Vec::new();
         for _ in 0..30 {
             harness.key_press(egui::Key::Tab);
