@@ -1,7 +1,7 @@
 """The workflows under .github/workflows as parsed data, for the tests.
 
-PyYAML comes with the runner's system Python; the deploy job installs
-nothing for it. It reads YAML 1.1, where a bare `on` is the boolean true;
+PyYAML is the version requirements.txt pins (GEL-403), which the deploy and
+notices jobs install and AGENTS.md shows how to install. It reads YAML 1.1, where a bare `on` is the boolean true;
 `load` puts the triggers back under 'on'.
 """
 import functools
@@ -24,7 +24,8 @@ def load(name):
 
 
 def names():
-    return sorted(path.name for path in WORKFLOWS.glob('*.yml'))
+    """Every workflow file; GitHub runs both endings."""
+    return sorted(path.name for path in [*WORKFLOWS.glob('*.yml'), *WORKFLOWS.glob('*.yaml')])
 
 
 def triggers(workflow):
@@ -106,10 +107,9 @@ def _excludes(term, event):
     match = re.fullmatch(r"github\.event_name\s*(==|!=)\s*'([\w-]+)'", term)
     if match:
         return (match.group(1) == '!=') == (match.group(2) == event)
-    # A pull request's or merge queue's ref is refs/pull/... or the queue's
-    # own branch, never a named branch or a tag.
-    if event in ('pull_request', 'merge_group'):
-        if re.fullmatch(r"github\.ref\s*==\s*'refs/(?:heads/(?!gh-readonly-queue/)[\w./-]+|tags/[\w./-]+)'", term):
+    # A pull request's ref is refs/pull/..., never a named branch or a tag.
+    if event == 'pull_request':
+        if re.fullmatch(r"github\.ref\s*==\s*'refs/(?:heads/[\w./-]+|tags/[\w./-]+)'", term):
             return True
         if re.fullmatch(r"startsWith\(github\.ref,\s*'refs/tags/'\)", term):
             return True
