@@ -118,9 +118,12 @@ The report keeps frame compute time separate. The PCM measurement includes no
 browser capture/output buffering, scheduling overruns, codec, network or
 physical-device latency; those remain release acceptance gates.
 
-`e2e-extended.yml` runs this smoke after merge (`npm run test:e2e-server`); its
-Firefox run is an expected failure under GEL-417. By hand, start
-`npm run dev -- --host 127.0.0.1 --port 5179`, then run
+`e2e-extended.yml` runs this smoke after merge (`npm run test:e2e-server`),
+with a PulseAudio null sink as the speakers: Firefox runs an `AudioContext`
+only with an audio output, and without one its local filter falls back to the
+browser's (GEL-417). On Linux the smoke checks for a sound server with
+`pactl info` and leaves Firefox out without one (with `CI` set, it fails). By
+hand, start `npm run dev -- --host 127.0.0.1 --port 5179`, then run
 `npm run test:audio-smoke`. Chromium and Firefox use browser fake devices, genuine
 AudioWorklet/WASM, real MediaRecorder and HTML audio playback. The local test
 checks Enhanced speech, Strong (DFN3 reports its time per block; a missing
