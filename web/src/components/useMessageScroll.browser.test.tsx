@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 
+import type { ReadMark } from "../messages/pages.ts";
 import type { Message } from "../messages/types.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 
@@ -27,7 +28,7 @@ let growRow: (index: number, by: number) => void = nothing;
 // The message list's scrolling with plain 40 px rows. The spacer below the
 // rows, inside the observed content, stands for a row that grew (a picture
 // that loaded): it changes the list's height at once.
-function List() {
+function List({ newAfter = null }: { newAfter?: ReadMark | null }) {
   const [spacer, setSpacer] = useState(0);
   const [grown, setGrown] = useState<Record<number, number>>({});
   useEffect(() => {
@@ -39,7 +40,7 @@ function List() {
   const { scrollRef, contentRef, virtualizer, handlers } = useMessageScroll({
     active: true,
     items: messages,
-    newAfter: null,
+    newAfter,
     hasOlder: false,
     loadingOlder: false,
     onLoadOlder: nothing,
@@ -225,5 +226,28 @@ describe("message list: where it stands after a scroll during a size change", ()
     await settled();
     expect(gap(list)).toBe(before);
     expect(state.atLatest).toBe(false);
+  });
+});
+
+describe("message list: opening at the first unread row", () => {
+  it("lets a reader leave the first row when it is the first unread one (GEL-122)", async () => {
+    state.atLatest = null;
+    // Read before every loaded row: the first unread row is the first row,
+    // which cannot sit a third down the list.
+    const screen = await render(<List newAfter={{ id: "gone", order: -1 }} />);
+    const list = screen.container.querySelector<HTMLElement>('[role="log"]')!;
+    await expect.poll(() => list.scrollHeight).toBeGreaterThan(2000);
+    await settled();
+    expect(list.scrollTop).toBe(0);
+    expect(state.atLatest).toBe(false);
+    // A move with the scrollbar into the history, then a row below that is
+    // measured larger (a picture that loaded): the list stays where the
+    // reader put it instead of going back to the first row.
+    list.scrollTop = 600;
+    await settled();
+    expect(list.scrollTop).toBe(600);
+    growRow(30, 100);
+    await settled();
+    expect(list.scrollTop).toBe(600);
   });
 });

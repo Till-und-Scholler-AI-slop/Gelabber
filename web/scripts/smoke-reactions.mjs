@@ -282,6 +282,9 @@ for (const engine of [chromium, firefox]) {
         ),
       );
     }
+    // Read up to here: the reader comes back to the end of a read channel
+    // (one never read opens at its first message, GEL-122).
+    await request(1, "PUT", `/channels/${history.id}/read`, {});
     await member.goto(new URL(`/s/${server.id}/c/${history.id}`, origin).href);
     const log = member.getByRole("log", { name: "Nachrichten" });
     await log

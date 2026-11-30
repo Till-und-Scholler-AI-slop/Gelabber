@@ -12,8 +12,9 @@ export type RailDm = { dm: DirectMessage; count: number };
 
 /**
  * Listed DMs whose badge has a number, newest message first, at most `max`.
- * A muted one, one set to "nothing" and the one being read have none
- * (notifyLevel.ts `badgeOf`), so they stay off the rail; so does an incoming
+ * One set to "nothing", the one being read and a muted one without a
+ * mention have none (notifyLevel.ts `badgeOf`), so they stay off the rail;
+ * so does an incoming
  * message request, which is not listed until it is accepted.
  */
 export function railDms(
