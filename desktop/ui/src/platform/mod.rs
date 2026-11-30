@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{Context, Id, ViewportCommand};
-use gelabber_client::Client;
+use gelabber_client::{Badge, Client};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -416,12 +416,7 @@ impl Platform {
         let (me, unread) = client.with_state(|s| {
             let reading = s.view.channel.filter(|_| in_front);
             let now = client.http().server_now();
-            let (mut count, mut dot) = (0i64, false);
-            for row in s.read.values() {
-                let badge = row.badge(reading, now);
-                count += badge.count;
-                dot |= badge.dot;
-            }
+            let Badge { count, dot } = s.outside_badge(reading, now);
             let count = u32::try_from(count.max(0)).unwrap_or(u32::MAX);
             (
                 s.me().map(|u| u.id),
@@ -789,7 +784,7 @@ mod tests {
         drop(config);
     }
 
-    /// "Server wechseln …" in a push-to-talk call: the setup screen has no
+    /// "Instanz wechseln …" in a push-to-talk call: the setup screen has no
     /// call, so the global key (hook, portal session) is let go.
     #[test]
     fn the_setup_screen_lets_the_global_key_go() {

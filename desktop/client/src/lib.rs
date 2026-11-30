@@ -13,6 +13,7 @@ pub mod models;
 pub mod oidc;
 pub mod presence;
 pub mod store;
+pub mod version;
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -27,8 +28,8 @@ pub use gateway::{Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
 pub use http::{ApiError, Download, DownloadError, Http, error_message};
 pub use models::*;
 pub use store::{
-    ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, Session, State, View,
-    VoiceOccupant, VoiceSelf,
+    ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, Session, SessionEnd, State,
+    View, VoiceOccupant, VoiceSelf,
 };
 
 /// Called whenever the state changes, so the interface repaints.
@@ -180,6 +181,15 @@ impl Client {
                     Client { inner }.signed_out_by_server();
                 }
             }));
+        let weak = Arc::downgrade(&client.inner);
+        client
+            .inner
+            .http
+            .set_update_required_hook(Arc::new(move || {
+                if let Some(inner) = weak.upgrade() {
+                    Client { inner }.write(|s| s.update_required = true);
+                }
+            }));
         client.start_ticker();
         Ok(client)
     }
@@ -201,6 +211,13 @@ impl Client {
 
     pub fn http(&self) -> &Http {
         &self.inner.http
+    }
+
+    /// Whether this app and the server are too far apart, and which has to
+    /// update (GEL-283); `None` while the server named no version.
+    pub fn version_gap(&self) -> Option<version::VersionGap> {
+        let server = self.inner.http.server_version()?;
+        version::gap(version::APP_VERSION, &server)
     }
 
     pub fn set_event_tap(&self, tap: Option<EventTap>) {

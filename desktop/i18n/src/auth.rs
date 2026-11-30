@@ -110,8 +110,8 @@ crate::strings! {
         | "A role already has this name.";
     field_error_too_many_roles = "Ein Server hat höchstens 50 Rollen."
         | "A server has at most 50 roles.";
-    field_error_role_ids_invalid = "Eine der Rollen gibt es nicht mehr. Lade die Seite neu."
-        | "One of the roles no longer exists. Reload the page.";
+    field_error_role_ids_invalid = "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal."
+        | "A role was deleted in the meantime. Check the selection and save again.";
 
     // Problems the sign-out strip shows (auth/session.ts).
     session_logout_unconfirmed = "Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut."
@@ -143,6 +143,12 @@ crate::strings! {
     // /login
     login_session_expired = "Sitzung abgelaufen. Melde dich erneut an."
         | "Session expired. Please sign in again.";
+    login_signed_out = "Du wurdest auf einem anderen Gerät abgemeldet. Melde dich erneut an."
+        | "You were signed out from another device. Please sign in again.";
+    login_password_changed = "Dein Passwort wurde geändert. Melde dich mit dem neuen Passwort an."
+        | "Your password was changed. Sign in with the new password.";
+    login_account_disabled = "Dein Konto wurde vom Betreiber gesperrt."
+        | "The operator has disabled your account.";
     login_account_deleted = "Dein Konto wurde gelöscht." | "Your account has been deleted.";
     login_title = "Anmelden" | "Sign in";
     login_new_here = "Neu bei Gelabber?" | "New to Gelabber?";
@@ -292,6 +298,8 @@ crate::strings! {
         | "You can’t send messages in this conversation.";
     error_blocks_full = "Du blockierst schon so viele Leute wie möglich."
         | "You already block as many people as you can.";
+    error_update_required = "Diese Version von Gelabber ist zu alt für diesen Server. Bitte lade die neue Version herunter."
+        | "This version of Gelabber is too old for this server. Please download the new version.";
     field_error_self = "Das bist du selbst." | "That is you.";
     field_error_request_link = "In einer Nachrichtenanfrage gehen keine Links. Erst wenn sie angenommen ist."
         | "Links can’t go in a message request, only once it is accepted.";

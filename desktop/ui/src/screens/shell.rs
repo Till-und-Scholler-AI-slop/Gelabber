@@ -24,6 +24,7 @@ mod rail;
 pub(crate) mod row_menu;
 mod state;
 pub(crate) mod user_panel;
+pub mod version_notice;
 
 use egui::{Key, Modifiers, Rect, Ui, UiBuilder, pos2};
 use gelabber_client::{ChannelKind, OpState, View};
@@ -393,6 +394,7 @@ fn call_bar(ui: &mut Ui, app: &mut AppCtx, screen: Rect, cols: Option<Columns>) 
     let left = bar_left(screen, cols);
     let height = bar_height(ui, app, screen, cols);
     let rect = Rect::from_min_max(pos2(left, screen.bottom() - height), screen.max);
+    crate::toasts::set_floor(ui.ctx(), rect.top());
     let mut bar = ui.new_child(UiBuilder::new().max_rect(rect));
     voice::call_bar::show(&mut bar, app, rect);
 }

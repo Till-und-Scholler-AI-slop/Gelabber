@@ -38,6 +38,12 @@ const PACMAN_DIR: &str = "/opt/gelabber";
 /// The Tauri package's name, taken over so that `pacman -Syu` upgrades it.
 const PACMAN_PACKAGE: &str = "gelabber-desktop";
 
+/// The newest release's page: where an app the server no longer supports
+/// gets the new version (`screens::auth::update_required`).
+pub fn latest_release_page() -> String {
+    format!("{REPOSITORY}/releases/latest")
+}
+
 /// Where "Herunterladen" leads: the release page of `version` (as
 /// [`newer`] reports it, without `v`).
 pub fn release_page(version: &str) -> String {
@@ -715,151 +721,173 @@ impl Notice {
     }
 
     /// Over everything at the top centre, below the header and clear of the
-    /// composer and the call dock: the BANNER's box (14px/1.4, padding
-    /// 10px 12px, gap 10px) in the theme's colours.
+    /// composer and the call dock ([`paint_notice`]).
     pub fn paint(&self, ctx: &Context) -> Option<Click> {
-        let theme = crate::theme::Theme::of(ctx);
-        let c = theme.c;
-        let style = TextStyle::new(14.0, 400.0, 1.4);
-        let enabled = self.enabled();
-        // While at work the buttons stay, dimmed, so the box keeps its place.
-        let dim = |color: Color32| {
-            if enabled {
-                color
-            } else {
-                color.gamma_multiply(DIMMED)
+        let buttons = self.buttons();
+        let labels: Vec<(&str, bool)> = buttons
+            .iter()
+            .enumerate()
+            .map(|(i, (label, click))| (*label, i == 0 && *click != Click::Later))
+            .collect();
+        paint_notice(
+            ctx,
+            "gelabber-update-notice",
+            HEADER + 8.0,
+            &self.text(),
+            self.progress(),
+            &labels,
+            self.enabled(),
+        )
+        .map(|i| buttons[i].1)
+    }
+}
+
+/// The BANNER's box (14px/1.4, padding 10px 12px, gap 10px) in the theme's
+/// colours, centred at `top`: a line of `text`, an optional progress bar
+/// under it and `buttons` as (label, primary). Returns the index of the
+/// button clicked. The update notice and the version notice
+/// (`screens::shell::version_notice`) share it.
+pub fn paint_notice(
+    ctx: &Context,
+    key: &'static str,
+    top: f32,
+    text: &str,
+    progress: Option<f32>,
+    buttons: &[(&str, bool)],
+    enabled: bool,
+) -> Option<usize> {
+    let theme = crate::theme::Theme::of(ctx);
+    let c = theme.c;
+    let style = TextStyle::new(14.0, 400.0, 1.4);
+    // While at work the buttons stay, dimmed, so the box keeps its place.
+    let dim = |color: Color32| {
+        if enabled {
+            color
+        } else {
+            color.gamma_multiply(DIMMED)
+        }
+    };
+    let mut clicked = None;
+    egui::Area::new(Id::unique(key))
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top))
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (pad_x, pad_y, gap, line) = (12.0, 10.0, 10.0, style.line_px());
+            let buttons: Vec<(Block, usize, bool)> = buttons
+                .iter()
+                .enumerate()
+                .map(|(i, &(label, primary))| {
+                    let (weight, ink) = if primary {
+                        (600.0, c.accent_ink)
+                    } else {
+                        (400.0, c.text)
+                    };
+                    (
+                        Block::single(ui, label, style.weight(weight), dim(ink)),
+                        i,
+                        primary,
+                    )
+                })
+                .collect();
+            // padding 6px 12px; the secondary button's 1px border.
+            let button_size = |block: &Block, primary: bool| {
+                let border = if primary { 0.0 } else { 2.0 };
+                Vec2::new(block.width() + 24.0 + border, line + 12.0 + border)
+            };
+            let buttons_w: f32 = buttons
+                .iter()
+                .map(|(b, _, p)| button_size(b, *p).x + gap)
+                .sum();
+            // max-width: calc(100vw - 32px); the text wraps first.
+            let screen = ctx.content_rect();
+            let room = (screen.width() - 32.0 - 2.0 * (pad_x + 1.0) - buttons_w).max(40.0);
+            let mut block = Block::single(ui, text, style, c.text);
+            if block.width() > room {
+                block = Block::wrapped(ui, text, style, c.text, room);
             }
-        };
-        let mut clicked = None;
-        egui::Area::new(Id::unique("gelabber-update-notice"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, HEADER + 8.0))
-            .constrain(false)
-            .show(ctx, |ui| {
-                let (pad_x, pad_y, gap, line) = (12.0, 10.0, 10.0, style.line_px());
-                let buttons: Vec<(Block, Click, bool)> = self
-                    .buttons()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (label, click))| {
-                        let primary = i == 0 && *click != Click::Later;
-                        let (weight, ink) = if primary {
-                            (600.0, c.accent_ink)
-                        } else {
-                            (400.0, c.text)
-                        };
-                        (
-                            Block::single(ui, label, style.weight(weight), dim(ink)),
-                            *click,
-                            primary,
-                        )
-                    })
-                    .collect();
-                // padding 6px 12px; the secondary button's 1px border.
-                let button_size = |block: &Block, primary: bool| {
-                    let border = if primary { 0.0 } else { 2.0 };
-                    Vec2::new(block.width() + 24.0 + border, line + 12.0 + border)
-                };
-                let buttons_w: f32 = buttons
-                    .iter()
-                    .map(|(b, _, p)| button_size(b, *p).x + gap)
-                    .sum();
-                // max-width: calc(100vw - 32px); the text wraps first.
-                let screen = ctx.content_rect();
-                let room = (screen.width() - 32.0 - 2.0 * (pad_x + 1.0) - buttons_w).max(40.0);
-                let text = self.text();
-                let mut block = Block::single(ui, &text, style, c.text);
-                if block.width() > room {
-                    block = Block::wrapped(ui, &text, style, c.text, room);
+            let row_h = buttons
+                .iter()
+                .map(|(b, _, p)| button_size(b, *p).y)
+                .fold(block.height(), f32::max);
+            let size = Vec2::new(
+                block.width() + buttons_w + 2.0 * (pad_x + 1.0),
+                row_h + 2.0 * (pad_y + 1.0),
+            );
+            let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+            crate::widgets::announce(&response, egui::Role::Status, text);
+            let painter = ui.painter();
+            // box-shadow: 0 6px 24px rgba(0,0,0,.35).
+            painter.add(
+                egui::Shadow {
+                    offset: [0, 6],
+                    blur: 24,
+                    spread: 0,
+                    color: Color32::from_black_alpha(89),
                 }
-                let row_h = buttons
-                    .iter()
-                    .map(|(b, _, p)| button_size(b, *p).y)
-                    .fold(block.height(), f32::max);
-                let size = Vec2::new(
-                    block.width() + buttons_w + 2.0 * (pad_x + 1.0),
-                    row_h + 2.0 * (pad_y + 1.0),
+                .as_shape(rect, CornerRadius::same(12)),
+            );
+            painter.rect(
+                rect,
+                CornerRadius::same(12),
+                c.panel,
+                Stroke::new(1.0, c.border),
+                StrokeKind::Inside,
+            );
+            let middle = rect.top() + 1.0 + pad_y + row_h / 2.0;
+            let mut x = rect.left() + 1.0 + pad_x;
+            let text_top = middle - block.height() / 2.0;
+            block.paint(painter, pos2(x, text_top));
+            // A thin bar under the line while the download runs.
+            if let Some(done) = progress {
+                let track = Rect::from_min_size(
+                    pos2(
+                        x,
+                        (text_top + block.height() + 3.0).min(rect.bottom() - 4.0),
+                    ),
+                    Vec2::new(block.width(), 3.0),
                 );
-                let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-                crate::widgets::announce(&response, egui::Role::Status, &text);
-                let painter = ui.painter();
-                // box-shadow: 0 6px 24px rgba(0,0,0,.35).
-                painter.add(
-                    egui::Shadow {
-                        offset: [0, 6],
-                        blur: 24,
-                        spread: 0,
-                        color: Color32::from_black_alpha(89),
-                    }
-                    .as_shape(rect, CornerRadius::same(12)),
-                );
+                painter.rect_filled(track, CornerRadius::same(2), c.border);
+                let mut bar = track;
+                bar.set_width(track.width() * done);
+                painter.rect_filled(bar, CornerRadius::same(2), c.accent);
+            }
+            x += block.width();
+            for (label, click, primary) in &buttons {
+                x += gap;
+                let size = button_size(label, *primary);
+                let button = Rect::from_min_size(pos2(x, middle - size.y / 2.0), size);
+                let (fill, stroke) = if *primary {
+                    (dim(c.accent), Stroke::NONE)
+                } else {
+                    (Color32::TRANSPARENT, Stroke::new(1.0, dim(c.border_strong)))
+                };
                 painter.rect(
-                    rect,
-                    CornerRadius::same(12),
-                    c.panel,
-                    Stroke::new(1.0, c.border),
+                    button,
+                    CornerRadius::same(8),
+                    fill,
+                    stroke,
                     StrokeKind::Inside,
                 );
-                let middle = rect.top() + 1.0 + pad_y + row_h / 2.0;
-                let mut x = rect.left() + 1.0 + pad_x;
-                let text_top = middle - block.height() / 2.0;
-                block.paint(painter, pos2(x, text_top));
-                // A thin bar under the line while the download runs.
-                if let Some(done) = self.progress() {
-                    let track = Rect::from_min_size(
-                        pos2(
-                            x,
-                            (text_top + block.height() + 3.0).min(rect.bottom() - 4.0),
-                        ),
-                        Vec2::new(block.width(), 3.0),
-                    );
-                    painter.rect_filled(track, CornerRadius::same(2), c.border);
-                    let mut bar = track;
-                    bar.set_width(track.width() * done);
-                    painter.rect_filled(bar, CornerRadius::same(2), c.accent);
+                let inner = button.center();
+                label.paint(
+                    painter,
+                    pos2(inner.x - label.width() / 2.0, inner.y - line / 2.0),
+                );
+                let name = label.galley.text().to_owned();
+                let response = ui.interact(button, Id::unique((key, *click)), Sense::click());
+                response
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+                if response.hovered() && enabled {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                x += block.width();
-                for (label, click, primary) in &buttons {
-                    x += gap;
-                    let size = button_size(label, *primary);
-                    let button = Rect::from_min_size(pos2(x, middle - size.y / 2.0), size);
-                    let (fill, stroke) = if *primary {
-                        (dim(c.accent), Stroke::NONE)
-                    } else {
-                        (Color32::TRANSPARENT, Stroke::new(1.0, dim(c.border_strong)))
-                    };
-                    painter.rect(
-                        button,
-                        CornerRadius::same(8),
-                        fill,
-                        stroke,
-                        StrokeKind::Inside,
-                    );
-                    let inner = button.center();
-                    label.paint(
-                        painter,
-                        pos2(inner.x - label.width() / 2.0, inner.y - line / 2.0),
-                    );
-                    let name = label.galley.text().to_owned();
-                    let response = ui.interact(
-                        button,
-                        Id::unique(("gelabber-update", *click)),
-                        Sense::click(),
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name)
-                    });
-                    if response.hovered() && enabled {
-                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if response.clicked() && enabled {
-                        clicked = Some(*click);
-                    }
-                    x += size.x;
+                if response.clicked() && enabled {
+                    clicked = Some(*click);
                 }
-            });
-        clicked
-    }
+                x += size.x;
+            }
+        });
+    clicked
 }
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
@@ -1954,7 +1982,7 @@ mod tests {
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.dismissed = Some("0.9.1".into());
-        // The call left on the way here ("Server wechseln …") ended just now.
+        // The call left on the way here ("Instanz wechseln …") ended just now.
         assert!(updater.lock.locked(true, Instant::now()));
         ask(&ctx, SetupAsk::Install);
         updater.setup(&ctx);

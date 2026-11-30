@@ -9,6 +9,7 @@ import {
   setCsrfToken,
   timeoutSignal,
 } from "./client.ts";
+import { useServerVersion } from "../serverVersion.ts";
 
 type Call = { url: string; init: RequestInit };
 
@@ -66,6 +67,21 @@ describe("api client", () => {
     expect(calls[0]?.init.method).toBe("GET");
     expect(calls[0]?.init.credentials).toBe("same-origin");
     expect(header(calls[0]!, "Accept")).toBe("application/json");
+  });
+
+  // GEL-283: every session answer names the server's version.
+  it("takes the server's version from a session answer", async () => {
+    useServerVersion.setState({ server: null });
+    install(() =>
+      jsonResponse(200, {
+        user: null,
+        csrf_token: "tok-1",
+        server_version: "0.15.0",
+      }),
+    );
+    await api("/auth/session");
+    expect(useServerVersion.getState().server).toBe("0.15.0");
+    useServerVersion.setState({ server: null });
   });
 
   it("remembers the csrf token from any body and sends it on mutations only", async () => {

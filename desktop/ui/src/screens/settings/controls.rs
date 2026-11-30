@@ -513,10 +513,20 @@ pub fn radio_card(
 
 /// A 20px `.ui-check` radio painted at `min` (no interaction of its own).
 pub fn radio_mark(ui: &mut Ui, min: Pos2, checked: bool) {
+    radio_mark_of(ui, min, checked, false);
+}
+
+/// [`radio_mark`] of a card that cannot be chosen yet: dimmed.
+pub fn radio_mark_of(ui: &mut Ui, min: Pos2, checked: bool, disabled: bool) {
     let rect = Rect::from_min_size(min, Vec2::splat(20.0));
     let mut value = checked;
     place(ui, UiBuilder::new().max_rect(rect), |ui| {
-        ui.add(Checkbox::new(&mut value).radio().decorative());
+        ui.add(
+            Checkbox::new(&mut value)
+                .radio()
+                .decorative()
+                .disabled(disabled),
+        );
     });
 }
 
@@ -714,18 +724,26 @@ fn range(
         *value = ((raw - min) / step).round() * step + min;
     }
     if response.has_focus() {
-        let (l, r) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowDown),
-                i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowUp),
-            )
+        // The arrows are the slider's, not egui's spatial focus moves: the
+        // focus stays on it, as on a range input (GEL-481).
+        let arrows = egui::EventFilter {
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            ..Default::default()
+        };
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows));
+        if response.gained_focus() {
+            // egui reads the filter from the next frame on: one before the
+            // first arrow, also for focus that came without input.
+            ui.ctx().request_repaint();
+        }
+        // Each press a step, also several in one slow frame (key repeat).
+        let steps = ui.input(|i| {
+            let presses = |a, b| (i.num_presses(a) + i.num_presses(b)) as f64;
+            presses(egui::Key::ArrowRight, egui::Key::ArrowUp)
+                - presses(egui::Key::ArrowLeft, egui::Key::ArrowDown)
         });
-        if l {
-            *value -= step;
-        }
-        if r {
-            *value += step;
-        }
+        *value += steps * step;
     }
     *value = value.clamp(min, max);
     if let Some(label) = label {
@@ -1295,6 +1313,57 @@ pub fn action_row_badged(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every arrow key moves a focused slider one step, and the focus
+    /// stays on it (GEL-481); a second slider below does not take it.
+    #[test]
+    fn a_slider_keeps_the_focus_for_every_arrow_key() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, value: &mut f64| {
+                crate::fonts::install(ui.ctx());
+                slider_named(ui, "first", "Erster", value, (0.0, 200.0, 1.0), false);
+                let mut other = 0.0;
+                slider_named(
+                    ui,
+                    "second",
+                    "Zweiter",
+                    &mut other,
+                    (0.0, 200.0, 1.0),
+                    false,
+                );
+            },
+            100.0,
+        );
+        harness.run();
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        let focused = |h: &egui_kittest::Harness<'_, f64>| {
+            h.get_by_label("Erster").accesskit_node().is_focused()
+        };
+        assert!(focused(&harness), "Tab reaches the first slider");
+        for (key, want) in [
+            (egui::Key::ArrowLeft, 99.0),
+            (egui::Key::ArrowLeft, 98.0),
+            (egui::Key::ArrowDown, 97.0),
+            (egui::Key::ArrowRight, 98.0),
+            (egui::Key::ArrowUp, 99.0),
+        ] {
+            harness.key_press(key);
+            harness.run();
+            assert_eq!(*harness.state(), want, "after {key:?}");
+            assert!(focused(&harness), "the focus left after {key:?}");
+        }
+        // Tab still leaves it.
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        assert!(
+            harness
+                .get_by_label("Zweiter")
+                .accesskit_node()
+                .is_focused()
+        );
+    }
 
     /// The note under a switch describes it, as `aria-describedby` does on
     /// the web; a plain switch row has no description.

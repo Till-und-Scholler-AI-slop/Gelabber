@@ -49,6 +49,7 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
 | `Origin` header | Optional. If **absent** the upgrade passes (non-browser clients: "future native apps"). If present it must equal `Host` (scheme default ports ignored); `null` or non-ASCII is refused. Behind TLS (`API_COOKIE_SECURE=true`) an `http://` origin is refused unless loopback. **Native client: send no `Origin`.** | `backend/api/src/gateway/mod.rs:75-117` |
 | Failure: no/expired session | HTTP 401 (`CurrentSession` extractor), no upgrade | `backend/api/src/gateway/mod.rs:48-53` |
+| Failure: desktop app too old | HTTP 426 `update_required` (v0.15, GEL-419) before anything else, for a `User-Agent: Gelabber-Desktop/{version}` older than the server's previous minor version, as on REST. The app sends its `User-Agent` on the upgrade from v0.15; older apps send none, so only their REST requests are refused | `backend/api/src/client_version.rs` |
 | Failure: origin mismatch | HTTP 403, body error `"Cross-origin WebSocket is not allowed."` | `backend/api/src/gateway/mod.rs:54-71` |
 | Max inbound text frame | 16 KiB (16384 bytes); larger → `{"op":"err","e":"bad_request"}`, socket stays | `backend/api/src/gateway/conn.rs:22,114-117` |
 
@@ -152,14 +153,36 @@ On every (re)open (`client.ts:400-422`), in this order:
 Frames sent while no socket is open are dropped silently (`client.ts:284-290`);
 everything needed is re-sent on open.
 
-### 1.5 Server-side close reasons (no close frame payload, no error frame unless noted)
+### 1.5 Server-side close reasons (no error frame unless noted)
 
-`backend/api/src/gateway/conn.rs:87-222`: session revoked/expired (v0.10: also when
+`backend/api/src/gateway/conn.rs` (`run`): session revoked/expired (v0.10: also when
 an operator disables the account, after which the reconnect gets 401); session lock or
 ACL recheck failed; 30 s silence; outbound queue overflow; client Close; send
-timeout (1 s per write). The server sends `Message::Close(None)`. The client
-treats every close identically → reconnect (§1.4). A 401 on reconnect (logged
-out elsewhere) is not special-cased by the gateway; REST 401s drive logout.
+timeout (1 s per write). The server sends `Message::Close(None)`, with two
+exceptions: a restart sends code `1012` reason `restart`, and (v0.15, GEL-83) a
+socket whose session ended sends code **`4401`** with the reason why:
+
+| Reason | Cause |
+|---|---|
+| `expired` | the idle window or the absolute TTL ran out, or no other reason is known (a lost Redis note, see below) |
+| `signed_out` | a logout, "sign out everywhere" (`POST /api/auth/logout-all`), the signed-in devices list (`DELETE /api/auth/sessions/{id}`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account |
+| `password_changed` | `POST /api/auth/password` or a password reset (`/password-reset/confirm`) |
+| `disabled` | an operator disabled the account |
+| `deleted` | the account was deleted |
+
+The API process that revokes a session closes its own sockets at once and
+stores the reason in Redis (`gb:session:end:<session fingerprint>`, 10 min);
+sockets on other API processes read it there once their check finds the
+session gone. Without it they say `disabled` or `deleted` from the account
+row, else `expired`. A session never ends while one of its sockets holds a
+voice seat (`docs/native/protocol-rest-auth.md` §1.3, "Voice seat hold").
+
+The client reconnects after every close (§1.4), `4401` included: a cookie that
+another sign-in in the same browser replaced carries on. A `4401` reason is
+kept until the 401 that follows (handshake or REST) signs the client out, and
+the sign-in page then says why (`/login?reason=<reason>`); a socket that
+opens again forgets it, and a 401 without one shows `expired`. Older clients
+treat `4401` like any other close. REST 401s still drive the logout.
 
 ---
 
@@ -221,7 +244,7 @@ the same way (so a presence snapshot keyed by the DM id arrives; ignore or store
 | 0' | `{"op":"err","e":"server_blocked","s":S,"c":C}` and **stop** | v0.10: the caller is a member, but an operator blocked S (REST answers `403 server_blocked`) |
 | 1 | zero or more `{"op":"e",…}` | resume replay: contiguous events `n+1 ..= head` |
 | 1' | `{"op":"gap","s":S,"c":C,"ep":E}` | resume impossible (see §2.3) — instead of 1 |
-| 2 | `{"op":"ok","s":S,"c":C,"n":HEAD,"ep":E}` | always (`c` omitted for server topic) |
+| 2 | `{"op":"ok","s":S,"c":C,"n":HEAD,"ep":E,"v":VERSION}` | always (`c` omitted for server topic; `v`, the server's version, from v0.15) |
 | 3 | buffered live `e` frames that arrived during catch-up with `n > HEAD` (dups dropped); or `{"op":"resync"}` if any of them carries another epoch | |
 | 4 | `{"op":"p","s":S,"snap":[{"u":U,"st":"o"},…]}` | always — presence snapshot of S |
 | 5 | `{"op":"sig","t":"r","s":S,"snap":[{"u":U,"c":C,"m":true,"s":true},…]}` | always — voice occupancy snapshot of S, without seats in channels limited to roles the user does not hold |
@@ -289,7 +312,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | op | Exact JSON shape (omitted keys shown in [brackets]) | Notes | Ref |
 |---|---|---|---|
 | `h` | `{"op":"h"}` | heartbeat, reply `h` | `protocol.rs:434-435,858-861` |
-| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>"]}` | subscribe ack with head seq. `ep` is always present from the subscribe path | `protocol.rs:436-444,550-557` |
+| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>",]["v":"0.15.0"]}` | subscribe ack with head seq. `ep` is always present from the subscribe path. `v` (v0.15, GEL-283) is the server's version, so a socket that comes back after an upgrade learns of it; older servers omit it | `protocol.rs:436-444,550-557` |
 | `e` | `{"op":"e","t":"c","s":"<uuid>",["c":"<uuid>",]"n":7,["ep":"<uuid>",]["i":"<uuid>",]["d":{…},]["r":123]}` | sequenced event, see §4. Key order on the wire: `op,t,s,c,n,ep,i,d,r` | `protocol.rs:445-460,537-548` |
 | `gap` | `{"op":"gap","s":"<uuid>",["ep":"<uuid>",]["c":"<uuid>"]}` | resume impossible / epoch changed → refetch via REST | `protocol.rs:461-468` |
 | `resync` | `{"op":"resync"}` | resubscribe everything, rediscover lists | `protocol.rs:430-431` |
@@ -557,13 +580,16 @@ Client (`web/src/ws/idlePresence.ts`, `web/src/ws/useLive.ts`; native:
 | Constant | Value |
 |---|---|
 | `CLIENT_IDLE_MS` | 300 000 (5 min) |
+| `BROWSER_IDLE_MS` (web only) | 900 000 (15 min) |
 | `PRESENCE_PULSE_MS` | 10 000 |
-| `CALL_PULSE_MS` | 60 000 |
+| `ONLINE_PULSE_MS` (native: `CALL_PULSE`) | 60 000 |
 | activity events | `pointerdown`, `keydown`, `mousemove` (not visibility) |
 
-- On sign-in and on each activity event: if idle → send `{"op":"p","st":"o"}`; else send it at most every 10 s. Re-arm a 5 min timer that sends `{"op":"p","st":"i"}` once.
-- In a voice channel and not deafened (#566): never send `i`; send `{"op":"p","st":"o"}` at once if idle, then every 60 s. Leaving or deafening re-arms the 5 min timer from that moment.
+- On sign-in and on each activity event: if idle → send `{"op":"p","st":"o"}`; else send it at most every 10 s. Re-arm a timer that sends `{"op":"p","st":"i"}` once: 5 min in the native app, 15 min in the web (GEL-105; a browser tab cannot see input in other programs).
+- In a voice channel and not deafened (#566): never send `i`; send `{"op":"p","st":"o"}` at once if idle, then every 60 s. Leaving or deafening re-arms the timer from that moment.
 - Native app only: input anywhere on the computer counts as activity (system idle time read every 30 s: Windows `GetLastInputInfo`, Wayland `ext-idle-notify-v1`, X11 MIT-SCREEN-SAVER, GNOME `org.gnome.Mutter.IdleMonitor`; without one, window input only). `f` (in front) still follows window input alone.
+- Web only (GEL-105): input in one tab counts for every tab of the account in that browser (`BroadcastChannel` `gelabber:input:<user>`, at most one message per 10 s; `web/src/ws/inputShare.ts`). A tab that hears another tab's input re-arms its timer and sends `o` only if it was idle. While online without own input the web repeats `o` every 60 s, so the server's own 5 min timer (`API_WS_IDLE_MS`) does not mark the socket idle first.
+- Web only, opt-in (Settings → Benachrichtigungen → Abwesend; `web/src/presence/systemIdle.ts`): where the browser has `IdleDetector` and the user allowed it on a click, its `userState` decides instead of the timer: `idle` (5 min threshold) sends `i`, `active` sends `o` if idle. Without the permission it falls back to the 15 min timer.
 - Store `byServer[s][u] = st`; `x` deletes the key. Snapshot replaces the server's map (dropping `x`). Unknown user ⇒ `x`.
 - Member list groups (`live.ts:157-177`): order `o` "Online" (with `d`), `i` "Abwesend", `x` "Offline"; each sorted by `name.localeCompare(b, "de")`; empty groups hidden.
 - Wire form: `sendPresence("o")` sends `{"op":"p","st":"o"}`, `sendPresence("i")` sends `{"op":"p","st":"i"}` (`client.ts:292-294`); frames while the socket is closed are dropped.

@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 const FIREFOX_WINDOWS: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0";
-const DESKTOP_LINUX: &str = "Gelabber-Desktop/0.10.0 (linux)";
+/// This server's own version: an older app would be refused (GEL-419).
+const DESKTOP_LINUX: &str = concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION"), " (linux)");
 const SAFARI_IOS: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) \
      AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
 

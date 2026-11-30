@@ -15,7 +15,8 @@ fn assert_session_cookie_attributes(raw: &str) {
     for attr in ["HttpOnly", "SameSite=Lax", "Path=/"] {
         assert!(raw.contains(attr), "{attr} missing in {raw}");
     }
-    assert!(raw.contains("Max-Age=7200"), "ttl from config: {raw}");
+    // 400 days whatever the TTL: the row decides (GEL-83).
+    assert!(raw.contains("Max-Age=34560000"), "{raw}");
     assert!(!raw.contains("Secure"), "Secure is opt-in via env: {raw}");
 }
 
@@ -26,6 +27,8 @@ async fn session_bootstrap_issues_csrf_cookie_without_user(pool: PgPool) {
     let first = client.bootstrap().await;
     assert_eq!(first.status, StatusCode::OK);
     assert_eq!(first.body["user"], Value::Null);
+    // Signed out too, the clients learn who has to update (GEL-283).
+    assert_eq!(first.body["server_version"], gelabber_api::SERVER_VERSION);
     let token = first.body["csrf_token"].as_str().unwrap().to_owned();
     assert_eq!(token.len(), 64);
     let cookie = first.set_cookie(CSRF).expect("csrf cookie issued");
@@ -50,6 +53,7 @@ async fn register_signs_in_and_sets_httponly_lax_cookies(pool: PgPool) {
     assert_eq!(res.body["user"]["email"], "ada@example.com");
     assert_eq!(res.body["user"]["name"], "Ada");
     assert_eq!(res.body["user"]["avatar_url"], Value::Null);
+    assert_eq!(res.body["server_version"], gelabber_api::SERVER_VERSION);
     assert!(res.body["user"]["id"].is_string());
     assert!(res.body["user"].get("password_hash").is_none());
     assert!(res.body["user"].get("password").is_none());
