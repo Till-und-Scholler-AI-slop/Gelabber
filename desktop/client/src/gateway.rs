@@ -490,10 +490,6 @@ impl Task {
                 Ok(Err(Failure::Network)) => {}
                 Ok(Err(failure)) => {
                     tracing::warn!(?failure, "gateway upgrade refused");
-                    if let Failure::Unauthenticated = failure {
-                        // The session ended (sign-out elsewhere): as a 401 on REST.
-                        self.http.report_unauthenticated();
-                    }
                     refused = true;
                     (self.handler)(GatewayEvent::Refused(Some(failure.reason())));
                     slow = true;
@@ -798,7 +794,8 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         .ws_url("/ws?caps=dnd")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
-    if let Some(cookie) = http.cookie_header()
+    let cookies = http.cookie_header();
+    if let Some(cookie) = &cookies
         && let Ok(value) = cookie.parse()
     {
         request.headers_mut().insert("Cookie", value);
@@ -811,7 +808,13 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(error)) => {
             tracing::debug!(%error, "gateway connect failed");
-            Err(Failure::of(&error))
+            let failure = Failure::of(&error);
+            if failure == Failure::Unauthenticated {
+                // The session ended (sign-out elsewhere): as a 401 on REST,
+                // for the session this upgrade was sent with.
+                http.report_unauthenticated(crate::http::session_in(cookies.as_deref()));
+            }
+            Err(failure)
         }
         Err(_) => Err(Failure::Network),
     }
@@ -1002,6 +1005,61 @@ mod tests {
         c.on_ok(topic, 6, None);
         c.on_gap(topic, None);
         assert_eq!(c.gap_recoveries().len(), 1);
+    }
+
+    /// GEL-422: an upgrade sent with session `a` that answers 401 after
+    /// the jar moved on to `b` says nothing about `b`; a 401 to an upgrade
+    /// sent with `b` ends `b`'s session.
+    #[test]
+    fn a_late_401_on_the_upgrade_spares_the_next_session() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (arrived, upgrades) = mpsc::channel::<String>();
+        let (release, gate) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let cookie = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("cookie: "))
+                    .unwrap_or("")
+                    .to_owned();
+                let _ = arrived.send(cookie);
+                let _ = gate.recv();
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let http = Http::new(&format!("http://{addr}")).unwrap();
+        let reported = Arc::new(AtomicUsize::new(0));
+        let count = reported.clone();
+        http.set_unauthenticated_hook(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        // Sent with `a`; the jar holds `b` by the time it answers.
+        http.restore_session_cookie("a");
+        let late = runtime.spawn(connect(http.clone()));
+        assert_eq!(upgrades.recv().unwrap(), "gelabber_session=a");
+        http.restore_session_cookie("b");
+        release.send(()).unwrap();
+        let failure = runtime.block_on(late).unwrap().err();
+        assert_eq!(failure, Some(Failure::Unauthenticated));
+        assert_eq!(reported.load(Ordering::SeqCst), 0, "reported for b");
+        // Sent with `b`: its own 401.
+        let own = runtime.spawn(connect(http.clone()));
+        assert_eq!(upgrades.recv().unwrap(), "gelabber_session=b");
+        release.send(()).unwrap();
+        let failure = runtime.block_on(own).unwrap().err();
+        assert_eq!(failure, Some(Failure::Unauthenticated));
+        assert_eq!(reported.load(Ordering::SeqCst), 1);
     }
 
     /// A 401 on the upgrade (signed out elsewhere) ends the session as a
