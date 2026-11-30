@@ -379,12 +379,18 @@ impl Http {
             .ok()
             .and_then(|url| self.jar.cookies(&url))
             .and_then(|v| v.to_str().ok().map(str::to_owned));
-        match (jar, session) {
-            // A Cookie header of our own replaces the jar's: send both.
-            (Some(jar), Some(session)) => Some(format!("{jar}; gelabber_session={session}")),
-            (None, Some(session)) => Some(format!("gelabber_session={session}")),
-            (jar, None) => jar,
-        }
+        let Some(session) = session else { return jar };
+        // A Cookie header of our own replaces the jar's: its other cookies
+        // and `session`, never a session the jar took since, which the
+        // server would read first (GEL-482).
+        let mut cookies: Vec<String> = jar
+            .iter()
+            .flat_map(|jar| jar.split("; "))
+            .filter(|kv| !kv.starts_with("gelabber_session="))
+            .map(str::to_owned)
+            .collect();
+        cookies.push(format!("gelabber_session={session}"));
+        Some(cookies.join("; "))
     }
 
     /// Puts a remembered session cookie back before the first request.
@@ -1269,6 +1275,54 @@ mod tests {
         let last = posts().pop().unwrap();
         assert!(last.starts_with("POST /api/auth/logout "), "{last}");
         assert!(!last.contains("gelabber_session"), "{last}");
+    }
+
+    /// A sign-out refused for its CSRF token is sent again, and account B
+    /// signed in meanwhile: the retry carries A's session alone, never B's,
+    /// which the server would read first and end (GEL-482).
+    #[test]
+    fn a_retried_sign_out_sends_only_its_own_session() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let http: Arc<parking_lot::Mutex<Option<Http>>> = Arc::default();
+        let next = http.clone();
+        let refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let once = refused.clone();
+        let (base, seen) = serve(move |head| {
+            let json = |status: &str, body: &str| {
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .into_bytes()
+            };
+            if head.starts_with("GET ") {
+                json("200 OK", r#"{"user":null,"csrf_token":"c"}"#)
+            } else if !once.swap(true, Ordering::SeqCst) {
+                // B signs in while A's sign-out is on its way.
+                if let Some(http) = next.lock().as_ref() {
+                    http.restore_session_cookie("b");
+                }
+                json("403 Forbidden", r#"{"error":"csrf_invalid","message":"x"}"#)
+            } else {
+                json("200 OK", r#"{"csrf_token":"d"}"#)
+            }
+        });
+        let client = Http::new(&base).unwrap();
+        *http.lock() = Some(client.clone());
+        client.restore_session_cookie("a");
+        runtime.block_on(client.sign_out(false)).unwrap();
+        let posts: Vec<String> = seen
+            .lock()
+            .iter()
+            .filter(|h| h.starts_with("POST /api/auth/logout "))
+            .cloned()
+            .collect();
+        assert_eq!(posts.len(), 2, "{posts:?}");
+        for head in &posts {
+            assert!(head.contains("gelabber_session=a"), "{head}");
+            assert!(!head.contains("gelabber_session=b"), "{head}");
+        }
+        assert_eq!(client.session_cookie().as_deref(), Some("b"));
     }
 
     #[test]
