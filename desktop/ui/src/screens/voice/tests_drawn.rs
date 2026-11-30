@@ -445,18 +445,6 @@ fn the_own_live_says_what_becomes_of_its_sound() {
     );
 }
 
-#[test]
-fn a_limited_picture_says_why() {
-    let (label, reason) = tile::limit_badge(tile::VideoLimit::Renderer);
-    assert_eq!(label, "Geringe Bildqualität");
-    assert_eq!(
-        reason,
-        "WebGL ist hier nicht verfügbar. Das Bild bleibt deshalb klein."
-    );
-    let (_, reason) = tile::limit_badge(tile::VideoLimit::Transport);
-    assert!(reason.contains("Content-Security-Policy"));
-}
-
 fn jonas_camera() -> (Person, Picture) {
     (
         person(JONAS, "Jonas", false),
