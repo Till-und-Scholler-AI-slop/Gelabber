@@ -17,8 +17,8 @@ use crate::http::ApiError;
 use crate::models::*;
 use crate::presence;
 use crate::store::{
-    Notice, OpState, OutgoingFile, PAGE_SIZE, PendingMessage, SendStage, Session, State, View,
-    VoiceSelf,
+    Notice, OpState, OutgoingFile, PAGE_SIZE, PendingMessage, SendStage, Session, SessionEnd,
+    State, View, VoiceSelf,
 };
 
 /// Session check retries while the server is unreachable (`session.ts`).
@@ -320,9 +320,11 @@ impl Client {
                 }
                 this.stop_gateway();
                 this.write_in(epoch, |s| {
+                    // What the gateway said, else it expired (GEL-83).
+                    let why = s.session_end_said.take().unwrap_or(SessionEnd::Expired);
                     s.reset_account();
                     s.session = Session::Anonymous;
-                    s.session_expired = true;
+                    s.session_ended = Some(why);
                 });
             }
         });
@@ -1411,17 +1413,16 @@ impl Client {
         self.voice_join_flags(server, channel, None);
     }
 
-    /// [`Self::voice_join`] with the mute and deafen flags to take into the
-    /// channel; `None` keeps the current ones.
+    /// [`Self::voice_join`] with the flags to take into the channel: the
+    /// mute choice (which undeafening returns to) and deafen; `None` keeps
+    /// the current ones.
     pub fn voice_join_flags(&self, server: Uuid, channel: Uuid, flags: Option<(bool, bool)>) {
         self.voice_queue(move |this| {
             let mut current = this.with_state(|s| s.voice_self);
             if let Some((muted, deafened)) = flags {
                 current.muted = muted || deafened;
                 current.deafened = deafened;
-                if !deafened {
-                    this.inner.local.lock().muted_before_deafen = muted;
-                }
+                this.inner.local.lock().muted_before_deafen = muted;
             }
             if let (Some(s), Some(c)) = (current.server, current.channel)
                 && (s, c) != (server, channel)
@@ -1749,6 +1750,7 @@ impl Client {
     }
 
     /// Changes on a server, then its detail is fetched again. Op key `op`.
+    /// A refusal for a role deleted in the meantime reads it again as well.
     pub fn server_change<T, F>(&self, op: impl Into<String>, server: Uuid, work: F)
     where
         T: Send + 'static,
@@ -1757,10 +1759,24 @@ impl Client {
         let this = self.clone();
         let op = op.into();
         self.spawn(async move {
-            if this.op(&op, work).await.is_some() {
+            if this.op(&op, work).await.is_some() || this.failed_on_stale_roles(&op) {
                 let _ = this.reload_server(server).await;
             }
         });
+    }
+
+    /// Whether the op `key` failed because one of the roles it sent no
+    /// longer exists: another admin deleted it before this client heard of
+    /// it, and the server's roles are read again (GEL-135).
+    fn failed_on_stale_roles(&self, key: &str) -> bool {
+        self.with_state(|s| {
+            matches!(
+                s.op(key),
+                Some(OpState::Failed(error))
+                    if error.code() == "validation_failed"
+                        && error.field("role_ids") == Some("invalid")
+            )
+        })
     }
 
     /// `role_ids` limits the new channel to those roles; `None`: everyone.
@@ -1842,6 +1858,8 @@ impl Client {
         self.spawn(async move {
             if this.op(&op, work).await.is_some() {
                 this.reload_servers().await;
+                let _ = this.reload_server(server).await;
+            } else if this.failed_on_stale_roles(&op) {
                 let _ = this.reload_server(server).await;
             }
         });
@@ -2358,6 +2376,7 @@ impl Client {
                 self.write(|s| s.gateway = status);
             }
             GatewayEvent::Ready => {
+                self.write(|s| s.session_end_said = None);
                 let this = self.clone();
                 self.spawn(async move { this.reload_presence_mode().await });
                 // The server marks a new socket online; say so if we idle.
@@ -2421,6 +2440,9 @@ impl Client {
             GatewayEvent::Gap(_) => self.schedule_recovery(false),
             GatewayEvent::Resync => self.schedule_recovery(false),
             GatewayEvent::Refused(reason) => self.write(|s| s.gateway_refused = reason),
+            GatewayEvent::SessionEnded(reason) => {
+                self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
+            }
             GatewayEvent::Frame(frame) => {
                 let voice = matches!(frame, ServerFrame::Sig(_) | ServerFrame::Err { .. });
                 let event = voice.then(|| GatewayEvent::Frame(frame.clone()));
@@ -3380,7 +3402,7 @@ mod tests {
         assert_eq!(reports(), 0, "the late 401 was reported for B");
         client.with_state(|s| {
             assert!(s.me().is_some(), "B was signed out");
-            assert!(!s.session_expired);
+            assert_eq!(s.session_ended, None);
         });
         // A 401 to B's own request is B's session ending.
         let http = client.http().clone();
@@ -3394,7 +3416,7 @@ mod tests {
             Some("gelabber_session=b")
         );
         wait("B not signed out", || {
-            client.with_state(|s| s.session_expired)
+            client.with_state(|s| s.session_ended == Some(SessionEnd::Expired))
         });
         assert!(client.with_state(|s| s.me().is_none()));
     }
@@ -3425,7 +3447,7 @@ mod tests {
         wait("the deletion's answer", || !client.busy());
         client.with_state(|s| {
             assert!(s.me().is_some(), "B was signed out");
-            assert!(!s.session_expired);
+            assert_eq!(s.session_ended, None);
         });
     }
 
@@ -3445,15 +3467,47 @@ mod tests {
         client.write(|s| s.ops.insert("delete_account".into(), OpState::Pending));
         client.signed_out_by_server();
         std::thread::sleep(Duration::from_millis(50));
-        assert!(client.with_state(|s| s.me().is_some() && !s.session_expired));
+        assert!(client.with_state(|s| s.me().is_some() && s.session_ended.is_none()));
         client.delete_account(DeleteConfirmation::Password("pw".into()));
         wait("not deleted", || client.with_state(|s| s.account_deleted));
         client.with_state(|s| {
             assert!(matches!(s.session, Session::Anonymous));
-            assert!(!s.session_expired);
+            assert!(s.session_ended.is_none());
             assert!(matches!(s.op("delete_account"), Some(OpState::Done)));
         });
         assert!(seen.lock().contains(&"DELETE /api/me HTTP/1.1".to_owned()));
+    }
+
+    /// The 401 that ends the session takes the reason the gateway's close
+    /// frame gave (GEL-83); a socket that opened again since forgets it,
+    /// and without one the session expired.
+    #[test]
+    fn a_session_end_keeps_the_reason_the_gateway_gave() {
+        let (url, _) = broken_server();
+        let client = Client::new(&url).unwrap();
+        signed_in(&client, Uuid::from_u128(5));
+        client.on_gateway(GatewayEvent::SessionEnded("password_changed".into()));
+        client.signed_out_by_server();
+        wait("signed out", || {
+            client.with_state(|s| matches!(s.session, Session::Anonymous))
+        });
+        assert_eq!(
+            client.with_state(|s| s.session_ended),
+            Some(SessionEnd::PasswordChanged)
+        );
+
+        signed_in(&client, Uuid::from_u128(5));
+        client.on_gateway(GatewayEvent::SessionEnded("signed_out".into()));
+        // Another sign-in replaced the cookie: the socket opened again.
+        client.on_gateway(GatewayEvent::Ready);
+        client.signed_out_by_server();
+        wait("signed out", || {
+            client.with_state(|s| matches!(s.session, Session::Anonymous))
+        });
+        assert_eq!(
+            client.with_state(|s| s.session_ended),
+            Some(SessionEnd::Expired)
+        );
     }
 
     /// `409 owns_servers` keeps the session and names the servers.
@@ -3592,6 +3646,55 @@ mod tests {
                 .iter()
                 .any(|l| l == &format!("POST /api/directory/listings/{filmclub}/join HTTP/1.1"))
         );
+    }
+
+    /// GEL-114: a call that starts deafened over an open microphone opens
+    /// it again on undeafen, whatever an earlier call left muted.
+    #[test]
+    fn a_join_takes_the_mute_choice_under_deafen_along() {
+        let client = Client::new("http://127.0.0.1:1").unwrap();
+        let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let tap = sent.clone();
+        client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+            if let ClientFrame::Sig { t, on, .. } = frame {
+                tap.lock().push((*t, *on));
+            }
+        })));
+        let wait_for = |count: usize| {
+            let start = std::time::Instant::now();
+            while sent.lock().len() < count {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "{:?}",
+                    sent.lock()
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        client.voice_join_flags(server, channel, Some((true, false)));
+        client.voice_leave();
+        wait_for(3);
+        sent.lock().clear();
+        client.voice_join_flags(server, channel, Some((false, true)));
+        client.set_voice_deafened(false);
+        // The leave goes through the same queue: once it is sent, nothing
+        // the join or the undeafen asked for is still on its way.
+        client.voice_leave();
+        wait_for(6);
+        assert_eq!(
+            *sent.lock(),
+            [
+                (SigKind::J, None),
+                (SigKind::M, Some(true)),
+                (SigKind::D, Some(true)),
+                (SigKind::M, Some(false)),
+                (SigKind::D, Some(false)),
+                (SigKind::L, None),
+            ]
+        );
+        let me = client.with_state(|s| s.voice_self);
+        assert!(!me.muted && !me.deafened);
     }
 
     /// A watch between a dropped socket and the next one's join is not sent:
@@ -3749,5 +3852,104 @@ mod tests {
         assert!(answer.is_none());
         assert!(client.with_state(|s| s.op(&key).is_none()));
         assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+    }
+
+    /// Answers every write with the refusal for a role deleted in the
+    /// meantime (`422`, `role_ids: invalid`), the session with its CSRF
+    /// token and every other read with 500; keeps the request lines.
+    fn refusing_deleted_roles() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let log = log.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let line = head.lines().next().unwrap_or("").to_owned();
+                    log.lock().push(line.clone());
+                    let answer = if line.starts_with("GET /api/auth/session ") {
+                        let body = r#"{"user":null,"csrf_token":"t"}"#;
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else if line.starts_with("GET ") {
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                    } else {
+                        let body = r#"{"error":"validation_failed","message":"role_ids invalid","fields":{"role_ids":"invalid"}}"#;
+                        format!(
+                            "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    let _ = stream.write_all(answer.as_bytes());
+                });
+            }
+        });
+        (format!("http://{addr}"), seen)
+    }
+
+    /// A channel's access or a member's roles naming a role another admin
+    /// deleted in the meantime: the server is read again, so its roles no
+    /// longer offer the deleted one (GEL-135).
+    #[test]
+    fn a_refusal_for_a_deleted_role_reads_the_server_again() {
+        let server = Uuid::from_u128(3);
+        let gone = Uuid::from_u128(4);
+        let channel = Uuid::from_u128(6);
+        let user = Uuid::from_u128(7);
+        type Send = Box<dyn Fn(&Client)>;
+        let writes: [(&str, Send); 3] = [
+            (
+                "PATCH /api/channels/",
+                Box::new(move |c: &Client| {
+                    c.update_channel(
+                        server,
+                        channel,
+                        ChannelPatch {
+                            role_ids: Some(vec![gone]),
+                            ..ChannelPatch::default()
+                        },
+                    )
+                }),
+            ),
+            (
+                "POST /api/servers/",
+                Box::new(move |c: &Client| {
+                    c.create_channel(server, "neu", ChannelKind::Text, None, Some(vec![gone]))
+                }),
+            ),
+            (
+                "PUT /api/servers/",
+                Box::new(move |c: &Client| c.set_member_roles(server, user, vec![gone], 1)),
+            ),
+        ];
+        for (write, send) in writes {
+            let (url, seen) = refusing_deleted_roles();
+            let client = Client::new(&url).unwrap();
+            signed_in(&client, Uuid::from_u128(5));
+            send(&client);
+            let reload = format!("GET /api/servers/{server} ");
+            let start = std::time::Instant::now();
+            while !seen.lock().iter().any(|l| l.starts_with(&reload)) {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "{write}: {:?}",
+                    seen.lock()
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                seen.lock().iter().any(|l| l.starts_with(write)),
+                "{:?}",
+                seen.lock()
+            );
+        }
     }
 }
