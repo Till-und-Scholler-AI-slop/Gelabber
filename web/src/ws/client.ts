@@ -97,6 +97,7 @@ export class Gateway {
   private lastServerAt = 0;
   private stopped = true;
   private inFront = false;
+  private showing: string | null = null;
   /** Last explicit presence; idle is re-announced on a new or resynced socket. */
   private idle = false;
   /** A refused handshake was reported since the last socket that opened. */
@@ -329,7 +330,22 @@ export class Gateway {
   setInFront(on: boolean): void {
     if (on === this.inFront) return;
     this.inFront = on;
-    this.send({ op: "f", on });
+    this.sendFocus();
+  }
+
+  /** The conversation this page shows, said with its focus (GEL-125). */
+  setShowing(channelId: string | null): void {
+    if (channelId === this.showing) return;
+    this.showing = channelId;
+    if (this.inFront) this.sendFocus();
+  }
+
+  private sendFocus(): void {
+    this.send(
+      this.inFront && this.showing
+        ? { op: "f", on: true, c: this.showing }
+        : { op: "f", on: this.inFront },
+    );
   }
 
   sendTyping(serverId: string, channelId: string, on: boolean): void {
@@ -458,7 +474,7 @@ export class Gateway {
           ),
         );
       }
-      if (this.inFront) this.send({ op: "f", on: true });
+      if (this.inFront) this.sendFocus();
       // The server counts the subscribes above as activity.
       if (this.idle) this.send({ op: "p", st: "i" });
       for (const listener of this.readyListeners) {
@@ -651,6 +667,7 @@ export class Gateway {
       case "fr":
       case "mr":
       case "bl":
+      case "nf":
         for (const listener of this.accountListeners) {
           if (!alive()) return;
           listener(frame);

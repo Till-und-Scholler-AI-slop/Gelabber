@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::budget::{self, Admit, Class, FrameBudget};
 use super::hub::ConnId;
+use super::live::Notifier;
 use super::protocol::{
     CatchUp, ClientFrame, PresenceMode, PresenceStatus, ServerFrame, SigKind, Topic, VoiceEntry,
 };
@@ -42,8 +43,13 @@ enum FrameEffect {
     Activity,
     /// This client is going idle (explicit `st:i`).
     Idle,
-    /// The page came to the front or left it.
-    Focus(bool),
+    /// The page came to the front or left it, showing `channel`; `native`:
+    /// the client shows system notifications itself (GEL-125).
+    Focus {
+        on: bool,
+        channel: Option<Uuid>,
+        native: bool,
+    },
 }
 
 /// What a client frame answers. Its checks run in the frame's transaction,
@@ -175,6 +181,8 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let mut last_activity = Instant::now();
     let mut idle = false;
     let mut focused = false;
+    // This socket's part in announcing the account's messages (GEL-125).
+    let mut notifier = Notifier::default();
     let mut rosters = Rosters::new();
     // A focus claim outlives a few missed heartbeats, not a dead socket.
     let focus_ttl = state.ws_dead * 2;
@@ -198,6 +206,22 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let mut close = None;
     let mut budget = FrameBudget::new(&state.limits, Instant::now());
     let mut held = None;
+    // Who announces the account's messages, if anyone says so yet: later
+    // changes come as `nf` to every socket of the account.
+    if let Ok(view) = state.gateway.notifiers(user.id).await
+        && !view.is_empty()
+        && send(
+            &mut sink,
+            ServerFrame::Notifiers {
+                front: view.front,
+                native: view.native,
+            },
+        )
+        .await
+        .is_err()
+    {
+        return detach(&state, conn, user.id).await;
+    }
 
     loop {
         tokio::select! {
@@ -259,7 +283,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                                 idle = true;
                                 let _ = state.gateway.set_conn_status(conn, PresenceStatus::Idle).await;
                             }
-                            Ok(FrameEffect::Focus(on)) => {
+                            Ok(FrameEffect::Focus { on, channel, native }) => {
                                 focused = on;
                                 if on {
                                     active = true;
@@ -267,6 +291,18 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                                 }
                                 if let Err(err) = state.gateway.set_focus(user.id, conn, on, focus_ttl).await {
                                     debug!(error = err.code(), "focus not stored");
+                                }
+                                let next = Notifier { front: on, channel, native };
+                                if next != notifier {
+                                    let told = notifier.says_anything() || next.says_anything();
+                                    notifier = next;
+                                    match state.gateway.set_notifier(user.id, conn, notifier, focus_ttl).await {
+                                        Err(err) => debug!(error = err.code(), "notifier not stored"),
+                                        Ok(()) if told => {
+                                            let _ = state.gateway.publish_notifiers(user.id).await;
+                                        }
+                                        Ok(()) => {}
+                                    }
                                 }
                             }
                             Err(err) => {
@@ -318,6 +354,9 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 if focused {
                     let _ = state.gateway.set_focus(user.id, conn, true, focus_ttl).await;
                 }
+                if notifier.says_anything() {
+                    let _ = state.gateway.set_notifier(user.id, conn, notifier, focus_ttl).await;
+                }
                 if send(&mut sink, ServerFrame::Heartbeat).await.is_err() {
                     break;
                 }
@@ -345,13 +384,29 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             .set_focus(user.id, conn, false, focus_ttl)
             .await;
     }
+    if notifier.says_anything() {
+        let gone = Notifier::default();
+        if state
+            .gateway
+            .set_notifier(user.id, conn, gone, focus_ttl)
+            .await
+            .is_ok()
+        {
+            let _ = state.gateway.publish_notifiers(user.id).await;
+        }
+    }
+    detach(&state, conn, user.id).await;
+}
+
+/// Lets the socket go: its presence, subscriptions and typing.
+async fn detach(state: &AppState, conn: ConnId, user_id: Uuid) {
     if let Some((user_id, servers, typing)) = state.gateway.detach(conn).await {
         state
             .gateway
             .clear_conn(conn, user_id, &servers, &typing)
             .await;
     }
-    debug!(user_id = %user.id, "ws disconnected");
+    debug!(%user_id, "ws disconnected");
 }
 
 /// The socket's own idle timer, each heartbeat: `true` when it goes idle
@@ -511,7 +566,11 @@ async fn handle_text(
             super::signal::handle(state, db, user, conn, frame, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)
         }
-        ClientFrame::Focus { on } => Ok(FrameEffect::Focus(on)),
+        ClientFrame::Focus { on, c, n } => Ok(FrameEffect::Focus {
+            on,
+            channel: c,
+            native: n,
+        }),
         ClientFrame::Presence { st } => Ok(match st {
             Some(PresenceStatus::Idle) => FrameEffect::Idle,
             _ => FrameEffect::Activity,

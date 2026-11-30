@@ -1194,6 +1194,16 @@ pub struct ReadSync {
     pub mention_count: i64,
 }
 
+/// Who announces the account's messages, as the gateway's `nf` last said
+/// (GEL-125, the web's `pwa/notifiers.ts`): the conversations some client of
+/// the account shows in front, and whether a client that shows system
+/// notifications itself is connected (this app counts too).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notifiers {
+    pub front: Vec<Uuid>,
+    pub native: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReadScope {
@@ -1948,8 +1958,16 @@ pub enum ClientFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         o: Option<Uuid>,
     },
+    /// In front or not; `c` the conversation shown there, `n` that this app
+    /// shows system notifications itself (GEL-125).
     #[serde(rename = "f")]
-    Focus { on: bool },
+    Focus {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        c: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        n: bool,
+    },
     #[serde(rename = "p")]
     Presence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2048,6 +2066,14 @@ pub enum ServerFrame {
     /// The user blocked or unblocked someone (#565): fetch the blocks.
     #[serde(rename = "bl")]
     Blocks,
+    /// Who announces the account's messages (GEL-125).
+    #[serde(rename = "nf")]
+    Notifiers {
+        #[serde(default)]
+        front: Vec<Uuid>,
+        #[serde(default)]
+        native: bool,
+    },
     #[serde(other)]
     Unknown,
 }

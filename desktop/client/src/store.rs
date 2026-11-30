@@ -562,6 +562,9 @@ pub struct State {
     pub notification_privacy: Option<NotificationPrivacy>,
     /// The account's manual presence (#590), as the server last said.
     pub presence_mode: ModeState,
+    /// Who announces the account's messages (GEL-125); empty until the
+    /// socket hears otherwise.
+    pub notifiers: Notifiers,
     pub themes: Option<ThemeDocument>,
     pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,

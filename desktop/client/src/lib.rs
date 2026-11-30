@@ -23,7 +23,7 @@ use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 pub use api::{FriendTarget, HistoryQuery};
 pub use commands::SettingTarget;
 pub use friends::FriendAction;
-pub use gateway::{Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
+pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
 pub use http::{ApiError, Download, DownloadError, Http, error_message};
 pub use models::*;
 pub use store::{
@@ -59,6 +59,10 @@ struct Local {
     presence: presence::Presence,
     focused: bool,
     in_front: bool,
+    /// The app shows system notifications for messages (its setting).
+    notifies: bool,
+    /// The focus claim last handed to the gateway (GEL-125).
+    claimed: Option<gateway::FocusClaim>,
     muted_before_deafen: bool,
     /// When the oldest event of a pending unread refresh arrived.
     unread_since: Option<Instant>,

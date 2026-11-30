@@ -324,8 +324,35 @@ pub(crate) fn jitter() -> f64 {
 enum Command {
     SetTopics(Vec<Topic>),
     Send(ClientFrame),
-    Focus(bool),
+    Focus(FocusClaim),
     Stop,
+}
+
+/// What the app says with its focus frame (#243, GEL-125): in front or not,
+/// the conversation it shows there, and whether it shows system
+/// notifications itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FocusClaim {
+    pub on: bool,
+    pub channel: Option<Uuid>,
+    pub notifies: bool,
+}
+
+impl FocusClaim {
+    /// The frame; the conversation only while in front.
+    pub fn frame(&self) -> ClientFrame {
+        ClientFrame::Focus {
+            on: self.on,
+            c: self.channel.filter(|_| self.on),
+            n: self.notifies,
+        }
+    }
+
+    /// Whether the server must hear it on a new socket: one in the
+    /// background without notifications is what a new socket assumes.
+    pub fn says_anything(&self) -> bool {
+        self.on || self.notifies
+    }
 }
 
 struct Shared {
@@ -362,7 +389,7 @@ impl Gateway {
             handler,
             shared: shared.clone(),
             rx,
-            focus: false,
+            focus: FocusClaim::default(),
         };
         runtime.spawn(task.run());
         Self { tx, shared }
@@ -394,9 +421,10 @@ impl Gateway {
         let _ = self.tx.send(Command::Send(frame));
     }
 
-    /// The app is in front (focused and active): no Web Push meanwhile.
-    pub fn set_focus(&self, on: bool) {
-        let _ = self.tx.send(Command::Focus(on));
+    /// The app is in front (focused and active): no Web Push meanwhile;
+    /// with what it shows and whether it notifies (GEL-125).
+    pub fn set_focus(&self, claim: FocusClaim) {
+        let _ = self.tx.send(Command::Focus(claim));
     }
 
     pub fn gap_recoveries(&self) -> Vec<GapRecovery> {
@@ -423,7 +451,7 @@ struct Task {
     handler: Handler,
     shared: Arc<Shared>,
     rx: mpsc::UnboundedReceiver<Command>,
-    focus: bool,
+    focus: FocusClaim,
 }
 
 enum Closed {
@@ -518,7 +546,7 @@ impl Task {
                     Some(Command::SetTopics(topics)) => {
                         self.diff_topics(topics);
                     }
-                    Some(Command::Focus(on)) => self.focus = on,
+                    Some(Command::Focus(claim)) => self.focus = claim,
                     Some(Command::Send(_)) => {}
                 },
             }
@@ -538,7 +566,7 @@ impl Task {
                     Some(Command::SetTopics(topics)) => {
                         self.diff_topics(topics);
                     }
-                    Some(Command::Focus(on)) => self.focus = on,
+                    Some(Command::Focus(claim)) => self.focus = claim,
                     Some(Command::Send(_)) => {}
                 },
             }
@@ -582,8 +610,8 @@ impl Task {
                 .map(|t| cursors.subscribe_frame(t))
                 .collect()
         };
-        if self.focus {
-            opening.push(ClientFrame::Focus { on: true });
+        if self.focus.says_anything() {
+            opening.push(self.focus.frame());
         }
         for frame in opening {
             if send(&mut sink, &frame).await.is_err() {
@@ -639,20 +667,21 @@ impl Task {
                 command = self.rx.recv() => {
                     let frames = match command {
                         None | Some(Command::Stop) => {
-                            if self.focus {
-                                let _ = send(&mut sink, &ClientFrame::Focus { on: false }).await;
+                            if self.focus.says_anything() {
+                                let _ = send(&mut sink, &FocusClaim::default().frame()).await;
                             }
                             let _ = sink.close().await;
                             return Closed::Stopped;
                         }
                         Some(Command::SetTopics(topics)) => self.diff_topics(topics),
                         Some(Command::Send(frame)) => vec![frame],
-                        Some(Command::Focus(on)) => {
-                            if on == self.focus {
+                        Some(Command::Focus(claim)) => {
+                            let said = self.focus.frame();
+                            self.focus = claim;
+                            if claim.frame() == said {
                                 Vec::new()
                             } else {
-                                self.focus = on;
-                                vec![ClientFrame::Focus { on }]
+                                vec![claim.frame()]
                             }
                         }
                     };
@@ -829,6 +858,39 @@ mod tests {
 
     fn id(n: u128) -> Uuid {
         Uuid::from_u128(n)
+    }
+
+    /// The focus claim (GEL-125): the conversation goes only with a claim
+    /// in front, and a new socket hears a claim in the background only
+    /// when the app notifies.
+    #[test]
+    fn a_focus_claim_names_what_it_shows_only_in_front() {
+        let c = Uuid::from_u128(5);
+        let claim = |on, notifies| FocusClaim {
+            on,
+            channel: Some(c),
+            notifies,
+        };
+        assert_eq!(
+            serde_json::to_value(claim(true, false).frame()).unwrap(),
+            serde_json::json!({"op":"f","on":true,"c":c})
+        );
+        assert_eq!(
+            serde_json::to_value(claim(false, true).frame()).unwrap(),
+            serde_json::json!({"op":"f","on":false,"n":true})
+        );
+        assert!(!claim(false, false).says_anything());
+        assert!(claim(false, true).says_anything());
+        let f: ServerFrame =
+            serde_json::from_str(&format!(r#"{{"op":"nf","front":["{c}"],"native":true}}"#))
+                .unwrap();
+        assert_eq!(
+            f,
+            ServerFrame::Notifiers {
+                front: vec![c],
+                native: true
+            }
+        );
     }
 
     #[test]
@@ -1123,8 +1185,20 @@ mod tests {
                 serde_json::json!({"op":"p","st":"i"}),
             ),
             (
-                ClientFrame::Focus { on: true },
+                ClientFrame::Focus {
+                    on: true,
+                    c: None,
+                    n: false,
+                },
                 serde_json::json!({"op":"f","on":true}),
+            ),
+            (
+                ClientFrame::Focus {
+                    on: true,
+                    c: Some(c),
+                    n: true,
+                },
+                serde_json::json!({"op":"f","on":true,"c":c,"n":true}),
             ),
             (
                 ClientFrame::Sig {

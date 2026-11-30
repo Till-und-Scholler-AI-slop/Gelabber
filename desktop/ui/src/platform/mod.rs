@@ -351,6 +351,8 @@ impl Platform {
             }
         }
         let p = prefs::get(ctx);
+        // While it notifies, the account's browser tabs stay quiet (GEL-125).
+        client.set_notifies(p.desktop_notify);
         let (joined, deafened) = app
             .call()
             .with_state(|s| (crate::screens::voice::session::joined(s), s.deafened));

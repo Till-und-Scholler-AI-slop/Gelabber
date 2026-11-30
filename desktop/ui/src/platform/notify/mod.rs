@@ -439,6 +439,10 @@ impl Notifier {
         if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, own) || !live {
             return None;
         }
+        // Another client of the account shows it in front (GEL-125).
+        if rules::shown_elsewhere(&state.notifiers, channel) {
+            return None;
+        }
         if !self.pacing.take(channel, cx.now_ms) {
             return None;
         }
@@ -736,6 +740,37 @@ mod tests {
         st.view.channel = Some(channel);
         notifier.pass(&st, cx(true));
         assert!(fake.closed.lock().contains(&(shown[0].tag.clone(), false)));
+    }
+
+    /// One message, one notification per account (GEL-125): a conversation
+    /// another client of the account shows in front is not announced here;
+    /// one it does not show is.
+    #[test]
+    fn a_conversation_shown_in_front_elsewhere_is_left_to_that_client() {
+        let fake = Arc::new(Fake::default());
+        let backend: Arc<dyn Backend> = fake.clone();
+        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (me, anna, server, channel, other) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.notifiers = gelabber_client::Notifiers {
+            front: vec![channel],
+            native: true,
+        };
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, channel, anna, "gesehen", &[]));
+        notifier.pass(&st, cx(false));
+        assert!(fake.shown.lock().is_empty());
+        tap(&created(server, other, anna, "woanders", &[]));
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].body, "woanders");
     }
 
     #[test]

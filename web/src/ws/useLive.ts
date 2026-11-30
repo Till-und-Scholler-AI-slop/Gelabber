@@ -85,7 +85,14 @@ export function useIdlePresence(userId: string | null): void {
  * after `CLIENT_IDLE_MS` without input, so a screen nobody sits at does not
  * hold back the phone's pushes.
  */
-export function useFocusReport(userId: string | null): void {
+export function useFocusReport(
+  userId: string | null,
+  /** The conversation the page shows, said with the focus (GEL-125). */
+  channelId: string | null = null,
+): void {
+  useEffect(() => {
+    getGateway().setShowing(userId ? channelId : null);
+  }, [userId, channelId]);
   useEffect(() => {
     if (!userId) return undefined;
     const gateway = getGateway();
