@@ -888,6 +888,7 @@ function MessageList({
               {firstNew ? (
                 <div
                   className="lr-new-divider"
+                  data-unread-start
                   role="separator"
                   aria-label={t("list.newDividerLabel")}
                 >
