@@ -112,7 +112,7 @@ class Backend(unittest.TestCase):
     def test_runs_all_when_in_doubt(self):
         self.assertEqual(runs(), 'all')
         self.assertEqual(runs('web/src/main.tsx'), 'all')
-        for event in ('push', 'merge_group', 'workflow_dispatch'):
+        for event in ('push', 'workflow_dispatch'):
             with self.subTest(event=event):
                 self.assertEqual(runs('backend/api/src/lib.rs', event=event), 'all')
 

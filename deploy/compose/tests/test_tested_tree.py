@@ -83,6 +83,12 @@ class StandsForTest(unittest.TestCase):
     def test_same_tree_with_every_area(self):
         self.assertTrue(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), TREE))
 
+    def test_a_record_of_an_older_run_still_stands(self):
+        # Runs before GEL-474 also recorded the commit they were tested on; their records live 30 days.
+        tested = {**tested_tree.record(ALL, SHA, TREE, candidate=True), 'base': 'd' * 40}
+        self.assertTrue(tested_tree.stands_for(tested, TREE))
+        self.assertTrue(tested_tree.stands_for(tested, TREE, candidate=True))
+
     def test_another_tree_or_fewer_areas_are_no_reuse(self):
         self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), 'f' * 40))
         self.assertFalse(tested_tree.stands_for(tested_tree.record({**ALL, 'desktop': 'false'}, SHA, TREE), TREE))
@@ -103,31 +109,16 @@ class CandidateTest(unittest.TestCase):
                                                 TREE, candidate=True))
 
 
-class QueueTest(unittest.TestCase):
-    """A push to a version branch reuses the merge queue's run (GEL-362)."""
+class CacheInputsTest(unittest.TestCase):
+    """What the cache keys hash; rust_tests.py runs every backend test for it."""
 
-    BEFORE = 'd' * 40
-
-    def test_the_same_tree_on_the_same_base(self):
-        tested = tested_tree.record({'web': 'true'}, SHA, TREE, base=self.BEFORE)
-        self.assertTrue(tested_tree.stands_for_push(tested, TREE, self.BEFORE))
-        self.assertFalse(tested_tree.stands_for_push(tested, TREE, 'e' * 40))
-        self.assertFalse(tested_tree.stands_for_push(tested, 'f' * 40, self.BEFORE))
-
-    def test_cache_inputs_need_a_push_run(self):
+    def test_cache_inputs(self):
         for path in ('backend/Cargo.lock', 'desktop/Cargo.toml', 'web/package-lock.json',
                      'rust-toolchain.toml', 'backend/media/Dockerfile', 'desktop/native/libwebrtc.env',
                      '.github/workflows/ci.yml'):
             with self.subTest(path=path):
                 self.assertTrue(tested_tree.touches_cache_inputs(['web/src/main.tsx', path]))
         self.assertFalse(tested_tree.touches_cache_inputs(['web/src/main.tsx', 'backend/api/src/lib.rs', '']))
-
-    def test_queue_runs_of_the_pushed_commit_come_first(self):
-        runs = [run(1, '2026-11-26T19:00:00Z', event='merge_group', head_sha='9' * 40),
-                run(2, '2026-11-26T18:00:00Z', event='merge_group', head_sha=SHA),
-                run(3, '2026-11-26T20:00:00Z', event='merge_group', head_sha='8' * 40),
-                run(4, '2026-11-26T21:00:00Z', event='pull_request', head_sha=SHA)]
-        self.assertEqual([found['id'] for found in tested_tree.queue_runs(runs, REPO, SHA)], [2, 3, 1])
 
 
 class LastGoodTest(unittest.TestCase):
@@ -147,7 +138,7 @@ class LastGoodTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
-    """ci.yml records the tree on pull requests and the queue, and reuses it on pushes."""
+    """ci.yml records the tree on pull requests and reuses it on pushes to main."""
 
     def setUp(self):
         self.steps = {step.get('name'): step
@@ -170,18 +161,16 @@ class WorkflowTest(unittest.TestCase):
 
     def test_reuse_only_on_pushes(self):
         step = self.steps['Run that passed this tree']
-        for event in ('pull_request', 'merge_group'):
-            with self.subTest(event=event):
-                self.assertTrue(workflow_data.skips(step, event))
+        self.assertTrue(workflow_data.skips(step, 'pull_request'))
         self.assertFalse(workflow_data.skips(step, 'push'))
-        # main reuses the merged pull request's run, a version branch the queue's.
+        # main reuses the merged pull request's run; a version branch only finds where its changes start.
         self.assertEqual(self.reuse('refs/heads/main'), ['since', 'find'])
-        self.assertEqual(self.reuse('refs/heads/v0.14'), ['since', 'find-queue'])
+        self.assertEqual(self.reuse('refs/heads/v0.14'), ['since'])
 
-    def test_pull_requests_and_the_queue_record_the_tree_find_reads(self):
+    def test_pull_requests_record_the_tree_find_reads(self):
         record, upload = self.steps['Record the tested tree'], self.steps['Upload the tested tree']
         for step in (record, upload):
-            for event, skipped in (('pull_request', False), ('merge_group', False), ('push', True)):
+            for event, skipped in (('pull_request', False), ('push', True)):
                 with self.subTest(step=step['name'], event=event):
                     self.assertEqual(workflow_data.skips(step, event), skipped)
         self.assertIn('tested_tree.py record', record['run'])
