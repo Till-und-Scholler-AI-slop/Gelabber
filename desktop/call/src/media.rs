@@ -2030,20 +2030,13 @@ impl Session {
         let Some(seat) = self.seat() else { return };
         let deafened = inner.read(|s| s.deafened);
         let settings = inner.settings();
-        let consumers: Vec<(String, Arc<Mutex<core::Consumer>>, f64)> = seat
-            .consumers
-            .lock()
-            .iter()
-            .filter(|(_, r)| r.kind == "audio")
-            .map(|(id, r)| {
-                let volume = r.volume(&inner, &settings, deafened);
-                (id.clone(), r.consumer.clone(), volume)
-            })
-            .collect();
-        for (id, consumer, volume) in consumers {
-            if consumer.lock().set_volume(volume).is_ok()
-                && let Some(r) = seat.consumers.lock().get_mut(&id)
-            {
+        // Set and kept under one hold of `consumers`, as `set_paused` does:
+        // two callers at once (the UI, the push-to-talk timer) leave what
+        // the core plays and `played` the same.
+        let mut consumers = seat.consumers.lock();
+        for r in consumers.values_mut().filter(|r| r.kind == "audio") {
+            let volume = r.volume(&inner, &settings, deafened);
+            if r.consumer.lock().set_volume(volume).is_ok() {
                 r.played = Some(volume);
             }
         }

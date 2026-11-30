@@ -80,6 +80,23 @@ impl Drop for People {
     }
 }
 
+/// Fake media for every call of these tests, with the real screen picker
+/// instead of the test pattern (for "Live gehen" without one). Set once,
+/// before the first app and its threads, and left for the process: the
+/// call reads them when it joins and when a Live starts.
+fn fake_media() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: the first live test sets them before it builds an app,
+        // so no thread of the call or the media core exists yet; the live
+        // tests run one at a time (desktop/live-tests.sh).
+        unsafe {
+            std::env::set_var("GELABBER_FAKE_MEDIA", "1");
+            std::env::set_var("GELABBER_FAKE_SCREEN", "0");
+        }
+    });
+}
+
 /// The seeded stack and its fixture.
 struct Stack {
     base: String,
@@ -94,9 +111,7 @@ impl Stack {
         let fixture =
             serde_json::from_slice(&std::fs::read(parity_dir().join("fixture.json")).unwrap())
                 .unwrap();
-        // SAFETY: set before the app or any thread of this test reads it;
-        // the live tests run one at a time.
-        unsafe { std::env::set_var("GELABBER_FAKE_MEDIA", "1") };
+        fake_media();
         Self { base, fixture }
     }
 
@@ -255,8 +270,6 @@ fn volume_and_local_mute_reach_the_voice() {
 fn going_live_without_a_screen_picker_says_why() {
     let _config = TempConfig::new("live-screen");
     let stack = Stack::new();
-    // SAFETY: as in Stack::new. The real picker, not the test pattern.
-    unsafe { std::env::set_var("GELABBER_FAKE_SCREEN", "0") };
     let mut h = stack.lena_at_sofa();
     join(&mut h);
     // The call bar's "Live gehen" opens its menu, whose entry starts it.
@@ -281,7 +294,5 @@ fn going_live_without_a_screen_picker_says_why() {
     assert!(!call(&mut h).state().live, "a Live after the failure");
     // The toast lies over the call bar until it is closed (GEL-480).
     press(&mut h, "Schließen");
-    // SAFETY: as above.
-    unsafe { std::env::remove_var("GELABBER_FAKE_SCREEN") };
     leave(&mut h);
 }
