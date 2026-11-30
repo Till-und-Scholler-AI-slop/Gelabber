@@ -43,6 +43,20 @@ pub fn set_anchor(ctx: &egui::Context, rect: Rect) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("gelabber-toast-anchor"), (rect, frame)));
 }
 
+/// The top of the call bar drawn this frame (`--lr-media-space`): the
+/// bottom edge belongs to it, and toasts stay above it (#375, GEL-480).
+pub fn set_floor(ctx: &egui::Context, top: f32) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::unique("gelabber-toast-floor"), (top, frame)));
+}
+
+fn floor(ctx: &egui::Context) -> Option<f32> {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<(f32, u64)>(Id::unique("gelabber-toast-floor")))
+        .filter(|(_, f)| *f == frame)
+        .map(|(top, _)| top)
+}
+
 fn space_id() -> Id {
     Id::unique("gelabber-toast-space")
 }
@@ -210,10 +224,13 @@ impl Toasts {
         // In the workspace 12px over the composer, 16px in from its right
         // edge; without one, 12px over the bottom.
         let composer = (!outside_workspace).then(|| anchor(&ctx)).flatten();
+        let gap = if outside_workspace { 16.0 } else { 12.0 };
+        let floor = floor(&ctx).unwrap_or(screen.bottom());
         let bottom = match composer {
             Some(r) => r.top() - 12.0,
-            None => screen.bottom() - if outside_workspace { 16.0 } else { 12.0 },
-        };
+            None => floor - gap,
+        }
+        .min(floor - gap);
         let right = composer.map_or(screen.right(), |r| r.right()) - 16.0;
         let mut closed = None;
         let mut acted = None;
