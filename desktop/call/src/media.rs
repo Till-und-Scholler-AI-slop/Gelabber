@@ -2990,31 +2990,55 @@ pub(crate) struct Seat {
     runtime: tokio::runtime::Handle,
 }
 
-/// Sends a Live's screen mode `sharp` unless the server confirmed it for the
-/// screen producer already. `told` reads that producer's id and the mode the
-/// server confirmed; `confirm` records `sharp` for the id once the server
-/// answered, so a failed request (a timeout, the socket closing for a
-/// moment) is sent again by the next call, as the web's `sendScreenMode`
-/// does (GEL-415). Calls take `turn` one at a time: each reads what is
-/// confirmed when it runs, so the newest call's mode is the last one sent.
-async fn tell_screen_mode<F>(
+/// Where the screen producer's confirmed Live mode is kept: its id and
+/// the mode the server confirmed for it.
+trait ScreenTold {
+    fn screen(&mut self) -> Option<(&str, &mut bool)>;
+}
+
+impl ScreenTold for HashMap<Kind, Held> {
+    fn screen(&mut self) -> Option<(&str, &mut bool)> {
+        self.get_mut(&Kind::S)
+            .map(|h| (h.id.as_str(), &mut h.sharp))
+    }
+}
+
+/// Sends the Live mode `wanted` reads, unless the server confirmed it for
+/// the screen producer in `told` already. The mode counts as told once the
+/// server answered, and only for the producer it was sent for, so a failed
+/// request (a timeout, the socket closing for a moment) is sent again by
+/// the next call, as the web's `sendScreenMode` does (GEL-415). Calls take
+/// `turn` one at a time and read the wanted mode when their turn comes, so
+/// the last one sent is the newest.
+async fn tell_screen_mode<T: ScreenTold, F>(
     turn: &tokio::sync::Mutex<()>,
-    told: impl FnOnce() -> Option<(String, bool)>,
-    confirm: impl FnOnce(&str),
-    sharp: bool,
+    told: &Mutex<T>,
+    wanted: impl FnOnce() -> Option<bool>,
     send: impl FnOnce(Value) -> F,
 ) where
     F: std::future::Future<Output = Result<Value, MediaError>>,
 {
     let _turn = turn.lock().await;
-    let Some((id, confirmed)) = told() else {
-        return;
+    let Some(sharp) = wanted() else { return };
+    let id = {
+        let mut told = told.lock();
+        let Some((id, confirmed)) = told.screen() else {
+            return;
+        };
+        if *confirmed == sharp {
+            return;
+        }
+        id.to_owned()
     };
-    if confirmed == sharp {
-        return;
-    }
     match send(json!({ "producerId": id, "sharp": sharp })).await {
-        Ok(_) => confirm(&id),
+        Ok(_) => {
+            let mut told = told.lock();
+            if let Some((now, confirmed)) = told.screen()
+                && now == id
+            {
+                *confirmed = sharp;
+            }
+        }
         Err(e) => tracing::debug!("screenMode: {e}"),
     }
 }
@@ -3405,27 +3429,19 @@ impl Seat {
             self.sync_mic().await;
         }
         if kind == Kind::S {
-            self.sync_screen_mode(settings.keep_text_sharp).await;
+            self.sync_screen_mode().await;
         }
         Ok(())
     }
 
     /// Tells the server whether the Live keeps text sharp (GEL-32), so it
     /// holds viewers on a weak download at full size; see [`tell_screen_mode`].
-    async fn sync_screen_mode(&self, sharp: bool) {
+    async fn sync_screen_mode(&self) {
+        let session = self.session.clone();
         tell_screen_mode(
             &self.screen_mode_lock,
-            || {
-                let producers = self.producers.lock();
-                producers.get(&Kind::S).map(|h| (h.id.clone(), h.sharp))
-            },
-            |id| {
-                let mut producers = self.producers.lock();
-                if let Some(held) = producers.get_mut(&Kind::S).filter(|h| h.id == id) {
-                    held.sharp = sharp;
-                }
-            },
-            sharp,
+            &self.producers,
+            move || Some(session.upgrade()?.inner()?.settings().keep_text_sharp),
             |frame| self.sock.request("screenMode", frame),
         )
         .await;
@@ -3473,7 +3489,7 @@ impl Seat {
                 self.apply_parameters_of(kind, &producer, &local, &settings);
             }
         }
-        self.sync_screen_mode(settings.keep_text_sharp).await;
+        self.sync_screen_mode().await;
     }
 
     fn apply_parameters_of(
@@ -4004,32 +4020,47 @@ mod tests {
         session
     }
 
-    /// [`tell_screen_mode`] for a screen producer `p1` whose confirmed mode
-    /// is `state`; `sent` keeps the modes it sent, the request answers
-    /// with `answer`.
+    impl ScreenTold for Option<(String, bool)> {
+        fn screen(&mut self) -> Option<(&str, &mut bool)> {
+            self.as_mut().map(|(id, sharp)| (id.as_str(), sharp))
+        }
+    }
+
+    /// A screen producer and the mode confirmed for it.
+    type Told = Mutex<Option<(String, bool)>>;
+
+    fn told(id: &str) -> Told {
+        Mutex::new(Some((id.to_owned(), false)))
+    }
+
+    /// [`tell_screen_mode`] for the producer in `state`, wanting `wanted`
+    /// when its turn comes; `sent` keeps the producer and mode of each
+    /// request, which answers with `answer`.
     async fn tell(
         turn: &tokio::sync::Mutex<()>,
-        state: &Mutex<(String, bool)>,
-        sent: &Mutex<Vec<bool>>,
-        sharp: bool,
+        state: &Told,
+        sent: &Mutex<Vec<(String, bool)>>,
+        wanted: impl FnOnce() -> bool,
         answer: impl std::future::Future<Output = Result<Value, MediaError>>,
     ) {
         tell_screen_mode(
             turn,
-            || Some(state.lock().clone()),
-            |id| {
-                let mut state = state.lock();
-                if state.0 == id {
-                    state.1 = sharp;
-                }
-            },
-            sharp,
+            state,
+            || Some(wanted()),
             |frame| {
-                sent.lock().push(frame["sharp"].as_bool().expect("sharp"));
+                let id = frame["producerId"].as_str().expect("producerId").to_owned();
+                sent.lock()
+                    .push((id, frame["sharp"].as_bool().expect("sharp")));
                 answer
             },
         )
         .await;
+    }
+
+    fn sent(list: &[(&str, bool)]) -> Vec<(String, bool)> {
+        list.iter()
+            .map(|(id, sharp)| ((*id).to_owned(), *sharp))
+            .collect()
     }
 
     /// A `screenMode` that failed leaves the mode untold, so the next call
@@ -4041,44 +4072,83 @@ mod tests {
             .build()
             .expect("runtime");
         let turn = tokio::sync::Mutex::new(());
-        let state = Mutex::new(("p1".to_owned(), false));
-        let sent = Mutex::new(Vec::new());
+        let state = told("p1");
+        let log = Mutex::new(Vec::new());
         rt.block_on(async {
             let timeout = async { Err(MediaError::new("timeout")) };
-            tell(&turn, &state, &sent, true, timeout).await;
-            assert!(!state.lock().1, "a failed request counts as told");
-            tell(&turn, &state, &sent, true, async { Ok(Value::Null) }).await;
-            tell(&turn, &state, &sent, true, async { Ok(Value::Null) }).await;
+            tell(&turn, &state, &log, || true, timeout).await;
+            assert_eq!(
+                *state.lock(),
+                Some(("p1".into(), false)),
+                "a failed request counts as told"
+            );
+            tell(&turn, &state, &log, || true, async { Ok(Value::Null) }).await;
+            tell(&turn, &state, &log, || true, async { Ok(Value::Null) }).await;
         });
-        assert_eq!(*sent.lock(), [true, true]);
-        assert!(state.lock().1);
+        assert_eq!(*log.lock(), sent(&[("p1", true), ("p1", true)]));
+        assert_eq!(*state.lock(), Some(("p1".into(), true)));
     }
 
-    /// Sharp, then smooth while sharp's request is on its way: smooth is
-    /// sent after sharp's answer, so the server ends where the switch is.
+    /// The switch goes from smooth to sharp and back while sharp's request
+    /// is on its way: the next call reads the setting when its turn comes,
+    /// after sharp's answer, and sends smooth, so the server ends where the
+    /// switch is.
     #[test]
     fn a_screen_mode_waits_for_the_one_on_its_way() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("runtime");
         let turn = tokio::sync::Mutex::new(());
-        let state = Mutex::new(("p1".to_owned(), false));
-        let sent = Mutex::new(Vec::new());
+        let state = told("p1");
+        let log = Mutex::new(Vec::new());
+        let setting = std::sync::atomic::AtomicBool::new(true);
+        let wanted = || setting.load(Ordering::SeqCst);
         let (open, gate) = tokio::sync::oneshot::channel::<()>();
         rt.block_on(async {
-            let sharp = tell(&turn, &state, &sent, true, async {
+            let sharp = tell(&turn, &state, &log, wanted, async {
                 let _ = gate.await;
                 Ok(Value::Null)
             });
-            let smooth = tell(&turn, &state, &sent, false, async { Ok(Value::Null) });
+            // Called while sharp was still the setting, as a produce does.
+            let next = tell(&turn, &state, &log, wanted, async { Ok(Value::Null) });
             let answer = async {
                 tokio::task::yield_now().await;
+                setting.store(false, Ordering::SeqCst);
                 let _ = open.send(());
             };
-            tokio::join!(sharp, smooth, answer);
+            tokio::join!(sharp, next, answer);
         });
-        assert_eq!(*sent.lock(), [true, false]);
-        assert!(!state.lock().1);
+        assert_eq!(*log.lock(), sent(&[("p1", true), ("p1", false)]));
+        assert_eq!(*state.lock(), Some(("p1".into(), false)));
+    }
+
+    /// A new screen producer replaces the old one while sharp's request for
+    /// the old one is on its way: its answer is not the new one's, so the
+    /// new producer is told sharp too.
+    #[test]
+    fn an_answer_for_a_replaced_producer_is_not_the_new_ones() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let turn = tokio::sync::Mutex::new(());
+        let state = told("p1");
+        let log = Mutex::new(Vec::new());
+        let (open, gate) = tokio::sync::oneshot::channel::<()>();
+        rt.block_on(async {
+            let old = tell(&turn, &state, &log, || true, async {
+                let _ = gate.await;
+                Ok(Value::Null)
+            });
+            let replaced = async {
+                tokio::task::yield_now().await;
+                *state.lock() = Some(("p2".to_owned(), false));
+                let _ = open.send(());
+            };
+            tokio::join!(old, replaced);
+            tell(&turn, &state, &log, || true, async { Ok(Value::Null) }).await;
+        });
+        assert_eq!(*log.lock(), sent(&[("p1", true), ("p2", true)]));
+        assert_eq!(*state.lock(), Some(("p2".into(), true)));
     }
 
     #[test]
