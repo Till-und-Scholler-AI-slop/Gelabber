@@ -1697,13 +1697,70 @@ impl Client {
 
     /// "Alle Mitglieder": the members' permissions, one op per write so
     /// quick toggles each get their own answer. Op key
-    /// `server_update:<id>:<seq>`.
+    /// `member_permissions:<id>:<seq>`; see
+    /// [`Self::member_permissions_answered`].
     pub fn update_member_permissions(&self, id: Uuid, permissions: Vec<Permission>, seq: u64) {
         let patch = ServerPatch {
             name: None,
             member_permissions: Some(permissions),
         };
-        self.server_update(format!("server_update:{id}:{seq}"), id, patch);
+        let http = self.http().clone();
+        let op = format!("member_permissions:{id}:{seq}");
+        let epoch = self.write(|s| {
+            s.ops.insert(op, OpState::Pending);
+            s.epoch
+        });
+        let this = self.clone();
+        self.spawn(async move {
+            let result = http.update_server(id, &patch).await;
+            if this.epoch() != epoch {
+                return;
+            }
+            let result = result.map(|server| {
+                this.write_in(epoch, |s| apply_server(s, id, server));
+            });
+            this.member_permissions_answered(id, seq, result);
+        });
+    }
+
+    /// An "Alle Mitglieder" write answered, also for the pages' tests: its
+    /// op, and for a refusal the error toast's notice, unless a newer write
+    /// of the server's member permissions was taken already. Each write
+    /// sends the whole list, so the newer one holds this one's change
+    /// (GEL-452). A write whose outcome is unknown always gets its notice:
+    /// the server may still apply it after the newer one. The client says
+    /// it, not the roles panel, which a refusal after the page was left
+    /// would no longer reach.
+    pub fn member_permissions_answered(
+        &self,
+        server: Uuid,
+        seq: u64,
+        result: Result<(), ApiError>,
+    ) {
+        let op = format!("member_permissions:{server}:{seq}");
+        match result {
+            Ok(()) => self.write(|s| {
+                let taken = s.member_permissions_taken.entry(server).or_default();
+                *taken = (*taken).max(seq);
+                s.ops.insert(op, OpState::Done);
+            }),
+            Err(error) => {
+                let moot = !error.outcome_unknown()
+                    && self.with_state(|s| {
+                        s.member_permissions_taken
+                            .get(&server)
+                            .is_some_and(|taken| *taken > seq)
+                    });
+                if moot {
+                    self.write(|s| {
+                        *s.failures.entry(op.clone()).or_default() += 1;
+                        s.ops.insert(op, OpState::Failed(error));
+                    });
+                } else {
+                    self.fail_op(&op, error);
+                }
+            }
+        }
     }
 
     fn server_update(&self, op: String, id: Uuid, patch: ServerPatch) {
@@ -1711,14 +1768,7 @@ impl Client {
         self.run(
             op,
             async move { http.update_server(id, &patch).await },
-            move |s, server| {
-                if let Some(entry) = s.servers.iter_mut().find(|v| v.id == id) {
-                    *entry = server.clone();
-                }
-                if let Some(detail) = s.server_details.get_mut(&id) {
-                    detail.server = server;
-                }
-            },
+            move |s, server| apply_server(s, id, server),
         );
     }
 
@@ -1862,6 +1912,9 @@ impl Client {
         T: Send + 'static,
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
     {
+        // Pending before the task runs: the panel reads a state left by an
+        // earlier write of the same key as this one's answer otherwise.
+        self.write(|s| s.ops.insert(op.clone(), OpState::Pending));
         let this = self.clone();
         self.spawn(async move {
             if this.op(&op, work).await.is_some() {
@@ -2806,6 +2859,16 @@ fn owns_servers() -> ApiError {
     }
 }
 
+/// A server's new settings, in the list and its detail.
+fn apply_server(s: &mut State, id: Uuid, server: Server) {
+    if let Some(entry) = s.servers.iter_mut().find(|v| v.id == id) {
+        *entry = server.clone();
+    }
+    if let Some(detail) = s.server_details.get_mut(&id) {
+        detail.server = server;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3298,6 +3361,82 @@ mod tests {
             "{:?}",
             seen.lock()
         );
+    }
+
+    /// An "Alle Mitglieder" refusal raises its notice in the client, with
+    /// no page to say it: unless a newer write of the server was taken,
+    /// which holds its change; a write whose outcome is unknown says so
+    /// even then (GEL-452).
+    #[test]
+    fn a_member_permissions_refusal_is_said_unless_a_newer_write_was_taken() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let server = Uuid::from_u128(1);
+        let refused = || ApiError::Api {
+            status: 403,
+            code: "forbidden".into(),
+            message: "x".into(),
+            fields: serde_json::Value::Null,
+            retry_after: None,
+        };
+        let said = |client: &Client| {
+            client
+                .take_notices()
+                .into_iter()
+                .filter(|n| matches!(n, Notice::Failed { failed, .. } if *failed == "Server nicht gespeichert."))
+                .count()
+        };
+        client.member_permissions_answered(server, 1, Err(refused()));
+        assert_eq!(said(&client), 1, "a refusal alone");
+        client.member_permissions_answered(server, 3, Ok(()));
+        client.member_permissions_answered(server, 2, Err(refused()));
+        assert_eq!(said(&client), 0, "older than one taken");
+        client.member_permissions_answered(server, 2, Err(ApiError::timeout("10 s")));
+        assert_eq!(said(&client), 1, "of unknown outcome");
+        client.member_permissions_answered(server, 4, Err(refused()));
+        assert_eq!(said(&client), 1, "newer than the one taken");
+        assert!(client.with_state(|s| matches!(
+            s.op(&format!("member_permissions:{server}:2")),
+            Some(OpState::Failed(_))
+        )));
+    }
+
+    /// A role write reuses its op key (`delete_role:<id>`): it is pending
+    /// before its task runs, so a failure left from an earlier write is
+    /// never read as its answer (GEL-452). All of the client's workers are
+    /// held meanwhile, so the task cannot run before the check.
+    #[test]
+    fn a_role_write_is_pending_before_its_task_runs() {
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let (server, role) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let key = format!("delete_role:{role}");
+        client.fail_op(&key, ApiError::Transport("earlier".into()));
+        // Lets the workers go however the test ends, so a failure fails
+        // instead of waiting for them.
+        struct Release(Arc<std::sync::Barrier>);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                self.0.wait();
+            }
+        }
+        let workers = client.runtime().metrics().num_workers();
+        let (started, held) = std::sync::mpsc::channel();
+        let release = Arc::new(std::sync::Barrier::new(workers + 1));
+        for _ in 0..workers {
+            let (started, release) = (started.clone(), release.clone());
+            client.runtime().spawn(async move {
+                started.send(()).unwrap();
+                release.wait();
+            });
+        }
+        for _ in 0..workers {
+            held.recv().unwrap();
+        }
+        let release = Release(release);
+        client.delete_role(server, role);
+        let state = client.with_state(|s| s.op(&key).cloned());
+        drop(release);
+        assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
     }
 
     /// Request lines with the Cookie header the stand-in got for each.
