@@ -6,7 +6,8 @@
 //! their own.
 //!
 //! Error messages (`ApiError::message`) stay an English fallback: clients
-//! switch on the code.
+//! switch on the code. `update_required` is the exception: apps that
+//! predate it show its message as it is.
 
 pub mod account;
 pub mod feedback;

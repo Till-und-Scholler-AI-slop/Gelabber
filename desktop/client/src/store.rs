@@ -592,6 +592,10 @@ pub struct State {
     pub verification_sent: bool,
     /// The server ended the session (`Sitzung abgelaufen.` on the login page).
     pub session_expired: bool,
+    /// The server no longer supports this app's version (`426
+    /// update_required`); the app shows one notice instead of its pages
+    /// until it is updated.
+    pub update_required: bool,
     /// The last gateway `err` frame: code, server, channel (voice joins).
     pub gateway_error: Option<(String, Option<Uuid>, Option<Uuid>)>,
     /// The last server shown; its channels stay subscribed in DMs and

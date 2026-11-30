@@ -85,6 +85,12 @@ impl ApiError {
         self.code() == "unauthenticated"
     }
 
+    /// `426 update_required`: the server no longer supports this app's
+    /// version (the server's `client_version.rs`).
+    pub fn is_update_required(&self) -> bool {
+        self.code() == "update_required"
+    }
+
     /// The server hid or removed the thing (`not_found`/`forbidden`).
     pub fn is_gone(&self) -> bool {
         matches!(self.code(), "not_found" | "forbidden")
@@ -109,7 +115,7 @@ impl ApiError {
 // A marker `code()` reads, not text of its own.
 const TIMEOUT_PREFIX: &str = "Zeitüberschreitung: "; // i18n-ok
 
-const KNOWN_CODES: [&str; 48] = [
+const KNOWN_CODES: [&str; 49] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -158,6 +164,7 @@ const KNOWN_CODES: [&str; 48] = [
     "blocked",
     "dm_closed",
     "blocks_full",
+    "update_required",
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -208,6 +215,7 @@ pub fn error_message(code: &str) -> &'static str {
         "blocked" => auth::error_blocked(),
         "dm_closed" => auth::error_dm_closed(),
         "blocks_full" => auth::error_blocks_full(),
+        "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
         _ => auth::error_internal(),
@@ -250,6 +258,7 @@ pub struct Http {
     /// Server clock minus local clock in ms, from each `Date` header.
     clock_offset: Arc<AtomicI64>,
     unauthenticated: Arc<RwLock<Option<Hook>>>,
+    update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
 }
@@ -316,6 +325,7 @@ impl Http {
             csrf: Arc::new(RwLock::new(None)),
             clock_offset: Arc::new(AtomicI64::new(0)),
             unauthenticated: Arc::new(RwLock::new(None)),
+            update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
         })
     }
@@ -411,6 +421,29 @@ impl Http {
         if let Some(hook) = hook {
             hook();
         }
+    }
+
+    /// Called when the server answers `426 update_required`, on REST or on
+    /// the gateway upgrade.
+    pub fn set_update_required_hook(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        *self.update_required.write() = Some(hook);
+    }
+
+    /// Runs the hook of [`Self::set_update_required_hook`].
+    pub(crate) fn report_update_required(&self) {
+        let hook = self.update_required.read().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    /// The refusal, after the hook of [`Self::set_update_required_hook`]
+    /// ran for an `update_required`.
+    fn refused(&self, error: ApiError) -> ApiError {
+        if error.is_update_required() {
+            self.report_update_required();
+        }
+        error
     }
 
     pub async fn request<B: Serialize, T: DeserializeOwned>(
@@ -510,7 +543,7 @@ impl Http {
                 self.remember_csrf(&bytes);
                 return Ok(bytes.to_vec());
             }
-            let error = envelope(status, &bytes, wait);
+            let error = self.refused(envelope(status, &bytes, wait));
             if write && !retried && error.code() == "csrf_invalid" {
                 retried = true;
                 self.refresh_csrf().await?;
@@ -669,7 +702,7 @@ impl Http {
         let status = res.status();
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
         if !status.is_success() {
-            return Err(envelope(status, &bytes, None));
+            return Err(self.refused(envelope(status, &bytes, None)));
         }
         let session: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|e| ApiError::Decode(format!("/auth/session: {e}")))?;
@@ -783,7 +816,7 @@ impl Http {
             bytes.extend_from_slice(&chunk);
         }
         if !status.is_success() {
-            return Err(envelope(status, &bytes, None));
+            return Err(self.refused(envelope(status, &bytes, None)));
         }
         Ok(bytes)
     }
@@ -820,7 +853,7 @@ impl Http {
                 }
                 body.extend_from_slice(&chunk);
             }
-            let error = envelope(status, &body, wait);
+            let error = self.refused(envelope(status, &body, wait));
             if error.is_unauthenticated() {
                 self.report_unauthenticated();
             }
@@ -1126,6 +1159,52 @@ mod tests {
             }
         });
         (format!("http://{addr}"), seen)
+    }
+
+    /// A server that no longer supports this version answers `426
+    /// update_required`: the hook runs once per refusal, on the session
+    /// check and on any other request, and the error reads as the code.
+    #[test]
+    fn update_required_runs_its_hook() {
+        use std::sync::atomic::AtomicUsize;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, _) = serve(|_| {
+            let body = r#"{"error":"update_required","message":"Diese Version der Gelabber-App ist zu alt für diesen Server."}"#;
+            format!(
+                "HTTP/1.1 426 Upgrade Required\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        });
+        let http = Http::new(&base).unwrap();
+        let refusals = Arc::new(AtomicUsize::new(0));
+        let count = refusals.clone();
+        http.set_update_required_hook(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let error = runtime.block_on(http.session()).unwrap_err();
+        assert!(error.is_update_required(), "{error:?}");
+        assert_eq!(refusals.load(Ordering::SeqCst), 1);
+        let error = runtime
+            .block_on(http.get::<serde_json::Value>("/users/me"))
+            .unwrap_err();
+        assert_eq!(error.code(), "update_required");
+        assert_eq!(
+            error.text(),
+            "Diese Version von Gelabber ist zu alt für diesen Server. Bitte lade die neue Version herunter."
+        );
+        assert_eq!(refusals.load(Ordering::SeqCst), 2);
+        // Other refusals leave it alone.
+        let (other, _) = serve(|_| {
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+        });
+        let http = Http::new(&other).unwrap();
+        let count = refusals.clone();
+        http.set_update_required_hook(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(runtime.block_on(http.session()).is_err());
+        assert_eq!(refusals.load(Ordering::SeqCst), 2);
     }
 
     fn ok_body(len: usize) -> Vec<u8> {

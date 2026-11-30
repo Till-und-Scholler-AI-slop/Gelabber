@@ -38,6 +38,12 @@ const PACMAN_DIR: &str = "/opt/gelabber";
 /// The Tauri package's name, taken over so that `pacman -Syu` upgrades it.
 const PACMAN_PACKAGE: &str = "gelabber-desktop";
 
+/// The newest release's page: where an app the server no longer supports
+/// gets the new version (`screens::auth::update_required`).
+pub fn latest_release_page() -> String {
+    format!("{REPOSITORY}/releases/latest")
+}
+
 /// Where "Herunterladen" leads: the release page of `version` (as
 /// [`newer`] reports it, without `v`).
 pub fn release_page(version: &str) -> String {

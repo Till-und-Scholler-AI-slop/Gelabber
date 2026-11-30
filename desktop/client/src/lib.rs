@@ -180,6 +180,15 @@ impl Client {
                     Client { inner }.signed_out_by_server();
                 }
             }));
+        let weak = Arc::downgrade(&client.inner);
+        client
+            .inner
+            .http
+            .set_update_required_hook(Arc::new(move || {
+                if let Some(inner) = weak.upgrade() {
+                    Client { inner }.write(|s| s.update_required = true);
+                }
+            }));
         client.start_ticker();
         Ok(client)
     }

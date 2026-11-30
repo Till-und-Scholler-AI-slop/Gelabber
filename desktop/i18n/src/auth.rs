@@ -292,6 +292,8 @@ crate::strings! {
         | "You can’t send messages in this conversation.";
     error_blocks_full = "Du blockierst schon so viele Leute wie möglich."
         | "You already block as many people as you can.";
+    error_update_required = "Diese Version von Gelabber ist zu alt für diesen Server. Bitte lade die neue Version herunter."
+        | "This version of Gelabber is too old for this server. Please download the new version.";
     field_error_self = "Das bist du selbst." | "That is you.";
     field_error_request_link = "In einer Nachrichtenanfrage gehen keine Links. Erst wenn sie angenommen ist."
         | "Links can’t go in a message request, only once it is accepted.";
