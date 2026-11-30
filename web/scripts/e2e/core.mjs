@@ -408,11 +408,6 @@ export async function coreScenarios(h, f) {
           { index: i, status: response.status },
         );
       }
-      // SPA channel open uses the background cache and exposes incomplete-cache regressions.
-      await f.watcher.page
-        .locator(`.channel-sidebar a[href="${path}"]`)
-        .click();
-      await visible(f.watcher, "E2E history 54");
       const pane = f.watcher.page.getByRole("log", { name: "Nachrichten" });
       const olderRequests = [];
       const onResponse = (response) => {
@@ -423,8 +418,15 @@ export async function coreScenarios(h, f) {
         )
           olderRequests.push(response.status());
       };
+      // From the click on: the channel was never read, so it opens at its
+      // first message since joining and pages back to it itself (GEL-122).
       f.watcher.page.on("response", onResponse);
       try {
+        // SPA channel open uses the background cache and exposes incomplete-cache regressions.
+        await f.watcher.page
+          .locator(`.channel-sidebar a[href="${path}"]`)
+          .click();
+        await visible(f.watcher, "E2E history 00");
         await until(
           async () => {
             await pane.evaluate((el) => {

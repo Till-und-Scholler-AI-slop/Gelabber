@@ -2,6 +2,7 @@
 // the cursor for the next older page, overlay in-flight optimistic rows.
 
 import { replyTo, type Message, type MessagePage } from "./types.ts";
+import type { ReadState } from "./readState.ts";
 
 export type MessageChange = {
   id: string;
@@ -234,35 +235,72 @@ export type UnreadAnchor =
   /** The last read message is not loaded yet, and older history exists. */
   | { kind: "older" };
 
-/** The last message read: its id, and its server order (`read_order`). */
-export type ReadMark = { id: string; order?: number | null };
+/** The last message read: its id, and its server order (`read_order`).
+ *  Or, for a conversation without a read position since the user joined,
+ *  `since`: when they joined (`membership_at`); everything from then on is
+ *  unread, as the server counts it (backend/api/src/messages/workflows.rs). */
+export type ReadMark =
+  { id: string; order?: number | null } | { since: string };
+
+/** Where "Neu" goes for this read state: `null` when nothing is unread. */
+export function readMarkOf(
+  row:
+    | Pick<
+        ReadState,
+        "read_message_id" | "read_order" | "read_at" | "membership_at"
+      >
+    | undefined,
+  unread: number,
+): ReadMark | null {
+  if (!row || unread <= 0) return null;
+  const readBeforeJoining =
+    row.read_at !== null &&
+    Date.parse(row.read_at) < Date.parse(row.membership_at);
+  if (row.read_message_id && !readBeforeJoining)
+    return { id: row.read_message_id, order: row.read_order };
+  return { since: row.membership_at };
+}
 
 /** Where a conversation opens when `read` was the last message read. The
  *  read message may have been deleted since: then the first loaded row
- *  after its order is the first unread one. An own message still being
- *  sent is not unread. */
+ *  after its order is the first unread one. Without a read position, the
+ *  first row since joining is. An own message still being sent is not
+ *  unread. */
 export function unreadAnchor(
-  items: readonly Pick<Message, "id" | "created_order">[],
+  items: readonly Pick<Message, "id" | "created_order" | "created_at">[],
   read: ReadMark | null,
   hasOlder: boolean,
 ): UnreadAnchor {
   if (!read) return { kind: "end" };
-  let index = items.findIndex((message) => message.id === read.id) + 1;
-  if (index === 0) {
-    const order = read.order;
-    const after = (message: Pick<Message, "created_order">) =>
-      order != null &&
-      message.created_order !== undefined &&
-      message.created_order > order;
-    const reached =
-      order != null &&
-      items.some(
-        (message) =>
-          message.created_order !== undefined && message.created_order <= order,
-      );
-    if (!reached && hasOlder) return { kind: "older" };
+  let index: number;
+  if ("since" in read) {
+    const since = Date.parse(read.since);
+    const after = (message: Pick<Message, "created_at">) =>
+      Date.parse(message.created_at) >= since;
+    // The oldest loaded row is already past joining: older ones may be too.
+    if (hasOlder && (items.length === 0 || after(items[0]!)))
+      return { kind: "older" };
     index = items.findIndex(after);
     if (index < 0) return { kind: "end" };
+  } else {
+    index = items.findIndex((message) => message.id === read.id) + 1;
+    if (index === 0) {
+      const order = read.order;
+      const after = (message: Pick<Message, "created_order">) =>
+        order != null &&
+        message.created_order !== undefined &&
+        message.created_order > order;
+      const reached =
+        order != null &&
+        items.some(
+          (message) =>
+            message.created_order !== undefined &&
+            message.created_order <= order,
+        );
+      if (!reached && hasOlder) return { kind: "older" };
+      index = items.findIndex(after);
+      if (index < 0) return { kind: "end" };
+    }
   }
   const first = items[index];
   if (!first || first.id.startsWith("tmp:")) return { kind: "end" };

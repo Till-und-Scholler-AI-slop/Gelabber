@@ -780,11 +780,20 @@ impl State {
             })
     }
 
+    /// What is unread outside the window's lists: the tray, the title and
+    /// the launcher's count (the web's `unreadMark`). `reading` is the
+    /// conversation in front, if the window is.
+    pub fn outside_badge(&self, reading: Option<Uuid>, now: Timestamp) -> Badge {
+        self.read.values().fold(Badge::default(), |acc, r| {
+            acc + r.outside_badge(reading, now)
+        })
+    }
+
     /// The DMs the rail shows as avatars above the servers (GEL-65, the
     /// web's `railDms`): listed DMs whose badge has a number, the newest
-    /// message first, at most `max`. A muted one, one set to "nothing" and
-    /// the one being read have none; an incoming message request is not
-    /// listed until accepted.
+    /// message first, at most `max`. One set to "nothing", the one being
+    /// read and a muted one without a mention have none; an incoming
+    /// message request is not listed until accepted.
     pub fn rail_dms(&self, now: Timestamp, max: usize) -> Vec<(&DirectMessage, i64)> {
         let mut unread: Vec<(usize, &DirectMessage, i64, Option<i64>)> = self
             .dms
@@ -2435,6 +2444,87 @@ mod tests {
         assert_eq!(s.dms_badge(now, &[id(3)]), Badge::default());
         s.view.channel = Some(id(3));
         assert_eq!(s.dms_badge(now, &[]), Badge::default());
+    }
+
+    #[test]
+    fn only_mentions_stays_out_of_the_tray_without_a_mention() {
+        let now = chrono::Utc::now();
+        let row = |channel: u128, server: Option<Uuid>, mentions| ReadState {
+            channel_id: id(channel),
+            server_id: server,
+            read_message_id: None,
+            read_at: None,
+            read_order: None,
+            membership_at: now,
+            latest_order: None,
+            unread_count: 3,
+            mention_count: mentions,
+            level: NotificationLevel::Mentions,
+            muted: false,
+            muted_until: None,
+        };
+        let mut s = State::default();
+        s.apply_read_states(vec![row(1, Some(id(50)), 0)]);
+        // Bold in the list, nothing outside.
+        assert_eq!(
+            s.channel_badge(id(1), now),
+            Badge {
+                count: 0,
+                dot: true
+            }
+        );
+        assert_eq!(s.outside_badge(None, now), Badge::default());
+        s.apply_read_states(vec![row(2, Some(id(50)), 1)]);
+        assert_eq!(
+            s.outside_badge(None, now),
+            Badge {
+                count: 1,
+                dot: false
+            }
+        );
+        // A DM on only mentions still counts every message.
+        s.apply_read_states(vec![row(3, None, 0)]);
+        assert_eq!(
+            s.outside_badge(None, now),
+            Badge {
+                count: 4,
+                dot: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_muted_dm_counts_its_mentions() {
+        let now = chrono::Utc::now();
+        let row = |mentions, level| ReadState {
+            channel_id: id(3),
+            server_id: None,
+            read_message_id: None,
+            read_at: None,
+            read_order: None,
+            membership_at: now,
+            latest_order: None,
+            unread_count: 4,
+            mention_count: mentions,
+            level,
+            muted: true,
+            muted_until: None,
+        };
+        let mut s = State::default();
+        s.apply_read_states(vec![row(1, NotificationLevel::All)]);
+        assert_eq!(
+            s.channel_badge(id(3), now),
+            Badge {
+                count: 1,
+                dot: false
+            }
+        );
+        s.read.clear();
+        s.apply_read_states(vec![row(0, NotificationLevel::All)]);
+        assert_eq!(s.channel_badge(id(3), now), Badge::default());
+        s.read.clear();
+        s.apply_read_states(vec![row(1, NotificationLevel::None)]);
+        assert_eq!(s.channel_badge(id(3), now), Badge::default());
     }
 
     #[test]
