@@ -6,8 +6,8 @@ from their Cargo.toml files, so no Rust toolchain is needed), adds every
 crate that depends on one of them, and prints a nextest filter for their
 tests plus the crates as JSON, as `$GITHUB_OUTPUT` lines.
 
-When in doubt it runs everything: on a push, the merge queue or a manual
-run; for a pull request to main, whose run a push to main may reuse
+When in doubt it runs everything: on a push or a manual run; for a
+pull request to main, whose run a push to main may reuse
 (tested_tree.py); when a path is a cache key input (tested_tree.py's lists:
 Cargo.lock, a Cargo.toml, the toolchain, the test image's
 backend/media/Dockerfile, backend/build/, .github/, …), a file in backend/
