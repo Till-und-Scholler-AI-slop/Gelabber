@@ -482,10 +482,6 @@ impl Task {
                 Ok(Err(Failure::Network)) => {}
                 Ok(Err(failure)) => {
                     tracing::warn!(?failure, "gateway upgrade refused");
-                    if let Failure::Unauthenticated = failure {
-                        // The session ended (sign-out elsewhere): as a 401 on REST.
-                        self.http.report_unauthenticated();
-                    }
                     refused = true;
                     (self.handler)(GatewayEvent::Refused(Some(failure.reason())));
                     slow = true;
@@ -782,7 +778,8 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         .ws_url("/ws?caps=dnd")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
-    if let Some(cookie) = http.cookie_header()
+    let cookies = http.cookie_header();
+    if let Some(cookie) = &cookies
         && let Ok(value) = cookie.parse()
     {
         request.headers_mut().insert("Cookie", value);
@@ -795,7 +792,13 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(error)) => {
             tracing::debug!(%error, "gateway connect failed");
-            Err(Failure::of(&error))
+            let failure = Failure::of(&error);
+            if failure == Failure::Unauthenticated {
+                // The session ended (sign-out elsewhere): as a 401 on REST,
+                // for the session this upgrade was sent with.
+                http.report_unauthenticated(crate::http::session_in(cookies.as_deref()));
+            }
+            Err(failure)
         }
         Err(_) => Err(Failure::Network),
     }

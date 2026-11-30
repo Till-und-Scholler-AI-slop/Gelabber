@@ -303,15 +303,22 @@ impl Client {
     }
 
     /// A `401 unauthenticated` anywhere: the session ended on the server.
+    /// The HTTP layer reports only a 401 to the session in its jar; the
+    /// epoch, read now, also keeps out an account signed in before the
+    /// task runs.
     pub(crate) fn signed_out_by_server(&self) {
         let this = self.clone();
+        let epoch = self.epoch();
         self.runtime().spawn(async move {
             // A deletion on its way ends the session itself, and says so.
             let deleting =
                 this.with_state(|s| matches!(s.op("delete_account"), Some(OpState::Pending)));
             if !deleting && this.with_state(|s| matches!(s.session, Session::Authenticated(_))) {
+                if this.epoch() != epoch {
+                    return;
+                }
                 this.stop_gateway();
-                this.write(|s| {
+                this.write_in(epoch, |s| {
                     s.reset_account();
                     s.session = Session::Anonymous;
                     s.session_expired = true;
@@ -2220,9 +2227,9 @@ impl Client {
                     let ended = error.is_unauthenticated();
                     if this.epoch() == epoch {
                         this.fail_op("delete_account", error);
-                    }
-                    if ended {
-                        this.signed_out_by_server();
+                        if ended {
+                            this.signed_out_by_server();
+                        }
                     }
                 }
             }
@@ -3260,6 +3267,111 @@ mod tests {
             "{:?}",
             seen.lock()
         );
+    }
+
+    /// GEL-422: a request of a signed-out account whose 401 comes back
+    /// after the next account signed in leaves that account signed in; a
+    /// 401 to the next account's own request still ends its session.
+    #[test]
+    fn a_late_401_of_a_signed_out_account_spares_the_next_one() {
+        use std::io::{Read, Write};
+        use std::sync::mpsc;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Cookie header per request line, as the server got it.
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::<(String, String)>::new()));
+        let log = seen.clone();
+        let (release, gate) = mpsc::channel::<()>();
+        let gate = Arc::new(parking_lot::Mutex::new(gate));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let (log, gate) = (log.clone(), gate.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let line = head.lines().next().unwrap_or("").to_owned();
+                    let cookie = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("cookie: "))
+                        .unwrap_or("")
+                        .to_owned();
+                    log.lock().push((line.clone(), cookie));
+                    let (status, body) = if line.starts_with("GET /api/auth/session ") {
+                        ("200 OK", r#"{"user":null,"csrf_token":"t"}"#)
+                    } else if line.starts_with("POST /api/auth/logout ") {
+                        ("200 OK", r#"{"csrf_token":"n"}"#)
+                    } else {
+                        if line.starts_with("GET /api/slow ") {
+                            let _ = gate.lock().recv();
+                        }
+                        (
+                            "401 Unauthorized",
+                            r#"{"error":"unauthenticated","message":"x"}"#,
+                        )
+                    };
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    );
+                });
+            }
+        });
+        let client = Client::new(&format!("http://{addr}")).unwrap();
+        let cookie_of = |path: &str| {
+            seen.lock()
+                .iter()
+                .find(|(line, _)| line.starts_with(path))
+                .map(|(_, cookie)| cookie.clone())
+        };
+        // Account A sends a request; its answer waits.
+        client.http().restore_session_cookie("a");
+        signed_in(&client, Uuid::from_u128(5));
+        let http = client.http().clone();
+        let late = client
+            .runtime()
+            .spawn(async move { http.get::<serde_json::Value>("/slow").await });
+        wait("slow request not sent", || {
+            cookie_of("GET /api/slow ").is_some()
+        });
+        assert_eq!(
+            cookie_of("GET /api/slow ").as_deref(),
+            Some("gelabber_session=a")
+        );
+        // A signs out, B signs in.
+        client.logout();
+        wait("not signed out", || {
+            client.with_state(|s| matches!(s.op("logout"), Some(OpState::Done)))
+        });
+        client.http().restore_session_cookie("b");
+        signed_in(&client, Uuid::from_u128(6));
+        // Now A's request answers 401.
+        release.send(()).unwrap();
+        let answer = client.runtime().block_on(late).unwrap();
+        assert!(answer.unwrap_err().is_unauthenticated());
+        std::thread::sleep(Duration::from_millis(100));
+        client.with_state(|s| {
+            assert!(s.me().is_some(), "B was signed out");
+            assert!(!s.session_expired);
+        });
+        // A 401 to B's own request is B's session ending.
+        let http = client.http().clone();
+        let own = client
+            .runtime()
+            .block_on(async move { http.get::<serde_json::Value>("/me").await });
+        assert!(own.unwrap_err().is_unauthenticated());
+        assert_eq!(
+            cookie_of("GET /api/me ").as_deref(),
+            Some("gelabber_session=b")
+        );
+        wait("B not signed out", || {
+            client.with_state(|s| s.session_expired)
+        });
+        assert!(client.with_state(|s| s.me().is_none()));
     }
 
     /// A deletion that went through signs this client out and asks the
