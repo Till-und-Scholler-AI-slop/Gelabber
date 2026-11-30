@@ -90,7 +90,8 @@ impl ApiError {
         matches!(self.code(), "not_found" | "forbidden")
     }
 
-    fn timeout(detail: impl std::fmt::Display) -> Self {
+    /// A request the client gave up on after its time limit.
+    pub fn timeout(detail: impl std::fmt::Display) -> Self {
         Self::Transport(format!("{TIMEOUT_PREFIX}{detail}"))
     }
 

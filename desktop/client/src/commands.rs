@@ -1680,13 +1680,15 @@ impl Client {
 
     /// "Alle Mitglieder": the members' permissions, one op per write so
     /// quick toggles each get their own answer. Op key
-    /// `server_update:<id>:<seq>`.
+    /// `member_permissions:<id>:<seq>`, without a notice of its own: the
+    /// roles panel says what a refusal means once it knows the order of the
+    /// answers.
     pub fn update_member_permissions(&self, id: Uuid, permissions: Vec<Permission>, seq: u64) {
         let patch = ServerPatch {
             name: None,
             member_permissions: Some(permissions),
         };
-        self.server_update(format!("server_update:{id}:{seq}"), id, patch);
+        self.server_update(format!("member_permissions:{id}:{seq}"), id, patch);
     }
 
     fn server_update(&self, op: String, id: Uuid, patch: ServerPatch) {
@@ -1830,6 +1832,9 @@ impl Client {
         T: Send + 'static,
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
     {
+        // Pending before the task runs: the panel reads a state left by an
+        // earlier write of the same key as this one's answer otherwise.
+        self.write(|s| s.ops.insert(op.clone(), OpState::Pending));
         let this = self.clone();
         self.spawn(async move {
             if this.op(&op, work).await.is_some() {
@@ -3260,6 +3265,33 @@ mod tests {
             "{:?}",
             seen.lock()
         );
+    }
+
+    /// A role write reuses its op key (`delete_role:<id>`): it is pending
+    /// before its task runs, so a failure left from an earlier write is
+    /// never read as its answer (GEL-452). Both of the client's workers are
+    /// held meanwhile, so the task cannot run before the check.
+    #[test]
+    fn a_role_write_is_pending_before_its_task_runs() {
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let (server, role) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let key = format!("delete_role:{role}");
+        client.fail_op(&key, ApiError::Transport("earlier".into()));
+        let (started, held) = std::sync::mpsc::channel();
+        let release = Arc::new(std::sync::Barrier::new(3));
+        for _ in 0..2 {
+            let (started, release) = (started.clone(), release.clone());
+            client.runtime().spawn(async move {
+                started.send(()).unwrap();
+                release.wait();
+            });
+        }
+        held.recv().unwrap();
+        held.recv().unwrap();
+        client.delete_role(server, role);
+        let state = client.with_state(|s| s.op(&key).cloned());
+        release.wait();
+        assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
     }
 
     /// A deletion that went through signs this client out and asks the
