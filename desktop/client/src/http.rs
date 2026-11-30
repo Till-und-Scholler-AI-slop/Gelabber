@@ -287,6 +287,30 @@ fn accept_language() -> &'static str {
     }
 }
 
+/// The client's cookies: the jar, except that a sign-out's answer does not
+/// clear the session cookie. `sign_out` takes it out of the jar before it
+/// sends, and the answer can come after another account signed in, whose
+/// cookie the clear would end on this client (GEL-482).
+struct Cookies(Arc<reqwest::cookie::Jar>);
+
+impl reqwest::cookie::CookieStore for Cookies {
+    fn set_cookies(
+        &self,
+        cookie_headers: &mut dyn Iterator<Item = &header::HeaderValue>,
+        url: &url::Url,
+    ) {
+        let path = url.path();
+        let sign_out = path.ends_with("/api/auth/logout") || path.ends_with("/api/auth/logout-all");
+        let mut kept = cookie_headers
+            .filter(|value| !(sign_out && value.as_bytes().starts_with(b"gelabber_session=")));
+        self.0.set_cookies(&mut kept, url);
+    }
+
+    fn cookies(&self, url: &url::Url) -> Option<header::HeaderValue> {
+        self.0.cookies(url)
+    }
+}
+
 impl Http {
     pub fn new(server: &str) -> Result<Self, ApiError> {
         let base = url::Url::parse(server).map_err(|e| ApiError::Transport(e.to_string()))?;
@@ -298,7 +322,7 @@ impl Http {
         );
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
-            .cookie_provider(jar.clone())
+            .cookie_provider(Arc::new(Cookies(jar.clone())))
             .default_headers(headers)
             .user_agent(user_agent)
             .timeout(REQUEST_TIMEOUT)
@@ -1279,7 +1303,8 @@ mod tests {
 
     /// A sign-out refused for its CSRF token is sent again, and account B
     /// signed in meanwhile: the retry carries A's session alone, never B's,
-    /// which the server would read first and end (GEL-482).
+    /// which the server would read first and end, and the answer's clear of
+    /// the session cookie leaves B's in the jar (GEL-482).
     #[test]
     fn a_retried_sign_out_sends_only_its_own_session() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1304,7 +1329,14 @@ mod tests {
                 }
                 json("403 Forbidden", r#"{"error":"csrf_invalid","message":"x"}"#)
             } else {
-                json("200 OK", r#"{"csrf_token":"d"}"#)
+                // As the server answers a sign-out: the session cookie
+                // cleared, a new CSRF cookie.
+                let body = r#"{"csrf_token":"d"}"#;
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: gelabber_session=; Path=/; Max-Age=0\r\nSet-Cookie: gelabber_csrf=d; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .into_bytes()
             }
         });
         let client = Http::new(&base).unwrap();
@@ -1323,6 +1355,9 @@ mod tests {
             assert!(!head.contains("gelabber_session=b"), "{head}");
         }
         assert_eq!(client.session_cookie().as_deref(), Some("b"));
+        // The answer's other cookies are taken.
+        let jar = client.cookie_header().unwrap_or_default();
+        assert!(jar.contains("gelabber_csrf=d"), "{jar}");
     }
 
     #[test]
