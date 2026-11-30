@@ -791,45 +791,6 @@ pub fn live_sound_notice(sound: &gelabber_call::LiveSound) -> Option<String> {
     }
 }
 
-/// Why pictures stay small here (`nativeVideoLimit`). Its other reason in
-/// the Tauri app's web client, a blocked frame transport, has no
-/// counterpart in the native app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VideoLimit {
-    /// No GPU drawing of video in this renderer.
-    Renderer,
-}
-
-/// The badge of a limited picture: its text and `LIMIT_REASON` tooltip.
-pub fn limit_badge(limit: VideoLimit) -> (&'static str, &'static str) {
-    (
-        texts::tile_low_quality(),
-        match limit {
-            VideoLimit::Renderer => texts::tile_limit_renderer(),
-        },
-    )
-}
-
-/// `.voice-video-limit` at the picture's top left (under the Live badge).
-fn paint_limit(ui: &Ui, painter: &Painter, rect: Rect, live: bool, id: Id, limit: VideoLimit) {
-    let theme = Theme::of(ui.ctx());
-    let (label, reason) = limit_badge(limit);
-    let block = Block::single(ui, label, text::CAPS.tracking(0.0), Color32::WHITE);
-    let badge = Rect::from_min_size(
-        rect.min + vec2(8.0, if live { 32.0 } else { 8.0 }),
-        vec2(block.width() + 12.0, block.height() + 4.0),
-    );
-    painter.rect_filled(
-        badge,
-        corner(theme.radius.xs),
-        Color32::from_black_alpha(153),
-    );
-    block.paint(painter, badge.min + vec2(6.0, 2.0));
-    let response = ui.interact(badge, id.with("limit"), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
-    response.on_hover_text(reason);
-}
-
 /// A dark note over the picture's lower part (`.voice-fullscreen-error`).
 fn tile_note(ui: &Ui, painter: &Painter, rect: Rect, text_s: &str, pad: Vec2, fill: Color32) {
     let width = rect.width() - 24.0;
@@ -1112,11 +1073,6 @@ pub fn picture(
             Some(count) => live_caption(ui, &painter, rect, pic, person, strip, count),
             None => name_pill(ui, &painter, rect, pic, person, strip, live),
         }
-    }
-    if frame.is_some()
-        && let Some(limit) = video::limit()
-    {
-        paint_limit(ui, &painter, rect, live && !kino_focus, id, limit);
     }
     if pic.key.is_some_and(|k| window::failed(ui.ctx(), k)) {
         tile_note(
