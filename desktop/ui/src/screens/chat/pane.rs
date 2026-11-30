@@ -52,11 +52,32 @@ impl Start {
     }
 }
 
-/// The read position when the conversation opened.
+/// The read position when the conversation opened (the web's `ReadMark`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ReadMark {
-    pub id: Uuid,
-    pub order: Option<i64>,
+pub enum ReadMark {
+    /// The last message read, and its server order.
+    Read { id: Uuid, order: Option<i64> },
+    /// No read position since the user joined: everything from then on is
+    /// unread, as the server counts it.
+    Since(DateTime<Utc>),
+}
+
+impl ReadMark {
+    /// The web's `readMarkOf`: where "Neu" goes, `None` when nothing is
+    /// unread. A read position from before joining (again) does not count.
+    pub fn of(row: &ReadState) -> Option<ReadMark> {
+        if row.unread_count <= 0 {
+            return None;
+        }
+        let before_joining = row.read_at.is_some_and(|at| at < row.membership_at);
+        Some(match row.read_message_id {
+            Some(id) if !before_joining => ReadMark::Read {
+                id,
+                order: row.read_order,
+            },
+            _ => ReadMark::Since(row.membership_at),
+        })
+    }
 }
 
 #[derive(Default)]
@@ -250,13 +271,15 @@ pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
 
 /// `unreadAnchor`: the index of the first unread row, if one is loaded.
 pub fn unread_anchor(items: &[&Message], read: Option<ReadMark>) -> Option<usize> {
-    let read = read?;
-    let index = match items.iter().position(|m| m.id == read.id) {
-        Some(i) => i + 1,
-        None => {
-            let order = read.order?;
-            items.iter().position(|m| m.created_order > order)?
-        }
+    let index = match read? {
+        ReadMark::Read { id, order } => match items.iter().position(|m| m.id == id) {
+            Some(i) => i + 1,
+            None => {
+                let order = order?;
+                items.iter().position(|m| m.created_order > order)?
+            }
+        },
+        ReadMark::Since(at) => items.iter().position(|m| m.created_at >= at)?,
     };
     (index < items.len()).then_some(index)
 }
@@ -423,12 +446,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     // The read mark the conversation opened with (`newAfter`).
     let read: Option<&ReadState> = input.state.read.get(&input.channel);
     if pane.new_after.is_none() && (input.state.bootstrapped || read.is_some()) {
-        let mark = read.filter(|r| r.unread_count > 0).and_then(|r| {
-            r.read_message_id.map(|id| ReadMark {
-                id,
-                order: r.read_order,
-            })
-        });
+        let mark = read.and_then(ReadMark::of);
         pane.new_after = Some(mark);
         pane.unread_count = mark.and(read.map(|r| r.unread_count));
     }
@@ -1428,11 +1446,59 @@ mod tests {
     fn unread() {
         let rows = [message(1, 0), message(1, 1), message(2, 2)];
         let refs: Vec<&Message> = rows.iter().collect();
-        let mark = |id: Uuid, order| Some(ReadMark { id, order });
+        let mark = |id: Uuid, order| Some(ReadMark::Read { id, order });
         assert_eq!(unread_anchor(&refs, mark(rows[0].id, Some(0))), Some(1));
         assert_eq!(unread_anchor(&refs, mark(rows[2].id, Some(2))), None);
         // The read message was deleted: the first row after its order.
         assert_eq!(unread_anchor(&refs, mark(Uuid::nil(), Some(1))), Some(2));
         assert_eq!(unread_anchor(&refs, None), None);
+        // Never read since joining: the first row from then on.
+        let since = |index: usize| Some(ReadMark::Since(rows[index].created_at));
+        assert_eq!(unread_anchor(&refs, since(1)), Some(1));
+        assert_eq!(
+            unread_anchor(
+                &refs,
+                Some(ReadMark::Since(
+                    rows[2].created_at + chrono::Duration::minutes(1)
+                ))
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn read_mark_of_a_read_state() {
+        let joined = DateTime::<Utc>::from_timestamp(1_760_000_000, 0).unwrap();
+        let row = |read: Option<(Uuid, i64)>, read_at: Option<DateTime<Utc>>, unread| ReadState {
+            channel_id: Uuid::nil(),
+            server_id: None,
+            read_message_id: read.map(|(id, _)| id),
+            read_at,
+            read_order: read.map(|(_, order)| order),
+            membership_at: joined,
+            latest_order: None,
+            unread_count: unread,
+            mention_count: 0,
+            level: Default::default(),
+            muted: false,
+            muted_until: None,
+        };
+        let later = joined + chrono::Duration::minutes(5);
+        let earlier = joined - chrono::Duration::minutes(5);
+        let id = Uuid::from_u128(7);
+        assert_eq!(
+            ReadMark::of(&row(Some((id, 3)), Some(later), 2)),
+            Some(ReadMark::Read { id, order: Some(3) })
+        );
+        assert_eq!(ReadMark::of(&row(Some((id, 3)), Some(later), 0)), None);
+        assert_eq!(
+            ReadMark::of(&row(None, None, 2)),
+            Some(ReadMark::Since(joined))
+        );
+        // Read before leaving and joining again: counted from joining.
+        assert_eq!(
+            ReadMark::of(&row(Some((id, 3)), Some(earlier), 2)),
+            Some(ReadMark::Since(joined))
+        );
     }
 }

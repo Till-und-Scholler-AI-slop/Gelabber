@@ -185,7 +185,8 @@ export function NotificationSettingsForm({
 }
 
 /** "Als gelesen markieren" (#245): the conversation or the whole server,
- * then the dialog closes. */
+ * then the dialog closes. Like the row menu's entry, it waits for
+ * something unread. */
 function MarkRead({
   target,
   onDone,
@@ -194,7 +195,7 @@ function MarkRead({
   onDone: () => void;
 }) {
   const t = useT(notifications);
-  const { markRead } = useNotificationActions(target);
+  const { markRead, unread } = useNotificationActions(target);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   return (
@@ -202,7 +203,7 @@ function MarkRead({
       <Button
         size="sm"
         className="self-start"
-        disabled={busy}
+        disabled={busy || !unread}
         onClick={() => {
           setBusy(true);
           setFailed(false);

@@ -29,6 +29,7 @@ import {
   arrivedSince,
   confirmedPendingIds,
   isContinued,
+  readMarkOf,
   unreadAnchor,
   visibleMessages,
   type ReadMark,
@@ -272,10 +273,9 @@ export function MessagePane({
   // How many were unread then, for the bar; null once they are read.
   const [unreadCount, setUnreadCount] = useState<number | null>(null);
   if (newAfter === undefined && (readRows || readStateFailed)) {
-    const id =
-      readRow && readRow.unread_count > 0 ? readRow.read_message_id : null;
-    setNewAfter(id ? { id, order: readRow?.read_order } : null);
-    setUnreadCount(id ? (readRow?.unread_count ?? null) : null);
+    const mark = readMarkOf(readRow, readRow?.unread_count ?? 0);
+    setNewAfter(mark);
+    setUnreadCount(mark ? (readRow?.unread_count ?? null) : null);
   }
   if (unreadCount !== null && readRow?.unread_count === 0) setUnreadCount(null);
   // Whether the list opened at the first unread row rather than the end.
