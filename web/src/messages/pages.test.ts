@@ -8,6 +8,7 @@ import {
   isContinued,
   olderCursor,
   stampOlder,
+  readMarkOf,
   unreadAnchor,
   visibleMessages,
 } from "./pages.ts";
@@ -131,6 +132,66 @@ describe("unread anchor", () => {
     expect(unreadAnchor([...rows, msg("tmp:1")], read("d"), false)).toEqual({
       kind: "end",
     });
+  });
+
+  describe("without a read position since joining", () => {
+    const timed = ["a", "b", "c", "d"].map((id, n) =>
+      msg(id, `2026-09-13T18:0${n}:00.000Z`),
+    );
+    const since = (at: string) => ({ since: at });
+
+    it("opens at the first row since the user joined", () => {
+      expect(
+        unreadAnchor(timed, since("2026-09-13T18:01:30.000Z"), true),
+      ).toEqual({ kind: "row", index: 2 });
+      expect(
+        unreadAnchor(timed, since("2026-09-13T18:01:00.000Z"), false),
+      ).toEqual({ kind: "row", index: 1 });
+    });
+
+    it("pages further while every loaded row is new", () => {
+      expect(
+        unreadAnchor(timed, since("2026-09-13T17:00:00.000Z"), true),
+      ).toEqual({ kind: "older" });
+      expect(
+        unreadAnchor(timed, since("2026-09-13T17:00:00.000Z"), false),
+      ).toEqual({ kind: "row", index: 0 });
+    });
+
+    it("opens at the end when nothing came since", () => {
+      expect(
+        unreadAnchor(timed, since("2026-09-13T19:00:00.000Z"), true),
+      ).toEqual({ kind: "end" });
+    });
+  });
+});
+
+describe("read mark", () => {
+  const row = {
+    read_message_id: "m1",
+    read_order: 10,
+    read_at: "2026-09-13T18:00:00.000Z",
+    membership_at: "2026-09-01T00:00:00.000Z",
+  };
+
+  it("is the last read message", () => {
+    expect(readMarkOf(row, 2)).toEqual({ id: "m1", order: 10 });
+  });
+
+  it("is nothing when nothing is unread", () => {
+    expect(readMarkOf(row, 0)).toBeNull();
+    expect(readMarkOf(undefined, 3)).toBeNull();
+  });
+
+  it("is the time of joining without a read position since then", () => {
+    const fresh = { ...row, read_message_id: null, read_order: null };
+    expect(readMarkOf({ ...fresh, read_at: null }, 3)).toEqual({
+      since: "2026-09-01T00:00:00.000Z",
+    });
+    // Read before leaving and joining again: the server counts from joining.
+    expect(
+      readMarkOf({ ...row, membership_at: "2026-09-20T00:00:00.000Z" }, 3),
+    ).toEqual({ since: "2026-09-20T00:00:00.000Z" });
   });
 });
 

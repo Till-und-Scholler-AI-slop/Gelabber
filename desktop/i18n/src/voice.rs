@@ -164,6 +164,8 @@ crate::strings! {
         | "Watch";
     watch_to_channel = "Zum Kanal"
         | "Go to channel";
+    watch_joined_muted = "Stumm beigetreten"
+        | "Joined muted";
     people_member = "Mitglied"
         | "Member";
     room_sound_not_shared = "Kein Live-Ton freigegeben · Video läuft weiter"
@@ -320,11 +322,6 @@ crate::strings! {
         | "The video window could not be opened.";
     room_sound_not_captured = "Live-Ton nicht aufgenommen · Video läuft weiter"
         | "Live audio not captured · Video keeps going";
-    tile_low_quality = "Geringe Bildqualität" | "Low picture quality";
-    tile_limit_transport = "Der Server blockiert die schnelle Bildübertragung der Desktop-App (Content-Security-Policy). Das Bild bleibt deshalb klein."
-        | "The server blocks the desktop app’s fast picture transfer (Content-Security-Policy), so the picture stays small.";
-    tile_limit_renderer = "WebGL ist hier nicht verfügbar. Das Bild bleibt deshalb klein."
-        | "WebGL isn’t available here, so the picture stays small.";
     tile_in_window = "Läuft im eigenen Fenster." | "Playing in its own window.";
     tile_close_window = "Fenster schließen" | "Close window";
     tile_own_window = "Eigenes Fenster" | "Own window";

@@ -136,12 +136,26 @@ try {
         .first()
         .click();
       await member.page.bringToFront();
+      const log = member.page.getByRole("log", { name: "Nachrichten" });
+      // Never read since joining: it opens at the first message from then
+      // on, under "Neu", and reads nothing there (GEL-122). No event says
+      // that no read follows: the read's own wait (0.6 s) and more.
+      await log.locator(".lr-new-divider").waitFor();
+      await log.getByText("history 0 searchneedle", { exact: true }).waitFor();
+      await new Promise((r) => setTimeout(r, 900));
+      assert.equal((await channelState(member, channel)).unread_count, 36);
+      // Down to the newest, as a reader goes: that reads it.
       await until(
-        () => channelState(member, channel),
+        async () => {
+          await log.evaluate((el) => {
+            el.scrollTop = el.scrollHeight;
+            el.dispatchEvent(new Event("scroll"));
+          });
+          return channelState(member, channel);
+        },
         (row) => row.unread_count === 0,
         "initial-read",
       );
-      const log = member.page.getByRole("log", { name: "Nachrichten" });
       await log.evaluate((el) => {
         el.scrollTop = 0;
         el.dispatchEvent(new Event("scroll"));

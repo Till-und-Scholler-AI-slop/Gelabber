@@ -1115,7 +1115,9 @@ impl ReadState {
     }
 
     /// The web's `badgeOf`: in a server channel unread is a dot and only
-    /// mentions count; a DM always counts. The open conversation shows none.
+    /// mentions count; a DM counts every message. A mute takes the dot and
+    /// a DM's plain count away, but mentions still count, in a DM too,
+    /// unless the level is "nothing". The open conversation shows none.
     pub fn badge(&self, reading: Option<Uuid>, now: Timestamp) -> Badge {
         if reading == Some(self.channel_id) {
             return Badge::default();
@@ -1123,16 +1125,38 @@ impl ReadState {
         let muted = self.is_muted(now);
         let none = self.level == NotificationLevel::None;
         let unread = self.unread_count.max(0);
+        let mentions = if none { 0 } else { self.mention_count.max(0) };
         let dot = !muted && !none && unread > 0;
         if self.server_id.is_none() {
             return Badge {
-                count: if muted || none { 0 } else { unread },
+                count: if none {
+                    0
+                } else if muted {
+                    mentions
+                } else {
+                    unread
+                },
                 dot,
             };
         }
         Badge {
-            count: if none { 0 } else { self.mention_count.max(0) },
+            count: mentions,
             dot,
+        }
+    }
+
+    /// The web's `outsideBadgeOf`: what the conversation adds to the window
+    /// title, the tray and the launcher's count. One on "Only @mentions"
+    /// stays bold in its list, but adds no dot out there.
+    pub fn outside_badge(&self, reading: Option<Uuid>, now: Timestamp) -> Badge {
+        let badge = self.badge(reading, now);
+        if self.level == NotificationLevel::Mentions {
+            Badge {
+                dot: false,
+                ..badge
+            }
+        } else {
+            badge
         }
     }
 
@@ -1209,6 +1233,15 @@ pub struct Notifiers {
 pub enum ReadScope {
     All,
     Dms,
+}
+
+/// What "Als gelesen markieren" marks: one conversation, a server's
+/// channels, or every conversation of a scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadTarget {
+    Conversation(Uuid),
+    Server(Uuid),
+    All(ReadScope),
 }
 
 // --------------------------------------------------- notification settings

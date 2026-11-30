@@ -52,21 +52,34 @@ export function unreadLabel({ count, dot }: Badge): string | null {
 
 /**
  * Discord's rules. In a server channel ordinary unread messages are a dot
- * and only mentions get a number; a direct message always counts. A mute
- * takes the dot (and a DM's number) away; a mention still counts unless the
- * level is "nothing". The conversation being read shows nothing.
+ * and only mentions get a number; a direct message counts every message. A
+ * mute takes the dot and a DM's plain count away; a mention still counts,
+ * in a DM too, unless the level is "nothing". The conversation being read
+ * shows nothing. The native app keeps the same rules
+ * (desktop/client/src/models.rs `ReadState::badge`).
  */
 export function badgeOf(row: Row, reading: string | null, now: number): Badge {
   if (row.channel_id === reading) return { count: 0, dot: false };
   const muted = isMuted(row, now);
   const none = levelOf(row) === "none";
   const unread = Math.max(0, row.unread_count);
+  const mentions = none ? 0 : Math.max(0, row.mention_count);
   const dot = !muted && !none && unread > 0;
-  if (row.server_id === null) return { count: muted || none ? 0 : unread, dot };
-  return {
-    count: none ? 0 : Math.max(0, row.mention_count),
-    dot,
-  };
+  if (row.server_id === null)
+    return { count: none ? 0 : muted ? mentions : unread, dot };
+  return { count: mentions, dot };
+}
+
+/** What the conversation adds outside the page (tab title, favicon, the
+ * app's badge, the tray): its badge, but a conversation on "Only @mentions"
+ * stays bold in its list without a dot out there. */
+export function outsideBadgeOf(
+  row: Row,
+  reading: string | null,
+  now: number,
+): Badge {
+  const badge = badgeOf(row, reading, now);
+  return levelOf(row) === "mentions" ? { ...badge, dot: false } : badge;
 }
 
 export function sumBadges(badges: Iterable<Badge>): Badge {

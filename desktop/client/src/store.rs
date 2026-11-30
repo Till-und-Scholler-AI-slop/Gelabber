@@ -222,7 +222,7 @@ pub fn rejected_uploads(error: &ApiError) -> Option<Vec<(Option<usize>, String, 
 pub fn failure_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     Some(match kind {
-        "server_update" => servers::error_server_not_saved(),
+        "server_update" | "member_permissions" => servers::error_server_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
         "create_category" => servers::error_category_not_created(),
@@ -536,6 +536,42 @@ pub struct JoinRequestCount {
     pub changes: u64,
 }
 
+/// Why the server ended the session (GEL-83): the reason of the gateway's
+/// close frame `4401` (`docs/native/protocol-gateway.md` §1.5), or
+/// `Expired` when nothing said why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionEnd {
+    Expired,
+    SignedOut,
+    PasswordChanged,
+    Disabled,
+    Deleted,
+}
+
+impl SessionEnd {
+    /// The close reason; one this client does not know is an expiry.
+    pub fn parse(reason: &str) -> Self {
+        match reason {
+            "signed_out" => Self::SignedOut,
+            "password_changed" => Self::PasswordChanged,
+            "disabled" => Self::Disabled,
+            "deleted" => Self::Deleted,
+            _ => Self::Expired,
+        }
+    }
+
+    /// As the login page's `reason=` takes it, the same as the web's.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Expired => "expired",
+            Self::SignedOut => "signed_out",
+            Self::PasswordChanged => "password_changed",
+            Self::Disabled => "disabled",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct State {
     pub session: Session,
@@ -591,10 +627,16 @@ pub struct State {
     /// How often each op failed: a view that waits for an answer compares
     /// counts, which an op failing between two frames still changes.
     pub failures: HashMap<String, u64>,
+    /// The newest "Alle Mitglieder" write the server took, by server: an
+    /// older one's refusal after it says nothing (GEL-452).
+    pub member_permissions_taken: HashMap<Uuid, u64>,
     /// Registration answered with a confirmation mail ("Postfach prüfen").
     pub verification_sent: bool,
-    /// The server ended the session (`Sitzung abgelaufen.` on the login page).
-    pub session_expired: bool,
+    /// The server ended the session, and why (the login page's notice).
+    pub session_ended: Option<SessionEnd>,
+    /// Why the gateway's close frame said the session ended (GEL-83), kept
+    /// for the 401 that confirms it; a socket that opens again forgets it.
+    pub session_end_said: Option<SessionEnd>,
     /// The last gateway `err` frame: code, server, channel (voice joins).
     pub gateway_error: Option<(String, Option<Uuid>, Option<Uuid>)>,
     /// The last server shown; its channels stay subscribed in DMs and
@@ -737,11 +779,20 @@ impl State {
             })
     }
 
+    /// What is unread outside the window's lists: the tray, the title and
+    /// the launcher's count (the web's `unreadMark`). `reading` is the
+    /// conversation in front, if the window is.
+    pub fn outside_badge(&self, reading: Option<Uuid>, now: Timestamp) -> Badge {
+        self.read.values().fold(Badge::default(), |acc, r| {
+            acc + r.outside_badge(reading, now)
+        })
+    }
+
     /// The DMs the rail shows as avatars above the servers (GEL-65, the
     /// web's `railDms`): listed DMs whose badge has a number, the newest
-    /// message first, at most `max`. A muted one, one set to "nothing" and
-    /// the one being read have none; an incoming message request is not
-    /// listed until accepted.
+    /// message first, at most `max`. One set to "nothing", the one being
+    /// read and a muted one without a mention have none; an incoming
+    /// message request is not listed until accepted.
     pub fn rail_dms(&self, now: Timestamp, max: usize) -> Vec<(&DirectMessage, i64)> {
         let mut unread: Vec<(usize, &DirectMessage, i64, Option<i64>)> = self
             .dms
@@ -2392,6 +2443,87 @@ mod tests {
         assert_eq!(s.dms_badge(now, &[id(3)]), Badge::default());
         s.view.channel = Some(id(3));
         assert_eq!(s.dms_badge(now, &[]), Badge::default());
+    }
+
+    #[test]
+    fn only_mentions_stays_out_of_the_tray_without_a_mention() {
+        let now = chrono::Utc::now();
+        let row = |channel: u128, server: Option<Uuid>, mentions| ReadState {
+            channel_id: id(channel),
+            server_id: server,
+            read_message_id: None,
+            read_at: None,
+            read_order: None,
+            membership_at: now,
+            latest_order: None,
+            unread_count: 3,
+            mention_count: mentions,
+            level: NotificationLevel::Mentions,
+            muted: false,
+            muted_until: None,
+        };
+        let mut s = State::default();
+        s.apply_read_states(vec![row(1, Some(id(50)), 0)]);
+        // Bold in the list, nothing outside.
+        assert_eq!(
+            s.channel_badge(id(1), now),
+            Badge {
+                count: 0,
+                dot: true
+            }
+        );
+        assert_eq!(s.outside_badge(None, now), Badge::default());
+        s.apply_read_states(vec![row(2, Some(id(50)), 1)]);
+        assert_eq!(
+            s.outside_badge(None, now),
+            Badge {
+                count: 1,
+                dot: false
+            }
+        );
+        // A DM on only mentions still counts every message.
+        s.apply_read_states(vec![row(3, None, 0)]);
+        assert_eq!(
+            s.outside_badge(None, now),
+            Badge {
+                count: 4,
+                dot: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_muted_dm_counts_its_mentions() {
+        let now = chrono::Utc::now();
+        let row = |mentions, level| ReadState {
+            channel_id: id(3),
+            server_id: None,
+            read_message_id: None,
+            read_at: None,
+            read_order: None,
+            membership_at: now,
+            latest_order: None,
+            unread_count: 4,
+            mention_count: mentions,
+            level,
+            muted: true,
+            muted_until: None,
+        };
+        let mut s = State::default();
+        s.apply_read_states(vec![row(1, NotificationLevel::All)]);
+        assert_eq!(
+            s.channel_badge(id(3), now),
+            Badge {
+                count: 1,
+                dot: false
+            }
+        );
+        s.read.clear();
+        s.apply_read_states(vec![row(0, NotificationLevel::All)]);
+        assert_eq!(s.channel_badge(id(3), now), Badge::default());
+        s.read.clear();
+        s.apply_read_states(vec![row(1, NotificationLevel::None)]);
+        assert_eq!(s.channel_badge(id(3), now), Badge::default());
     }
 
     #[test]

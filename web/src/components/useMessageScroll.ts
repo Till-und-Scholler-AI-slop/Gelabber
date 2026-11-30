@@ -231,18 +231,29 @@ export function useMessageScroll({
               : -1;
         const start = index >= 0 ? startOf(index) : undefined;
         const viewport = scrollRef.current?.clientHeight ?? 0;
+        // Where the unread messages begin inside that row: below what the
+        // first row carries above its message (the start of the
+        // conversation, a day line), at the "Neu" divider.
+        const inset =
+          contentRef.current?.querySelector<HTMLElement>(
+            `[data-index="${index}"] [data-unread-start]`,
+          )?.offsetTop ?? 0;
         // Unread rows that fit below the top third stay at the end, where
         // they are all in view and get marked read.
         if (
           start !== undefined &&
-          virtualizer.getTotalSize() - start > (viewport * 2) / 3
+          virtualizer.getTotalSize() - start - inset > (viewport * 2) / 3
         ) {
           stickToBottom.current = false;
           // Row offsets count from the rows' box, below the paging line.
           const above = contentRef.current?.offsetTop ?? 0;
+          // Never above the list's top: a hold the browser clamps counts
+          // no scroll as the reader's, so it would pull the list back to
+          // the first row at the next change (GEL-122, a channel never read
+          // opens at its first row).
           unreadTop = {
             id: items[index]!.id,
-            offset: Math.round(viewport / 3) - above,
+            offset: Math.min(Math.round(viewport / 3) - above - inset, start),
           };
         }
         onOpened(unreadTop !== null);

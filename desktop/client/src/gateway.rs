@@ -71,9 +71,17 @@ pub enum GatewayEvent {
     /// The server or TLS turned the upgrade down (not a network error):
     /// why, until the next open (`None`). Retried only slowly meanwhile.
     Refused(Option<String>),
+    /// The server closed the socket because the session ended (close code
+    /// [`SESSION_ENDED`]), with why: `expired`, `signed_out`, … (GEL-83).
+    /// The socket reconnects; the 401 that follows signs the client out.
+    SessionEnded(String),
     /// Every other frame: `sig`, `p`, `y`, `err`, `ns`, `rd`, `dm`.
     Frame(ServerFrame),
 }
+
+/// The close code that says the session ended
+/// (`docs/native/protocol-gateway.md` §1.5).
+pub const SESSION_ENDED: u16 = 4401;
 
 pub type Handler = Arc<dyn Fn(GatewayEvent) + Send + Sync>;
 
@@ -510,10 +518,6 @@ impl Task {
                 Ok(Err(Failure::Network)) => {}
                 Ok(Err(failure)) => {
                     tracing::warn!(?failure, "gateway upgrade refused");
-                    if let Failure::Unauthenticated = failure {
-                        // The session ended (sign-out elsewhere): as a 401 on REST.
-                        self.http.report_unauthenticated();
-                    }
                     refused = true;
                     (self.handler)(GatewayEvent::Refused(Some(failure.reason())));
                     slow = true;
@@ -632,7 +636,15 @@ impl Task {
                 message = stream.next() => {
                     let text = match message {
                         Some(Ok(WsMessage::Text(text))) => text,
-                        Some(Ok(WsMessage::Close(_))) | None | Some(Err(_)) => return Closed::Dropped,
+                        Some(Ok(WsMessage::Close(frame))) => {
+                            if let Some(frame) = frame
+                                && u16::from(frame.code) == SESSION_ENDED
+                            {
+                                (self.handler)(GatewayEvent::SessionEnded(frame.reason.to_string()));
+                            }
+                            return Closed::Dropped;
+                        }
+                        None | Some(Err(_)) => return Closed::Dropped,
                         Some(Ok(_)) => {
                             last_server = Instant::now();
                             continue;
@@ -811,7 +823,8 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         .ws_url("/ws?caps=dnd")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
-    if let Some(cookie) = http.cookie_header()
+    let cookies = http.cookie_header();
+    if let Some(cookie) = &cookies
         && let Ok(value) = cookie.parse()
     {
         request.headers_mut().insert("Cookie", value);
@@ -824,7 +837,13 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(error)) => {
             tracing::debug!(%error, "gateway connect failed");
-            Err(Failure::of(&error))
+            let failure = Failure::of(&error);
+            if failure == Failure::Unauthenticated {
+                // The session ended (sign-out elsewhere): as a 401 on REST,
+                // for the session this upgrade was sent with.
+                http.report_unauthenticated(crate::http::session_in(cookies.as_deref()));
+            }
+            Err(failure)
         }
         Err(_) => Err(Failure::Network),
     }
@@ -1050,6 +1069,61 @@ mod tests {
         assert_eq!(c.gap_recoveries().len(), 1);
     }
 
+    /// GEL-422: an upgrade sent with session `a` that answers 401 after
+    /// the jar moved on to `b` says nothing about `b`; a 401 to an upgrade
+    /// sent with `b` ends `b`'s session.
+    #[test]
+    fn a_late_401_on_the_upgrade_spares_the_next_session() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (arrived, upgrades) = mpsc::channel::<String>();
+        let (release, gate) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let cookie = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("cookie: "))
+                    .unwrap_or("")
+                    .to_owned();
+                let _ = arrived.send(cookie);
+                let _ = gate.recv();
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let http = Http::new(&format!("http://{addr}")).unwrap();
+        let reported = Arc::new(AtomicUsize::new(0));
+        let count = reported.clone();
+        http.set_unauthenticated_hook(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        // Sent with `a`; the jar holds `b` by the time it answers.
+        http.restore_session_cookie("a");
+        let late = runtime.spawn(connect(http.clone()));
+        assert_eq!(upgrades.recv().unwrap(), "gelabber_session=a");
+        http.restore_session_cookie("b");
+        release.send(()).unwrap();
+        let failure = runtime.block_on(late).unwrap().err();
+        assert_eq!(failure, Some(Failure::Unauthenticated));
+        assert_eq!(reported.load(Ordering::SeqCst), 0, "reported for b");
+        // Sent with `b`: its own 401.
+        let own = runtime.spawn(connect(http.clone()));
+        assert_eq!(upgrades.recv().unwrap(), "gelabber_session=b");
+        release.send(()).unwrap();
+        let failure = runtime.block_on(own).unwrap().err();
+        assert_eq!(failure, Some(Failure::Unauthenticated));
+        assert_eq!(reported.load(Ordering::SeqCst), 1);
+    }
+
     /// A 401 on the upgrade (signed out elsewhere) ends the session as a
     /// 401 on REST does, and is not retried every second meanwhile.
     #[test]
@@ -1127,6 +1201,57 @@ mod tests {
         gateway.stop();
         let opens = opens.load(Ordering::SeqCst);
         assert!((2..10).contains(&opens), "{opens} opens in 1.5 s");
+    }
+
+    /// The close frame `4401` tells why the session ended (GEL-83); any
+    /// other close tells nothing.
+    #[test]
+    fn a_session_end_close_says_why() {
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        runtime.spawn(async move {
+            let mut closes = [
+                (CloseCode::Restart, "restart"),
+                (CloseCode::from(SESSION_ENDED), "signed_out"),
+            ]
+            .into_iter();
+            while let Ok((stream, _)) = listener.accept().await {
+                let Some((code, reason)) = closes.next() else {
+                    return;
+                };
+                if let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await {
+                    let frame = CloseFrame {
+                        code,
+                        reason: reason.into(),
+                    };
+                    let _ = socket.close(Some(frame)).await;
+                }
+            }
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let gateway = Gateway::start(
+            runtime.handle(),
+            Http::new(&format!("http://{addr}")).unwrap(),
+            GatewayConfig::default(),
+            Arc::new(move |event| {
+                if let GatewayEvent::SessionEnded(reason) = event {
+                    seen.lock().push(reason);
+                }
+            }),
+        );
+        let start = Instant::now();
+        while events.lock().is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(5), "no session end");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        gateway.stop();
+        assert_eq!(*events.lock(), vec!["signed_out".to_owned()]);
     }
 
     /// An `ok` does not make a socket healthy: the server confirms one
