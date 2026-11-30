@@ -445,16 +445,23 @@ fn the_own_live_says_what_becomes_of_its_sound() {
     );
 }
 
+/// The native app has no WebGL: the notice names what it lacks, its
+/// renderer's video drawing, in both languages (GEL-451).
 #[test]
 fn a_limited_picture_says_why() {
     let (label, reason) = tile::limit_badge(tile::VideoLimit::Renderer);
     assert_eq!(label, "Geringe Bildqualität");
     assert_eq!(
         reason,
-        "WebGL ist hier nicht verfügbar. Das Bild bleibt deshalb klein."
+        "Die Grafikausgabe der App kann hier kein Video zeichnen. Das Bild bleibt deshalb klein."
     );
-    let (_, reason) = tile::limit_badge(tile::VideoLimit::Transport);
-    assert!(reason.contains("Content-Security-Policy"));
+    let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    let (label, reason) = tile::limit_badge(tile::VideoLimit::Renderer);
+    assert_eq!(label, "Low picture quality");
+    assert_eq!(
+        reason,
+        "The app’s graphics output can’t draw video here, so the picture stays small."
+    );
 }
 
 fn jonas_camera() -> (Person, Picture) {

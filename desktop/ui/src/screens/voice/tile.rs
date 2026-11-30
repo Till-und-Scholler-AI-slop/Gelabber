@@ -791,11 +791,11 @@ pub fn live_sound_notice(sound: &gelabber_call::LiveSound) -> Option<String> {
     }
 }
 
-/// Why pictures stay small here (`nativeVideoLimit`).
+/// Why pictures stay small here (`nativeVideoLimit`). Its other reason in
+/// the Tauri app's web client, a blocked frame transport, has no
+/// counterpart in the native app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoLimit {
-    /// The fast frame transport is blocked.
-    Transport,
     /// No GPU drawing of video in this renderer.
     Renderer,
 }
@@ -805,7 +805,6 @@ pub fn limit_badge(limit: VideoLimit) -> (&'static str, &'static str) {
     (
         texts::tile_low_quality(),
         match limit {
-            VideoLimit::Transport => texts::tile_limit_transport(),
             VideoLimit::Renderer => texts::tile_limit_renderer(),
         },
     )
