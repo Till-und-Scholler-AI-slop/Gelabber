@@ -3322,6 +3322,17 @@ mod tests {
             }
         });
         let client = Client::new(&format!("http://{addr}")).unwrap();
+        // The client's own hook, counting the 401s the HTTP layer reports;
+        // it reports before the request's answer is handed back.
+        let reported = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (count, weak) = (reported.clone(), Arc::downgrade(&client.inner));
+        client.http().set_unauthenticated_hook(Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(inner) = weak.upgrade() {
+                Client { inner }.signed_out_by_server();
+            }
+        }));
+        let reports = || reported.load(std::sync::atomic::Ordering::SeqCst);
         let cookie_of = |path: &str| {
             seen.lock()
                 .iter()
@@ -3353,7 +3364,7 @@ mod tests {
         release.send(()).unwrap();
         let answer = client.runtime().block_on(late).unwrap();
         assert!(answer.unwrap_err().is_unauthenticated());
-        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(reports(), 0, "the late 401 was reported for B");
         client.with_state(|s| {
             assert!(s.me().is_some(), "B was signed out");
             assert!(!s.session_expired);
@@ -3364,6 +3375,7 @@ mod tests {
             .runtime()
             .block_on(async move { http.get::<serde_json::Value>("/me").await });
         assert!(own.unwrap_err().is_unauthenticated());
+        assert_eq!(reports(), 1);
         assert_eq!(
             cookie_of("GET /api/me ").as_deref(),
             Some("gelabber_session=b")
