@@ -992,6 +992,7 @@ impl Session {
             pause_lock: tokio::sync::Mutex::new(()),
             watch_queue: Mutex::new(std::collections::VecDeque::new()),
             watch_lock: tokio::sync::Mutex::new(()),
+            screen_mode_lock: tokio::sync::Mutex::new(()),
             producers: Mutex::new(HashMap::new()),
             consumers: Mutex::new(HashMap::new()),
             removed: Mutex::new(HashSet::new()),
@@ -2890,7 +2891,8 @@ struct Held {
     epoch: Uuid,
     mime: String,
     paused: bool,
-    /// The Live mode the server last heard for this screen producer.
+    /// The Live mode the server last confirmed for this screen producer
+    /// (it starts smooth).
     sharp: bool,
 }
 
@@ -2971,6 +2973,8 @@ pub(crate) struct Seat {
     /// of `watch_lock` sends the oldest.
     watch_queue: Mutex<std::collections::VecDeque<(&'static str, Value)>>,
     watch_lock: tokio::sync::Mutex<()>,
+    /// Keeps `screenMode` requests one at a time (web: `serialize("s")`).
+    screen_mode_lock: tokio::sync::Mutex<()>,
     producers: Mutex<HashMap<Kind, Held>>,
     consumers: Mutex<HashMap<String, Received>>,
     /// `consumerId:generation` of consumers that closed.
@@ -2984,6 +2988,35 @@ pub(crate) struct Seat {
     states: Mutex<HashMap<&'static str, String>>,
     closed: AtomicBool,
     runtime: tokio::runtime::Handle,
+}
+
+/// Sends a Live's screen mode `sharp` unless the server confirmed it for the
+/// screen producer already. `told` reads that producer's id and the mode the
+/// server confirmed; `confirm` records `sharp` for the id once the server
+/// answered, so a failed request (a timeout, the socket closing for a
+/// moment) is sent again by the next call, as the web's `sendScreenMode`
+/// does (GEL-415). Calls take `turn` one at a time: each reads what is
+/// confirmed when it runs, so the newest call's mode is the last one sent.
+async fn tell_screen_mode<F>(
+    turn: &tokio::sync::Mutex<()>,
+    told: impl FnOnce() -> Option<(String, bool)>,
+    confirm: impl FnOnce(&str),
+    sharp: bool,
+    send: impl FnOnce(Value) -> F,
+) where
+    F: std::future::Future<Output = Result<Value, MediaError>>,
+{
+    let _turn = turn.lock().await;
+    let Some((id, confirmed)) = told() else {
+        return;
+    };
+    if confirmed == sharp {
+        return;
+    }
+    match send(json!({ "producerId": id, "sharp": sharp })).await {
+        Ok(_) => confirm(&id),
+        Err(e) => tracing::debug!("screenMode: {e}"),
+    }
 }
 
 fn consumer_key(id: &str, generation: &str) -> String {
@@ -3378,24 +3411,24 @@ impl Seat {
     }
 
     /// Tells the server whether the Live keeps text sharp (GEL-32), so it
-    /// holds viewers on a weak download at full size. Best effort: a failed
-    /// request is not repeated, and the Live works as before.
+    /// holds viewers on a weak download at full size; see [`tell_screen_mode`].
     async fn sync_screen_mode(&self, sharp: bool) {
-        let id = {
-            let mut producers = self.producers.lock();
-            let Some(held) = producers.get_mut(&Kind::S) else {
-                return;
-            };
-            if held.sharp == sharp {
-                return;
-            }
-            held.sharp = sharp;
-            held.id.clone()
-        };
-        let frame = json!({ "producerId": id, "sharp": sharp });
-        if let Err(e) = self.sock.request("screenMode", frame).await {
-            tracing::debug!("screenMode: {e}");
-        }
+        tell_screen_mode(
+            &self.screen_mode_lock,
+            || {
+                let producers = self.producers.lock();
+                producers.get(&Kind::S).map(|h| (h.id.clone(), h.sharp))
+            },
+            |id| {
+                let mut producers = self.producers.lock();
+                if let Some(held) = producers.get_mut(&Kind::S).filter(|h| h.id == id) {
+                    held.sharp = sharp;
+                }
+            },
+            sharp,
+            |frame| self.sock.request("screenMode", frame),
+        )
+        .await;
     }
 
     /// Why a produce failed: a closed seat, else the server's answer, else
@@ -3969,6 +4002,83 @@ mod tests {
         });
         *call.inner.media.session.lock() = Some(session.clone());
         session
+    }
+
+    /// [`tell_screen_mode`] for a screen producer `p1` whose confirmed mode
+    /// is `state`; `sent` keeps the modes it sent, the request answers
+    /// with `answer`.
+    async fn tell(
+        turn: &tokio::sync::Mutex<()>,
+        state: &Mutex<(String, bool)>,
+        sent: &Mutex<Vec<bool>>,
+        sharp: bool,
+        answer: impl std::future::Future<Output = Result<Value, MediaError>>,
+    ) {
+        tell_screen_mode(
+            turn,
+            || Some(state.lock().clone()),
+            |id| {
+                let mut state = state.lock();
+                if state.0 == id {
+                    state.1 = sharp;
+                }
+            },
+            sharp,
+            |frame| {
+                sent.lock().push(frame["sharp"].as_bool().expect("sharp"));
+                answer
+            },
+        )
+        .await;
+    }
+
+    /// A `screenMode` that failed leaves the mode untold, so the next call
+    /// sends it again; once the server answered, the same mode is not sent
+    /// again (GEL-415).
+    #[test]
+    fn a_failed_screen_mode_is_sent_again() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let turn = tokio::sync::Mutex::new(());
+        let state = Mutex::new(("p1".to_owned(), false));
+        let sent = Mutex::new(Vec::new());
+        rt.block_on(async {
+            let timeout = async { Err(MediaError::new("timeout")) };
+            tell(&turn, &state, &sent, true, timeout).await;
+            assert!(!state.lock().1, "a failed request counts as told");
+            tell(&turn, &state, &sent, true, async { Ok(Value::Null) }).await;
+            tell(&turn, &state, &sent, true, async { Ok(Value::Null) }).await;
+        });
+        assert_eq!(*sent.lock(), [true, true]);
+        assert!(state.lock().1);
+    }
+
+    /// Sharp, then smooth while sharp's request is on its way: smooth is
+    /// sent after sharp's answer, so the server ends where the switch is.
+    #[test]
+    fn a_screen_mode_waits_for_the_one_on_its_way() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let turn = tokio::sync::Mutex::new(());
+        let state = Mutex::new(("p1".to_owned(), false));
+        let sent = Mutex::new(Vec::new());
+        let (open, gate) = tokio::sync::oneshot::channel::<()>();
+        rt.block_on(async {
+            let sharp = tell(&turn, &state, &sent, true, async {
+                let _ = gate.await;
+                Ok(Value::Null)
+            });
+            let smooth = tell(&turn, &state, &sent, false, async { Ok(Value::Null) });
+            let answer = async {
+                tokio::task::yield_now().await;
+                let _ = open.send(());
+            };
+            tokio::join!(sharp, smooth, answer);
+        });
+        assert_eq!(*sent.lock(), [true, false]);
+        assert!(!state.lock().1);
     }
 
     #[test]
