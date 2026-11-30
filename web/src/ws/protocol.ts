@@ -169,7 +169,15 @@ export type ReadSync = {
 
 export type ServerFrame =
   | { op: "h" }
-  | { op: "ok"; s: string; c?: string; n: number; ep?: string }
+  | {
+      op: "ok";
+      s: string;
+      c?: string;
+      n: number;
+      ep?: string;
+      /** The server's version (v0.15, GEL-283). */
+      v?: string;
+    }
   | ChatEvent
   | SigEvent
   | { op: "gap"; s: string; c?: string; ep?: string }

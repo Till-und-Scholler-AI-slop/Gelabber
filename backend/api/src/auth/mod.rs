@@ -229,6 +229,8 @@ pub struct SessionResponse {
     /// Whether `user` is an instance operator (`operator::access`); the
     /// clients offer the area "Betrieb" only then.
     pub operator: bool,
+    /// [`crate::SERVER_VERSION`]: each client compares it with its own.
+    pub server_version: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -604,6 +606,7 @@ async fn signed_in_parts(
         user: Some(user),
         csrf_token,
         operator,
+        server_version: crate::SERVER_VERSION,
     };
     Ok((cookies, body))
 }
@@ -925,6 +928,7 @@ async fn current_session(
         user,
         csrf_token,
         operator,
+        server_version: crate::SERVER_VERSION,
     });
     Ok(match set_cookie {
         Some(cookie) => (AppendHeaders([cookie.header()]), body).into_response(),

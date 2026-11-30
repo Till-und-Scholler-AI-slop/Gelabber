@@ -13,6 +13,7 @@ pub mod models;
 pub mod oidc;
 pub mod presence;
 pub mod store;
+pub mod version;
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -210,6 +211,13 @@ impl Client {
 
     pub fn http(&self) -> &Http {
         &self.inner.http
+    }
+
+    /// Whether this app and the server are too far apart, and which has to
+    /// update (GEL-283); `None` while the server named no version.
+    pub fn version_gap(&self) -> Option<version::VersionGap> {
+        let server = self.inner.http.server_version()?;
+        version::gap(version::APP_VERSION, &server)
     }
 
     pub fn set_event_tap(&self, tap: Option<EventTap>) {

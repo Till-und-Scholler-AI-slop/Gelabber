@@ -358,6 +358,9 @@ async fn events_only_reach_matching_subscribers(pool: PgPool) {
     let member_ok = until(&mut member_ws, |f| f["op"] == "ok").await;
     assert_eq!(owner_ok["n"], 0);
     assert_eq!(member_ok["c"], channel_id.to_string());
+    // Each ack names the server's version, so a socket that comes back after
+    // an upgrade learns of it (GEL-283).
+    assert_eq!(owner_ok["v"], gelabber_api::SERVER_VERSION);
 
     let n = publish(&state, server_id, channel_id, EventKind::C, "hello").await;
     let owner_event = until(&mut owner_ws, |f| f["op"] == "e").await;

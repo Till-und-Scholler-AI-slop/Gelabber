@@ -48,6 +48,11 @@ use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::{Level, info_span};
 
 pub use config::Config;
+
+/// This server's version, the workspace version in `backend/Cargo.toml`.
+/// The session answer (`server_version`) and the gateway's `ok` frame
+/// (`v`) name it, so each client can tell who has to update (GEL-283).
+pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use gateway::{Event, EventDraft, EventKind, PresenceStatus, publish_channel, publish_server};
 pub use state::{AppState, Worker, WorkerPasses, Workers};
 
