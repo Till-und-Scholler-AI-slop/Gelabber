@@ -292,7 +292,6 @@ fn going_live_without_a_screen_picker_says_why() {
         })
     });
     assert!(!call(&mut h).state().live, "a Live after the failure");
-    // The toast lies over the call bar until it is closed (GEL-480).
-    press(&mut h, "Schließen");
+    // The failure's toast stays above the call bar (GEL-480).
     leave(&mut h);
 }
