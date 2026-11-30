@@ -3,6 +3,7 @@ pub mod attachments;
 pub mod auth;
 pub mod avatars;
 pub mod blocks;
+pub mod client_version;
 pub mod config;
 pub mod cookies;
 pub mod csrf;
@@ -97,14 +98,25 @@ pub fn app(state: AppState) -> Router {
 
     // `/ws` is a GET upgrade, not a JSON mutation — it stays outside the
     // CSRF layer and uses the session cookie the browser already sends.
+    // Both refuse a desktop app this server no longer supports, before
+    // anything else looks at the request; /health, /ready and /metrics
+    // answer whoever asks.
+    let clients = Router::new()
+        .merge(gateway::router())
+        .merge(api)
+        .layer(middleware::from_fn(client_version::refuse_outdated));
+
     Router::new()
         .merge(health::router())
         .merge(metrics::router())
-        .merge(gateway::router())
         // The public feedback form is a plain HTML form, which cannot pass
         // the CSRF check; it makes its own checks (`feedback::public`).
         .merge(feedback::public::router())
-        .merge(api)
+        .merge(clients)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::session::refresh_cookie,
+        ))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(|request: &Request<_>| {

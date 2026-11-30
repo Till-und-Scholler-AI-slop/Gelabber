@@ -42,7 +42,8 @@ pub struct Device {
     pub os: DeviceOs,
 }
 
-const DESKTOP_PREFIX: &str = "Gelabber-Desktop/";
+/// The native app's `User-Agent` starts with it, then its version.
+pub const DESKTOP_PREFIX: &str = "Gelabber-Desktop/";
 
 impl Device {
     pub const UNKNOWN: Self = Self {

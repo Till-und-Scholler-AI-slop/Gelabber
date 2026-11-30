@@ -161,7 +161,7 @@ export const auth = defineCatalog(
     "fieldError.roleNameTaken": "Diesen Namen hat schon eine Rolle.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
     "fieldError.roleIdsInvalid":
-      "Eine der Rollen gibt es nicht mehr. Lade die Seite neu.",
+      "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.",
 
     // A rate limit with a known wait (auth/useFormErrors.ts).
     "form.rateLimited": {
@@ -207,6 +207,11 @@ export const auth = defineCatalog(
 
     // /login
     "login.sessionExpired": "Sitzung abgelaufen. Melde dich erneut an.",
+    "login.signedOut":
+      "Du wurdest auf einem anderen Gerät abgemeldet. Melde dich erneut an.",
+    "login.passwordChanged":
+      "Dein Passwort wurde geändert. Melde dich mit dem neuen Passwort an.",
+    "login.accountDisabled": "Dein Konto wurde vom Betreiber gesperrt.",
     "login.accountDeleted": "Dein Konto wurde gelöscht.",
     "login.title": "Anmelden",
     "login.newHere": "Neu bei Gelabber?",
@@ -456,7 +461,7 @@ export const auth = defineCatalog(
     "fieldError.roleNameTaken": "A role already has this name.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
     "fieldError.roleIdsInvalid":
-      "One of the roles no longer exists. Reload the page.",
+      "A role was deleted in the meantime. Check the selection and save again.",
 
     "form.rateLimited": {
       one: "Too many attempts. Please wait {count} second.",
@@ -493,6 +498,11 @@ export const auth = defineCatalog(
     "page.linkUsed": "This link has expired or has already been used.",
 
     "login.sessionExpired": "Session expired. Please sign in again.",
+    "login.signedOut":
+      "You were signed out from another device. Please sign in again.",
+    "login.passwordChanged":
+      "Your password was changed. Sign in with the new password.",
+    "login.accountDisabled": "The operator has disabled your account.",
     "login.accountDeleted": "Your account has been deleted.",
     "login.title": "Sign in",
     "login.newHere": "New to Gelabber?",

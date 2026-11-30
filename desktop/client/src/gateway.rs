@@ -71,9 +71,17 @@ pub enum GatewayEvent {
     /// The server or TLS turned the upgrade down (not a network error):
     /// why, until the next open (`None`). Retried only slowly meanwhile.
     Refused(Option<String>),
+    /// The server closed the socket because the session ended (close code
+    /// [`SESSION_ENDED`]), with why: `expired`, `signed_out`, … (GEL-83).
+    /// The socket reconnects; the 401 that follows signs the client out.
+    SessionEnded(String),
     /// Every other frame: `sig`, `p`, `y`, `err`, `ns`, `rd`, `dm`.
     Frame(ServerFrame),
 }
+
+/// The close code that says the session ended
+/// (`docs/native/protocol-gateway.md` §1.5).
+pub const SESSION_ENDED: u16 = 4401;
 
 pub type Handler = Arc<dyn Fn(GatewayEvent) + Send + Sync>;
 
@@ -482,9 +490,9 @@ impl Task {
                 Ok(Err(Failure::Network)) => {}
                 Ok(Err(failure)) => {
                     tracing::warn!(?failure, "gateway upgrade refused");
-                    if let Failure::Unauthenticated = failure {
-                        // The session ended (sign-out elsewhere): as a 401 on REST.
-                        self.http.report_unauthenticated();
+                    if let Failure::UpdateRequired = failure {
+                        // The server no longer supports this app: as a 426 on REST.
+                        self.http.report_update_required();
                     }
                     refused = true;
                     (self.handler)(GatewayEvent::Refused(Some(failure.reason())));
@@ -604,7 +612,15 @@ impl Task {
                 message = stream.next() => {
                     let text = match message {
                         Some(Ok(WsMessage::Text(text))) => text,
-                        Some(Ok(WsMessage::Close(_))) | None | Some(Err(_)) => return Closed::Dropped,
+                        Some(Ok(WsMessage::Close(frame))) => {
+                            if let Some(frame) = frame
+                                && u16::from(frame.code) == SESSION_ENDED
+                            {
+                                (self.handler)(GatewayEvent::SessionEnded(frame.reason.to_string()));
+                            }
+                            return Closed::Dropped;
+                        }
+                        None | Some(Err(_)) => return Closed::Dropped,
                         Some(Ok(_)) => {
                             last_server = Instant::now();
                             continue;
@@ -742,6 +758,8 @@ enum Failure {
     Network,
     /// 401: the session is over.
     Unauthenticated,
+    /// 426: the server no longer supports this app's version.
+    UpdateRequired,
     /// Another 4xx, or the certificate was not accepted.
     Refused(String),
 }
@@ -754,6 +772,8 @@ impl Failure {
                 let status = response.status();
                 if status == 401 {
                     Self::Unauthenticated
+                } else if status == 426 {
+                    Self::UpdateRequired
                 } else if status.is_client_error() && status != 408 && status != 429 {
                     Self::Refused(format!("HTTP {}", status.as_u16())) // i18n-ok
                 } else {
@@ -773,6 +793,7 @@ impl Failure {
         match self {
             Self::Network => "network".into(),
             Self::Unauthenticated => "HTTP 401".into(),
+            Self::UpdateRequired => "HTTP 426".into(),
             Self::Refused(reason) => reason.clone(),
         }
     }
@@ -786,11 +807,17 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         .ws_url("/ws?caps=dnd")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
-    if let Some(cookie) = http.cookie_header()
+    let cookies = http.cookie_header();
+    if let Some(cookie) = &cookies
         && let Ok(value) = cookie.parse()
     {
         request.headers_mut().insert("Cookie", value);
     }
+    // As on REST: the server reads the app's version from it (GEL-419).
+    request.headers_mut().insert(
+        "User-Agent",
+        tokio_tungstenite::tungstenite::http::HeaderValue::from_static(crate::http::USER_AGENT),
+    );
     let connector =
         crate::http::ws_connector().map_err(|e| Failure::Refused(format!("TLS: {e}")))?; // i18n-ok
     let connect =
@@ -799,7 +826,13 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(error)) => {
             tracing::debug!(%error, "gateway connect failed");
-            Err(Failure::of(&error))
+            let failure = Failure::of(&error);
+            if failure == Failure::Unauthenticated {
+                // The session ended (sign-out elsewhere): as a 401 on REST,
+                // for the session this upgrade was sent with.
+                http.report_unauthenticated(crate::http::session_in(cookies.as_deref()));
+            }
+            Err(failure)
         }
         Err(_) => Err(Failure::Network),
     }
@@ -992,6 +1025,61 @@ mod tests {
         assert_eq!(c.gap_recoveries().len(), 1);
     }
 
+    /// GEL-422: an upgrade sent with session `a` that answers 401 after
+    /// the jar moved on to `b` says nothing about `b`; a 401 to an upgrade
+    /// sent with `b` ends `b`'s session.
+    #[test]
+    fn a_late_401_on_the_upgrade_spares_the_next_session() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (arrived, upgrades) = mpsc::channel::<String>();
+        let (release, gate) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let cookie = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("cookie: "))
+                    .unwrap_or("")
+                    .to_owned();
+                let _ = arrived.send(cookie);
+                let _ = gate.recv();
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let http = Http::new(&format!("http://{addr}")).unwrap();
+        let reported = Arc::new(AtomicUsize::new(0));
+        let count = reported.clone();
+        http.set_unauthenticated_hook(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        // Sent with `a`; the jar holds `b` by the time it answers.
+        http.restore_session_cookie("a");
+        let late = runtime.spawn(connect(http.clone()));
+        assert_eq!(upgrades.recv().unwrap(), "gelabber_session=a");
+        http.restore_session_cookie("b");
+        release.send(()).unwrap();
+        let failure = runtime.block_on(late).unwrap().err();
+        assert_eq!(failure, Some(Failure::Unauthenticated));
+        assert_eq!(reported.load(Ordering::SeqCst), 0, "reported for b");
+        // Sent with `b`: its own 401.
+        let own = runtime.spawn(connect(http.clone()));
+        assert_eq!(upgrades.recv().unwrap(), "gelabber_session=b");
+        release.send(()).unwrap();
+        let failure = runtime.block_on(own).unwrap().err();
+        assert_eq!(failure, Some(Failure::Unauthenticated));
+        assert_eq!(reported.load(Ordering::SeqCst), 1);
+    }
+
     /// A 401 on the upgrade (signed out elsewhere) ends the session as a
     /// 401 on REST does, and is not retried every second meanwhile.
     #[test]
@@ -1035,6 +1123,60 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, GatewayEvent::Refused(Some(reason)) if reason == "HTTP 401"))
         );
+        gateway.stop();
+    }
+
+    /// A server that no longer supports this version answers the upgrade
+    /// with 426, as REST: the hook runs (one notice, GEL-419). The upgrade
+    /// names the app as REST does, so the server can tell.
+    #[test]
+    fn an_upgrade_refused_for_the_version_asks_for_an_update() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (heads, upgrade) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let _ = heads.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let body = r#"{"error":"update_required","message":"…"}"#;
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 426 Upgrade Required\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let http = Http::new(&format!("http://{addr}")).unwrap();
+        let (refused, update) = std::sync::mpsc::channel();
+        http.set_update_required_hook(Arc::new(move || {
+            let _ = refused.send(());
+        }));
+        let signed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = signed_out.clone();
+        http.set_unauthenticated_hook(Arc::new(move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst)
+        }));
+        let gateway = Gateway::start(
+            runtime.handle(),
+            http,
+            GatewayConfig::default(),
+            Arc::new(|_| {}),
+        );
+        let head = upgrade.recv_timeout(Duration::from_secs(5)).unwrap();
+        let wanted = format!("user-agent: {}", crate::http::USER_AGENT);
+        assert!(
+            head.to_ascii_lowercase()
+                .contains(&wanted.to_ascii_lowercase()),
+            "{head}"
+        );
+        update.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!signed_out.load(std::sync::atomic::Ordering::SeqCst));
         gateway.stop();
     }
 
@@ -1105,6 +1247,57 @@ mod tests {
         }
         assert_eq!(http.server_version().as_deref(), Some("0.15.2"));
         gateway.stop();
+    }
+
+    /// The close frame `4401` tells why the session ended (GEL-83); any
+    /// other close tells nothing.
+    #[test]
+    fn a_session_end_close_says_why() {
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        runtime.spawn(async move {
+            let mut closes = [
+                (CloseCode::Restart, "restart"),
+                (CloseCode::from(SESSION_ENDED), "signed_out"),
+            ]
+            .into_iter();
+            while let Ok((stream, _)) = listener.accept().await {
+                let Some((code, reason)) = closes.next() else {
+                    return;
+                };
+                if let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await {
+                    let frame = CloseFrame {
+                        code,
+                        reason: reason.into(),
+                    };
+                    let _ = socket.close(Some(frame)).await;
+                }
+            }
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let gateway = Gateway::start(
+            runtime.handle(),
+            Http::new(&format!("http://{addr}")).unwrap(),
+            GatewayConfig::default(),
+            Arc::new(move |event| {
+                if let GatewayEvent::SessionEnded(reason) = event {
+                    seen.lock().push(reason);
+                }
+            }),
+        );
+        let start = Instant::now();
+        while events.lock().is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(5), "no session end");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        gateway.stop();
+        assert_eq!(*events.lock(), vec!["signed_out".to_owned()]);
     }
 
     /// An `ok` does not make a socket healthy: the server confirms one

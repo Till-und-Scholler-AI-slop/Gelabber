@@ -399,7 +399,7 @@ Native path (desktop app): frames come from `media_view_*` (§12); a tile draws 
 | Placeholder | no picture yet | column centred, gap 8, padding 12, 500 13px, `rgba(255,255,255,.72)`. idle (stream null): the label; after 300 ms: spinner (16px ring, 2px `rgba(255,255,255,.25)`, top `#fff`, 0.9s linear) + `Video wird geladen …`; after 8 s: `Kein Bild empfangen` + sm button `Neu laden` (re-watch or reattach). Native window: `Läuft im eigenen Fenster.` (12px) + sm `Fenster schließen` |
 | Caption (non-stage) | `caption && !immersive` | bottom strip, padding 4 8, bg `rgba(0,0,0,.5)`, 400 12px/1.4, ellipsis. On the stage it becomes the pill of §3.5 |
 | Live badge | `live` | in `.voice-video-tags` (top 8 left 8), padding 2 6, radius 3, bg `--lr-live`, ink `--lr-on-live`, 600 11px/1.3, text `Live` |
-| Low quality | native frames limited | `Geringe Bildqualität`, left 8, top 8 (32 when Live), padding 2 6, radius 3, bg `rgba(0,0,0,.6)`, 600 11px; tooltip per reason (`VoiceTile.tsx:818-822`) |
+| Low quality | – | not in the native app: it draws every picture through its wgpu pipeline, which it builds before the first frame (GEL-451) |
 | Speaking ring | §1.5 | |
 | Scrim (non-stage) | hover | top 56px gradient `rgba(0,0,0,.55)`→transparent; hidden on the stage (`room.css:196-198`) |
 | Actions | hover / focus-within / awake | §4.3 |

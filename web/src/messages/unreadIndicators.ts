@@ -2,7 +2,7 @@
 // installed app's badge (issues #239, #240, #246). One summary drives all.
 import { useEffect } from "react";
 
-import { badgeOf, sumBadges } from "./notifyLevel.ts";
+import { outsideBadgeOf, sumBadges } from "./notifyLevel.ts";
 import { useMuteClock } from "./notificationSettings.ts";
 import { useReadState, useReadingChannel } from "./readState.ts";
 
@@ -15,14 +15,15 @@ export type UnreadMark = {
 
 /** What is unread, without the conversation being read right now: the
  * number counts mentions and direct messages, `any` also the conversations
- * that only show a dot (notifyLevel.ts). Muted ones count for nothing. */
+ * that only show a dot (notifyLevel.ts `outsideBadgeOf`). Muted ones and
+ * those on "Only @mentions" add only their mentions. */
 export function unreadMark(
-  rows: readonly Parameters<typeof badgeOf>[0][],
+  rows: readonly Parameters<typeof outsideBadgeOf>[0][],
   reading: string | null,
   now: number,
 ): UnreadMark {
   const { count, dot } = sumBadges(
-    rows.map((row) => badgeOf(row, reading, now)),
+    rows.map((row) => outsideBadgeOf(row, reading, now)),
   );
   return { count, any: count > 0 || dot };
 }

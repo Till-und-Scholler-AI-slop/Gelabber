@@ -78,7 +78,7 @@ impl Write {
             }
             Self::Delete(id) => format!("delete_role:{id}"),
             Self::Member(user, seq) => format!("member_roles:{user}:{seq}"),
-            Self::Base(seq) => format!("server_update:{server}:{seq}"),
+            Self::Base(seq) => format!("member_permissions:{server}:{seq}"),
         }
     }
 
@@ -94,11 +94,13 @@ impl Write {
         }
     }
 
-    /// Whether `other` writes the same value ahead of the server.
+    /// Whether `other` writes the same value ahead of the server. A rename
+    /// sends the whole name, so a newer one carries an older one.
     fn same_value(&self, other: &Write) -> bool {
         match (self, other) {
             (Self::Permissions(a, _), Self::Permissions(b, _))
             | (Self::Color(a, _), Self::Color(b, _))
+            | (Self::Rename(a, _), Self::Rename(b, _))
             | (Self::Member(a, _), Self::Member(b, _)) => a == b,
             (Self::Base(_), Self::Base(_)) => true,
             _ => false,
@@ -137,6 +139,10 @@ pub(super) struct Roles {
     /// The newest accepted write of a value while older ones of it are
     /// still on their way: the server holds its value, with their changes.
     accepted: Vec<Write>,
+    /// Writes whose outcome is unknown (a timeout, a broken connection, a
+    /// gateway's 502 or 504) while newer ones of the same value were on
+    /// their way: the server may still apply them after those.
+    timed_out: Vec<Write>,
     /// The refused write the status line speaks of until a click or a
     /// success of the same value: another value's success does not say
     /// "Gespeichert" over it.
@@ -363,11 +369,21 @@ fn settle(
     //   their success afterwards does not say "Gespeichert" or keep it; a
     //   newer write's success carries the refused change again;
     // - the refusal of a write older than one the server took is moot: it
-    //   settles as that success did.
+    //   settles as that success did;
+    // - a write that timed out (or whose outcome is otherwise unknown) may
+    //   still be applied after a newer one (GEL-452): it is never moot, and once the last write of its value
+    //   answers, the panel shows what the server holds instead of saying
+    //   "Gespeichert".
     let same = |w: &&Write| w.same_value(&write);
     let newer = |w: &&Write| w.seq() > write.seq();
     let pending_newer = r.writes.iter().filter(same).any(|w| newer(&w));
-    let moot = outcome.is_err() && r.accepted.iter().filter(same).any(|w| newer(&w));
+    let timed_out = outcome.as_ref().is_err_and(ApiError::outcome_unknown);
+    let moot = outcome.is_err() && !timed_out && r.accepted.iter().filter(same).any(|w| newer(&w));
+    if timed_out && !last {
+        r.timed_out.push(write.clone());
+    }
+    let unsure =
+        write.seq().is_some() && (timed_out || r.timed_out.iter().any(|w| w.same_value(&write)));
     if outcome.is_ok() {
         r.refused
             .retain(|w| !(w.same_value(&write) && w.seq() < write.seq()));
@@ -381,13 +397,33 @@ fn settle(
     // Refusals older than an accepted write went above: what is left of
     // this value is newer than this write.
     let refused = r.refused.iter().any(|w| w.same_value(&write));
+    let refused_newer = r.refused.iter().filter(same).any(|w| newer(&w));
     if last {
         r.refused.retain(|w| !w.same_value(&write));
         r.accepted.retain(|w| !w.same_value(&write));
+        r.timed_out.retain(|w| !w.same_value(&write));
+    }
+    if last && unsure {
+        // Neither the panel's value nor the answer says what the server
+        // holds: its detail, read again.
+        match &write {
+            Write::Permissions(id, _) => {
+                r.permissions.remove(id);
+            }
+            Write::Color(id, _) => {
+                r.colors.remove(id);
+            }
+            Write::Member(user, _) => {
+                r.members.remove(user);
+            }
+            Write::Base(_) => r.base = None,
+            Write::Rename(..) | Write::Create(_) | Write::Delete(_) => {}
+        }
+        app.client.refresh_server(server);
     }
     let ok = Ok(());
     let outcome = if moot { &ok } else { outcome };
-    let saved = last && !refused;
+    let saved = last && !refused && !unsure;
     // The refusals the status line says.
     let said = matches!(
         write,
@@ -445,7 +481,7 @@ fn settle(
             }
         }
         (Write::Rename(..), Ok(())) => {
-            if say_saved {
+            if saved && say_saved {
                 r.status.success(ui, common::saved());
             }
         }
@@ -464,8 +500,12 @@ fn settle(
             app.toasts.failure(servers::error_role_not_saved(), None, e);
         }
         (Write::Rename(..), Err(e)) => {
-            r.name_errors.from_failure(&Failure::from_api(e), &["name"]);
-            r.name_errors.focus = None;
+            // The field holds a newer name, on its way or refused with its
+            // own error: this error is not its.
+            if !pending_newer && !refused_newer {
+                r.name_errors.from_failure(&Failure::from_api(e), &["name"]);
+                r.name_errors.focus = None;
+            }
             r.status.error(ui, common::not_saved());
             app.toasts.failure(servers::error_role_not_saved(), None, e);
         }
@@ -490,7 +530,6 @@ fn settle(
             app.toasts
                 .failure(servers::error_member_roles_not_saved(), None, e);
         }
-        // The client toasts a failed server write (`server_update`).
         (Write::Base(_), Ok(())) if last && refused => r.base = None,
         (Write::Base(_), Ok(())) => {
             if saved {
@@ -502,6 +541,8 @@ fn settle(
                 }
             }
         }
+        // The client toasts a refusal, unless a newer write was taken
+        // (`member_permissions_answered`).
         (Write::Base(_), Err(_)) => {
             if last {
                 r.base = None;
@@ -1409,14 +1450,43 @@ mod tests {
             write
         }
 
+        /// A rename of Moderation, on its way.
+        fn rename(&mut self) -> Write {
+            let write = Write::Rename(self.role(), self.r.next());
+            self.r.writes.push(write.clone());
+            write
+        }
+
+        /// An "Alle Mitglieder" write with `value`, on its way.
+        fn base(&mut self, value: Vec<Permission>) -> Write {
+            self.r.base = Some(Ahead::new(value));
+            let write = Write::Base(self.r.next());
+            self.r.writes.push(write.clone());
+            write
+        }
+
         /// The server answers `write`; the panel takes it in its next pass.
         fn answer(&mut self, write: &Write, ok: bool) {
-            let key = write.key(self.detail.server.id);
-            if ok {
-                self.client.finish_op(&key);
-            } else {
-                self.client
-                    .fail_op(&key, gelabber_client::ApiError::Transport("refused".into()));
+            self.settle(
+                write,
+                if ok {
+                    Ok(())
+                } else {
+                    Err(refused("forbidden"))
+                },
+            );
+        }
+
+        fn settle(&mut self, write: &Write, outcome: Result<(), gelabber_client::ApiError>) {
+            let server = self.detail.server.id;
+            let key = write.key(server);
+            match (write, outcome) {
+                // As the client's request ends it.
+                (Write::Base(seq), outcome) => self
+                    .client
+                    .member_permissions_answered(server, *seq, outcome),
+                (_, Ok(())) => self.client.finish_op(&key),
+                (_, Err(e)) => self.client.fail_op(&key, e),
             }
             let Self {
                 ctx,
@@ -1460,11 +1530,28 @@ mod tests {
         }
 
         fn refusal_toasts(&self) -> usize {
-            self.toasts
-                .texts()
-                .iter()
-                .filter(|t| t.contains(servers::error_role_not_saved()))
-                .count()
+            self.toasts_of(servers::error_role_not_saved())
+        }
+
+        /// The panel's toasts and the client's notices that say `failed`.
+        fn toasts_of(&self, failed: &str) -> usize {
+            let notices = self
+                .client
+                .take_notices()
+                .into_iter()
+                .filter(|n| matches!(n, gelabber_client::Notice::Failed { failed: f, .. } if *f == failed))
+                .count();
+            notices
+                + self
+                    .toasts
+                    .texts()
+                    .iter()
+                    .filter(|t| t.contains(failed))
+                    .count()
+        }
+
+        fn name_error(&self) -> Option<&str> {
+            self.r.name_errors.field("name")
         }
     }
 
@@ -1479,6 +1566,17 @@ mod tests {
         unique.sort_unstable();
         unique.dedup();
         assert_eq!(unique.len(), numbers.len(), "{numbers:?}");
+    }
+
+    /// A refusal from the server with `code`.
+    fn refused(code: &str) -> gelabber_client::ApiError {
+        gelabber_client::ApiError::Api {
+            status: 403,
+            code: code.into(),
+            message: "refused".into(),
+            fields: serde_json::Value::Null,
+            retry_after: None,
+        }
     }
 
     fn with(extra: &[Permission]) -> Vec<Permission> {
@@ -1587,6 +1685,128 @@ mod tests {
                 "the colour stays: colour first {colour_first}"
             );
         }
+    }
+
+    /// Two renames, R1 then R2, which sends the whole name: R2 taken means
+    /// the server holds R2's name, so R1's refusal says nothing about it,
+    /// whichever comes first (GEL-452).
+    #[test]
+    fn an_older_renames_refusal_does_not_speak_for_a_newer_one() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        for r2_first in [true, false] {
+            let mut p = Panel::new();
+            let r1 = p.rename();
+            let r2 = p.rename();
+            if r2_first {
+                p.answer(&r2, true);
+                p.answer(&r1, false);
+            } else {
+                p.answer(&r1, false);
+                p.answer(&r2, true);
+            }
+            let case = format!("R2 answered first {r2_first}");
+            assert_eq!(p.status(), Some(common::saved()), "{case}");
+            assert_eq!(p.name_error(), None, "{case}");
+            if r2_first {
+                assert_eq!(p.refusal_toasts(), 0, "{case}");
+            }
+        }
+    }
+
+    /// "Alle Mitglieder", B1 then B2: B2 taken, then B1's refusal says
+    /// "Gespeichert." and raises no toast; a refusal alone raises one.
+    #[test]
+    fn a_moot_member_permissions_refusal_raises_no_toast() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let mut p = Panel::new();
+        let b1 = p.base(vec![Permission::SendFiles]);
+        let b2 = p.base(vec![Permission::SendFiles, Permission::MentionEveryone]);
+        p.answer(&b2, true);
+        p.answer(&b1, false);
+        assert_eq!(p.status(), Some(common::saved()));
+        assert_eq!(p.toasts_of(servers::error_server_not_saved()), 0);
+
+        let mut p = Panel::new();
+        let b = p.base(vec![Permission::SendFiles]);
+        p.answer(&b, false);
+        assert_eq!(p.status(), Some(common::not_saved()));
+        assert_eq!(p.toasts_of(servers::error_server_not_saved()), 1);
+    }
+
+    /// W1's outcome is unknown and W2 is taken, in either order: the
+    /// server may apply W1 after W2, so the panel says "Nicht gespeichert"
+    /// rather than "Gespeichert.", shows the server's value, not its own,
+    /// and reads the server's detail again (GEL-452). For switches and for
+    /// renames, after a timeout, a broken connection and a gateway's 504.
+    #[test]
+    fn a_write_of_unknown_outcome_leaves_the_server_to_say() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let unknown = || {
+            [
+                gelabber_client::ApiError::timeout("10 s"),
+                gelabber_client::ApiError::Transport("connection reset".into()),
+                gelabber_client::ApiError::Api {
+                    status: 504,
+                    code: "internal".into(),
+                    message: "gateway".into(),
+                    fields: serde_json::Value::Null,
+                    retry_after: None,
+                },
+            ]
+        };
+        for rename in [false, true] {
+            for (kind, error) in unknown().into_iter().enumerate() {
+                for w2_first in [true, false] {
+                    let error = error.clone();
+                    let mut p = Panel::new();
+                    let (w1, w2) = if rename {
+                        (p.rename(), p.rename())
+                    } else {
+                        let w1 = p.permissions(with(&[Permission::ManageServer]));
+                        let w2 = p.permissions(with(&[
+                            Permission::ManageServer,
+                            Permission::ManageChannels,
+                        ]));
+                        (w1, w2)
+                    };
+                    if w2_first {
+                        p.answer(&w2, true);
+                        p.settle(&w1, Err(error));
+                    } else {
+                        p.settle(&w1, Err(error));
+                        p.answer(&w2, true);
+                    }
+                    let case =
+                        format!("rename {rename}, error {kind}, W2 answered first {w2_first}");
+                    assert_eq!(p.status(), Some(common::not_saved()), "{case}");
+                    assert!(!p.permissions_ahead(), "{case}");
+                    let reload = format!("server:{}", p.detail.server.id);
+                    crate::app::testkit::eventually("the detail read again", || {
+                        p.client.with_state(|s| s.op(&reload).is_some())
+                    });
+                }
+            }
+        }
+    }
+
+    /// R1 then R2; R2 is refused with its own error, then R1 is refused:
+    /// the field, which holds R2's name, keeps R2's error.
+    #[test]
+    fn an_older_renames_refusal_leaves_the_newer_ones_error() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let mut p = Panel::new();
+        let r1 = p.rename();
+        let r2 = p.rename();
+        let mut taken = refused("validation_failed");
+        if let gelabber_client::ApiError::Api { fields, status, .. } = &mut taken {
+            *status = 400;
+            *fields = serde_json::json!({ "name": "taken" });
+        }
+        p.settle(&r2, Err(taken));
+        let error = p.name_error().map(str::to_owned);
+        assert!(error.is_some(), "R2's refusal names the field");
+        p.answer(&r1, false);
+        assert_eq!(p.name_error().map(str::to_owned), error);
     }
 
     fn role(id: u128, name: &str, color: RoleColor, position: i32) -> ServerRole {
