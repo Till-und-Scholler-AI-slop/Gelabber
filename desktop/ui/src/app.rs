@@ -982,6 +982,59 @@ mod tests {
         assert!(!nav.forward());
     }
 
+    /// A toast in a call sits above the call bar, which keeps taking
+    /// clicks while it shows (GEL-480, as the web's toasts keep off the
+    /// call dock, #375).
+    #[test]
+    fn a_toast_leaves_the_call_bar_free() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use testkit::{FakeApi, HOME, click, launcher, wait_for, workspace};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-toast-call-bar");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/");
+        wait_for(&mut harness, "the shell", |h| {
+            h.query_all_by_label("Wohnzimmer").next().is_some()
+        });
+        let app = harness.state_mut().app().expect("app");
+        app.navigate(&format!("/s/{HOME}/settings"));
+        app.call().set_state(gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(HOME.parse().unwrap()),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            ..gelabber_call::CallState::default()
+        });
+        app.client().fail_op(
+            "server_update:1",
+            gelabber_client::ApiError::Api {
+                status: 403,
+                code: "forbidden".into(),
+                message: "x".into(),
+                fields: serde_json::Value::Null,
+                retry_after: None,
+            },
+        );
+        let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_role(egui::accesskit::Role::Label)
+                // egui gives a label's text as its value.
+                .find(|n| {
+                    n.accesskit_node()
+                        .value()
+                        .is_some_and(|v| v.starts_with("Server nicht gespeichert."))
+                })
+                .map(|n| n.rect())
+        };
+        wait_for(&mut harness, "the toast and the call bar", |h| {
+            toast(h).is_some() && h.query_by_label("Verlassen").is_some()
+        });
+        // The click helper fails unless egui's hit test finds "Verlassen"
+        // under the pointer; it found nothing while the toast lay over it.
+        click(&mut harness, "Verlassen");
+        let button = harness.get_by_label("Verlassen").rect();
+        let shown = toast(&harness).expect("the toast");
+        assert!(shown.bottom() < button.top(), "{shown:?} over {button:?}");
+    }
+
     /// Maustaste 4 bound to push-to-talk talks in a call and does not also
     /// go back; outside the call it goes back as before.
     #[test]

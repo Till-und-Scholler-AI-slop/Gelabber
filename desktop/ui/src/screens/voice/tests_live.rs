@@ -223,8 +223,7 @@ fn volume_and_local_mute_reach_the_voice() {
     let played = |h: &mut App| call(h).voice_volume(jonas);
     wait_until(&mut h, "Jonas' voice at 100 %", |h| near(played(h), 1.0));
     // A click a quarter along the slider (0..200, 100 % in the middle) is
-    // 50 %; the thumb's centre runs from 7 px in at either end. (Its arrow
-    // keys lose the focus after one step, GEL-481.)
+    // 50 %; the thumb's centre runs from 7 px in at either end.
     press(&mut h, "Optionen für Jonas");
     wait_for(&mut h, "the volume slider", |h| {
         h.query_by_role_and_label(Role::Slider, "Lautstärke")
@@ -292,7 +291,6 @@ fn going_live_without_a_screen_picker_says_why() {
         })
     });
     assert!(!call(&mut h).state().live, "a Live after the failure");
-    // The toast lies over the call bar until it is closed (GEL-480).
-    press(&mut h, "Schließen");
+    // The failure's toast stays above the call bar (GEL-480).
     leave(&mut h);
 }
