@@ -52,6 +52,19 @@ impl ScreenState {
 }
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) {
+    // Outside the workspace a call goes on, and its bar with it, across the
+    // window's bottom as AppShell's `VoiceSessionControls` (`left: 0`); the
+    // page keeps its height free below its end (`#app-content`'s
+    // `padding-bottom: var(--lr-media-space)`). The shell draws its own.
+    let screen = ui.ctx().content_rect();
+    set_media_space(ui.ctx(), shell::bar_height(ui, app, screen, None));
+    if page(ui, app, state) {
+        shell::call_bar(ui, app, screen, None);
+    }
+}
+
+/// Draws the location's page; whether it lies outside the shell.
+fn page(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) -> bool {
     match state {
         ScreenState::Login(s) => auth::login::show(ui, app, s),
         ScreenState::Register(s) => auth::register::show(ui, app, s),
@@ -73,7 +86,30 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) {
             Route::Discover(_) if discover::guard(ui.ctx(), app) == Some(false) => {
                 auth::not_found::show(ui, app)
             }
-            _ => shell::show(ui, app),
+            _ => {
+                shell::show(ui, app);
+                return false;
+            }
         },
     }
+    true
+}
+
+fn media_space_id() -> egui::Id {
+    egui::Id::unique("gelabber-media-space")
+}
+
+fn set_media_space(ctx: &egui::Context, space: f32) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(media_space_id(), (space, frame)));
+}
+
+/// The call bar's height on this frame's page outside the workspace
+/// (`--lr-media-space`), 0 without one: the page's end scrolls that much
+/// further, clear of the bar.
+pub fn media_space(ctx: &egui::Context) -> f32 {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<(f32, u64)>(media_space_id()))
+        .filter(|(_, f)| *f == frame)
+        .map_or(0.0, |(space, _)| space)
 }

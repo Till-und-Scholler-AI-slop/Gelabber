@@ -1035,6 +1035,110 @@ mod tests {
         assert!(shown.bottom() < button.top(), "{shown:?} over {button:?}");
     }
 
+    /// A call goes on outside the workspace, and its bar with it, as the
+    /// web mounts its dock for every signed-in user (GEL-487): on the
+    /// invite page the page's end scrolls clear of the bar, on the
+    /// not-found page a toast keeps above it, and "Verlassen" takes the
+    /// click on both.
+    #[test]
+    fn the_call_bar_shows_on_the_invite_and_not_found_pages() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use testkit::{FakeApi, HOME, Reply, click, launcher, wait_for, workspace};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-call-bar-outside");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/invites/abc") => Some(Reply::json(serde_json::json!({
+                "server": {
+                    "id": "00000000-0000-4000-8000-0000000000f1",
+                    "name": "Spielwiese", "icon_url": null, "member_count": 3
+                },
+                "member": false
+            }))),
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, "/");
+        wait_for(&mut harness, "the shell", |h| {
+            h.query_all_by_label("Wohnzimmer").next().is_some()
+        });
+        let in_call = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            let app = h.state_mut().app().expect("app");
+            app.call().set_state(gelabber_call::CallState {
+                status: gelabber_call::CallStatus::Connected,
+                server: Some(HOME.parse().unwrap()),
+                channel: Some(uuid::Uuid::from_u128(0xb1)),
+                ..gelabber_call::CallState::default()
+            });
+        };
+
+        // Short, so the invite card reaches the bottom: without the bar's
+        // room the page's last button ends under the bar.
+        harness.set_size(egui::vec2(1280.0, 420.0));
+        in_call(&mut harness);
+        harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .navigate("/invite/abc");
+        wait_for(&mut harness, "the invite", |h| {
+            h.query_by_label("Beitreten").is_some()
+        });
+        wait_for(&mut harness, "the call bar on the invite page", |h| {
+            h.query_by_label("Verlassen").is_some()
+        });
+        harness.event(egui::Event::PointerMoved(egui::pos2(640.0, 100.0)));
+        for _ in 0..10 {
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -200.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(30);
+        // At the page's end the card (its last button, then its padding
+        // and border) ends above the bar's top edge.
+        let card_end =
+            harness.get_by_label("Abbrechen").rect().bottom() + crate::theme::space::S8 + 1.0;
+        let bar_top = harness.ctx.content_rect().bottom() - crate::theme::layout::DOCK_HEIGHT;
+        assert!(
+            card_end <= bar_top,
+            "the card ends at {card_end}, the bar starts at {bar_top}"
+        );
+        click(&mut harness, "Verlassen");
+
+        harness.set_size(egui::vec2(1280.0, 800.0));
+        in_call(&mut harness);
+        harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .navigate("/gibt-es-nicht");
+        wait_for(&mut harness, "the not-found page", |h| {
+            h.query_by_label("Zur Startseite").is_some()
+        });
+        wait_for(&mut harness, "the call bar on the not-found page", |h| {
+            h.query_by_label("Verlassen").is_some()
+        });
+        let app = harness.state_mut().app().expect("app");
+        app.toasts.error("Etwas ging schief.");
+        let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_role(egui::accesskit::Role::Label)
+                .find(|n| {
+                    n.accesskit_node()
+                        .value()
+                        .is_some_and(|v| v.starts_with("Etwas ging schief."))
+                })
+                .map(|n| n.rect())
+        };
+        wait_for(&mut harness, "the toast", |h| toast(h).is_some());
+        let toast = toast(&harness).expect("the toast");
+        let leave = harness.get_by_label("Verlassen").rect();
+        assert!(toast.bottom() < leave.top(), "{toast:?} over {leave:?}");
+        click(&mut harness, "Verlassen");
+    }
+
     /// Maustaste 4 bound to push-to-talk talks in a call and does not also
     /// go back; outside the call it goes back as before.
     #[test]

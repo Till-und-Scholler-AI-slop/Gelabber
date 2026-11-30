@@ -380,10 +380,10 @@ fn is_voice(app: &AppCtx, channel: Uuid) -> bool {
         == Some(ChannelKind::Voice)
 }
 
-/// The call bar in the bottom strip, from the sidebar's edge (Kino: from
-/// the window's).
-/// `cols`: the shell's columns, or `None` for Kino's bar across the window.
-fn call_bar(ui: &mut Ui, app: &mut AppCtx, screen: Rect, cols: Option<Columns>) {
+/// The call bar in the bottom strip, from the sidebar's edge (Kino and the
+/// pages outside the workspace: from the window's).
+/// `cols`: the shell's columns, or `None` for a bar across the window.
+pub(crate) fn call_bar(ui: &mut Ui, app: &mut AppCtx, screen: Rect, cols: Option<Columns>) {
     let account = app.client.with_state(|s| s.me().map(|m| m.id));
     voice::volume::sync(ui.ctx(), app.call, account);
     voice::dialogs::show(ui, app);
@@ -404,7 +404,7 @@ fn bar_left(screen: Rect, cols: Option<Columns>) -> f32 {
 
 /// The call bar's height (0 without one): taller with a notice in it, and
 /// the page above it ends there, as the web reserves the measured dock.
-fn bar_height(ui: &Ui, app: &AppCtx, screen: Rect, cols: Option<Columns>) -> f32 {
+pub(crate) fn bar_height(ui: &Ui, app: &AppCtx, screen: Rect, cols: Option<Columns>) -> f32 {
     if !voice::call_bar::visible(app) {
         return 0.0;
     }

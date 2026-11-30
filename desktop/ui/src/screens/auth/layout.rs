@@ -101,7 +101,10 @@ pub fn page(
     let column_h: f32 = ctx.data(|d| d.get_temp(height_id)).unwrap_or(0.0);
     let padding_x = space::S4;
     let width = (screen.width() - 2.0 * padding_x).min(384.0);
-    let page_h = (column_h + 2.0 * space::S8).max(screen.height());
+    // `.auth-layout`'s `min-height: 100dvh`, then the call bar's room
+    // below it (`#app-content`'s padding).
+    let layout_h = (column_h + 2.0 * space::S8).max(screen.height());
+    let page_h = layout_h + crate::screens::media_space(&ctx);
     let mut brand_clicked = false;
 
     egui::ScrollArea::vertical()
@@ -111,7 +114,7 @@ pub fn page(
             let (page, _) =
                 ui.allocate_exact_size(Vec2::new(screen.width(), page_h), Sense::hover());
             let top =
-                page.top() + space::S8 + ((page_h - 2.0 * space::S8 - column_h) / 2.0).max(0.0);
+                page.top() + space::S8 + ((layout_h - 2.0 * space::S8 - column_h) / 2.0).max(0.0);
             let left = page.left() + (page.width() - width) / 2.0;
 
             // Brand: the icon and "Gelabber", centred, linking to "/".
