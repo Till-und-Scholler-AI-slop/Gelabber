@@ -4,14 +4,18 @@ The repository's caches share a 10 GB quota. rust-cache, the npm cache (the
 web job's, setup-node's in e2e-extended.yml) and the libwebrtc jobs save a
 new entry whenever their key changes and never delete the old one; GitHub
 then evicts by least recent use, whatever that hits.
-This script keeps, on `main` and the development line (the newest `v*`
-branch), the newest entry of each kind, and deletes the older generations
-and every entry of older version branches and pull requests.
+This script keeps, on `main` and each version branch in use, the newest entry
+of each kind, and deletes the older generations and every entry of pull
+requests. The development line (the newest `v*` branch) is always in use; an
+older version branch is while one of its caches was saved or read within
+IN_USE, so a patch release on it keeps its caches (GEL-478). If the kept
+caches exceed BUDGET, the older branches' least recently used go first.
 
 A kind is a key without its hash parts: the generations of one cache differ
 only in those. Keys of other families are left alone: nothing here tells
 their generations apart.
 """
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
@@ -21,6 +25,11 @@ import sys
 FAMILIES = ('v0-rust-', 'node-cache-', 'libwebrtc-')
 HASH = re.compile(r'^[0-9a-f]{8,}$')
 VERSION_BRANCH = re.compile(r'^refs/heads/v(\d+)\.(\d+)$')
+# A weekend between two pushes keeps a branch in use.
+IN_USE = timedelta(days=4)
+# Of the 10 GB quota, room for the new generations one push saves before the
+# cleanup after it deletes the old ones.
+BUDGET = 8 * 10**9
 
 
 def kind(key):
@@ -37,27 +46,48 @@ def development_line(branches):
     return max(versions)[2] if versions else None
 
 
-def superseded(caches, development):
+def used(cache):
+    """When the cache was last saved or read."""
+    return datetime.fromisoformat(cache.get('last_accessed_at') or cache['created_at'])
+
+
+def superseded(caches, development, now):
     """The caches to delete: (id, key, ref, size, reason) for each."""
-    kept = {'refs/heads/main'}
+    always = {'refs/heads/main'}
     if development:
-        kept.add(f'refs/heads/{development}')
+        always.add(f'refs/heads/{development}')
     doomed = []
     newest = {}
+    last_use = {}
     for cache in caches:
         ref, family = cache['ref'], kind(cache['key'])
         if family is None:
             continue
         if ref.startswith('refs/pull/'):
             doomed.append((cache, 'pull requests only read caches'))
-        elif VERSION_BRANCH.match(ref) and ref not in kept:
-            doomed.append((cache, f'{ref} is older than the development line'))
-        elif ref in kept:
+        elif ref in always or VERSION_BRANCH.match(ref):
             newest.setdefault((ref, family), []).append(cache)
+            last_use[ref] = max(last_use.get(ref, used(cache)), used(cache))
+    idle = {ref for ref, last in last_use.items() if ref not in always and now - last > IN_USE}
+    older = []
     for (ref, family), generations in newest.items():
+        if ref in idle:
+            doomed.extend((cache, f'{ref} is older than the development line and unused '
+                                  f'since {last_use[ref]:%Y-%m-%d}') for cache in generations)
+            continue
         generations.sort(key=lambda cache: cache['created_at'], reverse=True)
         for cache in generations[1:]:
             doomed.append((cache, f'{generations[0]["key"]} on {ref} is newer'))
+        if ref not in always:
+            older.append(generations[0])
+    gone = {cache['id'] for cache, _ in doomed}
+    total = sum(cache['size_in_bytes'] for cache in caches if cache['id'] not in gone)
+    for cache in sorted(older, key=used):
+        if total <= BUDGET:
+            break
+        doomed.append((cache, f'{cache["ref"]} is older than the development line, and the '
+                              f'kept caches exceed {BUDGET / 1e9:.0f} GB'))
+        total -= cache['size_in_bytes']
     return [(cache['id'], cache['key'], cache['ref'], cache['size_in_bytes'], reason)
             for cache, reason in doomed]
 
@@ -79,7 +109,7 @@ def main(argv):
               for cache in page['actions_caches']]
     branches = [branch['name'] for page in listed(f'repos/{repo}/branches?per_page=100') for branch in page]
     development = development_line(branches)
-    doomed = superseded(caches, development)
+    doomed = superseded(caches, development, datetime.now(timezone.utc))
     total = sum(cache['size_in_bytes'] for cache in caches)
     freed = sum(size for _, _, _, size, _ in doomed)
     print(f'development line: {development}; {len(caches)} caches, {total / 1e9:.1f} GB')
