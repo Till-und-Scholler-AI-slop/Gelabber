@@ -625,6 +625,26 @@ impl GelabberApp {
         // The first Tab stop of every page.
         let skip = skip_link(ui);
 
+        // A server that no longer supports this app: one notice, not a
+        // failure per page and action. A call ends with it: its bar is gone.
+        if self.client.with_state(|s| s.update_required) {
+            if self.call.with_state(|s| s.channel.is_some()) {
+                self.call.leave();
+            }
+            let mut app = AppCtx {
+                client: &self.client,
+                call: &self.call,
+                images: &self.images,
+                nav: &mut self.nav,
+                session: &mut self.session,
+                account_mail: self.account_mail,
+                toasts: &mut self.toasts,
+                public_pages: self.client.with_state(|s| s.public_pages.clone()),
+            };
+            screens::auth::update_required::show(ui, &mut app);
+            return;
+        }
+
         if self.session.status == SessionStatus::Unknown {
             let mut app = AppCtx {
                 client: &self.client,
@@ -1102,6 +1122,29 @@ mod tests {
             harness
                 .query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
                 .is_none()
+        );
+    }
+
+    /// A server that no longer supports this version (`426
+    /// update_required`) gets one notice with the download link in place
+    /// of the pages, not an error per action (GEL-419).
+    #[test]
+    fn a_server_that_refuses_this_version_asks_for_an_update() {
+        use egui_kittest::kittest::Queryable;
+        use testkit::{FakeApi, Reply, launcher, wait_for_label};
+        let _config = crate::platform::paths::testing::TempConfig::new("app-update-required");
+        let api = FakeApi::start(true, |_, _, _| Some(Reply::error(426, "update_required")));
+        let mut harness = launcher(&api, "/");
+        // The heading "Update nötig" is painted; its button is in the tree.
+        wait_for_label(&mut harness, "Herunterladen");
+        // Not the page for a server that does not answer.
+        assert!(harness.query_by_label("Jetzt erneut versuchen").is_none());
+        let recording = crate::platform::open_testing::Recording::start();
+        harness.get_by_label("Herunterladen").click();
+        harness.run_steps(2);
+        assert_eq!(
+            recording.opened(),
+            vec![crate::platform::update::latest_release_page()]
         );
     }
 

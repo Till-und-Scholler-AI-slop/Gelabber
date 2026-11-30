@@ -490,6 +490,10 @@ impl Task {
                 Ok(Err(Failure::Network)) => {}
                 Ok(Err(failure)) => {
                     tracing::warn!(?failure, "gateway upgrade refused");
+                    if let Failure::UpdateRequired = failure {
+                        // The server no longer supports this app: as a 426 on REST.
+                        self.http.report_update_required();
+                    }
                     refused = true;
                     (self.handler)(GatewayEvent::Refused(Some(failure.reason())));
                     slow = true;
@@ -750,6 +754,8 @@ enum Failure {
     Network,
     /// 401: the session is over.
     Unauthenticated,
+    /// 426: the server no longer supports this app's version.
+    UpdateRequired,
     /// Another 4xx, or the certificate was not accepted.
     Refused(String),
 }
@@ -762,6 +768,8 @@ impl Failure {
                 let status = response.status();
                 if status == 401 {
                     Self::Unauthenticated
+                } else if status == 426 {
+                    Self::UpdateRequired
                 } else if status.is_client_error() && status != 408 && status != 429 {
                     Self::Refused(format!("HTTP {}", status.as_u16())) // i18n-ok
                 } else {
@@ -781,6 +789,7 @@ impl Failure {
         match self {
             Self::Network => "network".into(),
             Self::Unauthenticated => "HTTP 401".into(),
+            Self::UpdateRequired => "HTTP 426".into(),
             Self::Refused(reason) => reason.clone(),
         }
     }
@@ -800,6 +809,11 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
     {
         request.headers_mut().insert("Cookie", value);
     }
+    // As on REST: the server reads the app's version from it (GEL-419).
+    request.headers_mut().insert(
+        "User-Agent",
+        tokio_tungstenite::tungstenite::http::HeaderValue::from_static(crate::http::USER_AGENT),
+    );
     let connector =
         crate::http::ws_connector().map_err(|e| Failure::Refused(format!("TLS: {e}")))?; // i18n-ok
     let connect =
@@ -1105,6 +1119,60 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, GatewayEvent::Refused(Some(reason)) if reason == "HTTP 401"))
         );
+        gateway.stop();
+    }
+
+    /// A server that no longer supports this version answers the upgrade
+    /// with 426, as REST: the hook runs (one notice, GEL-419). The upgrade
+    /// names the app as REST does, so the server can tell.
+    #[test]
+    fn an_upgrade_refused_for_the_version_asks_for_an_update() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (heads, upgrade) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let _ = heads.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let body = r#"{"error":"update_required","message":"…"}"#;
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 426 Upgrade Required\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let http = Http::new(&format!("http://{addr}")).unwrap();
+        let (refused, update) = std::sync::mpsc::channel();
+        http.set_update_required_hook(Arc::new(move || {
+            let _ = refused.send(());
+        }));
+        let signed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = signed_out.clone();
+        http.set_unauthenticated_hook(Arc::new(move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst)
+        }));
+        let gateway = Gateway::start(
+            runtime.handle(),
+            http,
+            GatewayConfig::default(),
+            Arc::new(|_| {}),
+        );
+        let head = upgrade.recv_timeout(Duration::from_secs(5)).unwrap();
+        let wanted = format!("user-agent: {}", crate::http::USER_AGENT);
+        assert!(
+            head.to_ascii_lowercase()
+                .contains(&wanted.to_ascii_lowercase()),
+            "{head}"
+        );
+        update.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!signed_out.load(std::sync::atomic::Ordering::SeqCst));
         gateway.stop();
     }
 

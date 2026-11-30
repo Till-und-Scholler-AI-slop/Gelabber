@@ -165,6 +165,7 @@ Web retry on CSRF failure (`client.ts:498-563`): when a non-GET answers `403` wi
 | `blocked` | 403 | You blocked this person. Unblock them to write. | v0.11 (#565, §5.4): `auth` `error.blocked` |
 | `dm_closed` | 403 | You can't send messages in this conversation. | v0.11: `auth` `error.dmClosed`; since v0.12 (#619) only for an edit of a message the blocker has seen; no longer sent since v0.13 (GEL-21). Clients keep the code for older servers |
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
+| `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | client-only `network` | 0 | Network error. | Keine Verbindung zum Server. |
 | client-only `timeout` | 0 | Request timed out. | Der Server antwortet nicht. Bitte noch einmal versuchen. |
 
@@ -321,6 +322,7 @@ An account may have no password (created through a provider). Its password login
 Every session records the device it was issued to, parsed from the `User-Agent` of the request that receives the session cookie (in `signed_in`: login, register, password change, verify-email, password reset, and a provider sign-in, where the desktop app's own `exchange`/`complete` request counts, not the system browser). Only the two codes are stored; the raw `User-Agent` is never stored or logged. A session from before v0.10 has `unknown`/`other` until its next renewal (§2.2, `session::touch`) fills them from that request; a known device is never overwritten.
 
 - **Native app:** `User-Agent: Gelabber-Desktop/{version} ({os})`, `{os}` one of `linux`, `windows`, `macos` (compile-time target) → `desktop` and that OS. Without the parenthesis (apps older than v0.10) → `desktop` / `other`.
+- **Supported versions** (v0.15, GEL-419, `client_version.rs`): every `/api` request and the `/ws` upgrade of an app whose `{version}` is older than the server's previous minor version (a v0.15 server: older than v0.14.0) is answered `426 update_required` before anything else. Requests without that `User-Agent`, and an app whose version does not start with `major.minor`, are answered as before; `/health`, `/ready` and `/metrics` are never refused. A `x.0` server refuses nothing. The header is a hint, not a security check.
 - **Browsers**, first match wins: `Edg/` → `edge`; `Firefox/` → `firefox`; `Chrome/` or `Chromium/` → `chrome`; `Safari/` without `Chrome` → `safari`; any other `Mozilla/…` → `browser`; anything else (or no header) → `unknown` / `other`.
 - **OS of a browser**, first match wins: `Android` → `android`; `iPhone`/`iPad`/`iPod` → `ios`; `Windows` → `windows`; `Mac OS X`/`Macintosh` → `macos`; `Linux`/`X11` → `linux`; else `other`.
 
@@ -1005,9 +1007,9 @@ Everything below works with today's backend; no bearer auth exists yet (planned 
 |---|---|
 | `Origin` header | Not checked on REST at all. On the `/ws` upgrade it is optional: absent → allowed; present → must be `http(s)://` + the request's `Host` (default ports ignored), `null` and non-ASCII refused, and with `API_COOKIE_SECURE=true` an `http://` origin is refused unless loopback (`gateway/mod.rs:75-117`). tokio-tungstenite sends no `Origin` by default — leave it out. |
 | `Referer`, `Sec-Fetch-*`, `Accept` | ignored by the API |
-| `User-Agent` | from v0.10 names the device in the account's device list (§2.4); send `Gelabber-Desktop/{version} ({os})` |
+| `User-Agent` | from v0.10 names the device in the account's device list (§2.4); from v0.15 an app older than the server supports gets `426 update_required`. Send `Gelabber-Desktop/{version} ({os})`, on the `/ws` upgrade too |
 | CSRF token format | the check only compares cookie and header; a client could set its own pair, but should use the server-issued token so `/api/auth/session` does not replace the cookie |
-| `Accept-Language` | only affects Klipy locale |
+| `Accept-Language` | affects the Klipy locale and the language of `update_required`'s `message` |
 
 ### 15.3 Request example (login from scratch)
 
