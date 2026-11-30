@@ -20,8 +20,16 @@ use uuid::Uuid;
 /// The `sig` frames about Lena that her observer saw.
 type Seen = Arc<Mutex<Vec<(SigKind, Option<TrackKind>)>>>;
 
+/// This tree's web/scripts/parity, where the seed writes its fixture.
 fn parity_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/scripts/parity")
+}
+
+/// The folder of the call.mjs that drives the web client the stack serves:
+/// GELABBER_PARITY_CALL_DIR for the previous minor's release, whose own
+/// call.mjs knows its client (desktop/live-stack.sh), else this tree's.
+fn call_dir() -> PathBuf {
+    std::env::var_os("GELABBER_PARITY_CALL_DIR").map_or_else(parity_dir, PathBuf::from)
 }
 
 /// call.mjs, ended with SIGTERM so the browsers leave cleanly.
@@ -30,15 +38,21 @@ struct People(std::process::Child);
 impl People {
     fn start(spec: &[&str]) -> Self {
         let mut child = std::process::Command::new("node")
-            .current_dir(parity_dir().join("../.."))
-            .arg(parity_dir().join("call.mjs"))
+            .current_dir(call_dir().join("../.."))
+            .arg(call_dir().join("call.mjs"))
+            .env("GELABBER_PARITY_FIXTURE", parity_dir().join("fixture.json"))
             .args(spec)
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("node call.mjs");
         let out = child.stdout.take().expect("stdout");
-        for line in BufReader::new(out).lines() {
-            let line = line.expect("call.mjs output");
+        let mut lines = BufReader::new(out).lines();
+        loop {
+            // call.mjs ending first means someone did not get into the call.
+            let line = lines
+                .next()
+                .expect("call.mjs ended before everyone was in the call")
+                .expect("call.mjs output");
             eprintln!("call.mjs: {line}");
             if line.contains("in the call") {
                 break;
@@ -81,7 +95,7 @@ fn signed_in(base: &str, email: &str, password: &str, server: Uuid) -> Client {
 }
 
 #[test]
-#[ignore = "needs the seeded stack (GELABBER_TEST_SERVER) and call.mjs; GEL-376 decides where it runs"]
+#[ignore = "needs the seeded stack (GELABBER_TEST_SERVER) and call.mjs; runs in e2e-extended.yml after merges (GEL-376)"]
 fn lena_joins_sofa_with_jonas_and_mira() {
     let base =
         std::env::var("GELABBER_TEST_SERVER").expect("GELABBER_TEST_SERVER, the seeded stack");
@@ -169,6 +183,16 @@ fn lena_joins_sofa_with_jonas_and_mira() {
     wait("unmuted for the others", Duration::from_secs(10), || {
         seat_of_lena().is_some_and(|o| !o.muted)
     });
+    call.set_deafened(true);
+    wait("deafened for the others", Duration::from_secs(10), || {
+        seat_of_lena().is_some_and(|o| o.deafened)
+    });
+    call.set_deafened(false);
+    wait(
+        "hearing again for the others",
+        Duration::from_secs(10),
+        || seat_of_lena().is_some_and(|o| !o.deafened && !o.muted),
+    );
 
     // Jonas' camera arrives as frames.
     wait("Jonas' camera", Duration::from_secs(20), || {
