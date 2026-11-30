@@ -152,14 +152,36 @@ On every (re)open (`client.ts:400-422`), in this order:
 Frames sent while no socket is open are dropped silently (`client.ts:284-290`);
 everything needed is re-sent on open.
 
-### 1.5 Server-side close reasons (no close frame payload, no error frame unless noted)
+### 1.5 Server-side close reasons (no error frame unless noted)
 
-`backend/api/src/gateway/conn.rs:87-222`: session revoked/expired (v0.10: also when
+`backend/api/src/gateway/conn.rs` (`run`): session revoked/expired (v0.10: also when
 an operator disables the account, after which the reconnect gets 401); session lock or
 ACL recheck failed; 30 s silence; outbound queue overflow; client Close; send
-timeout (1 s per write). The server sends `Message::Close(None)`. The client
-treats every close identically → reconnect (§1.4). A 401 on reconnect (logged
-out elsewhere) is not special-cased by the gateway; REST 401s drive logout.
+timeout (1 s per write). The server sends `Message::Close(None)`, with two
+exceptions: a restart sends code `1012` reason `restart`, and (v0.15, GEL-83) a
+socket whose session ended sends code **`4401`** with the reason why:
+
+| Reason | Cause |
+|---|---|
+| `expired` | the idle window or the absolute TTL ran out, or no other reason is known (a lost Redis note, see below) |
+| `signed_out` | a logout, "sign out everywhere" (`POST /api/auth/logout-all`), the signed-in devices list (`DELETE /api/auth/sessions/{id}`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account |
+| `password_changed` | `POST /api/auth/password` or a password reset (`/password-reset/confirm`) |
+| `disabled` | an operator disabled the account |
+| `deleted` | the account was deleted |
+
+The API process that revokes a session closes its own sockets at once and
+stores the reason in Redis (`gb:session:end:<session fingerprint>`, 10 min);
+sockets on other API processes read it there once their check finds the
+session gone. Without it they say `disabled` or `deleted` from the account
+row, else `expired`. A session never ends while one of its sockets holds a
+voice seat (`docs/native/protocol-rest-auth.md` §1.3, "Voice seat hold").
+
+The client reconnects after every close (§1.4), `4401` included: a cookie that
+another sign-in in the same browser replaced carries on. A `4401` reason is
+kept until the 401 that follows (handshake or REST) signs the client out, and
+the sign-in page then says why (`/login?reason=<reason>`); a socket that
+opens again forgets it, and a 401 without one shows `expired`. Older clients
+treat `4401` like any other close. REST 401s still drive the logout.
 
 ---
 
@@ -557,13 +579,16 @@ Client (`web/src/ws/idlePresence.ts`, `web/src/ws/useLive.ts`; native:
 | Constant | Value |
 |---|---|
 | `CLIENT_IDLE_MS` | 300 000 (5 min) |
+| `BROWSER_IDLE_MS` (web only) | 900 000 (15 min) |
 | `PRESENCE_PULSE_MS` | 10 000 |
-| `CALL_PULSE_MS` | 60 000 |
+| `ONLINE_PULSE_MS` (native: `CALL_PULSE`) | 60 000 |
 | activity events | `pointerdown`, `keydown`, `mousemove` (not visibility) |
 
-- On sign-in and on each activity event: if idle → send `{"op":"p","st":"o"}`; else send it at most every 10 s. Re-arm a 5 min timer that sends `{"op":"p","st":"i"}` once.
-- In a voice channel and not deafened (#566): never send `i`; send `{"op":"p","st":"o"}` at once if idle, then every 60 s. Leaving or deafening re-arms the 5 min timer from that moment.
+- On sign-in and on each activity event: if idle → send `{"op":"p","st":"o"}`; else send it at most every 10 s. Re-arm a timer that sends `{"op":"p","st":"i"}` once: 5 min in the native app, 15 min in the web (GEL-105; a browser tab cannot see input in other programs).
+- In a voice channel and not deafened (#566): never send `i`; send `{"op":"p","st":"o"}` at once if idle, then every 60 s. Leaving or deafening re-arms the timer from that moment.
 - Native app only: input anywhere on the computer counts as activity (system idle time read every 30 s: Windows `GetLastInputInfo`, Wayland `ext-idle-notify-v1`, X11 MIT-SCREEN-SAVER, GNOME `org.gnome.Mutter.IdleMonitor`; without one, window input only). `f` (in front) still follows window input alone.
+- Web only (GEL-105): input in one tab counts for every tab of the account in that browser (`BroadcastChannel` `gelabber:input:<user>`, at most one message per 10 s; `web/src/ws/inputShare.ts`). A tab that hears another tab's input re-arms its timer and sends `o` only if it was idle. While online without own input the web repeats `o` every 60 s, so the server's own 5 min timer (`API_WS_IDLE_MS`) does not mark the socket idle first.
+- Web only, opt-in (Settings → Benachrichtigungen → Abwesend; `web/src/presence/systemIdle.ts`): where the browser has `IdleDetector` and the user allowed it on a click, its `userState` decides instead of the timer: `idle` (5 min threshold) sends `i`, `active` sends `o` if idle. Without the permission it falls back to the 15 min timer.
 - Store `byServer[s][u] = st`; `x` deletes the key. Snapshot replaces the server's map (dropping `x`). Unknown user ⇒ `x`.
 - Member list groups (`live.ts:157-177`): order `o` "Online" (with `d`), `i` "Abwesend", `x` "Offline"; each sorted by `name.localeCompare(b, "de")`; empty groups hidden.
 - Wire form: `sendPresence("o")` sends `{"op":"p","st":"o"}`, `sendPresence("i")` sends `{"op":"p","st":"i"}` (`client.ts:292-294`); frames while the socket is closed are dropped.
