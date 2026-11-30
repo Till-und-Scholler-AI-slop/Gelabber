@@ -309,7 +309,8 @@ impl Client {
     pub(crate) fn signed_out_by_server(&self) {
         let this = self.clone();
         let epoch = self.epoch();
-        self.runtime().spawn(async move {
+        // Counted in `busy` like other work, and repainted when done.
+        self.spawn(async move {
             // A deletion on its way ends the session itself, and says so.
             let deleting =
                 this.with_state(|s| matches!(s.op("delete_account"), Some(OpState::Pending)));
@@ -3269,11 +3270,14 @@ mod tests {
         );
     }
 
-    /// GEL-422: a request of a signed-out account whose 401 comes back
-    /// after the next account signed in leaves that account signed in; a
-    /// 401 to the next account's own request still ends its session.
-    #[test]
-    fn a_late_401_of_a_signed_out_account_spares_the_next_one() {
+    /// Request lines with the Cookie header the stand-in got for each.
+    type Seen = Arc<parking_lot::Mutex<Vec<(String, String)>>>;
+
+    /// A stand-in API for the late-401 tests: the session and sign-out
+    /// answer, the request whose line starts with `held` waits for the
+    /// returned sender, and every other request answers 401. It keeps each
+    /// request line with the Cookie header the server got.
+    fn held_stub(held: &'static str) -> (std::net::SocketAddr, Seen, std::sync::mpsc::Sender<()>) {
         use std::io::{Read, Write};
         use std::sync::mpsc;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3303,7 +3307,7 @@ mod tests {
                     } else if line.starts_with("POST /api/auth/logout ") {
                         ("200 OK", r#"{"csrf_token":"n"}"#)
                     } else {
-                        if line.starts_with("GET /api/slow ") {
+                        if line.starts_with(held) {
                             let _ = gate.lock().recv();
                         }
                         (
@@ -3321,6 +3325,15 @@ mod tests {
                 });
             }
         });
+        (addr, seen, release)
+    }
+
+    /// GEL-422: a request of a signed-out account whose 401 comes back
+    /// after the next account signed in leaves that account signed in; a
+    /// 401 to the next account's own request still ends its session.
+    #[test]
+    fn a_late_401_of_a_signed_out_account_spares_the_next_one() {
+        let (addr, seen, release) = held_stub("GET /api/slow ");
         let client = Client::new(&format!("http://{addr}")).unwrap();
         // The client's own hook, counting the 401s the HTTP layer reports;
         // it reports before the request's answer is handed back.
@@ -3384,6 +3397,36 @@ mod tests {
             client.with_state(|s| s.session_expired)
         });
         assert!(client.with_state(|s| s.me().is_none()));
+    }
+
+    /// GEL-422: account A asks for its deletion, signs out and B signs in
+    /// before the deletion's 401 comes back: that 401 was A's, and B stays
+    /// signed in.
+    #[test]
+    fn a_late_401_of_a_deletion_spares_the_next_account() {
+        let (addr, seen, release) = held_stub("DELETE /api/me ");
+        let client = Client::new(&format!("http://{addr}")).unwrap();
+        client.http().restore_session_cookie("a");
+        signed_in(&client, Uuid::from_u128(5));
+        client.delete_account(DeleteConfirmation::Password("pw".into()));
+        wait("deletion not sent", || {
+            seen.lock()
+                .iter()
+                .any(|(line, _)| line.starts_with("DELETE /api/me "))
+        });
+        client.logout();
+        wait("not signed out", || {
+            client.with_state(|s| matches!(s.op("logout"), Some(OpState::Done)))
+        });
+        client.http().restore_session_cookie("b");
+        signed_in(&client, Uuid::from_u128(6));
+        release.send(()).unwrap();
+        // The deletion's task and whatever it starts are done.
+        wait("the deletion's answer", || !client.busy());
+        client.with_state(|s| {
+            assert!(s.me().is_some(), "B was signed out");
+            assert!(!s.session_expired);
+        });
     }
 
     /// A deletion that went through signs this client out and asks the
