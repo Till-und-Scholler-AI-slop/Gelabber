@@ -3456,8 +3456,10 @@ mod tests {
         sent.lock().clear();
         client.voice_join_flags(server, channel, Some((false, true)));
         client.set_voice_deafened(false);
-        wait_for(5);
-        std::thread::sleep(Duration::from_millis(50));
+        // The leave goes through the same queue: once it is sent, nothing
+        // the join or the undeafen asked for is still on its way.
+        client.voice_leave();
+        wait_for(6);
         assert_eq!(
             *sent.lock(),
             [
@@ -3466,6 +3468,7 @@ mod tests {
                 (SigKind::D, Some(true)),
                 (SigKind::M, Some(false)),
                 (SigKind::D, Some(false)),
+                (SigKind::L, None),
             ]
         );
         let me = client.with_state(|s| s.voice_self);
