@@ -221,7 +221,7 @@ the same way (so a presence snapshot keyed by the DM id arrives; ignore or store
 | 0' | `{"op":"err","e":"server_blocked","s":S,"c":C}` and **stop** | v0.10: the caller is a member, but an operator blocked S (REST answers `403 server_blocked`) |
 | 1 | zero or more `{"op":"e",…}` | resume replay: contiguous events `n+1 ..= head` |
 | 1' | `{"op":"gap","s":S,"c":C,"ep":E}` | resume impossible (see §2.3) — instead of 1 |
-| 2 | `{"op":"ok","s":S,"c":C,"n":HEAD,"ep":E}` | always (`c` omitted for server topic) |
+| 2 | `{"op":"ok","s":S,"c":C,"n":HEAD,"ep":E,"v":VERSION}` | always (`c` omitted for server topic; `v`, the server's version, from v0.15) |
 | 3 | buffered live `e` frames that arrived during catch-up with `n > HEAD` (dups dropped); or `{"op":"resync"}` if any of them carries another epoch | |
 | 4 | `{"op":"p","s":S,"snap":[{"u":U,"st":"o"},…]}` | always — presence snapshot of S |
 | 5 | `{"op":"sig","t":"r","s":S,"snap":[{"u":U,"c":C,"m":true,"s":true},…]}` | always — voice occupancy snapshot of S, without seats in channels limited to roles the user does not hold |
@@ -289,7 +289,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | op | Exact JSON shape (omitted keys shown in [brackets]) | Notes | Ref |
 |---|---|---|---|
 | `h` | `{"op":"h"}` | heartbeat, reply `h` | `protocol.rs:434-435,858-861` |
-| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>"]}` | subscribe ack with head seq. `ep` is always present from the subscribe path | `protocol.rs:436-444,550-557` |
+| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>",]["v":"0.15.0"]}` | subscribe ack with head seq. `ep` is always present from the subscribe path. `v` (v0.15, GEL-283) is the server's version, so a socket that comes back after an upgrade learns of it; older servers omit it | `protocol.rs:436-444,550-557` |
 | `e` | `{"op":"e","t":"c","s":"<uuid>",["c":"<uuid>",]"n":7,["ep":"<uuid>",]["i":"<uuid>",]["d":{…},]["r":123]}` | sequenced event, see §4. Key order on the wire: `op,t,s,c,n,ep,i,d,r` | `protocol.rs:445-460,537-548` |
 | `gap` | `{"op":"gap","s":"<uuid>",["ep":"<uuid>",]["c":"<uuid>"]}` | resume impossible / epoch changed → refetch via REST | `protocol.rs:461-468` |
 | `resync` | `{"op":"resync"}` | resubscribe everything, rediscover lists | `protocol.rs:430-431` |

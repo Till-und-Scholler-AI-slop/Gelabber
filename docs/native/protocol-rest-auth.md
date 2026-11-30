@@ -249,7 +249,7 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 
 ### 2.2 Auth endpoints
 
-`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool }`. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
+`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string }`. `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
 `User` (`auth/user.rs:11-38`, flattened card): see §3.1.
 
 | Method & path | Web caller | Request | Success | Errors |

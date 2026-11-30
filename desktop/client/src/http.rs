@@ -250,6 +250,9 @@ pub struct Http {
     /// Server clock minus local clock in ms, from each `Date` header.
     clock_offset: Arc<AtomicI64>,
     unauthenticated: Arc<RwLock<Option<Hook>>>,
+    /// The version the server named last (`server_version`, the `ok`
+    /// frame's `v`); `None` from servers before v0.15.
+    server_version: Arc<RwLock<Option<String>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
 }
@@ -316,6 +319,7 @@ impl Http {
             csrf: Arc::new(RwLock::new(None)),
             clock_offset: Arc::new(AtomicI64::new(0)),
             unauthenticated: Arc::new(RwLock::new(None)),
+            server_version: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
         })
     }
@@ -676,6 +680,9 @@ impl Http {
         if let Some(token) = session.get("csrf_token").and_then(|t| t.as_str()) {
             *self.csrf.write() = Some(token.to_owned());
         }
+        if let Some(version) = session.get("server_version").and_then(|v| v.as_str()) {
+            self.note_server_version(version);
+        }
         Ok(session)
     }
 
@@ -856,11 +863,32 @@ impl Http {
         if !bytes.windows(10).any(|w| w == b"csrf_token") {
             return;
         }
-        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes)
-            && let Some(token) = value.get("csrf_token").and_then(|t| t.as_str())
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            return;
+        };
+        if let Some(token) = value.get("csrf_token").and_then(|t| t.as_str())
             && !token.is_empty()
         {
             *self.csrf.write() = Some(token.to_owned());
+        }
+        // Session answers name the server's version (GEL-283).
+        if let Some(version) = value.get("server_version").and_then(|v| v.as_str()) {
+            self.note_server_version(version);
+        }
+    }
+
+    /// The version the server named last; `None` before it named one.
+    pub fn server_version(&self) -> Option<String> {
+        self.server_version.read().clone()
+    }
+
+    pub(crate) fn note_server_version(&self, version: &str) {
+        if version.trim().is_empty() {
+            return;
+        }
+        let mut current = self.server_version.write();
+        if current.as_deref() != Some(version) {
+            *current = Some(version.to_owned());
         }
     }
 
@@ -1126,6 +1154,45 @@ mod tests {
             }
         });
         (format!("http://{addr}"), seen)
+    }
+
+    /// The session answer names the server's version (GEL-283); a server
+    /// from before v0.15 names none, and none is made up.
+    #[test]
+    fn the_session_answer_names_the_server_version() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let answer = |body: &'static str| {
+            move |_: &str| {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .into_bytes()
+            }
+        };
+        let (old, _) = serve(answer(r#"{"user":null,"csrf_token":"c","operator":false}"#));
+        let http = Http::new(&old).unwrap();
+        runtime.block_on(http.session()).unwrap();
+        assert_eq!(http.server_version(), None);
+        let (new, _) = serve(answer(
+            r#"{"user":null,"csrf_token":"c","operator":false,"server_version":"0.15.0"}"#,
+        ));
+        let http = Http::new(&new).unwrap();
+        runtime.block_on(http.session()).unwrap();
+        assert_eq!(http.server_version().as_deref(), Some("0.15.0"));
+        // Any other answer that carries a session, a sign-in say.
+        let (login, _) = serve(answer(
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1"}"#,
+        ));
+        let http = Http::new(&login).unwrap();
+        runtime
+            .block_on(http.request::<_, serde_json::Value>(
+                Method::POST,
+                "/auth/login",
+                Some(&serde_json::json!({})),
+            ))
+            .unwrap();
+        assert_eq!(http.server_version().as_deref(), Some("0.16.1"));
     }
 
     fn ok_body(len: usize) -> Vec<u8> {

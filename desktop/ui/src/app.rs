@@ -684,6 +684,8 @@ impl GelabberApp {
             screens::shell::connection::show(ui, gelabber_client::GatewayStatus::Idle, None);
         }
         logout_failed(ui, &self.client, signed_in);
+        // This app and the server too far apart: who has to update.
+        screens::shell::version_notice::show(&ctx, &self.client);
         // A file choice that no desktop chooser took: the path field.
         crate::platform::files::show_in_app(&ctx);
         // Where a save went, or why it did not.
@@ -1054,6 +1056,95 @@ mod tests {
                 .query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
                 .is_none()
         );
+    }
+
+    /// The app on a stand-in API whose session answer names `version`
+    /// (signed out), at the login page.
+    fn on_server_of_version(
+        version: Option<&'static str>,
+        config: &str,
+    ) -> (
+        crate::platform::paths::testing::TempConfig,
+        testkit::FakeApi,
+        egui_kittest::Harness<'static, crate::setup::Launcher>,
+    ) {
+        use testkit::{FakeApi, Reply, launcher};
+        let config = crate::platform::paths::testing::TempConfig::new(config);
+        let api = FakeApi::start(false, move |method, path, _| {
+            let mut session =
+                serde_json::json!({"user": null, "csrf_token": "csrf", "operator": false});
+            if let Some(version) = version {
+                session["server_version"] = version.into();
+            }
+            (method == "GET" && path == "/auth/session").then(|| Reply::json(session))
+        });
+        let harness = launcher(&api, "/login");
+        (config, api, harness)
+    }
+
+    /// A server more than one minor version ahead: the app says it is too
+    /// old and leads to the download (GEL-283).
+    #[test]
+    fn an_app_too_old_for_its_server_says_so() {
+        use egui_kittest::kittest::Queryable;
+        let (_config, _api, mut harness) = on_server_of_version(Some("99.0.0"), "app-version-old");
+        testkit::wait_for_label(&mut harness, "Herunterladen");
+        assert!(
+            harness
+                .query_by_label_contains("Diese App ist zu alt für diesen Server")
+                .is_some()
+        );
+        let recording = crate::platform::open_testing::Recording::start();
+        harness.get_by_label("Herunterladen").click();
+        harness.run_steps(2);
+        assert_eq!(
+            recording.opened(),
+            vec![crate::platform::update::latest_release_page()]
+        );
+        // "Später" puts it away.
+        harness.get_by_label("Später").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Herunterladen").is_none());
+    }
+
+    /// A server more than one minor version behind: the server has to
+    /// update, so there is nothing to download.
+    #[test]
+    fn a_server_too_old_for_its_app_says_so() {
+        use egui_kittest::kittest::Queryable;
+        let (_config, _api, mut harness) =
+            on_server_of_version(Some("0.1.0"), "app-version-server-old");
+        testkit::wait_for_label(&mut harness, "Später");
+        assert!(
+            harness
+                .query_by_label_contains("Dieser Server ist zu alt für diese App")
+                .is_some()
+        );
+        assert!(harness.query_by_label("Herunterladen").is_none());
+    }
+
+    /// A server of a supported version, or one from before v0.15 that
+    /// names none: no notice.
+    #[test]
+    fn a_supported_or_unnamed_server_version_shows_nothing() {
+        use egui_kittest::kittest::Queryable;
+        for (version, config) in [
+            (
+                Some(gelabber_client::version::APP_VERSION),
+                "app-version-same",
+            ),
+            (None, "app-version-none"),
+        ] {
+            let (_config, api, mut harness) = on_server_of_version(version, config);
+            testkit::wait_for(&mut harness, "the login page", |h| {
+                h.query_by_label("Anmelden").is_some()
+            });
+            testkit::eventually("the session answer", || {
+                api.seen.lock().iter().any(|r| r == "GET /auth/session")
+            });
+            harness.run_steps(4);
+            assert!(harness.query_by_label("Später").is_none(), "{version:?}");
+        }
     }
 
     /// The click on "Abmelden" runs in a frame whose page session is still

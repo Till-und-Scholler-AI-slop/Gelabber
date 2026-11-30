@@ -64,6 +64,11 @@ crate::strings! {
     update_restart = "Neu starten" | "Restart";
     update_download = "Herunterladen" | "Download";
     update_later = "Später" | "Later";
+    // This app and the server more than one minor version apart (GEL-283).
+    version_app_too_old = "Diese App ist zu alt für diesen Server. Lade die neue Version herunter."
+        | "This app is too old for this server. Download the new version.";
+    version_server_too_old = "Dieser Server ist zu alt für diese App. Manches geht vielleicht nicht, bis er aktualisiert ist."
+        | "This server is too old for this app. Some things may not work until it is updated.";
 
     // The tray (native only).
     tray_unread = "Gelabber: ungelesene Nachrichten" | "Gelabber: unread messages";

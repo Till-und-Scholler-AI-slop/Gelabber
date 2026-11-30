@@ -5,6 +5,7 @@
 import type { SessionStamp } from "../auth/scope.ts";
 import type { User } from "../auth/types.ts";
 import { randomUuid } from "../lib/uuid.ts";
+import { reportServerVersion } from "../serverVersion.ts";
 import { isUser, reportMalformed } from "./shapes.ts";
 
 export type FieldCode =
@@ -848,6 +849,9 @@ function rememberCsrf(payload: unknown): void {
     typeof payload.csrf_token === "string"
   ) {
     csrfToken = payload.csrf_token;
+    // Session answers name the server's version (GEL-283).
+    if ("server_version" in payload)
+      reportServerVersion(payload.server_version);
   }
 }
 

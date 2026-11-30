@@ -1973,6 +1973,9 @@ pub enum ServerFrame {
         n: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ep: Option<Uuid>,
+        /// The server's version, from v0.15 (GEL-283).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v: Option<String>,
     },
     #[serde(rename = "e")]
     Event(EventFrame),

@@ -1,0 +1,76 @@
+//! Which side has to update (GEL-283). The server names its version in the
+//! session answer (`server_version`) and in each gateway `ok` frame (`v`);
+//! a desktop app and a server may be one minor version apart either way
+//! (AGENTS.md, "Supported versions"). A server from before v0.15 names
+//! none: then nothing is said.
+
+/// This app's version.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// More than one minor version apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VersionGap {
+    /// "Diese App ist zu alt für diesen Server": the app has to update.
+    AppTooOld,
+    /// "Dieser Server ist zu alt für diese App": the server has to.
+    ServerTooOld,
+}
+
+/// `major.minor` at the start of `version` (`0.15.2`, `v0.15.0-rc.1`).
+fn minor_of(version: &str) -> Option<(u64, u64)> {
+    let mut parts = version.trim().trim_start_matches('v').splitn(3, '.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts
+        .next()?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()?;
+    Some((major, minor))
+}
+
+/// Whether `app` and `server` are more than one minor version apart, and
+/// which is behind. `None` when either version cannot be read.
+pub fn gap(app: &str, server: &str) -> Option<VersionGap> {
+    let (app, server) = (minor_of(app)?, minor_of(server)?);
+    let behind =
+        |old: (u64, u64), new: (u64, u64)| old.0 < new.0 || (old.0 == new.0 && old.1 + 1 < new.1);
+    if behind(app, server) {
+        Some(VersionGap::AppTooOld)
+    } else if behind(server, app) {
+        Some(VersionGap::ServerTooOld)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_minor_version_apart_either_way_is_fine() {
+        for (app, server) in [
+            ("0.15.0", "0.15.3"),
+            ("0.15.0", "0.14.1"),
+            ("0.14.1", "0.15.0"),
+            ("v0.15.0", "0.16.0-rc.1"),
+        ] {
+            assert_eq!(gap(app, server), None, "{app} {server}");
+        }
+    }
+
+    #[test]
+    fn further_apart_says_who_has_to_update() {
+        assert_eq!(gap("0.13.2", "0.15.0"), Some(VersionGap::AppTooOld));
+        assert_eq!(gap("0.17.0", "0.15.0"), Some(VersionGap::ServerTooOld));
+        assert_eq!(gap("0.99.0", "1.0.0"), Some(VersionGap::AppTooOld));
+        assert_eq!(gap("1.0.0", "0.99.0"), Some(VersionGap::ServerTooOld));
+    }
+
+    #[test]
+    fn an_unreadable_version_says_nothing() {
+        assert_eq!(gap("0.15.0", "custom"), None);
+        assert_eq!(gap("dev", "0.15.0"), None);
+    }
+}

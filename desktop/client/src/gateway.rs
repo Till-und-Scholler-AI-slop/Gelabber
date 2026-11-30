@@ -682,7 +682,11 @@ impl Task {
     fn on_frame(&self, frame: ServerFrame) -> Vec<ClientFrame> {
         match frame {
             ServerFrame::Heartbeat => return vec![ClientFrame::Heartbeat],
-            ServerFrame::Ok { s, c, n, ep } => {
+            ServerFrame::Ok { s, c, n, ep, v } => {
+                // A socket back after an upgrade learns of it here.
+                if let Some(version) = v {
+                    self.http.note_server_version(&version);
+                }
                 let topic = Topic { s, c };
                 let gap = self.shared.cursors.lock().on_ok(topic, n, ep);
                 if gap {
@@ -1065,6 +1069,42 @@ mod tests {
         gateway.stop();
         let opens = opens.load(Ordering::SeqCst);
         assert!((2..10).contains(&opens), "{opens} opens in 1.5 s");
+    }
+
+    /// A socket that comes back after an upgrade learns the server's
+    /// version from the subscribe ack (GEL-283).
+    #[test]
+    fn the_subscribe_ack_names_the_server_version() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        runtime.spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                if let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await {
+                    let ok = r#"{"op":"ok","s":"00000000-0000-0000-0000-000000000001","n":0,"v":"0.15.2"}"#;
+                    let _ = socket.send(WsMessage::text(ok)).await;
+                    // Held open until the test ends.
+                    while socket.next().await.is_some() {}
+                }
+            }
+        });
+        let http = Http::new(&format!("http://{addr}")).unwrap();
+        assert_eq!(http.server_version(), None);
+        let gateway = Gateway::start(
+            runtime.handle(),
+            http.clone(),
+            GatewayConfig::default(),
+            Arc::new(|_| {}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while http.server_version().is_none() {
+            assert!(Instant::now() < deadline, "no version from the ack");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(http.server_version().as_deref(), Some("0.15.2"));
+        gateway.stop();
     }
 
     /// An `ok` does not make a socket healthy: the server confirms one

@@ -18,6 +18,7 @@ import {
   resumeFrame,
   topicKey,
 } from "./protocol.ts";
+import { reportServerVersion } from "../serverVersion.ts";
 
 export type GatewayStatus = "idle" | "connecting" | "open" | "reconnecting";
 
@@ -538,6 +539,7 @@ export class Gateway {
         this.send({ op: "h" });
         return;
       case "ok": {
+        reportServerVersion(frame.v);
         const key = topicKey(frame);
         const current = this.gaps.get(key) ?? this.cursors.get(key);
         if (frame.ep && current && frame.ep !== current.ep) {
