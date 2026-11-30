@@ -98,6 +98,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         }
     }
     let active = sync.doc.active.clone();
+    // Not loaded yet, or stuck on a change the server did not take: the
+    // cards cannot be chosen and say so (GEL-447), as the web's disabled
+    // radios. Not while a choice saves: that would drop the keyboard focus
+    // that just picked it, and the click waits for the save instead.
+    let unavailable = !sync.ready && !sync.saving;
     let gap = 12.0;
     let width = ui.available_width().min(640.0);
     let card_w = (width - 2.0 * gap) / 3.0;
@@ -131,7 +136,17 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         // (all of them while none is), the arrows choose the next.
         let none_checked = !MODES.iter().any(|m| m.0 == active);
         let stop = checked || none_checked || ui.memory(|m| m.has_focus(wid));
-        let response = ui.interact(rect, wid, if stop { Sense::click() } else { Sense::CLICK });
+        let sense = if stop { Sense::click() } else { Sense::CLICK };
+        // Disabled, the card still takes the pointer (and drops its click),
+        // as the web's disabled radio inside its label does.
+        let response = ui
+            .scope(|ui| {
+                if unavailable {
+                    ui.disable();
+                }
+                ui.interact(rect, wid, sense)
+            })
+            .inner;
         if response.has_focus() {
             // The arrows are the group's, not egui's spatial focus moves.
             let arrows = egui::EventFilter {
@@ -154,9 +169,12 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         }
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::RadioButton, true, checked, label)
+            egui::WidgetInfo::selected(egui::Role::RadioButton, !unavailable, checked, label)
         });
-        let fill = eased(ui.ctx(), wid, response.hovered(), c.panel, c.hover);
+        // egui says no hover for a disabled widget; the web's card keeps its
+        // `:hover` and shows `cursor: not-allowed`.
+        let pointed = response.hovered() || (unavailable && response.contains_pointer());
+        let fill = eased(ui.ctx(), wid, pointed, c.panel, c.hover);
         let painter = ui.painter();
         if response.has_focus() && keyboard_focus(ui.ctx()) {
             focus_ring(painter, rect, theme.radius.md, &theme);
@@ -222,15 +240,24 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 [true; 4],
             );
         }
-        controls::radio_mark(ui, pos2(rect.left() + 13.0, rect.top() + 78.0), checked);
+        controls::radio_mark_of(
+            ui,
+            pos2(rect.left() + 13.0, rect.top() + 78.0),
+            checked,
+            unavailable,
+        );
         let x = rect.left() + 43.0;
         Block::single(ui, label, text::UI, c.text).paint(ui.painter(), pos2(x, rect.top() + 77.0));
         Block::single(ui, &hint, text::META, c.muted).paint(
             ui.painter(),
             pos2(x, rect.top() + 77.0 + text::UI.line_px() + 2.0),
         );
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if pointed {
+            ui.ctx().set_cursor_icon(if unavailable {
+                egui::CursorIcon::NotAllowed
+            } else {
+                egui::CursorIcon::PointingHand
+            });
         }
         if response.clicked() && !checked && !sync.saving && sync.ready {
             themes::change(ui.ctx(), app, themes::Op::Apply(id.to_string()));
@@ -559,7 +586,7 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, card_w: f32) {
 
 #[cfg(test)]
 mod tab_tests {
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use gelabber_i18n::Locale;
     use serde_json::json;
 
@@ -671,6 +698,83 @@ mod tab_tests {
         assert_eq!(super::prefs::get(&harness.ctx).locale, Some(Locale::De));
     }
 
+    /// While the account's theme document is not loaded, the cards say they
+    /// cannot be chosen, and a click on one does nothing; once it loaded, a
+    /// click chooses (GEL-447). The document fails with the workspace, and
+    /// its reload waits until the test lets it answer.
+    #[test]
+    fn the_cards_cannot_be_chosen_until_the_themes_load() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("appearance-themes-load");
+        let release = Arc::new(AtomicBool::new(false));
+        let (held, loads) = (release.clone(), Arc::new(AtomicUsize::new(0)));
+        let counted = loads.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/me/themes") if counted.fetch_add(1, Ordering::SeqCst) == 0 => {
+                Some(Reply::error(500, "internal"))
+            }
+            ("GET", "/me/themes") => {
+                while !held.load(Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                workspace(method, path)
+            }
+            ("PUT", "/me/themes") => Some(Reply::json(serde_json::from_str(body).unwrap())),
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, "/settings/darstellung");
+        let light = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.get_by_label("Hell").accesskit_node().is_disabled()
+        };
+        // The workspace came without the document.
+        wait_for_label(&mut harness, "Erneut versuchen");
+        assert!(
+            light(&harness),
+            "a card looks choosable without the document"
+        );
+        // Its reload is on its way: a click on a card does nothing.
+        crate::app::testkit::click_now(&mut harness, "Erneut versuchen", |h| {
+            h.query_by_label("Erneut versuchen")
+                .map(crate::app::testkit::id_of)
+        });
+        wait_for(&mut harness, "the reload", |_| {
+            loads.load(Ordering::SeqCst) >= 2
+        });
+        assert!(
+            light(&harness),
+            "a card looks choosable while the document loads"
+        );
+        // The pointer presses on it, as a user's does: a disabled card is
+        // no click target for the test kit's click.
+        let centre = harness.get_by_label("Hell").rect().center();
+        harness.hover_at(centre);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: centre,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.run_steps(2);
+        }
+        // A choice would check the card in the frame of the click.
+        let checked = harness.get_by_label("Hell").accesskit_node().toggled();
+        assert_eq!(checked, Some(egui::accesskit::Toggled::False));
+        assert_eq!(
+            harness.output().platform_output.cursor_icon,
+            egui::CursorIcon::NotAllowed
+        );
+        // Loaded: the card can be chosen, and the choice is saved.
+        release.store(true, Ordering::Relaxed);
+        wait_for(&mut harness, "the document", |h| !light(h));
+        click(&mut harness, "Hell");
+        wait_for_label(&mut harness, "Gespeichert.");
+        assert!(api.saw("PUT /me/themes"));
+    }
+
     /// The area's heading holds the focus on arrival, then the controls
     /// are named Tab stops, each radio group once (the checked radio, the
     /// chosen chip), as the browser has them; the radio marks inside the
@@ -680,11 +784,12 @@ mod tab_tests {
         let _config = TempConfig::new("appearance-tab");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/settings/darstellung");
-        // The account's document decides which radio is checked.
-        wait_for(&mut harness, "the theme document", |_| {
-            api.saw("GET /me/themes")
+        // The account's document decides which radio is checked, and the
+        // cards take no focus before it is there.
+        wait_for(&mut harness, "the theme document", |h| {
+            h.query_by_label("Dunkel")
+                .is_some_and(|n| !n.accesskit_node().is_disabled())
         });
-        harness.run_steps(20);
         let mut order = Vec::new();
         for _ in 0..30 {
             harness.key_press(egui::Key::Tab);
