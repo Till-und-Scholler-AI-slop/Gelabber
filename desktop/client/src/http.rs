@@ -3,7 +3,7 @@
 //! non-safe request).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use parking_lot::RwLock;
@@ -85,6 +85,12 @@ impl ApiError {
         self.code() == "unauthenticated"
     }
 
+    /// `426 update_required`: the server no longer supports this app's
+    /// version (the server's `client_version.rs`).
+    pub fn is_update_required(&self) -> bool {
+        self.code() == "update_required"
+    }
+
     /// Whether the server may have applied the request although it did not
     /// say so: it ran out of time, the connection broke, or a gateway in
     /// front of the server answered for it (502, 504).
@@ -117,7 +123,7 @@ impl ApiError {
 // A marker `code()` reads, not text of its own.
 const TIMEOUT_PREFIX: &str = "Zeitüberschreitung: "; // i18n-ok
 
-const KNOWN_CODES: [&str; 48] = [
+const KNOWN_CODES: [&str; 49] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -166,6 +172,7 @@ const KNOWN_CODES: [&str; 48] = [
     "blocked",
     "dm_closed",
     "blocks_full",
+    "update_required",
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -216,6 +223,7 @@ pub fn error_message(code: &str) -> &'static str {
         "blocked" => auth::error_blocked(),
         "dm_closed" => auth::error_dm_closed(),
         "blocks_full" => auth::error_blocks_full(),
+        "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
         _ => auth::error_internal(),
@@ -266,8 +274,11 @@ pub struct Http {
     /// Server clock minus local clock in ms, from each `Date` header.
     clock_offset: Arc<AtomicI64>,
     unauthenticated: Arc<RwLock<Option<Hook>>>,
+    update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
+    /// Sign-outs sent with their own session on their way; see `Cookies`.
+    signing_out: Arc<AtomicUsize>,
 }
 
 #[derive(Clone)]
@@ -295,11 +306,17 @@ fn accept_language() -> &'static str {
     }
 }
 
-/// The client's cookies: the jar, except that a sign-out's answer does not
-/// clear the session cookie. `sign_out` takes it out of the jar before it
-/// sends, and the answer can come after another account signed in, whose
-/// cookie the clear would end on this client (GEL-482).
-struct Cookies(Arc<reqwest::cookie::Jar>);
+/// The client's cookies: the jar, except that the answer to a sign-out
+/// sent with its own session does not clear the session cookie, while one
+/// is on its way (`signing_out`). `sign_out` takes the session out of the
+/// jar before it sends, and the answer can come after another account
+/// signed in, whose cookie the clear would end on this client (GEL-482).
+/// Any other sign-out, such as [`Http::logout`], leaves the clearing to the
+/// server's answer (GEL-485).
+struct Cookies {
+    jar: Arc<reqwest::cookie::Jar>,
+    signing_out: Arc<AtomicUsize>,
+}
 
 impl reqwest::cookie::CookieStore for Cookies {
     fn set_cookies(
@@ -308,14 +325,15 @@ impl reqwest::cookie::CookieStore for Cookies {
         url: &url::Url,
     ) {
         let path = url.path();
-        let sign_out = path.ends_with("/api/auth/logout") || path.ends_with("/api/auth/logout-all");
+        let sign_out = self.signing_out.load(Ordering::Acquire) > 0
+            && (path.ends_with("/api/auth/logout") || path.ends_with("/api/auth/logout-all"));
         let mut kept = cookie_headers
             .filter(|value| !(sign_out && value.as_bytes().starts_with(b"gelabber_session=")));
-        self.0.set_cookies(&mut kept, url);
+        self.jar.set_cookies(&mut kept, url);
     }
 
     fn cookies(&self, url: &url::Url) -> Option<header::HeaderValue> {
-        self.0.cookies(url)
+        self.jar.cookies(url)
     }
 }
 
@@ -323,6 +341,7 @@ impl Http {
     pub fn new(server: &str) -> Result<Self, ApiError> {
         let base = url::Url::parse(server).map_err(|e| ApiError::Transport(e.to_string()))?;
         let jar = Arc::new(reqwest::cookie::Jar::default());
+        let signing_out = Arc::new(AtomicUsize::new(0));
         let mut headers = header::HeaderMap::new();
         headers.insert(
             header::ACCEPT,
@@ -330,7 +349,10 @@ impl Http {
         );
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
-            .cookie_provider(Arc::new(Cookies(jar.clone())))
+            .cookie_provider(Arc::new(Cookies {
+                jar: jar.clone(),
+                signing_out: signing_out.clone(),
+            }))
             .default_headers(headers)
             .user_agent(user_agent)
             .timeout(REQUEST_TIMEOUT)
@@ -356,7 +378,9 @@ impl Http {
             csrf: Arc::new(RwLock::new(None)),
             clock_offset: Arc::new(AtomicI64::new(0)),
             unauthenticated: Arc::new(RwLock::new(None)),
+            update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
+            signing_out,
         })
     }
 
@@ -480,6 +504,29 @@ impl Http {
         }
     }
 
+    /// Called when the server answers `426 update_required`, on REST or on
+    /// the gateway upgrade.
+    pub fn set_update_required_hook(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        *self.update_required.write() = Some(hook);
+    }
+
+    /// Runs the hook of [`Self::set_update_required_hook`].
+    pub(crate) fn report_update_required(&self) {
+        let hook = self.update_required.read().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    /// The refusal, after the hook of [`Self::set_update_required_hook`]
+    /// ran for an `update_required`.
+    fn refused(&self, error: ApiError) -> ApiError {
+        if error.is_update_required() {
+            self.report_update_required();
+        }
+        error
+    }
+
     pub async fn request<B: Serialize, T: DeserializeOwned>(
         &self,
         method: Method,
@@ -574,7 +621,7 @@ impl Http {
                 self.remember_csrf(&bytes);
                 return Ok(bytes.to_vec());
             }
-            let error = envelope(status, &bytes, wait);
+            let error = self.refused(envelope(status, &bytes, wait));
             if write && !retried && error.code() == "csrf_invalid" {
                 retried = true;
                 self.refresh_csrf().await?;
@@ -730,7 +777,7 @@ impl Http {
         let status = res.status();
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
         if !status.is_success() {
-            return Err(envelope(status, &bytes, None));
+            return Err(self.refused(envelope(status, &bytes, None)));
         }
         let session: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|e| ApiError::Decode(format!("/auth/session: {e}")))?;
@@ -769,7 +816,20 @@ impl Http {
             "/auth/logout"
         };
         let cookie = held.as_ref().map(|h| h.cookie.as_str());
-        let bytes = self.execute_as(Method::POST, path, None, cookie).await?;
+        /// Counts the sign-out as on its way until it ends, however it ends.
+        struct OnItsWay<'a>(&'a AtomicUsize);
+        impl Drop for OnItsWay<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        let on_its_way = cookie.map(|_| {
+            self.signing_out.fetch_add(1, Ordering::AcqRel);
+            OnItsWay(&self.signing_out)
+        });
+        let bytes = self.execute_as(Method::POST, path, None, cookie).await;
+        drop(on_its_way);
+        let bytes = bytes?;
         let mut current = self.held.write();
         if current.as_ref().map(|h| &h.cookie) == held.as_ref().map(|h| &h.cookie) {
             *current = None;
@@ -844,7 +904,7 @@ impl Http {
             bytes.extend_from_slice(&chunk);
         }
         if !status.is_success() {
-            return Err(envelope(status, &bytes, None));
+            return Err(self.refused(envelope(status, &bytes, None)));
         }
         Ok(bytes)
     }
@@ -884,7 +944,7 @@ impl Http {
                 }
                 body.extend_from_slice(&chunk);
             }
-            let error = envelope(status, &body, wait);
+            let error = self.refused(envelope(status, &body, wait));
             if error.is_unauthenticated() {
                 self.report_unauthenticated(session_in(cookies.as_deref()));
             }
@@ -1192,6 +1252,52 @@ mod tests {
         (format!("http://{addr}"), seen)
     }
 
+    /// A server that no longer supports this version answers `426
+    /// update_required`: the hook runs once per refusal, on the session
+    /// check and on any other request, and the error reads as the code.
+    #[test]
+    fn update_required_runs_its_hook() {
+        use std::sync::atomic::AtomicUsize;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, _) = serve(|_| {
+            let body = r#"{"error":"update_required","message":"Diese Version der Gelabber-App ist zu alt für diesen Server."}"#;
+            format!(
+                "HTTP/1.1 426 Upgrade Required\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        });
+        let http = Http::new(&base).unwrap();
+        let refusals = Arc::new(AtomicUsize::new(0));
+        let count = refusals.clone();
+        http.set_update_required_hook(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let error = runtime.block_on(http.session()).unwrap_err();
+        assert!(error.is_update_required(), "{error:?}");
+        assert_eq!(refusals.load(Ordering::SeqCst), 1);
+        let error = runtime
+            .block_on(http.get::<serde_json::Value>("/users/me"))
+            .unwrap_err();
+        assert_eq!(error.code(), "update_required");
+        assert_eq!(
+            error.text(),
+            "Diese Version von Gelabber ist zu alt für diesen Server. Bitte lade die neue Version herunter."
+        );
+        assert_eq!(refusals.load(Ordering::SeqCst), 2);
+        // Other refusals leave it alone.
+        let (other, _) = serve(|_| {
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+        });
+        let http = Http::new(&other).unwrap();
+        let count = refusals.clone();
+        http.set_update_required_hook(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(runtime.block_on(http.session()).is_err());
+        assert_eq!(refusals.load(Ordering::SeqCst), 2);
+    }
+
     fn ok_body(len: usize) -> Vec<u8> {
         let mut out = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nContent-Length: {len}\r\n\r\n"
@@ -1307,6 +1413,33 @@ mod tests {
         let last = posts().pop().unwrap();
         assert!(last.starts_with("POST /api/auth/logout "), "{last}");
         assert!(!last.contains("gelabber_session"), "{last}");
+    }
+
+    /// A sign-out sent with the jar's session ([`Http::logout`]) leaves
+    /// the clearing to the server's answer: the cookie goes (GEL-485).
+    #[test]
+    fn a_plain_sign_out_takes_the_servers_clear() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, _) = serve(|head| {
+            let (status, extra, body) = if head.starts_with("GET ") {
+                ("200 OK", "", r#"{"user":null,"csrf_token":"c"}"#)
+            } else {
+                (
+                    "200 OK",
+                    "Set-Cookie: gelabber_session=; Path=/; Max-Age=0\r\n",
+                    r#"{"csrf_token":"d"}"#,
+                )
+            };
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        });
+        let http = Http::new(&base).unwrap();
+        http.restore_session_cookie("a");
+        runtime.block_on(http.logout()).unwrap();
+        assert_eq!(http.session_cookie(), None);
     }
 
     /// A sign-out refused for its CSRF token is sent again, and account B

@@ -72,6 +72,10 @@ crate::strings! {
     update_restart = "Neu starten" | "Restart";
     update_download = "Herunterladen" | "Download";
     update_later = "Später" | "Later";
+    // A server that no longer supports this app (`426 update_required`).
+    update_required_title = "Update nötig" | "Update needed";
+    update_required_lead = "Dieser Server unterstützt diese Version von Gelabber nicht mehr. Lade die neue Version herunter, dann geht es weiter."
+        | "This server no longer supports this version of Gelabber. Download the new version to carry on.";
 
     // The tray (native only).
     tray_unread = "Gelabber: ungelesene Nachrichten" | "Gelabber: unread messages";

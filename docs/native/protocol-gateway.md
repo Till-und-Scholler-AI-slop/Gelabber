@@ -49,6 +49,7 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
 | `Origin` header | Optional. If **absent** the upgrade passes (non-browser clients: "future native apps"). If present it must equal `Host` (scheme default ports ignored); `null` or non-ASCII is refused. Behind TLS (`API_COOKIE_SECURE=true`) an `http://` origin is refused unless loopback. **Native client: send no `Origin`.** | `backend/api/src/gateway/mod.rs:75-117` |
 | Failure: no/expired session | HTTP 401 (`CurrentSession` extractor), no upgrade | `backend/api/src/gateway/mod.rs:48-53` |
+| Failure: desktop app too old | HTTP 426 `update_required` (v0.15, GEL-419) before anything else, for a `User-Agent: Gelabber-Desktop/{version}` older than the server's previous minor version, as on REST. The app sends its `User-Agent` on the upgrade from v0.15; older apps send none, so only their REST requests are refused | `backend/api/src/client_version.rs` |
 | Failure: origin mismatch | HTTP 403, body error `"Cross-origin WebSocket is not allowed."` | `backend/api/src/gateway/mod.rs:54-71` |
 | Max inbound text frame | 16 KiB (16384 bytes); larger → `{"op":"err","e":"bad_request"}`, socket stays | `backend/api/src/gateway/conn.rs:22,114-117` |
 

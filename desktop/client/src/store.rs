@@ -637,6 +637,10 @@ pub struct State {
     /// Why the gateway's close frame said the session ended (GEL-83), kept
     /// for the 401 that confirms it; a socket that opens again forgets it.
     pub session_end_said: Option<SessionEnd>,
+    /// The server no longer supports this app's version (`426
+    /// update_required`); the app shows one notice instead of its pages
+    /// until it is updated.
+    pub update_required: bool,
     /// The last gateway `err` frame: code, server, channel (voice joins).
     pub gateway_error: Option<(String, Option<Uuid>, Option<Uuid>)>,
     /// The last server shown; its channels stay subscribed in DMs and

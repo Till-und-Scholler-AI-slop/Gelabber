@@ -187,7 +187,10 @@ minor version the development line ships, N-1 the one before it. Before
   minor version are not supported. The apps follow the newest release (the
   Windows app updates itself every 6 hours, Arch gets it with
   `pacman -Syu`), and every server's download links point there, so a
-  server stays at most one minor version behind the newest release.
+  server stays at most one minor version behind the newest release. The
+  server answers an app older than N-1 with `426 update_required`
+  (`backend/api/src/client_version.rs`), from the version in its
+  `User-Agent`; the window moves with the version bump by itself.
 - **Server upgrades** are supported from N-1 in one step. An operator on an
   older version upgrades through each minor version in between
   (`deploy/README.md`, "Supported upgrades").
