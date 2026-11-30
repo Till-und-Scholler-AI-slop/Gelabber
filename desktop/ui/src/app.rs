@@ -1007,12 +1007,12 @@ mod tests {
         wait_for(&mut harness, "the toast and the call bar", |h| {
             toast(h).is_some() && h.query_by_label("Verlassen").is_some()
         });
-        let bar = harness.get_by_label("Verlassen").rect();
-        let shown = toast(&harness).expect("the toast");
-        assert!(shown.bottom() < bar.top(), "{shown:?} over {bar:?}");
         // The click helper fails unless egui's hit test finds "Verlassen"
         // under the pointer; it found nothing while the toast lay over it.
         click(&mut harness, "Verlassen");
+        let button = harness.get_by_label("Verlassen").rect();
+        let shown = toast(&harness).expect("the toast");
+        assert!(shown.bottom() < button.top(), "{shown:?} over {button:?}");
     }
 
     /// Maustaste 4 bound to push-to-talk talks in a call and does not also
