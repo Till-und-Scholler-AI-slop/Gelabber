@@ -19,7 +19,8 @@ export const STEP_DOWN_MS = 15_000;
 // From the end of the loss back to the top layer: a generous allowance, not a
 // measured time. It rests on GoogCC's nominal increase of about 8 % a second
 // from layer 1 (about 0.5 Mbit/s) to the top layer (about 2.8 Mbit/s); in the
-// recorded runs the lossy viewer never went back up (GEL-489).
+// recorded runs the lossy viewer never went back up (GEL-489). With the SFU's
+// probe for GEL-489 it was back after 6.6 to 7.4 s in eight runs on one host.
 export const RECOVERY_MS = 60_000;
 // An interruption, which the issue rules out ("without an interruption"):
 // a viewer's decoded frames stand still for longer than this. The fixture
