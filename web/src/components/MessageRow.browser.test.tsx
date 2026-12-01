@@ -131,6 +131,22 @@ describe("message menu", () => {
     );
   });
 
+  it("Esc after an edit from the menu goes back to the row, not the button", async () => {
+    const { screen, more, menu } = await renderRow();
+    await userEvent.click(more);
+    await userEvent.click(menu.getByRole("menuitem", { name: "Bearbeiten" }));
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(editor).not.toBeInTheDocument();
+    // The menu is gone; the row is where the reader was.
+    expect(document.activeElement).not.toBe(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }).element(),
+    );
+    expect(document.activeElement?.classList).toContain("lr-message-row");
+  });
+
   it("copies the message's text from „Text kopieren“", async () => {
     const { more, menu } = await renderRow();
     await userEvent.click(more);
