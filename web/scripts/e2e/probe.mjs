@@ -358,7 +358,10 @@ export function instrument({ relay }) {
       oscillator.frequency.value = 440;
       oscillator.connect(destination);
       oscillator.start();
-      await context.resume();
+      // Not awaited: without user activation the promise waits for a
+      // gesture and would hold the picker. A context that stays suspended
+      // sends no sound, and the scenario's RTP checks see that.
+      void context.resume().catch(() => {});
       const audio = destination.stream.getAudioTracks()[0];
       const stop = audio.stop.bind(audio);
       audio.stop = () => {
@@ -977,7 +980,7 @@ export async function sample({ deadlineEpochMs } = {}) {
       );
       // A Live's sound (`sa`) counts apart from the microphones: paired
       // when it shares its capture epoch with that publisher's Live video
-      // that arrives here (SOURCE_AUDIO.md, "Publish and pair").
+      // whose RTP arrives here (SOURCE_AUDIO.md, "Publish and pair").
       const liveSound = incoming.filter((t) => t.sourceKind === "sa");
       const selected = liveSound.filter(
         (t) => t.publisher === state.expectedLivePublisher,
@@ -1003,7 +1006,8 @@ export async function sample({ deadlineEpochMs } = {}) {
                   t.sourceKind === "s" &&
                   t.epoch === sound.epoch &&
                   t.track.readyState === "live" &&
-                  t.pc.connectionState !== "closed",
+                  t.pc.connectionState !== "closed" &&
+                  videoRtpTracks.get(t.pc)?.has(t.track.id),
               ),
           ).length,
           foreign: liveSound.length - selected.length,

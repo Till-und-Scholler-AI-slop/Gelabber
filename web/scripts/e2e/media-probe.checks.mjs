@@ -930,7 +930,7 @@ test("the publisher's timeline holds each layer's frames, key frames and request
   ]);
 });
 
-function displayFixture() {
+function displayFixture({ resumeSettles = true } = {}) {
   const contexts = [];
   class Track {
     readyState = "live";
@@ -974,8 +974,11 @@ function displayFixture() {
     createOscillator() {
       return this.oscillator;
     }
-    async resume() {
+    resume() {
+      // Without user activation a browser holds this until a gesture.
+      if (!resumeSettles) return new Promise(() => {});
       this.state = "running";
+      return Promise.resolve();
     }
     async close() {
       this.state = "closed";
@@ -1036,6 +1039,23 @@ test("the Live fixture carries sound only when the app asks for it, and stopping
   assert.equal(contexts[0].state, "closed");
 });
 
+test("the Live fixture's picker returns its sound even while the audio context waits for a gesture", async () => {
+  const { window, navigator, contexts } = displayFixture({
+    resumeSettles: false,
+  });
+  let sound;
+  void navigator.mediaDevices
+    .getDisplayMedia({ audio: true, video: true })
+    .then((stream) => (sound = stream));
+  // Every step of the stand-in settles in microtasks, all run before the
+  // next macrotask: a picker that awaits resume() has not returned then.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(sound, "the picker waits for the audio context");
+  assert.equal(sound.getAudioTracks().length, 1);
+  assert.equal(contexts[0].state, "suspended");
+  assert.equal(window.__e2e.captures.at(-1).audio, sound.getAudioTracks()[0]);
+});
+
 test("a Live's sound counts apart from the microphones, paired to its publisher's Live video by capture epoch", async () => {
   const connection = {
     connectionState: "connected",
@@ -1061,17 +1081,21 @@ test("a Live's sound counts apart from the microphones, paired to its publisher'
     source("owner-sound", "owner", "sa", "e1"),
   ];
   let report;
+  // Tracks whose RTP has not arrived yet.
+  const withoutRtp = new Set();
   const received = () =>
     new Map(
-      incomingTracks.map((t, i) => [
-        String(i),
-        {
-          type: "inbound-rtp",
-          kind: t.track.kind,
-          trackIdentifier: t.track.id,
-          packetsReceived: 5,
-        },
-      ]),
+      incomingTracks
+        .filter((t) => !withoutRtp.has(t.track.id))
+        .map((t, i) => [
+          String(i),
+          {
+            type: "inbound-rtp",
+            kind: t.track.kind,
+            trackIdentifier: t.track.id,
+            packetsReceived: 5,
+          },
+        ]),
     );
   const element = (attributes) => ({
     tagName: "AUDIO",
@@ -1126,8 +1150,16 @@ test("a Live's sound counts apart from the microphones, paired to its publisher'
   incomingTracks[3].epoch = "e0";
   const stale = await read();
   assert.equal(stale.roomAudio.liveSound.paired, 0);
-  // Another publisher's Live sound is foreign, and its element says so.
   incomingTracks[3].epoch = "e1";
+  // A Live video whose RTP does not arrive pairs nothing.
+  withoutRtp.add("owner-live");
+  const videoless = await read();
+  assert.deepEqual(
+    { ...videoless.roomAudio.liveSound },
+    { selected: 1, paired: 0, foreign: 0 },
+  );
+  withoutRtp.clear();
+  // Another publisher's Live sound is foreign, and its element says so.
   state.expectedLivePublisher = "member";
   const foreign = await read();
   assert.deepEqual(
