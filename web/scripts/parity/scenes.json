@@ -302,7 +302,8 @@
         {
           "key": "Control+/"
         }
-      ]
+      ],
+      "desktop": true
     },
     {
       "name": "member-profile",
