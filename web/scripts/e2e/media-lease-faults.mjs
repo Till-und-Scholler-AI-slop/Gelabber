@@ -97,20 +97,54 @@ export async function leaseFaultScenarios(h, options) {
         else h.faultRuntime.redis.restore();
         restored = true;
         const restoredAt = Date.now();
-        const empty = await until(
-          () => snapshot(f.member),
-          (s) =>
-            s.voiceRosterSnapshots > before.voiceRosterSnapshots &&
-            s.liveOccupancy === 0 &&
-            s.voiceOccupancy === 0,
+        // The seats ran out during the outage, but the room need not stay
+        // empty: the publisher's and the watcher's clients recover their
+        // call. After a stalled API the gateway renews the seats of the
+        // sockets it still holds; after Redis it is a rejoin. An empty
+        // roster is then only a passage, which the member sees only when a
+        // roster pass falls between the expiry and the renewal (GEL-421).
+        // So the member's roster must come to agree with the seats whose
+        // lease runs, whichever way the clients went.
+        const roster = await until(
+          async () =>
+            nativeEvaluate(
+              f.member,
+              (seats) => {
+                const state = window.__e2e;
+                const authority = new Map();
+                for (const seat of seats)
+                  authority.set(seat.u, authority.get(seat.u) || seat.live);
+                const shown = new Map(
+                  state.voiceRoster
+                    .filter((entry) => entry.c === state.expectedVoiceChannel)
+                    // `s`: publishes a screen (gateway VoiceEntry), i.e. is Live.
+                    .map((entry) => [entry.u, entry.s === true]),
+                );
+                return {
+                  matches:
+                    shown.size === authority.size &&
+                    [...authority].every(
+                      ([user, live]) => shown.get(user) === live,
+                    ),
+                  voiceRosterSnapshots: state.voiceRosterSnapshots,
+                  voiceOccupancy: shown.size,
+                  liveOccupancy: [...shown.values()].filter(Boolean).length,
+                  authorityVoice: authority.size,
+                  authorityLive: [...authority.values()].filter(Boolean).length,
+                };
+              },
+              await h.faultRuntime.voiceSeats(channel),
+            ),
+          (s) => s.matches,
           "passive-roster-not-corrected-after-authority-recovery",
           20_000,
         );
         await releaseHeld(f.watcher);
         // Explicit fresh voice join / Live start by B proves the expired slot can
-        // be occupied by a different owner; A's old claim cannot block or renew it.
-        // A's own client may rejoin and go Live again after the outage (a new
-        // claim; a room holds several Lives), so watch B's Live by name.
+        // be occupied by a different owner; A's old claim cannot block it.
+        // A's own client may stay in the call or rejoin it and go Live again
+        // after the outage (a room holds several Lives), so watch B's Live by
+        // name.
         await click(f.member, "Beitreten");
         await click(f.member, "Live gehen");
         await navigate(f.watcher, f.voicePath, f.base);
@@ -142,7 +176,7 @@ export async function leaseFaultScenarios(h, options) {
           closed,
           stopped,
           tail,
-          empty,
+          roster,
           recoveryMs: Date.now() - restoredAt,
           resumed,
           freshSource,
