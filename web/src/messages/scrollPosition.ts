@@ -11,11 +11,36 @@ export const endDistance = (position: ScrollPosition) =>
 export const AT_END = 16;
 
 /**
+ * Whether the list came to stand at its end between `previous` and
+ * `current`: it was away from the end and now is at it, by a move of the
+ * reader's, a script's or the layout's (a taller window, a closed keyboard,
+ * a reply bar that went away). Where the list stands decides, not who moved
+ * it: the newest message is on screen, so the list is at its end (GEL-464).
+ * A list that stays within AT_END of the end does not arrive there, so a
+ * small move up from the end stays the reader's (GEL-461). A list with no
+ * visible height (hidden) stands nowhere.
+ */
+export function reachesEnd(
+  previous: ScrollPosition | null,
+  current: ScrollPosition,
+): boolean {
+  return (
+    previous !== null &&
+    previous.viewport > AT_END &&
+    current.viewport > AT_END &&
+    endDistance(previous) > AT_END &&
+    endDistance(current) <= AT_END
+  );
+}
+
+/**
  * Whether the list is pinned to its end after a scroll from `previous` to
  * `current`. A scroll in which the height or the visible height changed may
  * be the layout's alone (a clamp, a row measured above the reader), and those
  * are no new reading intent: the old value stays, so a picture loading under
- * a reader at the end keeps them there. Two exceptions:
+ * a reader at the end keeps them there. (A list the layout brings to its end
+ * is at the end all the same: reachesEnd, in useMessageScroll.) Two
+ * exceptions:
  *
  * - `byReader`: the reader moved the list themselves (the scrollbar), so the
  *   move counts whatever else changed;

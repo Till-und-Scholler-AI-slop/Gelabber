@@ -20,6 +20,7 @@ import {
 import {
   AT_END,
   endDistance,
+  reachesEnd,
   scrollEndIntent,
   type ScrollPosition,
 } from "../messages/scrollPosition.ts";
@@ -129,6 +130,17 @@ export function useMessageScroll({
         height: element.scrollHeight,
         viewport: element.clientHeight,
       };
+      // A list that came to stand at its end is at the end, also without a
+      // scroll event (a taller window moves no scrollTop) or when this
+      // position was recorded between a scripted move and its event, which
+      // then sees no move (GEL-464). Not where the browser clamped a held
+      // position: the rows above are not laid out yet, and the list moves
+      // away from the end as they are.
+      if (
+        !(hold.current && !heldLanded.current) &&
+        reachesEnd(lastPosition.current, position)
+      )
+        stickToBottom.current = true;
       lastPosition.current = position;
       // The row at the top and its offset as of the last scroll or resize:
       // what a prepend or a vanished row must not move. From the
@@ -155,7 +167,8 @@ export function useMessageScroll({
       content = contentRef.current;
     if (!element || !content) return;
     // The viewport also changes when the keyboard model, dock, or search
-    // controls resize. Keep history intent even if the browser clamps to end.
+    // controls resize. History intent stays unless the list comes to stand
+    // at its end (updateLatest).
     const observer = new ResizeObserver(() => updateLatest());
     observer.observe(element);
     observer.observe(content);

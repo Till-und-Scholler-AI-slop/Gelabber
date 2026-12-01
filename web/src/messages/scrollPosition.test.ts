@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endDistance, scrollEndIntent } from "./scrollPosition.ts";
+import { endDistance, reachesEnd, scrollEndIntent } from "./scrollPosition.ts";
 
 const at = (top: number, height = 2600, viewport = 440) => ({
   top,
@@ -8,13 +8,29 @@ const at = (top: number, height = 2600, viewport = 440) => ({
 });
 
 describe("message-list reading intent", () => {
-  it("keeps history intent when a larger viewport clamps it to the end", () => {
+  it("is at the end once a larger viewport brings the list to its end (GEL-464)", () => {
     const before = at(2100);
-    const clamped = at(2100, 2600, 500);
+    const grown = at(2100, 2600, 500);
     expect(endDistance(before)).toBe(60);
-    expect(endDistance(clamped)).toBe(0);
-    expect(scrollEndIntent(false, before, clamped)).toBe(false);
-    expect(scrollEndIntent(false, clamped, at(2100))).toBe(false);
+    expect(endDistance(grown)).toBe(0);
+    // The reader did not move, and the list stands at its end: it is there.
+    expect(reachesEnd(before, grown)).toBe(true);
+    // Clamped there by the browser (taller than the distance to the end).
+    expect(reachesEnd(before, at(2000, 2600, 600))).toBe(true);
+    // Pinned from then on: smaller again, it stays at the end.
+    expect(scrollEndIntent(true, grown, at(2100))).toBe(true);
+    // Still above the end after it grew: the reader keeps reading history.
+    expect(reachesEnd(before, at(2100, 2600, 480))).toBe(false);
+  });
+
+  it("does not take a list that stays near its end, or has no height, as arriving there", () => {
+    // A small move up from the end stays the reader's (GEL-461): within
+    // AT_END before and after is no arrival.
+    expect(reachesEnd(at(2150), at(2150, 2600, 445))).toBe(false);
+    // A hidden list (no visible height) stands nowhere.
+    expect(reachesEnd(at(1000), at(0, 0, 0))).toBe(false);
+    expect(reachesEnd(at(0, 0, 0), at(2160))).toBe(false);
+    expect(reachesEnd(null, at(2160))).toBe(false);
   });
 
   it("keeps history intent during row measurements and content deletion", () => {

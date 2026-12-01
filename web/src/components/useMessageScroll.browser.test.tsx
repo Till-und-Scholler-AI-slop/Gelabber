@@ -216,6 +216,26 @@ describe("message list: where it stands after a scroll during a size change", ()
     expect(state.atLatest).toBe(true);
   });
 
+  it("knows it is at its end when the position is recorded between a scripted move to it and its scroll event", async () => {
+    const { state, list } = await mount();
+    list.scrollTop = 0;
+    await expect.poll(() => state.atLatest).toBe(false);
+    // Written in an animation frame callback: that frame's ResizeObserver
+    // records the position at the end before the scroll event, which then
+    // sees no move.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => {
+        growAndMove(list, (el) => el.scrollHeight);
+        resolve();
+      }),
+    );
+    await settled();
+    list.click();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
+  });
+
   it("keeps a reader in the history there when a row above them is measured larger", async () => {
     const { state, list } = await mount();
     list.scrollTop = 1000;
@@ -225,6 +245,64 @@ describe("message list: where it stands after a scroll during a size change", ()
     growRow(2, 100);
     await settled();
     expect(gap(list)).toBe(before);
+    expect(state.atLatest).toBe(false);
+  });
+});
+
+/** The reader moves a little above the end: the move unpins the list. */
+async function above(list: HTMLElement, by: number) {
+  list.scrollTop = list.scrollHeight - list.clientHeight - by;
+  await expect.poll(() => state.atLatest).toBe(false);
+  await settled();
+  expect(gap(list)).toBe(by);
+}
+
+/** The visible list grows (the on-screen keyboard or the reply bar closes,
+ * the window gets taller): no move of the reader's. */
+const taller = (list: HTMLElement, by: number) => {
+  list.style.height = `${list.clientHeight + by}px`;
+};
+
+describe("message list: where it stands after the visible list grew (GEL-464)", () => {
+  it("is at its end once the list stands there, though the reader did not move", async () => {
+    const { state, list } = await mount();
+    await above(list, 60);
+    // No scroll: the list's top stays, its end comes into view.
+    taller(list, 60);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    // Pinned: a new message keeps the list at its end.
+    list.click();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
+  });
+
+  it("is at its end when the browser clamps the list to it", async () => {
+    const { state, list } = await mount();
+    await above(list, 60);
+    // Taller than the distance to the end: the browser moves the list up.
+    taller(list, 100);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    list.click();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
+  });
+
+  it("keeps a reader who is still above the end in the history", async () => {
+    const { state, list } = await mount();
+    await above(list, 100);
+    taller(list, 60);
+    await settled();
+    expect(gap(list)).toBe(40);
+    expect(state.atLatest).toBe(false);
+    list.click();
+    await settled();
+    expect(gap(list)).toBe(160);
     expect(state.atLatest).toBe(false);
   });
 });
