@@ -105,8 +105,9 @@ function remember(
 /**
  * A message the server took into the user's own message request counts
  * against it (#563): what may still go drops at once, not with the next
- * poll, and the detail is fetched again to confirm it. Only for a send the
- * server answered; one that failed was not counted.
+ * poll, and the detail and the list are fetched again to confirm it (a
+ * fetch that landed before the answer may hold the new count already). Only
+ * for a send the server answered; one that failed was not counted.
  */
 export function countRequestSend(
   client: QueryClient,
@@ -135,8 +136,8 @@ export function countRequestSend(
       list,
       rows.map((dm) => less(dm) ?? dm),
     );
-  if (shown || listed)
-    void client.invalidateQueries({ queryKey: detail, exact: true });
+  if (shown) void client.invalidateQueries({ queryKey: detail, exact: true });
+  if (listed) void client.invalidateQueries({ queryKey: list, exact: true });
 }
 
 export function findCachedDm(
