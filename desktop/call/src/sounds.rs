@@ -109,12 +109,45 @@ impl Player {
 #[derive(Default)]
 struct Output {
     waiter: Option<std::sync::mpsc::Sender<()>>,
-    /// The first of [`PLAYERS`] that started, so later cues skip the others.
+    #[cfg(unix)]
+    programs: Programs,
+    /// The first of the players that started, so later cues skip the others.
     #[cfg(unix)]
     player: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// Tests: the process of each player that starts.
     #[cfg(all(unix, test))]
     started: Option<std::sync::mpsc::Receiver<u32>>,
+    /// Tests: the process of each `pactl` that starts.
+    #[cfg(all(unix, test))]
+    listing: Option<std::sync::mpsc::Receiver<u32>>,
+}
+
+/// What a cue runs on Linux; tests put in stand-ins.
+#[cfg(unix)]
+#[derive(Clone)]
+struct Programs {
+    /// [`PLAYERS`].
+    players: Vec<Vec<String>>,
+    /// Lists the sinks (see [`sink_of`]).
+    pactl: String,
+    /// How long `pactl` may take before the cue plays on the default.
+    pactl_timeout: std::time::Duration,
+}
+
+#[cfg(unix)]
+impl Default for Programs {
+    fn default() -> Self {
+        Self {
+            players: PLAYERS
+                .iter()
+                .map(|player| player.iter().map(|arg| (*arg).to_owned()).collect())
+                .collect(),
+            pactl: "pactl".to_owned(),
+            // It answers in tens of milliseconds; longer means a sound
+            // server that hangs, where the cue would wait with it.
+            pactl_timeout: std::time::Duration::from_secs(1),
+        }
+    }
 }
 
 /// Players that take a WAV on stdin, best first. The first two are told
@@ -154,6 +187,12 @@ const ADM_NAME_BYTES: usize = 127;
 /// a sink by its description, and the core numbers repeated names "(2)",
 /// "(3)" in the order the sound server lists them
 /// (`ListAudioDevices` in native/src/audio_devices.h); this repeats that.
+///
+/// The module keeps the first [`ADM_NAME_BYTES`] bytes of a description.
+/// Where that cuts through a character, the core reports the broken bytes
+/// as U+FFFD (`gm_audio_devices`), a name this cut at a character boundary
+/// never matches: such a device cannot be selected in the core either, and
+/// both the call and its cues stay on the default.
 #[cfg(unix)]
 fn sink_named(listing: &str, device: &str) -> Option<String> {
     if device.is_empty() {
@@ -194,23 +233,60 @@ fn sink_named(listing: &str, device: &str) -> Option<String> {
 }
 
 /// Asks the sound server (PulseAudio or PipeWire's pulse server) for the
-/// sink of `device`; `None` plays on its default.
+/// sink of `device`; `None` plays on its default. `pactl` gets
+/// [`Programs::pactl_timeout`] and is killed after it, or once `stopped`'s
+/// sender is gone. `listing` hears its process id.
 #[cfg(unix)]
-fn sink_of(device: &str) -> Option<String> {
+fn sink_of(
+    programs: &Programs,
+    device: &str,
+    stopped: &std::sync::mpsc::Receiver<()>,
+    listing: impl FnOnce(u32),
+) -> Option<String> {
+    use std::io::Read;
     use std::process::{Command, Stdio};
+    use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
     if device.is_empty() {
         return None;
     }
-    let listed = Command::new("pactl")
+    let until = std::time::Instant::now() + programs.pactl_timeout;
+    let listed = Command::new(&programs.pactl)
         .args(["list", "sinks"])
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .spawn()
         .ok()
-        .filter(|output| output.status.success());
-    let sink =
-        listed.and_then(|output| sink_named(&String::from_utf8_lossy(&output.stdout), device));
+        .and_then(|mut child| {
+            listing(child.id());
+            // Read off this thread: a long listing fills the pipe before
+            // pactl ends.
+            let (sender, read) = std::sync::mpsc::channel();
+            if let Some(mut stdout) = child.stdout.take() {
+                std::thread::spawn(move || {
+                    let mut listing = Vec::new();
+                    let _ = stdout.read_to_end(&mut listing);
+                    let _ = sender.send(listing);
+                });
+            }
+            let listing = loop {
+                if matches!(stopped.try_recv(), Err(TryRecvError::Disconnected)) {
+                    break None;
+                }
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                match read.recv_timeout(left.min(POLL)) {
+                    Ok(listing) => break Some(listing),
+                    Err(RecvTimeoutError::Timeout) if !left.is_zero() => {}
+                    Err(_) => break None,
+                }
+            };
+            // The listing ends as pactl does; this reaps it, or kills one
+            // that is still there.
+            let ended = wait_for(&mut child, stopped, Some(until));
+            listing.filter(|_| ended.is_some_and(|status| status.success()))
+        });
+    let sink = listed.and_then(|listed| sink_named(&String::from_utf8_lossy(&listed), device));
     if sink.is_none() {
         tracing::debug!(
             device,
@@ -241,38 +317,31 @@ impl Output {
 
     #[cfg(unix)]
     fn play(&mut self, wav: Vec<u8>, _rate: u32, device: &str) {
-        let device = device.to_owned();
-        self.play_with(PLAYERS, move || sink_of(&device), wav);
-    }
-
-    /// `players`: [`PLAYERS`], `sink`: [`sink_of`]; tests put in their own.
-    #[cfg(unix)]
-    fn play_with(
-        &mut self,
-        players: &[&[&str]],
-        sink: impl FnOnce() -> Option<String> + Send + 'static,
-        wav: Vec<u8>,
-    ) {
         self.stop();
-        let commands: Vec<Vec<String>> = players
-            .iter()
-            .map(|player| player.iter().map(|arg| (*arg).to_owned()).collect())
-            .collect();
+        let programs = self.programs.clone();
+        let device = device.to_owned();
         let first = self.player.clone();
         let (waiter, stopped) = std::sync::mpsc::channel();
         self.waiter = Some(waiter);
         #[cfg(test)]
-        let started = {
-            let (sender, receiver) = std::sync::mpsc::channel();
+        let (started, listing) = {
+            let (started, receiver) = std::sync::mpsc::channel();
             self.started = Some(receiver);
-            sender
+            let (listing, receiver) = std::sync::mpsc::channel();
+            self.listing = Some(receiver);
+            (started, listing)
         };
         std::thread::spawn(move || {
             use std::io::Write;
             use std::process::{Command, Stdio};
             use std::sync::atomic::Ordering;
-            let sink = sink();
-            for (index, player) in commands
+            let sink = sink_of(&programs, &device, &stopped, |pid| {
+                #[cfg(test)]
+                let _ = listing.send(pid);
+                let _ = pid;
+            });
+            for (index, player) in programs
+                .players
                 .iter()
                 .enumerate()
                 .skip(first.load(Ordering::Acquire))
@@ -299,7 +368,7 @@ impl Output {
                 }
                 #[cfg(test)]
                 let _ = started.send(child.id());
-                wait_for(child, &stopped);
+                wait_for(&mut child, &stopped, None);
                 return;
             }
             tracing::debug!("no sound player for call cues");
@@ -320,20 +389,43 @@ impl Output {
     fn play(&mut self, _wav: Vec<u8>, _rate: u32, _device: &str) {}
 }
 
-/// Reaps a player as soon as it ends, or kills it once `stopped`'s sender is
-/// gone. Only this thread waits on it, so the kill never hits a reused PID.
+/// How often a cue's thread looks whether its process ended or it was
+/// stopped.
 #[cfg(unix)]
-fn wait_for(mut child: std::process::Child, stopped: &std::sync::mpsc::Receiver<()>) {
+const POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Reaps `child` as soon as it ends and returns how it ended, or kills it
+/// once `stopped`'s sender is gone or `until` has passed. Only this thread
+/// waits on it, so the kill never hits a reused PID.
+#[cfg(unix)]
+fn wait_for(
+    child: &mut std::process::Child,
+    stopped: &std::sync::mpsc::Receiver<()>,
+    until: Option<std::time::Instant>,
+) -> Option<std::process::ExitStatus> {
     use std::sync::mpsc::RecvTimeoutError;
-    while let Err(RecvTimeoutError::Timeout) =
-        stopped.recv_timeout(std::time::Duration::from_millis(100))
-    {
-        if !matches!(child.try_wait(), Ok(None)) {
-            return;
+    loop {
+        match child.try_wait() {
+            Ok(None) => {}
+            Ok(Some(status)) => return Some(status),
+            Err(_) => return None,
+        }
+        let left = until.map_or(POLL, |until| {
+            until.saturating_duration_since(std::time::Instant::now())
+        });
+        if left.is_zero() {
+            break;
+        }
+        if !matches!(
+            stopped.recv_timeout(left.min(POLL)),
+            Err(RecvTimeoutError::Timeout)
+        ) {
+            break;
         }
     }
     let _ = child.kill();
     let _ = child.wait();
+    None
 }
 
 #[cfg(windows)]
@@ -568,11 +660,37 @@ mod tests {
             .expect("the player started")
     }
 
+    /// The process of the `pactl` that `output` started last.
+    #[cfg(target_os = "linux")]
+    fn listing(output: &Output) -> u32 {
+        output
+            .listing
+            .as_ref()
+            .expect("a cue played")
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("pactl started")
+    }
+
+    /// An output that runs `players` and `pactl` in place of the real ones.
+    #[cfg(target_os = "linux")]
+    fn output_with(players: &[&[&str]], pactl: &str) -> Output {
+        let mut output = Output::default();
+        output.programs = Programs {
+            players: players
+                .iter()
+                .map(|player| player.iter().map(|arg| (*arg).to_owned()).collect())
+                .collect(),
+            pactl: pactl.to_owned(),
+            ..Programs::default()
+        };
+        output
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_player_that_ends_is_reaped_without_another_cue() {
-        let mut output = Output::default();
-        output.play_with(&[&["true"]], || None, vec![0; 64]);
+        let mut output = output_with(&[&["true"]], "false");
+        output.play(vec![0; 64], 48_000, "");
         let pid = started(&output);
         assert!(reaped_soon(pid), "player {pid} stays a zombie (#431)");
     }
@@ -580,8 +698,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn stop_ends_a_running_player() {
-        let mut output = Output::default();
-        output.play_with(&[&["sleep", "30"]], || None, vec![0; 64]);
+        let mut output = output_with(&[&["sleep", "30"]], "false");
+        output.play(vec![0; 64], 48_000, "");
         let pid = started(&output);
         output.stop();
         assert!(reaped_soon(pid), "player {pid} still runs after stop");
@@ -665,11 +783,12 @@ Sink #70
     #[cfg(unix)]
     #[test]
     fn a_long_description_is_matched_as_the_core_cuts_it() {
-        let long = "ä".repeat(70);
+        let long = "x".repeat(140);
         let listing = format!("Sink #1\n\tName: long.sink\n\tDescription: {long}\n");
-        // 127 bytes hold 63 two-byte characters.
-        let listed = "ä".repeat(63);
+        // The core keeps 127 bytes of it.
+        let listed = "x".repeat(127);
         assert_eq!(sink_named(&listing, &listed).as_deref(), Some("long.sink"));
+        assert_eq!(sink_named(&listing, &long), None);
     }
 
     #[test]
@@ -689,55 +808,130 @@ Sink #70
         assert_eq!(wave_device("{0.0.0.00000000}.{gone}", endpoints()), None);
     }
 
-    /// A player that writes its arguments to the file `args` beside it.
+    /// A new scratch directory for the test on line `line`.
     #[cfg(target_os = "linux")]
-    fn recording_player(dir: &std::path::Path, name: &str) -> String {
+    fn scratch(line: u32) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("gelabber-sounds-{}-{line}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        dir
+    }
+
+    /// Installs the shell script `body` as the program `name` in `dir`.
+    #[cfg(target_os = "linux")]
+    fn program(dir: &std::path::Path, name: &str, body: &str) -> String {
         let path = dir.join(name);
         let source = dir.join(format!("{name}.sh"));
-        let script = format!(
-            "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \"$@\" > '{}'\n",
-            dir.join("args").display()
-        );
-        std::fs::write(&source, script).expect("player written");
+        std::fs::write(&source, format!("#!/bin/sh\n{body}")).expect("program written");
         // Another process writes the executable: a write handle of this one
         // could pass into a process another test forks meanwhile and make
-        // running the player fail as busy.
+        // running the program fail as busy.
         let installed = std::process::Command::new("install")
             .args(["-m", "755"])
             .arg(&source)
             .arg(&path)
             .status()
             .expect("install runs");
-        assert!(installed.success(), "player installed");
+        assert!(installed.success(), "program installed");
         path.to_str().expect("utf-8 path").to_owned()
+    }
+
+    /// A player that writes its arguments to the file `args` beside it.
+    #[cfg(target_os = "linux")]
+    fn recording_player(dir: &std::path::Path, name: &str) -> String {
+        let args = dir.join("args");
+        program(
+            dir,
+            name,
+            &format!(
+                "cat >/dev/null\nprintf '%s\\n' \"$@\" > '{}'\n",
+                args.display()
+            ),
+        )
+    }
+
+    /// A `pactl` that lists [`SINKS`] as `LC_ALL=C pactl list sinks` does.
+    #[cfg(target_os = "linux")]
+    fn listing_pactl(dir: &std::path::Path) -> String {
+        let sinks = dir.join("sinks");
+        std::fs::write(&sinks, SINKS).expect("sinks written");
+        program(
+            dir,
+            "pactl",
+            &format!(
+                "[ \"$*\" = 'list sinks' ] && [ \"$LC_ALL\" = C ] || exit 1\ncat '{}'\n",
+                sinks.display()
+            ),
+        )
+    }
+
+    /// The arguments the recording player in `dir` got.
+    #[cfg(target_os = "linux")]
+    fn player_args(dir: &std::path::Path, output: &Output) -> Vec<String> {
+        let pid = started(output);
+        assert!(reaped_soon(pid), "player {pid} did not end");
+        let args = std::fs::read_to_string(dir.join("args")).expect("the player ran");
+        let _ = std::fs::remove_dir_all(dir);
+        args.lines().map(str::to_owned).collect()
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_cue_plays_on_the_sink_of_the_chosen_device() {
-        let dir = std::env::temp_dir().join(format!(
-            "gelabber-sounds-{}-{}",
-            std::process::id(),
-            line!()
-        ));
-        std::fs::create_dir_all(&dir).expect("scratch directory");
+        let dir = scratch(line!());
         let player = recording_player(&dir, "paplay");
-        let mut output = Output::default();
-        output.play_with(
+        let mut output = output_with(
             &[&[&player, "--client-name=Gelabber"]],
-            || sink_named(SINKS, "USB Headset Analog Stereo (2)"),
-            vec![0; 64],
+            &listing_pactl(&dir),
         );
-        let pid = started(&output);
-        assert!(reaped_soon(pid), "player {pid} did not end");
-        let args = std::fs::read_to_string(dir.join("args")).expect("the player ran");
-        let _ = std::fs::remove_dir_all(&dir);
+        output.play(vec![0; 64], 48_000, "USB Headset Analog Stereo (2)");
         assert_eq!(
-            args.lines().collect::<Vec<_>>(),
+            player_args(&dir, &output),
             [
                 "--device=alsa_output.usb-Plantronics-01.analog-stereo",
                 "--client-name=Gelabber"
             ]
+        );
+        let pactl = listing(&output);
+        assert!(reaped_soon(pactl), "pactl {pactl} stays a zombie");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pactl_that_hangs_leaves_the_cue_on_the_default() {
+        let dir = scratch(line!());
+        let player = recording_player(&dir, "paplay");
+        let mut output = output_with(
+            &[&[&player, "--client-name=Gelabber"]],
+            &program(&dir, "pactl", "exec sleep 60\n"),
+        );
+        output.programs.pactl_timeout = std::time::Duration::from_millis(50);
+        output.play(vec![0; 64], 48_000, "USB Headset Analog Stereo");
+        let pactl = listing(&output);
+        assert_eq!(player_args(&dir, &output), ["--client-name=Gelabber"]);
+        assert!(reaped_soon(pactl), "pactl {pactl} still runs");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stop_ends_a_pactl_that_hangs() {
+        let dir = scratch(line!());
+        let mut output = output_with(&[&["true"]], &program(&dir, "pactl", "exec sleep 60\n"));
+        output.play(vec![0; 64], 48_000, "USB Headset Analog Stereo");
+        let pactl = listing(&output);
+        output.stop();
+        assert!(reaped_soon(pactl), "pactl {pactl} still runs after stop");
+        let played = output
+            .started
+            .as_ref()
+            .expect("a cue played")
+            .recv_timeout(std::time::Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            played,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+            "a stopped cue starts no player"
         );
     }
 }
