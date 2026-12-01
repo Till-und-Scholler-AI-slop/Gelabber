@@ -245,24 +245,6 @@ async fn abandoned_upload_is_removed_by_the_cleanup_worker(pool: PgPool) {
     assert_eq!(avatar, None);
 }
 
-/// Waits until some other session of this test database blocks on a lock.
-async fn until_a_session_waits_for_a_lock(pool: &PgPool) {
-    for _ in 0..200 {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity \
-             WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        if waiting > 0 {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    panic!("the profile write never waited for the row lock");
-}
-
 /// The same overlap with real concurrency: the other write (upload B) holds
 /// the row lock while our clear starts. Our statement must read the
 /// predecessor under its own lock, i.e. after B commits, and delete B. An
@@ -299,7 +281,7 @@ async fn concurrent_write_reads_its_predecessor_under_the_row_lock(pool: PgPool)
         };
         gelabber_api::avatars::save_profile(&writer, id, &patch, None).await
     });
-    until_a_session_waits_for_a_lock(&pool).await;
+    common::lock_waiters(&pool, 1, || clearing.is_finished()).await;
     other.commit().await.unwrap();
     let updated = clearing.await.unwrap().unwrap().unwrap();
     assert_eq!(updated.avatar_url, None);
@@ -345,7 +327,7 @@ async fn concurrent_banner_write_reads_its_predecessor_under_the_row_lock(pool: 
         };
         gelabber_api::avatars::save_profile(&writer, id, &patch, None).await
     });
-    until_a_session_waits_for_a_lock(&pool).await;
+    common::lock_waiters(&pool, 1, || clearing.is_finished()).await;
     other.commit().await.unwrap();
     let updated = clearing.await.unwrap().unwrap().unwrap();
     assert_eq!(updated.card.banner_url, None);

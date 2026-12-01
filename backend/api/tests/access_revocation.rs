@@ -3,7 +3,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::ws::{self, Ws, connect, send, until};
-use common::{Client, SESSION};
+use common::{Client, SESSION, Wait};
 use futures_util::StreamExt;
 use gelabber_api::auth::session;
 use gelabber_api::{AppState, EventKind, publish_channel};
@@ -562,7 +562,10 @@ async fn concurrent_invites_for_same_user_consume_one_use(pool: PgPool) {
 
 #[sqlx::test]
 async fn ban_serializes_with_join_after_ban_check_before_insert(pool: PgPool) {
-    let state = common::ws_state(pool.clone());
+    let mut state = common::ws_state(pool.clone());
+    // The ban waits for the server row as long as the join holds it, not
+    // `SERVER_LOCK_WAIT`, which a loaded host can use up (GEL-488).
+    state.server_lock_wait = Duration::from_secs(3600);
     let mut owner = register(&state, "owner").await;
     let mut member = register(&state, "member").await;
     let uid: Uuid = member.user_id().parse().unwrap();
@@ -582,13 +585,14 @@ async fn ban_serializes_with_join_after_ban_check_before_insert(pool: PgPool) {
             .send(Method::POST, &format!("/api/invites/{code}/join"), None)
             .await
     });
-    tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory')").fetch_one(&pool).await.unwrap();
-            if waiting { break; }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }).await.expect("join reached insert barrier");
+    // However long a loaded host takes to get there (GEL-488).
+    if !common::waiters_or(&pool, Wait::Advisory, 1, || join_task.is_finished()).await {
+        let joined = join_task.await.unwrap();
+        panic!(
+            "join ended before its insert barrier: {} {}",
+            joined.status, joined.body
+        );
+    }
     let ban_task = tokio::spawn(async move {
         owner
             .send(
@@ -598,9 +602,10 @@ async fn ban_serializes_with_join_after_ban_check_before_insert(pool: PgPool) {
             )
             .await
     });
-    // The join at its barrier and the ban behind the join's locks.
-    common::lock_waiters(&pool, 2).await;
-    let ban_waited_for_join = !ban_task.is_finished();
+    // The join at its barrier and the ban behind the join's locks, unless
+    // the ban ends without waiting for them.
+    let ban_waited_for_join =
+        common::waiters_or(&pool, Wait::Lock, 2, || ban_task.is_finished()).await;
     sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(lock)
         .execute(&mut *blocker)

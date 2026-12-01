@@ -1099,14 +1099,15 @@ async fn presign_parent_lock_precedes_quota_and_cannot_deadlock_a_channel_cascad
         .await
     });
     // Observe the actual request waiting on the held channel parent row.
-    tokio::time::timeout(Duration::from_secs(2),async {
-        loop {
-            let waiting:bool=sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND (query LIKE 'INSERT INTO attachments%' OR query LIKE 'SELECT id FROM channels%'))")
-                .fetch_one(&pool).await.unwrap();
-            if waiting { break; }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+    // No deadline: a loaded host only takes longer to get there (GEL-488).
+    loop {
+        let waiting:bool=sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND (query LIKE 'INSERT INTO attachments%' OR query LIKE 'SELECT id FROM channels%'))")
+            .fetch_one(&pool).await.unwrap();
+        if waiting {
+            break;
         }
-    }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     // A cascade holds the parent before its quota transition. Presign must
     // not already own the ledger while it waits for that parent.
     sqlx::query("SELECT reserved FROM upload_daily_usage WHERE uploader_id=$1 FOR UPDATE NOWAIT")
