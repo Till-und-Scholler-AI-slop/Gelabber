@@ -331,33 +331,65 @@ pub(crate) fn watch(inner: &Arc<Inner>, user: Uuid, on: bool) {
     let Some(session) = inner.media.current() else {
         return;
     };
-    if user == session.me {
-        return;
-    }
-    {
-        let mut st = session.st.lock();
-        let changed = if on {
-            st.watching.insert(user)
-        } else {
-            st.watching.remove(&user)
-        };
-        if !changed {
+    session.set_watch(inner, user, on);
+}
+
+impl Session {
+    /// Watches `user`'s Live or stops; the media server and the gateway
+    /// hear of it.
+    fn set_watch(&self, inner: &Arc<Inner>, user: Uuid, on: bool) {
+        if user == self.me {
             return;
         }
-        // Queued under the lock, so the requests keep the order of the
-        // changes; without a seat the next one sends what is watched.
-        if let Some(seat) = &st.seat {
-            seat.queue_watch(user, on);
+        {
+            let mut st = self.st.lock();
+            st.watched_away.remove(&user);
+            let changed = if on {
+                st.watching.insert(user)
+            } else {
+                st.watching.remove(&user)
+            };
+            if !changed {
+                return;
+            }
+            // Queued under the lock, so the requests keep the order of the
+            // changes; without a seat the next one sends what is watched.
+            if let Some(seat) = &st.seat {
+                seat.queue_watch(user, on);
+            }
+            // The gateway tells the room who watches; queued in the same order.
+            inner.client().voice_watch(user, on);
         }
-        // The gateway tells the room who watches; queued in the same order.
-        inner.client().voice_watch(user, on);
+        if !on {
+            // Off drops the stream and its sound at once.
+            self.drop_received(user, &[Kind::S, Kind::Sa]);
+            inner.drop_frame(VideoKey::live(user));
+        }
+        self.publish_participants();
     }
-    if !on {
-        // Off drops the stream and its sound at once.
-        session.drop_received(user, &[Kind::S, Kind::Sa]);
-        inner.drop_frame(VideoKey::live(user));
+
+    /// GEL-454: a Live is watched only after "Zuschauen" for that Live.
+    /// When it ends, its watch ends as if the viewer had stopped watching,
+    /// and the owner's next Live asks again. The media server and the
+    /// gateway keep a watch across Lives, so both hear of it.
+    fn end_watch(&self, owner: Uuid) {
+        let watched = {
+            let mut st = self.st.lock();
+            st.watched_away.remove(&owner);
+            st.watching.contains(&owner)
+        };
+        if let Some(inner) = self.inner().filter(|_| watched && self.live()) {
+            self.set_watch(&inner, owner, false);
+        }
     }
-    session.publish_participants();
+
+    /// The Live's picture stopped arriving. After its owner left the room,
+    /// so did the Live: a seat that comes back would have kept it.
+    fn live_media_ended(&self, owner: Uuid) {
+        if self.st.lock().watched_away.contains(&owner) {
+            self.end_watch(owner);
+        }
+    }
 }
 
 /// Watches `user`'s Live sharp, smooth or as its owner set it (`None`), for
@@ -737,6 +769,10 @@ struct St {
     attempts: u32,
     rebuilding: bool,
     watching: HashSet<Uuid>,
+    /// GEL-454: owners whose Live this client watches and who left the
+    /// room while its picture still arrived. A seat that comes back keeps
+    /// the watch; a picture that ends first ends the Live and the watch.
+    watched_away: HashSet<Uuid>,
     /// This client's sharp (true) or smooth (false) choice per Live owner
     /// (GEL-32, `viewMode`); absent follows the owner's own setting.
     view_modes: HashMap<Uuid, bool>,
@@ -2106,6 +2142,8 @@ impl Session {
                             },
                         );
                         st.pubs.entry(user).or_default();
+                        // Back before the Live's picture ended: it ran on.
+                        st.watched_away.remove(&user);
                     } else if st.awaiting_join {
                         st.awaiting_join = false;
                         confirmed = (
@@ -2129,13 +2167,30 @@ impl Session {
                 if mine {
                     return;
                 }
-                let was = {
+                let (was, watched) = {
                     let mut st = self.st.lock();
                     st.peers.remove(&user);
-                    st.pubs.remove(&user).is_some()
+                    (st.pubs.remove(&user).is_some(), st.watching.contains(&user))
                 };
                 if was {
                     inner.play(Sound::LeaveOther, None);
+                }
+                // A watched Live without its picture ended with the leave;
+                // one whose picture still arrives ends with it
+                // (`live_media_ended`). The gateway's leave alone is no end:
+                // a seat that comes back announces the Live again.
+                if watched {
+                    let arriving = self.seat().is_some_and(|seat| {
+                        seat.consumers
+                            .lock()
+                            .values()
+                            .any(|r| r.owner == user && r.k == Kind::S)
+                    });
+                    if arriving {
+                        self.st.lock().watched_away.insert(user);
+                    } else {
+                        self.end_watch(user);
+                    }
                 }
             }
             SigKind::M => {
@@ -2211,6 +2266,7 @@ impl Session {
                         Kind::S => {
                             self.drop_received(user, &[Kind::S, Kind::Sa]);
                             inner.drop_frame(VideoKey::live(user));
+                            self.end_watch(user);
                         }
                         Kind::Sa => self.drop_received(user, &[Kind::Sa]),
                         Kind::A => {}
@@ -3905,11 +3961,16 @@ impl Seat {
         let Some(received) = self.consumers.lock().remove(id) else {
             return;
         };
-        if let Some(inner) = self.session.upgrade().and_then(|s| s.inner()) {
+        let session = self.session.upgrade();
+        if let Some(inner) = session.as_ref().and_then(|s| s.inner()) {
             received.close_sink(&inner);
         }
+        let live = (received.k == Kind::S).then_some(received.owner);
         // Removing the sink waits for a frame in delivery.
         std::thread::spawn(move || drop(received));
+        if let (Some(session), Some(owner)) = (session, live) {
+            session.live_media_ended(owner);
+        }
     }
 }
 
@@ -4471,6 +4532,106 @@ mod tests {
         // The media still runs: the publications and the watches.
         session.reannounce();
         assert_eq!(watch_frames(&sent, 1), vec![(ada, true)]);
+        session.stop();
+    }
+
+    /// A gateway event about `user` in the session's room.
+    fn sig(
+        session: &Session,
+        t: SigKind,
+        user: Uuid,
+        k: Option<gelabber_client::TrackKind>,
+    ) -> SigFrame {
+        SigFrame {
+            t,
+            s: session.server,
+            c: Some(session.channel),
+            u: Some(user),
+            k,
+            on: None,
+            m: None,
+            d: None,
+            snap: None,
+            replay: false,
+            w: None,
+        }
+    }
+
+    /// Whether the call shows `owner` live, and this client watching.
+    fn shown(call: &Call, owner: Uuid) -> Option<(bool, bool)> {
+        call.with_state(|s| {
+            s.participants
+                .iter()
+                .find(|p| p.user == owner)
+                .map(|p| (p.live.is_some(), p.watching))
+        })
+    }
+
+    /// GEL-454: a Live that ends takes its watch along, and the owner's
+    /// next Live asks again ("Zuschauen").
+    #[test]
+    fn a_live_that_ends_takes_the_watch_along_and_the_next_one_asks_again() {
+        let call = offline();
+        let session = session(&call);
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let tap = sent.clone();
+        call.client().set_frame_tap(Some(Arc::new(
+            move |frame: &gelabber_client::ClientFrame| {
+                tap.lock().push(frame.clone());
+            },
+        )));
+        call.client().voice_join(session.server, session.channel);
+        let ada = Uuid::from_u128(1);
+        let live = Some(gelabber_client::TrackKind::S);
+        session.on_sig(&sig(&session, SigKind::J, ada, None));
+        session.on_sig(&sig(&session, SigKind::P, ada, live));
+        call.watch(ada, true);
+        assert_eq!(shown(&call, ada), Some((true, true)));
+
+        session.on_sig(&sig(&session, SigKind::U, ada, live));
+        assert_eq!(shown(&call, ada), Some((false, false)));
+        // The gateway keeps a watch across Lives: it hears this one ended.
+        assert_eq!(watch_frames(&sent, 2), vec![(ada, true), (ada, false)]);
+
+        session.on_sig(&sig(&session, SigKind::P, ada, live));
+        assert_eq!(shown(&call, ada), Some((true, false)), "asks again");
+        call.watch(ada, true);
+        assert_eq!(shown(&call, ada), Some((true, true)));
+        session.stop();
+    }
+
+    /// GEL-454: the owner left the room. Without the Live's picture the
+    /// Live ended with the leave; with it, the Live runs on until the
+    /// picture ends, and a seat that comes back first keeps the watch.
+    #[test]
+    fn a_live_whose_owner_left_ends_with_its_picture() {
+        let call = offline();
+        let session = session(&call);
+        let (ada, bea) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let live = Some(gelabber_client::TrackKind::S);
+        for user in [ada, bea] {
+            session.on_sig(&sig(&session, SigKind::J, user, None));
+            session.on_sig(&sig(&session, SigKind::P, user, live));
+            call.watch(user, true);
+        }
+        let watching = |user| session.st.lock().watching.contains(&user);
+        // No seat here, so no picture arrives: Ada's leave ends her Live.
+        session.on_sig(&sig(&session, SigKind::L, ada, None));
+        assert!(!watching(ada));
+        session.on_sig(&sig(&session, SigKind::J, ada, None));
+        session.on_sig(&sig(&session, SigKind::P, ada, live));
+        assert_eq!(shown(&call, ada), Some((true, false)), "asks again");
+
+        // Bea left while her picture still arrived (as `L` with a consumer
+        // of her Live leaves it). She comes back first: the Live ran on.
+        session.st.lock().watched_away.insert(bea);
+        session.on_sig(&sig(&session, SigKind::J, bea, None));
+        session.live_media_ended(bea);
+        assert!(watching(bea), "a reconnect is no end");
+        // Away again, and this time the picture ends first.
+        session.st.lock().watched_away.insert(bea);
+        session.live_media_ended(bea);
+        assert!(!watching(bea));
         session.stop();
     }
 }
