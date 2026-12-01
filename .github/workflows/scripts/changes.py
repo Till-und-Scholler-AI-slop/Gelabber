@@ -11,9 +11,10 @@ import sys
 
 CI = '.github/workflows/ci.yml'
 AREAS = {
-    # previous_release.sh picks and checks the upgrade test's release in the rust job.
+    # upgrade-from.sh picks and checks the upgrade test's release in the rust
+    # job, with previous_release.sh.
     'backend': ('backend/', 'rust-toolchain.toml', '.dockerignore', CI,
-                '.github/workflows/scripts/previous_release.sh'),
+                '.github/workflows/scripts/previous_release.sh', '.github/workflows/scripts/upgrade-from.sh'),
     # The emoji data is generated into the backend, the web client and the
     # desktop app, and checked in the web job; landingImage.test.mjs reads the
     # drawn preview the landing page must not show.

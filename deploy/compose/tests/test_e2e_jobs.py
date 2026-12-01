@@ -45,6 +45,7 @@ class Plan(unittest.TestCase):
                 ('.github/workflows/scripts/e2e-faults.sh', faults),
                 ('.github/workflows/scripts/e2e-server-checks.sh', faults),
                 ('.github/workflows/scripts/e2e-pwa-smoke.sh', faults),
+                ('.github/workflows/scripts/upgrade-from.sh', set()),
                 ('deploy/compose/compose.yaml', both),
                 ('docs/README.md', set()),
                 ('deploy/backup.sh', set()),
