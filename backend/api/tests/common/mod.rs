@@ -48,8 +48,10 @@ pub enum Wait {
 /// Fails once `ended()` holds first: that work finished without blocking.
 ///
 /// There is no deadline (GEL-488): a loaded host only makes the wait
-/// longer, and work that neither blocks nor ends hangs the test until
-/// nextest's per-test limit ends it (`backend/.config/nextest.toml`).
+/// longer. Work that neither blocks nor ends hangs the test: plain
+/// `cargo test` has no per-test limit, so run such a test with
+/// `cargo nextest run`, as CI does, which ends it after the limit in
+/// `backend/.config/nextest.toml`.
 pub async fn lock_waiters(pool: &PgPool, count: i64, ended: impl Fn() -> bool) {
     assert!(
         waiters_or(pool, Wait::Lock, count, ended).await,
@@ -94,6 +96,7 @@ pub async fn waiters_or(pool: &PgPool, kind: Wait, count: i64, ended: impl Fn() 
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
 }
+
 pub const CSRF: &str = "gelabber_csrf";
 
 pub fn state(pool: PgPool) -> AppState {

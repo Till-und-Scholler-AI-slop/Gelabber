@@ -603,9 +603,13 @@ async fn ban_serializes_with_join_after_ban_check_before_insert(pool: PgPool) {
             .await
     });
     // The join at its barrier and the ban behind the join's locks, unless
-    // the ban ends without waiting for them.
-    let ban_waited_for_join =
-        common::waiters_or(&pool, Wait::Lock, 2, || ban_task.is_finished()).await;
+    // the ban ends without waiting for them. Once the count is reached the
+    // ban must still run: while the join is held, a ban that waits for it
+    // cannot have ended, and the count alone may have caught it waiting
+    // for something else.
+    let ban_waited_for_join = common::waiters_or(&pool, Wait::Lock, 2, || ban_task.is_finished())
+        .await
+        && !ban_task.is_finished();
     sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(lock)
         .execute(&mut *blocker)

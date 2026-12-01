@@ -1106,6 +1106,14 @@ async fn presign_parent_lock_precedes_quota_and_cannot_deadlock_a_channel_cascad
         if waiting {
             break;
         }
+        if request.is_finished() {
+            let response = request.await.unwrap();
+            panic!(
+                "presign ended without waiting for the channel row: {} {}",
+                response.status, response.body
+            );
+        }
+        // A poll interval, not a deadline.
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     // A cascade holds the parent before its quota transition. Presign must
