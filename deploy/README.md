@@ -175,6 +175,18 @@ MEDIA_ICE_PORT_MAX=10003
 
 If one worker stops or stops answering, only the calls on that worker end; clients reconnect on their own and land on a live worker. The service replaces the worker on the same port in the background. With a single worker, or when no worker is left, the service exits as before and Docker restarts it. Prometheus gets `gelabber_media_workers`, `gelabber_media_workers_live`, `gelabber_media_worker_failures_total`, `gelabber_media_worker_restarts_total` and per worker `gelabber_media_worker_rooms` / `gelabber_media_worker_peers`.
 
+## Layer probe
+
+When a viewer's download loses packets, mediasoup moves that viewer to a smaller video layer, and its estimate for the viewer's connection then stays too low to move back up, also once the loss is over (GEL-489). The SFU therefore probes such a connection: for one second it caps the connection's outgoing bitrate at mediasoup's estimate, then lifts the cap, which makes mediasoup send a probe burst of up to twice what all of the viewer's streams together want. A connection that carries more gets its layer back; one that does not stays where it is. Only a viewer whose layer was taken while its stream showed loss is probed: the first probe about 5 s later, then after about 10, 20, 40 s and so on, at most 8 times, never while the stream still shows loss, and after a probe that was followed by another step down with loss, only 5 to 30 minutes later.
+
+To turn it off, set `MEDIA_LAYER_PROBE=off` in `.env` and recreate `media` (`docker compose up -d --no-deps --force-recreate media`). Viewers that lost a layer then stay on the smaller one, as before GEL-489. The media log says `layer probe off` at start. `/metrics` counts what the probes did:
+
+- `gelabber_media_layer_probes_started_total`: probes that capped a connection.
+- `gelabber_media_layer_probes_not_started_total`: due probes that found no estimate and changed nothing.
+- `gelabber_media_layer_probes_failed_total`: probes after which a stream of that viewer stepped down with loss within 15 s. If it grows about as fast as the started ones, the probes do not help your viewers' links, and you may turn them off.
+- `gelabber_media_layer_probes_lifted_late_total`: probes whose cap could only be lifted on a retry (the media log warns `the cap was lifted late`). It should stay 0.
+- `gelabber_media_layer_probe_waits_total{reason}`: seconds a connection that would be probed went without one, per connection: `losing` (its stream shows loss now), `limit` (its worker started 16 probes that second), `max_probes` (it had its 8), `off` (`MEDIA_LAYER_PROBE=off`, so with it off this shows how many probes it holds back).
+
 ## Behind TLS
 
 - `API_COOKIE_SECURE=true`. The API then accepts the WebSocket (`/ws`) only from `https://` pages; `http://` stays allowed for `localhost` only.

@@ -1319,6 +1319,52 @@ async fn consumer_ready_asks_for_rounds_until_a_layer_or_the_last_round() {
     f.leave().await;
 }
 
+/// GEL-489's layer probe on a real viewer transport of a real worker.
+#[tokio::test]
+async fn a_layer_probe_caps_a_real_viewer_transport_and_lifts_the_cap() {
+    use super::recover::{ProbeEnd, Probed, ViewerTransport, probe};
+    /// The viewer transport with the estimate a connected browser gives it,
+    /// recording whether the worker accepted each cap.
+    struct Connected<'a>(&'a ViewerTransport, StdMutex<Vec<(u64, bool)>>);
+    impl Probed for Connected<'_> {
+        async fn estimate(&self) -> Option<u64> {
+            Some(891_517)
+        }
+        async fn cap(&self, bitrate: u64) -> Result<(), SfuError> {
+            let result = self.0.cap(bitrate).await;
+            self.1.lock().unwrap().push((bitrate, result.is_ok()));
+            result
+        }
+        fn closed(&self) -> bool {
+            self.0.closed()
+        }
+    }
+    let f = layer_fixture().await;
+    let transport = f.video.consumer.transport().clone();
+    let viewer = ViewerTransport {
+        engine: f.room.engine.clone(),
+        transport: transport.downgrade(),
+    };
+    let pause = || tokio::time::sleep(Duration::from_millis(10));
+    // No browser connected: mediasoup has no estimate, nothing is capped.
+    assert_eq!(viewer.estimate().await, None);
+    assert_eq!(probe(&viewer, pause, pause).await, ProbeEnd::NoEstimate);
+    // Both requests reach the worker and are accepted; the last one, 0,
+    // lifts the cap (`TRANSPORT_SET_MAX_OUTGOING_BITRATE`). An unconnected
+    // transport reports no maximum in its stats, so this is what shows it.
+    let connected = Connected(&viewer, StdMutex::default());
+    assert_eq!(probe(&connected, pause, pause).await, ProbeEnd::Lifted(0));
+    assert_eq!(*connected.1.lock().unwrap(), [(891_517, true), (0, true)]);
+    // Its viewer gone, the transport closes with its last owner (the probe
+    // holds it weakly): no lift to retry.
+    f.leave().await;
+    drop(transport);
+    assert!(viewer.closed());
+    let gone = Connected(&viewer, StdMutex::default());
+    assert_eq!(probe(&gone, pause, pause).await, ProbeEnd::Closed);
+    assert_eq!(*gone.1.lock().unwrap(), [(891_517, false)]);
+}
+
 #[tokio::test]
 async fn gateway_transports_start_with_a_high_outgoing_estimate() {
     let (sfu, _owner, _publication, _owner_events) = stopping_fixture().await;

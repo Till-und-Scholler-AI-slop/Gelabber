@@ -37,6 +37,7 @@ mod attach;
 mod authority;
 mod codecs;
 mod layers;
+mod recover;
 mod rpc;
 mod sharp;
 mod stats;
@@ -374,6 +375,7 @@ struct Counters {
     outbound_overflows: AtomicU64,
     worker_failures: AtomicU64,
     worker_restarts: AtomicU64,
+    layer_probes: Arc<recover::ProbeCounters>,
 }
 /// Live and configured workers, for `/ready` and the metrics.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -425,6 +427,11 @@ impl Sfu {
         });
         Self::watch_stats(Arc::downgrade(&sfu));
         Self::keep_sharp(Arc::downgrade(&sfu));
+        Self::recover_layers(
+            Arc::downgrade(&sfu),
+            config.layer_probe,
+            sfu.counters.layer_probes.clone(),
+        );
         for engine in engines {
             Self::supervise(Arc::downgrade(&sfu), engine);
         }
