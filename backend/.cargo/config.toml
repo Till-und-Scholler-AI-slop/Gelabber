@@ -1,0 +1,17 @@
+# Cargo reads this file when it runs from `backend/` or below (AGENTS.md,
+# "Commands"); `--manifest-path` from elsewhere does not see it.
+
+[env]
+# `cargo test` runs at most 3 tests of a binary at a time (GEL-429).
+# sqlx's `#[sqlx::test]` harness (sqlx-postgres 0.9.1, testing/mod.rs) hands
+# every test of a binary connections from one shared pool of 20, and each
+# test's own pool takes up to 5 of them and keeps them until the test ends;
+# the master connection that creates or drops a test's database needs one
+# more. A test that waits 30 s for a connection fails with
+# `failed to connect test pool: PoolTimedOut`. With the default of one test
+# per CPU, 4 or more busy tests on a loaded host leave the others waiting
+# that long; 3 tests need at most 3 * (5 + 1) = 18, so none waits.
+# nextest (as CI runs the tests) starts one process, and so one pool, per
+# test and is not limited by this. `--test-threads` or an exported
+# RUST_TEST_THREADS still overrides the value.
+RUST_TEST_THREADS = "3"
