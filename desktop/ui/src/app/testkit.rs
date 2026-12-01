@@ -640,7 +640,40 @@ pub fn launcher_with(
         // (GEL-425). The waits below step it from here on.
         .with_max_steps(4)
         .with_step_dt(1.0 / 60.0)
+        .renderer(gpu_renderer())
         .build_eframe(move |cc| Launcher::with_app(cc, client.clone(), Some(route.clone())))
+}
+
+/// The renderer for a harness that draws pixels (`render`, snapshots),
+/// made when it first draws: kittest's default, with its device from
+/// [`gpu`]. Every harness that draws takes it (`.renderer(gpu_renderer())`).
+pub fn gpu_renderer() -> egui_kittest::LazyRenderer {
+    egui_kittest::LazyRenderer::new(|| {
+        egui_kittest::wgpu::WgpuTestRenderer::from_render_state(gpu())
+    })
+}
+
+/// A new wgpu device for a test, made while no other test makes one.
+///
+/// Making a wgpu instance has the Vulkan loader ask each installed driver
+/// for its interface. NVIDIA's (`libGLX_nvidia.so.0`, 620.73.04) is not
+/// ready for two threads at once: while one thread's call sets the driver
+/// up, the other's jumps to address 0, and the test binary dies with
+/// SIGSEGV (GEL-426; tests side by side under plain `cargo test`, where
+/// nextest gives each test a process of its own). Software rendering does
+/// not avoid it: the loader asks every driver before wgpu picks lavapipe.
+/// Only the making waits; the devices then draw side by side. Dropping a
+/// device is not under the lock: the reload that crashed needs two threads
+/// setting the driver up at once, which the lock rules out, and 325 loaded
+/// runs of the drawing tests plus the test below (20 drops per run outside
+/// the lock) never crashed.
+pub fn gpu() -> eframe::egui_wgpu::RenderState {
+    static MAKING: Mutex<()> = Mutex::new(());
+    let _one = MAKING.lock();
+    egui_kittest::wgpu::create_render_state(
+        egui_kittest::wgpu::default_wgpu_setup(),
+        eframe::egui_wgpu::RendererOptions::PREDICTABLE,
+    )
 }
 
 /// Frames in a row the tree must stay the same for the app to count as idle.
@@ -1022,4 +1055,27 @@ fn frames_left_on_an_ended_socket_are_not_waited_for() {
     // A push after the socket ended is not counted either.
     gateway.push(json!({"op": "h"}));
     assert_eq!(gateway.queued.load(Ordering::SeqCst), 0);
+}
+
+/// Two tests that each make and drop devices, side by side in one process
+/// as under plain `cargo test`. When the last instance goes, the Vulkan
+/// loader lets go of the drivers and loads them again for the next. With
+/// NVIDIA's driver installed, the two threads made it crash the binary
+/// every time (GEL-426: 30 runs of 30) until [`gpu`] made one at a time.
+/// It can only fail where that driver is installed: CI's runners have
+/// lavapipe alone, so a green CI says nothing about this race.
+#[test]
+fn devices_made_and_dropped_on_two_threads_do_not_crash() {
+    let threads: Vec<_> = (0..2)
+        .map(|_| {
+            std::thread::spawn(|| {
+                for _ in 0..10 {
+                    drop(gpu());
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().expect("devices");
+    }
 }

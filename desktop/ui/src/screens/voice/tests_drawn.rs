@@ -50,6 +50,7 @@ fn harness_at(
     Harness::builder()
         .with_size(vec2(1280.0, 800.0))
         .with_pixels_per_point(ppp)
+        .renderer(crate::app::testkit::gpu_renderer())
         .build_eframe(move |cc| {
             crate::fonts::install(&cc.egui_ctx);
             crate::theme::set(&cc.egui_ctx, crate::theme::Theme::dark());
