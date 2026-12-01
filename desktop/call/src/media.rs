@@ -390,6 +390,53 @@ impl Session {
             self.end_watch(owner);
         }
     }
+
+    /// Whether `owner`'s Live picture still arrives on the media seat. A
+    /// seat that closed is taken from the session for its rebuild.
+    fn live_arriving(&self, owner: Uuid) -> bool {
+        self.seat().is_some_and(|seat| {
+            seat.consumers
+                .lock()
+                .values()
+                .any(|r| r.owner == owner && r.k == Kind::S)
+        })
+    }
+
+    /// A watched Live whose owner the room no longer announces: it ended,
+    /// unless its picture still arrives (then it ends with the picture).
+    fn owner_away(&self, owner: Uuid) {
+        if self.live_arriving(owner) {
+            self.st.lock().watched_away.insert(owner);
+        } else {
+            self.end_watch(owner);
+        }
+    }
+
+    /// GEL-454: once a join's replay is in (it comes before the own `j`),
+    /// a watched Live the room does not announce ended while this client
+    /// was away: the same rule as `L`.
+    fn settle_watches(&self) {
+        let away: Vec<Uuid> = {
+            let st = self.st.lock();
+            st.watching
+                .iter()
+                .filter(|owner| !st.pubs.get(owner).is_some_and(|p| p.contains(&Kind::S)))
+                .copied()
+                .collect()
+        };
+        for owner in away {
+            self.owner_away(owner);
+        }
+    }
+
+    /// The media seat closed, and with it the pictures of owners who left
+    /// the room: their Lives end here.
+    fn end_watches_away(&self) {
+        let away: Vec<Uuid> = self.st.lock().watched_away.iter().copied().collect();
+        for owner in away {
+            self.end_watch(owner);
+        }
+    }
 }
 
 /// Watches `user`'s Live sharp, smooth or as its owner set it (`None`), for
@@ -2156,6 +2203,11 @@ impl Session {
                 if confirmed.0 {
                     inner.play(Sound::JoinSelf, None);
                 }
+                if confirmed.2 {
+                    // The room's replay came first: a watch that ended is
+                    // not announced again.
+                    self.settle_watches();
+                }
                 if confirmed.1 {
                     self.reannounce();
                 } else if confirmed.2 {
@@ -2180,17 +2232,7 @@ impl Session {
                 // (`live_media_ended`). The gateway's leave alone is no end:
                 // a seat that comes back announces the Live again.
                 if watched {
-                    let arriving = self.seat().is_some_and(|seat| {
-                        seat.consumers
-                            .lock()
-                            .values()
-                            .any(|r| r.owner == user && r.k == Kind::S)
-                    });
-                    if arriving {
-                        self.st.lock().watched_away.insert(user);
-                    } else {
-                        self.end_watch(user);
-                    }
+                    self.owner_away(user);
                 }
             }
             SigKind::M => {
@@ -2508,6 +2550,7 @@ impl Session {
         if let Some(seat) = seat {
             seat.close(true);
         }
+        self.end_watches_away();
         if attempt >= logic::SEAT_RETRIES {
             self.st.lock().rebuilding = false;
             self.give_up(Leave::Lost);
@@ -4491,9 +4534,17 @@ mod tests {
             vec![(ada, true), (bea, true), (bea, false)]
         );
 
-        // The gateway's new seat after a reconnect: the watches again.
+        // The gateway's new seat after a reconnect: the watches again. Its
+        // replay comes first and has Ada's Live, which runs on.
         sent.lock().clear();
         session.st.lock().awaiting_join = true;
+        session.on_sig(&sig(&session, SigKind::J, ada, None));
+        session.on_sig(&sig(
+            &session,
+            SigKind::P,
+            ada,
+            Some(gelabber_client::TrackKind::S),
+        ));
         session.on_sig(&SigFrame {
             t: SigKind::J,
             s: session.server,
@@ -4632,6 +4683,104 @@ mod tests {
         session.st.lock().watched_away.insert(bea);
         session.live_media_ended(bea);
         assert!(!watching(bea));
+        session.stop();
+    }
+
+    /// The viewer watches Ada's Live, then its gateway connection comes
+    /// back while a media connection is under way (no rebuild here): the
+    /// room's replay of `ada_live`, then the own `j`. The `w` frames sent
+    /// from the reconnect on.
+    fn viewer_reconnects(ada_live: bool) -> (Call, Arc<Session>, Uuid, Vec<(Uuid, bool)>) {
+        let call = offline();
+        let session = session(&call);
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let tap = sent.clone();
+        call.client().set_frame_tap(Some(Arc::new(
+            move |frame: &gelabber_client::ClientFrame| {
+                tap.lock().push(frame.clone());
+            },
+        )));
+        call.client().voice_join(session.server, session.channel);
+        let ada = Uuid::from_u128(1);
+        let live = Some(gelabber_client::TrackKind::S);
+        session.on_sig(&sig(&session, SigKind::J, session.me, None));
+        session.on_sig(&sig(&session, SigKind::J, ada, None));
+        session.on_sig(&sig(&session, SigKind::P, ada, live));
+        call.watch(ada, true);
+        assert_eq!(watch_frames(&sent, 1), vec![(ada, true)]);
+        sent.lock().clear();
+
+        session.seats.store(1, Ordering::Release);
+        let connecting = Connecting::start(&session, 1);
+        session.on_ready();
+        session.on_sig(&sig(&session, SigKind::J, ada, None));
+        if ada_live {
+            session.on_sig(&sig(&session, SigKind::P, ada, live));
+        }
+        session.on_sig(&sig(&session, SigKind::J, session.me, None));
+        drop(connecting);
+        // A marker behind them in the queue: whatever came is in by then.
+        let marker = Uuid::from_u128(9);
+        call.client().voice_watch(marker, false);
+        let start = Instant::now();
+        let mut frames = loop {
+            let frames = watch_frames(&sent, 0);
+            if frames.last() == Some(&(marker, false)) {
+                break frames;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "{frames:?}");
+        };
+        frames.pop();
+        (call, session, ada, frames)
+    }
+
+    /// GEL-454: Ada's Live ended while the viewer's gateway was away, so
+    /// no `u` came; the room's replay lacks it. Its watch ends, is not
+    /// announced again, and her next Live asks again.
+    #[test]
+    fn a_live_that_ended_while_the_viewer_was_away_takes_the_watch_along() {
+        let (call, session, ada, frames) = viewer_reconnects(false);
+        assert_eq!(shown(&call, ada), Some((false, false)));
+        assert!(!frames.contains(&(ada, true)), "not announced: {frames:?}");
+        session.on_sig(&sig(
+            &session,
+            SigKind::P,
+            ada,
+            Some(gelabber_client::TrackKind::S),
+        ));
+        assert_eq!(shown(&call, ada), Some((true, false)), "asks again");
+        session.stop();
+    }
+
+    /// GEL-454: a Live that runs on through the viewer's reconnect keeps
+    /// its watch, and the gateway's new seat hears of it.
+    #[test]
+    fn a_live_that_runs_on_keeps_its_watch_through_the_viewers_reconnect() {
+        let (call, session, ada, frames) = viewer_reconnects(true);
+        assert_eq!(shown(&call, ada), Some((true, true)));
+        assert_eq!(frames, vec![(ada, true)]);
+        session.stop();
+    }
+
+    /// GEL-454: Ada left the room while her Live's picture still arrived;
+    /// then the viewer's own media seat is rebuilt without it. Nothing
+    /// ends that picture one by one, so the rebuild ends her watch.
+    #[test]
+    fn a_live_whose_owner_left_ends_when_the_media_seat_is_rebuilt() {
+        let call = offline();
+        let session = session(&call);
+        let ada = Uuid::from_u128(1);
+        let live = Some(gelabber_client::TrackKind::S);
+        session.on_sig(&sig(&session, SigKind::J, ada, None));
+        session.on_sig(&sig(&session, SigKind::P, ada, live));
+        call.watch(ada, true);
+        // No seat here holds her picture: marked as `L` with one marks it.
+        session.st.lock().watched_away.insert(ada);
+        session.schedule_rebuild(session.seats.load(Ordering::Acquire));
+        assert!(!session.st.lock().watching.contains(&ada));
+        session.on_sig(&sig(&session, SigKind::J, ada, None));
+        session.on_sig(&sig(&session, SigKind::P, ada, live));
+        assert_eq!(shown(&call, ada), Some((true, false)), "asks again");
         session.stop();
     }
 }
