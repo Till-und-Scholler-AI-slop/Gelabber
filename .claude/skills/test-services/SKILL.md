@@ -8,7 +8,7 @@ description: Start Postgres, Redis and MinIO with the right environment before r
 From the repository root, in the same shell command as the tests:
 
 ```sh
-eval "$(.claude/skills/test-services/services.sh)" && cd backend && cargo test --locked -p gelabber-api
+eval "$(.claude/skills/test-services/services.sh)" && cd backend && cargo nextest run --locked -p gelabber-api
 ```
 
 The script starts whatever is not running yet (Postgres, Redis, and MinIO
@@ -29,20 +29,22 @@ them with `&&` instead of starting them in an earlier call.
   tests started earlier fail with "connection refused"), and export
   `DATABASE_URL=postgres://gelabber:gelabber@127.0.0.1:<port>/gelabber`
   after the script's lines, in the same command:
-  `eval "$(.claude/skills/test-services/services.sh)" && export DATABASE_URL=… && cd backend && cargo test --locked -p gelabber-api`.
+  `eval "$(.claude/skills/test-services/services.sh)" && export DATABASE_URL=… && cd backend && cargo nextest run --locked -p gelabber-api`.
   Remove the container afterwards. `#[sqlx::test]`
   names each test's database after the test's path alone, and database names
   hold for the whole server: the second run of a test drops the database the
   first run is still using. Another database in `DATABASE_URL` on the same
   server does not prevent that; it only holds sqlx's list of test databases.
-- `cargo test` runs three tests of a binary at a time
-  (`backend/.cargo/config.toml`, GEL-429); `--test-threads` overrides it.
+- Run the tests with nextest, as CI does: install it once with
+  `sh .github/workflows/scripts/install-nextest.sh`. Plain `cargo test`
+  works too but runs only three tests of a binary at a time
+  (`backend/.cargo/config.toml`, GEL-429; `--test-threads` overrides it):
   sqlx's harness shares 20 connections among the tests of a binary, each
   test keeps up to 5 until it ends, and one that waits 30 s fails with
-  `PoolTimedOut`. `cargo nextest run`, as CI, runs each test in its own
-  process and is not limited (AGENTS.md, "Commands").
+  `PoolTimedOut`. nextest runs each test in its own process and is not
+  limited (AGENTS.md, "Commands").
 - CI runs the tests in the native toolchain image (AGENTS.md, "Commands").
-  Running `cargo test` directly works for `gelabber-api` and
+  Running nextest or `cargo test` directly on the host works for `gelabber-api` and
   `gelabber-shared`. `gelabber-media` builds mediasoup's worker, which
   downloads sources from github.com; where that is blocked, type-check it
   with `DOCS_RS=1 cargo clippy -p gelabber-media --tests -- -D warnings` and
