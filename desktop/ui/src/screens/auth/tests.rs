@@ -159,6 +159,105 @@ fn caps_lock_shows_under_the_password() {
     assert!(harness.query_by_label("Feststelltaste ist an").is_none());
 }
 
+/// A password manager's auto-type, `{USERNAME}{TAB}{PASSWORD}{ENTER}`,
+/// signs in (GEL-80): the email field has focus on arrival, Tab moves to the
+/// password, Enter there sends. Tab from the password reaches "Passwort
+/// anzeigen" and then the submit button, as on the web. Both fields carry
+/// their role and name for AccessKit.
+#[test]
+fn auto_type_signs_in() {
+    use crate::app::testkit::focused_label;
+    let _config = TempConfig::new("auth-auto-type");
+    let sent = std::sync::Arc::new(parking_lot::Mutex::new(None::<serde_json::Value>));
+    let seen = sent.clone();
+    let api = FakeApi::start(false, move |method, at, body| {
+        (method == "POST" && at == "/auth/login").then(|| {
+            *seen.lock() = serde_json::from_str(body).ok();
+            Reply::error(401, "invalid_credentials")
+        })
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    harness.run_steps(2);
+    assert_eq!(
+        input(&harness, "E-Mail-Adresse").accesskit_node().role(),
+        Role::TextInput
+    );
+    assert_eq!(
+        input(&harness, "Passwort").accesskit_node().role(),
+        Role::PasswordInput
+    );
+    assert_eq!(focused_label(&harness).as_deref(), Some("E-Mail-Adresse"));
+
+    harness.event(egui::Event::Text("lena@example.test".into()));
+    harness.step();
+    harness.key_press(egui::Key::Tab);
+    harness.step();
+    assert_eq!(focused_label(&harness).as_deref(), Some("Passwort"));
+    harness.event(egui::Event::Text("parity-pass-123".into()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the sign-in request", |_| {
+        sent.lock().is_some()
+    });
+    let body = sent.lock().clone().unwrap();
+    assert_eq!(body["email"], "lena@example.test");
+    assert_eq!(body["password"], "parity-pass-123");
+}
+
+/// Tab order of the sign-in form: email, password, its toggle, submit.
+#[test]
+fn tab_runs_email_password_submit() {
+    use crate::app::testkit::focused_label;
+    let _config = TempConfig::new("auth-tab-order");
+    let api = FakeApi::start(false, |_, _, _| None);
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    harness.run_steps(2);
+    let mut order = vec![focused_label(&harness).unwrap_or_default()];
+    for _ in 0..3 {
+        harness.key_press(egui::Key::Tab);
+        harness.step();
+        order.push(focused_label(&harness).unwrap_or_default());
+    }
+    assert_eq!(
+        order,
+        [
+            "E-Mail-Adresse",
+            "Passwort",
+            "Passwort anzeigen",
+            "Anmelden"
+        ]
+    );
+}
+
+/// A password pasted from a password manager's clipboard lands in the
+/// masked field.
+#[test]
+fn a_pasted_password_signs_in() {
+    let _config = TempConfig::new("auth-paste");
+    let sent = std::sync::Arc::new(parking_lot::Mutex::new(None::<serde_json::Value>));
+    let seen = sent.clone();
+    let api = FakeApi::start(false, move |method, at, body| {
+        (method == "POST" && at == "/auth/login").then(|| {
+            *seen.lock() = serde_json::from_str(body).ok();
+            Reply::error(401, "invalid_credentials")
+        })
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    input(&harness, "Passwort").focus();
+    harness.step();
+    harness.event(egui::Event::Paste("parity-pass-123".into()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the sign-in request", |_| {
+        sent.lock().is_some()
+    });
+    assert_eq!(sent.lock().clone().unwrap()["password"], "parity-pass-123");
+}
+
 /// A mailed link's 64 hex digits.
 const LINK: &str = "#token=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
