@@ -1954,6 +1954,10 @@ pub struct VoiceEntry {
     pub d: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub s: bool,
+    /// With `s`: when the Live began (ms since the epoch); Lives stand in
+    /// this order. Servers before v0.15 send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ls: Option<u64>,
 }
 
 /// Frames the client sends on `/ws` (`gateway/protocol.rs` `ClientFrame`).
