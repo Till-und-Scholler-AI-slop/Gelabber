@@ -102,8 +102,10 @@ pub fn show(
         ui.add_space(8.0);
         let width = ui.available_width();
         let block = Block::wrapped(ui, empty, text::UI, c.muted, width);
-        let (rect, _) =
+        let (rect, response) =
             ui.allocate_exact_size(Vec2::new(width, block.height() + 32.0), Sense::hover());
+        // `role="status"`: read out as the list changes, why none matches.
+        crate::widgets::announce(&response, egui::Role::Status, empty);
         block.paint(
             ui.painter(),
             pos2(rect.center().x - block.width() / 2.0, rect.top() + 16.0),
@@ -158,6 +160,20 @@ pub fn show(
                 paint_row(ui, images, &theme, rect, row, i == active);
             }
         });
+    // The web's sr-only `role="status"` after the list: how many match.
+    let count = ui.interact(
+        Rect::from_min_size(
+            pos2(list.left(), list.bottom()),
+            Vec2::new(list.width(), 0.0),
+        ),
+        field_id.with("matches"),
+        Sense::hover(),
+    );
+    crate::widgets::announce(
+        &count,
+        egui::Role::Status,
+        &gelabber_i18n::shell::picker_matches(rows.len() as u64),
+    );
     state.active = active;
     picked
 }
@@ -313,6 +329,68 @@ pub fn match_score(query: &str, label: &str) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    fn rows(n: usize) -> Vec<Row> {
+        (0..n)
+            .map(|i| Row {
+                label: format!("#kanal-{i}"),
+                detail: None,
+                icon: RowIcon::Glyph(Icon::Hash),
+                badge: gelabber_client::Badge::default(),
+            })
+            .collect()
+    }
+
+    fn harness(n: usize, query: &str) -> egui_kittest::Harness<'static> {
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").expect("client");
+        let images = Images::new(client);
+        let mut state = PickerState {
+            query: query.to_owned(),
+            ..PickerState::default()
+        };
+        let rows = rows(n);
+        let empty = gelabber_i18n::shell::switcher_empty(query);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(600.0, 500.0))
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), Theme::dark());
+                show(
+                    ui,
+                    &images,
+                    "picker",
+                    &mut state,
+                    "Wechseln zu",
+                    "Suchen",
+                    &rows,
+                    &empty,
+                    false,
+                );
+            });
+        harness.run_steps(2);
+        harness
+    }
+
+    /// The count is read out as the web picker's `role="status"` does, in
+    /// the interface's language and with the singular (GEL-93).
+    #[test]
+    fn says_how_many_match() {
+        let status = |h: &egui_kittest::Harness<'static>, label: &str| {
+            let node = h.get_by_label(label);
+            assert_eq!(node.accesskit_node().role(), egui::Role::Status, "{label}");
+        };
+        {
+            let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+            status(&harness(3, ""), "3 Treffer");
+            status(&harness(1, "k"), "1 Treffer");
+            status(&harness(0, "zzz"), "Nichts gefunden für „zzz“.");
+        }
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        status(&harness(3, ""), "3 matches");
+        status(&harness(1, "k"), "1 match");
+        status(&harness(0, "zzz"), "Nothing found for “zzz”.");
+    }
 
     #[test]
     fn scores_like_the_web() {
