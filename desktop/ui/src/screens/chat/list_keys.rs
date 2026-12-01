@@ -33,6 +33,9 @@ pub struct Drawn {
     pub controls: Vec<Id>,
     /// An open editor's widgets: their own Tab order and keys.
     pub own: Vec<Id>,
+    /// The ids of the row's action bar, drawn or not: it shows only while
+    /// the focus is in the row.
+    pub bar: Vec<Id>,
     pub rect: Rect,
 }
 
@@ -191,8 +194,9 @@ impl Keys {
     }
 }
 
-/// Takes the list's keys before its rows are drawn. `items` are the list's
-/// items in order.
+/// Takes the list's keys before anything of the list is drawn, so that it
+/// can scroll it. `items` are the list's items in order. [`start`] follows
+/// right before the rows.
 pub fn begin(ctx: &Context, layer: LayerId, keys: &mut Keys, items: &[Item]) -> Pass {
     let focused = ctx.memory(|m| m.focused());
     let spot = focused.and_then(|f| {
@@ -254,18 +258,23 @@ pub fn begin(ctx: &Context, layer: LayerId, keys: &mut Keys, items: &[Item]) -> 
             },
         );
     }
-    if pass.marks {
-        ctx.memory_mut(|m| m.interested_in_focus(start_mark(), layer));
-        // Tab from before the list: to the stop.
-        if pass.leaving != Some(FocusDirection::Previous)
-            && ctx.memory(|m| m.has_focus(start_mark()))
-        {
-            keep_arrows(ctx);
-            keys.pending = keys.stop.map(|(row, id)| (row, Some(id)));
-            crate::widgets::set_keyboard_focus(ctx, true);
-        }
-    }
     pass
+}
+
+/// The mark before the rows, right before they are drawn: what is drawn
+/// above them (the retry of older messages) comes before it in the Tab
+/// order.
+pub fn start(ctx: &Context, keys: &mut Keys, pass: &Pass) {
+    if !pass.marks {
+        return;
+    }
+    ctx.memory_mut(|m| m.interested_in_focus(start_mark(), pass.layer));
+    // Tab from before the list: to the stop.
+    if pass.leaving != Some(FocusDirection::Previous) && ctx.memory(|m| m.has_focus(start_mark())) {
+        keep_arrows(ctx);
+        keys.pending = keys.stop.map(|(row, id)| (row, Some(id)));
+        crate::widgets::set_keyboard_focus(ctx, true);
+    }
 }
 
 /// ↑ ↓ ← → Enter Home End on `id` in `row`.
@@ -414,9 +423,14 @@ pub fn end(ctx: &Context, keys: &mut Keys, pass: &Pass, drawn: Vec<Drawn>, view:
     if pass.marks {
         ctx.memory_mut(|m| m.interested_in_focus(end_mark(), pass.layer));
         // The mark took a Tab that was handed on to the next widget (from
-        // the editor's last button): on past the list.
+        // the editor's last button, or from the editor to the rows after
+        // it): on past the list. egui spent the Tab's direction on that
+        // button, so the mark moves the focus on once more.
         if pass.tab == Some(FocusDirection::Next) && ctx.memory(|m| m.has_focus(end_mark())) {
-            ctx.memory_mut(|m| m.interested_in_focus(end_mark(), pass.layer));
+            ctx.memory_mut(|m| {
+                m.move_focus(FocusDirection::Next);
+                m.interested_in_focus(end_mark(), pass.layer);
+            });
         }
     }
     // The stop: where focus is in the rows, kept while it is drawn.
@@ -435,19 +449,28 @@ pub fn end(ctx: &Context, keys: &mut Keys, pass: &Pass, drawn: Vec<Drawn>, view:
             keys.chosen = true;
         }
     }
-    // A control is kept while its row is drawn: the bar shows only while
-    // the focus is in the row.
-    let kept = keys.chosen
-        && keys
-            .stop
-            .is_some_and(|(msg, _)| drawn.iter().any(|r| r.msg == msg));
+    // A control is kept while its row is drawn and holds it, or has it in
+    // its bar, which shows only while the focus is in the row. A control
+    // gone from its row ("Anzeigen" that unfolded its run, my only
+    // reaction taken back) hands the stop to the row.
+    let row = keys
+        .stop
+        .filter(|_| keys.chosen)
+        .and_then(|(msg, id)| Some((drawn.iter().find(|r| r.msg == msg)?, id)));
+    let kept = row.is_some_and(|(row, id)| row.holds(id) || row.bar.contains(&id));
     if !kept {
-        keys.chosen = false;
-        keys.stop = fallback(&drawn, view, keys.stop_index);
+        match row.and_then(|(row, _)| Some((row.msg, row.target()?))) {
+            Some(stop) => keys.stop = Some(stop),
+            None => {
+                keys.chosen = false;
+                keys.stop = fallback(&drawn, view, keys.stop_index);
+            }
+        }
     }
-    // The focused element went with its row (scrolled out of the drawn
-    // range, deleted), or a Tab into the list found no stop drawn: the
-    // focus stays in the list instead of falling to the page.
+    // The focused element went from the rows (with its row scrolled out
+    // of the drawn range or deleted, or alone from its row), or a Tab into
+    // the list found no stop drawn: the focus stays in the list instead of
+    // falling to the page.
     let lost = now.is_some_and(|f| {
         keys.rows.iter().any(|r| r.holds(f))
             && !drawn.iter().any(|r| r.holds(f) || r.own.contains(&f))
@@ -519,24 +542,68 @@ mod tests {
         name: &str,
         messages: Vec<serde_json::Value>,
     ) -> (TempConfig, FakeApi, Harness<'static, Launcher>) {
+        open_with(name, messages, |_, _| None)
+    }
+
+    /// As [`open`], with `extra` answering first. With the gateway, so no
+    /// connection notice (and its button) stands before the list.
+    fn open_with(
+        name: &str,
+        messages: Vec<serde_json::Value>,
+        extra: impl Fn(&str, &str) -> Option<Reply> + Send + Sync + 'static,
+    ) -> (TempConfig, FakeApi, Harness<'static, Launcher>) {
+        launch(name, true, messages, extra)
+    }
+
+    fn launch(
+        name: &str,
+        gateway: bool,
+        messages: Vec<serde_json::Value>,
+        extra: impl Fn(&str, &str) -> Option<Reply> + Send + Sync + 'static,
+    ) -> (TempConfig, FakeApi, Harness<'static, Launcher>) {
         let config = TempConfig::new(name);
-        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => Some(Reply::json(
-                json!({"messages": messages.clone(), "has_more": false}),
-            )),
-            _ => {
-                let mut reply = workspace(method, path)?;
-                if let Some(list) = reply
-                    .body
-                    .get_mut("permissions")
-                    .and_then(|p| p.as_array_mut())
-                {
-                    list.push(json!("send_messages"));
-                }
-                Some(reply)
+        let route = move |method: &str, path: &str, _: &str| {
+            if let Some(reply) = extra(method, path) {
+                return Some(reply);
             }
-        });
+            match (method, path) {
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => Some(Reply::json(
+                    json!({"messages": messages.clone(), "has_more": false}),
+                )),
+                // Saved, so no notice of a read mark not saved (and its
+                // button) stands before the list.
+                ("PUT", p) if p == format!("/channels/{ALLGEMEIN}/read") => {
+                    Some(Reply::json(json!({
+                        "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
+                        "read_at": null, "read_order": null,
+                        "membership_at": "2026-11-01T00:00:00Z", "latest_order": null,
+                        "unread_count": 0, "mention_count": 0,
+                    })))
+                }
+                _ => {
+                    let mut reply = workspace(method, path)?;
+                    if let Some(list) = reply
+                        .body
+                        .get_mut("permissions")
+                        .and_then(|p| p.as_array_mut())
+                    {
+                        list.push(json!("send_messages"));
+                    }
+                    Some(reply)
+                }
+            }
+        };
+        let api = if gateway {
+            FakeApi::with_gateway(true, route)
+        } else {
+            FakeApi::start(true, route)
+        };
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        if gateway {
+            wait_for(&mut harness, "the subscription", |_| {
+                api.gateway.subscribed(HOME, Some(ALLGEMEIN))
+            });
+        }
         wait_for_label(&mut harness, "Nachricht an #allgemein");
         harness.run_steps(4);
         (config, api, harness)
@@ -606,16 +673,21 @@ mod tests {
     /// hold. The message is announced by its author, time and text.
     #[test]
     fn the_message_list_is_one_tab_stop() {
-        let (_config, _api, mut h) = open("list-one-stop", numbered(30));
+        let mut messages = numbered(30);
+        for n in [3, 12, 27] {
+            messages[n - 1]["content"] = json!(format!("Nachricht {n} https://example.com/{n}"));
+            messages[n]["reactions"] = json!([{"emoji": "👍", "user_ids": [JONAS]}]);
+        }
+        let (_config, _api, mut h) = open("list-one-stop", messages);
         into_list(&mut h);
         assert_eq!(
             focused(&h),
             Some((Role::Article, name(30), "Nachricht 30".into()))
         );
-        // Out of the list in one step, and back in one.
+        // Out of the list in one step, to the header's last button, and
+        // back in one.
         shift_tab(&mut h);
-        let before = on(&h);
-        assert!(!before.starts_with("Nachricht"), "{before}");
+        assert_eq!(on(&h), "Button Mitgliederliste ausblenden");
         tab(&mut h);
         assert_eq!(on(&h), "Nachricht 30");
         tab(&mut h);
@@ -817,5 +889,144 @@ mod tests {
             h.query_by_role_and_label(Role::Heading, "In der Nachrichtenliste")
                 .is_some()
         });
+    }
+
+    /// A message by Lena.
+    fn mine(n: u8, content: &str) -> serde_json::Value {
+        let mut m = message(n, content);
+        m["author"] = json!({"id": crate::app::testkit::LENA, "name": "Lena", "avatar_url": null});
+        m
+    }
+
+    /// Enter on "Anzeigen" of a folded run of blocked messages unfolds it:
+    /// the link goes, and the focus lands on the run's first message
+    /// instead of falling out of the list.
+    #[test]
+    fn showing_a_folded_run_lands_on_its_first_message() {
+        let (_config, _api, mut h) = open_with(
+            "list-fold",
+            vec![
+                mine(1, "Erste"),
+                message(2, "Nachricht 2"),
+                message(3, "Nachricht 3"),
+                mine(4, "Letzte"),
+            ],
+            |method, path| {
+                (method == "GET" && path == "/users/me/blocks").then(|| {
+                    Reply::json(json!([{
+                        "id": JONAS, "name": "Jonas", "avatar_url": null,
+                        "created_at": "2026-11-15T10:00:00Z",
+                    }]))
+                })
+            },
+        );
+        wait_for_label(&mut h, "Anzeigen");
+        into_list(&mut h);
+        assert_eq!(on(&h), "Letzte");
+        press(&mut h, egui::Key::ArrowUp);
+        assert_eq!(on(&h), "Link Anzeigen");
+        press(&mut h, egui::Key::Enter);
+        wait_for_label(&mut h, "Nachricht 2");
+        h.run_steps(3);
+        assert_eq!(on(&h), "Nachricht 2");
+        // The stop went with it: out and back in.
+        tab(&mut h);
+        shift_tab(&mut h);
+        assert_eq!(on(&h), "Nachricht 2");
+    }
+
+    /// Enter on my only reaction takes it back: the chip goes, and the
+    /// focus lands on its message instead of falling out of the list.
+    #[test]
+    fn taking_back_my_only_reaction_lands_on_its_message() {
+        let mut liked = message(1, "Kommt ihr heute?");
+        liked["reactions"] = json!([{"emoji": "👍", "user_ids": [crate::app::testkit::LENA]}]);
+        let id = liked["id"].as_str().expect("id").to_owned();
+        let mut taken_back = liked.clone();
+        taken_back["reactions"] = json!([]);
+        let (_config, _api, mut h) =
+            open_with("list-reaction", vec![liked], move |method, path| {
+                (method == "DELETE" && path.starts_with(&format!("/messages/{id}/reactions/")))
+                    .then(|| Reply::json(taken_back.clone()))
+            });
+        into_list(&mut h);
+        assert_eq!(on(&h), "Kommt ihr heute?");
+        press(&mut h, egui::Key::ArrowRight);
+        assert_eq!(on(&h), "Button 👍: 1 Reaktion, du hast reagiert");
+        press(&mut h, egui::Key::Enter);
+        wait_for(&mut h, "the chip to go", |h| {
+            h.query_by_label("👍: 1 Reaktion, du hast reagiert")
+                .is_none()
+        });
+        h.run_steps(3);
+        assert_eq!(on(&h), "Kommt ihr heute?");
+    }
+
+    /// The retry of failed older messages, drawn above the rows, is in the
+    /// Tab order before the list: Shift+Tab from the list reaches it, and
+    /// Tab from it enters the list.
+    #[test]
+    fn the_retry_of_older_messages_comes_before_the_list() {
+        let pages = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        // Without the gateway: it would ask for the first page again.
+        let (_config, _api, mut h) =
+            launch("list-retry", false, Vec::new(), move |method, path| {
+                if method != "GET" || path != format!("/channels/{ALLGEMEIN}/messages") {
+                    return None;
+                }
+                if pages.fetch_add(1, std::sync::atomic::Ordering::AcqRel) > 0 {
+                    return Some(Reply::error(503, "internal"));
+                }
+                Some(Reply::json(
+                    json!({"messages": numbered(30), "has_more": true}),
+                ))
+            });
+        into_list(&mut h);
+        assert_eq!(on(&h), "Nachricht 30");
+        // At the top the older page is asked for, and fails.
+        press(&mut h, egui::Key::Home);
+        wait_for_label(&mut h, "Erneut laden");
+        h.run_steps(3);
+        assert_eq!(on(&h), "Nachricht 1");
+        shift_tab(&mut h);
+        assert_eq!(on(&h), "Button Erneut laden");
+        tab(&mut h);
+        assert_eq!(on(&h), "Nachricht 1");
+    }
+
+    /// Tab walks the open editor's own controls, and Tab from its last
+    /// button leaves the list for the composer, also with rows after it.
+    #[test]
+    fn tab_from_the_editors_last_button_leaves_the_list() {
+        for (name, messages) in [
+            ("list-edit-tab", vec![mine(1, "Kommt ihr heute?")]),
+            (
+                "list-edit-tab-more",
+                vec![mine(1, "Kommt ihr heute?"), message(2, "Nachricht 2")],
+            ),
+        ] {
+            let (_config, _api, mut h) = open(name, messages);
+            into_list(&mut h);
+            press(&mut h, egui::Key::Home);
+            assert_eq!(on(&h), "Kommt ihr heute?");
+            for _ in 0..3 {
+                press(&mut h, egui::Key::ArrowRight);
+            }
+            assert_eq!(on(&h), "Button Nachricht bearbeiten");
+            press(&mut h, egui::Key::Enter);
+            wait_for_label(&mut h, "Speichern");
+            h.run_steps(3);
+            assert!(on(&h).starts_with("MultilineTextInput"), "{}", on(&h));
+            tab(&mut h);
+            assert_eq!(on(&h), "Button Abbrechen");
+            tab(&mut h);
+            assert_eq!(on(&h), "Button Speichern");
+            tab(&mut h);
+            assert_eq!(
+                on(&h),
+                "MultilineTextInput Nachricht an #allgemein",
+                "{name}"
+            );
+        }
     }
 }

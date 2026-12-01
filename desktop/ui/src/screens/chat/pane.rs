@@ -796,6 +796,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let mut new_bar = None;
     let layer = child.layer_id();
     let mut drawn: Vec<Drawn> = Vec::new();
+    list_keys::start(ui.ctx(), &mut pane.keys, &keys);
     for (i, item) in items.iter().enumerate() {
         let top = starts[i];
         let bottom = top + heights[i];
@@ -827,6 +828,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                     message: None,
                     controls: vec![link.id],
                     own: Vec::new(),
+                    bar: Vec::new(),
                     rect: link.rect,
                 });
                 continue;
@@ -893,6 +895,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             message: Some(message_id),
             controls: if editing { Vec::new() } else { ids.clone() },
             own: if editing { ids } else { Vec::new() },
+            bar: row::bar_ids(&cx),
             rect: row_rect,
         });
         if hovered || menu_open {

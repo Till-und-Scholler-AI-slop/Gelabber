@@ -1146,6 +1146,7 @@ fn paint_editor(
         vec2(cancel.width() + 20.0, 26.0),
     );
     let r_cancel = ui.interact(cancel_rect, edit_id.with("cancel"), Sense::click());
+    r_cancel.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, common::cancel()));
     if r_cancel.hovered() {
         ui.painter().rect_filled(cancel_rect, corner(5.0), c.hover);
     }
