@@ -19,6 +19,7 @@ export const profiles = {
       "rejected-native-sdp-keeps-voice-other-source-no-ghost",
       "session-audio-mute-deafen-volume-playback-retry",
       "active-call-responsive-controls",
+      "receive-loss-one-viewer-steps-down",
     ],
     // Scenarios of the suite this profile leaves out, each with its reason;
     // run.mjs prints them at the start of the run. None at present.
@@ -26,7 +27,13 @@ export const profiles = {
     // Known to fail, each with the issue that ends it and its reason (and
     // site): such a FAIL keeps the gate green; another FAIL or a PASS turns
     // it red, a PASS until the entry goes (selection.mjs).
-    expectedFailures: {},
+    expectedFailures: {
+      "receive-loss-one-viewer-steps-down": {
+        issue: "GEL-489",
+        reason: "lossy-viewer-did-not-recover",
+        site: "receive-loss.mjs:343",
+      },
+    },
   },
   core: {
     suite: "core",
