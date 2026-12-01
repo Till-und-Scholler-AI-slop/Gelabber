@@ -587,7 +587,8 @@ async function installPanelPlacement() {
   );
   await ios.close();
 
-  // Inside the installed app there is nothing left to install.
+  // Inside the installed app there is nothing left to install, but the App
+  // area stays listed and says so (GEL-133).
   const installed = await contextFor(devices["Pixel 7"], {
     standalone: true,
     authenticated: true,
@@ -597,12 +598,18 @@ async function installPanelPlacement() {
   await standalonePage
     .getByRole("link", { name: "Darstellung", exact: true })
     .waitFor();
-  assert.equal(
-    await standalonePage
-      .getByRole("link", { name: "App", exact: true })
-      .count(),
-    0,
-  );
+  const appArea = standalonePage.getByRole("link", {
+    name: "App",
+    exact: true,
+  });
+  assert.equal(await appArea.count(), 1);
+  await appArea.click();
+  await standalonePage
+    .getByText("Gelabber ist bereits als App geöffnet oder installiert.", {
+      exact: true,
+    })
+    .waitFor();
+  assert.equal(await installButton(standalonePage).count(), 0);
   await installed.close();
   const installedAnonymous = await contextFor(devices["Pixel 7"], {
     standalone: true,
@@ -614,7 +621,9 @@ async function installPanelPlacement() {
     .waitFor();
   assert.equal(await installEntry(standaloneLogin).count(), 0);
   await installedAnonymous.close();
-  console.log("PASS: standalone mode shows no install UI");
+  console.log(
+    "PASS: standalone mode lists the App area, says it is installed and offers no install",
+  );
 
   // A desktop browser gets the panel on the login page only once it offers a
   // prompt, and without the phone wording.
