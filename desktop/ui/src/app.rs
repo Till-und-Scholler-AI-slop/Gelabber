@@ -1139,6 +1139,37 @@ mod tests {
         click(&mut harness, "Verlassen");
     }
 
+    /// Signed out, no call bar: a call lost before the sign-out offers no
+    /// rejoin on the sign-in page, as the web mounts its dock only for a
+    /// signed-in user (GEL-487).
+    #[test]
+    fn a_lost_call_shows_no_bar_when_signed_out() {
+        use egui_kittest::kittest::Queryable;
+        use testkit::{FakeApi, HOME, launcher, wait_for, workspace};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-lost-call-signed-out");
+        let api = FakeApi::start(false, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/login");
+        harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .call()
+            .set_state(gelabber_call::CallState {
+                lost_call: Some((HOME.parse().unwrap(), uuid::Uuid::from_u128(0xb1))),
+                ..gelabber_call::CallState::default()
+            });
+        wait_for(&mut harness, "the sign-in page", |h| {
+            h.query_by_label("E-Mail-Adresse").is_some()
+        });
+        // The bar would draw in the page's own frame.
+        harness.run_steps(3);
+        assert!(
+            harness.query_by_label("Erneut versuchen").is_none(),
+            "the lost call's bar shows on the sign-in page"
+        );
+    }
+
     /// Maustaste 4 bound to push-to-talk talks in a call and does not also
     /// go back; outside the call it goes back as before.
     #[test]

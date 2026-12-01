@@ -56,9 +56,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) {
     // window's bottom as AppShell's `VoiceSessionControls` (`left: 0`); the
     // page keeps its height free below its end (`#app-content`'s
     // `padding-bottom: var(--lr-media-space)`). The shell draws its own.
+    // Only for someone signed in, as the web mounts it (`{user ? … : null}`):
+    // a lost call's bar would offer a rejoin from the sign-in page.
     let screen = ui.ctx().content_rect();
-    set_media_space(ui.ctx(), shell::bar_height(ui, app, screen, None));
-    if page(ui, app, state) {
+    let signed_in = app.client.with_state(|s| s.me().is_some());
+    let space = if signed_in {
+        shell::bar_height(ui, app, screen, None)
+    } else {
+        0.0
+    };
+    set_media_space(ui.ctx(), space);
+    if page(ui, app, state) && signed_in {
         shell::call_bar(ui, app, screen, None);
     }
 }
