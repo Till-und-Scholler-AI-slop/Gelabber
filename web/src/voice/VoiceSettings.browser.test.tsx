@@ -11,7 +11,7 @@ const field = () =>
   });
 const error = () => page.getByRole("alert");
 const RANGE =
-  "Erlaubt sind 0,001 bis 4294,967 Mbit/s. Bis dahin gilt weiter 10 Mbit/s.";
+  "Erlaubt sind 0,5 bis 100 Mbit/s. Bis dahin gilt weiter 10 Mbit/s.";
 const stored = () => useMediaSettings.getState().videoUploadLimit;
 
 // GEL-109: a value the field does not accept said nothing and silently
@@ -32,7 +32,7 @@ describe("custom video upload limit", () => {
     await userEvent.fill(field(), "0");
     expect(error().query()).toBeNull();
 
-    for (const text of ["", "0", "0.0005", "5000"]) {
+    for (const text of ["", "0", "0.4", "101"]) {
       await userEvent.fill(field(), text);
       await userEvent.tab();
       await expect.element(error()).toHaveTextContent(RANGE);

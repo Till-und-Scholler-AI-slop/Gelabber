@@ -433,8 +433,7 @@ fn the_custom_video_limit_says_which_values_it_takes() {
         super::prefs::update(&h.ctx, |p| p.video_upload_limit = 10_000_000.0);
         h.run_steps(4);
         const NAME: &str = "Eigenes gemeinsames Video-Limit (Mbit/s)";
-        const ERROR: &str =
-            "Erlaubt sind 0,001 bis 4294,967 Mbit/s. Bis dahin gilt weiter 10 Mbit/s.";
+        const ERROR: &str = "Erlaubt sind 0,5 bis 100 Mbit/s. Bis dahin gilt weiter 10 Mbit/s.";
         let enter = |h: &mut H, text: &str| {
             h.get_by_label(NAME).focus();
             h.run_steps(2);
@@ -450,7 +449,7 @@ fn the_custom_video_limit_says_which_values_it_takes() {
         // Typing "0" on the way to "0.5" is no error yet.
         enter(&mut h, "0");
         assert!(h.query_by_label(ERROR).is_none());
-        for text in ["", "0", "0.0005", "5000"] {
+        for text in ["", "0", "0.4", "101"] {
             enter(&mut h, text);
             h.key_press(egui::Key::Enter);
             h.run_steps(3);

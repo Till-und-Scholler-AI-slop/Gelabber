@@ -382,9 +382,10 @@ export function clampVideoUploadLimit(value: unknown): number {
   return Math.round(Math.min(0xffff_ffff, Math.max(1, value)));
 }
 
-/** The custom upload limit's range in Mbit/s: 1 kbit/s up to the most
- * bit/s a sender's limit holds (`0xffff_ffff`). */
-export const VIDEO_UPLOAD_LIMIT_MBIT = { min: 0.001, max: 4294.967 } as const;
+/** The custom upload limit's range in Mbit/s: below 0.5 Mbit/s no usable
+ * picture arrives, and 100 Mbit/s covers a 4K60 Live in H.264 with its
+ * simulcast layers. Limits stored before this range keep applying. */
+export const VIDEO_UPLOAD_LIMIT_MBIT = { min: 0.5, max: 100 } as const;
 
 /** The custom upload limit field's text in Mbit/s as bit/s, or `null`
  * while it holds no accepted limit (empty, "0", "0." on the way to "0.5",

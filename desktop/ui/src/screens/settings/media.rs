@@ -26,8 +26,10 @@ pub struct State {
 }
 
 /// The custom upload limit's range in Mbit/s (`VIDEO_UPLOAD_LIMIT_MBIT`):
-/// 1 kbit/s up to the most bit/s a sender's limit holds (`u32::MAX`).
-pub const VIDEO_UPLOAD_LIMIT_MBIT: (f64, f64) = (0.001, 4294.967);
+/// below 0.5 Mbit/s no usable picture arrives, and 100 Mbit/s covers a 4K60
+/// Live in H.264 with its simulcast layers. Limits stored before this range
+/// keep applying.
+pub const VIDEO_UPLOAD_LIMIT_MBIT: (f64, f64) = (0.5, 100.0);
 
 /// The custom limit field's text in Mbit/s as bit/s (`uploadLimitFromField`),
 /// `None` while it holds no accepted limit: empty, "0" on the way to "0.5",
