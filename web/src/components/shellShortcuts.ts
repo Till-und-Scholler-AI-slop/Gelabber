@@ -100,8 +100,9 @@ export function keyNames(mac: boolean) {
 export type Shortcut = { keys: string[]; label: string };
 export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
 
-/** What the shortcut sheet shows, in its order: the workspace's keys, then
- * the call's (voice/callShortcuts.ts, kinoKey, VoiceTile). `pushToTalk` is
+/** What the shortcut sheet shows, in its order: the workspace's keys, the
+ * call's (voice/callShortcuts.ts, kinoKey, VoiceTile), then the message
+ * list's (messageListKeys.ts). `pushToTalk` is
  * the key push-to-talk holds, as the settings name it, when it is on. */
 export function shortcutGroups(
   mac: boolean,
@@ -153,6 +154,27 @@ export function shortcutGroups(
           keys: [translate(shell, "shortcuts.fullscreenMuteKeys")],
           label: translate(shell, "shortcuts.fullscreenMute"),
         },
+      ],
+    },
+    {
+      title: translate(shell, "shortcuts.messages"),
+      shortcuts: [
+        { keys: ["↑ / ↓"], label: translate(shell, "shortcuts.message") },
+        {
+          keys: [`→ / ${translate(shell, "keys.enter")}`],
+          label: translate(shell, "shortcuts.messageControls"),
+        },
+        {
+          keys: ["← / Esc"],
+          label: translate(shell, "shortcuts.messageBack"),
+        },
+        {
+          keys: [
+            `${translate(shell, "keys.home")} / ${translate(shell, "keys.end")}`,
+          ],
+          label: translate(shell, "shortcuts.messageEnds"),
+        },
+        { keys: ["Tab"], label: translate(shell, "shortcuts.messagesLeave") },
       ],
     },
   ];
