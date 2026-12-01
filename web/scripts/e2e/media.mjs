@@ -166,6 +166,23 @@ export async function waitForPath(read, relay, budget = SELECTED_PATH_MS) {
     throw error;
   }
 }
+/** After the first frame (`first`, a snapshot), whether a snapshot shows
+ * more frames decoded and rendered, of the same source, whose pixels
+ * changed. */
+export function changingFrames(first, { kind, color, publisher }) {
+  const initial = measuredVideo(first, kind, publisher);
+  return (s) => {
+    const video = measuredVideo(s, kind, publisher);
+    return (
+      decoded(s) > decoded(first) + 3 &&
+      sourceMatches(video, color) &&
+      video.renderedFrames > initial.renderedFrames &&
+      video.pixels.motion.some(
+        (v, i) => Math.abs(v - initial.pixels.motion[i]) > 80,
+      )
+    );
+  };
+}
 export async function progress(
   actor,
   {
@@ -211,20 +228,9 @@ export async function progress(
     throw error;
   });
   const firstFrameMs = Date.now() - start;
-  const initial = measuredVideo(first, kind, publisher);
   const last = await until(
     () => snapshot(actor),
-    (s) => {
-      const video = measuredVideo(s, kind, publisher);
-      return (
-        decoded(s) > decoded(first) + 3 &&
-        sourceMatches(video, color) &&
-        video.renderedFrames > initial.renderedFrames &&
-        video.pixels.motion.some(
-          (v, i) => Math.abs(v - initial.pixels.motion[i]) > 80,
-        )
-      );
-    },
+    changingFrames(first, { kind, color, publisher }),
     "decoded-rendered-changing-frames-deadline",
     5_000,
   );
