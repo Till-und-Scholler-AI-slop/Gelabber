@@ -310,9 +310,13 @@ export function useMessageScroll({
     ) {
       // A row vanished (own delete or WS), or the oldest rows moved out of
       // the list. Keep the first visible id at the same offset so the list
-      // does not jump.
+      // does not jump. A hold still in place keeps its reason: the rows of
+      // an older page, or those above the first unread row, may still be
+      // laid out, and their clamp still does not count. (A delete that
+      // clamps the list moved it, which ended that hold: see above.)
+      heldAfterVanish.current =
+        hold.current === null || heldAfterVanish.current;
       hold.current = pin.current;
-      heldAfterVanish.current = true;
     }
     if (unreadTop) {
       hold.current = unreadTop;

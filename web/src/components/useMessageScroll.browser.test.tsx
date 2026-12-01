@@ -473,23 +473,31 @@ describe("message list: where it stands after messages below were deleted (GEL-4
   });
 });
 
+/** Mounts the list with an older page of `count` rows to load, scrolls up
+ * to the first row and waits until the list asked for that page and the
+ * scroll came to rest. */
+async function mountAtOldest(count: number) {
+  state.atLatest = null;
+  releaseOlder = null;
+  const older = Array.from({ length: count }, (_, i) => message(i - count));
+  const screen = await render(<List older={older} />);
+  const list = screen.container.querySelector<HTMLElement>('[role="log"]')!;
+  await expect.poll(() => state.atLatest).toBe(true);
+  await settled();
+  // Up to the first row: the list asks for the older page.
+  list.scrollTop = 0;
+  await expect.poll(() => releaseOlder).not.toBeNull();
+  await expect.poll(scrolling).toBe(false);
+  return list;
+}
+
 describe("message list: an older page above the reader", () => {
   it("is not at its end where the browser clamps the list while the page is laid out", async () => {
-    state.atLatest = null;
-    releaseOlder = null;
-    const older = Array.from({ length: 20 }, (_, i) => message(i - 20));
-    const screen = await render(<List older={older} />);
-    const list = screen.container.querySelector<HTMLElement>('[role="log"]')!;
-    await expect.poll(() => state.atLatest).toBe(true);
-    await settled();
-    // Up to the first row: the list asks for the older page.
-    list.scrollTop = 0;
-    await expect.poll(() => releaseOlder).not.toBeNull();
-    // It arrives after the scroll came to rest, so its rows are measured as
-    // they are committed: taller than estimated, before the list's height
-    // follows. For a moment the browser clamps the held position to the
-    // list's end.
-    await expect.poll(scrolling).toBe(false);
+    const list = await mountAtOldest(20);
+    // The page arrives after the scroll came to rest, so its rows are
+    // measured as they are committed: taller than estimated, before the
+    // list's height follows. For a moment the browser clamps the held
+    // position to the list's end.
     releaseOlder!();
     await settled();
     // The list is as far from its end as before, and the row that was on
@@ -498,5 +506,25 @@ describe("message list: an older page above the reader", () => {
     expect(gap(list)).toBe(60 * 40 - 300);
     const m0 = list.querySelector<HTMLElement>('[data-index="20"]');
     expect(m0?.offsetTop).toBe(list.scrollTop);
+  });
+
+  it("is at its end once deletions below clamp the list to it, while it holds the row above the page", async () => {
+    const list = await mountAtOldest(20);
+    releaseOlder!();
+    await settled();
+    expect(state.atLatest).toBe(false);
+    // The list still keeps m0 on top (the reader did not move), and all but
+    // the five oldest of the 60 messages are deleted: 200 px below m0's
+    // top, less than the list's height. The browser clamps the list to its
+    // end, which the laid-out page no longer moves.
+    deleteNewest(55);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    // Pinned: a new message keeps the list at its end.
+    newMessage();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
   });
 });
