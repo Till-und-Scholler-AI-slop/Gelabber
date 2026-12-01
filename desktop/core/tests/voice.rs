@@ -913,3 +913,13 @@ fn the_strong_filter_loads_off_the_audio_thread_and_falls_back() {
 fn a_failed_device_switch_keeps_the_previous_device() {
     run_host_test("audio_device_switch_test", "device switching with rollback");
 }
+
+/// A device with a long name whose last character the module cuts in two
+/// (GEL-492): desktop/native/tests/audio_device_list_test.cc lists devices
+/// from a fake module and checks that every name and id is valid UTF-8,
+/// which the JSON of `gm_audio_devices` carries unchanged, and finds its
+/// device, on every platform.
+#[test]
+fn a_device_with_a_long_name_is_listed_and_found_by_its_id() {
+    run_host_test("audio_device_list_test", "the device listing");
+}
