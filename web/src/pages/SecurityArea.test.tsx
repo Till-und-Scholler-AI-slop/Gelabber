@@ -114,7 +114,7 @@ describe("Sicherheit → Anmeldung", () => {
     expect(button(password)).toEqual({ label: "Ändern", disabled: false });
     const google = row(html, "Google");
     expect(google).toContain(
-      "Verbunden mit lena@example.test. Trennen geht nur, solange ein Passwort gesetzt ist.",
+      "Verbunden mit lena@example.test seit 10. November 2026. Trennen geht nur, solange ein Passwort gesetzt ist.",
     );
     expect(button(google)).toEqual({ label: "Trennen", disabled: false });
   });
@@ -133,9 +133,11 @@ describe("Sicherheit → Anmeldung", () => {
       "Noch keins gesetzt. Du meldest dich mit Google an.",
     );
     expect(button(password)).toEqual({ label: "Festlegen", disabled: false });
-    // The hint says why Trennen is off, and the button points to it.
+    // The hint says why Trennen is off, and the button points to it. It
+    // stays focusable (aria-disabled), so its tooltip can say it as well.
     const google = row(html, "Google");
     expect(button(google)).toEqual({ label: "Trennen", disabled: true });
+    expect(google).not.toContain('disabled=""');
     const hintId = /<span id="([^"]+-hint)"/.exec(google)?.[1];
     expect(google).toMatch(new RegExp(`aria-describedby="[^"]*${hintId}"`));
   });
@@ -159,6 +161,22 @@ describe("Sicherheit → Anmeldung", () => {
     );
   });
 
+  it("opens Festlegen again after the fresh sign-in it asked for", () => {
+    const methods = { password: false, providers: [CONNECTED] };
+    expect(section(methods)).not.toContain(">Passwort festlegen</h2>");
+    fixture.search = { set_password: 1 };
+    const html = section(methods);
+    expect(html).toContain(">Passwort festlegen</h2>");
+    expect(html).toMatch(/for="new_password"[^>]*>Neues Passwort/);
+    // Not when the sign-in failed, and not once a password is set.
+    fixture.search = { set_password: 1, oidc_error: "failed" };
+    expect(section(methods)).not.toContain(">Passwort festlegen</h2>");
+    fixture.search = { set_password: 1 };
+    expect(section({ password: true, providers: [CONNECTED] })).not.toContain(
+      ">Passwort festlegen</h2>",
+    );
+  });
+
   it("shows why a connection failed on the row that started it", () => {
     fixture.search = { oidc_error: "identity_taken" };
     const html = section({ password: true, providers: [OPEN] });
@@ -174,6 +192,9 @@ describe("Sicherheit → Anmeldung", () => {
     expect(html).toContain(">Sign-in</h3>");
     expect(row(html, "Password")).toContain(
       "None set yet. You sign in with Google.",
+    );
+    expect(row(html, "Google")).toContain(
+      "Connected to lena@example.test since 10 November 2026.",
     );
     expect(button(row(html, "Google")).label).toBe("Disconnect");
   });
@@ -222,9 +243,31 @@ describe("the dialogs of Anmeldung", () => {
       />,
     );
     expect(html).toContain(
-      "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an.",
+      "Bestätige zuerst mit Google, dass du es bist. Danach geht dieser Dialog wieder auf und du legst das Passwort fest.",
     );
     expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
+  });
+
+  it("Festlegen on an old sign-in asks for the fresh one before the password", () => {
+    const html = wrap(
+      <SetPasswordDialog
+        userId={USER}
+        provider={GOOGLE}
+        open
+        onClose={() => {}}
+        onSet={() => {}}
+        confirmFirst
+      />,
+    );
+    expect(html).toContain(
+      "Bestätige zuerst mit Google, dass du es bist. Danach geht dieser Dialog wieder auf und du legst das Passwort fest.",
+    );
+    expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
+    // Nothing to type that the way to Google would lose.
+    expect(html).not.toContain('for="new_password"');
+    expect(html).not.toContain('type="submit"');
+    // Asked for up front, not an error.
+    expect(html).not.toContain('role="alert"');
   });
 
   it("Verbinden asks for the current password before leaving", () => {
@@ -557,9 +600,39 @@ describe("the dialog Konto löschen", () => {
       { password: false, providers: [CONNECTED] },
     );
     expect(html).toContain(
-      "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an.",
+      "Bestätige zuerst mit Google, dass du es bist. Danach geht dieser Dialog wieder auf.",
     );
     expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
+  });
+
+  it("on an old sign-in asks for the fresh one before the address", () => {
+    const html = wrap(
+      <DeleteAccountDialog
+        userId={USER}
+        open
+        onClose={() => {}}
+        confirmFirst
+      />,
+      { password: false, providers: [CONNECTED] },
+    );
+    expect(html).toContain(
+      "Bestätige zuerst mit Google, dass du es bist. Danach geht dieser Dialog wieder auf.",
+    );
+    expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
+    expect(html).not.toContain('for="delete_email"');
+    expect(html).not.toContain('type="submit"');
+    // An account with a password confirms with it, however old the sign-in.
+    const withPassword = wrap(
+      <DeleteAccountDialog
+        userId={USER}
+        open
+        onClose={() => {}}
+        confirmFirst
+      />,
+      { password: true, providers: [CONNECTED] },
+    );
+    expect(withPassword).toMatch(/for="delete_password"[^>]*>Passwort/);
+    expect(withPassword).not.toContain("Mit Google bestätigen");
   });
 
   it("lists the servers in the way, each with a way to its settings", () => {

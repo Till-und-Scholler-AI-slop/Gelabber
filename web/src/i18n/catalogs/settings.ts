@@ -107,8 +107,12 @@ export const settings = defineCatalog(
     "security.signIn.password.setDone":
       "Festgelegt. Andere Geräte sind abgemeldet.",
     "security.signIn.reauth": "Mit {provider} bestätigen",
+    "security.signIn.password.reauthLead":
+      "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf und du legst das Passwort fest.",
     "security.signIn.provider.connected":
-      "Verbunden mit {email}. Trennen geht nur, solange ein Passwort gesetzt ist.",
+      "Verbunden mit {email} seit {date}. Trennen geht nur, solange ein Passwort gesetzt ist.",
+    "security.signIn.provider.disconnectNeedsPassword":
+      "Erst ein Passwort festlegen",
     "security.signIn.provider.notConnected": "Nicht verbunden.",
     "security.signIn.provider.connect": "Verbinden",
     "security.signIn.provider.disconnect": "Trennen",
@@ -261,8 +265,11 @@ export const settings = defineCatalog(
     "security.signIn.password.setDone":
       "Set. Your other devices are signed out.",
     "security.signIn.reauth": "Confirm with {provider}",
+    "security.signIn.password.reauthLead":
+      "First confirm with {provider} that it’s you. This dialog then opens again and you set the password.",
     "security.signIn.provider.connected":
-      "Connected to {email}. You can only disconnect while a password is set.",
+      "Connected to {email} since {date}. You can only disconnect while a password is set.",
+    "security.signIn.provider.disconnectNeedsPassword": "Set a password first",
     "security.signIn.provider.notConnected": "Not connected.",
     "security.signIn.provider.connect": "Connect",
     "security.signIn.provider.disconnect": "Disconnect",
