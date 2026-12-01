@@ -16,6 +16,12 @@ import { isPendingId, useServer, useServers } from "../servers/queries.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { forwardTypingToComposer } from "./composerFocus.ts";
+import { CHANNEL_LIST_TOGGLE_ID } from "./SidebarEdge.tsx";
+import {
+  NAVIGATION_BREAKPOINT,
+  sidebarLayout,
+  toggleChannelList,
+} from "./sidebarLayout.ts";
 import {
   nextUnread,
   shellShortcut,
@@ -29,6 +35,26 @@ function modalOpen(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Strg+Alt+S folds the channel list on wide screens. Phones and narrow
+ * windows keep their drawer, and Kino has no channel list to fold. Focus
+ * inside the list moves to its button before the list goes, so it does
+ * not fall back to the page.
+ */
+export function foldChannelList(): void {
+  const narrow = window.matchMedia(
+    `(max-width: ${NAVIGATION_BREAKPOINT}px)`,
+  ).matches;
+  if (narrow || document.documentElement.hasAttribute("data-kino")) return;
+  const folding = !sidebarLayout().collapsed;
+  const list = document.querySelector(".workspace-navigation");
+  if (folding && list?.contains(document.activeElement))
+    document
+      .getElementById(CHANNEL_LIST_TOGGLE_ID)
+      ?.focus({ preventScroll: true });
+  toggleChannelList();
 }
 
 /**
@@ -82,6 +108,7 @@ export function useShellShortcuts({
   const run = (shortcut: ShellShortcut) => {
     if (shortcut.kind === "switcher") return onSwitcher();
     if (shortcut.kind === "help") return onHelp();
+    if (shortcut.kind === "channels") return foldChannelList();
     if (shortcut.kind === "server") {
       const list = servers ?? [];
       const at = stepIndex(

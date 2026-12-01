@@ -9,7 +9,9 @@
 //  - a phone on its side in a call whose sound the browser blocks: "Ton
 //    starten" is on screen in the call bar;
 //  - on a desktop, the user panel and the call bar form one strip, and the
-//    bar's controls keep one height whether they are on or off.
+//    bar's controls keep one height whether they are on or off;
+//  - upright, only the navigation drawer's button is at the top left of a
+//    text channel and of the settings (GEL-89).
 // WebKit itself is not covered here; real phones remain device checks.
 // Run in web/: node scripts/smoke-phone-layout.mjs
 // GELABBER_PHONE_BROWSER_EXECUTABLE names a Chromium other than Playwright's.
@@ -350,6 +352,53 @@ async function draft(byScript) {
   return heights;
 }
 
+/** Upright, the page's top left holds the navigation drawer's button and
+ * no other: the fold button of wide screens stays hidden there, in a text
+ * channel as in the settings (GEL-89; d5b980bb fixed it once). */
+async function topLeft() {
+  const device = await phone(UPRIGHT);
+  const { page } = device;
+  for (const [where, path] of [
+    ["text channel", null],
+    ["settings", "/settings"],
+  ]) {
+    if (path) {
+      await page.goto(`${ORIGIN}${path}`);
+      await page.locator(".workspace-navigation-trigger").waitFor();
+      await frames(page);
+    }
+    const found = await page.evaluate(() => {
+      const shown = (selector) =>
+        [...document.querySelectorAll(selector)].filter((element) => {
+          const box = element.getBoundingClientRect();
+          return (
+            box.width > 0 &&
+            box.height > 0 &&
+            getComputedStyle(element).visibility !== "hidden"
+          );
+        }).length;
+      const trigger = document.querySelector(".workspace-navigation-trigger");
+      const box = trigger?.getBoundingClientRect();
+      const corner = box
+        ? document.elementFromPoint(box.left + 4, box.top + 4)
+        : null;
+      return {
+        fold: shown(".channel-list-toggle"),
+        trigger: shown(".workspace-navigation-trigger"),
+        at: box ? [Math.round(box.left), Math.round(box.top)] : null,
+        own: Boolean(trigger?.contains(corner)),
+      };
+    });
+    assert.equal(found.fold, 0, `${where}: the fold button is on screen`);
+    assert.equal(found.trigger, 1, `${where}: no navigation button`);
+    assert.ok(
+      found.at[0] < 24 && found.at[1] < 24 && found.own,
+      `${where}: the navigation button is not alone at the top left (${found.at})`,
+    );
+  }
+  await done(device);
+}
+
 const VOICE_STATES = {
   "in a call with a stream": {
     status: "joined",
@@ -595,6 +644,11 @@ try {
     "the script sizes the field differently from the stylesheet",
   );
   console.log("PASS: the script's heights are the stylesheet's at every step");
+  step = "top left";
+  await topLeft();
+  console.log(
+    "PASS: upright, only the navigation button is at the top left, in a text channel and in the settings",
+  );
   step = "phone on its side";
   await blockedSound();
   console.log(
