@@ -42,8 +42,8 @@ function codeOf(watch, list) {
   return null;
 }
 
-test("a lossy viewer that keeps decoding below the top layer passes the watch (GEL-489's failure is the window's)", () => {
-  // 60 s on layer 1, as in the recorded runs.
+test("a lossy viewer that keeps decoding below the top layer passes the watch (only the window's end fails it, GEL-489)", () => {
+  // 60 s on layer 1, as recorded before the SFU's layer probe (GEL-489).
   assert.equal(codeOf(lossyWatch("recovery"), samples(300, LAYER_1)), null);
 });
 

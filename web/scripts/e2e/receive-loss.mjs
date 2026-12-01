@@ -16,11 +16,14 @@ export const RECEIVE_LOSS_CASE = "receive-loss-one-viewer-steps-down";
 // From the start of the loss to the lossy viewer on a lower layer (measured
 // 1.0 to 2.4 s on one host).
 export const STEP_DOWN_MS = 15_000;
-// From the end of the loss back to the top layer: a generous allowance, not a
-// measured time. It rests on GoogCC's nominal increase of about 8 % a second
-// from layer 1 (about 0.5 Mbit/s) to the top layer (about 2.8 Mbit/s); in the
-// recorded runs the lossy viewer never went back up (GEL-489). With the SFU's
-// probe for GEL-489 it was back after 6.6 to 7.4 s in eight runs on one host.
+// From the end of the loss back to the top layer: an allowance, not a
+// measured time. mediasoup does not climb back by itself (GEL-489: its
+// estimate stays loss-limited near 0.9 Mbit/s, below the top layer's 2.8),
+// so the return rests on the SFU's layer probe (backend/media/src/sfu/
+// recover.rs). Its first probe comes 3.75 to 6.25 s after the step down, the
+// next ones 7.5 to 12.5 s and 15 to 25 s later, each once the consumer's
+// score shows no loss: with the loss over, the window holds at least three.
+// The measured times are in web/scripts/e2e/README.md.
 export const RECOVERY_MS = 60_000;
 // An interruption, which the issue rules out ("without an interruption"):
 // a viewer's decoded frames stand still for longer than this. The fixture
@@ -178,8 +181,9 @@ export const steadyWatch = (top, phase) =>
   });
 
 /** The lossy viewer after the loss: it keeps its Live, connected, and keeps
- * decoding on whatever layer. Only staying below the top layer for the
- * whole window is GEL-489's failure; this one is any other. */
+ * decoding on whatever layer. Staying below the top layer for the whole
+ * window fails the row on its own (`lossy-viewer-did-not-recover`, GEL-489);
+ * this watch fails it any other way. */
 export const lossyWatch = (phase) =>
   decodingWatch(phase, {
     holds: (s) =>
