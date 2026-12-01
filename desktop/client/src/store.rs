@@ -1232,9 +1232,10 @@ impl State {
                 })
                 .collect();
             self.voice.insert(server, roster);
-            // Lives by when they began, those without a start time (a
-            // server before v0.15) after them, ties by user id; not in the
-            // snapshot's order.
+            // Lives by when they began, ties by user id; not in the
+            // snapshot's order. Those without a start time (a v0.14 server)
+            // go after them: `e.ls.is_none()`, remove in v0.16 with `id(3)`
+            // in `a_snapshot_keeps_the_order_lives_began_in`.
             let mut lives: Vec<&VoiceEntry> = snap.iter().filter(|e| e.s).collect();
             lives.sort_by_key(|e| (e.ls.is_none(), e.ls, e.u));
             let mut live: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
@@ -2366,7 +2367,8 @@ mod tests {
             w: None,
         };
         // id(9) went live first, id(5) after; id(3)'s seat came from an
-        // older server, without a start time: it stands last.
+        // older server, without a start time: it stands last
+        // (remove in v0.16).
         s.apply_sig(&snap(vec![
             entry(id(3), None),
             entry(id(5), Some(2_000)),

@@ -42,8 +42,11 @@ fn live_start() -> u64 {
     now.max(previous + 1)
 }
 
-/// Lives first, by when they started (those without a start time, from an
-/// older API, after them), then everyone else; ties by user id.
+/// Lives first, by when they started, then everyone else; ties by user id.
+/// A Live without a start time, on a seat a v0.14 API wrote into Redis
+/// before the upgrade, goes after those with one: `ls.is_none()`,
+/// remove in v0.16 with its test
+/// `lives_without_a_start_time_come_after_those_with_one`.
 fn live_rank(ls: Option<u64>, live: bool, u: Uuid) -> (bool, bool, Option<u64>, Uuid) {
     (!live, ls.is_none(), ls, u)
 }
@@ -1352,7 +1355,8 @@ mod tests {
     }
 
     /// GEL-109: seats an older API wrote carry no start time; their Lives
-    /// come after those that have one.
+    /// come after those that have one. Remove in v0.16 with `live_rank`'s
+    /// `ls.is_none()`.
     #[test]
     fn lives_without_a_start_time_come_after_those_with_one() {
         let (low, high) = (Uuid::from_u128(1), Uuid::from_u128(2));

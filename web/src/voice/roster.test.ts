@@ -90,7 +90,8 @@ describe("voice roster", () => {
       { u: "u5", c: "voice" },
       { u: "u9", c: "voice", s: true, ls: 1_000 },
     ]);
-    // u0's seat came from an older API, without a start time: last.
+    // u0's seat came from an older API, without a start time: last
+    // (remove in v0.16).
     expect(people()).toEqual(["u9", "u1", "u0"]);
     // A Live that starts now goes behind them, and the next snapshot
     // keeps it there.
