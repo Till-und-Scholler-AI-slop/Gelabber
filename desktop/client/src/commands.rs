@@ -486,7 +486,7 @@ impl Client {
             Ok(detail) => {
                 self.write_in(epoch, |s| {
                     let written = s.server_read_written.entry(id).or_default();
-                    if *written > sent {
+                    if *written >= sent {
                         return;
                     }
                     *written = sent;
@@ -511,6 +511,8 @@ impl Client {
                         entry.blocked = true;
                     }
                     s.server_details.remove(&id);
+                    // Reads sent before must not put the detail back.
+                    s.server_read_written.insert(id, s.server_reads_sent);
                 });
                 self.sync_topics();
                 Err(e)
@@ -4263,5 +4265,40 @@ mod tests {
         release.send(()).unwrap();
         stale.join().unwrap();
         assert!(!shows(&client), "the deleted channel came back");
+    }
+
+    /// A server left, lost or banned from while a read of it was on its way
+    /// does not come back when that read answers.
+    #[test]
+    fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
+        let raw = include_str!("../tests/fixtures/server_detail.json");
+        let detail: ServerDetail = serde_json::from_str(raw).unwrap();
+        let server = detail.server.id;
+        let (url, held, release) = holding_first_read(server, raw.to_owned(), raw.to_owned());
+        let client = Client::new(&url).unwrap();
+        client.write(|s| {
+            s.servers.push(detail.server.clone());
+            s.server_details.insert(server, detail);
+        });
+
+        let reader = client.clone();
+        let stale = std::thread::spawn(move || {
+            let _ = reader.block_on(reader.reload_server(server));
+        });
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+        client.write(|s| s.forget_server(server));
+
+        release.send(()).unwrap();
+        stale.join().unwrap();
+        client.with_state(|s| {
+            assert!(
+                !s.server_details.contains_key(&server),
+                "its detail came back"
+            );
+            assert!(
+                !s.servers.iter().any(|v| v.id == server),
+                "it is listed again"
+            );
+        });
     }
 }

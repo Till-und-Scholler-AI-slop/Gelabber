@@ -1024,6 +1024,9 @@ impl State {
 
     /// Kicked, banned, left or deleted: drop everything of that server.
     pub fn forget_server(&mut self, server: Uuid) {
+        // A read of it still on its way must not bring it back (GEL-469).
+        self.server_read_written
+            .insert(server, self.server_reads_sent);
         self.ops.remove(&format!("server:{server}"));
         self.server_fetched.remove(&server);
         self.servers.retain(|s| s.id != server);
