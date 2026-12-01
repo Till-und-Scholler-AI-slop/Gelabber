@@ -1,5 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 
+import { useT } from "../i18n/catalog.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
 import { Input } from "./ui/Input.tsx";
 import "./shell.css";
 
@@ -41,6 +43,7 @@ export function Picker<T>({
   /** A pick is on its way: picking again waits. */
   busy?: boolean;
 }) {
+  const t = useT(shell);
   const id = useId();
   const listId = `${id}-list`;
   const [active, setActive] = useState(0);
@@ -133,7 +136,9 @@ export function Picker<T>({
         className={options.length > 0 ? "sr-only" : "shell-picker-empty"}
         role="status"
       >
-        {options.length > 0 ? `${options.length} Treffer` : empty}
+        {options.length > 0
+          ? t("picker.matches", { count: options.length })
+          : empty}
       </p>
     </div>
   );

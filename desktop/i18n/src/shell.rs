@@ -223,6 +223,15 @@ pub fn switcher_empty(query: &str) -> String {
     }
 }
 
+/// The picker's match count, read out as the list changes (web
+/// `picker.matches`).
+pub fn picker_matches(count: u64) -> String {
+    match get() {
+        Locale::De => format!("{count} Treffer"),
+        Locale::En => plural(count, format!("{count} match"), format!("{count} matches")),
+    }
+}
+
 /// "Kanal „{name}“ löschen?"
 pub fn channels_delete_channel_title(name: &str) -> String {
     match get() {
