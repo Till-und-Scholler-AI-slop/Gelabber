@@ -11,7 +11,7 @@ import { ThemesPanel } from "../theme/ThemesPanel.tsx";
 import { DiagnosticsSection } from "../voice/DiagnosticsSection.tsx";
 import { MediaSettingsForm } from "../voice/VoiceSettings.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
-import { ProfileArea, ProfileCardArea } from "./ProfilePage.tsx";
+import { ProfileArea } from "./ProfilePage.tsx";
 import { SecurityArea } from "./SecurityArea.tsx";
 import type { SettingsArea } from "./settingsAreas.ts";
 
@@ -19,8 +19,6 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
   switch (area) {
     case "profil":
       return <ProfileArea />;
-    case "profilkarte":
-      return <ProfileCardArea />;
     case "konto":
       return <SecurityArea />;
     case "blockiert":

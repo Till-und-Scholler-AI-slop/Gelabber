@@ -12,7 +12,12 @@ import type {
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { formatDate } from "../i18n/format.ts";
-import type { AvatarDecoration, ProfileCard, ProfilePatch } from "./types.ts";
+import type {
+  AvatarDecoration,
+  ProfileCard,
+  ProfilePatch,
+  User,
+} from "./types.ts";
 
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
@@ -97,41 +102,18 @@ export function isUploadedAvatar(url: string | null | undefined): boolean {
 }
 
 /**
- * The PATCH the profile form sends. The avatar goes along only when the
- * field differs from the saved value: echoing an avatar this form loaded
- * earlier would undo an upload made since in another tab (#218 review).
+ * The avatar link field once an immediate removal succeeded: the removed
+ * picture goes (an upload or the saved link), a different link typed while
+ * the removal ran stays, as an unsaved change.
  */
-export function profileFormPatch(
-  name: string,
-  avatarUrl: string,
-  savedAvatarUrl: string | null,
-): { name: string; avatar_url?: string } {
-  const avatar = avatarUrl.trim();
-  return {
-    name: name.trim(),
-    ...(avatar !== (savedAvatarUrl ?? "") ? { avatar_url: avatar } : {}),
-  };
-}
-
-/**
- * Whether "Entfernen" removes the avatar at once (an uploaded image that is
- * still the saved one) instead of only clearing the field until Speichern.
- */
-export function removesAvatarAtOnce(
-  savedAvatarUrl: string | null,
-  avatarUrl: string,
-): boolean {
-  return (
-    isUploadedAvatar(savedAvatarUrl) && avatarUrl.trim() === savedAvatarUrl
-  );
-}
-
-/**
- * The avatar field once an immediate removal succeeded: the removed upload
- * goes, a link typed while the removal ran stays.
- */
-export function avatarFieldAfterRemoval(current: string): string {
-  return isUploadedAvatar(current) ? "" : current;
+export function avatarFieldAfterRemoval(
+  current: string,
+  removed: string | null,
+): string {
+  const value = current.trim();
+  return isUploadedAvatar(value) || value === (removed ?? "").trim()
+    ? ""
+    : current;
 }
 
 export function validateAvatarUrl(raw: string): FieldCode | null {
@@ -258,6 +240,47 @@ export function profileCardPatch(
     }
   }
   return patch;
+}
+
+/**
+ * The profile page's text fields: name and avatar link next to the card's.
+ * The picture and banner images are not in it: they save at once.
+ */
+export type ProfileFields = CardForm & { name: string; avatar_url: string };
+
+export function profileFieldsOf(user: User): ProfileFields {
+  return {
+    ...cardFormOf(user),
+    name: user.name,
+    avatar_url: user.avatar_url ?? "",
+  };
+}
+
+/**
+ * The fields of the profile page that differ from the saved profile.
+ * Unchanged fields stay out, so a form loaded earlier does not undo a
+ * change made since in another tab (#218 review), an upload included.
+ */
+export function profilePatch(form: ProfileFields, saved: User): ProfilePatch {
+  const patch = profileCardPatch(form, saved);
+  const name = form.name.trim();
+  if (name !== saved.name) patch.name = name;
+  const avatar = form.avatar_url.trim();
+  if (avatar !== (saved.avatar_url ?? "")) patch.avatar_url = avatar;
+  return patch;
+}
+
+/** Field codes for the profile page; empty when everything is acceptable. */
+export function validateProfileFields(
+  form: ProfileFields,
+): Partial<Record<keyof ProfileFields, FieldCode>> {
+  const codes: Partial<Record<keyof ProfileFields, FieldCode>> =
+    validateCardForm(form);
+  const name = validateName(form.name);
+  if (name) codes.name = name;
+  const avatar = validateAvatarUrl(form.avatar_url);
+  if (avatar) codes.avatar_url = avatar;
+  return codes;
 }
 
 /** Field codes for the card form; empty when everything is acceptable. */

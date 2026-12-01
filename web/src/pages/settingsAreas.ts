@@ -18,11 +18,6 @@ export const SETTINGS_AREAS = [
     group: "konto",
   },
   {
-    id: "profilkarte",
-    scope: "account",
-    group: "konto",
-  },
-  {
     id: "konto",
     scope: "account",
     group: "konto",
@@ -79,6 +74,19 @@ export type SettingsAreaInfo = (typeof SETTINGS_AREAS)[number];
 
 /** Where `/settings` and the gear lead. */
 export const DEFAULT_SETTINGS_AREA: SettingsArea = "darstellung";
+
+/**
+ * Old area ids that still reach their page: "Profilkarte" became part of
+ * "Profil" in v0.15 (GEL-101), and links and bookmarks to it stay.
+ */
+const SETTINGS_AREA_ALIASES: ReadonlyMap<string, SettingsArea> = new Map([
+  ["profilkarte", "profil"],
+]);
+
+/** The area an old id now leads to, if it is one. */
+export function settingsAreaAlias(id: string): SettingsArea | undefined {
+  return SETTINGS_AREA_ALIASES.get(id);
+}
 
 export function isSettingsArea(value: unknown): value is SettingsArea {
   return SETTINGS_AREAS.some((area) => area.id === value);

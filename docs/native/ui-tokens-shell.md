@@ -718,7 +718,7 @@ Menu (`role="menu"`, label "Benutzermenü", `.user-account-menu`): flex column g
 entries (`.shell-menu-item`, `role="menuitem"`: min-height 36, padding 0 10, radius
 5, `--lr-type-ui` `--lr-text`, hover `--lr-hover`, no icons) in order: "Profil
 bearbeiten", "Feedback geben" (only while `GET /api/feedback/status` says `enabled`;
-opens the feedback dialog, ui-auth-settings-dialogs §6.10; while a reply is unread
+opens the feedback dialog, ui-auth-settings-dialogs §6.9; while a reply is unread
 it ends with the `.unread-dot` and its name with ", neue Antwort auf dein Feedback"),
 "Betrieb" (operators), "Instanz wechseln …" (desktop app only, title
 "Strg+Umschalt+S"), then another separator and "Abmelden". No "Einstellungen": the

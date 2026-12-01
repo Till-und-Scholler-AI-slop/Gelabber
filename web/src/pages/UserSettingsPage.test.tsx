@@ -22,7 +22,6 @@ vi.mock("../voice/VoiceSettings.tsx", () => ({
 }));
 vi.mock("./ProfilePage.tsx", () => ({
   ProfileArea: () => null,
-  ProfileCardArea: () => null,
 }));
 vi.mock("./SecurityArea.tsx", () => ({ SecurityArea: () => null }));
 vi.mock("../components/UserPanel.tsx", () => ({ UserPanel: () => null }));
@@ -100,7 +99,7 @@ describe("user settings page", () => {
       const sidebar = renderToStaticMarkup(<SettingsSidebar />);
       expect(sidebar).toContain(">Settings<");
       expect(sidebar.indexOf(">Account<")).toBeLessThan(
-        sidebar.indexOf(">Profile card<"),
+        sidebar.indexOf(">Profile<"),
       );
       expect(sidebar).toContain(">Notifications<");
     } finally {
@@ -111,6 +110,8 @@ describe("user settings page", () => {
   it("groups the sidebar into Konto and App", () => {
     const html = renderToStaticMarkup(<SettingsSidebar />);
     expect(html.indexOf(">Konto<")).toBeLessThan(html.indexOf(">Profil<"));
+    // The card is part of "Profil" now (GEL-101), not an area of its own.
+    expect(html).not.toContain(">Profilkarte<");
     expect(html.indexOf(">Sicherheit<")).toBeLessThan(html.indexOf(">App<"));
     expect(html.indexOf(">App<")).toBeLessThan(html.indexOf(">Darstellung<"));
   });

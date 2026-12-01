@@ -1,4 +1,4 @@
-// Personal settings: the settings frame and its areas (Profil, Profilkarte,
+// Personal settings: the settings frame and its areas (Profil,
 // Sicherheit, Darstellung, and when one counts as away). Themes,
 // notifications and installing the app have namespaces of their own.
 import { defineCatalog } from "../catalog.ts";
@@ -15,9 +15,8 @@ export const settings = defineCatalog(
     "group.konto": "Konto",
     "group.app": "App",
     "area.profil.label": "Profil",
-    "area.profil.description": "Name und Profilbild.",
-    "area.profilkarte.label": "Profilkarte",
-    "area.profilkarte.description": "So sehen dich andere.",
+    "area.profil.description":
+      "Name, Bild und Profilkarte: so sehen dich andere.",
     "area.konto.label": "Sicherheit",
     "area.konto.description": "Anmeldung, Geräte und Kontodaten.",
     "area.blockiert.label": "Blockiert",
@@ -70,11 +69,12 @@ export const settings = defineCatalog(
     "profile.avatarUrl.uploaded": "Hochgeladenes Bild",
     "profile.avatarUrl.replacesUpload":
       "Eine URL hier ersetzt das hochgeladene Bild.",
-    "profile.avatarUrl.removedOnSave": "Wird beim Speichern entfernt.",
     "profile.avatarUrl.hint":
       "Wird bei jedem Aufruf von der fremden Seite geladen.",
     "profile.saving": "Speichern…",
-    "profile.unchanged": "Keine Änderungen.",
+    "profile.formLabel": "Profil bearbeiten",
+    "profile.picture": "Profilbild",
+    "profile.picture.saved": "Profilbild gespeichert.",
 
     "security.signedInAs": "Angemeldet als <b>{email}</b>",
     "security.currentPassword": "Aktuelles Passwort",
@@ -125,12 +125,10 @@ export const settings = defineCatalog(
     "security.signIn.disconnect.confirmLabel": "Trennen",
 
     "card.discardTitle": "Ungespeicherte Änderungen verwerfen?",
-    "card.discardMessage":
-      "Deine Änderungen an der Profilkarte gehen verloren.",
+    "card.discardMessage": "Deine Änderungen am Profil gehen verloren.",
     "card.discard": "Verwerfen",
     "card.previewLabel": "Vorschau deiner Profilkarte",
     "card.wholeCard": "Ganze Karte",
-    "card.formLabel": "Profilkarte bearbeiten",
     "card.banner": "Banner",
     "card.banner.upload": "Bannerbild hochladen",
     "card.banner.remove": "Bannerbild entfernen",
@@ -173,9 +171,8 @@ export const settings = defineCatalog(
     "group.konto": "Account",
     "group.app": "App",
     "area.profil.label": "Profile",
-    "area.profil.description": "Name and profile picture.",
-    "area.profilkarte.label": "Profile card",
-    "area.profilkarte.description": "How others see you.",
+    "area.profil.description":
+      "Name, picture and profile card: how others see you.",
     "area.konto.label": "Security",
     "area.konto.description": "Sign-in, devices and account data.",
     "area.blockiert.label": "Blocked",
@@ -226,11 +223,12 @@ export const settings = defineCatalog(
     "profile.avatarUrl.uploaded": "Uploaded picture",
     "profile.avatarUrl.replacesUpload":
       "A URL here replaces the uploaded picture.",
-    "profile.avatarUrl.removedOnSave": "Removed when you save.",
     "profile.avatarUrl.hint":
       "Loaded from the other site every time it is shown.",
     "profile.saving": "Saving…",
-    "profile.unchanged": "No changes.",
+    "profile.formLabel": "Edit profile",
+    "profile.picture": "Profile picture",
+    "profile.picture.saved": "Profile picture saved.",
 
     "security.signedInAs": "Signed in as <b>{email}</b>",
     "security.currentPassword": "Current password",
@@ -279,11 +277,10 @@ export const settings = defineCatalog(
     "security.signIn.disconnect.confirmLabel": "Disconnect",
 
     "card.discardTitle": "Discard unsaved changes?",
-    "card.discardMessage": "Your changes to the profile card will be lost.",
+    "card.discardMessage": "Your changes to the profile will be lost.",
     "card.discard": "Discard",
     "card.previewLabel": "Preview of your profile card",
     "card.wholeCard": "Whole card",
-    "card.formLabel": "Edit profile card",
     "card.banner": "Banner",
     "card.banner.upload": "Upload banner image",
     "card.banner.remove": "Remove banner image",
