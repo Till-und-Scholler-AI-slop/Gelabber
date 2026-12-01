@@ -846,10 +846,9 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
 }
 
 /// The window's push-to-talk key while push-to-talk is the chosen input:
-/// Kino's K and the composer's typing leave it alone.
-pub(crate) fn window_ptt(
-    ctx: &egui::Context,
-) -> Option<crate::screens::settings::media::WindowKey> {
+/// Kino's K leaves it alone (the composer's typing only while the window
+/// follows it, `call_bar::following`).
+fn window_ptt(ctx: &egui::Context) -> Option<crate::screens::settings::media::WindowKey> {
     let p = crate::screens::settings::prefs::get(ctx);
     (p.voice_input == "ptt")
         .then(|| crate::screens::settings::media::window_key(&p.ptt_key, &p.ptt_key_label))

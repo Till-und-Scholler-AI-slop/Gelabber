@@ -2222,7 +2222,9 @@ mod page_tests {
 
     /// GEL-483: after Esc took the keyboard out of the composer, the next
     /// letter typed lands in it again, in the app with its shell around it;
-    /// the shell's Alt+↓ still moves to the next channel.
+    /// the shell's Alt+↓ still moves to the next channel. (Alt+↓ carries no
+    /// text, so it says nothing about the composer: no key that types is
+    /// taken by the shell on a chat page.)
     #[test]
     fn a_letter_typed_after_escape_lands_in_the_composer() {
         let (_config, api) = writable("type-to-composer");
@@ -2263,7 +2265,92 @@ mod page_tests {
             h.state_mut().app().expect("app").nav().route().path()
                 != format!("/s/{home}/c/{allgemein}")
         });
-        assert_eq!(drafts(&harness), ["H"], "Alt+↓ typed nothing");
+    }
+
+    /// GEL-483: in a call with push-to-talk on V and the microphone on, the
+    /// window follows V: it opens the microphone and types nothing, and a
+    /// letter typed while V is held does not take the keyboard (which would
+    /// close the microphone). Muted, the window does not follow V, and "v"
+    /// lands in the composer like any letter.
+    #[test]
+    fn in_a_call_the_push_to_talk_key_talks_instead_of_typing() {
+        let (_config, api) = writable("type-to-composer-ptt");
+        let home = crate::app::testkit::HOME;
+        let allgemein = crate::app::testkit::ALLGEMEIN;
+        let mut harness = launcher(&api, &format!("/s/{home}/c/{allgemein}"));
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        crate::screens::settings::prefs::update(&harness.ctx, |p| {
+            p.voice_input = "ptt".into();
+            p.ptt_key = "KeyV".into();
+            p.ptt_key_label = "V".into();
+        });
+        let call = harness.state_mut().app().expect("app").call().clone();
+        let in_call = |muted: bool| gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(home.parse().unwrap()),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            muted,
+            ..gelabber_call::CallState::default()
+        };
+        call.set_state(in_call(false));
+        call.set_settings(crate::screens::voice::sync::settings(
+            &crate::screens::settings::prefs::get(&harness.ctx),
+        ));
+        wait_for_label(&mut harness, "Verlassen");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        let field = "Nachricht an #allgemein";
+        assert!(!harness.get_by_label(field).is_focused());
+        let key = |key: egui::Key, pressed: bool| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let drafts = |harness: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            crate::screens::chat::chat_state(&harness.ctx)
+                .lock()
+                .composers
+                .values()
+                .map(|c| c.draft.clone())
+                .filter(|draft| !draft.is_empty())
+                .collect::<Vec<_>>()
+        };
+        harness
+            .input_mut()
+            .events
+            .extend([key(egui::Key::V, true), egui::Event::Text("v".into())]);
+        harness.run_steps(2);
+        assert!(call.push_to_talk_held(), "V talks");
+        assert!(!harness.get_by_label(field).is_focused(), "V types nothing");
+        harness
+            .input_mut()
+            .events
+            .extend([key(egui::Key::H, true), egui::Event::Text("h".into())]);
+        harness.run_steps(2);
+        assert!(
+            !harness.get_by_label(field).is_focused(),
+            "a letter while V is held"
+        );
+        assert!(call.push_to_talk_held(), "the microphone stays open");
+        harness
+            .input_mut()
+            .events
+            .extend([key(egui::Key::H, false), key(egui::Key::V, false)]);
+        harness.run_steps(2);
+        assert!(!call.push_to_talk_held());
+        assert!(drafts(&harness).is_empty());
+
+        call.set_state(in_call(true));
+        harness.run_steps(2);
+        harness
+            .input_mut()
+            .events
+            .extend([key(egui::Key::V, true), egui::Event::Text("v".into())]);
+        harness.run_steps(2);
+        assert!(harness.get_by_label(field).is_focused(), "muted, V types");
+        assert_eq!(drafts(&harness), ["v"]);
     }
 
     /// A picker left open closes with its page: back (Alt+←) and forward

@@ -648,6 +648,31 @@ fn place_id() -> Id {
     Id::unique("gelabber-ptt-window-place")
 }
 
+/// The window's push-to-talk while it follows the key: in a call, with
+/// push-to-talk the input and the microphone on (`push_to_talk`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Following {
+    /// The key it follows (`None` for Maustaste 4/5 or an unknown key).
+    pub key: Option<crate::screens::settings::media::WindowKey>,
+    /// Whether that key is down now.
+    pub down: bool,
+    /// The pass that last followed it.
+    pass: u64,
+}
+
+fn following_id() -> Id {
+    Id::unique("gelabber-ptt-window-following")
+}
+
+/// What the window's push-to-talk follows, as the call bar last saw it
+/// (in this pass or the one before: the page draws before the bar);
+/// `None` while it follows no key. The composer's typing leaves that key
+/// alone, and types nothing while it is held (GEL-483).
+pub fn following(ctx: &egui::Context) -> Option<Following> {
+    let f: Following = ctx.data(|d| d.get_temp(following_id()))?;
+    (f.pass + 1 >= ctx.cumulative_pass_nr()).then_some(f)
+}
+
 /// `hold` after this frame's input, for push-to-talk on `target`.
 fn follow(
     mut hold: Hold,
@@ -697,6 +722,7 @@ pub fn release_window(ctx: &egui::Context, call: &gelabber_call::Call) {
     ctx.data_mut(|d| {
         d.insert_temp(place_id(), Hold::default());
         d.insert_temp(window_id(), false);
+        d.remove::<Following>(following_id());
     });
     // Tells the call only when the window's hold changes.
     push_to_talk_from(ctx, call, PttSource::Window, false);
@@ -735,7 +761,15 @@ fn push_to_talk(ui: &Ui, app: &AppCtx, active: bool) {
             None => (false, Hold::default()),
         },
     });
-    ui.ctx().data_mut(|d| d.insert_temp(place_id, hold));
+    let following = Following {
+        key: target,
+        down: hold.down,
+        pass: ui.ctx().cumulative_pass_nr(),
+    };
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(place_id, hold);
+        d.insert_temp(following_id(), following);
+    });
     if held != was {
         push_to_talk_from(ui.ctx(), app.call, PttSource::Window, held);
         ui.ctx().data_mut(|d| d.insert_temp(id, held));

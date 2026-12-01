@@ -290,7 +290,10 @@ fn remaining(state: &ComposerState, input: &ComposerInput) -> i64 {
 /// into the composer, which is not focused. Only while nothing has the
 /// keyboard and no dialog, overlay or menu is open, and only when every key
 /// types text (`typesText`) and reaches the composer untouched: a key that
-/// the shell, Kino or a row used first stays theirs.
+/// the shell, Kino or a row used first stays theirs. While the window
+/// follows push-to-talk (as the web's `pushToTalk` takes its key), that key
+/// stays out, and nothing is typed while it is held: the composer taking
+/// the keyboard would close the microphone mid-sentence.
 fn takes_typing(ctx: &egui::Context) -> bool {
     if ctx.memory(|m| m.focused().is_some())
         || crate::widgets::modal::any_open(ctx)
@@ -300,16 +303,31 @@ fn takes_typing(ctx: &egui::Context) -> bool {
     {
         return false;
     }
-    let ptt = crate::screens::voice::page::window_ptt(ctx);
+    let following = crate::screens::voice::call_bar::following(ctx);
+    if following.is_some_and(|f| f.down) {
+        return false;
+    }
+    let ptt = following.and_then(|f| f.key);
     ctx.input(|i| typed_only(&i.raw.events, &i.events, i.modifiers, ptt))
 }
 
 /// Whether `events`, what is left of this frame's `raw` events, are only
 /// whole characters typed (`typesText`): each key press with the text it
 /// typed, one character that is not white space (Space keeps its meaning),
-/// without Strg, Alt or ⌘ (Alt Gr, which Windows reports as Strg+Alt, types),
-/// not held down and not the push-to-talk key. Nothing of them was taken,
-/// and there is no input method composition in them.
+/// without Strg, Alt or ⌘, not held down and not the push-to-talk key
+/// `ptt`. Nothing of them was taken, and there is no paste, copy or cut.
+///
+/// Alt Gr types: egui-winit reports it without modifiers (winit drops Strg
+/// and Alt while right Alt is down on a layout with Alt Gr, and sends no
+/// text with Strg held). The Super key is not seen on Linux and Windows
+/// (egui knows it only as ⌘ on macOS), so Super with a letter types here,
+/// unless the system takes it first.
+///
+/// An input method composes only in a field that asks for one (egui-winit
+/// allows it while a widget wants text input), so with nothing focused the
+/// first key arrives as plain text and is typed as it is; the input method
+/// composes from the next key on, in the composer. An `Ime` event that
+/// still comes in such a frame is not taken.
 fn typed_only(
     raw: &[egui::Event],
     events: &[egui::Event],
@@ -338,7 +356,7 @@ fn typed_only(
     if raw != keys(events) {
         return false;
     }
-    let types = |m: egui::Modifiers| !m.mac_cmd && (m.ctrl == m.alt) && (m.command == m.ctrl);
+    let types = |m: egui::Modifiers| !(m.alt || m.ctrl || m.command || m.mac_cmd);
     let one_char = |text: &str| {
         let mut chars = text.chars();
         matches!((chars.next(), chars.next()), (Some(c), None) if !c.is_whitespace())
@@ -1757,8 +1775,10 @@ mod tests {
         assert!(harness.get_by_label(FIELD).is_focused());
     }
 
-    /// GEL-483: Alt Gr types (Windows reports it as Strg+Alt), and so does a
-    /// character without a key egui names.
+    /// GEL-483: Alt Gr types, as egui-winit reports it: the key and its
+    /// character without modifiers (winit drops Strg and Alt while right
+    /// Alt is down on a layout with Alt Gr). So does a character without a
+    /// key egui names.
     #[test]
     fn alt_gr_and_unnamed_characters_land_in_the_composer() {
         let members: Vec<Member> = Vec::new();
@@ -1766,13 +1786,7 @@ mod tests {
         let (covered, sent) = Default::default();
         let mut harness = page(&state, &members, 400.0, &covered, &sent);
         harness.run_steps(2);
-        let alt_gr = egui::Modifiers {
-            alt: true,
-            ctrl: true,
-            command: true,
-            ..egui::Modifiers::NONE
-        };
-        press(&mut harness, Some(egui::Key::Q), alt_gr, "@");
+        press(&mut harness, Some(egui::Key::Q), egui::Modifiers::NONE, "@");
         assert_eq!(state.borrow().draft, "@");
         key(&mut harness, egui::Key::Escape);
         assert!(!harness.get_by_label(FIELD).is_focused());
@@ -1781,9 +1795,11 @@ mod tests {
     }
 
     /// GEL-483: Space keeps its meaning, keys with Strg, Alt or ⌘ are not
-    /// taken, nor is a held key or what an input method still composes.
+    /// taken, nor is a held key. A stray input method event is not taken
+    /// either; a real input method does not compose while nothing has the
+    /// keyboard (see `typed_only`), so this is no claim about one.
     #[test]
-    fn space_shortcuts_and_compositions_stay_out_of_the_composer() {
+    fn space_shortcuts_held_keys_and_stray_ime_events_stay_out_of_the_composer() {
         let members: Vec<Member> = Vec::new();
         let state = std::cell::RefCell::new(ComposerState::default());
         let (covered, sent) = Default::default();
@@ -1882,9 +1898,11 @@ mod tests {
         assert_eq!(state.borrow().draft, "b");
     }
 
-    /// GEL-483: the push-to-talk key is not typed into the composer.
+    /// GEL-483: outside a call the push-to-talk key is a letter like any
+    /// other: the window follows it only in a call (`chat::page_tests` has
+    /// the call).
     #[test]
-    fn the_push_to_talk_key_stays_out_of_the_composer() {
+    fn outside_a_call_the_push_to_talk_letter_lands_in_the_composer() {
         let members: Vec<Member> = Vec::new();
         let state = std::cell::RefCell::new(ComposerState::default());
         let (covered, sent) = Default::default();
@@ -1897,10 +1915,8 @@ mod tests {
         });
         harness.run_steps(2);
         press(&mut harness, Some(egui::Key::V), egui::Modifiers::NONE, "v");
-        assert_eq!(state.borrow().draft, "");
-        assert!(!harness.get_by_label(FIELD).is_focused());
-        press(&mut harness, Some(egui::Key::W), egui::Modifiers::NONE, "w");
-        assert_eq!(state.borrow().draft, "w");
+        assert_eq!(state.borrow().draft, "v");
+        assert!(harness.get_by_label(FIELD).is_focused());
     }
 
     /// GEL-143: an opened conversation's composer takes the keyboard, once
