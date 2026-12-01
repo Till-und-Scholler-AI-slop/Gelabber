@@ -166,6 +166,29 @@ export async function waitForPath(read, relay, budget = SELECTED_PATH_MS) {
     throw error;
   }
 }
+/** After the first frame (`first`, a snapshot), whether the snapshots so far
+ * show more frames decoded and rendered, of the same source, whose pixels
+ * changed: two of its frames read more than 80 apart. The fixture sweeps its
+ * shade (probe.mjs); measured against the first frame alone, one in the
+ * middle of the sweep needed another at its very end, and under the grain
+ * of a larger screen the sweep reads only about 55 to 218, so a first frame
+ * of about 135 to 138 could never pass (GEL-500). */
+export function changingFrames(first, { kind, color, publisher }) {
+  const initial = measuredVideo(first, kind, publisher);
+  let low = initial.pixels.motion;
+  let high = initial.pixels.motion;
+  return (s) => {
+    const video = measuredVideo(s, kind, publisher);
+    if (!sourceMatches(video, color)) return false;
+    low = low.map((v, i) => Math.min(v, video.pixels.motion[i]));
+    high = high.map((v, i) => Math.max(v, video.pixels.motion[i]));
+    return (
+      decoded(s) > decoded(first) + 3 &&
+      video.renderedFrames > initial.renderedFrames &&
+      high.some((v, i) => v - low[i] > 80)
+    );
+  };
+}
 export async function progress(
   actor,
   {
@@ -211,20 +234,9 @@ export async function progress(
     throw error;
   });
   const firstFrameMs = Date.now() - start;
-  const initial = measuredVideo(first, kind, publisher);
   const last = await until(
     () => snapshot(actor),
-    (s) => {
-      const video = measuredVideo(s, kind, publisher);
-      return (
-        decoded(s) > decoded(first) + 3 &&
-        sourceMatches(video, color) &&
-        video.renderedFrames > initial.renderedFrames &&
-        video.pixels.motion.some(
-          (v, i) => Math.abs(v - initial.pixels.motion[i]) > 80,
-        )
-      );
-    },
+    changingFrames(first, { kind, color, publisher }),
     "decoded-rendered-changing-frames-deadline",
     5_000,
   );
