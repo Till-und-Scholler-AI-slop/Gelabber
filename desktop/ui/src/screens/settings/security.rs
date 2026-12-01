@@ -1,8 +1,9 @@
 //! Einstellungen → Sicherheit (pages/SecurityArea.tsx): "Angemeldet als",
 //! the section "Anmeldung" (sign_in.rs, #518), "Angemeldete Geräte" with
-//! one row per signed-in device and "Überall abmelden", and "Kontodaten"
-//! with the data export and deleting the account (#519). Every row is a
-//! settings action row (controls.rs `action_row`).
+//! one row per signed-in device and "Alle anderen Geräte abmelden"
+//! (GEL-139), and "Kontodaten" with the data export and deleting the
+//! account (#519). Every row is a settings action row (controls.rs
+//! `action_row`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,7 +16,7 @@ use gelabber_client::{
 };
 use gelabber_i18n::{account as texts, common, intl, settings as settings_texts};
 
-use super::controls::{self, Confirm, RowButton, Status, action_row, action_row_badged};
+use super::controls::{self, RowButton, Status, action_row, action_row_badged};
 use super::sign_in::{self, SECURITY_PATH, SignInState, dialog_error, reauth_note};
 use super::{op_pending, settled};
 use crate::app::AppCtx;
@@ -31,10 +32,16 @@ pub struct SecurityState {
     /// "Anmeldung": the password and the providers (#518).
     pub sign_in: SignInState,
     started: bool,
-    /// The error line of a device row whose sign-out failed.
-    device_status: HashMap<uuid::Uuid, Status>,
-    /// Devices being signed out from here.
-    revoking: HashSet<uuid::Uuid>,
+    /// The error line of this device's row when signing out here failed.
+    here_status: Status,
+    /// The password dialog before other devices are signed out.
+    sign_out: Option<SignOutDialog>,
+    /// Sign-outs that failed for another reason than the confirmation, with
+    /// what they sent: the row says the devices are still signed in, and
+    /// "Erneut versuchen" sends it again.
+    failed: HashMap<SignOutTarget, String>,
+    /// Retries on their way.
+    retrying: HashSet<SignOutTarget>,
     export: ExportRow,
     delete: Option<DeleteDialog>,
 }
@@ -51,13 +58,6 @@ struct ExportRow {
 pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut SecurityState) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    if let Some(true) = controls::answer(ui.ctx(), "logout-all") {
-        app.client.voice_leave();
-        app.client.logout_all();
-        app.session.adopt(&serde_json::json!({ "user": null }));
-        app.nav.navigate("/login");
-        return;
-    }
     if !s.started {
         s.started = true;
         app.client.load_devices();
@@ -81,9 +81,17 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut SecurityState) {
     account_data(ui, app, s);
 }
 
-/// `.settings-action-section`: 24px above, the title, 4px, the list's
-/// top hairline.
-fn section_heading(ui: &mut Ui, title: &str, id: &str) {
+/// A `.settings-hint` paragraph that screen readers read out.
+fn announced_hint(ui: &mut Ui, s: &str, color: egui::Color32) {
+    let width = ui.available_width();
+    let rect = controls::paragraph(ui, s, controls::HINT, color, width);
+    let response = ui.interact(rect, ui.make_persistent_id(("hint", s)), Sense::hover());
+    crate::widgets::announce(&response, egui::Role::Label, s);
+}
+
+/// `.settings-action-section`: 24px above, the title, 4px, a hint with
+/// 8px under it if there is one, the list's top hairline.
+fn section_heading(ui: &mut Ui, title: &str, hint: Option<&str>, id: &str) {
     let theme = Theme::of(ui.ctx());
     ui.add_space(24.0);
     let top = ui.cursor().min;
@@ -95,6 +103,10 @@ fn section_heading(ui: &mut Ui, title: &str, id: &str) {
     let heading = ui.interact(rect, ui.scope_id().with(id), Sense::hover());
     crate::widgets::announce(&heading, egui::Role::Heading, title);
     ui.add_space(4.0);
+    if let Some(hint) = hint {
+        announced_hint(ui, hint, theme.c.muted);
+        ui.add_space(8.0);
+    }
     let width = ui.available_width();
     crate::widgets::rule_h(
         ui.painter(),
@@ -183,34 +195,88 @@ pub fn last_active(session: &DeviceSession, now: DateTime<Utc>) -> String {
     texts::devices_last_active(&when)
 }
 
-fn revoke_key(id: uuid::Uuid) -> String {
-    format!("revoke_device:{id}")
+/// What a sign-out from the device list ends: one other device, or all
+/// but this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SignOutTarget {
+    Device(uuid::Uuid),
+    Others,
 }
 
-/// `DevicesSection`: one row per session in the API's order, then
-/// "Überall abmelden", which does not wait for the list.
+impl SignOutTarget {
+    /// The client's op key (`revoke_device:<id>`, `revoke_others`).
+    fn op_key(self) -> String {
+        match self {
+            Self::Device(id) => format!("revoke_device:{id}"),
+            Self::Others => "revoke_others".to_owned(),
+        }
+    }
+
+    fn send(self, app: &AppCtx, confirmation: String) {
+        match self {
+            Self::Device(id) => app.client.revoke_device(id, confirmation),
+            Self::Others => app.client.revoke_other_devices(confirmation),
+        }
+    }
+}
+
+/// `failsInDialog`: a missing or wrong password, a needed fresh sign-in or
+/// too many guesses belong in the password dialog; any other failure on
+/// the row, where the devices are still signed in.
+pub fn fails_in_dialog(code: &str) -> bool {
+    matches!(
+        code,
+        "validation_failed" | "reauth_required" | "rate_limited"
+    )
+}
+
+/// `DevicesSection`: a hint for a device nobody knows, one row per session
+/// in the API's order, then "Alle anderen Geräte abmelden" once the list
+/// has another device.
 fn devices(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
-    section_heading(ui, texts::devices_title(), "devices-heading");
+    section_heading(
+        ui,
+        texts::devices_title(),
+        Some(texts::devices_unknown_hint()),
+        "devices-heading",
+    );
     let (list, op) = app
         .client
         .with_state(|st| (st.devices.clone(), st.op("devices").cloned()));
-    // Answers of the sign-outs from here.
-    for id in s.revoking.clone() {
-        if let Some(result) = settled(app, &revoke_key(id)) {
-            s.revoking.remove(&id);
-            if let Err(e) = result {
-                s.device_status
-                    .entry(id)
-                    .or_default()
-                    .error(ui, error_message(&Failure::from_api(&e).code));
+    // Answers of the retries from a row.
+    for target in s.retrying.clone() {
+        if let Some(result) = settled(app, &target.op_key()) {
+            s.retrying.remove(&target);
+            match result {
+                Ok(()) => {
+                    s.failed.remove(&target);
+                }
+                // The password no longer holds (or a fresh sign-in is due):
+                // ask again.
+                Err(e) if fails_in_dialog(&Failure::from_api(&e).code) => {
+                    s.failed.remove(&target);
+                    s.sign_out = Some(SignOutDialog::new(target, dialog_title(target, &list)));
+                }
+                Err(_) => {}
             }
         }
     }
-    match list {
+    match &list {
         Some(list) => {
             let now = Utc::now();
-            for session in &list {
+            for session in list {
                 device_row(ui, app, s, session, now);
+            }
+            if list.iter().any(|session| !session.current) {
+                sign_out_row(
+                    ui,
+                    app,
+                    s,
+                    SignOutTarget::Others,
+                    texts::devices_others(),
+                    texts::devices_others_hint(),
+                    None,
+                );
             }
         }
         None => {
@@ -221,26 +287,21 @@ fn devices(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
             }
         }
     }
-    // "Überall abmelden" (issue #188), as the last row of the devices.
-    if action_row(
-        ui,
-        settings_texts::security_everywhere_title(),
-        settings_texts::security_everywhere_hint(),
-        None,
-        Some(
-            RowButton::new(settings_texts::security_everywhere_button())
-                .variant(ButtonVariant::DangerOutline),
-        ),
-    ) {
-        controls::ask(
-            ui.ctx(),
-            Confirm::danger(
-                "logout-all",
-                settings_texts::security_everywhere_confirm_title(),
-                Some(settings_texts::security_everywhere_confirm_message()),
-                settings_texts::security_everywhere_confirm_label(),
-            ),
-        );
+    sign_out_dialog(ui, app, s);
+}
+
+fn dialog_title(target: SignOutTarget, list: &Option<Vec<DeviceSession>>) -> String {
+    match target {
+        SignOutTarget::Others => texts::devices_others().to_owned(),
+        SignOutTarget::Device(id) => {
+            let label = list
+                .iter()
+                .flatten()
+                .find(|session| session.id == id)
+                .map(|session| device_label(session.client, session.os))
+                .unwrap_or_else(|| texts::devices_unknown().to_owned());
+            texts::devices_one_title(&label)
+        }
     }
 }
 
@@ -251,36 +312,255 @@ fn device_row(
     session: &DeviceSession,
     now: DateTime<Utc>,
 ) {
-    let status = s
-        .device_status
-        .get_mut(&session.id)
-        .and_then(|st| st.current(ui));
-    let pending = !session.current && op_pending(app, &revoke_key(session.id));
+    let label = device_label(session.client, session.os);
+    let hint = last_active(session, now);
+    if !session.current {
+        ui.push_id(("device", session.id), |ui| {
+            sign_out_row(
+                ui,
+                app,
+                s,
+                SignOutTarget::Device(session.id),
+                &label,
+                &hint,
+                Some(&label),
+            );
+        });
+        return;
+    }
+    let status = s.here_status.current(ui);
     let clicked = ui
         .push_id(("device", session.id), |ui| {
             action_row_badged(
                 ui,
-                &device_label(session.client, session.os),
-                session.current.then_some(texts::devices_current()),
-                &last_active(session, now),
+                &label,
+                Some(texts::devices_current()),
+                &hint,
                 status.as_ref().map(|(m, t)| (m.as_str(), *t)),
-                Some(
-                    RowButton::new(texts::devices_sign_out())
-                        .pending(pending.then_some(texts::devices_signing_out())),
-                ),
+                Some(RowButton::new(texts::devices_sign_out())),
             )
         })
         .inner;
-    if !clicked || pending {
-        return;
-    }
-    s.device_status.remove(&session.id);
-    if session.current {
+    if clicked {
+        s.here_status.clear();
         // As the user panel does (after asking when that ends a call).
         crate::screens::shell::user_panel::log_out(ui.ctx(), app);
+    }
+}
+
+/// `SignOutRow`: another device, or "Alle anderen Geräte abmelden". The
+/// button opens the password dialog; after a failure on the row it is
+/// "Erneut versuchen" and sends the same confirmation again.
+fn sign_out_row(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    s: &mut SecurityState,
+    target: SignOutTarget,
+    title: &str,
+    hint: &str,
+    device: Option<&str>,
+) {
+    let failed = s.failed.contains_key(&target);
+    let pending = s.retrying.contains(&target) && op_pending(app, &target.op_key());
+    let (label, failure) = match target {
+        SignOutTarget::Device(_) => (texts::devices_sign_out(), texts::devices_one_failed()),
+        SignOutTarget::Others => (texts::devices_others(), texts::devices_others_failed()),
+    };
+    let mut button = RowButton::new(if failed { common::try_again() } else { label })
+        .pending(pending.then_some(texts::devices_signing_out()));
+    if target == SignOutTarget::Others {
+        button = button.variant(ButtonVariant::DangerOutline);
+    }
+    let status = failed.then_some((failure, crate::widgets::StatusTone::Error));
+    if !action_row(ui, title, hint, status, Some(button)) || pending {
+        return;
+    }
+    if let Some(confirmation) = s.failed.get(&target).cloned() {
+        s.retrying.insert(target);
+        target.send(app, confirmation);
     } else {
-        s.revoking.insert(session.id);
-        app.client.revoke_device(session.id);
+        let title = match device {
+            Some(device) => texts::devices_one_title(device),
+            None => texts::devices_others().to_owned(),
+        };
+        s.sign_out = Some(SignOutDialog::new(target, title));
+    }
+}
+
+/// The password dialog of a sign-out from the device list.
+struct SignOutDialog {
+    target: SignOutTarget,
+    title: String,
+    value: String,
+    errors: FormErrors,
+    /// The API wants a fresh sign-in first: "Mit … bestätigen".
+    reauth: bool,
+    confirm: Option<Flow>,
+    /// What the request on its way sent.
+    sent: Option<String>,
+}
+
+impl SignOutDialog {
+    fn new(target: SignOutTarget, title: String) -> Self {
+        Self {
+            target,
+            title,
+            value: String::new(),
+            errors: FormErrors::default(),
+            reauth: false,
+            confirm: None,
+            sent: None,
+        }
+    }
+}
+
+/// `SignOutDialog`: the current password, or for an account without one
+/// nothing to type, but the API may first want a fresh sign-in through the
+/// provider. A wrong password stays here; any other failure closes it and
+/// goes to the row.
+fn sign_out_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
+    let Some(dialog) = &mut s.sign_out else {
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    // Until the methods are known, ask for the password as before sign-in.
+    let methods = s.sign_in.methods.as_ref();
+    let has_password = methods.is_none_or(|m| m.password);
+    let provider = methods.and_then(sign_in::sign_in_provider);
+    let key = dialog.target.op_key();
+    let pending = dialog.sent.is_some() && op_pending(app, &key);
+    // Answers.
+    if dialog.sent.is_some()
+        && let Some(result) = settled(app, &key)
+    {
+        let sent = dialog.sent.take().unwrap_or_default();
+        match result {
+            Ok(()) => {
+                s.sign_out = None;
+                return;
+            }
+            Err(e) => {
+                let failure = Failure::from_api(&e);
+                if failure.code == "reauth_required" {
+                    dialog.errors = FormErrors::default();
+                    dialog.reauth = true;
+                } else if fails_in_dialog(&failure.code) {
+                    dialog.errors.from_failure(&failure, &["current_password"]);
+                } else {
+                    s.failed.insert(dialog.target, sent);
+                    s.sign_out = None;
+                    return;
+                }
+            }
+        }
+    }
+    if let Some(result) = poll_flow(&mut dialog.confirm) {
+        match result {
+            // Signed in afresh: the sign-out goes through now.
+            Ok(Done::SignedIn(session)) => {
+                app.session.adopt(&session);
+                dialog.reauth = false;
+                dialog.errors = FormErrors::default();
+            }
+            Ok(_) => {}
+            Err(error) => oidc::fail(&mut dialog.errors, &error, &["current_password"]),
+        }
+    }
+    let confirm_label = dialog.confirm.as_ref().map(Flow::label);
+    let submit_label = match dialog.target {
+        SignOutTarget::Device(_) => texts::devices_sign_out(),
+        SignOutTarget::Others => texts::devices_others(),
+    };
+    let lead = (dialog.target == SignOutTarget::Others).then(texts::devices_others_hint);
+    let title = dialog.title.clone();
+    let mut confirm = false;
+    let output = Modal::new("sign-out-devices", &title)
+        .dirty(!dialog.value.is_empty())
+        .show(
+            &ctx,
+            |ui| {
+                let theme = Theme::of(ui.ctx());
+                if let Some(lead) = lead {
+                    announced_hint(ui, lead, theme.c.muted);
+                    ui.add_space(20.0);
+                }
+                let mut submitted = false;
+                if has_password {
+                    let input = TextField::new("sign_out_current_password", &mut dialog.value)
+                        .label(settings_texts::security_current_password())
+                        .hint(Some(texts::devices_confirm_password()))
+                        .password()
+                        .autofocus(true)
+                        .error(dialog.errors.field("current_password"))
+                        .show(ui);
+                    if input.response.changed() {
+                        dialog.errors.clear_field("current_password");
+                    }
+                    submitted = input.submitted;
+                    ui.add_space(20.0);
+                }
+                if dialog.reauth {
+                    confirm = reauth_note(ui, provider.as_ref(), confirm_label.as_deref());
+                    ui.add_space(20.0);
+                }
+                dialog_error(ui, &dialog.errors);
+                let mut out = (false, false);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 36.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        out.1 = ui
+                            .add(
+                                Button::new(submit_label)
+                                    .danger()
+                                    .pending(pending.then_some(texts::devices_signing_out())),
+                            )
+                            .clicked();
+                        out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                    },
+                );
+                (out.0, out.1 || submitted)
+            },
+            None,
+        );
+    let (cancel, submit) = output.inner;
+    if cancel || output.close_requested {
+        s.sign_out = None;
+        return;
+    }
+    if confirm
+        && dialog.confirm.is_none()
+        && let Some(provider) = &provider
+    {
+        dialog.errors = FormErrors::default();
+        let start = OidcStart {
+            redirect: Some(SECURITY_PATH.to_owned()),
+            ..OidcStart::new(OidcPurpose::SignIn)
+        };
+        dialog.confirm = Some(Flow::start(&ctx, app.client, provider, start));
+    }
+    if submit && !pending {
+        if has_password && dialog.value.is_empty() {
+            dialog.errors.set_fields(vec![(
+                "current_password",
+                field_message("current_password", "required"),
+            )]);
+        } else {
+            dialog.errors = FormErrors::default();
+            let confirmation = if has_password {
+                dialog.value.clone()
+            } else {
+                String::new()
+            };
+            dialog.sent = Some(confirmation.clone());
+            dialog.target.send(app, confirmation);
+        }
+    }
+    dialog.errors.focus = None;
+    // An answer arrives without input; the window looks again.
+    if pending || dialog.sent.is_some() || dialog.confirm.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
 }
 
@@ -288,7 +568,7 @@ fn device_row(
 
 /// `AccountDataSection`: the data export and deleting the account.
 fn account_data(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
-    section_heading(ui, texts::data_title(), "account-data-heading");
+    section_heading(ui, texts::data_title(), None, "account-data-heading");
     export_row(ui, app, &mut s.export);
     delete_row(ui, app, s);
 }
@@ -1065,17 +1345,21 @@ mod drawn {
         h.step();
     }
 
-    /// The rows of hosted-security.png: the devices with "Dieses Gerät" on
-    /// this one, Überall abmelden as their last row, then Kontodaten.
-    /// "Abmelden" on another device ends it and reads the list again.
+    /// The rows of hosted-security.png: the hint for an unknown device, the
+    /// devices with "Dieses Gerät" on this one, "Alle anderen Geräte
+    /// abmelden" as their last row, then Kontodaten. "Abmelden" on another
+    /// device asks for the password, ends it and reads the list again.
     #[test]
     fn the_devices_and_another_one_signed_out() {
         let _config = crate::platform::paths::testing::TempConfig::new("security-devices");
         let revoked = Arc::new(AtomicBool::new(false));
         let gone = revoked.clone();
-        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
             ("GET", "/auth/sessions") => Some(Reply::json(sessions(gone.load(Ordering::SeqCst)))),
-            ("DELETE", p) if p == format!("/auth/sessions/{OTHER}") => {
+            ("DELETE", p)
+                if p == format!("/auth/sessions/{OTHER}")
+                    && body.contains(r#""current_password":"geheim""#) =>
+            {
                 gone.store(true, Ordering::SeqCst);
                 Some(Reply::json(json!({})))
             }
@@ -1085,13 +1369,14 @@ mod drawn {
         wait_for_label(&mut h, "Gelabber für Linux");
         for label in [
             "Angemeldete Geräte",
+            "Du erkennst ein Gerät nicht? Melde es ab und ändere dein Passwort.",
             "Dieses Gerät",
             "Zuletzt aktiv: gerade eben",
             "Firefox unter Windows",
             "Zuletzt aktiv: gestern",
             "Gelabber für Windows",
             "Zuletzt aktiv: vor 12 Tagen",
-            "Überall abmelden",
+            "Dieses Gerät bleibt angemeldet.",
             "Kontodaten",
             "Daten exportieren",
             "Deine Nachrichten, Dateien und Kontodaten als Archiv. Du kannst es hier herunterladen, sobald es bereitsteht.",
@@ -1099,16 +1384,144 @@ mod drawn {
         ] {
             assert!(h.query_by_label(label).is_some(), "{label}");
         }
+        assert!(h.query_by_label("Überall abmelden").is_none());
+        assert!(h.query_by_label("Auf allen Geräten abmelden").is_none());
         assert_eq!(button(&h, "Abmelden").len(), 3);
         assert_eq!(button(&h, "Export anfordern").len(), 1);
         assert_eq!(button(&h, "Konto löschen").len(), 1);
-        assert_eq!(button(&h, "Auf allen Geräten abmelden").len(), 1);
+        assert_eq!(button(&h, "Alle anderen Geräte abmelden").len(), 1);
         press(&mut h, "Abmelden", 1);
+        wait_for_label(&mut h, "Firefox unter Windows abmelden?");
+        assert!(!api.saw(&format!("DELETE /auth/sessions/{OTHER}")));
+        type_into(&mut h, "Aktuelles Passwort", "geheim");
+        press_last(&mut h, "Abmelden");
         wait_for(&mut h, "the device gone", |h| {
             h.query_by_label("Firefox unter Windows").is_none()
         });
         assert!(api.saw(&format!("DELETE /auth/sessions/{OTHER}")));
         assert!(h.query_by_label("Gelabber für Windows").is_some());
+        assert_eq!(href(&mut h), "/settings/konto");
+    }
+
+    /// "Alle anderen Geräte abmelden": one label on the row, its button and
+    /// the dialog; with the password every other device ends and this one
+    /// stays, and so does the page.
+    #[test]
+    fn all_other_devices_signed_out_this_one_stays() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-others");
+        let revoked = Arc::new(AtomicBool::new(false));
+        let gone = revoked.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/auth/sessions") if gone.load(Ordering::SeqCst) => {
+                let only_here = json!({"sessions": [sessions(true)["sessions"][0].clone()]});
+                Some(Reply::json(only_here))
+            }
+            ("POST", "/auth/sessions/revoke-others")
+                if body.contains(r#""current_password":"geheim""#) =>
+            {
+                gone.store(true, Ordering::SeqCst);
+                Some(Reply::json(json!({})))
+            }
+            _ => page(method, path),
+        });
+        let mut h = launcher(&api, "/settings/konto");
+        wait_for_label(&mut h, "Gelabber für Linux");
+        press(&mut h, "Alle anderen Geräte abmelden", 0);
+        // The dialog's title, the row's title and its button, and the
+        // dialog's own button.
+        wait_for(&mut h, "the dialog", |h| {
+            input(h, "Aktuelles Passwort").is_some()
+        });
+        assert_eq!(
+            h.query_all_by_label("Alle anderen Geräte abmelden").count(),
+            4
+        );
+        // Nothing typed: the field says so and nothing is sent.
+        press_last(&mut h, "Alle anderen Geräte abmelden");
+        h.run_steps(2);
+        assert!(!api.saw("POST /auth/sessions/revoke-others"));
+        type_into(&mut h, "Aktuelles Passwort", "geheim");
+        press_last(&mut h, "Alle anderen Geräte abmelden");
+        wait_for(&mut h, "the others gone", |h| {
+            h.query_by_label("Firefox unter Windows").is_none()
+                && h.query_by_label("Gelabber für Windows").is_none()
+        });
+        assert!(api.saw("POST /auth/sessions/revoke-others"));
+        assert!(h.query_by_label("Gelabber für Linux").is_some());
+        // Alone now: the row is gone too.
+        assert!(h.query_by_label("Alle anderen Geräte abmelden").is_none());
+        assert_eq!(href(&mut h), "/settings/konto");
+        assert!(!api.saw("POST /auth/logout"));
+        assert!(!api.saw("POST /auth/logout-all"));
+    }
+
+    /// A wrong password stays in the dialog; a failure of the request says
+    /// on the row that the other devices are still signed in, and "Erneut
+    /// versuchen" sends the same password again.
+    #[test]
+    fn a_failed_sign_out_says_so_on_the_row_and_is_retried() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-others-failed");
+        let down = Arc::new(AtomicBool::new(true));
+        let failing = down.clone();
+        let bodies: Arc<parking_lot::Mutex<Vec<String>>> = Arc::default();
+        let sent = bodies.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("POST", "/auth/sessions/revoke-others") => {
+                sent.lock().push(body.to_owned());
+                if !body.contains(r#""current_password":"geheim""#) {
+                    Some(Reply::status(
+                        422,
+                        json!({"error": "validation_failed", "message": "x",
+                               "fields": {"current_password": "wrong"}}),
+                    ))
+                } else if failing.load(Ordering::SeqCst) {
+                    Some(Reply::error(500, "internal"))
+                } else {
+                    Some(Reply::json(json!({})))
+                }
+            }
+            _ => page(method, path),
+        });
+        let mut h = launcher(&api, "/settings/konto");
+        wait_for_label(&mut h, "Gelabber für Linux");
+        press(&mut h, "Alle anderen Geräte abmelden", 0);
+        type_into(&mut h, "Aktuelles Passwort", "falsch");
+        press_last(&mut h, "Alle anderen Geräte abmelden");
+        // The field's description says why.
+        wait_for(&mut h, "the wrong password", |h| {
+            input(h, "Aktuelles Passwort").is_some_and(|n| {
+                n.accesskit_node().description().as_deref() == Some("Das Passwort stimmt nicht.")
+            })
+        });
+        let failed = "Die anderen Geräte sind noch angemeldet. Versuche es erneut.";
+        assert!(h.query_by_label(failed).is_none());
+        // Still the dialog: the field, typed into afresh.
+        input(&h, "Aktuelles Passwort").expect("input").focus();
+        h.step();
+        for _ in 0.."falsch".len() {
+            h.key_press(egui::Key::Backspace);
+        }
+        h.step();
+        input(&h, "Aktuelles Passwort")
+            .expect("input")
+            .type_text("geheim");
+        h.step();
+        press_last(&mut h, "Alle anderen Geräte abmelden");
+        wait_for_label(&mut h, failed);
+        assert!(
+            input(&h, "Aktuelles Passwort").is_none(),
+            "the dialog closed"
+        );
+        assert_eq!(button(&h, "Erneut versuchen").len(), 1);
+        assert_eq!(href(&mut h), "/settings/konto");
+        down.store(false, Ordering::SeqCst);
+        press(&mut h, "Erneut versuchen", 0);
+        wait_for(&mut h, "the failure gone", |h| {
+            h.query_by_label(failed).is_none()
+        });
+        let bodies = bodies.lock().clone();
+        assert_eq!(bodies.len(), 3, "{bodies:?}");
+        assert_eq!(bodies[1], bodies[2], "the retry sends the same password");
         assert_eq!(href(&mut h), "/settings/konto");
     }
 

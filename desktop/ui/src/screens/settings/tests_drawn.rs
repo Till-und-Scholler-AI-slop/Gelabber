@@ -336,7 +336,10 @@ fn anmeldung_lists_the_password_and_a_connected_provider() {
         assert!(!is_disabled(&h, "Trennen"));
         // Today's form is gone from the page; it is in the dialog.
         assert!(h.query_by_label("Aktuelles Passwort").is_none());
-        assert!(h.query_by_label("Auf allen Geräten abmelden").is_some());
+        assert!(
+            h.query_by_label("Du erkennst ein Gerät nicht? Melde es ab und ändere dein Passwort.")
+                .is_some()
+        );
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Ändern")
             .click();
         h.run_steps(4);

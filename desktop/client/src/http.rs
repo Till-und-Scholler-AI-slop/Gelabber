@@ -287,7 +287,6 @@ pub struct Http {
 #[derive(Clone)]
 struct HeldSignOut {
     cookie: String,
-    everywhere: bool,
 }
 
 /// `User-Agent` of every request: the version and the system this build is
@@ -796,32 +795,18 @@ impl Http {
 
     /// Signs out on the server. The session cookie leaves the jar at once
     /// (so it is not kept across a restart either) and stays in memory only
-    /// until the server confirms; until then a retry, also a plain one,
-    /// repeats "everywhere" if that was asked for.
-    pub async fn sign_out(&self, everywhere: bool) -> Result<CsrfResponse, ApiError> {
+    /// until the server confirms; until then a retry sends it again.
+    pub async fn sign_out(&self) -> Result<CsrfResponse, ApiError> {
         let held = {
             let mut held = self.held.write();
-            let everywhere = everywhere || held.as_ref().is_some_and(|h| h.everywhere);
-            match self.session_cookie() {
-                Some(cookie) => {
-                    self.jar
-                        .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
-                    *held = Some(HeldSignOut { cookie, everywhere });
-                }
-                None => {
-                    if let Some(h) = held.as_mut() {
-                        h.everywhere = everywhere;
-                    }
-                }
+            if let Some(cookie) = self.session_cookie() {
+                self.jar
+                    .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
+                *held = Some(HeldSignOut { cookie });
             }
             held.clone()
         };
-        let everywhere = everywhere || held.as_ref().is_some_and(|h| h.everywhere);
-        let path = if everywhere {
-            "/auth/logout-all"
-        } else {
-            "/auth/logout"
-        };
+        let path = "/auth/logout";
         let cookie = held.as_ref().map(|h| h.cookie.as_str());
         /// Counts the sign-out as on its way until it ends, however it ends.
         struct OnItsWay<'a>(&'a AtomicUsize);
@@ -843,12 +828,6 @@ impl Http {
         }
         drop(current);
         decode(path, &bytes)
-    }
-
-    /// Whether the sign-out the server has not confirmed yet ends every
-    /// session of the account (a retry repeats that variant).
-    pub fn unconfirmed_sign_out_everywhere(&self) -> bool {
-        self.held.read().as_ref().is_some_and(|h| h.everywhere)
     }
 
     /// A new sign-in: an old unconfirmed sign-out is not retried with it.
@@ -1429,59 +1408,6 @@ mod tests {
         assert!(api_seen.lock()[0].contains("gelabber_session=secret"));
     }
 
-    /// "Sign out everywhere" that the server did not confirm: the cookie is
-    /// gone from the jar at once, and the retry (the strip's plain one) is
-    /// again "everywhere", with the old session.
-    #[test]
-    fn an_unconfirmed_sign_out_everywhere_is_retried_as_one() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let fail = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let failing = fail.clone();
-        let (base, seen) = serve(move |head| {
-            let json = |status: &str, body: &str| {
-                format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .into_bytes()
-            };
-            if head.starts_with("GET ") {
-                json("200 OK", r#"{"user":null,"csrf_token":"c"}"#)
-            } else if failing.load(Ordering::SeqCst) {
-                json("503 Service Unavailable", r#"{"error":"internal"}"#)
-            } else {
-                json("200 OK", r#"{"csrf_token":"d"}"#)
-            }
-        });
-        let posts = || -> Vec<String> {
-            seen.lock()
-                .iter()
-                .filter(|h| h.starts_with("POST"))
-                .cloned()
-                .collect()
-        };
-        let http = Http::new(&base).unwrap();
-        http.restore_session_cookie("tok");
-        assert!(runtime.block_on(http.sign_out(true)).is_err());
-        assert!(http.unconfirmed_sign_out_everywhere());
-        assert!(!http.has_session_cookie());
-        assert_eq!(http.session_cookie(), None);
-        fail.store(false, Ordering::SeqCst);
-        runtime.block_on(http.sign_out(false)).unwrap();
-        let sent = posts();
-        assert_eq!(sent.len(), 2);
-        for head in &sent {
-            assert!(head.starts_with("POST /api/auth/logout-all "), "{head}");
-            assert!(head.contains("gelabber_session=tok"), "{head}");
-        }
-        // Confirmed: nothing is held any more.
-        assert!(!http.unconfirmed_sign_out_everywhere());
-        runtime.block_on(http.sign_out(false)).unwrap();
-        let last = posts().pop().unwrap();
-        assert!(last.starts_with("POST /api/auth/logout "), "{last}");
-        assert!(!last.contains("gelabber_session"), "{last}");
-    }
-
     /// A sign-out sent with the jar's session ([`Http::logout`]) leaves
     /// the clearing to the server's answer: the cookie goes (GEL-485).
     #[test]
@@ -1550,7 +1476,7 @@ mod tests {
         let client = Http::new(&base).unwrap();
         *http.lock() = Some(client.clone());
         client.restore_session_cookie("a");
-        runtime.block_on(client.sign_out(false)).unwrap();
+        runtime.block_on(client.sign_out()).unwrap();
         let posts: Vec<String> = seen
             .lock()
             .iter()

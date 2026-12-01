@@ -19,6 +19,15 @@ crate::strings! {
     devices_last_active_yesterday = "gestern" | "yesterday";
     devices_sign_out = "Abmelden" | "Sign out";
     devices_signing_out = "Abmelden…" | "Signing out…";
+    devices_unknown_hint = "Du erkennst ein Gerät nicht? Melde es ab und ändere dein Passwort."
+        | "Don’t recognise a device? Sign it out and change your password.";
+    devices_others = "Alle anderen Geräte abmelden" | "Sign out all other devices";
+    devices_others_hint = "Dieses Gerät bleibt angemeldet." | "This device stays signed in.";
+    devices_others_failed = "Die anderen Geräte sind noch angemeldet. Versuche es erneut."
+        | "The other devices are still signed in. Try again.";
+    devices_one_failed = "Das Gerät ist noch angemeldet. Versuche es erneut."
+        | "The device is still signed in. Try again.";
+    devices_confirm_password = "Bestätige mit deinem Passwort." | "Confirm with your password.";
 
     data_title = "Kontodaten" | "Account data";
     export_title = "Daten exportieren" | "Export data";
@@ -63,6 +72,14 @@ pub fn devices_desktop(os: &str) -> String {
     match get() {
         Locale::De => format!("Gelabber für {os}"),
         Locale::En => format!("Gelabber for {os}"),
+    }
+}
+
+/// `devices.one.title`: "Firefox unter Windows abmelden?".
+pub fn devices_one_title(device: &str) -> String {
+    match get() {
+        Locale::De => format!("{device} abmelden?"),
+        Locale::En => format!("Sign out {device}?"),
     }
 }
 

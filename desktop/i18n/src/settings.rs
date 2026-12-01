@@ -104,14 +104,6 @@ crate::strings! {
     security_changing = "Ändern…" | "Changing…";
     security_changed = "Geändert. Andere Geräte sind abgemeldet."
         | "Changed. Your other devices are signed out.";
-    security_everywhere_title = "Überall abmelden" | "Sign out everywhere";
-    security_everywhere_hint = "Beendet jede Anmeldung, auch auf diesem Gerät."
-        | "Ends every session, on this device too.";
-    security_everywhere_button = "Auf allen Geräten abmelden" | "Sign out on all devices";
-    security_everywhere_confirm_title = "Auf allen Geräten abmelden?" | "Sign out on all devices?";
-    security_everywhere_confirm_message = "Auch dieses Gerät. Danach musst du dich überall neu anmelden."
-        | "This device too. Afterwards you need to sign in again everywhere.";
-    security_everywhere_confirm_label = "Überall abmelden" | "Sign out everywhere";
 
     card_discard_title = "Ungespeicherte Änderungen verwerfen?" | "Discard unsaved changes?";
     card_discard_message = "Deine Änderungen an der Profilkarte gehen verloren."

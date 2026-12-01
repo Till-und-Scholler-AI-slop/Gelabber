@@ -93,10 +93,6 @@ impl Http {
         self.send_empty(Method::POST, "/auth/logout").await
     }
 
-    pub async fn logout_all(&self) -> Result<CsrfResponse> {
-        self.send_empty(Method::POST, "/auth/logout-all").await
-    }
-
     /// Changes the password; this client gets a fresh session, all others
     /// are revoked.
     pub async fn change_password(
@@ -275,12 +271,32 @@ impl Http {
             .map(|answer| answer.sessions.0)
     }
 
-    /// Signs one session of the account out. Another one: `204`, its
-    /// sockets close. This app's own: a logout (`200 {"csrf_token"}`, the
-    /// cookie cleared). `404` for one that is gone already.
-    pub async fn revoke_session(&self, id: Uuid) -> Result<()> {
+    /// Signs another session of the account out (`204`, its sockets
+    /// close), with the current password; an account without one sends ""
+    /// and needs a recent sign-in (`403 reauth_required`). `422` with
+    /// `current_password` `required` or `wrong`; `404` for one that is gone
+    /// already. This app's own session signs out through [`Self::logout`].
+    pub async fn revoke_session(&self, id: Uuid, current_password: &str) -> Result<()> {
         let _: serde_json::Value = self
-            .send_empty(Method::DELETE, &format!("/auth/sessions/{id}"))
+            .send(
+                Method::DELETE,
+                &format!("/auth/sessions/{id}"),
+                &json!({ "current_password": current_password }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// `POST /api/auth/sessions/revoke-others` (GEL-139): every session of
+    /// the account but this one, with the same check as
+    /// [`Self::revoke_session`]. `204`; this app stays signed in.
+    pub async fn revoke_other_sessions(&self, current_password: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                "/auth/sessions/revoke-others",
+                &json!({ "current_password": current_password }),
+            )
             .await?;
         Ok(())
     }
@@ -1582,6 +1598,9 @@ mod tests {
                 ["DELETE", path] if path.starts_with("/api/auth/sessions/") => {
                     ("204 No Content", String::new())
                 }
+                ["POST", "/api/auth/sessions/revoke-others"] => {
+                    ("204 No Content", String::new())
+                }
                 ["GET", "/api/me/export"] => ("200 OK", r#"{"export":null,"mail":false}"#.to_owned()),
                 ["POST", "/api/me/export"] => ("202 Accepted", export.to_owned()),
                 ["DELETE", "/api/me"] => ("202 Accepted", r#"{"csrf_token":"n"}"#.to_owned()),
@@ -1597,7 +1616,8 @@ mod tests {
             let sessions = http.sessions().await.unwrap();
             assert_eq!(sessions.len(), 1, "the unreadable row is left out");
             assert_eq!(sessions[0].os, DeviceOs::Windows);
-            http.revoke_session(Uuid::from_u128(2)).await.unwrap();
+            http.revoke_session(Uuid::from_u128(2), "pw").await.unwrap();
+            http.revoke_other_sessions("pw").await.unwrap();
             assert!(http.export_status().await.unwrap().export.is_none());
             assert!(http.request_export().await.unwrap().building());
             let deleted = http
@@ -1614,7 +1634,11 @@ mod tests {
             ("GET /api/auth/sessions".to_owned(), String::new()),
             (
                 "DELETE /api/auth/sessions/00000000-0000-0000-0000-000000000002".to_owned(),
-                String::new(),
+                r#"{"current_password":"pw"}"#.to_owned(),
+            ),
+            (
+                "POST /api/auth/sessions/revoke-others".to_owned(),
+                r#"{"current_password":"pw"}"#.to_owned(),
             ),
             ("GET /api/me/export".to_owned(), String::new()),
             ("POST /api/me/export".to_owned(), String::new()),
