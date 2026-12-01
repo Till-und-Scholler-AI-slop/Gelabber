@@ -13,6 +13,7 @@ use gelabber_client::{ChannelMessages, Message, ReadState, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
+use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
 use super::time;
@@ -131,12 +132,16 @@ pub struct PaneState {
     /// Runs of blocked messages opened with "Anzeigen", by their first
     /// message (#565).
     unfolded: HashSet<Uuid>,
+    /// The list's one Tab stop and its arrow keys (GEL-491).
+    pub keys: Keys,
 }
 
 impl PaneState {
     pub fn start_edit(&mut self, id: Uuid, draft: String) {
         self.editing = Some((id, draft));
         self.edit_autofocus = true;
+        // From the menu or the composer: back to the message afterwards.
+        self.keys.forget_edit_opener();
         self.menu = None;
     }
 }
@@ -226,9 +231,8 @@ fn fold_runs(items: &mut [Item], state: &State, unfolded: &HashSet<Uuid>) {
     }
 }
 
-/// The fold line in place of a blocked run; true when "Anzeigen" was
-/// clicked.
-fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> bool {
+/// The fold line in place of a blocked run, with its "Anzeigen".
+fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     let c = Theme::of(ui.ctx()).c;
     let style = TextStyle::new(13.0, 400.0, 1.5);
     let note = Block::single(
@@ -251,7 +255,6 @@ fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> bool {
             .style(style)
             .color(c.accent_text),
     )
-    .clicked()
 }
 
 /// `isContinued`: same author within 5 minutes, no reply or system line.
@@ -634,7 +637,41 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             ui.input_mut(|i| i.smooth_scroll_delta.y = 0.0);
         }
     }
-    let typing_somewhere = ui.memory(|m| m.focused().is_some());
+    // The rows' keys: one Tab stop, the arrow keys inside (GEL-491).
+    let order: Vec<list_keys::Item> = items
+        .iter()
+        .map(|it| (it.msg.id, it.fold != Some(Fold::Hidden)))
+        .collect();
+    let keys = list_keys::begin(ui.ctx(), ui.layer_id(), &mut pane.keys, &order);
+    if let Some(scroll) = keys.scroll {
+        let offset = match scroll {
+            // Only as far as the message needs: a move that leaves the list
+            // where it is does not unpin it from its end.
+            Scroll::Show(i) => {
+                let top = starts[i] + pre_height(&items[i], &input.start);
+                let bottom = starts[i] + heights[i];
+                if top < pane.offset {
+                    top
+                } else if bottom > pane.offset + viewport {
+                    (bottom - viewport).min(top)
+                } else {
+                    pane.offset
+                }
+            }
+            Scroll::By(delta) => pane.offset + delta,
+            Scroll::Start => 0.0,
+            Scroll::End => max_offset,
+        }
+        .clamp(0.0, max_offset);
+        if offset != pane.offset || scroll == Scroll::End {
+            pane.offset = offset;
+            pane.stick = pane.offset >= max_offset - 0.5;
+            pane.anchor = None;
+            pane.scrolled_at = Some(now_t);
+        }
+    }
+    // PageUp and PageDown scroll the list also while a message has focus.
+    let typing_somewhere = ui.memory(|m| m.focused().is_some()) && !keys.in_list;
     if !typing_somewhere
         && let Some(offset) = ui.input(|i| key_scroll(i, pane.offset, max_offset, viewport))
     {
@@ -750,14 +787,15 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
     }
     // `:focus-within`: a row holding the focus looks hovered too.
-    let focus_at = ui
-        .ctx()
-        .memory(|m| m.focused())
+    let focused = ui.ctx().memory(|m| m.focused());
+    let focus_at = focused
         .and_then(|id| ui.ctx().read_response(id))
         .filter(|r| r.layer_id == child.layer_id())
         .map(|r| r.rect.center());
     let menu_id = pane.menu.map(|(id, _)| id);
     let mut new_bar = None;
+    let layer = child.layer_id();
+    let mut drawn: Vec<Drawn> = Vec::new();
     for (i, item) in items.iter().enumerate() {
         let top = starts[i];
         let bottom = top + heights[i];
@@ -779,9 +817,18 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
         match item.fold {
             Some(Fold::First(count)) => {
-                if paint_fold(&mut child, pos2(rect.left(), y), count) {
+                let link = paint_fold(&mut child, pos2(rect.left(), y), count);
+                if link.clicked() {
                     pane.unfolded.insert(item.msg.id);
                 }
+                drawn.push(Drawn {
+                    msg: item.msg.id,
+                    index: i,
+                    message: None,
+                    controls: vec![link.id],
+                    own: Vec::new(),
+                    rect: link.rect,
+                });
                 continue;
             }
             Some(Fold::Hidden) => continue,
@@ -798,14 +845,24 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             ui.ctx().request_repaint();
         }
         let row_rect = Rect::from_min_size(pos2(rect.left(), y), vec2(width, layout.height));
-        let hovered =
-            hovered_id == Some(item.msg.id) || focus_at.is_some_and(|p| row_rect.contains(p));
+        let message_id = message_id(item.msg.id);
+        let within = focused.is_some_and(|f| {
+            f == message_id || pane.keys.within(item.msg.id, f) || row::bar_ids(&cx).contains(&f)
+        });
+        let hovered = hovered_id == Some(item.msg.id)
+            || within
+            || focus_at.is_some_and(|p| row_rect.contains(p));
         let menu_open = menu_id == Some(item.msg.id);
-        let row_resp = child.interact(
-            row_rect,
-            egui::Id::unique(("gelabber-row-bg", item.msg.id)),
-            Sense::click(),
-        );
+        let mark = widget_count(ui.ctx(), layer);
+        // The message: named by its author and time, described by its
+        // text, so the arrow keys announce the message they land on.
+        let row_resp = child.interact(row_rect, message_id, Sense::click());
+        let (name, text) = row::spoken(&cx, &layout);
+        row_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Article, true, &name));
+        if !text.is_empty() {
+            ui.ctx()
+                .accesskit_node_builder(message_id, |node| node.set_description(text));
+        }
         let mut draft = pane
             .editing
             .as_mut()
@@ -825,6 +882,19 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         if let (Some(d), Some((_, current))) = (draft, pane.editing.as_mut()) {
             *current = d;
         }
+        if row_resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+            crate::widgets::focus_ring_inset(child.painter(), row_rect, 0.0, &theme);
+        }
+        let ids = focusable_since(ui.ctx(), layer, mark, message_id);
+        let editing = cx.edit.is_some();
+        drawn.push(Drawn {
+            msg: item.msg.id,
+            index: i,
+            message: Some(message_id),
+            controls: if editing { Vec::new() } else { ids.clone() },
+            own: if editing { ids } else { Vec::new() },
+            rect: row_rect,
+        });
         if hovered || menu_open {
             new_bar = row::bar_rect(&cx, row_rect).map(|b| (item.msg.id, b));
         }
@@ -837,6 +907,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         actions.extend(painted.actions.into_iter().map(ListAction::Row));
     }
     pane.hover_bar = new_bar;
+    list_keys::end(ui.ctx(), &mut pane.keys, &keys, drawn, rect);
     if let Some((id, at)) = pane.highlight
         && now_t - at < 2.7
     {
@@ -888,6 +959,40 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.offset = max_offset;
     }
     actions
+}
+
+/// The message's own focus target in the list.
+pub fn message_id(msg: Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-row-bg", msg))
+}
+
+/// How many widgets `layer` has in this pass so far.
+fn widget_count(ctx: &egui::Context, layer: egui::LayerId) -> usize {
+    ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).count())
+}
+
+/// The widgets added to `layer` since there were `from`, that take focus
+/// and are visible, other than `except`.
+fn focusable_since(
+    ctx: &egui::Context,
+    layer: egui::LayerId,
+    from: usize,
+    except: egui::Id,
+) -> Vec<egui::Id> {
+    ctx.viewport(|v| {
+        v.this_pass
+            .widgets
+            .get_layer(layer)
+            .skip(from)
+            .filter(|w| {
+                w.id != except
+                    && w.enabled
+                    && w.sense.is_focusable()
+                    && w.interact_rect.is_positive()
+            })
+            .map(|w| w.id)
+            .collect()
+    })
 }
 
 /// Where a list key takes the reader: a page of 90% of the view, or Home

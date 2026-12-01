@@ -13,6 +13,7 @@ mod files;
 mod gif;
 mod header;
 pub(crate) use header::members_toggle;
+mod list_keys;
 pub mod markdown;
 pub(crate) mod mentions;
 mod notice;
@@ -982,6 +983,8 @@ fn row_action(
             let content = client.with_state(|s| s.find_message(id).map(|m| m.content.clone()));
             if let Some(content) = content {
                 pane.start_edit(id, mentions::from_wire(&content, &conv.members));
+                // Back to the edit button afterwards (GEL-401).
+                pane.keys.edit_opened(ui.ctx(), id);
             }
         }
         RowAction::Menu(id, anchor) => {
@@ -1066,6 +1069,7 @@ fn row_action(
                 .as_ref()
                 .is_some_and(|(_, draft)| edit_error(client, conv, id, draft).is_none());
             if valid && let Some((_, draft)) = pane.editing.take() {
+                pane.keys.edit_closed(id);
                 let wire = mentions::to_wire(&draft, &conv.members, &HashMap::new());
                 let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
                 // Kept until the server has it: turned down, the editor
@@ -1074,7 +1078,11 @@ fn row_action(
                 client.edit_message(id, &wire);
             }
         }
-        RowAction::CancelEdit => pane.editing = None,
+        RowAction::CancelEdit => {
+            if let Some((id, _)) = pane.editing.take() {
+                pane.keys.edit_closed(id);
+            }
+        }
     }
 }
 
