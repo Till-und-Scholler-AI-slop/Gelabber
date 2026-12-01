@@ -172,6 +172,71 @@ test("the probe passes signaling through and SDP rejection still delegates to th
   );
 });
 
+test("a page with the relay binding reaches the media server's candidates through it", async () => {
+  const remote = [];
+  class Peer {
+    setRemoteDescription(description) {
+      remote.push(description);
+      return Promise.resolve();
+    }
+  }
+  const window = {
+    RTCPeerConnection: Peer,
+    WebSocket: class {},
+    location: { href: "http://127.0.0.1/" },
+    HTMLMediaElement: class {
+      play() {
+        return Promise.resolve();
+      }
+    },
+  };
+  runInContext(
+    `(${instrument.toString()})({relay:false})`,
+    createContext({
+      window,
+      URL,
+      navigator: { mediaDevices: { getUserMedia: async () => {} } },
+    }),
+  );
+  const sdp = [
+    "v=0",
+    "a=ice-lite",
+    "a=candidate:udpcandidate 1 udp 1076302079 10.1.2.3 20123 typ host",
+    "a=candidate:udpcandidate 1 udp 1076302079 10.1.2.3 20456 typ host",
+    "a=end-of-candidates",
+    "",
+  ].join("\r\n");
+  const peer = new window.RTCPeerConnection();
+  // Without the binding the description goes through unchanged.
+  await peer.setRemoteDescription({ type: "offer", sdp });
+  assert.equal(remote[0].sdp, sdp);
+  const asked = [];
+  window.__gelabberIceRelay = async (target) => {
+    asked.push(target);
+    return 40000 + asked.length;
+  };
+  await peer.setRemoteDescription({ type: "offer", sdp });
+  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [
+    { address: "10.1.2.3", port: 20123 },
+    { address: "10.1.2.3", port: 20456 },
+  ]);
+  assert.equal(remote[1].type, "offer");
+  assert.equal(
+    remote[1].sdp,
+    sdp.replace(" 20123 ", " 40001 ").replace(" 20456 ", " 40002 "),
+  );
+  assert.equal(window.__e2e.relayedCandidates, 2);
+  // A TCP candidate would go around the relay: refuse it.
+  await assert.rejects(
+    peer.setRemoteDescription({
+      type: "offer",
+      sdp: "a=candidate:tcp 1 tcp 1076302079 10.1.2.3 20123 typ host passive",
+    }),
+    /E2E_ICE_RELAY_UDP_ONLY/,
+  );
+  assert.equal(remote.length, 2);
+});
+
 test("room source observations require positive native RTP, deduplicate callbacks, and retain foreign-source failures", async () => {
   const tracks = ["a", "b", "foreign", "placeholder", "video"].map((id) => ({
     id,
