@@ -68,7 +68,15 @@ const LIVE_SOUND_SETTINGS = [
   "sourceAudioVolume",
   "sourceAudioMuted",
 ];
-async function liveSoundSettings(actors) {
+// What each actor's stored copy holds of them, null where it holds none.
+function storedLiveSoundSettings(keys) {
+  const raw = window.localStorage.getItem("gelabber.media");
+  const state = raw ? JSON.parse(raw).state : null;
+  return state
+    ? Object.fromEntries(keys.map((key) => [key, state[key] ?? null]))
+    : null;
+}
+export async function liveSoundSettings(actors) {
   const saved = [];
   for (const [role, actor] of Object.entries(actors))
     saved.push({
@@ -76,26 +84,26 @@ async function liveSoundSettings(actors) {
       actor,
       stored: await nativeEvaluate(
         actor,
-        (keys) => {
-          const raw = window.localStorage.getItem("gelabber.media");
-          const state = raw ? JSON.parse(raw).state : null;
-          return state
-            ? Object.fromEntries(keys.map((key) => [key, state[key] ?? null]))
-            : null;
-        },
+        storedLiveSoundSettings,
         LIVE_SOUND_SETTINGS,
       ),
     });
   return saved;
 }
-/** Puts the settings back as they were and reloads, so that the page's
- * store does not write its own copy over them. */
-async function restoreLiveSoundSettings(saved) {
+const sameLiveSoundSettings = (a, b) =>
+  LIVE_SOUND_SETTINGS.every((key) => (a?.[key] ?? null) === (b?.[key] ?? null));
+/** Puts the settings back as they were and checks that the reloaded page
+ * holds them. The store writes its whole state back on every change (a
+ * Live that stops, for one), so the page that ran the scenario is left
+ * before the write, and the page that hydrates from it is read after. */
+export async function restoreLiveSoundSettings(saved) {
+  const unrestored = {};
   const failedSteps = await attemptAll(
     saved.map(({ role, actor, stored }) => [
       `live-sound-settings-restore-${role}`,
       async () => {
         if (actor.nativeEvaluationUnusable || actor.page.isClosed?.()) return;
+        await actor.page.reload();
         await nativeEvaluate(
           actor,
           ({ keys, stored }) => {
@@ -113,6 +121,15 @@ async function restoreLiveSoundSettings(saved) {
           { keys: LIVE_SOUND_SETTINGS, stored },
         );
         await actor.page.reload();
+        const restored = await nativeEvaluate(
+          actor,
+          storedLiveSoundSettings,
+          LIVE_SOUND_SETTINGS,
+        );
+        if (!sameLiveSoundSettings(restored, stored)) {
+          unrestored[role] = { stored, restored };
+          throw new Error("live-sound-settings-not-restored");
+        }
       },
     ]),
   );
@@ -120,6 +137,7 @@ async function restoreLiveSoundSettings(saved) {
     throw new NativeInterfaceFailure({
       stage: "live-sound-settings-restore",
       failedSteps,
+      ...(Object.keys(unrestored).length ? { unrestored } : {}),
       nativeDataAvailable: false,
     });
 }
@@ -866,6 +884,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
       watcher: f.watcher,
     });
     let stage = "publisher-share-sound";
+    let result;
     try {
       await click(f.owner, "Beitreten");
       // The Live carries sound only when its publisher asked for it before
@@ -1023,7 +1042,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
           Math.abs(liveSound(s)[0].volume - 0.6) < 0.001,
         "undeafen-did-not-restore-live-sound",
       );
-      return {
+      result = {
         shared,
         playing,
         lower,
@@ -1037,13 +1056,28 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
           "native playback element properties only; human audible quality remains manual",
       };
     } catch (error) {
-      if (error instanceof CheckFailure) throw error;
-      throw new CheckFailure("live-sound-interface-error", {
-        stage,
-        last: await snapshot(f.watcher).catch(() => null),
-      });
-    } finally {
-      await restoreLiveSoundSettings(saved);
+      const failure =
+        error instanceof CheckFailure
+          ? error
+          : new CheckFailure("live-sound-interface-error", {
+              stage,
+              last: await snapshot(f.watcher).catch(() => null),
+            });
+      // The scenario's own failure stays the row's reason; a failed
+      // restore goes with it.
+      try {
+        await restoreLiveSoundSettings(saved);
+      } catch (restoreError) {
+        failure.metrics = {
+          ...failure.metrics,
+          settingsRestore: restoreError.metrics ?? {
+            reason: "harness-or-interface-error",
+          },
+        };
+      }
+      throw failure;
     }
+    await restoreLiveSoundSettings(saved);
+    return result;
   });
 }
