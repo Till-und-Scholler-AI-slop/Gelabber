@@ -619,6 +619,36 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     out
 }
 
+/// The ids of the bar's buttons, drawn or not: the focus may be on one
+/// while the row is not hovered.
+pub fn bar_ids(cx: &RowCx) -> Vec<egui::Id> {
+    let id = egui::Id::unique(("gelabber-row", cx.msg.id));
+    bar_buttons(cx)
+        .iter()
+        .map(|b| id.with(("bar", b.label)))
+        .collect()
+}
+
+/// What a screen reader says for the message (`MessageRow.tsx`'s article):
+/// its name, the author and the time (or the send state), and its text.
+pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
+    let when = match &cx.send {
+        Some(send) => send.status().to_owned(),
+        None => time::format_when(cx.msg.created_at, cx.now),
+    };
+    let who = if cx.system() {
+        system_text(cx.msg)
+    } else {
+        cx.msg.author.name.clone()
+    };
+    let text = layout
+        .content
+        .as_ref()
+        .map(|(_, laid)| laid.visible_text())
+        .unwrap_or_default();
+    (texts::row_article(&who, &when), text)
+}
+
 /// The bar's rect for a row at `rect`.
 pub fn bar_rect(cx: &RowCx, rect: Rect) -> Option<Rect> {
     let n = bar_buttons(cx).len();
@@ -980,9 +1010,13 @@ fn paint_bar(
     for button in bar_buttons(cx) {
         let r = Rect::from_min_size(pos2(x, bar.top() + 3.0), vec2(30.0, 28.0));
         let response = ui.interact(r, id.with(("bar", button.label)), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, button.label));
         let lit = response.hovered() || (menu_open && button.icon == Icon::More);
         if lit {
             ui.painter().rect_filled(r, corner(5.0), c.hover);
+        }
+        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+            crate::widgets::focus_ring_edge(ui.painter(), r, 5.0, &theme);
         }
         icons::paint_centered(
             ui.painter(),
@@ -1112,6 +1146,7 @@ fn paint_editor(
         vec2(cancel.width() + 20.0, 26.0),
     );
     let r_cancel = ui.interact(cancel_rect, edit_id.with("cancel"), Sense::click());
+    r_cancel.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, common::cancel()));
     if r_cancel.hovered() {
         ui.painter().rect_filled(cancel_rect, corner(5.0), c.hover);
     }
