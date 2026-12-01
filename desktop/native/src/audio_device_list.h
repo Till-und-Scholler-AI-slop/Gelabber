@@ -30,6 +30,64 @@ namespace gelabber
 	inline constexpr bool kDefaultAudioDeviceIsListed = true;
 #endif
 
+	// The text in one of the module's name or GUID buffers as valid UTF-8,
+	// read within the buffer: the module may fill it without a terminator
+	// (PulseAudio's default: "default: " and 119 bytes of its name). The
+	// module cuts a long name to fit, in the middle of a character too; the
+	// part of a character left at the end is dropped. Other bytes that are
+	// no UTF-8 become U+FFFD, one for each broken sequence, so that the id
+	// the JSON carries is the one FindAudioDevice compares (GEL-492).
+	inline std::string AudioDeviceText(const char* buffer, std::size_t size)
+	{
+		const auto* bytes  = reinterpret_cast<const unsigned char*>(buffer);
+		std::size_t length = 0;
+		while (length < size && bytes[length] != 0)
+			++length;
+		std::string out;
+		out.reserve(length);
+		for (std::size_t i = 0; i < length;)
+		{
+			// The sequence's length and the range of its second byte
+			// (Unicode 15, table 3-7).
+			const unsigned char lead = bytes[i];
+			std::size_t need         = 0;
+			unsigned char low = 0x80, high = 0xBF;
+			if (lead <= 0x7F)
+				need = 1;
+			else if (lead >= 0xC2 && lead <= 0xDF)
+				need = 2;
+			else if (lead >= 0xE0 && lead <= 0xEF)
+			{
+				need = 3;
+				low  = lead == 0xE0 ? 0xA0 : 0x80;
+				high = lead == 0xED ? 0x9F : 0xBF;
+			}
+			else if (lead >= 0xF0 && lead <= 0xF4)
+			{
+				need = 4;
+				low  = lead == 0xF0 ? 0x90 : 0x80;
+				high = lead == 0xF4 ? 0x8F : 0xBF;
+			}
+			// How much of the sequence is there and fits.
+			std::size_t have = need > 0 ? 1 : 0;
+			while (have > 0 && have < need && i + have < length)
+			{
+				const unsigned char next = bytes[i + have];
+				if (next < (have == 1 ? low : 0x80) || next > (have == 1 ? high : 0xBF))
+					break;
+				++have;
+			}
+			if (need > 0 && have == need)
+				out.append(buffer + i, need);
+			else if (need > 0 && i + have == length)
+				break; // the cut
+			else
+				out += "\xEF\xBF\xBD";
+			i += have > 0 ? have : 1;
+		}
+		return out;
+	}
+
 	struct AudioDeviceEntry
 	{
 		// The module's index, or kDefaultAudioDevice.
@@ -56,14 +114,15 @@ namespace gelabber
 			name[0] = guid[0] = '\0';
 			if (nameOf(static_cast<uint16_t>(i), name, guid) != 0)
 				continue;
+			const auto shown = AudioDeviceText(name, sizeof name);
 			std::string id;
 			if (i > 0 || !kDefaultAudioDeviceIsListed)
 			{
-				id = guid[0] != '\0' ? guid : name;
+				id = guid[0] != '\0' ? AudioDeviceText(guid, sizeof guid) : shown;
 				if (const int repeat = ++seen[id]; repeat > 1)
 					id += " (" + std::to_string(repeat) + ")";
 			}
-			out.push_back({ i, id, name });
+			out.push_back({ i, id, shown });
 		}
 		return out;
 	}
