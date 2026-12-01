@@ -22,8 +22,10 @@ export const STEP_DOWN_MS = 15_000;
 // so the return rests on the SFU's layer probe (backend/media/src/sfu/
 // recover.rs). Its first probe comes 3.75 to 6.25 s after the step down, the
 // next ones 7.5 to 12.5 s and 15 to 25 s later, each once the consumer's
-// score shows no loss: with the loss over, the window holds at least three.
-// The measured times are in web/scripts/e2e/README.md.
+// score shows no loss: with the loss over, that schedule puts three in the
+// window. It is a schedule, not a guarantee: the gate on the score and the
+// backoff after a failed probe can delay them. The measured times are in
+// web/scripts/e2e/README.md.
 export const RECOVERY_MS = 60_000;
 // An interruption, which the issue rules out ("without an interruption"):
 // a viewer's decoded frames stand still for longer than this. The fixture
