@@ -1,4 +1,4 @@
-/* global fetch, setTimeout */
+/* global fetch, setTimeout, setInterval, clearInterval */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, createConnection } from "node:net";
@@ -216,6 +216,36 @@ test("native RESP reads a voice channel's running seats, skipping run-out keys",
     await assert.rejects(voiceSeats(url, "*"));
     assert.equal(commands.length, 5);
   } finally {
+    await new Promise((r) => target.close(r));
+  }
+});
+
+test("native RESP ends a reply that never completes with a fixed code", async () => {
+  // The reply keeps arriving, one byte per write, and never ends: the
+  // connection is never idle, so only a deadline on the whole command ends it.
+  const sockets = new Set();
+  let trickle;
+  const target = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.once("data", () => {
+      socket.write("*1\r\n$100000\r\n");
+      trickle = setInterval(() => socket.write("x"), 100);
+    });
+  });
+  target.listen(0, "127.0.0.1");
+  await once(target, "listening");
+  try {
+    await assert.rejects(
+      voiceSeats(
+        `redis://127.0.0.1:${target.address().port}`,
+        "22222222-2222-4222-8222-222222222222",
+      ),
+      { message: "Owned Redis command timed out" },
+    );
+  } finally {
+    clearInterval(trickle);
+    for (const socket of sockets) socket.destroy();
     await new Promise((r) => target.close(r));
   }
 });

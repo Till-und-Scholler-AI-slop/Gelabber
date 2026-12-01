@@ -1,6 +1,6 @@
+/* global setTimeout, clearTimeout */
 import assert from "node:assert/strict";
 import { createConnection } from "node:net";
-import { once } from "node:events";
 import { URL } from "node:url";
 import { Buffer } from "node:buffer";
 
@@ -118,7 +118,10 @@ function readReply(buffer, at) {
   return { value: items, next: cursor };
 }
 
-async function withRedis(url, run) {
+/** One connection for `run`'s commands, connect included, all within
+ * `deadlineMs`: a reply that never completes (a stalled or trickling server)
+ * ends the connection with a fixed code instead of holding the caller. */
+async function withRedis(url, run, deadlineMs = 2_000) {
   const db = url.pathname.slice(1) || "0";
   assert.match(db, /^\d+$/);
   const socket = createConnection({
@@ -127,38 +130,52 @@ async function withRedis(url, run) {
   });
   let buffer = Buffer.alloc(0);
   let waiter;
+  const wake = () => waiter?.();
   socket.on("data", (data) => {
     buffer = Buffer.concat([buffer, data]);
-    waiter?.();
+    wake();
   });
   // Error details can contain private runtime values; expose only a fixed code.
+  let connected = false;
   let failed = false;
+  let timedOut = false;
+  socket.on("connect", () => {
+    connected = true;
+    wake();
+  });
   socket.on("error", () => {
     failed = true;
-    waiter?.();
+    wake();
   });
   socket.on("close", () => {
     failed = true;
-    waiter?.();
+    wake();
   });
-  socket.setTimeout(2_000, () => socket.destroy());
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    socket.destroy();
+  }, deadlineMs);
+  async function wait(ready) {
+    while (!ready()) {
+      assert.ok(!timedOut, "Owned Redis command timed out");
+      assert.ok(!failed, "Owned Redis command connection failed");
+      await new Promise((r) => {
+        waiter = r;
+      });
+    }
+  }
   async function command(parts) {
     const encoded = parts
       .map((x) => `$${Buffer.byteLength(x)}\r\n${x}\r\n`)
       .join("");
     socket.write(`*${parts.length}\r\n${encoded}`);
     let reply;
-    while (!(reply = readReply(buffer, 0))) {
-      assert.ok(!failed, "Owned Redis command connection failed");
-      await new Promise((r) => {
-        waiter = r;
-      });
-    }
+    await wait(() => (reply = readReply(buffer, 0)));
     buffer = buffer.subarray(reply.next);
     return reply.value;
   }
   try {
-    await once(socket, "connect");
+    await wait(() => connected);
     if (url.password)
       await command(
         url.username
@@ -172,6 +189,7 @@ async function withRedis(url, run) {
     if (db !== "0") await command(["SELECT", db]);
     return await run(command);
   } finally {
+    clearTimeout(deadline);
     socket.destroy();
   }
 }
