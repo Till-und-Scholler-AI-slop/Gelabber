@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import {
   useContext,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -183,6 +184,12 @@ function MessageRowContent({
     new Map([...sentNames, ...editSuggestions.picked]),
   );
   const rowRef = useRef<HTMLDivElement>(null);
+  // An article named by its author and time and described by its text, so
+  // the list's arrow keys announce the message they land on (GEL-438).
+  const id = useId();
+  const whoId = `${id}who`;
+  const textId = `${id}text`;
+  const whenId = `${id}when`;
   const editOpener = useRef<HTMLElement | null>(null);
   const restoreEditFocus = useRef(false);
   useLayoutEffect(() => {
@@ -414,6 +421,8 @@ function MessageRowContent({
       <div
         ref={rowRef}
         tabIndex={-1}
+        role="article"
+        aria-labelledby={whoId}
         className={`${rowClass} lr-message-system`}
         data-arrival={arrivedAs}
         {...menuHandlers}
@@ -422,7 +431,7 @@ function MessageRowContent({
           <LiveIcon size={14} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="lr-message-system-text">
+          <p id={whoId} className="lr-message-system-text">
             {systemText(system, message.author.name)}{" "}
             <time
               dateTime={message.created_at}
@@ -449,6 +458,9 @@ function MessageRowContent({
       <div
         ref={rowRef}
         tabIndex={-1}
+        role="article"
+        aria-labelledby={whoId}
+        aria-describedby={message.content ? textId : undefined}
         className={rowClass}
         data-arrival={arrivedAs}
         {...menuHandlers}
@@ -461,11 +473,11 @@ function MessageRowContent({
           )}
         </span>
         <div className="min-w-0 flex-1">
-          <span className="sr-only">
+          <span id={whoId} className="sr-only">
             {message.author.name}, {when}
           </span>
           {message.content ? (
-            <div className="lr-message-text">
+            <div id={textId} className="lr-message-text">
               <MessageContent
                 content={message.content}
                 renderMention={renderMention}
@@ -506,6 +518,9 @@ function MessageRowContent({
     <div
       ref={rowRef}
       tabIndex={-1}
+      role="article"
+      aria-labelledby={`${whoId} ${whenId}`}
+      aria-describedby={!editing && message.content ? textId : undefined}
       className={rowClass}
       data-arrival={arrivedAs}
       {...menuHandlers}
@@ -514,16 +529,20 @@ function MessageRowContent({
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader reply={reply} /> : null}
         <div className="flex flex-wrap items-baseline gap-2">
-          <span className="lr-message-author">{message.author.name}</span>
-          {status ?? (
-            <time
-              dateTime={message.created_at}
-              title={fullWhen}
-              className="lr-message-time"
-            >
-              {when}
-            </time>
-          )}
+          <span id={whoId} className="lr-message-author">
+            {message.author.name}
+          </span>
+          <span id={whenId} className="contents">
+            {status ?? (
+              <time
+                dateTime={message.created_at}
+                title={fullWhen}
+                className="lr-message-time"
+              >
+                {when}
+              </time>
+            )}
+          </span>
         </div>
         {editing ? (
           <form
@@ -577,7 +596,7 @@ function MessageRowContent({
             </div>
           </form>
         ) : message.content || !gif ? (
-          <div className="lr-message-text">
+          <div id={textId} className="lr-message-text">
             <MessageContent
               content={message.content}
               renderMention={renderMention}
