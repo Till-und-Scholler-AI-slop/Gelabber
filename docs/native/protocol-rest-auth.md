@@ -453,7 +453,6 @@ A channel file:
 ```json
 { "channel": { "id", "name", "kind", "server": {"id","name"} | null, "peer": {"id","name"} | null },
   "messages": [ { "id", "created_at", "edited_at", "content", "reply_to", "gif",
-                  "system_kind", "system_params",
                   "attachments": [ {"id","filename","content_type","size_bytes","path": "files/<id>/<file name>" | null} ] } ] }
 ```
 
@@ -764,7 +763,7 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 | `id` | uuid | always |
 | `channel_id` | uuid | always |
 | `author` | `{id: uuid, name: string, avatar_url: nullable string}` | always |
-| `content` | string (≤ 2000 chars, may be `""` for GIF/attachment-only/system) | always |
+| `content` | string (≤ 2000 chars, may be `""` for GIF/attachment-only) | always |
 | `created_at` | ts | always |
 | `edited_at` | nullable ts | always |
 | `revision` | integer (i64) — durable delivery revision; higher = newer | always |
@@ -776,12 +775,11 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 | `mention_everyone` | bool | always |
 | `reply` | `Reply` | optional |
 | `previews` | `LinkPreview[]` | optional, absent when empty |
-| `system` | `{kind: string, params: object}` | optional; only kind today `live_started` with params `voice_channel_id`, `voice_name` (`messages/system.rs:1-35`) |
 | `nonce` | uuid | optional; only in the create response and its live event — echo of the client's attempt id |
 
 `Attachment` (`attachments/mod.rs:63-69`): `{id, filename, content_type, size: integer bytes}`.
 
-`Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true, system?: SystemMessage}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif` are omitted when false. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
+`Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif` are omitted when false. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
 
 `LinkPreview` (`previews/mod.rs:69-91`): `{url: string, title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height}, youtube_id?: 11 chars}`. Web keeps only http(s) `url`, images under `/api/previews/` with positive size, and ids matching `^[A-Za-z0-9_-]{11}$` (`messages/types.ts:145-174`).
 
