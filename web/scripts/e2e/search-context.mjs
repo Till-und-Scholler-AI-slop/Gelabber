@@ -244,8 +244,8 @@ try {
   // measured: the draft's file chip makes the composer taller and the list
   // shorter, so the list is placed only after it is drawn and the list holds
   // still. The phone viewport below makes the list taller than this small
-  // gap and clamps it to its end; that geometry change must not turn into a
-  // read of latest.
+  // gap and clamps it to its end while the search hides it; that geometry
+  // change must not turn into a read while the search is open.
   await member.page
     .locator("form")
     .last()
@@ -399,7 +399,8 @@ try {
       // whatever the checks before left: the phone viewport makes the list
       // taller by about 126 px, so it is clamped to its end, a move the
       // reader did not make. Reads wait while the search is open, so the way
-      // to the end reads nothing.
+      // to the end reads nothing. The list stands at its end from then on
+      // and counts as at the end (GEL-464): back in the chat, it would read.
       const end = await settleList(0, hiddenLog);
       assert.ok(
         end.held && end.gap <= 1,
@@ -455,6 +456,21 @@ try {
   await check(
     "edit and delete converge in open context without marking latest read",
     async () => {
+      // The check before left the hidden list at its end, where coming back
+      // reads (GEL-464, GEL-501). The reader goes back into the history,
+      // farther up than anything below can bring them to the end: the
+      // deleted target is above them, and the switch back to 1280×720 makes
+      // the list shorter, not taller.
+      const end = await settleList(0, hiddenLog);
+      assert.ok(
+        end.held && end.gap <= 1,
+        `hidden-history-end-before-edit: ${JSON.stringify(end)}`,
+      );
+      const away = await leaveEnd(400, hiddenLog);
+      assert.ok(
+        away.held && away.gap > 350,
+        `hidden-history-place-before-edit: ${JSON.stringify(away)}`,
+      );
       assert.equal(
         (
           await api(owner, `/messages/${target.id}`, "PATCH", {
@@ -494,19 +510,70 @@ try {
       await member.page
         .getByText("Keine Nachrichten gefunden.", { exact: true })
         .waitFor();
-      await member.page
-        .getByRole("button", { name: "Zurück zum Chat", exact: true })
-        .click();
-      await member.page.setViewportSize({ width: 1280, height: 720 });
-      assert.equal(await composer.inputValue(), "unsent preserved draft");
-      await member.page
-        .getByText("context-draft.txt", { exact: true })
-        .waitFor();
-      await new Promise((r) => setTimeout(r, 900));
-      assert.equal(
-        (await channelState(member, channel)).unread_count,
-        beforeUnread - 1,
-      );
+      // Every read the chat sends from here on, also one still under way
+      // when the unread count is asked for below.
+      const reads = [];
+      const onRequest = (request) => {
+        if (
+          request.method() === "PUT" &&
+          request.url().endsWith(`/channels/${channel}/read`)
+        )
+          reads.push(request.postData());
+      };
+      member.page.on("request", onRequest);
+      try {
+        await member.page
+          .getByRole("button", { name: "Zurück zum Chat", exact: true })
+          .click();
+        await member.page.setViewportSize({ width: 1280, height: 720 });
+        assert.equal(await composer.inputValue(), "unsent preserved draft");
+        await member.page
+          .getByText("context-draft.txt", { exact: true })
+          .waitFor();
+        // Where the list stands once it holds still back in the chat: away
+        // from its end, or a read is what was decided (GEL-464) and this
+        // check tests nothing.
+        const back = await log.evaluate(async (el) => {
+          const state = () => [el.scrollHeight, el.clientHeight, el.scrollTop];
+          let still = 0;
+          let last = state();
+          // At most 2 s of frames: a list that never holds says so.
+          for (let frame = 0; still < 5 && frame < 120; frame++) {
+            await new Promise(requestAnimationFrame);
+            const now = state();
+            still = now.every((v, i) => v === last[i]) ? still + 1 : 0;
+            last = now;
+          }
+          const [height, visible, top] = last;
+          return {
+            held: still >= 5,
+            height,
+            visible,
+            top,
+            gap: height - top - visible,
+          };
+        });
+        assert.ok(
+          back.held && back.gap > 16,
+          `history-place-after-return: ${JSON.stringify(back)}`,
+        );
+        // "Jump to latest" shows that the chat, back from the search, counts
+        // the list as away from its end. A read goes out only after the list
+        // has been at its end for 600 ms (useMarkRead), so none is due.
+        await member.page
+          .getByRole("button", {
+            name: "Zu den neuesten Nachrichten",
+            exact: true,
+          })
+          .waitFor();
+        assert.equal(
+          (await channelState(member, channel)).unread_count,
+          beforeUnread - 1,
+        );
+        assert.deepEqual(reads, []);
+      } finally {
+        member.page.off("request", onRequest);
+      }
     },
   );
   // A reader in the history opens a search result's context and comes back:
@@ -515,6 +582,13 @@ try {
   await check("returning to the chat keeps the reader's place", async () => {
     const marker = `${needle} place`;
     await send(owner, channel, marker);
+    // At the end, where the marker comes in: the check before left the
+    // reader in the history, where its row is not drawn.
+    await until(
+      () => settleList(0),
+      (state) => state.held && state.gap <= 1,
+      "place-end-before-marker",
+    );
     await member.page.getByText(marker, { exact: true }).waitFor();
     // Up from the end, as a reader leaves it, and really in the history:
     // a list pulled back to its end would make the check below pass on

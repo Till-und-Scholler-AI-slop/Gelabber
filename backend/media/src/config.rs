@@ -17,6 +17,7 @@ pub const MEDIA_ICE_BIND: &str = "MEDIA_ICE_BIND";
 pub const MEDIA_ICE_PORT_MAX: &str = "MEDIA_ICE_PORT_MAX";
 pub const MEDIA_ADVERTISED_IP: &str = "MEDIA_ADVERTISED_IP";
 pub const MEDIA_WORKERS: &str = "MEDIA_WORKERS";
+pub const MEDIA_LAYER_PROBE: &str = "MEDIA_LAYER_PROBE";
 pub const RUST_LOG: &str = "RUST_LOG";
 
 const DEFAULT_MEDIA_ADDR: &str = "0.0.0.0:8081";
@@ -59,6 +60,10 @@ pub struct Config {
     pub workers: usize,
     /// 1:1 NAT advertised address for host candidates. Empty = bind only.
     pub advertised_ip: Option<String>,
+    /// Whether the SFU probes a viewer transport that download loss kept
+    /// below its layer (`MEDIA_LAYER_PROBE`, default on; GEL-489,
+    /// `sfu/recover.rs`).
+    pub layer_probe: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +217,11 @@ impl Config {
 
         let advertised_ip = get(MEDIA_ADVERTISED_IP);
 
+        let layer_probe = match get(MEDIA_LAYER_PROBE) {
+            Some(raw) => parse_bool(MEDIA_LAYER_PROBE, &raw)?,
+            None => true,
+        };
+
         Ok(Self {
             media_addr,
             redis_url,
@@ -225,6 +235,7 @@ impl Config {
             ice_port_max,
             workers,
             advertised_ip,
+            layer_probe,
         })
     }
 
@@ -233,6 +244,14 @@ impl Config {
         let port = self.ice_bind.parse::<SocketAddr>().ok()?.port();
         // `from_source` checked that the last port fits.
         (port != 0).then(|| port..=port + (self.workers - 1) as u16)
+    }
+}
+
+fn parse_bool(key: &'static str, raw: &str) -> Result<bool, ConfigError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(invalid(key, raw, "expected on or off")),
     }
 }
 
@@ -290,6 +309,42 @@ mod tests {
         assert_eq!(config.pending_max, 1024);
         assert_eq!(config.heartbeat, Duration::from_secs(20));
         assert_eq!(config.idle_timeout, Duration::from_secs(60));
+        assert!(config.layer_probe);
+    }
+
+    #[test]
+    fn parses_the_layer_probe_switch() {
+        for (raw, on) in [
+            ("off", false),
+            ("OFF", false),
+            ("false", false),
+            ("0", false),
+            ("no", false),
+            ("on", true),
+            ("true", true),
+            ("1", true),
+            (" yes ", true),
+            // Blank falls back to the default.
+            ("  ", true),
+        ] {
+            let config = Config::from_source(source(&[
+                (REDIS_URL, "redis://localhost"),
+                (MEDIA_LAYER_PROBE, raw),
+            ]))
+            .expect("valid");
+            assert_eq!(config.layer_probe, on, "{raw:?}");
+        }
+        for raw in ["disabled", "2", "of"] {
+            let err = Config::from_source(source(&[
+                (REDIS_URL, "redis://localhost"),
+                (MEDIA_LAYER_PROBE, raw),
+            ]))
+            .unwrap_err();
+            assert!(
+                matches!(&err, ConfigError::Invalid { key, .. } if *key == MEDIA_LAYER_PROBE),
+                "{raw}: {err}"
+            );
+        }
     }
 
     #[test]
