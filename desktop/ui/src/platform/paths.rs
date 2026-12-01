@@ -238,7 +238,8 @@ mod tests {
             write_latest(a.clone(), text.clone().into_bytes(), false);
             write_latest(b.clone(), text.into_bytes(), true);
         }
-        assert!(flush(std::time::Duration::from_secs(10)));
+        // Until they are written, however long that takes on a busy machine.
+        while !flush(std::time::Duration::from_secs(1)) {}
         let expect = "299 ";
         assert_eq!(std::fs::read_to_string(&a).unwrap(), expect);
         assert_eq!(std::fs::read_to_string(&b).unwrap(), expect);

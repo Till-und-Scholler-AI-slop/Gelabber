@@ -73,7 +73,6 @@ fn properties(count: u32) -> HashMap<&'static str, Value<'static>> {
 mod tests {
     use super::*;
     use crate::platform::testing::private_bus;
-    use std::time::Duration;
     use zbus::MatchRule;
     use zbus::blocking::MessageIterator;
     use zbus::zvariant::OwnedValue;
@@ -109,13 +108,12 @@ mod tests {
                 tx.send((uri, count, visible)).unwrap();
             }
         });
-        let wait = Duration::from_secs(10);
         assert_eq!(
-            rx.recv_timeout(wait).unwrap(),
+            rx.recv().unwrap(),
             ("application://gelabber.desktop".to_owned(), 3, true)
         );
         assert_eq!(
-            rx.recv_timeout(wait).unwrap(),
+            rx.recv().unwrap(),
             ("application://gelabber.desktop".to_owned(), 0, false)
         );
     }

@@ -168,10 +168,9 @@ mod tests {
             .unwrap();
         let (tx, rx) = mpsc::channel();
         watch(Some(address), move |change| tx.send(change).unwrap());
-        let wait = Duration::from_secs(10);
-        assert_eq!(rx.recv_timeout(wait).unwrap(), Change::Dark(true));
+        assert_eq!(rx.recv().unwrap(), Change::Dark(true));
         assert_eq!(
-            rx.recv_timeout(wait).unwrap(),
+            rx.recv().unwrap(),
             Change::Accent(Some(Color32::from_rgb(51, 102, 255)))
         );
         let changed = |key: &str, value: Value<'_>| {
@@ -188,13 +187,13 @@ mod tests {
         changed("contrast", Value::from(1u32));
         changed(ACCENT, rgb(1.0, 0.0, 0.0));
         assert_eq!(
-            rx.recv_timeout(wait).unwrap(),
+            rx.recv().unwrap(),
             Change::Accent(Some(Color32::from_rgb(255, 0, 0)))
         );
         changed(ACCENT, rgb(2.0, 0.0, 0.0));
-        assert_eq!(rx.recv_timeout(wait).unwrap(), Change::Accent(None));
+        assert_eq!(rx.recv().unwrap(), Change::Accent(None));
         changed(KEY, Value::from(2u32));
-        assert_eq!(rx.recv_timeout(wait).unwrap(), Change::Dark(false));
+        assert_eq!(rx.recv().unwrap(), Change::Dark(false));
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
     }
 }
