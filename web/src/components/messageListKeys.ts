@@ -42,13 +42,52 @@ const FOCUSABLE = [
   "iframe",
   "[contenteditable='true']",
   "[tabindex]",
-  // A long text attachment scrolls, and a scroller takes focus.
-  ".lr-attachment-text pre",
+  // A code block or a long text attachment that scrolls: Chromium puts a
+  // scroller without focusable content in the Tab order by itself.
+  "pre",
 ].join(",");
 /** Keeps its own Tab order and keys. */
 const OWN_ORDER = ".lr-message-edit, dialog";
 /** Controls that use the arrow keys, Home and End themselves. */
 const OWN_ARROWS = "audio, video, pre";
+
+/** The element of a row that a key press was made on, if the list's keys
+ *  may take it: none on an open editor or with a modifier held. */
+function rowTarget(
+  event: KeyboardEvent<HTMLElement>,
+  content: HTMLElement,
+): HTMLElement | null {
+  if (
+    event.defaultPrevented ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.nativeEvent.isComposing
+  )
+    return null;
+  const target = event.target;
+  if (
+    !(target instanceof HTMLElement) ||
+    !content.contains(target) ||
+    target.closest(OWN_ORDER) ||
+    !target.closest(BOX)
+  )
+    return null;
+  return target;
+}
+
+/** Whether ↑ or ↓ moves the focus between messages, rather than scrolling
+ *  the list: the list moves only as far as that message needs, and its
+ *  scroll event tells whether it did. */
+export function movesBetweenRows(
+  event: KeyboardEvent<HTMLElement>,
+  content: HTMLElement | null,
+): boolean {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false;
+  const target = content && rowTarget(event, content);
+  return !!target && !target.matches(OWN_ARROWS);
+}
 
 type Box = { box: HTMLElement; index: number; target: HTMLElement };
 
@@ -71,7 +110,6 @@ export class MessageListStop {
   private pending: { id: string; step: 1 | -1 } | null = null;
   /** The tabindex attribute as the component set it, of what we changed. */
   private readonly original = new WeakMap<Element, string | null>();
-  private readonly written = new WeakMap<Element, string>();
   private readonly observer: MutationObserver;
 
   constructor(
@@ -86,7 +124,7 @@ export class MessageListStop {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["tabindex", "disabled", "href"],
+      attributeFilter: ["tabindex", "disabled", "href", "hidden"],
     });
     this.apply();
   }
@@ -96,6 +134,13 @@ export class MessageListStop {
   }
 
   private changed(records: MutationRecord[]): void {
+    this.components(records);
+    this.apply();
+  }
+
+  /** Changes the components made: apply() takes the records of its own
+   *  writes before they get here. */
+  private components(records: MutationRecord[]): void {
     for (const record of records) {
       const element = record.target;
       if (
@@ -104,14 +149,10 @@ export class MessageListStop {
         !this.original.has(element)
       )
         continue;
-      // The component changed it since: that is its Tab order now.
-      const now = element.getAttribute("tabindex");
-      if (now !== this.written.get(element)) {
-        this.original.set(element, now);
-        this.written.delete(element);
-      }
+      // The component set it since, also to the value we wrote: that is
+      // its Tab order now.
+      this.original.set(element, element.getAttribute("tabindex"));
     }
-    this.apply();
   }
 
   private originalTabIndex(element: HTMLElement): string | null {
@@ -137,7 +178,10 @@ export class MessageListStop {
   private canHoldStop(element: HTMLElement): boolean {
     return (
       this.content.contains(element) &&
-      (element.matches(MESSAGE) || this.isControl(element))
+      (element.matches(MESSAGE) || this.isControl(element)) &&
+      // Tab skips what is not drawn: a hidden stop would leave the list
+      // none.
+      visible(element)
     );
   }
 
@@ -195,13 +239,15 @@ export class MessageListStop {
     if (element.getAttribute("tabindex") === value) return;
     if (!this.original.has(element))
       this.original.set(element, element.getAttribute("tabindex"));
-    this.written.set(element, value);
     element.setAttribute("tabindex", value);
   }
 
   /** Brings the rows' Tab order in line with the stop. */
   private apply(): void {
     if (!this.content.isConnected) return;
+    // What the components changed since the last records, before ours
+    // join them.
+    this.components(this.observer.takeRecords());
     this.resolvePending();
     let stop = this.stop;
     if (!stop || !this.chosen || !this.canHoldStop(stop)) {
@@ -214,7 +260,13 @@ export class MessageListStop {
     )) {
       if (element.closest(OWN_ORDER)) continue;
       if (element === stop) this.write(element, "0");
-      else if (element.matches(MESSAGE) || this.isControl(element))
+      else if (
+        element.matches(MESSAGE) ||
+        // Every code block: one too narrow to scroll now may scroll after
+        // a resize, which changes nothing here.
+        element.matches("pre") ||
+        this.isControl(element)
+      )
         this.write(element, "-1");
     }
     // Ours, not the components'.
@@ -235,7 +287,14 @@ export class MessageListStop {
     const pending = this.pending;
     if (!pending) return;
     const index = this.ids().indexOf(pending.id);
-    if (index < 0) {
+    // Focus went on elsewhere since the key (a click, a shortcut): the row
+    // asked for must not take it back.
+    const active = document.activeElement;
+    const elsewhere =
+      active !== null &&
+      active !== document.body &&
+      !this.scroller.contains(active);
+    if (index < 0 || elsewhere) {
       this.pending = null;
       return;
     }
@@ -296,24 +355,9 @@ export class MessageListStop {
 
   keyDown(event: KeyboardEvent<HTMLElement>): void {
     this.pending = null;
-    if (
-      event.defaultPrevented ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.nativeEvent.isComposing
-    )
-      return;
-    const target = event.target;
-    if (
-      !(target instanceof HTMLElement) ||
-      !this.content.contains(target) ||
-      target.closest(OWN_ORDER)
-    )
-      return;
-    const box = target.closest<HTMLElement>(BOX);
-    if (!box) return;
+    const target = rowTarget(event, this.content);
+    const box = target?.closest<HTMLElement>(BOX);
+    if (!target || !box) return;
     const message = box.querySelector<HTMLElement>(MESSAGE);
     const onMessage = target === message;
     const ownArrows = target.matches(OWN_ARROWS);
@@ -361,11 +405,15 @@ export class MessageListStop {
       case "Home":
       case "End": {
         if (ownArrows) return;
-        // The list scrolls there by itself (the key's default action).
         const ids = this.ids();
         if (ids.length === 0) return;
         const index = event.key === "Home" ? 0 : ids.length - 1;
         const step = event.key === "Home" ? 1 : -1;
+        // The list's start or end at once, not the key's animated scroll:
+        // one still running when the next key comes carries the list, and
+        // the message that key focused, away again.
+        event.preventDefault();
+        this.scroller.scrollTop = step === 1 ? 0 : this.scroller.scrollHeight;
         const drawn = this.boxes();
         const there =
           step === 1
