@@ -374,6 +374,31 @@ function settleCreated<
 }
 
 /**
+ * Settles a deleted category, channel or role. A read of the server that
+ * reached the database before the delete was saved answers with the deleted
+ * row, and nothing else takes it out again: a channel or category delete
+ * announces no event that reads the server, and a role's access event may be
+ * missed. A read that answered already put the row back: `drop`, the same
+ * removal as the optimistic one, takes it out again. A read still in flight
+ * may have left before the delete was saved: it is made again (GEL-469).
+ */
+function settleDeleted(
+  client: QueryClient,
+  ctx: { userId: string; generation: number },
+  serverId: string,
+  drop: (detail: ServerDetail) => ServerDetail,
+  patch: typeof patchDetail = patchDetail,
+): void {
+  patch(client, ctx.userId, ctx.generation, serverId, drop);
+  const queryKey = serverKeys.detail(ctx.userId, ctx.generation, serverId);
+  if (client.isFetching({ queryKey }) > 0)
+    void client.invalidateQueries(
+      { queryKey, refetchType: "all" },
+      { cancelRefetch: true, throwOnError: false },
+    );
+}
+
+/**
  * Undoes an optimistic removal that failed: the row goes back after the
  * nearest row that stood before it and is still there. Rows that came or
  * went while the request was in flight stay as they are, and a row that is
@@ -776,6 +801,17 @@ export function useUpdateCategory(serverId: string) {
   return useMutation(updateCategoryOptions(client, serverId));
 }
 
+/** Channels stay, uncategorised — exactly what the foreign key does. */
+const withoutCategory =
+  (id: string) =>
+  (detail: ServerDetail): ServerDetail => ({
+    ...detail,
+    categories: detail.categories.filter((c) => c.id !== id),
+    channels: detail.channels.map((ch) =>
+      ch.category_id === id ? { ...ch, category_id: null } : ch,
+    ),
+  });
+
 export function deleteCategoryOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
     mutationFn: (id: string) => remote.deleteCategory(id),
@@ -783,21 +819,18 @@ export function deleteCategoryOptions(client: QueryClient, serverId: string) {
       const stamp = takeStamp();
       if (!stamp) return;
       const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      // Channels stay, uncategorised — exactly what the foreign key does.
       patchDetail(
         client,
         stamp.userId,
         stamp.generation,
         serverId,
-        (detail) => ({
-          ...detail,
-          categories: detail.categories.filter((c) => c.id !== id),
-          channels: detail.channels.map((ch) =>
-            ch.category_id === id ? { ...ch, category_id: null } : ch,
-          ),
-        }),
+        withoutCategory(id),
       );
       return { ...stamp, snap };
+    },
+    onSuccess: (_data, id, ctx) => {
+      if (!stampHolds(ctx)) return;
+      settleDeleted(client, ctx, serverId, withoutCategory(id));
     },
     onError: (error, id, ctx) => {
       if (!stampHolds(ctx)) return;
@@ -982,6 +1015,13 @@ export function useUpdateChannel(serverId: string) {
   return useMutation(updateChannelOptions(client, serverId));
 }
 
+const withoutChannel =
+  (id: string) =>
+  (detail: ServerDetail): ServerDetail => ({
+    ...detail,
+    channels: detail.channels.filter((ch) => ch.id !== id),
+  });
+
 export function deleteChannelOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
     mutationFn: (id: string) => remote.deleteChannel(id),
@@ -994,12 +1034,13 @@ export function deleteChannelOptions(client: QueryClient, serverId: string) {
         stamp.userId,
         stamp.generation,
         serverId,
-        (detail) => ({
-          ...detail,
-          channels: detail.channels.filter((ch) => ch.id !== id),
-        }),
+        withoutChannel(id),
       );
       return { ...stamp, snap };
+    },
+    onSuccess: (_data, id, ctx) => {
+      if (!stampHolds(ctx)) return;
+      settleDeleted(client, ctx, serverId, withoutChannel(id));
     },
     onError: (error, id, ctx) => {
       if (!stampHolds(ctx)) return;
@@ -1545,6 +1586,23 @@ export function updateRoleOptions(
 }
 
 /** Members lose the role's flags; a channel limited to it stays limited. */
+const withoutRole =
+  (id: string) =>
+  (detail: ServerDetail): ServerDetail => ({
+    ...detail,
+    roles: detail.roles.filter((role) => role.id !== id),
+    members: detail.members.map((member) =>
+      member.role_ids.includes(id)
+        ? { ...member, role_ids: member.role_ids.filter((r) => r !== id) }
+        : member,
+    ),
+    channels: detail.channels.map((channel) =>
+      channel.role_ids.includes(id)
+        ? { ...channel, role_ids: channel.role_ids.filter((r) => r !== id) }
+        : channel,
+    ),
+  });
+
 export function deleteRoleOptions(
   client: QueryClient,
   userId: string,
@@ -1563,26 +1621,7 @@ export function deleteRoleOptions(
         stamp.userId,
         stamp.generation,
         serverId,
-        (detail) => ({
-          ...detail,
-          roles: detail.roles.filter((role) => role.id !== id),
-          members: detail.members.map((member) =>
-            member.role_ids.includes(id)
-              ? {
-                  ...member,
-                  role_ids: member.role_ids.filter((r) => r !== id),
-                }
-              : member,
-          ),
-          channels: detail.channels.map((channel) =>
-            channel.role_ids.includes(id)
-              ? {
-                  ...channel,
-                  role_ids: channel.role_ids.filter((r) => r !== id),
-                }
-              : channel,
-          ),
-        }),
+        withoutRole(id),
       );
       return { ...stamp, snap };
     },
@@ -1592,8 +1631,9 @@ export function deleteRoleOptions(
         restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
       notifyError(error, translate(servers, "error.roleNotDeleted"));
     },
-    onSuccess: (_data, _id, ctx) => {
+    onSuccess: (_data, id, ctx) => {
       if (!stampHolds(ctx)) return;
+      settleDeleted(client, ctx, serverId, withoutRole(id), patchRoles);
       refetchList(client, ctx.userId, ctx.generation);
     },
     onSettled: (_data, _error, _id, ctx) => {

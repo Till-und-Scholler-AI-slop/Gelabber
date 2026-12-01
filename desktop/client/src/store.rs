@@ -667,6 +667,11 @@ pub struct State {
     /// (or a background refetch began), for the stale refetch.
     pub(crate) servers_fetched: Option<Instant>,
     pub(crate) server_fetched: HashMap<Uuid, Instant>,
+    /// Each read of a server's detail is numbered when it is sent; per
+    /// server, the number of the read whose answer was written last. An
+    /// answer to an earlier read is older than that one and is dropped.
+    pub(crate) server_reads_sent: u64,
+    pub(crate) server_read_written: HashMap<Uuid, u64>,
     /// Bumped by every account reset; answers started before are dropped.
     pub(crate) epoch: u64,
     /// `/public-pages.json`: what the instance published (the legal links
@@ -1019,6 +1024,9 @@ impl State {
 
     /// Kicked, banned, left or deleted: drop everything of that server.
     pub fn forget_server(&mut self, server: Uuid) {
+        // A read of it still on its way must not bring it back (GEL-469).
+        self.server_read_written
+            .insert(server, self.server_reads_sent);
         self.ops.remove(&format!("server:{server}"));
         self.server_fetched.remove(&server);
         self.servers.retain(|s| s.id != server);
