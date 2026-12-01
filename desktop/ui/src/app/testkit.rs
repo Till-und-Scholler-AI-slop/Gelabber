@@ -658,25 +658,28 @@ const NOTE_AFTER: Duration = Duration::from_secs(15);
 /// [`NOTE_AFTER`].
 struct Overdue {
     start: Instant,
-    noted: bool,
+    /// When the next note is due: after [`NOTE_AFTER`], then every
+    /// [`NOTE_EVERY`], so the last note before nextest ends the test says
+    /// what the wait was still missing then.
+    next: Duration,
 }
+
+/// nextest's `slow-timeout` period (desktop/.config/nextest.toml).
+const NOTE_EVERY: Duration = Duration::from_secs(30);
 
 impl Overdue {
     fn new() -> Self {
         Self {
             start: Instant::now(),
-            noted: false,
+            next: NOTE_AFTER,
         }
     }
 
     fn check(&mut self, what: impl FnOnce() -> String) {
-        if !self.noted && self.start.elapsed() >= NOTE_AFTER {
-            self.noted = true;
-            eprintln!(
-                "still waiting after {:?} for {}",
-                self.start.elapsed(),
-                what()
-            );
+        let waited = self.start.elapsed();
+        if waited >= self.next {
+            self.next = waited + NOTE_EVERY;
+            eprintln!("still waiting after {waited:?} for {}", what());
         }
     }
 }
