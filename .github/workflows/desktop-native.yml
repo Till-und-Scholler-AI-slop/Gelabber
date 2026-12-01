@@ -789,8 +789,7 @@ jobs:
       # The UI's platform tests (tray, toasts, push-to-talk hook, paths) on the
       # system they are written for; no GPU, no core. Without `media`, the call
       # crate's test of a call without the core compiles here, and nowhere else.
-      # Profile ci ends a hung test and retries a failed one (GEL-497); one at a
-      # time, as these Windows-only tests have always run.
+      # Profile ci ends a hung test and retries a failed one (GEL-497).
       - name: Platform tests of the app
         if: ${{ !cancelled() && inputs.release_tag == '' && steps.toolchain.outcome == 'success' }}
         timeout-minutes: 30
