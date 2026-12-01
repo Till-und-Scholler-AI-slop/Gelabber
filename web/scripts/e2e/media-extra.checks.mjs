@@ -523,3 +523,216 @@ test("a Live retry whose evidence cannot be read still passes, with null steps",
   assert.equal(row.retrySteps.firstFrame, 4_465);
   assert.equal(row.publisherLive, null);
 });
+
+// The page of an actor that took part in the Live sound scenario: its
+// stored entry and the store's copy in memory hold the scenario's settings,
+// and the store writes its copy back on every change.
+const scenarioSettings = {
+  sourceAudioShare: "on",
+  sourceAudioVolume: 0.6,
+  sourceAudioMuted: false,
+};
+function scenarioActor(
+  before,
+  { writesOnLeave = false, writesOnLoad = false } = {},
+) {
+  const storage = new Map([
+    [
+      "gelabber.media",
+      JSON.stringify({
+        state: { outputVolume: 0.8, ...before, ...scenarioSettings },
+        version: 0,
+      }),
+    ],
+  ]);
+  const stored = () => JSON.parse(storage.get("gelabber.media")).state;
+  let held = stored();
+  const writeHeld = () =>
+    storage.set("gelabber.media", JSON.stringify({ state: held, version: 0 }));
+  const window = {
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, String(value)),
+    },
+  };
+  return {
+    stored,
+    page: {
+      evaluate: async (fn, arg) => {
+        globalThis.window = window;
+        try {
+          return await fn(arg);
+        } finally {
+          delete globalThis.window;
+        }
+      },
+      reload: async () => {
+        // The Live stops as its page goes, and the store writes its copy.
+        if (writesOnLeave) writeHeld();
+        writesOnLeave = false;
+        held = stored();
+        // Something on the new page changes the store to the Live's sound.
+        if (writesOnLoad) {
+          held = { ...held, ...scenarioSettings };
+          writeHeld();
+        }
+      },
+      isClosed: () => false,
+    },
+  };
+}
+const liveSoundKeys = Object.keys(scenarioSettings);
+const pick = (state) =>
+  Object.fromEntries(liveSoundKeys.map((key) => [key, state[key] ?? null]));
+
+test("the Live sound settings go back even when the page that ran the Live writes its copy as it goes", async () => {
+  const before = {
+    sourceAudioShare: "auto",
+    sourceAudioVolume: 1,
+    sourceAudioMuted: true,
+  };
+  const owner = scenarioActor(before, { writesOnLeave: true });
+  // The watcher stored none of them before the scenario.
+  const watcher = scenarioActor({}, { writesOnLeave: true });
+  await mediaExtra.restoreLiveSoundSettings([
+    { role: "owner", actor: owner, stored: before },
+    { role: "watcher", actor: watcher, stored: null },
+  ]);
+  assert.deepEqual(pick(owner.stored()), before);
+  assert.deepEqual(pick(watcher.stored()), {
+    sourceAudioShare: null,
+    sourceAudioVolume: null,
+    sourceAudioMuted: null,
+  });
+  // What the scenario did not change stays.
+  assert.equal(owner.stored().outputVolume, 0.8);
+});
+test("Live sound settings the reloaded page does not hold fail the restore and say which", async () => {
+  const before = {
+    sourceAudioShare: "auto",
+    sourceAudioVolume: 1,
+    sourceAudioMuted: false,
+  };
+  const owner = scenarioActor(before, { writesOnLoad: true });
+  const watcher = scenarioActor(before);
+  await assert.rejects(
+    mediaExtra.restoreLiveSoundSettings([
+      { role: "owner", actor: owner, stored: before },
+      { role: "watcher", actor: watcher, stored: before },
+    ]),
+    (error) =>
+      error instanceof NativeInterfaceFailure &&
+      error.metrics.stage === "live-sound-settings-restore" &&
+      error.metrics.failedSteps.join(",") ===
+        "live-sound-settings-restore-owner" &&
+      error.metrics.unrestored.owner.restored.sourceAudioShare === "on" &&
+      error.metrics.unrestored.watcher === undefined,
+  );
+  assert.deepEqual(pick(watcher.stored()), before);
+});
+
+// Runs the Live sound scenario up to its first step, which fails, on pages
+// whose reload fails too.
+async function liveSoundScenarioFailure(firstStep) {
+  const actor = {
+    page: {
+      reload: async () => {
+        throw new Error("PRIVATE reload failure");
+      },
+      isClosed: () => false,
+    },
+  };
+  const mocks = {
+    "./harness.mjs": {
+      CheckFailure,
+      check() {},
+      click: firstStep,
+      liveTiles: (page) => page.locator("figure"),
+      snapshot: async () => ({ snapshot: true }),
+      until: async () => {},
+    },
+    "./media.mjs": {
+      activePeers: () => [],
+      armPlaybackRetry: () => {},
+      progress: async () => {},
+      waitForPath: async () => [],
+    },
+    "./native-evaluate.mjs": {
+      nativeEvaluate: async (_actor, fn, arg) => fn(arg),
+      NativeInterfaceFailure,
+    },
+    "./probe.mjs": {
+      sampleVideoSenders: async () => ({}),
+      samplePublicationFlow: async () => ({}),
+      sendTimeline: () => [],
+      startSendTimeline: () => {},
+    },
+    "./publisher-encoders.mjs": { publisherEncoderProgress: () => true },
+  };
+  const context = vm.createContext({
+    window: {
+      localStorage: {
+        getItem: () =>
+          JSON.stringify({ state: { sourceAudioShare: "auto" }, version: 0 }),
+      },
+    },
+  });
+  const source = new vm.SourceTextModule(
+    await readFile(new URL("./media-extra.mjs", import.meta.url), "utf8"),
+    { context },
+  );
+  await source.link(async (name) => {
+    const exports = mocks[name] ?? (await import(name));
+    return new vm.SyntheticModule(
+      Object.keys(exports),
+      function () {
+        for (const [key, value] of Object.entries(exports))
+          this.setExport(key, value);
+      },
+      { context },
+    );
+  });
+  await source.evaluate();
+  let failure;
+  await source.namespace.mediaExtraScenarios(
+    {
+      run: async (id, _predecessors, task) => {
+        if (id !== "live-sound-volume-mute-deafen") return;
+        try {
+          await task();
+        } catch (error) {
+          failure = error;
+        }
+      },
+    },
+    { owner: actor, member: actor, watcher: actor },
+    { begin: async () => {}, reset: async () => {}, options: {} },
+  );
+  return failure;
+}
+test("a Live sound scenario that fails keeps its own reason when the settings restore fails too", async () => {
+  const own = new CheckFailure("fixture-live-share-sound-not-on", {
+    checked: "false",
+  });
+  const failure = await liveSoundScenarioFailure(async () => {
+    throw own;
+  });
+  assert.equal(failure, own);
+  assert.equal(failure.metrics.checked, "false");
+  assert.deepEqual(failure.metrics.settingsRestore.failedSteps, [
+    "live-sound-settings-restore-owner",
+    "live-sound-settings-restore-watcher",
+  ]);
+  assert.ok(!JSON.stringify(failure.metrics).includes("PRIVATE"));
+  // A failure that is no check is named as the scenario's, not the restore's.
+  const other = await liveSoundScenarioFailure(async () => {
+    throw new Error("PRIVATE browser failure");
+  });
+  assert.ok(other instanceof CheckFailure);
+  assert.equal(other.message, "live-sound-interface-error");
+  assert.equal(other.metrics.stage, "publisher-share-sound");
+  assert.equal(
+    other.metrics.settingsRestore.stage,
+    "live-sound-settings-restore",
+  );
+});
