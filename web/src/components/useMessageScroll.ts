@@ -119,8 +119,10 @@ export function useMessageScroll({
 
   // `pinEnd` is for size changes only. Scroll handlers just read: writing
   // scrollTop while the user scrolls cuts WebKit's momentum scrolling.
+  // `readerIntent` is what the reader's input (wheel, key, touch) says about
+  // the end, if anything.
   const updateLatest = useCallback(
-    (pinEnd = true) => {
+    (pinEnd = true, readerIntent?: boolean) => {
       const element = scrollRef.current;
       if (!element) return;
       if (pinEnd && stickToBottom.current)
@@ -141,6 +143,10 @@ export function useMessageScroll({
         reachesEnd(lastPosition.current, position)
       )
         stickToBottom.current = true;
+      // The reader's input comes after where the layout put the list since
+      // the last recording (a keyboard that closed before its
+      // ResizeObserver ran): a move up leaves the end even so.
+      if (readerIntent !== undefined) stickToBottom.current = readerIntent;
       lastPosition.current = position;
       // The row at the top and its offset as of the last scroll or resize:
       // what a prepend or a vanished row must not move. From the
@@ -422,19 +428,18 @@ export function useMessageScroll({
         )
           return;
         release();
-        if (
+        updateLatest(
+          false,
           event.deltaY < 0 &&
-          event.currentTarget.scrollHeight >
-            event.currentTarget.clientHeight + 16
-        )
-          stickToBottom.current = false;
-        else if (
-          event.deltaY > 0 &&
-          lastPosition.current &&
-          endDistance(lastPosition.current) < 96
-        )
-          stickToBottom.current = true;
-        updateLatest(false);
+            event.currentTarget.scrollHeight >
+              event.currentTarget.clientHeight + 16
+            ? false
+            : event.deltaY > 0 &&
+                lastPosition.current &&
+                endDistance(lastPosition.current) < 96
+              ? true
+              : undefined,
+        );
       },
       onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {
         if (
@@ -447,14 +452,16 @@ export function useMessageScroll({
         )
           return;
         release();
-        if (
+        updateLatest(
+          false,
           ["ArrowUp", "PageUp", "Home"].includes(event.key) &&
-          event.currentTarget.scrollHeight >
-            event.currentTarget.clientHeight + 16
-        )
-          stickToBottom.current = false;
-        if (event.key === "End") stickToBottom.current = true;
-        updateLatest(false);
+            event.currentTarget.scrollHeight >
+              event.currentTarget.clientHeight + 16
+            ? false
+            : event.key === "End"
+              ? true
+              : undefined,
+        );
       },
       onTouchStartCapture: (event: TouchEvent<HTMLDivElement>) => {
         if (
@@ -473,20 +480,18 @@ export function useMessageScroll({
         const current = event.touches[0]?.clientY;
         if (current === undefined || touchY.current === null) return;
         release();
-        if (
+        const intent =
           current > touchY.current &&
           event.currentTarget.scrollHeight >
             event.currentTarget.clientHeight + 16
-        )
-          stickToBottom.current = false;
-        else if (
-          current < touchY.current &&
-          lastPosition.current &&
-          endDistance(lastPosition.current) < 96
-        )
-          stickToBottom.current = true;
+            ? false
+            : current < touchY.current &&
+                lastPosition.current &&
+                endDistance(lastPosition.current) < 96
+              ? true
+              : undefined;
         touchY.current = current;
-        updateLatest(false);
+        updateLatest(false, intent);
       },
       onTouchEndCapture: () => {
         touchY.current = null;

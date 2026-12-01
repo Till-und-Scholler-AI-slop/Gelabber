@@ -23,10 +23,21 @@ describe("message-list reading intent", () => {
     expect(reachesEnd(before, at(2100, 2600, 480))).toBe(false);
   });
 
+  it("is at the end once a list a nudge above it comes to stand at its very end (GEL-464)", () => {
+    // Unpinned 10 px above the end (GEL-461), then 10 px taller: at the end.
+    expect(reachesEnd(at(2150), at(2150, 2600, 450))).toBe(true);
+    // Clamped there by the browser, or at a fractional position.
+    expect(reachesEnd(at(2150), at(2100, 2600, 500))).toBe(true);
+    expect(reachesEnd(at(2150), at(2159.5))).toBe(true);
+  });
+
   it("does not take a list that stays near its end, or has no height, as arriving there", () => {
-    // A small move up from the end stays the reader's (GEL-461): within
-    // AT_END before and after is no arrival.
+    // A small move up from the end stays the reader's (GEL-461), and so
+    // does a list still a little above the end after a size change.
+    expect(reachesEnd(at(2160), at(2150))).toBe(false);
     expect(reachesEnd(at(2150), at(2150, 2600, 445))).toBe(false);
+    // Already at its very end (rounded): no arrival.
+    expect(reachesEnd(at(2159.5), at(2160))).toBe(false);
     // A hidden list (no visible height) stands nowhere.
     expect(reachesEnd(at(1000), at(0, 0, 0))).toBe(false);
     expect(reachesEnd(at(0, 0, 0), at(2160))).toBe(false);
