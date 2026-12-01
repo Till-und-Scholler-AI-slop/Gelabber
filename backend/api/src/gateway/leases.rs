@@ -22,6 +22,33 @@ struct SeatRecord {
     p: HashSet<TrackKind>,
     /// Owners whose Live this seat watches.
     w: HashSet<Uuid>,
+    /// Live since, ms: see [`VoiceSeat::live_since`]. Seats an API before
+    /// v0.15 wrote have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ls: Option<u64>,
+}
+
+/// The time a Live starts, in ms since the epoch: later than any this
+/// process handed out before, so two Lives that start within one
+/// millisecond keep their order.
+fn live_start() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
+    let previous = LAST.update(
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+        |last| now.max(last + 1),
+    );
+    now.max(previous + 1)
+}
+
+/// Lives first, by when they started, then everyone else; ties by user id.
+/// A Live without a start time, on a seat a v0.14 API wrote into Redis
+/// before the upgrade, goes after those with one: `ls.is_none()`,
+/// remove in v0.16 with its test
+/// `lives_without_a_start_time_come_after_those_with_one`.
+fn live_rank(ls: Option<u64>, live: bool, u: Uuid) -> (bool, bool, Option<u64>, Uuid) {
+    (!live, ls.is_none(), ls, u)
 }
 
 /// What a socket found when it sat down in a voice channel.
@@ -114,6 +141,14 @@ end
 return 1
 "#;
 
+/// The earlier of two start times that may be missing.
+fn earliest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 fn seat_key(id: Uuid) -> String {
     format!("gb:voice:seat:{id}")
 }
@@ -164,6 +199,7 @@ impl VoiceRoster {
             d: seat.deafened,
             p: seat.pubs.clone(),
             w: seat.watches.clone(),
+            ls: seat.live_since,
         })?;
         let lease = self
             .connections
@@ -285,6 +321,7 @@ impl VoiceRoster {
                     muted: false,
                     deafened: false,
                     watches: HashSet::new(),
+                    live_since: None,
                 })
                 .clone();
             (seat, fresh)
@@ -303,20 +340,28 @@ impl VoiceRoster {
             // The rows include the seat just written; any other, this
             // user's other sockets too, was there before.
             let opened = fresh && rows.iter().all(|row| row.id == seat.id);
-            type Peer = (bool, bool, HashSet<TrackKind>, HashSet<Uuid>);
+            type Peer = (bool, bool, HashSet<TrackKind>, HashSet<Uuid>, Option<u64>);
             let mut peers: HashMap<Uuid, Peer> = HashMap::new();
             for row in rows.into_iter().filter(|row| row.u != u) {
-                let peer =
-                    peers
-                        .entry(row.u)
-                        .or_insert((true, true, HashSet::new(), HashSet::new()));
+                let peer = peers.entry(row.u).or_insert((
+                    true,
+                    true,
+                    HashSet::new(),
+                    HashSet::new(),
+                    None,
+                ));
                 peer.0 &= row.m;
                 peer.1 &= row.d;
                 peer.2.extend(row.p);
                 peer.3.extend(row.w);
+                peer.4 = earliest(peer.4, row.ls);
             }
+            // Replayed in the order the Lives started, as they happened.
+            let mut peers: Vec<_> = peers.into_iter().collect();
+            peers
+                .sort_by_key(|(uid, peer)| live_rank(peer.4, peer.2.contains(&TrackKind::S), *uid));
             let mut events = Vec::new();
-            for (uid, (m, d, pubs, watches)) in peers {
+            for (uid, (m, d, pubs, watches, _)) in peers {
                 let mut joined = SigEvent::join_state(s, c, uid, m, d);
                 joined.replay = true;
                 events.push(joined);
@@ -489,6 +534,11 @@ impl VoiceRoster {
                 seat.pubs.remove(&audio);
             }
         }
+        if !seat.pubs.contains(&TrackKind::S) {
+            seat.live_since = None;
+        } else if seat.live_since.is_none() {
+            seat.live_since = Some(live_start());
+        }
         self.write_seat(id, u, c, &seat).await?;
         if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
             socket.rooms.insert(c, seat.clone());
@@ -560,23 +610,28 @@ impl VoiceRoster {
     }
     pub async fn voice_snapshot(&self, s: Uuid) -> Result<Vec<VoiceEntry>, ApiError> {
         let rows = self.records(server_key(s)).await?;
-        let mut groups: HashMap<(Uuid, Uuid), (bool, bool, bool)> = HashMap::new();
+        type Flags = (bool, bool, bool, Option<u64>);
+        let mut groups: HashMap<(Uuid, Uuid), Flags> = HashMap::new();
         for row in rows {
-            let flags = groups.entry((row.u, row.c)).or_insert((true, true, false));
+            let flags = groups
+                .entry((row.u, row.c))
+                .or_insert((true, true, false, None));
             flags.0 &= row.m;
             flags.1 &= row.d;
             flags.2 |= row.p.contains(&TrackKind::S);
+            flags.3 = earliest(flags.3, row.ls);
         }
         // One row per person: where they are live, else the first channel.
         let rank = |entry: &VoiceEntry| (!entry.s, entry.c);
         let mut users: HashMap<Uuid, VoiceEntry> = HashMap::new();
-        for ((u, c), (m, d, screen)) in groups {
+        for ((u, c), (m, d, screen, ls)) in groups {
             let entry = VoiceEntry {
                 u,
                 c,
                 m,
                 d,
                 s: screen,
+                ls: ls.filter(|_| screen),
             };
             match users.entry(u) {
                 std::collections::hash_map::Entry::Vacant(slot) => {
@@ -591,7 +646,8 @@ impl VoiceRoster {
             }
         }
         let mut rows: Vec<_> = users.into_values().collect();
-        rows.sort_by_key(|row| row.u);
+        // Older clients take the Lives' order from the rows.
+        rows.sort_by_key(|row| live_rank(row.ls, row.s, row.u));
         Ok(rows)
     }
     pub async fn refresh(&self, id: ConnId) -> Result<(), ApiError> {
@@ -1212,6 +1268,119 @@ mod tests {
         );
         assert!(g.voice_snapshot(s).await.unwrap()[0].s);
         g.detach(id).await;
+    }
+
+    /// GEL-109: Lives stand in the order they started, not by user id, in
+    /// the snapshot and in what a join replays; the start time is kept
+    /// while the screen stays and goes with it.
+    #[tokio::test]
+    async fn lives_keep_their_start_order() {
+        let g = gateway();
+        let (s, c) = (Uuid::new_v4(), Uuid::new_v4());
+        // The first to go live has the higher user id.
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let (first, second) = if a > b { (a, b) } else { (b, a) };
+        let (one, _rx1) = socket(&g, first).await;
+        let (two, _rx2) = socket(&g, second).await;
+        let (quiet_user, joiner_user) = (Uuid::new_v4(), Uuid::new_v4());
+        let (quiet, _rx3) = socket(&g, quiet_user).await;
+        for (id, u) in [(quiet, quiet_user), (one, first), (two, second)] {
+            g.join_voice(id, u, s, c).await.unwrap();
+        }
+        assert!(
+            g.set_voice_pub(one, first, s, c, TrackKind::S, true)
+                .await
+                .unwrap()
+        );
+        assert!(
+            g.set_voice_pub(two, second, s, c, TrackKind::S, true)
+                .await
+                .unwrap()
+        );
+        // Screen sound changes nothing about when the Live began.
+        assert!(
+            g.set_voice_pub(one, first, s, c, TrackKind::Sa, true)
+                .await
+                .unwrap()
+        );
+
+        let rows = g.voice_snapshot(s).await.unwrap();
+        let order: Vec<_> = rows.iter().map(|row| row.u).collect();
+        assert_eq!(
+            order,
+            vec![first, second, quiet_user],
+            "Lives first, in start order"
+        );
+        assert!(rows[0].ls.unwrap() < rows[1].ls.unwrap());
+        assert_eq!(rows[2].ls, None, "no Live, no start time");
+        let wire = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(wire["ls"], serde_json::json!(rows[0].ls.unwrap()));
+
+        let (joiner, _rx4) = socket(&g, joiner_user).await;
+        let join = g.join_voice(joiner, joiner_user, s, c).await.unwrap();
+        let replayed: Vec<_> = join
+            .snapshot
+            .iter()
+            .filter(|event| event.k == Some(TrackKind::S))
+            .map(|event| event.u)
+            .collect();
+        assert_eq!(replayed, vec![first, second]);
+
+        // Ending the Live and starting again puts it behind the other one.
+        assert!(
+            g.set_voice_pub(one, first, s, c, TrackKind::S, false)
+                .await
+                .unwrap()
+        );
+        let rows = g.voice_snapshot(s).await.unwrap();
+        let first_row = rows.iter().find(|row| row.u == first).unwrap();
+        assert_eq!((first_row.s, first_row.ls), (false, None));
+        assert!(
+            g.set_voice_pub(one, first, s, c, TrackKind::S, true)
+                .await
+                .unwrap()
+        );
+        let order: Vec<_> = g
+            .voice_snapshot(s)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|row| row.s)
+            .map(|row| row.u)
+            .collect();
+        assert_eq!(order, vec![second, first]);
+        for id in [one, two, quiet, joiner] {
+            g.detach(id).await;
+        }
+    }
+
+    /// GEL-109: seats an older API wrote carry no start time; their Lives
+    /// come after those that have one. Remove in v0.16 with `live_rank`'s
+    /// `ls.is_none()`.
+    #[test]
+    fn lives_without_a_start_time_come_after_those_with_one() {
+        let (low, high) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut rows = [
+            live_rank(None, false, low),
+            live_rank(None, true, low),
+            live_rank(Some(9), true, high),
+            live_rank(Some(5), true, high),
+        ];
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                live_rank(Some(5), true, high),
+                live_rank(Some(9), true, high),
+                live_rank(None, true, low),
+                live_rank(None, false, low),
+            ]
+        );
+        let old: SeatRecord = serde_json::from_str(&format!(
+            r#"{{"id":"{low}","u":"{low}","s":"{low}","c":"{low}","m":false,"d":false,"p":["s"],"w":[]}}"#
+        ))
+        .unwrap();
+        assert_eq!(old.ls, None);
     }
 
     use super::super::protocol::SigKind;

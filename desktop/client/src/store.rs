@@ -1256,8 +1256,14 @@ impl State {
                 })
                 .collect();
             self.voice.insert(server, roster);
+            // Lives by when they began, ties by user id; not in the
+            // snapshot's order. Those without a start time (a v0.14 server)
+            // go after them: `e.ls.is_none()`, remove in v0.16 with `id(3)`
+            // in `a_snapshot_keeps_the_order_lives_began_in`.
+            let mut lives: Vec<&VoiceEntry> = snap.iter().filter(|e| e.s).collect();
+            lives.sort_by_key(|e| (e.ls.is_none(), e.ls, e.u));
             let mut live: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-            for entry in snap.iter().filter(|e| e.s) {
+            for entry in lives {
                 live.entry(entry.c).or_default().push(entry.u);
             }
             self.live.insert(server, live);
@@ -1998,6 +2004,7 @@ mod tests {
             m: false,
             d: false,
             s: true,
+            ls: None,
         }
     }
 
@@ -2332,6 +2339,7 @@ mod tests {
                 m: true,
                 d: false,
                 s: true,
+                ls: None,
             }]),
             u: None,
             ..sig(SigKind::R, None)
@@ -2353,6 +2361,65 @@ mod tests {
         assert_eq!(s.voice_occupants(srv, b).len(), 1);
         s.apply_sig(&sig(SigKind::L, Some(b)));
         assert!(s.voice_occupants(srv, b).is_empty());
+    }
+
+    /// GEL-109: a snapshot (a reconnect, a subscribe) keeps the order people
+    /// went live in, not its own order by user id.
+    #[test]
+    fn a_snapshot_keeps_the_order_lives_began_in() {
+        let mut s = State::default();
+        let (srv, room) = (id(1), id(2));
+        let entry = |u, ls| VoiceEntry {
+            u,
+            c: room,
+            m: false,
+            d: false,
+            s: true,
+            ls,
+        };
+        let snap = |entries| SigFrame {
+            t: SigKind::R,
+            s: srv,
+            c: None,
+            u: None,
+            k: None,
+            on: None,
+            m: None,
+            d: None,
+            snap: Some(entries),
+            replay: false,
+            w: None,
+        };
+        // id(9) went live first, id(5) after; id(3)'s seat came from an
+        // older server, without a start time: it stands last
+        // (remove in v0.16).
+        s.apply_sig(&snap(vec![
+            entry(id(3), None),
+            entry(id(5), Some(2_000)),
+            VoiceEntry {
+                s: false,
+                ..entry(id(7), None)
+            },
+            entry(id(9), Some(1_000)),
+        ]));
+        assert_eq!(s.live[&srv][&room], vec![id(9), id(5), id(3)]);
+        // A Live that starts now goes behind them, and the next snapshot
+        // keeps it there.
+        s.apply_sig(&SigFrame {
+            t: SigKind::P,
+            c: Some(room),
+            u: Some(id(4)),
+            k: Some(TrackKind::S),
+            snap: None,
+            ..snap(vec![])
+        });
+        assert_eq!(s.live[&srv][&room], vec![id(9), id(5), id(3), id(4)]);
+        s.apply_sig(&snap(vec![
+            entry(id(4), Some(3_000)),
+            entry(id(5), Some(2_000)),
+            entry(id(9), Some(1_000)),
+        ]));
+        assert_eq!(s.live[&srv][&room], vec![id(9), id(5), id(4)]);
     }
 
     #[test]
@@ -2410,6 +2477,7 @@ mod tests {
             m: false,
             d: false,
             s: u == owner,
+            ls: None,
         };
         s.apply_sig(&watch(cid, room, vec![owner]));
         s.apply_sig(&SigFrame {
