@@ -1224,12 +1224,9 @@ async fn with_names(state: &AppState, message: &Message) -> Result<String, ApiEr
     Ok(text)
 }
 
-/// The text ([`with_names`]) cut short; a file, GIF or system message
-/// named as such in the recipient's language.
+/// The text ([`with_names`]) cut short; a file or GIF named as such in the
+/// recipient's language.
 fn preview(locale: Locale, message: &Message, named: &str) -> String {
-    if let Some(system) = &message.system {
-        return cut(&i18n::system_text(locale, system, &message.author.name));
-    }
     let text = readable(named, locale);
     if !text.is_empty() {
         cut(&text)

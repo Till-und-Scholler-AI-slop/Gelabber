@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { setLocale } from "../i18n/locale.ts";
 import { Picker, type PickerOption } from "./Picker.tsx";
 import { ShortcutSheet } from "./QuickSwitcher.tsx";
 
@@ -44,10 +45,20 @@ describe("quick switcher", () => {
     expect(html).toContain("Spieleabend");
   });
 
-  it("says how many match", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+
+  it("says how many match, in the interface's language", () => {
     expect(picker([option("termine"), option("memes")])).toMatch(
       /role="status"[^>]*>2 Treffer</,
     );
+    expect(picker([option("termine")])).toMatch(
+      /role="status"[^>]*>1 Treffer</,
+    );
+    setLocale("en", { persist: false });
+    expect(picker([option("termine"), option("memes")])).toMatch(
+      /role="status"[^>]*>2 matches</,
+    );
+    expect(picker([option("termine")])).toMatch(/role="status"[^>]*>1 match</);
   });
 
   it("says so when nothing matches, also to screen readers", () => {

@@ -447,24 +447,10 @@ impl Notifier {
             return None;
         }
         let label = label(state, event.s, channel, dm);
-        let system = message.system.as_ref().map(|s| {
-            if s.kind == "live_started" {
-                let voice = s
-                    .params
-                    .get("voice_name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default();
-                gelabber_i18n::app::notify_live_started(&message.author.name, voice)
-            } else {
-                gelabber_i18n::app::notify_system_unknown(&message.author.name)
-            }
-        });
-        let text = system.unwrap_or_else(|| {
-            rules::readable_mentions(
-                &crate::screens::chat::markdown::plain_text(&message.content),
-                &names(state, event.s, channel, dm),
-            )
-        });
+        let text = rules::readable_mentions(
+            &crate::screens::chat::markdown::plain_text(&message.content),
+            &names(state, event.s, channel, dm),
+        );
         let preview = rules::preview_text(
             &text,
             !message.attachments.is_empty(),

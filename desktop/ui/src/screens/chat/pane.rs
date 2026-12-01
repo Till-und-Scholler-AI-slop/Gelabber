@@ -259,6 +259,7 @@ pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
     let Some(previous) = previous else {
         return false;
     };
+    // `system`: a v0.14 server's old Live notices; remove in v0.16.
     if message.reply.is_some() || message.system.is_some() || previous.system.is_some() {
         return false;
     }

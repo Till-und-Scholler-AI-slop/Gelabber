@@ -11,15 +11,15 @@ import sys
 
 CI = '.github/workflows/ci.yml'
 AREAS = {
-    # previous_release.sh picks and checks the upgrade test's release in the rust job.
+    # upgrade-from.sh picks and checks the upgrade test's release in the rust
+    # job, with previous_release.sh.
     'backend': ('backend/', 'rust-toolchain.toml', '.dockerignore', CI,
-                '.github/workflows/scripts/previous_release.sh'),
+                '.github/workflows/scripts/previous_release.sh', '.github/workflows/scripts/upgrade-from.sh'),
     # The emoji data is generated into the backend, the web client and the
     # desktop app, and checked in the web job; landingImage.test.mjs reads the
-    # drawn preview the landing page must not show; ci-fault-loop.checks.mjs
-    # runs a step of e2e-extended.yml.
+    # drawn preview the landing page must not show.
     'web': ('web/', 'backend/shared/data/', 'desktop/ui/assets/emoji/',
-            'docs/design/v0.10/landing-preview-en.png', CI, '.github/workflows/e2e-extended.yml'),
+            'docs/design/v0.10/landing-preview-en.png', CI),
     'desktop': ('desktop/', 'rust-toolchain.toml',
                 # theme.rs checks its tokens against the web's (#561).
                 'web/src/theme/tokens.fixture.json',
@@ -31,12 +31,12 @@ AREAS = {
                 CI, '.github/workflows/desktop-native.yml', '.github/workflows/desktop-release.yml',
                 '.github/workflows/libwebrtc-store.yml', '.github/workflows/scripts/apt-install.sh'),
     # The deployment tests also read the backend's build, both versions, the
-    # web image's start script, the updater key and the workflows, which
-    # zizmor and actionlint check here. They test the Claude Code hooks too,
-    # so .claude/ is here.
+    # web image's start script and Dockerfile (the PWA smoke's nginx), the
+    # updater key and the workflows, which zizmor and actionlint check here.
+    # They test the Claude Code hooks too, so .claude/ is here.
     'deploy': ('deploy/', 'backend/', 'desktop/Cargo.toml', 'rust-toolchain.toml', '.dockerignore',
                '.claude/', '.github/', 'web/docker-entrypoint.d/50-gelabber-public-pages.sh',
-               'desktop/packaging/updater.pub'),
+               'web/Dockerfile', 'desktop/packaging/updater.pub'),
     'minio': ('deploy/compose/minio/', 'deploy/compose/mc/', 'deploy/compose/minio-init.sh',
               'deploy/compose/compose.yaml',
               CI, '.github/workflows/minio-images.yml', '.github/workflows/publish-minio.yml'),

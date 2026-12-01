@@ -97,6 +97,8 @@ export const voiceSettings = defineCatalog(
     "upload.customLimit": "Eigenes Limit",
     "upload.customLimitUnit": "Mbit/s für alle Videos zusammen",
     "upload.customLimitLabel": "Eigenes gemeinsames Video-Limit (Mbit/s)",
+    "upload.customLimitError":
+      "Erlaubt sind {min} bis {max} Mbit/s. Bis dahin gilt weiter {limit}.",
     "upload.limitHint":
       "Der Browser passt die tatsächliche Bitrate an die Verbindung an. Das Limit ist eine Obergrenze, keine feste Datenrate.",
     "mode.enhanced": "Verbesserte Sprache: Standard",
@@ -301,6 +303,8 @@ export const voiceSettings = defineCatalog(
     "upload.customLimit": "Custom limit",
     "upload.customLimitUnit": "Mbit/s for all videos combined",
     "upload.customLimitLabel": "Custom combined video limit (Mbit/s)",
+    "upload.customLimitError":
+      "Enter {min} to {max} Mbit/s. Until then, {limit} still applies.",
     "upload.limitHint":
       "The browser adapts the actual bitrate to the connection. The limit is a cap, not a fixed rate.",
     "mode.enhanced": "Enhanced voice: Standard",
