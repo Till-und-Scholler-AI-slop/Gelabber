@@ -31,6 +31,7 @@ import {
 import type { Message } from "../messages/types.ts";
 import { anchoredScrollTop } from "./scrollAnchor.ts";
 import { inList, scrollsList } from "./listInput.ts";
+import { movesBetweenRows } from "./messageListKeys.ts";
 
 export function useMessageScroll({
   active,
@@ -436,6 +437,9 @@ export function useMessageScroll({
         release();
         if (
           ["ArrowUp", "PageUp", "Home"].includes(event.key) &&
+          // ↑ that moves the focus to the message above often moves no
+          // list: its scroll event, if any, decides (GEL-438).
+          !movesBetweenRows(event, contentRef.current) &&
           event.currentTarget.scrollHeight >
             event.currentTarget.clientHeight + 16
         )

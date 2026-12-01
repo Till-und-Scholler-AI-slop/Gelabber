@@ -12,6 +12,11 @@ import { settle } from "./expected-failures.mjs";
 // Known failures, each under the issue that ends it (expected-failures.mjs).
 const EXPECTED_FAILURES = {};
 
+// Tab presses from the page's first element to the call dock's "Verlassen"
+// in a channel with a history (GEL-438). 27 in Chromium when it was set; the
+// message list counts once, however long its history.
+const TAB_STOPS_TO_LEAVE = 35;
+
 const base = safeTarget(
   process.env.GELABBER_SMOKE_URL ?? "http://127.0.0.1:5174",
 );
@@ -129,13 +134,13 @@ async function capture(name) {
 }
 const focused = (locator) =>
   locator.evaluate((element) => document.activeElement === element);
-async function tabTo(locator) {
-  for (let i = 0; i < 100; i++) {
-    if (await focused(locator)) return;
-    await member.page.keyboard.press("Tab");
+async function tabTo(locator, limit = 100) {
+  for (let i = 0; i <= limit; i++) {
+    if (await focused(locator)) return i;
+    if (i < limit) await member.page.keyboard.press("Tab");
   }
   throw new Error(
-    `Keyboard cannot reach ${(await locator.getAttribute("aria-label")) ?? (await locator.textContent())}`,
+    `Keyboard cannot reach ${(await locator.getAttribute("aria-label")) ?? (await locator.textContent())} in ${limit} Tab presses`,
   );
 }
 async function check(name, run) {
@@ -915,10 +920,21 @@ try {
         name: "Verlassen",
         exact: true,
       });
-      // From the composer, where the reader of the chat is: from the page's
-      // top every message's actions come first.
-      await composer.focus();
-      await tabTo(leave);
+      // From the page's first element, past the chat's history of about 30
+      // messages: the message list is one Tab stop (GEL-438), so that
+      // history adds one press, not one per message and action.
+      await page.evaluate(() =>
+        [...document.querySelectorAll("a[href], button, input, [tabindex]")]
+          .find(
+            (element) =>
+              element.tabIndex >= 0 &&
+              !element.disabled &&
+              element.checkVisibility(),
+          )
+          .focus(),
+      );
+      const presses = await tabTo(leave, TAB_STOPS_TO_LEAVE);
+      console.log(`Verlassen after ${presses} Tab presses from the top`);
       await capture("15-call-leave-focus");
       await page.keyboard.press("Enter");
       await dock.waitFor({ state: "hidden" });
