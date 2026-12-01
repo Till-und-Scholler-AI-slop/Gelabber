@@ -176,7 +176,6 @@ describe("everything a server sends, filled in", () => {
         excerpt: "Wer kommt mit?",
         has_attachment: true,
         has_gif: true,
-        system: { kind: "live_started", params: { voice_name: "Sofa" } },
       },
       previews: [
         {
@@ -188,7 +187,6 @@ describe("everything a server sends, filled in", () => {
           youtube_id: "dQw4w9WgXcQ",
         },
       ],
-      system: { kind: "live_started", params: { voice_name: "Sofa" } },
     };
     expect(isMessage(full)).toBe(true);
   });
