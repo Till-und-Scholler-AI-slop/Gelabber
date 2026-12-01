@@ -662,7 +662,11 @@ pub fn gpu_renderer() -> egui_kittest::LazyRenderer {
 /// SIGSEGV (GEL-426; tests side by side under plain `cargo test`, where
 /// nextest gives each test a process of its own). Software rendering does
 /// not avoid it: the loader asks every driver before wgpu picks lavapipe.
-/// Only the making waits; the devices then draw side by side.
+/// Only the making waits; the devices then draw side by side. Dropping a
+/// device is not under the lock: the reload that crashed needs two threads
+/// setting the driver up at once, which the lock rules out, and 325 loaded
+/// runs of the drawing tests plus the test below (20 drops per run outside
+/// the lock) never crashed.
 pub fn gpu() -> eframe::egui_wgpu::RenderState {
     static MAKING: Mutex<()> = Mutex::new(());
     let _one = MAKING.lock();
@@ -1058,6 +1062,8 @@ fn frames_left_on_an_ended_socket_are_not_waited_for() {
 /// loader lets go of the drivers and loads them again for the next. With
 /// NVIDIA's driver installed, the two threads made it crash the binary
 /// every time (GEL-426: 30 runs of 30) until [`gpu`] made one at a time.
+/// It can only fail where that driver is installed: CI's runners have
+/// lavapipe alone, so a green CI says nothing about this race.
 #[test]
 fn devices_made_and_dropped_on_two_threads_do_not_crash() {
     let threads: Vec<_> = (0..2)
