@@ -17,6 +17,7 @@ const checks = [
   ["scripts/e2e/media-probe.checks.mjs"],
   ["scripts/e2e/publisher-encoders.checks.mjs"],
   ["scripts/e2e/receive-loss-proxy.checks.mjs"],
+  ["scripts/e2e/receive-loss.checks.mjs"],
   ["scripts/e2e/browser-options.checks.mjs"],
   ["scripts/e2e/native-evaluate.checks.mjs"],
   [vm, "scripts/e2e/access-native.checks.mjs"],

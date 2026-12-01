@@ -5,7 +5,8 @@
 // own (receive-loss-proxy.mjs), and only the lossy viewer's relay drops
 // packets; signalling (TCP) and the publisher go direct.
 /* global window */
-import { nativeEvaluate } from "./native-evaluate.mjs";
+import { setTimeout as pause } from "node:timers/promises";
+import { deadlineProbe, nativeEvaluate } from "./native-evaluate.mjs";
 import { check, click, until, CheckFailure } from "./harness.mjs";
 import { begin, progress } from "./media.mjs";
 import { receiveLossProxy } from "./receive-loss-proxy.mjs";
@@ -13,14 +14,21 @@ import { attemptAll } from "./teardown.mjs";
 
 export const RECEIVE_LOSS_CASE = "receive-loss-one-viewer-steps-down";
 // From the start of the loss to the lossy viewer on a lower layer (measured
-// 1.0 to 2.4 s on one host), and from its end back to the top layer:
-// GoogCC's 8 % a second climbs from layer 1 (about 0.5 Mbit/s) to the top
-// layer (about 2.8 Mbit/s) in about 25 s even without probing.
+// 1.0 to 2.4 s on one host).
 export const STEP_DOWN_MS = 15_000;
+// From the end of the loss back to the top layer: a generous allowance, not a
+// measured time. It rests on GoogCC's nominal increase of about 8 % a second
+// from layer 1 (about 0.5 Mbit/s) to the top layer (about 2.8 Mbit/s); in the
+// recorded runs the lossy viewer never went back up (GEL-489).
 export const RECOVERY_MS = 60_000;
-// The other viewer's decoded frames never stand still for longer: the
-// fixture sends 10 frames a second (probe.mjs).
+// An interruption, which the issue rules out ("without an interruption"):
+// a viewer's decoded frames stand still for longer than this. The fixture
+// sends 10 frames a second (probe.mjs).
 export const STALL_MS = 1_500;
+// Each poll's budget of its own, so that the last poll of a window is not
+// cut off at the window's edge (pollWindow).
+export const PROBE_MS = 5_000;
+const POLL_MS = 200;
 // The publisher's screen: large enough for three VP8 layers (320, 640 and
 // 1280 pixels wide); libwebrtc sends two below 960x540.
 const SCREEN = [1280, 720];
@@ -124,9 +132,13 @@ async function viewerLayer() {
 
 const read = (actor) => nativeEvaluate(actor, viewerLayer);
 
-/** Follows the unaffected viewer across a phase: it must stay on the top
- * layer and keep decoding, sample by sample. */
-function steadyWatch(top, phase) {
+const onTopLayer = (s, top) =>
+  s.present && s.spatial === top.spatial && s.width === top.width;
+
+/** Follows one viewer across a phase, sample by sample: `holds` must hold
+ * of every sample, else it fails with `code`, and its decoded frames must
+ * never stand still for longer than STALL_MS, else `stallCode`. */
+function decodingWatch(phase, { holds, code, stallCode, metrics = {} }) {
   let last = null,
     advancedAt = null,
     stallMs = 0,
@@ -134,15 +146,16 @@ function steadyWatch(top, phase) {
   return {
     observe(s) {
       samples++;
-      check(
-        s.present && s.spatial === top.spatial && s.width === top.width,
-        "other-viewer-left-top-layer",
-        { controlConfirmed: true, phase, sample: s, top },
-      );
+      check(holds(s), code, {
+        controlConfirmed: true,
+        phase,
+        sample: s,
+        ...metrics,
+      });
       if (last && s.frames > last.frames) advancedAt = s.at;
       advancedAt ??= s.at;
       stallMs = Math.max(stallMs, s.at - advancedAt);
-      check(stallMs <= STALL_MS, "other-viewer-interrupted", {
+      check(stallMs <= STALL_MS, stallCode, {
         controlConfirmed: true,
         phase,
         stallMs,
@@ -152,6 +165,48 @@ function steadyWatch(top, phase) {
     },
     summary: () => ({ samples, maxStallMs: stallMs, last }),
   };
+}
+
+/** The unaffected viewer: it stays on the top layer and keeps decoding. */
+export const steadyWatch = (top, phase) =>
+  decodingWatch(phase, {
+    holds: (s) => onTopLayer(s, top),
+    code: "other-viewer-left-top-layer",
+    stallCode: "other-viewer-interrupted",
+    metrics: { top },
+  });
+
+/** The lossy viewer after the loss: it keeps its Live, connected, and keeps
+ * decoding on whatever layer. Only staying below the top layer for the
+ * whole window is GEL-489's failure; this one is any other. */
+export const lossyWatch = (phase) =>
+  decodingWatch(phase, {
+    holds: (s) =>
+      s.present &&
+      s.connection === "connected" &&
+      s.spatial !== null &&
+      s.width !== null,
+    code: "lossy-viewer-lost-live-after-loss",
+    stallCode: "lossy-viewer-stopped-after-loss",
+  });
+
+/** Polls every POLL_MS until `accept` takes a sample or `windowMs` ends, and
+ * returns `{ accepted, last }`, `accepted` null when the window ended first.
+ * Unlike until(), each poll gets a budget of its own (`probeMs`), not the
+ * rest of the window: a poll that starts just before the window ends still
+ * finishes, so the row ends with its caller's verdict, not as a broken native
+ * interface. No poll starts after the window. */
+export async function pollWindow(windowMs, probe, accept, probeMs = PROBE_MS) {
+  const end = Date.now() + windowMs;
+  let last = null;
+  while (Date.now() < end) {
+    const next = Date.now() + POLL_MS;
+    last = await deadlineProbe(probe, Date.now() + probeMs);
+    if (accept(last)) return { accepted: last, last };
+    const wakeAt = Math.min(next, end);
+    while (Date.now() < wakeAt) await pause(wakeAt - Date.now());
+  }
+  return { accepted: null, last };
 }
 
 /** Needs a media server on this host: the relay forwards to nothing else. */
@@ -219,8 +274,7 @@ async function measure(h, f, options, viewers) {
   );
   // The full-size layer; the publisher turns it on once its upload allows.
   const top = { spatial: 2, width: SCREEN[0] };
-  const onTop = (s) =>
-    s.present && s.spatial === top.spatial && s.width === top.width;
+  const onTop = (s) => onTopLayer(s, top);
   // mediasoup starts each viewer on the top layer (attach.rs).
   const before = await until(
     async () => ({
@@ -273,10 +327,13 @@ async function measure(h, f, options, viewers) {
     proxy.setLoss(true);
   }
   const lossAt = Date.now();
-  async function poll(watch) {
-    const l = await read(lossy.actor);
-    const o = await read(steady.actor);
-    const p = await nativeEvaluate(f.owner, publisherLayers);
+  // The three reads side by side: a poll then takes as long as its slowest.
+  async function poll(watch, lossyAfter = null) {
+    const [l, o, p] = await Promise.all([
+      read(lossy.actor),
+      read(steady.actor),
+      nativeEvaluate(f.owner, publisherLayers),
+    ]);
     const row = (s) => [
       s.at - lossAt,
       s.spatial,
@@ -293,6 +350,7 @@ async function measure(h, f, options, viewers) {
     });
     if (timeline.length > 1200) timeline.shift();
     watch.observe(o);
+    lossyAfter?.observe(l);
     return l;
   }
   const evidence = async (error, extra) => {
@@ -313,7 +371,8 @@ async function measure(h, f, options, viewers) {
     throw error;
   };
   const other = steadyWatch(top, "loss");
-  const stepped = await until(
+  const down = await pollWindow(
+    STEP_DOWN_MS,
     () => poll(other),
     (s) =>
       s.present &&
@@ -322,9 +381,13 @@ async function measure(h, f, options, viewers) {
       s.width !== null &&
       s.width < top.width &&
       s.frames > before.lossy.frames,
-    "lossy-viewer-did-not-step-down",
-    STEP_DOWN_MS,
   ).catch((error) => evidence(error, { other: other.summary() }));
+  if (!down.accepted)
+    await evidence(
+      new CheckFailure("lossy-viewer-did-not-step-down", { last: down.last }),
+      { other: other.summary() },
+    );
+  const stepped = down.accepted;
   const steppedMs = stepped.at - lossAt;
   const loss = counted();
   const sentKbps = layerKbps(
@@ -340,19 +403,27 @@ async function measure(h, f, options, viewers) {
   for (const proxy of proxies) proxy.setLoss(false);
   const lossEndedAt = Date.now();
   const otherAfter = steadyWatch(top, "recovery");
-  const recovered = await until(
-    () => poll(otherAfter),
-    (s) => onTop(s) && s.frames > stepped.frames,
-    "lossy-viewer-did-not-recover",
+  const lossyAfter = lossyWatch("recovery");
+  const recoveryEvidence = () => ({
+    stepped,
+    steppedMs,
+    lossEndedMs: lossEndedAt - lossAt,
+    other: otherAfter.summary(),
+    lossy: lossyAfter.summary(),
+  });
+  const back = await pollWindow(
     RECOVERY_MS,
-  ).catch((error) =>
-    evidence(error, {
-      stepped,
-      steppedMs,
-      lossEndedMs: lossEndedAt - lossAt,
-      other: otherAfter.summary(),
-    }),
-  );
+    () => poll(otherAfter, lossyAfter),
+    (s) => onTop(s) && s.frames > stepped.frames,
+  ).catch((error) => evidence(error, recoveryEvidence()));
+  // Reached only by a lossy viewer that kept decoding below the top layer
+  // for the whole window (GEL-489).
+  if (!back.accepted)
+    await evidence(
+      new CheckFailure("lossy-viewer-did-not-recover", { last: back.last }),
+      recoveryEvidence(),
+    );
+  const recovered = back.accepted;
   return {
     publisher,
     codec: before.lossy.codec,
@@ -363,6 +434,7 @@ async function measure(h, f, options, viewers) {
     recovered,
     recoveredMs: recovered.at - lossEndedAt,
     other: { loss: other.summary(), recovery: otherAfter.summary() },
+    lossy: { recovery: lossyAfter.summary() },
     relay: { ...counted(), droppedDuringLoss: loss.dropped },
     steadyRelay: sum(steadyProxies),
     // What each layer carried from the start of the loss to the step down.

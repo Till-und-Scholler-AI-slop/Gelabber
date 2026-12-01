@@ -31,7 +31,7 @@ export const profiles = {
       "receive-loss-one-viewer-steps-down": {
         issue: "GEL-489",
         reason: "lossy-viewer-did-not-recover",
-        site: "receive-loss.mjs:343",
+        site: "receive-loss.mjs:423",
       },
     },
   },
