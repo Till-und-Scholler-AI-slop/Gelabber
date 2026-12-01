@@ -283,7 +283,7 @@ fn answering() -> usize {
     })
 }
 
-/// The last requests the stand-in saw, for a failure's message.
+/// The last requests the stand-in saw, for the note on a long wait.
 fn last_seen() -> String {
     WATCHED.with(|w| {
         w.borrow().as_ref().map_or_else(String::new, |w| {
@@ -643,28 +643,61 @@ pub fn launcher_with(
         .build_eframe(move |cc| Launcher::with_app(cc, client.clone(), Some(route.clone())))
 }
 
-/// How long [`wait_for`] and the helpers on it give the app.
-const PATIENCE: Duration = Duration::from_secs(15);
 /// Frames in a row the tree must stay the same for the app to count as idle.
 const STILL_FRAMES: usize = 3;
 
+/// A wait that takes longer than this says on stderr what it waits for.
+/// It goes on waiting: on a busy machine one frame can take this long
+/// (the auth pages decode their artwork, some 0.6 s of CPU in a test
+/// build), and a wait that never ends is nextest's to stop
+/// (`slow-timeout` in desktop/.config/nextest.toml), with this note in
+/// the test's output (GEL-495).
+const NOTE_AFTER: Duration = Duration::from_secs(15);
+
+/// Notes once on stderr what a wait is still waiting for, after
+/// [`NOTE_AFTER`].
+struct Overdue {
+    start: Instant,
+    /// When the next note is due: after [`NOTE_AFTER`], then every
+    /// [`NOTE_EVERY`], so the last note before nextest ends the test says
+    /// what the wait was still missing then.
+    next: Duration,
+}
+
+/// nextest's `slow-timeout` period (desktop/.config/nextest.toml).
+const NOTE_EVERY: Duration = Duration::from_secs(30);
+
+impl Overdue {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            next: NOTE_AFTER,
+        }
+    }
+
+    fn check(&mut self, what: impl FnOnce() -> String) {
+        let waited = self.start.elapsed();
+        if waited >= self.next {
+            self.next = waited + NOTE_EVERY;
+            eprintln!("still waiting after {waited:?} for {}", what());
+        }
+    }
+}
+
 /// Steps (in real time: requests go to another thread) until `check`
-/// passes, and fails with its last word when it never does.
+/// passes, however long that takes; a wait that never ends says what it
+/// waits for with its last word ([`Overdue`]).
 fn step_until<'h>(
     harness: &mut Harness<'h, Launcher>,
     mut check: impl FnMut(&mut Harness<'h, Launcher>) -> Result<(), String>,
 ) {
-    let start = Instant::now();
+    let mut overdue = Overdue::new();
     loop {
         let why = match check(harness) {
             Ok(()) => return,
             Err(why) => why,
         };
-        assert!(
-            start.elapsed() < PATIENCE,
-            "timed out waiting for {why}{}",
-            last_seen()
-        );
+        overdue.check(|| format!("{why}{}", last_seen()));
         harness.step();
         // Real time only for work on other threads; frames alone need none.
         if pending(harness) {
@@ -676,11 +709,11 @@ fn step_until<'h>(
 }
 
 /// Polls `done` until it holds, for work on other threads that no harness
-/// steps (a worker, a download, the client's state); fails as [`wait_for`].
+/// steps (a worker, a download, the client's state); waits as [`wait_for`].
 pub fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let start = Instant::now();
+    let mut overdue = Overdue::new();
     while !done() {
-        assert!(start.elapsed() < PATIENCE, "timed out waiting for {what}");
+        overdue.check(|| what.to_owned());
         std::thread::sleep(Duration::from_millis(5));
     }
 }

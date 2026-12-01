@@ -135,12 +135,10 @@ mod tests {
         let ctx = egui::Context::default();
         let pending: Pending<Result<u8, &str>> =
             Pending::thread(&ctx, || panic!("decoder bug"), || Err("lost"));
-        let start = std::time::Instant::now();
         let value = loop {
             if let Some(v) = pending.take() {
                 break v;
             }
-            assert!(start.elapsed().as_secs() < 10, "no answer");
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert_eq!(value, Err("lost"));
@@ -166,19 +164,15 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!dropped.load(std::sync::atomic::Ordering::SeqCst));
         drop(pending);
-        let start = std::time::Instant::now();
         while !dropped.load(std::sync::atomic::Ordering::SeqCst) {
-            assert!(start.elapsed().as_secs() < 10, "still running");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         // A finished one still answers.
         let done: Pending<u8> = Pending::spawn_abortable(&client, async { 7 });
-        let start = std::time::Instant::now();
         let value = loop {
             if let Some(v) = done.take() {
                 break v;
             }
-            assert!(start.elapsed().as_secs() < 10, "no answer");
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert_eq!(value, 7);
