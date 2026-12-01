@@ -216,6 +216,26 @@ describe("message list: where it stands after a scroll during a size change", ()
     expect(state.atLatest).toBe(true);
   });
 
+  it("knows it is at its end when the position is recorded between a scripted move to it and its scroll event", async () => {
+    const { state, list } = await mount();
+    list.scrollTop = 0;
+    await expect.poll(() => state.atLatest).toBe(false);
+    // Written in an animation frame callback: that frame's ResizeObserver
+    // records the position at the end before the scroll event, which then
+    // sees no move.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => {
+        growAndMove(list, (el) => el.scrollHeight);
+        resolve();
+      }),
+    );
+    await settled();
+    list.click();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
+  });
+
   it("keeps a reader in the history there when a row above them is measured larger", async () => {
     const { state, list } = await mount();
     list.scrollTop = 1000;
@@ -227,6 +247,135 @@ describe("message list: where it stands after a scroll during a size change", ()
     expect(gap(list)).toBe(before);
     expect(state.atLatest).toBe(false);
   });
+});
+
+/** The reader moves a little above the end: the move unpins the list. */
+async function above(list: HTMLElement, by: number) {
+  list.scrollTop = list.scrollHeight - list.clientHeight - by;
+  await expect.poll(() => state.atLatest).toBe(false);
+  await settled();
+  expect(gap(list)).toBe(by);
+}
+
+/** The visible list grows (the on-screen keyboard or the reply bar closes,
+ * the window gets taller): no move of the reader's. */
+const taller = (list: HTMLElement, by: number) => {
+  list.style.height = `${list.clientHeight + by}px`;
+};
+
+describe("message list: where it stands after the visible list grew (GEL-464)", () => {
+  it("is at its end once the list stands there, though the reader did not move", async () => {
+    const { state, list } = await mount();
+    await above(list, 60);
+    // No scroll: the list's top stays, its end comes into view.
+    taller(list, 60);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    // Pinned: a new message keeps the list at its end.
+    list.click();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
+  });
+
+  it("is at its end when the browser clamps the list to it", async () => {
+    const { state, list } = await mount();
+    await above(list, 60);
+    // Taller than the distance to the end: the browser moves the list up.
+    taller(list, 100);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    list.click();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
+  });
+
+  it("keeps a reader who is still above the end in the history", async () => {
+    const { state, list } = await mount();
+    await above(list, 100);
+    taller(list, 60);
+    await settled();
+    expect(gap(list)).toBe(40);
+    expect(state.atLatest).toBe(false);
+    list.click();
+    await settled();
+    expect(gap(list)).toBe(160);
+    expect(state.atLatest).toBe(false);
+  });
+
+  it.each([
+    ["grows to its end", 10],
+    ["is clamped to its end", 60],
+  ])("is at its end when a list a nudge above the end %s", async (_, by) => {
+    const { state, list } = await mount();
+    // Within AT_END of the end: the nudge up still unpins it (GEL-461).
+    await above(list, 10);
+    taller(list, by);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    list.click();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
+  });
+});
+
+/** Input of the reader's that moves the list up, dispatched before its
+ * scroll: a synthetic event scrolls nothing, like a wheel's or a key's
+ * scroll that is still to come. */
+const upInput: [string, (list: HTMLElement) => void][] = [
+  [
+    "a wheel",
+    (list) =>
+      list.dispatchEvent(
+        new WheelEvent("wheel", { deltaY: -40, bubbles: true }),
+      ),
+  ],
+  [
+    "a key",
+    (list) =>
+      list.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+      ),
+  ],
+  [
+    "a touch",
+    (list) => {
+      const touch = (clientY: number) =>
+        new Touch({ identifier: 1, target: list, clientY });
+      list.dispatchEvent(
+        new TouchEvent("touchstart", { touches: [touch(100)], bubbles: true }),
+      );
+      list.dispatchEvent(
+        new TouchEvent("touchmove", { touches: [touch(140)], bubbles: true }),
+      );
+    },
+  ],
+];
+
+describe("message list: the reader's input while the list grows (GEL-464)", () => {
+  it.each(upInput)(
+    "leaves the end by %s up made before the list saw that it grew to it",
+    async (_, input) => {
+      const { state, list } = await mount();
+      await above(list, 60);
+      // In one task: the list grows to its end, and the reader moves up
+      // before its ResizeObserver records that.
+      taller(list, 60);
+      input(list);
+      expect(state.atLatest).toBe(false);
+      await settled();
+      // The end does not pull the list back from the reader.
+      list.click();
+      await settled();
+      expect(gap(list)).toBe(120);
+      expect(state.atLatest).toBe(false);
+    },
+  );
 });
 
 describe("message list: opening at the first unread row", () => {

@@ -20,6 +20,7 @@ import {
 import {
   AT_END,
   endDistance,
+  reachesEnd,
   scrollEndIntent,
   type ScrollPosition,
 } from "../messages/scrollPosition.ts";
@@ -119,8 +120,10 @@ export function useMessageScroll({
 
   // `pinEnd` is for size changes only. Scroll handlers just read: writing
   // scrollTop while the user scrolls cuts WebKit's momentum scrolling.
+  // `readerIntent` is what the reader's input (wheel, key, touch) says about
+  // the end, if anything.
   const updateLatest = useCallback(
-    (pinEnd = true) => {
+    (pinEnd = true, readerIntent?: boolean) => {
       const element = scrollRef.current;
       if (!element) return;
       if (pinEnd && stickToBottom.current)
@@ -130,6 +133,21 @@ export function useMessageScroll({
         height: element.scrollHeight,
         viewport: element.clientHeight,
       };
+      // A list that came to stand at its end is at the end, also without a
+      // scroll event (a taller window moves no scrollTop) or when this
+      // position was recorded between a scripted move and its event, which
+      // then sees no move (GEL-464). Not where the browser clamped a held
+      // position: the rows above are not laid out yet, and the list moves
+      // away from the end as they are.
+      if (
+        !(hold.current && !heldLanded.current) &&
+        reachesEnd(lastPosition.current, position)
+      )
+        stickToBottom.current = true;
+      // The reader's input comes after where the layout put the list since
+      // the last recording (a keyboard that closed before its
+      // ResizeObserver ran): a move up leaves the end even so.
+      if (readerIntent !== undefined) stickToBottom.current = readerIntent;
       lastPosition.current = position;
       // The row at the top and its offset as of the last scroll or resize:
       // what a prepend or a vanished row must not move. From the
@@ -156,7 +174,8 @@ export function useMessageScroll({
       content = contentRef.current;
     if (!element || !content) return;
     // The viewport also changes when the keyboard model, dock, or search
-    // controls resize. Keep history intent even if the browser clamps to end.
+    // controls resize. History intent stays unless the list comes to stand
+    // at its end (updateLatest).
     const observer = new ResizeObserver(() => updateLatest());
     observer.observe(element);
     observer.observe(content);
@@ -410,19 +429,18 @@ export function useMessageScroll({
         )
           return;
         release();
-        if (
+        updateLatest(
+          false,
           event.deltaY < 0 &&
-          event.currentTarget.scrollHeight >
-            event.currentTarget.clientHeight + 16
-        )
-          stickToBottom.current = false;
-        else if (
-          event.deltaY > 0 &&
-          lastPosition.current &&
-          endDistance(lastPosition.current) < 96
-        )
-          stickToBottom.current = true;
-        updateLatest(false);
+            event.currentTarget.scrollHeight >
+              event.currentTarget.clientHeight + 16
+            ? false
+            : event.deltaY > 0 &&
+                lastPosition.current &&
+                endDistance(lastPosition.current) < 96
+              ? true
+              : undefined,
+        );
       },
       onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {
         if (
@@ -435,17 +453,19 @@ export function useMessageScroll({
         )
           return;
         release();
-        if (
+        updateLatest(
+          false,
           ["ArrowUp", "PageUp", "Home"].includes(event.key) &&
-          // ↑ that moves the focus to the message above often moves no
-          // list: its scroll event, if any, decides (GEL-438).
-          !movesBetweenRows(event, contentRef.current) &&
-          event.currentTarget.scrollHeight >
-            event.currentTarget.clientHeight + 16
-        )
-          stickToBottom.current = false;
-        if (event.key === "End") stickToBottom.current = true;
-        updateLatest(false);
+            // ↑ that moves the focus to the message above often moves no
+            // list: its scroll event, if any, decides (GEL-438).
+            !movesBetweenRows(event, contentRef.current) &&
+            event.currentTarget.scrollHeight >
+              event.currentTarget.clientHeight + 16
+            ? false
+            : event.key === "End"
+              ? true
+              : undefined,
+        );
       },
       onTouchStartCapture: (event: TouchEvent<HTMLDivElement>) => {
         if (
@@ -464,20 +484,18 @@ export function useMessageScroll({
         const current = event.touches[0]?.clientY;
         if (current === undefined || touchY.current === null) return;
         release();
-        if (
+        const intent =
           current > touchY.current &&
           event.currentTarget.scrollHeight >
             event.currentTarget.clientHeight + 16
-        )
-          stickToBottom.current = false;
-        else if (
-          current < touchY.current &&
-          lastPosition.current &&
-          endDistance(lastPosition.current) < 96
-        )
-          stickToBottom.current = true;
+            ? false
+            : current < touchY.current &&
+                lastPosition.current &&
+                endDistance(lastPosition.current) < 96
+              ? true
+              : undefined;
         touchY.current = current;
-        updateLatest(false);
+        updateLatest(false, intent);
       },
       onTouchEndCapture: () => {
         touchY.current = null;
