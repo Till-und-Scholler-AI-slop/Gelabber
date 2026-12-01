@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
@@ -7,10 +7,9 @@ import type { ReadMark } from "../messages/pages.ts";
 import type { Message } from "../messages/types.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 
-const messages = Array.from(
-  { length: 60 },
-  (_, i) => ({ id: `m${i}`, created_order: i }) as unknown as Message,
-);
+const message = (i: number) =>
+  ({ id: `m${i}`, created_order: i }) as unknown as Message;
+const messages = Array.from({ length: 60 }, (_, i) => message(i));
 
 // Stable callbacks, as MessagePane's (state setters, useCallback): new ones
 // on each render would re-run the hook's layout effects, which record the
@@ -24,26 +23,51 @@ const onAtLatest = (value: boolean) => {
 };
 // Grows one row by `by` px: the virtual list measures it again.
 let growRow: (index: number, by: number) => void = nothing;
+// Changes the rows (a delete, a new message), committed at once.
+let setRows: (change: (rows: Message[]) => Message[]) => void = nothing;
+// Delivers the older page the list asked for, if it asked.
+let releaseOlder: (() => void) | null = null;
+// Whether the virtual list takes the list as scrolling.
+let scrolling = () => false;
 
 // The message list's scrolling with plain 40 px rows. The spacer below the
 // rows, inside the observed content, stands for a row that grew (a picture
-// that loaded): it changes the list's height at once.
-function List({ newAfter = null }: { newAfter?: ReadMark | null }) {
+// that loaded): it changes the list's height at once. `older` is a page of
+// older history, prepended once the test releases it after the list asked
+// for it, whose rows are 200 px tall: larger than their estimate, as rows
+// with pictures or long text.
+function List({
+  newAfter = null,
+  older = [],
+}: {
+  newAfter?: ReadMark | null;
+  older?: Message[];
+}) {
   const [spacer, setSpacer] = useState(0);
   const [grown, setGrown] = useState<Record<number, number>>({});
+  const [items, setItems] = useState(messages);
+  const [olderLeft, setOlderLeft] = useState(older);
+  const loadOlder = useCallback(() => {
+    releaseOlder = () =>
+      flushSync(() => {
+        setItems((rows) => [...olderLeft, ...rows]);
+        setOlderLeft([]);
+      });
+  }, [olderLeft]);
   useEffect(() => {
     growRow = (index, by) =>
       flushSync(() =>
         setGrown((rows) => ({ ...rows, [index]: (rows[index] ?? 0) + by })),
       );
+    setRows = (change) => flushSync(() => setItems(change));
   }, []);
   const { scrollRef, contentRef, virtualizer, handlers } = useMessageScroll({
     active: true,
-    items: messages,
+    items,
     newAfter,
-    hasOlder: false,
+    hasOlder: olderLeft.length > 0,
     loadingOlder: false,
-    onLoadOlder: nothing,
+    onLoadOlder: loadOlder,
     ready: true,
     loadError: null,
     onAtLatest,
@@ -53,6 +77,9 @@ function List({ newAfter = null }: { newAfter?: ReadMark | null }) {
     onOpened: nothing,
     estimateSize: rowSize,
   });
+  useEffect(() => {
+    scrolling = () => virtualizer.isScrolling;
+  }, [virtualizer]);
   return (
     <div
       ref={scrollRef}
@@ -77,7 +104,9 @@ function List({ newAfter = null }: { newAfter?: ReadMark | null }) {
             style={{
               position: "absolute",
               top: row.start,
-              height: 40 + (grown[row.index] ?? 0),
+              height:
+                (older.includes(items[row.index]!) ? 200 : 40) +
+                (grown[row.index] ?? 0),
             }}
           />
         ))}
@@ -398,5 +427,104 @@ describe("message list: opening at the first unread row", () => {
     growRow(30, 100);
     await settled();
     expect(list.scrollTop).toBe(600);
+  });
+});
+
+/** The newest `count` messages are deleted (by their author, a moderator):
+ * the list gets shorter below the reader. */
+const deleteNewest = (count: number) =>
+  setRows((rows) => rows.slice(0, -count));
+/** A new message arrives below the newest one. */
+const newMessage = () =>
+  setRows((rows) => [...rows, message(rows.length + 1000)]);
+
+describe("message list: where it stands after messages below were deleted (GEL-490)", () => {
+  it("is at its end once deletions below clamp the list to it", async () => {
+    const { state, list } = await mount();
+    // 300 px above the end: the newest message is out of view.
+    await above(list, 300);
+    // 400 px of rows go: the row on top cannot stay where it was, and the
+    // browser clamps the list to its end.
+    deleteNewest(10);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    // Pinned: a new message keeps the list at its end.
+    newMessage();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
+  });
+
+  it("keeps a reader whom the deletions leave above the end in the history", async () => {
+    const { state, list } = await mount();
+    await above(list, 600);
+    const top = list.scrollTop;
+    deleteNewest(5);
+    await settled();
+    // The row on top stays where it was; 200 px less below it.
+    expect(list.scrollTop).toBe(top);
+    expect(gap(list)).toBe(400);
+    expect(state.atLatest).toBe(false);
+    newMessage();
+    await settled();
+    expect(gap(list)).toBe(440);
+    expect(state.atLatest).toBe(false);
+  });
+});
+
+/** Mounts the list with an older page of `count` rows to load, scrolls up
+ * to the first row and waits until the list asked for that page and the
+ * scroll came to rest. */
+async function mountAtOldest(count: number) {
+  state.atLatest = null;
+  releaseOlder = null;
+  const older = Array.from({ length: count }, (_, i) => message(i - count));
+  const screen = await render(<List older={older} />);
+  const list = screen.container.querySelector<HTMLElement>('[role="log"]')!;
+  await expect.poll(() => state.atLatest).toBe(true);
+  await settled();
+  // Up to the first row: the list asks for the older page.
+  list.scrollTop = 0;
+  await expect.poll(() => releaseOlder).not.toBeNull();
+  await expect.poll(scrolling).toBe(false);
+  return list;
+}
+
+describe("message list: an older page above the reader", () => {
+  it("is not at its end where the browser clamps the list while the page is laid out", async () => {
+    const list = await mountAtOldest(20);
+    // The page arrives after the scroll came to rest, so its rows are
+    // measured as they are committed: taller than estimated, before the
+    // list's height follows. For a moment the browser clamps the held
+    // position to the list's end.
+    releaseOlder!();
+    await settled();
+    // The list is as far from its end as before, and the row that was on
+    // top, m0, is still on top, below the older page.
+    expect(state.atLatest).toBe(false);
+    expect(gap(list)).toBe(60 * 40 - 300);
+    const m0 = list.querySelector<HTMLElement>('[data-index="20"]');
+    expect(m0?.offsetTop).toBe(list.scrollTop);
+  });
+
+  it("is at its end once deletions below clamp the list to it, while it holds the row above the page", async () => {
+    const list = await mountAtOldest(20);
+    releaseOlder!();
+    await settled();
+    expect(state.atLatest).toBe(false);
+    // The list still keeps m0 on top (the reader did not move), and all but
+    // the five oldest of the 60 messages are deleted: 200 px below m0's
+    // top, less than the list's height. The browser clamps the list to its
+    // end, which the laid-out page no longer moves.
+    deleteNewest(55);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    // Pinned: a new message keeps the list at its end.
+    newMessage();
+    await settled();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    expect(state.atLatest).toBe(true);
   });
 });

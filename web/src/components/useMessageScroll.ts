@@ -96,6 +96,12 @@ export function useMessageScroll({
   const heldTop = useRef<number | null>(null);
   // Whether the browser put the list exactly at the held position.
   const heldLanded = useRef(false);
+  // Whether the hold keeps a row in place because rows vanished. Where the
+  // browser clamps that position, the list lost rows below the reader and
+  // stands at its end for good: no row still to be laid out moves it back
+  // (GEL-490). Not after a prepend or for the opening at the first unread
+  // row: their clamp lasts only until the rows above are laid out.
+  const heldAfterVanish = useRef(false);
   // With unread messages the list opens at the first of them, which may
   // take older pages first. Until it settled it is not at the newest, so
   // nothing is marked read. `pending` waits for the read state.
@@ -136,11 +142,12 @@ export function useMessageScroll({
       // A list that came to stand at its end is at the end, also without a
       // scroll event (a taller window moves no scrollTop) or when this
       // position was recorded between a scripted move and its event, which
-      // then sees no move (GEL-464). Not where the browser clamped a held
-      // position: the rows above are not laid out yet, and the list moves
-      // away from the end as they are.
+      // then sees no move (GEL-464), or because rows below the reader were
+      // deleted (GEL-490). Not where the browser clamped a position held
+      // for rows added above: those are not laid out yet, and the list
+      // moves away from the end as they are.
       if (
-        !(hold.current && !heldLanded.current) &&
+        !(hold.current && !heldLanded.current && !heldAfterVanish.current) &&
         reachesEnd(lastPosition.current, position)
       )
         stickToBottom.current = true;
@@ -292,6 +299,7 @@ export function useMessageScroll({
       // also while the new rows above it are measured in later commits.
       olderAnchor.current = false;
       hold.current = pin.current;
+      heldAfterVanish.current = false;
     } else if (stickToBottom.current) {
       // Native bottom pin below owns the end. scrollToIndex's asynchronous
       // measurement retries can otherwise pull a measured list back upwards.
@@ -303,10 +311,18 @@ export function useMessageScroll({
     ) {
       // A row vanished (own delete or WS), or the oldest rows moved out of
       // the list. Keep the first visible id at the same offset so the list
-      // does not jump.
+      // does not jump. A hold still in place keeps its reason: the rows of
+      // an older page, or those above the first unread row, may still be
+      // laid out, and their clamp still does not count. (A delete that
+      // clamps the list moved it, which ended that hold: see above.)
+      heldAfterVanish.current =
+        hold.current === null || heldAfterVanish.current;
       hold.current = pin.current;
     }
-    if (unreadTop) hold.current = unreadTop;
+    if (unreadTop) {
+      hold.current = unreadTop;
+      heldAfterVanish.current = false;
+    }
     if (hold.current && scrollRef.current) {
       const top = anchoredScrollTop(items, hold.current, startOf);
       if (top === undefined) {
