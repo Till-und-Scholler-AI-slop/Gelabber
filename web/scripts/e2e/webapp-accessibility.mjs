@@ -10,12 +10,7 @@ import { browserLaunchOptions } from "./browser-options.mjs";
 import { settle } from "./expected-failures.mjs";
 
 // Known failures, each under the issue that ends it (expected-failures.mjs).
-const EXPECTED_FAILURES = {
-  "Esc while editing returns focus to the edit button": {
-    issue: "GEL-401",
-    message: /^edit Escape lost opener focus$/,
-  },
-};
+const EXPECTED_FAILURES = {};
 
 const base = safeTarget(
   process.env.GELABBER_SMOKE_URL ?? "http://127.0.0.1:5174",
