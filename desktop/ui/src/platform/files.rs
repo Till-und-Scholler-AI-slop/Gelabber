@@ -813,12 +813,22 @@ mod tests {
     }
 
     /// A program that prints `lines` and exits 0, as a chooser does.
+    ///
+    /// A shell writes it, not the test process: a file this process holds
+    /// open for writing is also open in every child that another test
+    /// spawns meanwhile, until that child execs, and running the program
+    /// then fails with "Text file busy", which `choose` takes for a
+    /// missing chooser (GEL-499).
     #[cfg(unix)]
     fn chooser_printing(dir: &Path, lines: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let program = dir.join("chooser");
-        std::fs::write(&program, format!("#!/bin/sh\nprintf '{lines}'\n")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$1" > "$2" && chmod 755 "$2""#, "sh"])
+            .arg(format!("#!/bin/sh\nprintf '{lines}'\n"))
+            .arg(&program)
+            .status()
+            .unwrap();
+        assert!(written.success(), "{written}");
         program.to_string_lossy().into_owned()
     }
 
