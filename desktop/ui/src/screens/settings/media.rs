@@ -21,7 +21,8 @@ pub struct State {
     /// The custom limit as typed.
     limit_text: Option<String>,
     /// The custom limit's field was left (or Enter pressed) since it was
-    /// shown: a value it does not accept now says so (GEL-109).
+    /// shown or last typed in: a value it does not accept now says so
+    /// (GEL-109).
     limit_checked: bool,
 }
 
@@ -38,6 +39,18 @@ pub fn upload_limit_from_field(text: &str) -> Option<f64> {
     let mbit = text.trim().replace(',', ".").parse::<f64>().ok()?;
     let (min, max) = VIDEO_UPLOAD_LIMIT_MBIT;
     (mbit.is_finite() && (min..=max).contains(&mbit)).then(|| (mbit * 1_000_000.0).round())
+}
+
+/// The stored limit in bit/s as the field shows it, in Mbit/s.
+fn stored_limit_text(stored: f64) -> String {
+    format!("{}", stored / 1_000_000.0)
+}
+
+/// The field's text is no limit the field takes. The stored limit is no
+/// error, also one stored before [`VIDEO_UPLOAD_LIMIT_MBIT`]: it keeps
+/// applying.
+fn limit_rejected(text: &str, stored: f64) -> bool {
+    text != stored_limit_text(stored) && upload_limit_from_field(text).is_none()
 }
 
 const LABEL_W: f32 = 136.0;
@@ -1489,11 +1502,11 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 let typed = s
                     .limit_text
                     .clone()
-                    .unwrap_or_else(|| format!("{}", p.video_upload_limit / 1_000_000.0));
+                    .unwrap_or_else(|| stored_limit_text(p.video_upload_limit));
                 // A value the field does not accept keeps the stored limit;
                 // once the field is left, it says so with the range.
                 let error =
-                    (s.limit_checked && upload_limit_from_field(&typed).is_none()).then(|| {
+                    (s.limit_checked && limit_rejected(&typed, p.video_upload_limit)).then(|| {
                         let (min, max) = VIDEO_UPLOAD_LIMIT_MBIT;
                         texts::media_upload_custom_limit_error(
                             min,
@@ -1518,6 +1531,9 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                             p.video_upload_limit = v;
                         }
                         s.limit_text = Some(t);
+                        // Typing again: no error until the field is left
+                        // again.
+                        s.limit_checked = false;
                     }
                     // Leaving the field, also by Enter.
                     if out.response.lost_focus() {
@@ -1537,7 +1553,7 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 let now = s.limit_checked
                     && s.limit_text
                         .as_deref()
-                        .is_some_and(|t| upload_limit_from_field(t).is_none());
+                        .is_some_and(|t| limit_rejected(t, p.video_upload_limit));
                 if now != error.is_some() {
                     ui.ctx().request_repaint();
                 }
