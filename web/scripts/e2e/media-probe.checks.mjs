@@ -10,7 +10,12 @@ import {
   sendTimeline,
   startSendTimeline,
 } from "./probe.mjs";
-import { armPlaybackRetry, measuredVideo, watchSource } from "./media.mjs";
+import {
+  armPlaybackRetry,
+  changingFrames,
+  measuredVideo,
+  watchSource,
+} from "./media.mjs";
 import { CheckFailure } from "./harness.mjs";
 
 function watchControlFixture(appears, nativeConsumer = false) {
@@ -778,6 +783,39 @@ test("a named Live is measured on its own tile, not on an unwatched tile drawn b
   assert.equal(measuredVideo(await read(), "live", "E2E C"), undefined);
 });
 
+test("a Live's pixels count as changing wherever in the fixture's sweep its first frame fell (GEL-500)", () => {
+  // A viewer's motion pixel of the 1280×720 Live with grain, read every
+  // 200 ms in a local run: the sweep reads only 73 to 213 there, so no frame
+  // lies more than 80 from this first frame of 139.
+  const recorded = [
+    139, 172, 208, 74, 109, 144, 179, 213, 100, 136, 170, 206, 73, 108, 143,
+  ];
+  const at = (frames, motion, source = [220, 30, 30]) => ({
+    peers: [{ connection: "connected", inbound: [{ kind: "video", frames }] }],
+    videos: [
+      {
+        kind: "live",
+        expectedPublisher: null,
+        renderedFrames: frames,
+        pixels: { source, motion: [motion, motion, motion] },
+      },
+    ],
+  });
+  const options = { kind: "live", color: [220, 30, 30] };
+  const accepts = (series) => {
+    const changed = changingFrames(at(1, series[0]), options);
+    return series.slice(1).findIndex((m, i) => changed(at(2 * (i + 2), m)));
+  };
+  // 208 and 74 are the first two frames more than 80 apart.
+  assert.equal(accepts(recorded), 2);
+  // A picture that stands still does not count, however many frames.
+  assert.equal(accepts(Array(15).fill(139)), -1);
+  // Nor does a frame of another source: its pixels are not the sweep's.
+  const changed = changingFrames(at(1, 139), options);
+  assert.equal(changed(at(3, 0, [0, 0, 0])), false);
+  assert.equal(changed(at(5, 172)), false);
+  assert.equal(changed(at(7, 208)), false);
+});
 test("a socket records when it opened, for waits on the app's recovery round", () => {
   const { window } = consumerProbeFixture();
   const socket = new window.WebSocket("ws://127.0.0.1/ws");
