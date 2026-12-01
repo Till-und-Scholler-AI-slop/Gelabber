@@ -594,7 +594,9 @@ type Job = Box<dyn FnOnce() + Send>;
 /// avatars must not start one OS thread per image.
 const DECODERS: usize = 2;
 
-fn decode_off_thread(job: Job) {
+/// Runs `job` on an image worker, or here when there is none: true when it
+/// ran here.
+fn decode_off_thread(job: Job) -> bool {
     static QUEUE: OnceLock<Option<mpsc::Sender<Job>>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
@@ -621,12 +623,17 @@ fn decode_off_thread(job: Job) {
     });
     // Without a worker the job runs here: slower, but the entry still settles.
     match queue {
-        Some(tx) => {
-            if let Err(mpsc::SendError(job)) = tx.send(job) {
+        Some(tx) => match tx.send(job) {
+            Ok(()) => false,
+            Err(mpsc::SendError(job)) => {
                 job();
+                true
             }
+        },
+        None => {
+            job();
+            true
         }
-        None => job(),
     }
 }
 
@@ -808,6 +815,92 @@ pub fn bundled(
     Some(texture)
 }
 
+/// A bundled picture [`bundled_async`] decodes on the image worker.
+#[derive(Clone)]
+enum Bundled {
+    Loading,
+    Ready(TextureHandle),
+    Failed,
+}
+
+/// The pictures of one context that [`bundled_async`] asked for.
+type BundledDecodes = Arc<Mutex<HashMap<&'static str, Bundled>>>;
+
+fn bundled_id() -> egui::Id {
+    egui::Id::unique("gelabber-bundled-decodes")
+}
+
+/// A bundled image (assets/images) too large to decode in a frame (the
+/// sign-in pages' artwork took about 30 ms in a release build, GEL-498):
+/// decoded on the image worker the first time a context asks for it, then
+/// kept for that context. `None` until it arrives, and for good when it
+/// cannot be decoded; a repaint follows its arrival.
+pub fn bundled_async(
+    ctx: &egui::Context,
+    name: &'static str,
+    bytes: &'static [u8],
+) -> Option<TextureHandle> {
+    bundled_on(ctx, name, bytes, decode_off_thread)
+}
+
+/// [`bundled_async`] with the job handed to `run`, which says whether it
+/// ran the job before it returned (tests hold the job back).
+fn bundled_on(
+    ctx: &egui::Context,
+    name: &'static str,
+    bytes: &'static [u8],
+    run: impl FnOnce(Job) -> bool,
+) -> Option<TextureHandle> {
+    let decodes = ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<BundledDecodes>(bundled_id())
+            .clone()
+    });
+    {
+        let mut decodes = decodes.lock();
+        match decodes.get(name) {
+            Some(Bundled::Ready(texture)) => return Some(texture.clone()),
+            Some(Bundled::Loading | Bundled::Failed) => return None,
+            None => {
+                decodes.insert(name, Bundled::Loading);
+            }
+        }
+    }
+    let job_ctx = ctx.clone();
+    let job_decodes = decodes.clone();
+    let ran_here = run(Box::new(move || {
+        // A decoder or texture upload that panics fails the picture, not
+        // the worker: the picture never stays `Loading`.
+        let state = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            decode(bytes).map(|image| job_ctx.load_texture(name, image, PHOTO))
+        }))
+        .ok()
+        .flatten()
+        .map_or(Bundled::Failed, Bundled::Ready);
+        job_decodes.lock().insert(name, state);
+        job_ctx.request_repaint();
+    }));
+    // Without a worker the decode ran here. A worker that already finished
+    // shows its picture next frame, like one that took longer.
+    if !ran_here {
+        return None;
+    }
+    match decodes.lock().get(name) {
+        Some(Bundled::Ready(texture)) => Some(texture.clone()),
+        _ => None,
+    }
+}
+
+/// True while a [`bundled_async`] picture of `ctx` is still being decoded.
+pub fn bundled_loading(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<BundledDecodes>(bundled_id()))
+        .is_some_and(|decodes| {
+            decodes
+                .lock()
+                .values()
+                .any(|b| matches!(b, Bundled::Loading))
+        })
+}
+
 /// The UV rect that makes an image of `image` size cover `target` like
 /// CSS `background-size: cover; background-position: center`.
 pub fn cover_uv(image: egui::Vec2, target: egui::Vec2) -> egui::Rect {
@@ -865,6 +958,106 @@ pub(crate) mod tests {
         out.extend_from_slice(&app1);
         out.extend_from_slice(&plain[2..]);
         out
+    }
+
+    /// A PNG of `width`×`height` for the bundled-picture tests.
+    fn bundled_png(width: u32, height: u32) -> &'static [u8] {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        Box::leak(png.into_boxed_slice())
+    }
+
+    /// For a picture that must not be queued again.
+    fn not_again(_: Job) -> bool {
+        panic!("the picture was queued again")
+    }
+
+    /// A second sign-in page in the same window takes the artwork already
+    /// decoded, and the frames that ask while the worker still decodes it
+    /// queue nothing more: one decode, one texture (GEL-498).
+    #[test]
+    fn a_bundled_picture_is_decoded_once_per_context() {
+        let png = bundled_png(2, 2);
+        let ctx = egui::Context::default();
+        // The worker holds the job until the frames below asked.
+        let held: Mutex<Vec<Job>> = Mutex::default();
+        let hold = |job| {
+            held.lock().push(job);
+            false
+        };
+        for frame in 0..3 {
+            assert!(
+                bundled_on(&ctx, "decoded-once", png, hold).is_none(),
+                "frame {frame} showed a picture still decoding"
+            );
+            assert!(bundled_loading(&ctx));
+        }
+        // Each job that ran would upload a texture of its own (the last
+        // one replaces the others, so the count below cannot tell).
+        let jobs = std::mem::take(&mut *held.lock());
+        assert_eq!(jobs.len(), 1, "the picture was queued again while decoding");
+        for job in jobs {
+            job();
+        }
+        assert!(!bundled_loading(&ctx));
+        let first = bundled_on(&ctx, "decoded-once", png, not_again).expect("decoded");
+        let again = bundled_on(&ctx, "decoded-once", png, not_again).expect("kept");
+        assert_eq!(first.id(), again.id());
+        let textures = ctx
+            .tex_manager()
+            .read()
+            .allocated()
+            .filter(|(_, meta)| meta.name == "decoded-once")
+            .count();
+        assert_eq!(textures, 1);
+    }
+
+    /// Only a decode on the asking thread (no worker) shows in the frame
+    /// that asked: a worker that finished before the frame looked again
+    /// shows on the next one, so the first frame never waits for a decode
+    /// (GEL-498).
+    #[test]
+    fn only_a_decode_without_a_worker_shows_in_the_asking_frame() {
+        let png = bundled_png(2, 2);
+        let ctx = egui::Context::default();
+        let quick_worker = |job: Job| {
+            job();
+            false
+        };
+        assert!(bundled_on(&ctx, "quick-worker", png, quick_worker).is_none());
+        assert!(bundled_on(&ctx, "quick-worker", png, not_again).is_some());
+        let no_worker = |job: Job| {
+            job();
+            true
+        };
+        assert!(bundled_on(&ctx, "no-worker", png, no_worker).is_some());
+    }
+
+    /// A picture whose texture upload panics fails: it does not stay
+    /// loading, which kept the app busy and the page without artwork for
+    /// good, and the job does not take the worker down (GEL-498).
+    #[test]
+    fn a_picture_whose_upload_panics_fails_instead_of_loading_forever() {
+        // Wider than the 2048 pixels egui assumes before a frame reports
+        // the device's limit: its upload asserts that in a debug build.
+        let wide = bundled_png(2049, 1);
+        let probe = egui::Context::default();
+        let image = decode(wide).expect("decodes");
+        let upload = || probe.load_texture("probe", image, PHOTO);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(upload)).is_err(),
+            "the upload no longer panics: this test needs another way to make it panic"
+        );
+        let ctx = egui::Context::default();
+        let worker = |job: Job| {
+            job();
+            false
+        };
+        assert!(bundled_on(&ctx, "too-wide", wide, worker).is_none());
+        assert!(!bundled_loading(&ctx), "the picture stays loading");
+        assert!(bundled_on(&ctx, "too-wide", wide, not_again).is_none());
     }
 
     #[test]

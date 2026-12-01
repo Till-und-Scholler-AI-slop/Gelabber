@@ -640,16 +640,7 @@ async function stopForwarding(actor, kinds, publisher) {
 }
 
 async function watch(receiver, kind) {
-  await tile(receiver, kind)
-    .getByRole("button", { name: /^(Zuschauen|Nicht mehr zuschauen)$/ })
-    .waitFor();
-  // An explicit Watch intent survives a publisher stopping/restarting a source.
-  if (
-    await tile(receiver, kind)
-      .getByRole("button", { name: "Nicht mehr zuschauen", exact: true })
-      .isVisible()
-  )
-    return;
+  // Every new Live asks again (GEL-454): an ended one took its watch along.
   await tile(receiver, kind)
     .getByRole("button", { name: "Zuschauen", exact: true })
     .click();

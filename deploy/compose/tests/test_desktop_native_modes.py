@@ -75,7 +75,8 @@ STEPS = {
     ('core-windows', 'Install, update and remove like a user'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Loopback call with libwebrtc logs'): set(),
-    ('core-windows', 'Platform tests of the app'): CI,
+    **{('core-windows', step): CI for step in (
+        'Install cargo-nextest', 'Platform tests of the app', 'Flaky tests', 'Upload the test report')},
     ('core-windows', 'Clippy'): CI,
     ('arch-repo', 'Rebuild the repository for upload'): {'release build', 'release from prebuilt'},
 }

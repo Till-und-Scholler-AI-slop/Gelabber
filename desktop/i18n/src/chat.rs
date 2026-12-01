@@ -290,6 +290,11 @@ pub fn unread_notifications(count: u64) -> String {
     }
 }
 
+/// A message's accessible name: "{author}, {when}".
+pub fn row_article(author: &str, when: &str) -> String {
+    format!("{author}, {when}")
+}
+
 /// "Bearbeitet am {when}".
 pub fn row_edited_at(when: &str) -> String {
     match get() {

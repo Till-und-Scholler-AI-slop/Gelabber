@@ -73,9 +73,12 @@ pub fn wide(ctx: &egui::Context) -> bool {
 /// setup screen has no server to load it from.
 const BUNDLED_ARTWORK: &[u8] = include_bytes!("../../../assets/images/community-banner.webp");
 
-/// The bundled artwork, decoded once per window.
+/// The bundled artwork, decoded once per window on the image worker:
+/// `None` until it arrives, and the page shows its colour and vignette
+/// meanwhile, as the browser does before the WebP loaded. Decoding it in
+/// the frame held up the first page (GEL-498).
 pub fn bundled_artwork(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    images::bundled(ctx, "community-banner", BUNDLED_ARTWORK)
+    images::bundled_async(ctx, "community-banner", BUNDLED_ARTWORK)
 }
 
 /// [`frame`] without an app: `artwork` behind it on wide screens, the

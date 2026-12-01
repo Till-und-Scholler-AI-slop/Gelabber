@@ -13,10 +13,12 @@ $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Gelab
 # desktop/packaging/native/version.sh
 $version = $env:DESKTOP_VERSION
 if (-not $version) { throw 'DESKTOP_VERSION is not set (desktop/packaging/native/version.sh)' }
-function Run($file, [string[]]$arguments, $minutes) {
+# $while runs with the process started, before the wait for its end.
+function Run($file, [string[]]$arguments, $minutes, [scriptblock]$while) {
   $process = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
   # Without the handle taken now, the exit code is gone once the process ends.
   $null = $process.Handle
+  if ($while) { & $while $process }
   if (-not $process.WaitForExit($minutes * 60 * 1000)) {
     $process.Kill()
     throw "$file $arguments did not end within $minutes minutes"
@@ -71,7 +73,27 @@ Run $setup '/S' 10
 Installed @($lnk, $desktop)
 # The updater's arguments (update.rs): the restarted app ends by itself once it painted (GELABBER_SMOKE).
 $env:GELABBER_SMOKE = '10'
-Run $setup '/P', '/UPDATE', '/R', '/ARGS', '--server', '"https://gelabber.invalid"' 10
+# The desktop link as the Tauri app left it, held open by another program (the
+# shell, a virus scanner) when the update writes it: the update must still
+# point it at gelabber.exe (GEL-432). The size is written just before the links.
+Remove-Item -LiteralPath $desktop
+$tauri = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
+$tauri.TargetPath = Join-Path $install 'gelabber-desktop.exe'
+$tauri.Save()
+Remove-ItemProperty -LiteralPath $uninstallKey -Name EstimatedSize
+$held = [IO.File]::Open($desktop, 'Open', 'Read', 'None')
+try {
+  Run $setup '/P', '/UPDATE', '/R', '/ARGS', '--server', '"https://gelabber.invalid"' 10 {
+    param($process)
+    while (-not (Get-ItemProperty -LiteralPath $uninstallKey -Name EstimatedSize -ErrorAction SilentlyContinue)) {
+      if ($process.HasExited) { throw 'the update ended before it wrote its size' }
+      Start-Sleep -Milliseconds 50
+    }
+    # The fault: held 2 s past that point, within the installer's 5 s of retries.
+    Start-Sleep -Seconds 2
+    $held.Dispose()
+  }
+} finally { $held.Dispose() }
 $restarted = @(Get-Process -Name gelabber -ErrorAction SilentlyContinue)
 if (-not $restarted) { throw 'the update did not start gelabber.exe (/R)' }
 foreach ($process in $restarted) { $null = $process.Handle }

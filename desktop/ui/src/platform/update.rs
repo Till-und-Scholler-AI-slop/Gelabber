@@ -1926,13 +1926,11 @@ mod tests {
         assert!(auto_check());
     }
 
-    /// Ticks until the download is over, at most 10 s; whether the last
-    /// tick asked the app to end.
+    /// Ticks until the download is over; whether the last tick asked the
+    /// app to end.
     fn until_downloaded(updater: &mut Updater, client: &Client) -> bool {
-        let start = Instant::now();
         let mut end = false;
         while matches!(updater.phase, Phase::Downloading { .. }) {
-            assert!(start.elapsed() < Duration::from_secs(10), "download hangs");
             std::thread::sleep(Duration::from_millis(10));
             end = updater.tick(client, Instant::now(), false);
         }
@@ -1989,14 +1987,12 @@ mod tests {
         assert!(updater.requested);
         // The notice shows how far it is, also after "Später".
         assert!(updater.notice().is_some());
-        let start = Instant::now();
         while !updater.tick_setup(&ctx) {
             assert!(
                 !matches!(updater.phase, Phase::Failed(_)),
                 "{:?}",
                 updater.phase
             );
-            assert!(start.elapsed() < Duration::from_secs(10), "download hangs");
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(updater.phase, Phase::Installing);

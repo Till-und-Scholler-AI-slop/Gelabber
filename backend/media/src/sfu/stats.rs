@@ -36,6 +36,7 @@ impl Sfu {
         }
         text.push_str(&format!("# TYPE gelabber_mediasoup_ice_disconnects_total counter\ngelabber_mediasoup_ice_disconnects_total {}\n",c.ice_disconnects.load(Ordering::Relaxed)));
         text.push_str(&format!("# TYPE gelabber_media_outbound_overflows_total counter\ngelabber_media_outbound_overflows_total {}\n", c.outbound_overflows.load(Ordering::Relaxed)));
+        text.push_str(&c.layer_probes.metrics_text());
         let workers = self.workers();
         text.push_str(&format!("# HELP gelabber_media_workers Configured native mediasoup workers.\n# TYPE gelabber_media_workers gauge\ngelabber_media_workers {}\n# HELP gelabber_media_workers_live Workers that accept rooms; fewer than configured while a lost worker is replaced.\n# TYPE gelabber_media_workers_live gauge\ngelabber_media_workers_live {}\n", workers.total, workers.live));
         text.push_str(&format!("# TYPE gelabber_media_worker_failures_total counter\ngelabber_media_worker_failures_total {}\n# TYPE gelabber_media_worker_restarts_total counter\ngelabber_media_worker_restarts_total {}\n", c.worker_failures.load(Ordering::Relaxed), c.worker_restarts.load(Ordering::Relaxed)));

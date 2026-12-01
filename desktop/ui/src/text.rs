@@ -255,6 +255,19 @@ impl Block {
         self.hidden.iter().any(|(a, b)| (*a..*b).contains(&index))
     }
 
+    /// The characters `from..to` of the text, without the hidden ones.
+    pub fn visible_chars(&self, from: usize, to: usize) -> String {
+        self.galley
+            .text()
+            .chars()
+            .enumerate()
+            .skip(from)
+            .take(to.saturating_sub(from))
+            .filter(|(i, _)| !self.is_hidden(*i))
+            .map(|(_, c)| c)
+            .collect()
+    }
+
     /// The text without its hidden characters.
     pub fn visible_text(&self) -> std::borrow::Cow<'_, str> {
         let text = self.galley.text();

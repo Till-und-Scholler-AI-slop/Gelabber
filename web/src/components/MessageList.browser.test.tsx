@@ -1,0 +1,412 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+// No server here: nobody is blocked.
+vi.mock("../blocks/queries.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
+  useBlockedIds: () => new Set<string>(),
+}));
+
+import { useSession } from "../auth/store.ts";
+import type { Message } from "../messages/types.ts";
+import { resetEditDrafts } from "./editDrafts.ts";
+import { MentionContext } from "./mentionContext.ts";
+import { MessageList } from "./MessagePane.tsx";
+import "./chat.css";
+
+// Tailwind does not run in these tests: the utilities that make the list
+// scroll inside its 500 px and place its rows.
+const utilities = document.createElement("style");
+utilities.textContent = `
+  .relative { position: relative; }
+  .absolute { position: absolute; }
+  .inset-x-0 { left: 0; right: 0; }
+  .flex { display: flex; }
+  .flex-col { flex-direction: column; }
+  .flex-1 { flex: 1 1 0%; }
+  .min-h-0 { min-height: 0; }
+  .min-w-0 { min-width: 0; }
+  .overflow-y-auto { overflow-y: auto; }
+  .mt-auto { margin-top: auto; }
+  .w-full { width: 100%; }
+  .shrink-0 { flex-shrink: 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+`;
+document.head.append(utilities);
+
+beforeEach(() => {
+  resetEditDrafts();
+  useSession.setState({
+    status: "authenticated",
+    user: {
+      id: "u1",
+      email: "ada@example.com",
+      name: "Ada",
+      avatar_url: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      locale: "de",
+    },
+  });
+});
+
+// Ada (the reader) and Bea take turns, a minute apart: every message is a
+// row with its author, and Ada's have "Nachricht bearbeiten" too.
+const message = (i: number, content = `Nachricht ${i}`): Message => ({
+  id: `m${i}`,
+  channel_id: "c1",
+  author:
+    i % 2 === 0
+      ? { id: "u1", name: "Ada", avatar_url: null }
+      : { id: "u2", name: "Bea", avatar_url: null },
+  content,
+  created_at: new Date(Date.UTC(2026, 10, 27, 18, i)).toISOString(),
+  edited_at: null,
+  attachments: [],
+  reactions: i === 28 ? [{ emoji: "👍", user_ids: ["u2"] }] : [],
+  mentions: [],
+  mention_everyone: false,
+});
+const messages: Message[] = Array.from({ length: 30 }, (_, i) =>
+  message(
+    i,
+    i === 27 ? `Nachricht ${i}: siehe https://example.com` : `Nachricht ${i}`,
+  ),
+);
+
+function tree(items: Message[]) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <MentionContext.Provider
+        value={{ members: [], mentionable: [], me: "u1", keywords: false }}
+      >
+        <button type="button">Davor</button>
+        <div style={{ height: 500, display: "flex", flexDirection: "column" }}>
+          <MessageList
+            active
+            channelId="c1"
+            items={items}
+            meId="u1"
+            newAfter={null}
+            canModerate={false}
+            canSend
+            hasOlder={false}
+            loadingOlder={false}
+            onLoadOlder={() => {}}
+            ready
+            loadError={null}
+            onRetry={() => {}}
+            onAtLatest={() => {}}
+            latestRequest={0}
+            focusRequest={null}
+            unreadJump={0}
+            onOpened={() => {}}
+            attempts={new Map()}
+            fold={false}
+            historyStart={<p>Anfang</p>}
+          />
+        </div>
+        <button type="button">Danach</button>
+      </MentionContext.Provider>
+    </QueryClientProvider>
+  );
+}
+
+let queryClient = new QueryClient();
+
+async function renderList(items = messages) {
+  queryClient = new QueryClient();
+  const screen = await render(tree(items));
+  const before = screen.getByRole("button", { name: "Davor" });
+  const after = screen.getByRole("button", { name: "Danach" });
+  const log = screen.getByRole("log", { name: "Nachrichten" });
+  // The newest rows, their actions and the link are drawn.
+  await expect
+    .element(log.getByRole("link", { name: "https://example.com" }))
+    .toBeInTheDocument();
+  await expect
+    .element(log.getByRole("button", { name: "Nachricht bearbeiten" }).first())
+    .toBeInTheDocument();
+  const message = (n: number) =>
+    log
+      .getByRole("article")
+      .filter({ hasText: new RegExp(`Nachricht ${n}(?!\\d)`) });
+  const rerender = (next: Message[]) => screen.rerender(tree(next));
+  return { screen, before, after, log, message, rerender };
+}
+
+const active = () => document.activeElement;
+
+/** Where the presses of Tab, from `before` to `after`, land in the list. */
+async function tabStops(before: Element, after: Element, log: Element) {
+  (before as HTMLElement).focus();
+  const stops: Element[] = [];
+  for (let presses = 0; presses < 200 && active() !== after;) {
+    await userEvent.keyboard("{Tab}");
+    presses += 1;
+    const now = active();
+    if (now && log.contains(now)) stops.push(now);
+  }
+  expect(active()).toBe(after);
+  return stops;
+}
+
+/** How far the list stands above its end. */
+const gap = (list: Element) =>
+  list.scrollHeight - list.scrollTop - list.clientHeight;
+
+describe("message list keys (GEL-438)", () => {
+  it("is one Tab stop, on the newest message, and Tab leaves it", async () => {
+    const { before, after, log, message } = await renderList();
+    // Every press that lands in the list, on the way past it.
+    expect(
+      await tabStops(before.element(), after.element(), log.element()),
+    ).toEqual([message(29).element()]);
+
+    before.element().focus();
+    await userEvent.keyboard("{Tab}");
+    expect(active()).toBe(message(29).element());
+    await userEvent.keyboard("{Tab}");
+    expect(active()).toBe(after.element());
+    // Back in from below: the same message.
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(active()).toBe(message(29).element());
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(active()).toBe(before.element());
+  });
+
+  it("names the focused message by its author and time", async () => {
+    const { before, message } = await renderList();
+    before.element().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(message(29)).toHaveAccessibleName(/^Bea\b.*\d/);
+    await expect
+      .element(message(29))
+      .toHaveAccessibleDescription("Nachricht 29");
+  });
+
+  it("moves between messages with ↑ and ↓, and Tab leaves from there", async () => {
+    const { before, after, message } = await renderList();
+    before.element().focus();
+    await userEvent.keyboard("{Tab}{ArrowUp}");
+    expect(active()).toBe(message(28).element());
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    expect(active()).toBe(message(26).element());
+    await userEvent.keyboard("{ArrowDown}");
+    expect(active()).toBe(message(27).element());
+
+    // The stop moved with the focus: out and back lands on it again.
+    await userEvent.keyboard("{Tab}");
+    expect(active()).toBe(after.element());
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(active()).toBe(message(27).element());
+  });
+
+  it("goes into a message's controls with → or Enter, and back with ← or Esc", async () => {
+    const { before, after, message } = await renderList();
+    const row = message(28);
+    const chip = row.getByRole("button", { name: /^👍/ });
+    const add = row.getByRole("button", { name: "Reaktion hinzufügen" });
+    const reply = row.getByRole("button", { name: "Antworten" });
+    const edit = row.getByRole("button", { name: "Nachricht bearbeiten" });
+    const more = row.getByRole("button", { name: "Weitere Aktionen" });
+    before.element().focus();
+    await userEvent.keyboard("{Tab}{ArrowUp}");
+    expect(active()).toBe(row.element());
+
+    // In the order they are drawn: the reaction, then the action bar.
+    await userEvent.keyboard("{ArrowRight}");
+    expect(active()).toBe(chip.element());
+    await userEvent.keyboard("{ArrowRight}");
+    expect(active()).toBe(add.element());
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
+    expect(active()).toBe(more.element());
+    // The last stays the last.
+    await userEvent.keyboard("{ArrowRight}");
+    expect(active()).toBe(more.element());
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(active()).toBe(edit.element());
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(active()).toBe(reply.element());
+    await userEvent.keyboard("{Escape}");
+    expect(active()).toBe(row.element());
+    await userEvent.keyboard("{Enter}");
+    expect(active()).toBe(chip.element());
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(active()).toBe(row.element());
+
+    // From a control, ↓ goes on to the next message, Tab out of the list,
+    // and Shift+Tab back to that control.
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    expect(active()).toBe(add.element());
+    await userEvent.keyboard("{Tab}");
+    expect(active()).toBe(after.element());
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(active()).toBe(add.element());
+    await userEvent.keyboard("{ArrowDown}");
+    expect(active()).toBe(message(29).element());
+  });
+
+  it("reaches a link in a message by the arrow keys, not by Tab", async () => {
+    const { before, after, message } = await renderList();
+    const link = message(27).getByRole("link", { name: "https://example.com" });
+    before.element().focus();
+    await userEvent.keyboard("{Tab}{ArrowUp}{ArrowUp}{ArrowRight}");
+    expect(active()).toBe(link.element());
+    await userEvent.keyboard("{Tab}");
+    expect(active()).toBe(after.element());
+  });
+
+  it("keeps the stop in the row after an edit opened from its button closes", async () => {
+    const { before, after, message } = await renderList();
+    const row = message(28);
+    before.element().focus();
+    await userEvent.keyboard("{Tab}{ArrowUp}{ArrowRight}{ArrowRight}");
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    const edit = row.getByRole("button", { name: "Nachricht bearbeiten" });
+    expect(active()).toBe(edit.element());
+    await userEvent.keyboard("{Enter}");
+    const editor = page.getByRole("combobox");
+    await expect.element(editor).toHaveValue("Nachricht 28");
+    expect(active()).toBe(editor.element());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(editor).not.toBeInTheDocument();
+    // On the row or its edit button (GEL-401), and still the list's stop.
+    const where = active();
+    expect(row.element().contains(where)).toBe(true);
+    await userEvent.keyboard("{Tab}");
+    expect(active()).toBe(after.element());
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(active()).toBe(where);
+  });
+
+  it("takes Home and End to the first and the last message", async () => {
+    const { before, log, message } = await renderList();
+    before.element().focus();
+    await userEvent.keyboard("{Tab}{Home}");
+    await expect.element(message(0)).toHaveFocus();
+    // At once, before an animated scroll to the top could have ended: it
+    // would carry the list, and the message End focused, away again.
+    await userEvent.keyboard("{End}");
+    await expect.element(message(29)).toHaveFocus();
+    expect(gap(log.element())).toBeLessThanOrEqual(1);
+    await userEvent.keyboard("{Home}{End}{Home}");
+    await expect.element(message(0)).toHaveFocus();
+    expect(log.element().scrollTop).toBe(0);
+  });
+
+  it("keeps a wide code block out of the Tab order, and reaches it by →", async () => {
+    // Wider than the list: the block scrolls sideways, and Chromium puts
+    // a scroller without focusable content in the Tab order by itself.
+    const wide = [...messages];
+    wide[26] = message(26, "Nachricht 26\n```\n" + "x".repeat(600) + "\n```");
+    const { before, after, log, message: row } = await renderList(wide);
+    const block = row(26).element().querySelector("pre")!;
+    expect(block.scrollWidth).toBeGreaterThan(block.clientWidth);
+    expect(
+      await tabStops(before.element(), after.element(), log.element()),
+    ).toEqual([row(29).element()]);
+
+    before.element().focus();
+    await userEvent.keyboard("{Tab}{ArrowUp}{ArrowUp}{ArrowUp}");
+    expect(active()).toBe(row(26).element());
+    // Its copy button, then the block, which scrolls with ← and →.
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    expect(active()).toBe(block);
+    await userEvent.keyboard("{Tab}");
+    expect(active()).toBe(after.element());
+  });
+
+  it("keeps a code block out of the Tab order that scrolls only after a resize", async () => {
+    const narrow = [...messages];
+    narrow[26] = message(26, "Nachricht 26\n```\n" + "x".repeat(60) + "\n```");
+    const { before, after, log, message: row } = await renderList(narrow);
+    const block = row(26).element().querySelector("pre")!;
+    expect(block.scrollWidth).toBeLessThanOrEqual(block.clientWidth);
+    // Narrower (a smaller window) by a bit that changes no row's height:
+    // the rows stay as they are, and no row is drawn or removed.
+    block.parentElement!.style.width = "200px";
+    await expect.poll(() => block.scrollWidth > block.clientWidth).toBe(true);
+    expect(
+      await tabStops(before.element(), after.element(), log.element()),
+    ).toEqual([row(29).element()]);
+  });
+
+  it("keeps following new messages after ↑ and ↓ only moved the focus", async () => {
+    const { before, log, message: row, rerender } = await renderList();
+    const list = log.element();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    before.element().focus();
+    // Within the rows in view: the list does not move.
+    await userEvent.keyboard("{Tab}{ArrowUp}{ArrowUp}{ArrowDown}{ArrowDown}");
+    expect(active()).toBe(row(29).element());
+    expect(gap(list)).toBeLessThanOrEqual(1);
+    await rerender([...messages, message(30)]);
+    await expect.element(row(30)).toBeInTheDocument();
+    await expect.poll(() => gap(list)).toBeLessThanOrEqual(1);
+    expect(active()).toBe(row(29).element());
+  });
+
+  it("stays in the history when ↑ scrolled the list up", async () => {
+    const { before, log, message: row, rerender } = await renderList();
+    const list = log.element();
+    before.element().focus();
+    await userEvent.keyboard("{Tab}");
+    for (let n = 28; n >= 10; n -= 1) await userEvent.keyboard("{ArrowUp}");
+    expect(active()).toBe(row(10).element());
+    const top = list.scrollTop;
+    expect(gap(list)).toBeGreaterThan(100);
+    const height = list.scrollHeight;
+    await rerender([...messages, message(30)]);
+    await expect.poll(() => list.scrollHeight).toBeGreaterThan(height);
+    expect(list.scrollTop).toBe(top);
+    expect(active()).toBe(row(10).element());
+  });
+
+  it("keeps focus in the list when the focused message is deleted", async () => {
+    const { before, log, message: row, rerender } = await renderList();
+    before.element().focus();
+    await userEvent.keyboard("{Tab}{ArrowUp}");
+    expect(active()).toBe(row(28).element());
+    await rerender(messages.filter((entry) => entry.id !== "m28"));
+    await expect.element(row(28)).not.toBeInTheDocument();
+    await expect.poll(() => log.element().contains(active())).toBe(true);
+    expect(log.element().querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+    expect(log.element().querySelector('[tabindex="0"]')).toBe(active());
+  });
+
+  it("moves the stop to a new message while focus has not been in the list", async () => {
+    const { before, after, log, message: row, rerender } = await renderList();
+    await expect.element(row(29)).toHaveAttribute("tabindex", "0");
+    await rerender([...messages, message(30)]);
+    await expect.element(row(30)).toHaveAttribute("tabindex", "0");
+    expect(log.element().querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+    expect(
+      await tabStops(before.element(), after.element(), log.element()),
+    ).toEqual([row(30).element()]);
+  });
+
+  it("takes Esc on a control back to its message, not to the page", async () => {
+    // The page marks the conversation read on an Esc no one else took
+    // (MessagePane): a prevented one.
+    const pageGot: boolean[] = [];
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") pageGot.push(!event.defaultPrevented);
+    };
+    window.addEventListener("keydown", onKey);
+    try {
+      const { before, message: row } = await renderList();
+      before.element().focus();
+      await userEvent.keyboard("{Tab}{ArrowUp}{ArrowRight}");
+      expect(active()).not.toBe(row(28).element());
+      await userEvent.keyboard("{Escape}");
+      expect(active()).toBe(row(28).element());
+      // On the message itself, Esc is the page's again.
+      await userEvent.keyboard("{Escape}");
+      expect(pageGot).toEqual([false, true]);
+    } finally {
+      window.removeEventListener("keydown", onKey);
+    }
+  });
+});

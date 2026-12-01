@@ -171,8 +171,8 @@ impl Prefs {
             ui_scale: UiScale::parse(&s("uiScale", "compact")),
             compact_rooms: b("compactRooms", d.compact_rooms),
             reduced_motion: b("reducedMotion", d.reduced_motion),
-            audio_input_id: s("audioInputId", ""),
-            audio_output_id: s("audioOutputId", ""),
+            audio_input_id: audio_device_id(s("audioInputId", "")),
+            audio_output_id: audio_device_id(s("audioOutputId", "")),
             video_input_id: s("videoInputId", ""),
             echo_cancellation: b("echoCancellation", d.echo_cancellation),
             noise_suppression: b("noiseSuppression", d.noise_suppression),
@@ -296,12 +296,37 @@ pub(crate) fn config_file(name: &str) -> Option<PathBuf> {
     crate::platform::paths::file(name)
 }
 
-fn load() -> Prefs {
+/// The id of the audio device stored as `stored` (GEL-492). libwebrtc's
+/// PulseAudio module cuts a device's name to 127 bytes, in the middle of a
+/// character too. Up to v0.14 the media core listed what was left of that
+/// character as one U+FFFD, after the 124 to 126 bytes before it and before
+/// the " (2)" of a repeated name; the core now drops it, so the id is the
+/// same without it. remove in v0.16
+fn audio_device_id(stored: String) -> String {
+    const KEPT_BYTES: std::ops::RangeInclusive<usize> = 124..=126;
+    let Some(at) = stored.find('\u{FFFD}') else {
+        return stored;
+    };
+    let rest = &stored[at + '\u{FFFD}'.len_utf8()..];
+    let numbered = rest
+        .strip_prefix(" (")
+        .and_then(|r| r.strip_suffix(')'))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if KEPT_BYTES.contains(&at) && (rest.is_empty() || numbered) {
+        format!("{}{rest}", &stored[..at])
+    } else {
+        stored
+    }
+}
+
+fn stored() -> Option<Value> {
     file()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .map(|v| Prefs::from_json(&v))
-        .unwrap_or_default()
+}
+
+fn load() -> Prefs {
+    stored().map(|v| Prefs::from_json(&v)).unwrap_or_default()
 }
 
 fn save(prefs: &Prefs) {
@@ -318,7 +343,20 @@ fn shared(ctx: &Context) -> Shared {
     if let Some(s) = ctx.data(|d| d.get_temp::<Shared>(id)) {
         return s;
     }
-    let s: Shared = Arc::new(Mutex::new(load()));
+    let stored = stored();
+    let prefs = stored.as_ref().map(Prefs::from_json).unwrap_or_default();
+    // Device ids stored as v0.14 listed them are kept as they are now, so
+    // that v0.16 no longer needs to read them (audio_device_id).
+    // remove in v0.16
+    if let Some(stored) = &stored {
+        let stored_id = |k: &str| stored.get(k).and_then(Value::as_str).unwrap_or_default();
+        if stored_id("audioInputId") != prefs.audio_input_id
+            || stored_id("audioOutputId") != prefs.audio_output_id
+        {
+            save(&prefs);
+        }
+    }
+    let s: Shared = Arc::new(Mutex::new(prefs));
     ctx.data_mut(|d| d.insert_temp(id, s.clone()));
     s
 }
@@ -396,6 +434,43 @@ mod tests {
         assert_eq!(partial.input_gain, 2.0);
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
+    }
+
+    /// GEL-492: a device whose name the media core of v0.14 cut inside a
+    /// character was stored with U+FFFD in its id, which no device has now.
+    /// remove in v0.16
+    #[test]
+    fn a_device_id_stored_with_a_cut_character_finds_its_device() {
+        let ascii = "Gelabber-".to_owned() + &"a".repeat(117);
+        assert_eq!(ascii.len(), 126);
+        let stored = json!({
+            "audioInputId": format!("{}\u{FFFD}", &ascii[..125]),
+            "audioOutputId": format!("{ascii}\u{FFFD} (2)"),
+        });
+        let p = Prefs::from_json(&stored);
+        assert_eq!(p.audio_input_id, &ascii[..125]);
+        assert_eq!(p.audio_output_id, format!("{ascii} (2)"));
+        // The core's id for such a device: valid UTF-8 up to the cut.
+        let umlaut = "Gelabber ".to_owned() + &"ü".repeat(60);
+        let listed = &umlaut[..125];
+        assert!(umlaut.is_char_boundary(125));
+        assert_eq!(audio_device_id(format!("{listed}\u{FFFD}")), listed);
+        // Other ids keep every character.
+        for kept in [
+            "",
+            "Built-in Audio Analog Stereo",
+            "USB Headset (2)",
+            "Lautsprecher (Büro) \u{FFFD}",
+            "{0.0.0.00000000}.{6f1c2c1a-6d8e-4bd8-9b6e-2f0e0a0c3f11}",
+        ] {
+            assert_eq!(audio_device_id(kept.to_owned()), kept);
+        }
+        let short = format!("{}\u{FFFD}", &ascii[..100]);
+        assert_eq!(audio_device_id(short.clone()), short, "no cut at 100 bytes");
+        let long = format!("{ascii}a\u{FFFD}");
+        assert_eq!(audio_device_id(long.clone()), long, "no cut at 127 bytes");
+        let other = format!("{}\u{FFFD} (USB)", &ascii[..125]);
+        assert_eq!(audio_device_id(other.clone()), other, "text after it");
     }
 
     /// GEL-28: the strong filter is kept; an unknown mode is Standard.
