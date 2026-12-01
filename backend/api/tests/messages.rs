@@ -391,7 +391,7 @@ async fn in_flight_send_rechecks_membership_after_the_writer_lock(pool: PgPool) 
             .await
     });
     // A send that read its access before the ban must not slip past it.
-    common::lock_waiters(&pool, 1).await;
+    common::lock_waiters(&pool, 1, || send.is_finished()).await;
     assert!(!send.is_finished(), "the send waits for the server's row");
     sqlx::query("DELETE FROM server_members WHERE server_id=$1 AND user_id=$2")
         .bind(server_id)
@@ -433,7 +433,7 @@ async fn in_flight_moderator_delete_rechecks_manage_messages(pool: PgPool) {
     let mut revoke = hold_server_row(&pool, server_id).await;
     let path = format!("/api/messages/{message}");
     let delete = tokio::spawn(async move { member.send(Method::DELETE, &path, None).await });
-    common::lock_waiters(&pool, 1).await;
+    common::lock_waiters(&pool, 1, || delete.is_finished()).await;
     assert!(
         !delete.is_finished(),
         "the delete waits for the server's row"
@@ -481,23 +481,8 @@ async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgP
     delivery::lock_channel(&mut blocker, channel).await.unwrap();
     let path = format!("/api/messages/{message}/previews");
     let removal = tokio::spawn(async move { owner.send(Method::DELETE, &path, None).await });
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity \
-                 WHERE datname = current_database() AND wait_event = 'advisory'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if waiting >= 1 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the removal waits on the channel lock");
+    // The removal waits on the channel lock.
+    common::advisory_waiters(&pool, 1, || removal.is_finished()).await;
     // The author's edit from another device, made under the lock the
     // removal waits for: it commits with the lock's release, before the
     // removal runs.
@@ -786,23 +771,11 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
     });
     let by_owner = tokio::spawn(async move { owner.send(Method::DELETE, &path, None).await });
     // Both have passed `message_for` once they wait on the lock.
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity \
-                 WHERE datname = current_database() AND wait_event = 'advisory'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if waiting >= 2 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    // Both deletes wait on the channel lock.
+    common::advisory_waiters(&pool, 2, || {
+        by_author.is_finished() || by_owner.is_finished()
     })
-    .await
-    .expect("both deletes wait on the channel lock");
+    .await;
     blocker.commit().await.unwrap();
     let by_author = by_author.await.unwrap();
     let by_owner = by_owner.await.unwrap();

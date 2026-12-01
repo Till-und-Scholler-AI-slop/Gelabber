@@ -379,7 +379,7 @@ async fn in_flight_reaction_rechecks_membership_after_the_writer_lock(pool: PgPo
     let path = path(&m, "😀");
     let reaction = tokio::spawn(async move { b.send(Method::PUT, &path, None).await });
     // A permission writer can hold the row while a request has already read old access.
-    common::lock_waiters(&pool, 1).await;
+    common::lock_waiters(&pool, 1, || reaction.is_finished()).await;
     assert!(
         !reaction.is_finished(),
         "the reaction waits for the server's row"
