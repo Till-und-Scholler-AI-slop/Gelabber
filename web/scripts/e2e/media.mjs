@@ -7,6 +7,7 @@ import {
   click,
   liveTiles,
   navigate,
+  openJoinAudio,
   snapshot,
   until,
   observe,
@@ -229,9 +230,13 @@ export async function progress(
   await waitForPath(() => snapshot(actor), relay);
   return { firstFrameMs, startedAt: start, watchedAt, first, last };
 }
+// Every scenario starts with an open microphone and headset, whatever the
+// one before it left for the next join (GEL-114).
 async function reset(f) {
-  for (const actor of [f.owner, f.member, f.watcher])
+  for (const actor of [f.owner, f.member, f.watcher]) {
     await navigate(actor, f.voicePath, f.base);
+    await openJoinAudio(actor);
+  }
 }
 async function begin(f) {
   await reset(f);
