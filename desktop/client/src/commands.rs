@@ -1011,16 +1011,28 @@ impl Client {
                     self.blocks_changed();
                 }
             }
-            Err((stage, error)) => self.update_pending(epoch, channel, nonce, |row| {
-                row.stage = stage;
-                row.uncertain = crate::store::send_uncertain(stage, &error);
-                // These ids may be taken (a lost bind) or were turned down:
-                // a retry uploads the files again.
-                if row.uncertain || crate::store::rejected_uploads(&error).is_some() {
-                    row.uploaded.clear();
+            Err((stage, error)) => {
+                let uncertain = crate::store::send_uncertain(stage, &error);
+                self.update_pending(epoch, channel, nonce, |row| {
+                    row.stage = stage;
+                    row.uncertain = uncertain;
+                    // These ids may be taken (a lost bind) or were turned
+                    // down: a retry uploads the files again.
+                    if row.uncertain || crate::store::rejected_uploads(&error).is_some() {
+                        row.uploaded.clear();
+                    }
+                    row.failed = Some(error);
+                });
+                // The server may have taken it and counted it against a
+                // message request (#563): the DM's fetch says.
+                let request = uncertain
+                    && self.with_state(|s| {
+                        s.epoch() == epoch && s.dm(channel).is_some_and(|d| d.request.is_some())
+                    });
+                if request {
+                    self.load_dm(channel);
                 }
-                row.failed = Some(error);
-            }),
+            }
         }
     }
 
