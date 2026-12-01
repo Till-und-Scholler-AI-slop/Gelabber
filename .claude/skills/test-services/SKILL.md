@@ -21,6 +21,22 @@ them with `&&` instead of starting them in an earlier call.
   `CREATE ROLE gelabber LOGIN CREATEDB PASSWORD 'gelabber'` and
   `createdb -O gelabber gelabber` as the `postgres` user.
 - Without MinIO the storage and avatar tests fail; the rest run.
+- One Postgres server per run: when another run (a second worktree, another
+  agent) may test at the same time, give this one its own server, for
+  example `docker run -d --name gelabber-test-postgres-<port> -p 127.0.0.1:<port>:5432 -e POSTGRES_USER=gelabber -e POSTGRES_PASSWORD=gelabber postgres:19.0-alpine3.24`
+  (the image of `deploy/compose/compose.yaml`), and export
+  `DATABASE_URL=postgres://gelabber:gelabber@127.0.0.1:<port>/gelabber`
+  after the script's lines; remove the container afterwards. `#[sqlx::test]`
+  names each test's database after the test's path alone, and database names
+  hold for the whole server: the second run of a test drops the database the
+  first run is still using. Another database in `DATABASE_URL` on the same
+  server does not prevent that; it only holds sqlx's list of test databases.
+- `cargo test` runs three tests of a binary at a time
+  (`backend/.cargo/config.toml`, GEL-429); `--test-threads` overrides it.
+  sqlx's harness shares 20 connections among the tests of a binary, each
+  test keeps up to 5 until it ends, and one that waits 30 s fails with
+  `PoolTimedOut`. `cargo nextest run`, as CI, runs each test in its own
+  process and is not limited (AGENTS.md, "Commands").
 - CI runs the tests in the native toolchain image (AGENTS.md, "Commands").
   Running `cargo test` directly works for `gelabber-api` and
   `gelabber-shared`. `gelabber-media` builds mediasoup's worker, which

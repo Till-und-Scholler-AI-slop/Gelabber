@@ -111,12 +111,22 @@ Rust workspace in `backend/` (`api`, `media`, `shared`), from `backend/`:
 - Tests run in the native toolchain image, as in CI. From the repo root, build
   it once with
   `docker build --target base --file backend/media/Dockerfile --tag gelabber-native-ci-toolchain:local .`,
-  then `sh backend/build/run-native-ci.sh test --locked --workspace --all-targets`
-  (CI runs the same binaries with `nextest run`, side by side).
+  then `sh backend/build/run-native-ci.sh test --locked --workspace --all-targets`.
+  `cargo test` runs three tests of a binary at a time, set in
+  `backend/.cargo/config.toml`: sqlx's test harness gives all tests of a
+  binary 20 connections, and with more tests at once they time out on a
+  loaded host (GEL-429). CI runs the same binaries with nextest, one process
+  per test and many side by side, which is faster: install it once with
+  `sh .github/workflows/scripts/install-nextest.sh`, then run `nextest run`
+  in place of `test`.
   They need Postgres, Redis and MinIO plus `DATABASE_URL`, `REDIS_URL`,
   `MINIO_ENDPOINT`, `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` (values in
   `backend/api/.env.example`); storage and avatar tests fail without the MinIO
-  ones. The database role needs `CREATEDB` for `sqlx::test`.
+  ones. The database role needs `CREATEDB` for `sqlx::test`. Runs at the same
+  time (other worktrees or agents) each need their own Postgres server: a
+  test's database is named after the test alone, so a second run of the same
+  test drops the first one's database, whatever database `DATABASE_URL`
+  names (skill `test-services`).
 
 Deployment tests need the PyYAML that `deploy/compose/tests/requirements.txt`
 pins, installed with a Python that has `pip` (Debian's needs `python3-pip`):
