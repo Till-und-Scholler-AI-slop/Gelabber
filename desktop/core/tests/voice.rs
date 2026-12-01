@@ -918,7 +918,8 @@ fn a_failed_device_switch_keeps_the_previous_device() {
 /// (GEL-492): desktop/native/tests/audio_device_list_test.cc lists devices
 /// from a fake module and checks that every name and id is valid UTF-8,
 /// which the JSON of `gm_audio_devices` carries unchanged, and finds its
-/// device, on every platform.
+/// device. It runs with PulseAudio's listing (the default device listed with
+/// its `default: ` prefix); Windows is covered by the `core-windows` build.
 #[test]
 fn a_device_with_a_long_name_is_listed_and_found_by_its_id() {
     run_host_test("audio_device_list_test", "the device listing");

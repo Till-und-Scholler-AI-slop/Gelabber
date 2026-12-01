@@ -186,13 +186,12 @@ const ADM_NAME_BYTES: usize = 127;
 /// `pactl list sinks` in the C locale. libwebrtc's PulseAudio module names
 /// a sink by its description, and the core numbers repeated names "(2)",
 /// "(3)" in the order the sound server lists them
-/// (`ListAudioDevices` in native/src/audio_devices.h); this repeats that.
+/// (`ListAudioDevices` in native/src/audio_device_list.h); this repeats that.
 ///
 /// The module keeps the first [`ADM_NAME_BYTES`] bytes of a description.
-/// Where that cuts through a character, the core reports the broken bytes
-/// as U+FFFD (`gm_audio_devices`), a name this cut at a character boundary
-/// never matches: such a device cannot be selected in the core either, and
-/// both the call and its cues stay on the default.
+/// Where that cuts through a character, the core drops the broken last
+/// character (`AudioDeviceText`, GEL-492), which is the cut at a character
+/// boundary this makes too.
 #[cfg(unix)]
 fn sink_named(listing: &str, device: &str) -> Option<String> {
     if device.is_empty() {
@@ -789,6 +788,19 @@ Sink #70
         let listed = "x".repeat(127);
         assert_eq!(sink_named(&listing, &listed).as_deref(), Some("long.sink"));
         assert_eq!(sink_named(&listing, &long), None);
+    }
+
+    /// GEL-492: the module's cut at 127 bytes falls inside the 64th "ü";
+    /// the core drops that half character, and so does this.
+    #[test]
+    fn a_description_cut_inside_a_character_is_matched_as_the_core_lists_it() {
+        let long = "ü".repeat(70);
+        let listing = format!("Sink #1\n\tName: umlaut.sink\n\tDescription: {long}\n");
+        let listed = "ü".repeat(63);
+        assert_eq!(
+            sink_named(&listing, &listed).as_deref(),
+            Some("umlaut.sink")
+        );
     }
 
     #[test]

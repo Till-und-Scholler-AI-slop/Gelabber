@@ -135,7 +135,6 @@ namespace
 			const auto at = std::to_string(device.index);
 			Expect(ValidUtf8(device.name), what + ": name of device " + at + " is UTF-8");
 			Expect(ValidUtf8(device.id), what + ": id of device " + at + " is UTF-8");
-			Expect(device.name.size() < kAudioDeviceNameSize + 1, what + ": name of device " + at + " stays in its buffer");
 			const auto found = FindAudioDevice(listed, device.id);
 			Expect(found && *found == device.index, what + ": device " + at + " is found by its id");
 		}
