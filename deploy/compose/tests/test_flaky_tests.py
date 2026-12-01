@@ -18,6 +18,8 @@ import tomllib
 import unittest
 from unittest import mock
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/flaky_tests.py'
 FIXTURE = Path(__file__).resolve().parent / 'fixtures/nextest-retry-junit.xml'
@@ -251,23 +253,29 @@ class Workflows(unittest.TestCase):
 
     def test_ci_retries_and_reads_each_workspace_report(self):
         # nextest writes its reports under <workspace>/target/nextest, also
-        # when CARGO_TARGET_DIR points elsewhere (run-native-ci.sh).
+        # when CARGO_TARGET_DIR points elsewhere (run-native-ci.sh, Windows).
+        # Each job that runs nextest summarises and uploads its own reports.
         cases = (('backend', '.github/workflows/ci.yml'), ('desktop', '.github/workflows/desktop-native.yml'))
         for workspace, workflow in cases:
             profiles = tomllib.loads((ROOT / workspace / '.config/nextest.toml').read_text())['profile']
-            text = (ROOT / workflow).read_text()
-            summary = re.search(r'flaky_tests\.py summary (.*)\n', text).group(1).split()
-            upload = text.split('- name: Upload the test report\n', 1)[1].split('\n      - name:', 1)[0]
-            used = sorted(set(re.findall(r'nextest run --profile (\S+) ', text)))
-            self.assertIn('ci', used)
-            for name in used:
-                with self.subTest(workspace=workspace, profile=name):
-                    profile = dict(profiles['ci'], **profiles[name])
-                    self.assertGreaterEqual(profile['retries'], 1)
-                    self.assertNotEqual(profile.get('flaky-result'), 'fail')
-                    report = f'{workspace}/target/nextest/{name}/{profile["junit"]["path"]}'
-                    self.assertIn(report, summary)
-                    self.assertIn(report, upload)
+            jobs = {job_id: job for job_id, job in yaml.safe_load((ROOT / workflow).read_text())['jobs'].items()
+                    if any('nextest run' in str(step.get('run', '')) for step in job.get('steps', []))}
+            self.assertTrue(jobs, workflow)
+            for job_id, job in jobs.items():
+                steps = job['steps']
+                runs = '\n'.join(str(step.get('run', '')) for step in steps)
+                summary = re.search(r'flaky_tests\.py summary (.*)', runs).group(1).split()
+                upload = next(step['with']['path'] for step in steps if step.get('name') == 'Upload the test report')
+                used = sorted(set(re.findall(r'nextest run --profile (\S+) ', runs)))
+                self.assertIn('ci', used)
+                for name in used:
+                    with self.subTest(job=job_id, profile=name):
+                        profile = dict(profiles['ci'], **profiles[name])
+                        self.assertGreaterEqual(profile['retries'], 1)
+                        self.assertNotEqual(profile.get('flaky-result'), 'fail')
+                        report = f'{workspace}/target/nextest/{name}/{profile["junit"]["path"]}'
+                        self.assertIn(report, summary)
+                        self.assertIn(report, upload)
 
     def test_push_runs_record_the_reports_of_both_workspaces(self):
         ci = (ROOT / '.github/workflows/ci.yml').read_text()
@@ -276,7 +284,7 @@ class Workflows(unittest.TestCase):
         self.assertIn('pattern: junit-*', job)
         self.assertIn('flaky_tests.py issues junit\n', job)
         self.assertIn("github.event_name == 'push'", job)
-        for name in ('junit-rust-${{ matrix.part }}', 'junit-desktop-linux'):
+        for name in ('junit-rust-${{ matrix.part }}', 'junit-desktop-linux', 'junit-desktop-windows'):
             self.assertIn(f'name: {name}\n', ci + (ROOT / '.github/workflows/desktop-native.yml').read_text())
 
 
