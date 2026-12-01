@@ -421,8 +421,12 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             let theme = Theme::of(ui.ctx());
             let page = ui.max_rect();
             ui.painter().rect_filled(page, 0.0, theme.c.bg);
-            // Gone: back to the list. Else the error, centred in `p-8`.
+            // Gone: say why and go back to the list (#519), which already
+            // dropped the DM. The answer is forgotten: opened again, the
+            // page waits for a new one. Else the error, centred in `p-8`.
             if gone {
+                app.toasts.notify(gelabber_i18n::dms::conversation_gone());
+                app.client.clear_op(format!("dm_load:{channel}"));
                 app.nav.replace("/d");
             } else if let Some(pending) = error {
                 let message = texts::load_dm();
@@ -603,15 +607,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         .as_ref()
         .and_then(crate::screens::shell::friends::outgoing_note)
         .map(|note| {
-            crate::text::Block::wrapped(
+            let block = crate::text::Block::wrapped(
                 ui,
                 &note,
                 crate::text::META.line_height(1.5),
                 c.muted,
                 page.width() - 32.0,
-            )
+            );
+            (block, note)
         });
-    let note_h = note.as_ref().map_or(0.0, |b| b.height() + 8.0);
+    let note_h = note.as_ref().map_or(0.0, |(b, _)| b.height() + 8.0);
     let composer_h = if incoming.is_some() || conv.closed.is_some() {
         crate::screens::shell::friends::BAR_HEIGHT
     } else {
@@ -735,12 +740,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             Vec::new()
         }
         (None, None) => {
-            if let Some(note) = &note {
-                ui.painter().rect_filled(
-                    Rect::from_min_size(composer_rect.min, vec2(page.width(), note_h)),
-                    0.0,
-                    c.bg,
+            if let Some((note, text)) = &note {
+                let rect = Rect::from_min_size(composer_rect.min, vec2(page.width(), note_h));
+                ui.painter().rect_filled(rect, 0.0, c.bg);
+                // `role="status"`: screen readers hear the count change.
+                let response = ui.interact(
+                    rect,
+                    egui::Id::unique("gelabber-request-note"),
+                    egui::Sense::hover(),
                 );
+                crate::widgets::announce(&response, egui::Role::Status, text);
                 note.paint(
                     ui.painter(),
                     pos2(composer_rect.left() + 16.0, composer_rect.top() + 4.0),
@@ -1808,6 +1817,181 @@ mod page_tests {
         assert!(api.saw(&format!("GET /dms/{DM}")));
         // The list still has Jonas.
         harness.get_by_label("Jonas");
+    }
+
+    /// The conversation is gone (its peer deleted their account): the page
+    /// says so in a toast and opens the list, which no longer has it
+    /// (`DmChannelPage`, #519). Opened again, the page goes by the server's
+    /// new answer, not by the one that closed it.
+    #[test]
+    fn a_gone_dm_says_why_and_opens_the_list() {
+        use crate::app::testkit::{wait_for_path, wait_until_idle};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _config = TempConfig::new("dm-gone");
+        let here = Arc::new(AtomicBool::new(false));
+        let found = here.clone();
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", p) if p == format!("/dms/{DM}") && found.load(Ordering::SeqCst) => {
+                Some(Reply::json(json!({
+                    "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                    "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null}
+                })))
+            }
+            ("GET", p) if p == format!("/dms/{DM}") => Some(Reply::error(404, "not_found")),
+            _ => dms(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/d/{DM}"));
+        wait_for_path(&mut harness, "/d");
+        wait_for_label(
+            &mut harness,
+            "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde.",
+        );
+        wait_until_idle(&mut harness);
+        // Forgotten, so an opening in the same frame cannot act on it.
+        let key = format!("dm_load:{DM}");
+        let kept = harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .client()
+            .with_state(|s| s.op(&key).is_some());
+        assert!(!kept, "the answer that closed the page is forgotten");
+        here.store(true, Ordering::SeqCst);
+        harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .navigate(&format!("/d/{DM}"));
+        crate::app::testkit::wait_for_text(&mut harness, "Nachricht an");
+        wait_until_idle(&mut harness);
+        assert_eq!(
+            harness.state_mut().app().expect("app").nav().route().path(),
+            format!("/d/{DM}"),
+        );
+    }
+
+    /// The user's own message request: each message the server took counts
+    /// down the note at once, before the DM's fetch confirms it, and the
+    /// last allowed one turns it into "Warte" (#563, GEL-97).
+    #[test]
+    fn a_sent_request_message_counts_down_at_once() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        use std::sync::{Arc, Condvar, Mutex};
+        let _config = TempConfig::new("dm-request-count");
+        let sent = Arc::new(AtomicI64::new(0));
+        // The DM's fetches after a send wait until the end of the test.
+        let hold = Arc::new((Mutex::new(true), Condvar::new()));
+        let (count, held) = (sent.clone(), hold.clone());
+        let dm = move |remaining: i64| {
+            json!({
+                "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null},
+                "request": {"incoming": false, "remaining": remaining}
+            })
+        };
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/dms") => Some(Reply::json(json!([dm(2)]))),
+            ("GET", p) if p == format!("/dms/{DM}") => {
+                if count.load(Ordering::SeqCst) > 0 {
+                    let (lock, ready) = &*held;
+                    let mut waiting = lock.lock().expect("hold");
+                    while *waiting {
+                        waiting = ready.wait(waiting).expect("hold");
+                    }
+                }
+                Some(Reply::json(dm(2 - count.load(Ordering::SeqCst))))
+            }
+            ("POST", p) if p == format!("/channels/{DM}/messages") => {
+                let body: serde_json::Value = serde_json::from_str(body).ok()?;
+                let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                Some(Reply::json(json!({
+                    "id": format!("00000000-0000-4000-8000-0000000002{n:02}"),
+                    "channel_id": DM,
+                    "author": {"id": crate::app::testkit::LENA, "name": "Lena", "avatar_url": null},
+                    "content": body["content"],
+                    "created_at": format!("2026-11-27T12:0{n}:00Z"),
+                    "edited_at": null,
+                    "revision": 1,
+                    "created_order": n,
+                    "nonce": body["nonce"],
+                })))
+            }
+            _ => dms(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/d/{DM}"));
+        wait_for_label(
+            &mut harness,
+            "Nachrichtenanfrage: Bis Jonas annimmt, gehen noch 2 Nachrichten, nur Text ohne Links.",
+        );
+        crate::app::testkit::click_node(&mut harness, "the composer", |h| {
+            h.query_by_label_contains("Nachricht an")
+                .map(crate::app::testkit::id_of)
+        });
+        harness.event(egui::Event::Text("Hallo Jonas".into()));
+        harness.key_press(egui::Key::Enter);
+        wait_for_label(
+            &mut harness,
+            "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
+        );
+        harness.event(egui::Event::Text("Noch eine".into()));
+        harness.key_press(egui::Key::Enter);
+        let full =
+            "Nachrichtenanfrage: Warte, bis Jonas annimmt. Mehr Nachrichten gehen erst danach.";
+        wait_for_label(&mut harness, full);
+        assert_eq!(sent.load(Ordering::SeqCst), 2);
+        // The fetches only confirm it.
+        *hold.0.lock().expect("hold") = false;
+        hold.1.notify_all();
+        crate::app::testkit::wait_until_idle(&mut harness);
+        harness.get_by_label(full);
+    }
+
+    /// A send into the user's message request whose answer was lost may
+    /// still have counted: the DM is fetched again and its note says what
+    /// the server counted (#563, GEL-97).
+    #[test]
+    fn a_lost_request_send_asks_the_server_what_counted() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let _config = TempConfig::new("dm-request-lost");
+        let saved = Arc::new(AtomicI64::new(0));
+        let count = saved.clone();
+        let dm = move |remaining: i64| {
+            json!({
+                "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null},
+                "request": {"incoming": false, "remaining": remaining}
+            })
+        };
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/dms") => Some(Reply::json(json!([dm(2)]))),
+            ("GET", p) if p == format!("/dms/{DM}") => {
+                Some(Reply::json(dm(2 - count.load(Ordering::SeqCst))))
+            }
+            // Saved, but the answer is a gateway's error.
+            ("POST", p) if p == format!("/channels/{DM}/messages") => {
+                count.fetch_add(1, Ordering::SeqCst);
+                Some(Reply::error(502, "internal"))
+            }
+            _ => dms(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/d/{DM}"));
+        wait_for_label(
+            &mut harness,
+            "Nachrichtenanfrage: Bis Jonas annimmt, gehen noch 2 Nachrichten, nur Text ohne Links.",
+        );
+        crate::app::testkit::click_node(&mut harness, "the composer", |h| {
+            h.query_by_label_contains("Nachricht an")
+                .map(crate::app::testkit::id_of)
+        });
+        harness.event(egui::Event::Text("Hallo Jonas".into()));
+        harness.key_press(egui::Key::Enter);
+        wait_for_label(
+            &mut harness,
+            "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
+        );
+        assert_eq!(saved.load(Ordering::SeqCst), 1);
     }
 
     /// The list did not load: the page fetches its DM anyway and shows the

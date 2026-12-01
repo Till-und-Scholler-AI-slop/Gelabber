@@ -729,6 +729,22 @@ impl State {
         })
     }
 
+    /// The server took the user's message into `channel`: a message
+    /// request of theirs counts down what may still go at once, before the
+    /// DM is fetched again (#563). True while `channel` is a request.
+    pub fn count_request_send(&mut self, channel: Uuid) -> bool {
+        if let Some(request) = self
+            .dms
+            .iter_mut()
+            .find(|d| d.id == channel)
+            .and_then(|d| d.request.as_mut())
+            .filter(|r| !r.incoming)
+        {
+            request.remaining = (request.remaining - 1).max(0);
+        }
+        self.dm(channel).is_some_and(|d| d.request.is_some())
+    }
+
     pub fn messages(&self, channel: Uuid) -> Option<&ChannelMessages> {
         self.channels.get(&channel)
     }
