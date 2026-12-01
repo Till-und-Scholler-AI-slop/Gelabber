@@ -399,6 +399,8 @@ pub struct GelabberApp {
     background: std::cell::Cell<egui::Color32>,
     /// The signed-in account and the language it was last seen with.
     account_locale: Option<(String, String)>,
+    /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
+    ctx: egui::Context,
 }
 
 impl GelabberApp {
@@ -444,12 +446,16 @@ impl GelabberApp {
             video_ready: false,
             background: std::cell::Cell::new(Theme::dark().c.bg),
             account_locale: None,
+            ctx: ctx.clone(),
         }
     }
 
     /// True while data or images are still loading.
     pub fn busy(&self) -> bool {
-        self.client.busy() || self.images.busy() || self.call.busy()
+        self.client.busy()
+            || self.images.busy()
+            || self.call.busy()
+            || crate::images::bundled_loading(&self.ctx)
     }
 
     pub fn nav(&self) -> &Nav {

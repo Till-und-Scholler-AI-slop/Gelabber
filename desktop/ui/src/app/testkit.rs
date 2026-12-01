@@ -647,9 +647,8 @@ pub fn launcher_with(
 const STILL_FRAMES: usize = 3;
 
 /// A wait that takes longer than this says on stderr what it waits for.
-/// It goes on waiting: on a busy machine one frame can take this long
-/// (the auth pages decode their artwork, some 0.6 s of CPU in a test
-/// build), and a wait that never ends is nextest's to stop
+/// It goes on waiting: on a busy machine a wait can take this long, and a
+/// wait that never ends is nextest's to stop
 /// (`slow-timeout` in desktop/.config/nextest.toml), with this note in
 /// the test's output (GEL-495).
 const NOTE_AFTER: Duration = Duration::from_secs(15);

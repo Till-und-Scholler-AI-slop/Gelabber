@@ -183,6 +183,8 @@ pub struct Launcher {
     prepare: Option<Prepare>,
     /// The page colour of the theme the setup screen last showed in.
     setup_bg: std::cell::Cell<Color32>,
+    /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
+    ctx: egui::Context,
 }
 
 impl Launcher {
@@ -208,6 +210,7 @@ impl Launcher {
             remember,
             prepare,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
+            ctx: cc.egui_ctx.clone(),
         };
         if let Some(server) = server {
             match server_origin(&server) {
@@ -247,6 +250,7 @@ impl Launcher {
             remember: Box::new(|_| {}),
             prepare: None,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
+            ctx: cc.egui_ctx.clone(),
         }
     }
 
@@ -263,6 +267,7 @@ impl Launcher {
             remember,
             prepare: None,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
+            ctx: cc.egui_ctx.clone(),
         }
     }
 
@@ -274,14 +279,16 @@ impl Launcher {
         }
     }
 
-    /// True while the app loads or an address is being checked.
+    /// True while the app loads, an address is being checked or the
+    /// sign-in pages' artwork decodes.
     pub fn busy(&self) -> bool {
         let probing = |p: &Option<Probe>| p.as_ref().is_some_and(|p| p.lock().is_none());
-        match &self.stage {
+        let stage = match &self.stage {
             Stage::App { app, probe, .. } => app.busy() || probing(probe),
             Stage::Setup(setup) => probing(&setup.probe),
             Stage::Retry(retry) => probing(&retry.probe),
-        }
+        };
+        stage || crate::images::bundled_loading(&self.ctx)
     }
 
     /// Whether the setup screen shows.

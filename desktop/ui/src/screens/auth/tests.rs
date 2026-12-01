@@ -406,6 +406,67 @@ fn the_column_is_centred_with_the_legal_links() {
     assert_eq!(place(&harness), (top, bottom));
 }
 
+/// Records the textures each frame's shapes draw with, the first frame
+/// too (the harness runs it while it is built).
+struct DrawnTextures(std::sync::Arc<parking_lot::Mutex<Vec<Vec<egui::TextureId>>>>);
+
+impl egui::Plugin for DrawnTextures {
+    fn debug_name(&self) -> &'static str {
+        "drawn-textures"
+    }
+
+    fn output_hook(&mut self, _: &egui::Context, output: &mut egui::FullOutput) {
+        fn collect(shape: &egui::Shape, into: &mut Vec<egui::TextureId>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, into)),
+                shape => into.push(shape.texture_id()),
+            }
+        }
+        let mut drawn = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut drawn);
+        }
+        self.0.lock().push(drawn);
+    }
+}
+
+/// The first page the app shows (the setup screen on a first start) draws
+/// at once without its artwork, which comes from the image worker and shows
+/// a few frames later: decoding it in the frame took some 0.6 s of CPU in a
+/// test build (GEL-498).
+#[test]
+fn the_first_page_draws_before_its_artwork_is_decoded() {
+    let _config = TempConfig::new("auth-artwork-worker");
+    let frames: std::sync::Arc<parking_lot::Mutex<Vec<Vec<egui::TextureId>>>> =
+        std::sync::Arc::default();
+    let recorder = frames.clone();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(4)
+        .build_eframe(move |cc| {
+            cc.egui_ctx.add_plugin(DrawnTextures(recorder.clone()));
+            crate::Launcher::setup(cc, None, None, Box::new(|_| {}))
+        });
+    crate::app::testkit::wait_until_idle(&mut harness);
+    let artwork = harness
+        .ctx
+        .tex_manager()
+        .read()
+        .allocated()
+        .find(|(_, meta)| meta.name == "community-banner")
+        .map(|(id, _)| *id)
+        .expect("the artwork was decoded");
+    let frames = frames.lock();
+    assert!(
+        !frames[0].contains(&artwork),
+        "the first frame drew the artwork: it was decoded on the UI thread"
+    );
+    assert!(
+        frames.last().expect("frames").contains(&artwork),
+        "the artwork shows once it arrived"
+    );
+}
+
 // ------------------------------------------------- sign-in with Google
 
 /// `GET /auth/providers` listing Google.
