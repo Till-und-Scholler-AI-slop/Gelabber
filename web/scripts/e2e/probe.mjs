@@ -339,7 +339,7 @@ export function instrument({ relay }) {
     }
     return stream;
   };
-  navigator.mediaDevices.getDisplayMedia = async () => {
+  navigator.mediaDevices.getDisplayMedia = async (constraints) => {
     state.displayCalls++;
     if (state.cancelNextCapture) {
       state.cancelNextCapture = false;
@@ -348,7 +348,30 @@ export function instrument({ relay }) {
         "NotAllowedError",
       );
     }
-    return canvasSource("display", state.displayCalls);
+    const stream = canvasSource("display", state.displayCalls);
+    // As a browser's picker: sound only when the app asks for it, which it
+    // does only with "Ton mitsenden" on (sharesSourceAudio).
+    if (constraints?.audio) {
+      const context = new window.AudioContext();
+      const destination = context.createMediaStreamDestination();
+      const oscillator = context.createOscillator();
+      oscillator.frequency.value = 440;
+      oscillator.connect(destination);
+      oscillator.start();
+      await context.resume();
+      const audio = destination.stream.getAudioTracks()[0];
+      const stop = audio.stop.bind(audio);
+      audio.stop = () => {
+        stop();
+        if (context.state !== "closed") {
+          oscillator.stop();
+          void context.close();
+        }
+      };
+      stream.addTrack(audio);
+      state.captures.at(-1).audio = audio;
+    }
+    return stream;
   };
 }
 export async function samplePublicationFlow({ kind }) {
@@ -952,14 +975,39 @@ export async function sample({ deadlineEpochMs } = {}) {
           t.track.readyState === "live" &&
           audioRtpTracks.get(t.pc)?.has(t.track.id),
       );
+      // A Live's sound (`sa`) counts apart from the microphones: paired
+      // when it shares its capture epoch with that publisher's Live video
+      // that arrives here (SOURCE_AUDIO.md, "Publish and pair").
+      const liveSound = incoming.filter((t) => t.sourceKind === "sa");
+      const selected = liveSound.filter(
+        (t) => t.publisher === state.expectedLivePublisher,
+      );
       return {
         perSource: (state.expectedAudioPublishers ?? []).map(
           (publisher) =>
-            incoming.filter((t) => t.publisher === publisher).length,
+            incoming.filter(
+              (t) => t.publisher === publisher && t.sourceKind !== "sa",
+            ).length,
         ),
         foreign: incoming.filter(
           (t) => !(state.expectedAudioPublishers ?? []).includes(t.publisher),
         ).length,
+        liveSound: {
+          selected: selected.length,
+          paired: selected.filter(
+            (sound) =>
+              sound.epoch != null &&
+              state.incomingTracks.some(
+                (t) =>
+                  t.publisher === sound.publisher &&
+                  t.sourceKind === "s" &&
+                  t.epoch === sound.epoch &&
+                  t.track.readyState === "live" &&
+                  t.pc.connectionState !== "closed",
+              ),
+          ).length,
+          foreign: liveSound.length - selected.length,
+        },
       };
     })(),
     watchVideoSources: (() => {
@@ -987,6 +1035,14 @@ export async function sample({ deadlineEpochMs } = {}) {
     heldVideoTracks: state.heldTracks.filter((t) => t.kind === "video").length,
     playback: [...state.mediaElements].map((el) => ({
       kind: el.tagName === "AUDIO" ? "audio" : "video",
+      // The element that plays a Live's sound (receivedAudio.ts), and
+      // whether its publisher is the one a scenario expects; only the
+      // comparison leaves the page.
+      liveSound: el.getAttribute?.("data-source-audio") === "s",
+      livePublisher:
+        el.getAttribute?.("data-source-audio") === "s"
+          ? el.getAttribute("data-publisher") === state.expectedLivePublisher
+          : null,
       paused: el.paused,
       muted: el.muted,
       volume: el.volume,
@@ -1013,6 +1069,8 @@ export async function sample({ deadlineEpochMs } = {}) {
       state: c.track.readyState,
       muted: c.track.muted,
       colors: c.colors,
+      // A display capture's sound, when the app asked for one.
+      audio: c.audio?.readyState ?? null,
     })),
     sockets: state.sockets.map((s) => ({
       plane: s.plane,

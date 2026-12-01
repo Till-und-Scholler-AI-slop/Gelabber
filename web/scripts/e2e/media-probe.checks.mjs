@@ -929,3 +929,210 @@ test("the publisher's timeline holds each layer's frames, key frames and request
     },
   ]);
 });
+
+function displayFixture() {
+  const contexts = [];
+  class Track {
+    readyState = "live";
+    constructor(kind) {
+      this.kind = kind;
+    }
+    stop() {
+      this.readyState = "ended";
+    }
+  }
+  class Stream {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+    getVideoTracks() {
+      return this.tracks.filter((t) => t.kind === "video");
+    }
+    getAudioTracks() {
+      return this.tracks.filter((t) => t.kind === "audio");
+    }
+    addTrack(track) {
+      this.tracks.push(track);
+    }
+  }
+  class AudioContext {
+    state = "suspended";
+    constructor() {
+      this.oscillator = {
+        frequency: {},
+        connect: () => {},
+        start: () => {},
+        stop: () => {
+          this.oscillator.stopped = true;
+        },
+      };
+      contexts.push(this);
+    }
+    createMediaStreamDestination() {
+      return { stream: new Stream([new Track("audio")]) };
+    }
+    createOscillator() {
+      return this.oscillator;
+    }
+    async resume() {
+      this.state = "running";
+    }
+    async close() {
+      this.state = "closed";
+    }
+  }
+  const window = {
+    RTCPeerConnection: class {},
+    WebSocket: class {},
+    AudioContext,
+    location: { href: "http://127.0.0.1/" },
+    HTMLMediaElement: class {
+      play() {
+        return Promise.resolve();
+      }
+    },
+  };
+  const navigator = { mediaDevices: { getUserMedia: async () => {} } };
+  runInContext(
+    `(${instrument.toString()})({relay:false})`,
+    createContext({
+      window,
+      navigator,
+      URL,
+      setInterval: () => 0,
+      clearInterval: () => {},
+      document: {
+        createElement: () => ({
+          getContext: () => ({ fillRect: () => {} }),
+          captureStream: () => new Stream([new Track("video")]),
+        }),
+      },
+    }),
+  );
+  return { window, navigator, contexts };
+}
+
+test("the Live fixture carries sound only when the app asks for it, and stopping it ends the oscillator", async () => {
+  const { window, navigator, contexts } = displayFixture();
+  const silent = await navigator.mediaDevices.getDisplayMedia({
+    audio: false,
+    video: true,
+  });
+  assert.equal(silent.getAudioTracks().length, 0);
+  assert.equal(contexts.length, 0);
+  assert.equal(window.__e2e.captures.at(-1).audio, undefined);
+  const sound = await navigator.mediaDevices.getDisplayMedia({
+    audio: { echoCancellation: false },
+    video: true,
+  });
+  const [audio] = sound.getAudioTracks();
+  assert.equal(sound.getVideoTracks().length, 1);
+  assert.equal(audio.readyState, "live");
+  assert.equal(contexts[0].state, "running");
+  assert.equal(window.__e2e.captures.at(-1).audio, audio);
+  audio.stop();
+  assert.equal(audio.readyState, "ended");
+  assert.equal(contexts[0].oscillator.stopped, true);
+  assert.equal(contexts[0].state, "closed");
+});
+
+test("a Live's sound counts apart from the microphones, paired to its publisher's Live video by capture epoch", async () => {
+  const connection = {
+    connectionState: "connected",
+    iceConnectionState: "connected",
+    getStats: async () => report,
+    getTransceivers: () => [],
+    getSenders: () => [],
+    getReceivers: () => [],
+    localDescription: null,
+  };
+  const track = (id, kind = "audio") => ({ id, kind, readyState: "live" });
+  const source = (id, publisher, sourceKind, epoch) => ({
+    pc: connection,
+    track: track(id, sourceKind === "s" ? "video" : "audio"),
+    publisher,
+    sourceKind,
+    epoch,
+  });
+  const incomingTracks = [
+    source("owner-mic", "owner", "a"),
+    source("member-mic", "member", "a"),
+    source("owner-live", "owner", "s", "e1"),
+    source("owner-sound", "owner", "sa", "e1"),
+  ];
+  let report;
+  const received = () =>
+    new Map(
+      incomingTracks.map((t, i) => [
+        String(i),
+        {
+          type: "inbound-rtp",
+          kind: t.track.kind,
+          trackIdentifier: t.track.id,
+          packetsReceived: 5,
+        },
+      ]),
+    );
+  const element = (attributes) => ({
+    tagName: "AUDIO",
+    paused: false,
+    muted: false,
+    volume: 1,
+    srcObject: {
+      getAudioTracks: () => [track(Math.random().toString())],
+      getVideoTracks: () => [],
+    },
+    getAttribute: (name) => attributes[name] ?? null,
+  });
+  const state = {
+    peers: [connection],
+    incomingTracks,
+    expectedAudioPublishers: ["owner", "member"],
+    expectedLivePublisher: "owner",
+    mediaElements: new Set([
+      element({ "data-voice": "owner" }),
+      element({ "data-source-audio": "s", "data-publisher": "owner" }),
+    ]),
+    heldTracks: [],
+    voiceRoster: [],
+    sockets: [],
+    captures: [],
+    renderedVideos: new WeakMap(),
+  };
+  const context = createContext({
+    window: { __e2e: state },
+    document: { querySelectorAll: () => [] },
+  });
+  const read = () => {
+    report = received();
+    return runInContext(`(${sample.toString()})()`, context);
+  };
+  const paired = await read();
+  assert.deepEqual([...paired.roomAudio.perSource], [1, 1]);
+  assert.equal(paired.roomAudio.foreign, 0);
+  assert.deepEqual(
+    { ...paired.roomAudio.liveSound },
+    { selected: 1, paired: 1, foreign: 0 },
+  );
+  // Arrays made in the page's context: compared as JSON.
+  assert.equal(
+    JSON.stringify(paired.playback.map((p) => [p.liveSound, p.livePublisher])),
+    JSON.stringify([
+      [false, null],
+      [true, true],
+    ]),
+  );
+  // The sound of an earlier capture is not paired to the current Live.
+  incomingTracks[3].epoch = "e0";
+  const stale = await read();
+  assert.equal(stale.roomAudio.liveSound.paired, 0);
+  // Another publisher's Live sound is foreign, and its element says so.
+  incomingTracks[3].epoch = "e1";
+  state.expectedLivePublisher = "member";
+  const foreign = await read();
+  assert.deepEqual(
+    { ...foreign.roomAudio.liveSound },
+    { selected: 0, paired: 0, foreign: 1 },
+  );
+  assert.equal(foreign.playback[1].livePublisher, false);
+});
