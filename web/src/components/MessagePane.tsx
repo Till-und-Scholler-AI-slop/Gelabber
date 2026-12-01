@@ -676,7 +676,7 @@ export function MessagePane({
   );
 }
 
-function MessageList({
+export function MessageList({
   active,
   channelId,
   items,
