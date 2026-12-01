@@ -286,6 +286,92 @@ fn remaining(state: &ComposerState, input: &ComposerInput) -> i64 {
     CONTENT_MAX - wire.replace("\r\n", "\n").chars().count() as i64
 }
 
+/// GEL-483 (`forwardTypingToComposer`): whether the keys of this frame type
+/// into the composer, which is not focused. Only while nothing has the
+/// keyboard and no dialog, overlay or menu is open, and only when every key
+/// types text (`typesText`) and reaches the composer untouched: a key that
+/// the shell, Kino or a row used first stays theirs.
+fn takes_typing(ctx: &egui::Context) -> bool {
+    if ctx.memory(|m| m.focused().is_some())
+        || crate::widgets::modal::any_open(ctx)
+        || crate::screens::shell::dialog_open(ctx)
+        || crate::screens::shell::overlays::is_open(ctx)
+        || crate::widgets::popover::any_open(ctx)
+    {
+        return false;
+    }
+    let ptt = crate::screens::voice::page::window_ptt(ctx);
+    ctx.input(|i| typed_only(&i.raw.events, &i.events, i.modifiers, ptt))
+}
+
+/// Whether `events`, what is left of this frame's `raw` events, are only
+/// whole characters typed (`typesText`): each key press with the text it
+/// typed, one character that is not white space (Space keeps its meaning),
+/// without Strg, Alt or ⌘ (Alt Gr, which Windows reports as Strg+Alt, types),
+/// not held down and not the push-to-talk key. Nothing of them was taken,
+/// and there is no input method composition in them.
+fn typed_only(
+    raw: &[egui::Event],
+    events: &[egui::Event],
+    modifiers: egui::Modifiers,
+    ptt: Option<crate::screens::settings::media::WindowKey>,
+) -> bool {
+    use egui::Event;
+    let keys = |events: &[Event]| -> Vec<Event> {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::Key { .. }
+                        | Event::Text(_)
+                        | Event::Ime(_)
+                        | Event::Paste(_)
+                        | Event::Copy
+                        | Event::Cut
+                )
+            })
+            .cloned()
+            .collect()
+    };
+    let raw = keys(raw);
+    if raw != keys(events) {
+        return false;
+    }
+    let types = |m: egui::Modifiers| !m.mac_cmd && (m.ctrl == m.alt) && (m.command == m.ctrl);
+    let one_char = |text: &str| {
+        let mut chars = text.chars();
+        matches!((chars.next(), chars.next()), (Some(c), None) if !c.is_whitespace())
+    };
+    let mut typed = false;
+    let mut events = raw.iter();
+    while let Some(event) = events.next() {
+        match event {
+            Event::Key { pressed: false, .. } => {}
+            Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                repeat,
+                modifiers,
+            } => {
+                let held = crate::screens::voice::page::ptt_of(ptt, *key, *physical_key);
+                if *repeat || held == Some(*key) || !types(*modifiers) {
+                    return false;
+                }
+                match events.next() {
+                    Some(Event::Text(text)) if one_char(text) => typed = true,
+                    _ => return false,
+                }
+            }
+            // A character without a key egui names.
+            Event::Text(text) if one_char(text) && types(modifiers) => typed = true,
+            _ => return false,
+        }
+    }
+    typed
+}
+
 /// Draws the composer at the bottom of `pane` (its `height()` tall).
 pub fn show(
     ui: &mut Ui,
@@ -803,6 +889,10 @@ pub fn show(
         job.keep_trailing_whitespace = true;
         ui.fonts_mut(|f| f.layout_job(job))
     };
+    if !focused && takes_typing(ui.ctx()) {
+        // Before the field runs: it types the letter in this same frame.
+        ui.memory_mut(|m| m.request_focus(edit_id));
+    }
     let before = state.draft.clone();
     let output = ui
         .scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
@@ -1564,6 +1654,253 @@ mod tests {
         assert_eq!(tall(&long, 900.0) - one, 450.0 - 34.0);
         // Never under the phone's 160px.
         assert_eq!(tall(&long, 240.0) - one, 160.0 - 34.0);
+    }
+
+    /// A key pressed with the text it types, in one frame, as egui-winit
+    /// sends them; `None` for a character without a key egui names.
+    fn press(
+        harness: &mut egui_kittest::Harness<'_>,
+        key: Option<egui::Key>,
+        modifiers: egui::Modifiers,
+        text: &str,
+    ) {
+        let events = &mut harness.input_mut().events;
+        if let Some(key) = key {
+            events.push(egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+        }
+        events.push(egui::Event::Text(text.into()));
+        harness.run_steps(2);
+        if let Some(key) = key {
+            harness.input_mut().events.push(egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: false,
+                repeat: false,
+                modifiers,
+            });
+            harness.run_steps(2);
+        }
+    }
+
+    /// The composer beside another text field (`other`, while it is
+    /// shown), under a dialog while `covered` holds; before the composer
+    /// a part of the page takes the key `taken` (as Kino takes K).
+    struct Beside<'a> {
+        state: &'a std::cell::RefCell<ComposerState>,
+        other: &'a std::cell::RefCell<Option<String>>,
+        covered: &'a std::cell::Cell<bool>,
+        taken: Option<egui::Key>,
+    }
+
+    fn beside<'a>(b: Beside<'a>, members: &'a [Member]) -> egui_kittest::Harness<'a> {
+        egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 400.0))
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                if let Some(key) = b.taken {
+                    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+                }
+                if let Some(text) = b.other.borrow_mut().as_mut() {
+                    let field =
+                        ui.add(egui::TextEdit::singleline(text).id(egui::Id::unique("other")));
+                    let _ = field.accessible_name("Suche");
+                }
+                let input = input_for(members, 400.0);
+                let pane = ui.max_rect();
+                show(ui, pane, &mut b.state.borrow_mut(), &input);
+                if b.covered.get() {
+                    egui::Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
+                        ui.label("Dialog");
+                    });
+                }
+            })
+    }
+
+    const FIELD: &str = "Nachricht an #allgemein";
+
+    /// GEL-483: a letter typed while nothing has the keyboard moves it into
+    /// the composer and lands there, the first one too; also after Esc took
+    /// the keyboard out of it.
+    #[test]
+    fn a_letter_typed_while_nothing_has_the_keyboard_lands_in_the_composer() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        harness.run_steps(2);
+        assert!(!harness.get_by_label(FIELD).is_focused());
+        press(
+            &mut harness,
+            Some(egui::Key::H),
+            egui::Modifiers::SHIFT,
+            "H",
+        );
+        assert_eq!(state.borrow().draft, "H");
+        assert!(harness.get_by_label(FIELD).is_focused());
+        typed(&mut harness, "allo");
+        key(&mut harness, egui::Key::Escape);
+        assert!(!harness.get_by_label(FIELD).is_focused());
+        press(
+            &mut harness,
+            Some(egui::Key::Num1),
+            egui::Modifiers::NONE,
+            "1",
+        );
+        assert_eq!(state.borrow().draft, "Hallo1");
+        assert!(harness.get_by_label(FIELD).is_focused());
+    }
+
+    /// GEL-483: Alt Gr types (Windows reports it as Strg+Alt), and so does a
+    /// character without a key egui names.
+    #[test]
+    fn alt_gr_and_unnamed_characters_land_in_the_composer() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        harness.run_steps(2);
+        let alt_gr = egui::Modifiers {
+            alt: true,
+            ctrl: true,
+            command: true,
+            ..egui::Modifiers::NONE
+        };
+        press(&mut harness, Some(egui::Key::Q), alt_gr, "@");
+        assert_eq!(state.borrow().draft, "@");
+        key(&mut harness, egui::Key::Escape);
+        assert!(!harness.get_by_label(FIELD).is_focused());
+        press(&mut harness, None, egui::Modifiers::NONE, "ß");
+        assert_eq!(state.borrow().draft, "@ß");
+    }
+
+    /// GEL-483: Space keeps its meaning, keys with Strg, Alt or ⌘ are not
+    /// taken, nor is a held key or what an input method still composes.
+    #[test]
+    fn space_shortcuts_and_compositions_stay_out_of_the_composer() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        harness.run_steps(2);
+        press(
+            &mut harness,
+            Some(egui::Key::Space),
+            egui::Modifiers::NONE,
+            " ",
+        );
+        press(&mut harness, Some(egui::Key::A), egui::Modifiers::ALT, "a");
+        press(
+            &mut harness,
+            Some(egui::Key::A),
+            egui::Modifiers::COMMAND,
+            "a",
+        );
+        press(
+            &mut harness,
+            Some(egui::Key::A),
+            egui::Modifiers::MAC_CMD,
+            "a",
+        );
+        // Held down (egui tells the repeat from the key still being down).
+        let down = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: Some(egui::Key::A),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness.input_mut().events.push(down.clone());
+        harness.run_steps(2);
+        harness
+            .input_mut()
+            .events
+            .extend([down, egui::Event::Text("a".into())]);
+        harness.run_steps(2);
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: "か".into(),
+                active_range_chars: None,
+            }));
+        harness.run_steps(2);
+        harness.input_mut().events.extend([
+            egui::Event::Ime(egui::ImeEvent::Commit("漢".into())),
+            egui::Event::Text("a".into()),
+        ]);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "");
+        assert!(!harness.get_by_label(FIELD).is_focused());
+    }
+
+    /// GEL-483: nothing moves under a dialog or out of another field, and
+    /// a key the page used first (Kino's K) stays there.
+    #[test]
+    fn a_dialog_another_field_or_a_used_key_keeps_the_letter() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let other = std::cell::RefCell::new(Some(String::new()));
+        let covered = std::cell::Cell::new(true);
+        let mut harness = beside(
+            Beside {
+                state: &state,
+                other: &other,
+                covered: &covered,
+                taken: Some(egui::Key::K),
+            },
+            &members,
+        );
+        harness.run_steps(2);
+        press(&mut harness, Some(egui::Key::A), egui::Modifiers::NONE, "a");
+        assert_eq!(state.borrow().draft, "", "under the dialog");
+        covered.set(false);
+        harness.run_steps(2);
+        harness
+            .ctx
+            .memory_mut(|m| m.request_focus(egui::Id::unique("other")));
+        harness.run_steps(2);
+        press(&mut harness, Some(egui::Key::A), egui::Modifiers::NONE, "a");
+        assert_eq!(state.borrow().draft, "", "another field has the keyboard");
+        assert_eq!(other.borrow().as_deref(), Some("a"));
+        // The other field goes; nothing has the keyboard now.
+        *other.borrow_mut() = None;
+        harness
+            .ctx
+            .memory_mut(|m| m.surrender_focus(egui::Id::unique("other")));
+        harness.run_steps(2);
+        press(&mut harness, Some(egui::Key::K), egui::Modifiers::NONE, "k");
+        assert_eq!(state.borrow().draft, "", "the page took K");
+        assert!(!harness.get_by_label(FIELD).is_focused());
+        press(&mut harness, Some(egui::Key::B), egui::Modifiers::NONE, "b");
+        assert_eq!(state.borrow().draft, "b");
+    }
+
+    /// GEL-483: the push-to-talk key is not typed into the composer.
+    #[test]
+    fn the_push_to_talk_key_stays_out_of_the_composer() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let _config = crate::platform::paths::testing::TempConfig::new("ptt-typing");
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        crate::screens::settings::prefs::update(&harness.ctx, |p| {
+            p.voice_input = "ptt".into();
+            p.ptt_key = "KeyV".into();
+            p.ptt_key_label = "V".into();
+        });
+        harness.run_steps(2);
+        press(&mut harness, Some(egui::Key::V), egui::Modifiers::NONE, "v");
+        assert_eq!(state.borrow().draft, "");
+        assert!(!harness.get_by_label(FIELD).is_focused());
+        press(&mut harness, Some(egui::Key::W), egui::Modifiers::NONE, "w");
+        assert_eq!(state.borrow().draft, "w");
     }
 
     /// GEL-143: an opened conversation's composer takes the keyboard, once

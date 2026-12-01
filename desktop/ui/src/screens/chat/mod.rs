@@ -2220,6 +2220,52 @@ mod page_tests {
         );
     }
 
+    /// GEL-483: after Esc took the keyboard out of the composer, the next
+    /// letter typed lands in it again, in the app with its shell around it;
+    /// the shell's Alt+↓ still moves to the next channel.
+    #[test]
+    fn a_letter_typed_after_escape_lands_in_the_composer() {
+        let (_config, api) = writable("type-to-composer");
+        let home = crate::app::testkit::HOME;
+        let allgemein = crate::app::testkit::ALLGEMEIN;
+        let mut harness = launcher(&api, &format!("/s/{home}/c/{allgemein}"));
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(4);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        assert!(!harness.get_by_label("Nachricht an #allgemein").is_focused());
+        harness.input_mut().events.extend([
+            egui::Event::Key {
+                key: egui::Key::H,
+                physical_key: Some(egui::Key::H),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            },
+            egui::Event::Text("H".into()),
+        ]);
+        harness.run_steps(2);
+        assert!(harness.get_by_label("Nachricht an #allgemein").is_focused());
+        let drafts = |harness: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            crate::screens::chat::chat_state(&harness.ctx)
+                .lock()
+                .composers
+                .values()
+                .map(|c| c.draft.clone())
+                .filter(|draft| !draft.is_empty())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drafts(&harness), ["H"]);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowDown);
+        crate::app::testkit::wait_until(&mut harness, "the next channel", |h| {
+            h.state_mut().app().expect("app").nav().route().path()
+                != format!("/s/{home}/c/{allgemein}")
+        });
+        assert_eq!(drafts(&harness), ["H"], "Alt+↓ typed nothing");
+    }
+
     /// A picker left open closes with its page: back (Alt+←) and forward
     /// again find the composer without it, the draft kept.
     #[test]
