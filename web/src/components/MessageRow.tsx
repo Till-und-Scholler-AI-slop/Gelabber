@@ -184,14 +184,22 @@ function MessageRowContent({
   );
   const rowRef = useRef<HTMLDivElement>(null);
   const editOpener = useRef<HTMLElement | null>(null);
+  // The edit button is not drawn while the editor is open, so the one that
+  // opened it is gone by then: the ref finds the one drawn again.
+  const editButton = useRef<HTMLButtonElement>(null);
+  const openedFromEditButton = useRef(false);
   const restoreEditFocus = useRef(false);
   useLayoutEffect(() => {
     if (!editing && restoreEditFocus.current) {
       restoreEditFocus.current = false;
       const opener = editOpener.current;
-      (opener?.isConnected ? opener : rowRef.current)?.focus({
-        preventScroll: true,
-      });
+      const target =
+        openedFromEditButton.current && editButton.current
+          ? editButton.current
+          : opener?.isConnected
+            ? opener
+            : rowRef.current;
+      target?.focus({ preventScroll: true });
     }
   }, [editing]);
   const finishEditing = () => {
@@ -204,6 +212,8 @@ function MessageRowContent({
     // Back to the edit button afterwards, or to the row when the edit came
     // from the action sheet.
     const active = document.activeElement;
+    openedFromEditButton.current =
+      active !== null && active === editButton.current;
     editOpener.current =
       active instanceof HTMLElement && rowRef.current?.contains(active)
         ? active
@@ -363,7 +373,11 @@ function MessageRowContent({
         </IconButton>
       ) : null}
       {showEdit ? (
-        <IconButton label={t("row.editLabel")} onClick={startEdit}>
+        <IconButton
+          buttonRef={editButton}
+          label={t("row.editLabel")}
+          onClick={startEdit}
+        >
           <PencilIcon size={14} />
         </IconButton>
       ) : null}
