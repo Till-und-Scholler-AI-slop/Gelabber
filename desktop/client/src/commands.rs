@@ -992,10 +992,11 @@ impl Client {
                 let request = self
                     .write_in(epoch, |s| {
                         s.apply_message(message);
-                        s.dm(channel).is_some_and(|d| d.request.is_some())
+                        s.count_request_send(channel)
                     })
                     .unwrap_or(false);
-                // A message request counts down what may still go (#563).
+                // A message request counts down what may still go (#563):
+                // the store did at once, the fetch confirms it.
                 if request {
                     self.load_dm(channel);
                 }
