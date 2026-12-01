@@ -22,7 +22,13 @@ import { altTextOf } from "./altText.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { refreshReplyTarget } from "./replyTarget.ts";
 import { refreshBlocks } from "../blocks/queries.ts";
-import { scopeGeneration, stampHolds, takeStamp } from "../auth/scope.ts";
+import { countRequestSend } from "../dms/queries.ts";
+import {
+  scopeGeneration,
+  stampHolds,
+  takeStamp,
+  type ScopeStamp,
+} from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
@@ -694,9 +700,30 @@ function blockedPeer(error: unknown): boolean {
 
 export function useSendMessage(channelId: string, author: MessageAuthor) {
   const client = useQueryClient();
-  return useMutation({
+  return useMutation(sendMessageOptions(client, channelId, author));
+}
+
+export function sendMessageOptions(
+  client: QueryClient,
+  channelId: string,
+  author: MessageAuthor,
+) {
+  return {
     onMutate: () => takeStamp(),
-    onSettled: (_result, error, _input, stamp) => {
+    // Only a send the server took counts against a message request.
+    onSuccess: (
+      _message: Message,
+      _input: SendInput & { attemptId?: string },
+      stamp: ScopeStamp | undefined,
+    ) => {
+      if (stampHolds(stamp)) countRequestSend(client, stamp, channelId);
+    },
+    onSettled: (
+      _result: Message | undefined,
+      error: Error | null,
+      _input: SendInput & { attemptId?: string },
+      stamp: ScopeStamp | undefined,
+    ) => {
       if (!stampHolds(stamp)) return;
       void refreshChatWorkflows(client, stamp, channelId);
       if (blockedPeer(error)) void refreshBlocks(client, stamp.userId);
@@ -706,8 +733,8 @@ export function useSendMessage(channelId: string, author: MessageAuthor) {
     retry: false,
     // Paused offline, the attempt would not even show its row; it waits
     // for the network itself instead.
-    networkMode: "always",
-  });
+    networkMode: "always" as const,
+  };
 }
 
 // A per-row token also covers a delete whose optimistic row is absent.

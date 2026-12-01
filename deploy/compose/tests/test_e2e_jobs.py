@@ -1,6 +1,7 @@
 """Which jobs of e2e-extended.yml a push starts, and the outcome its issue
 reports (.github/workflows/scripts/e2e_jobs.py, GEL-376)."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -41,6 +42,10 @@ class Plan(unittest.TestCase):
                 ('.github/workflows/scripts/start-minio.sh', both),
                 ('.github/workflows/scripts/playwright-browsers.sh', both),
                 ('.github/workflows/scripts/previous_release.sh', desktop),
+                ('.github/workflows/scripts/e2e-faults.sh', faults),
+                ('.github/workflows/scripts/e2e-server-checks.sh', faults),
+                ('.github/workflows/scripts/e2e-pwa-smoke.sh', faults),
+                ('.github/workflows/scripts/upgrade-from.sh', set()),
                 ('deploy/compose/compose.yaml', both),
                 ('docs/README.md', set()),
                 ('deploy/backup.sh', set()),
@@ -133,8 +138,95 @@ class Outcome(unittest.TestCase):
         # It only reads, so every run shows it; only the issue is for pushes.
         self.assertEqual(jobs['outcome']['if'], '${{ !cancelled() }}')
         self.assertEqual(jobs['report']['needs'], 'outcome')
-        step = jobs['report']['steps'][0]
+        step = next(step for step in jobs['report']['steps'] if 'run' in step)
         self.assertEqual(step['env']['RESULT'], '${{ needs.outcome.outputs.result }}')
+        self.assertEqual(step['run'], 'python3 .github/workflows/scripts/e2e_jobs.py report "$RESULT"')
+
+
+# `gh issue list` answers from ISSUES (JSON) as gh does: only the --state
+# asked for (gh's default is open), only titles containing the
+# `in:title "<phrase>"` search, only the --json fields. Every other call is
+# recorded.
+FAKE_GH = r'''#!/usr/bin/env python3
+import json, os, re, sys
+args = sys.argv[1:]
+if args[:2] == ['issue', 'list']:
+    flags = dict(zip(args[2::2], args[3::2]))
+    state = flags.get('--state', 'open')
+    phrase = re.fullmatch(r'in:title "([^"]*)"', flags.get('--search', ''))
+    if state not in ('open', 'closed', 'all') or not phrase or '--json' not in flags:
+        sys.exit(f'stand-in gh: unexpected issue list {args}')
+    fields = flags['--json'].split(',')
+    print(json.dumps([{field: issue[field] for field in fields}
+                      for issue in json.loads(os.environ['ISSUES'])
+                      if state in ('all', issue['state'])
+                      and phrase[1].lower() in issue['title'].lower()]))
+    sys.exit(0)
+with open(os.environ['CALLS'], 'a') as calls:
+    calls.write(json.dumps(args) + '\n')
+'''
+
+
+class Report(unittest.TestCase):
+    """`report <outcome>` with a stand-in gh: what it does to the branch's
+    issue, without writing a real one."""
+
+    def report(self, outcome, *issues):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / 'gh').write_text(FAKE_GH)
+        (tmp / 'gh').chmod(0o755)
+        calls = tmp / 'calls'
+        calls.touch()
+        # (number, title) is an open issue; a third item is its state.
+        issues = [{'number': issue[0], 'title': issue[1], 'state': (issue[2:] or ('open',))[0]}
+                  for issue in issues]
+        env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', CALLS=str(calls),
+                   ISSUES=json.dumps(issues), GITHUB_REPOSITORY='owner/repo',
+                   GITHUB_REF_NAME='v0.14', GITHUB_SHA='abc123', RUN_URL='https://example.test/run/1')
+        done = subprocess.run([sys.executable, str(SCRIPT), 'report', outcome], env=env,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [json.loads(line) for line in calls.read_text().splitlines()]
+
+    OPEN = (7, 'Extended E2E fails on v0.14')
+    RED = "Run https://example.test/run/1 failed at abc123. Its reports are the run's artifacts."
+
+    def test_a_red_push_run_opens_the_branchs_issue(self):
+        self.assertEqual(self.report('failure'), [
+            ['issue', 'create', '--title', 'Extended E2E fails on v0.14', '--body', self.RED,
+             '--repo', 'owner/repo']])
+
+    def test_a_red_push_run_comments_on_the_open_issue(self):
+        self.assertEqual(self.report('failure', self.OPEN), [
+            ['issue', 'comment', '7', '--body', self.RED, '--repo', 'owner/repo']])
+
+    def test_a_green_push_run_closes_the_open_issue_with_a_comment(self):
+        self.assertEqual(self.report('success', self.OPEN), [
+            ['issue', 'comment', '7', '--body', 'Green again at abc123: https://example.test/run/1',
+             '--repo', 'owner/repo'],
+            ['issue', 'close', '7', '--repo', 'owner/repo']])
+
+    def test_a_green_push_run_without_an_issue_does_nothing(self):
+        self.assertEqual(self.report('success'), [])
+
+    def test_a_run_that_skipped_a_job_leaves_the_issue(self):
+        self.assertEqual(self.report('other', self.OPEN), [])
+
+    def test_only_the_branchs_own_title_counts(self):
+        # The search also finds v0.14.1's issue: v0.14 gets its own.
+        other = (8, 'Extended E2E fails on v0.14.1')
+        self.assertEqual(self.report('success', other), [])
+        self.assertEqual(self.report('failure', other)[0][:2], ['issue', 'create'])
+
+    def test_a_closed_issue_is_not_the_branchs_issue(self):
+        # A red run after a fixed one opens a new issue, rather than comment
+        # on the closed one nobody watches; a green run leaves it closed.
+        closed = (6, 'Extended E2E fails on v0.14', 'closed')
+        self.assertEqual(self.report('failure', closed), [
+            ['issue', 'create', '--title', 'Extended E2E fails on v0.14', '--body', self.RED,
+             '--repo', 'owner/repo']])
+        self.assertEqual(self.report('success', closed), [])
+        self.assertEqual(self.report('failure', closed, self.OPEN)[0][:3], ['issue', 'comment', '7'])
 
 
 class PreviousMinor(unittest.TestCase):

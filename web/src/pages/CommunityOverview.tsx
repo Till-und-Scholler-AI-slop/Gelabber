@@ -54,7 +54,6 @@ import { requestMessageJump } from "../messages/messageJump.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
 import { formatSize } from "../messages/rules.ts";
-import { asSystem, systemText } from "../messages/system.ts";
 import type { Message } from "../messages/types.ts";
 import { useBadges } from "../messages/useBadge.ts";
 import {
@@ -745,8 +744,6 @@ function linePreview(
   message: Message,
   members: readonly MentionMember[],
 ): string {
-  const system = asSystem(message.system);
-  if (system) return systemText(system, message.author.name);
   return previewText(
     readableMentions(plainText(message.content), members),
     (message.attachments ?? []).length > 0,
@@ -769,7 +766,6 @@ function OverviewMessage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `locale` remakes it
     [members, me, message, locale],
   );
-  const system = asSystem(message.system);
   return (
     <article
       className="overview-message"
@@ -788,11 +784,7 @@ function OverviewMessage({
             {formatWhen(message.created_at)}
           </time>
         </div>
-        {system ? (
-          <p className="overview-message__text">
-            {systemText(system, message.author.name)}
-          </p>
-        ) : message.content ? (
+        {message.content ? (
           <div className="overview-message__text">
             <MessageContent
               content={message.content}

@@ -1463,23 +1463,26 @@ mod tests {
                 security_tick(&state, &session, conn, &mut checked, false).await
             }
         });
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let waiting: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM pg_stat_activity \
-                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
-                )
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-                if waiting > 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
+        // The tick reaches reconcile_access. No deadline: a loaded host
+        // only takes longer to get there (GEL-488).
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                break;
             }
-        })
-        .await
-        .expect("the tick reaches reconcile_access");
+            assert!(
+                !tick.is_finished(),
+                "the tick ended without reaching reconcile_access"
+            );
+            // A poll interval, not a deadline.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         held.commit().await.unwrap();
         // Asked for while the tick holds the connection, so this gets it
         // when the tick gives it back. A tick that kept it while waiting on

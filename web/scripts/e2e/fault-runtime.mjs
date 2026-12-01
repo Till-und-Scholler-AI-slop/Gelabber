@@ -9,7 +9,7 @@ import { parseEnv, promisify } from "node:util";
 import { setTimeout as pause } from "node:timers/promises";
 import { objectStatus } from "./s3-object.mjs";
 import { tcpFaultProxy, storageFaultProxy } from "./faults.mjs";
-import { deleteTopicKeys } from "./redis-command.mjs";
+import { deleteTopicKeys, voiceSeats } from "./redis-command.mjs";
 import {
   clearLeftover,
   forgetOwned,
@@ -327,6 +327,10 @@ export async function startFaultApi({
           `gb:l:${kind}:${id}`,
           `${key}:delivery`,
         ]);
+      },
+      // Read from Redis itself, not through the fault proxy.
+      voiceSeats(channelId) {
+        return voiceSeats(redisTarget.href, channelId);
       },
     };
   } catch (error) {

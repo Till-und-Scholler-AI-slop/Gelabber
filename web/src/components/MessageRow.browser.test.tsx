@@ -114,6 +114,39 @@ describe("message menu", () => {
     expect(document.activeElement).toBe(editor.element());
   });
 
+  it("Esc in the editor hands focus back to „Nachricht bearbeiten“", async () => {
+    const { screen } = await renderRow();
+    const edit = screen.getByRole("button", { name: "Nachricht bearbeiten" });
+    edit.element().focus();
+    await userEvent.keyboard("{Enter}");
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
+    expect(document.activeElement).toBe(editor.element());
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(editor).not.toBeInTheDocument();
+    // The button is drawn again after the editor closes, a new element.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }).element(),
+    );
+  });
+
+  it("Esc after an edit from the menu goes back to the row, not the button", async () => {
+    const { screen, more, menu } = await renderRow();
+    await userEvent.click(more);
+    await userEvent.click(menu.getByRole("menuitem", { name: "Bearbeiten" }));
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(editor).not.toBeInTheDocument();
+    // The menu is gone; the row is where the reader was.
+    expect(document.activeElement).not.toBe(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }).element(),
+    );
+    expect(document.activeElement?.classList).toContain("lr-message-row");
+  });
+
   it("copies the message's text from „Text kopieren“", async () => {
     const { more, menu } = await renderRow();
     await userEvent.click(more);

@@ -191,6 +191,11 @@
   width: 8rem;
   text-align: right;
 }
+.stream-upload-limit-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-1_5);
+}
 
 /* A closed part of a form or the diagnostics, opened on demand. */
 .media-disclosure {

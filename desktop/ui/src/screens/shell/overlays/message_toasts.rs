@@ -176,20 +176,6 @@ fn live_after_tag(voice: &str) -> String {
         .replace("{voice}", voice)
 }
 
-fn system_text(message: &Message) -> Option<String> {
-    let system = message.system.as_ref()?;
-    Some(if system.kind == "live_started" {
-        let voice = system
-            .params
-            .get("voice_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        chat::system_live_started(&message.author.name, voice)
-    } else {
-        chat::system_unknown(&message.author.name)
-    })
-}
-
 /// Takes the client's notices: messages become toasts here, the rest the
 /// app's toasts.
 pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts) {
@@ -395,12 +381,10 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             }
         };
         let preview = preview_text(
-            &system_text(message).unwrap_or_else(|| {
-                readable(
-                    &crate::screens::chat::markdown::plain_text(&message.content),
-                    &names,
-                )
-            }),
+            &readable(
+                &crate::screens::chat::markdown::plain_text(&message.content),
+                &names,
+            ),
             !message.attachments.is_empty(),
             message.gif.is_some(),
         );
