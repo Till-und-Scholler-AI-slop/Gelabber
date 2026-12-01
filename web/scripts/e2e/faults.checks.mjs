@@ -1,11 +1,11 @@
-/* global fetch */
+/* global fetch, setTimeout */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, createConnection } from "node:net";
 import { createServer as httpServer } from "node:http";
 import { once } from "node:events";
 import { tcpFaultProxy, storageFaultProxy } from "./faults.mjs";
-import { deleteTopicKeys } from "./redis-command.mjs";
+import { deleteTopicKeys, voiceSeats } from "./redis-command.mjs";
 
 test("TCP fault interrupts only proxy connections; independent control and restore survive", async () => {
   const target = createServer((s) => s.pipe(s));
@@ -151,6 +151,70 @@ test("native RESP authenticates/selects explicitly and reset deletes four owned 
       ]),
     );
     assert.equal(commands.length, 3);
+  } finally {
+    await new Promise((r) => target.close(r));
+  }
+});
+
+test("native RESP reads a voice channel's running seats, skipping run-out keys", async () => {
+  const channel = "22222222-2222-4222-8222-222222222222";
+  const [publisher, watcher] = [
+    "33333333-3333-4333-8333-333333333333",
+    "44444444-4444-4444-8444-444444444444",
+  ];
+  const seat = (n) => `gb:voice:seat:5555555${n}-5555-4555-8555-555555555555`;
+  const record = (u, p) =>
+    JSON.stringify({ id: "x", u, s: "y", c: channel, m: false, d: false, p });
+  const bulk = (text) => `$${text.length}\r\n${text}\r\n`;
+  const replies = new Map([
+    [seat(1), bulk(record(publisher, ["a", "s"]))],
+    // Its lease ran out after the index was read: no seat.
+    [seat(2), "$-1\r\n"],
+    [seat(3), bulk(record(watcher, ["a"]))],
+  ]);
+  const commands = [];
+  let refuse = false;
+  const target = createServer((socket) => {
+    let buffer = "";
+    socket.on("data", (data) => {
+      buffer += String(data);
+      const parts = buffer.split("\r\n");
+      if (!parts[0].startsWith("*")) return;
+      const size = Number(parts[0].slice(1));
+      if (parts.length < size * 2 + 2) return;
+      const command = Array.from({ length: size }, (_, i) => parts[i * 2 + 2]);
+      commands.push(command);
+      buffer = "";
+      if (refuse) socket.write("-ERR private detail\r\n");
+      else if (command[0] === "ZRANGE") {
+        const reply = `*3\r\n${[1, 2, 3].map((n) => bulk(seat(n))).join("")}`;
+        // A reply split across reads is read whole.
+        socket.write(reply.slice(0, 20));
+        setTimeout(() => socket.write(reply.slice(20)), 0);
+      } else socket.write(replies.get(command[1]));
+    });
+  });
+  target.listen(0, "127.0.0.1");
+  await once(target, "listening");
+  const url = `redis://127.0.0.1:${target.address().port}`;
+  try {
+    assert.deepEqual(await voiceSeats(url, channel), [
+      { u: publisher, live: true },
+      { u: watcher, live: false },
+    ]);
+    assert.deepEqual(commands, [
+      ["ZRANGE", `gb:voice:channel:${channel}`, "0", "-1"],
+      ["GET", seat(1)],
+      ["GET", seat(2)],
+      ["GET", seat(3)],
+    ]);
+    refuse = true;
+    await assert.rejects(voiceSeats(url, channel), {
+      message: "Owned Redis command rejected",
+    });
+    await assert.rejects(voiceSeats("redis://example.test:6379", channel));
+    await assert.rejects(voiceSeats(url, "*"));
+    assert.equal(commands.length, 5);
   } finally {
     await new Promise((r) => target.close(r));
   }
