@@ -26,7 +26,6 @@ import { isPendingId } from "../messages/queries.ts";
 import { validateContent } from "../messages/rules.ts";
 import type { Gif, Message, Reply } from "../messages/types.ts";
 import { asGif, asReply } from "../messages/types.ts";
-import { asSystem, systemText } from "../messages/system.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
@@ -34,7 +33,6 @@ import { ReactionBar } from "./ReactionBar.tsx";
 import { useReaction } from "./useReaction.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
 import {
-  LiveIcon,
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
@@ -184,14 +182,22 @@ function MessageRowContent({
   );
   const rowRef = useRef<HTMLDivElement>(null);
   const editOpener = useRef<HTMLElement | null>(null);
+  // The edit button is not drawn while the editor is open, so the one that
+  // opened it is gone by then: the ref finds the one drawn again.
+  const editButton = useRef<HTMLButtonElement>(null);
+  const openedFromEditButton = useRef(false);
   const restoreEditFocus = useRef(false);
   useLayoutEffect(() => {
     if (!editing && restoreEditFocus.current) {
       restoreEditFocus.current = false;
       const opener = editOpener.current;
-      (opener?.isConnected ? opener : rowRef.current)?.focus({
-        preventScroll: true,
-      });
+      const target =
+        openedFromEditButton.current && editButton.current
+          ? editButton.current
+          : opener?.isConnected
+            ? opener
+            : rowRef.current;
+      target?.focus({ preventScroll: true });
     }
   }, [editing]);
   const finishEditing = () => {
@@ -204,6 +210,8 @@ function MessageRowContent({
     // Back to the edit button afterwards, or to the row when the edit came
     // from the action sheet.
     const active = document.activeElement;
+    openedFromEditButton.current =
+      active !== null && active === editButton.current;
     editOpener.current =
       active instanceof HTMLElement && rowRef.current?.contains(active)
         ? active
@@ -255,8 +263,7 @@ function MessageRowContent({
   const sendState = pending ? (attempt?.status ?? "sending") : null;
   const showDelete = canDelete && !pending && !editing;
   const gif = asGif(message.gif);
-  const system = asSystem(message.system);
-  const showEdit = mine && canSend && !pending && !editing && !gif && !system;
+  const showEdit = mine && canSend && !pending && !editing && !gif;
   const canReact = canSend && !pending && !editing;
   const canReply = canSend && !pending && !editing;
   const reply = asReply(message.reply);
@@ -363,7 +370,11 @@ function MessageRowContent({
         </IconButton>
       ) : null}
       {showEdit ? (
-        <IconButton label={t("row.editLabel")} onClick={startEdit}>
+        <IconButton
+          buttonRef={editButton}
+          label={t("row.editLabel")}
+          onClick={startEdit}
+        >
           <PencilIcon size={14} />
         </IconButton>
       ) : null}
@@ -407,42 +418,6 @@ function MessageRowContent({
     sendState === "failed" || sendState === "uncertain" ? "is-failed" : "",
     mentioned ? "is-mentioned" : "",
   ].join(" ");
-
-  // A line the server wrote (#314): no author header, never edited.
-  if (system)
-    return (
-      <div
-        ref={rowRef}
-        tabIndex={-1}
-        className={`${rowClass} lr-message-system`}
-        data-arrival={arrivedAs}
-        {...menuHandlers}
-      >
-        <span className="lr-message-system-icon" aria-hidden>
-          <LiveIcon size={14} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="lr-message-system-text">
-            {systemText(system, message.author.name)}{" "}
-            <time
-              dateTime={message.created_at}
-              title={fullWhen}
-              className="lr-message-time"
-            >
-              {when}
-            </time>
-          </p>
-          <ReactionBar
-            message={message}
-            canSend={canSend}
-            reaction={reaction}
-            addSlot={reactionSlot}
-          />
-        </div>
-        {actions}
-        {sheet}
-      </div>
-    );
 
   if (continued && !editing) {
     return (
@@ -690,9 +665,7 @@ function ReplyHeader({ reply }: { reply: Reply }) {
         <span>{t("row.replyDeleted")}</span>
       </p>
     );
-  const system = asSystem(reply.system);
   const summary =
-    (system && systemText(system, reply.author.name)) ||
     (reply.excerpt && readableMentions(plainText(reply.excerpt), members)) ||
     (reply.has_gif
       ? "GIF" // i18n-ok

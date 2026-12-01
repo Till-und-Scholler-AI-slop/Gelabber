@@ -20,6 +20,37 @@ pub struct State {
     advanced_open: bool,
     /// The custom limit as typed.
     limit_text: Option<String>,
+    /// The custom limit's field was left (or Enter pressed) since it was
+    /// shown or last typed in: a value it does not accept now says so
+    /// (GEL-109).
+    limit_checked: bool,
+}
+
+/// The custom upload limit's range in Mbit/s (`VIDEO_UPLOAD_LIMIT_MBIT`):
+/// below 0.5 Mbit/s no usable picture arrives, and 100 Mbit/s covers a 4K60
+/// Live in H.264 with its simulcast layers. Limits stored before this range
+/// keep applying.
+pub const VIDEO_UPLOAD_LIMIT_MBIT: (f64, f64) = (0.5, 100.0);
+
+/// The custom limit field's text in Mbit/s as bit/s (`uploadLimitFromField`),
+/// `None` while it holds no accepted limit: empty, "0" on the way to "0.5",
+/// or outside [`VIDEO_UPLOAD_LIMIT_MBIT`].
+pub fn upload_limit_from_field(text: &str) -> Option<f64> {
+    let mbit = text.trim().replace(',', ".").parse::<f64>().ok()?;
+    let (min, max) = VIDEO_UPLOAD_LIMIT_MBIT;
+    (mbit.is_finite() && (min..=max).contains(&mbit)).then(|| (mbit * 1_000_000.0).round())
+}
+
+/// The stored limit in bit/s as the field shows it, in Mbit/s.
+fn stored_limit_text(stored: f64) -> String {
+    format!("{}", stored / 1_000_000.0)
+}
+
+/// The field's text is no limit the field takes. The stored limit is no
+/// error, also one stored before [`VIDEO_UPLOAD_LIMIT_MBIT`]: it keeps
+/// applying.
+fn limit_rejected(text: &str, stored: f64) -> bool {
+    text != stored_limit_text(stored) && upload_limit_from_field(text).is_none()
 }
 
 const LABEL_W: f32 = 136.0;
@@ -1461,29 +1492,52 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 if response.clicked() && !checked {
                     p.video_upload_limit = if i == 0 { 0.0 } else { 10_000_000.0 };
                     s.limit_text = None;
+                    s.limit_checked = false;
                 }
                 x += w + 10.0;
             }
             ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
             if p.video_upload_limit > 0.0 {
                 gap(ui);
+                let typed = s
+                    .limit_text
+                    .clone()
+                    .unwrap_or_else(|| stored_limit_text(p.video_upload_limit));
+                // A value the field does not accept keeps the stored limit;
+                // once the field is left, it says so with the range.
+                let error =
+                    (s.limit_checked && limit_rejected(&typed, p.video_upload_limit)).then(|| {
+                        let (min, max) = VIDEO_UPLOAD_LIMIT_MBIT;
+                        texts::media_upload_custom_limit_error(
+                            min,
+                            max,
+                            &mbit(p.video_upload_limit),
+                        )
+                    });
+                let mut field_id = None;
                 controls::row(ui, 8.0, 37.0, |ui| {
-                    let mut t = s
-                        .limit_text
-                        .clone()
-                        .unwrap_or_else(|| format!("{}", p.video_upload_limit / 1_000_000.0));
+                    let mut t = typed.clone();
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(128.0, 37.0));
                     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
                     let field = ("video-upload-limit", controls::id_scope(ui.ctx()));
-                    let out = crate::widgets::TextField::new(field, &mut t).show(&mut child);
+                    let out = crate::widgets::TextField::new(field, &mut t)
+                        .name(texts::media_upload_custom_limit_label())
+                        .invalid(error.is_some())
+                        .show(&mut child);
                     ui.advance_cursor_after_rect(rect);
+                    field_id = Some(out.response.id);
                     if out.response.changed() {
-                        if let Ok(v) = t.replace(',', ".").parse::<f64>()
-                            && v > 0.0
-                        {
-                            p.video_upload_limit = (v.min(4294.967) * 1_000_000.0).round();
+                        if let Some(v) = upload_limit_from_field(&t) {
+                            p.video_upload_limit = v;
                         }
                         s.limit_text = Some(t);
+                        // Typing again: no error until the field is left
+                        // again.
+                        s.limit_checked = false;
+                    }
+                    // Leaving the field, also by Enter.
+                    if out.response.lost_focus() {
+                        s.limit_checked = true;
                     }
                     ui.add_space(8.0);
                     controls::paint(
@@ -1494,6 +1548,30 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                         c.muted,
                     );
                 });
+                // This frame's typing or leaving may change what the
+                // field says: draw that at once.
+                let now = s.limit_checked
+                    && s.limit_text
+                        .as_deref()
+                        .is_some_and(|t| limit_rejected(t, p.video_upload_limit));
+                if now != error.is_some() {
+                    ui.ctx().request_repaint();
+                }
+                if let Some(error) = &error {
+                    gap(ui);
+                    let w = ui.available_width();
+                    let rect = controls::paragraph(ui, error, HINT, c.danger, w);
+                    // The field's description and an alert, as the web's
+                    // `aria-describedby` and `role="alert"`.
+                    if let Some(id) = field_id {
+                        ui.ctx().accesskit_node_builder(id, |node| {
+                            node.set_description(error.as_str())
+                        });
+                    }
+                    let id = controls::scoped(ui.ctx(), Id::unique("gelabber-upload-limit-error"));
+                    let alert = ui.interact(rect, id, Sense::hover());
+                    crate::widgets::announce(&alert, egui::Role::Alert, error);
+                }
             }
             gap(ui);
             hint(ui, texts::media_upload_limit_hint());

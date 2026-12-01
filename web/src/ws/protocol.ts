@@ -22,6 +22,9 @@ export type VoiceEntry = {
   d?: boolean;
   /** Publishes a screen: Live. Not the server, unlike a frame's `s`. */
   s?: boolean;
+  /** With `s`: when the Live began (ms since the epoch). Lives stand in
+   * this order; seats an API before v0.15 wrote have none. */
+  ls?: number;
 };
 
 export type SigClientFrame = {

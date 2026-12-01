@@ -101,6 +101,9 @@ pub(super) struct VoiceSeat {
     pub(super) deafened: bool,
     /// Owners whose Live this seat watches (`sig t:"w"`).
     pub(super) watches: HashSet<Uuid>,
+    /// When this seat began publishing its screen (ms since the epoch):
+    /// Lives stand in this order (GEL-109).
+    pub(super) live_since: Option<u64>,
 }
 
 pub(super) struct Socket {

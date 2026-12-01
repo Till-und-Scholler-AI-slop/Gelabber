@@ -453,6 +453,7 @@ async function apiSource({
       "./s3-object.mjs": { objectStatus: async () => 404 },
       "./redis-command.mjs": {
         deleteTopicKeys: async () => 4,
+        voiceSeats: async () => [],
       },
       "./owned-process.mjs": {
         clearLeftover: async () => {

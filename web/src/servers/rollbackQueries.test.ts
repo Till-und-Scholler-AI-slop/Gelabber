@@ -18,6 +18,7 @@ import {
   createServerOptions,
   deleteCategoryOptions,
   deleteChannelOptions,
+  deleteRoleOptions,
   deleteServerOptions,
   kickMemberOptions,
   leaveServerOptions,
@@ -706,6 +707,147 @@ describe.each([
       await done;
       expect(rows()).toEqual(before);
       expect(client.isFetching({ queryKey: keys().detail })).toBe(0);
+    });
+  },
+);
+
+const withRole: ServerDetail = {
+  ...detail,
+  roles: [role("rolle")],
+  members: detail.members.map((m) =>
+    m.user_id === "tom" ? { ...m, role_ids: ["rolle"] } : m,
+  ),
+};
+
+describe.each([
+  {
+    kind: "channel",
+    options: (c: QueryClient) => deleteChannelOptions(c, "s1"),
+    id: "spiele",
+    holding: detail,
+    without: { ...detail, channels: [channel("allgemein", "talk")] },
+    shown: (d: ServerDetail) => ids(d.channels),
+    before: ["allgemein", "spiele"],
+    after: ["allgemein"],
+  },
+  {
+    kind: "category",
+    options: (c: QueryClient) => deleteCategoryOptions(c, "s1"),
+    id: "games",
+    holding: detail,
+    without: {
+      ...detail,
+      categories: [category("talk", "Talk")],
+      channels: [channel("allgemein", "talk"), channel("spiele")],
+    },
+    // Its channels stay, uncategorised.
+    shown: (d: ServerDetail) => [
+      ...ids(d.categories),
+      ...d.channels.map((ch) => `${ch.id}:${ch.category_id}`),
+    ],
+    before: ["talk", "games", "allgemein:talk", "spiele:games"],
+    after: ["talk", "allgemein:talk", "spiele:null"],
+  },
+  {
+    kind: "role",
+    options: (c: QueryClient) => deleteRoleOptions(c, me.id, "s1"),
+    id: "rolle",
+    holding: withRole,
+    without: detail,
+    // Its members lose it.
+    shown: (d: ServerDetail) => [
+      ...ids(d.roles),
+      ...d.members.map((m) => `${m.user_id}:${m.role_ids.join()}`),
+    ],
+    before: ["rolle", "lena:", "jonas:", "mira:", "tom:rolle"],
+    after: ["lena:", "jonas:", "mira:", "tom:"],
+  },
+] as const)(
+  "a $kind deleted while the server is read again",
+  ({ options, id, holding, without, shown, before, after }) => {
+    // GEL-469: a read of the server that reached the database before the
+    // delete was saved answers with the deleted row. A channel or category
+    // delete announces nothing that reads the server again, so that row
+    // stayed in the sidebar until the next read.
+    const state = () => shown(cachedDetail());
+    const read = () =>
+      client
+        .fetchQuery({
+          queryKey: keys().detail,
+          queryFn: ({ signal }) => getServer("s1", signal),
+        })
+        .catch(() => null);
+    const settled = () =>
+      vi.waitFor(() =>
+        expect(client.isFetching({ queryKey: keys().detail })).toBe(0),
+      );
+    let deletes: ReturnType<typeof held>[];
+    let reads: ReturnType<typeof held>[];
+    let readsSent: number;
+    beforeEach(() => {
+      client.setQueryData(keys().detail, holding);
+      deletes = [held()];
+      reads = [held(), held()];
+      readsSent = 0;
+      const pending = [...deletes];
+      const gets = [...reads];
+      respond = (url, init) => {
+        if (init.method === "DELETE") return pending.shift()!.promise;
+        if (url.pathname === "/api/servers/s1") {
+          readsSent += 1;
+          return gets.shift()!.promise;
+        }
+        return json(null);
+      };
+    });
+    const start = () =>
+      new MutationObserver(client, options(client) as never).mutate(
+        id as never,
+      );
+    const removed = () => vi.waitFor(() => expect(state()).toEqual(after));
+
+    it("takes it out again when a read that holds it answers before the delete does", async () => {
+      expect(state()).toEqual(before);
+      const done = start();
+      await removed();
+      const reading = read();
+      reads[0]!.resolve(json(holding));
+      await reading;
+      expect(state()).toEqual(before);
+
+      deletes[0]!.resolve(json(null, 204));
+      await done;
+      expect(state()).toEqual(after);
+    });
+
+    it("reads again when a read that left before it answers after it", async () => {
+      const done = start();
+      await removed();
+      const reading = read();
+      deletes[0]!.resolve(json(null, 204));
+      await done;
+      expect(state()).toEqual(after);
+
+      reads[0]!.resolve(json(holding));
+      reads[1]!.resolve(json(without));
+      await reading;
+      await settled();
+      expect(state()).toEqual(after);
+      expect(readsSent).toBe(2);
+    });
+
+    it("reads nothing more when no read is in flight", async () => {
+      // A read that answered before the delete started.
+      const reading = read();
+      reads[0]!.resolve(json(holding));
+      await reading;
+      const done = start();
+      await removed();
+      deletes[0]!.resolve(json(null, 204));
+      await done;
+      expect(state()).toEqual(after);
+      expect(client.isFetching({ queryKey: keys().detail })).toBe(0);
+      expect(readsSent).toBe(1);
     });
   },
 );

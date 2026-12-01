@@ -391,7 +391,7 @@ without orders compare `read_at`. Never move a cached read position backwards.
 
 | Trigger (REST) | Topic | `t` | `i` | `d` | `r` | Ref |
 |---|---|---|---|---|---|---|
-| message sent (incl. system message, GIF) | channel | `c` | message id | full `Message` (4.3), incl. `nonce` of the sender's attempt | = `d.revision` | `messages/mod.rs:358-361,564-589` |
+| message sent (incl. GIF) | channel | `c` | message id | full `Message` (4.3), incl. `nonce` of the sender's attempt | = `d.revision` | `messages/mod.rs:358-361,564-589` |
 | message edited | channel | `e` | message id | full `Message` | yes | `messages/mod.rs:488-491` |
 | message edited in a DM by the one blocked, of a message the blocker has seen (v0.13, GEL-21) | channel | `e` | message id | full `Message` as its author reads it | yes | **only to the author's sockets**; the blocker gets no event and keeps the text they saw, also after an unblock. `messages/mod.rs` (`own_edit`) |
 | reaction added/removed | channel | `e` | message id | full `Message` with new `reactions` | yes | `messages/reactions.rs:145-148` |
@@ -428,7 +428,7 @@ Rust: `backend/api/src/messages/mod.rs:64-108`; TS: `web/src/messages/types.ts:5
 | `id` | uuid | |
 | `channel_id` | uuid | |
 | `author` | `{id: uuid, name: string, avatar_url: string\|null}` | |
-| `content` | string | empty for GIF/system messages. As this socket's user reads it: the author of a message they edited for themselves under a block (v0.13, GEL-21) reads their own text on every event of it, everyone else the shared one; `edited_at`, the alt texts and `previews` (only those of links in the text read) likewise |
+| `content` | string | empty for a GIF. As this socket's user reads it: the author of a message they edited for themselves under a block (v0.13, GEL-21) reads their own text on every event of it, everyone else the shared one; `edited_at`, the alt texts and `previews` (only those of links in the text read) likewise |
 | `created_at` | RFC 3339 (µs precision) | |
 | `edited_at` | RFC 3339 \| `null` | |
 | `revision` | i64 | |
@@ -438,9 +438,8 @@ Rust: `backend/api/src/messages/mod.rs:64-108`; TS: `web/src/messages/types.ts:5
 | `gif` | omitted or `{provider, slug, title, width, height, url, still: string\|null}` | |
 | `mentions` | `[uuid]` | as this socket's user may see them: an invisible member `@here` reached is in it only for themselves (messages sent from v0.13 on, GEL-43; older ones keep everyone `@here` reached) |
 | `mention_everyone` | bool | |
-| `reply` | omitted or `{id, deleted, [author:{id,name}], [excerpt], [has_attachment:true], [has_gif:true], [system]}`; deleted original = `{id, deleted:true}` | `excerpt` as this socket's user reads it: the quoted message's author reads their own text of it (v0.13, GEL-21) |
+| `reply` | omitted or `{id, deleted, [author:{id,name}], [excerpt], [has_attachment:true], [has_gif:true]}`; deleted original = `{id, deleted:true}` | `excerpt` as this socket's user reads it: the quoted message's author reads their own text of it (v0.13, GEL-21) |
 | `previews` | omitted when empty; `[{url, title?, description?, site_name?, image?:{url,width,height}, youtube_id?}]` | image url always `/api/previews/…` |
-| `system` | omitted or `{kind: string, params: object}` (e.g. `kind:"live_started"`) | |
 | `nonce` | omitted or uuid | only on create response + its event: the sender swaps its pending `tmp:<nonce>` row |
 
 Client hardening (keep it): the web normalises lists defensively —
@@ -488,7 +487,7 @@ Track kinds `k` (`protocol.rs:187-222`): `a` microphone, `v` camera, `s` screen
 (= "Live"; several per channel), `sa` screen audio (requires `s` published by
 the same seat; unpublishing `s` also removes `sa`).
 
-`VoiceEntry` (snapshot row, `protocol.rs:224-236`): `{"u":"<user>","c":"<chan>"[,"m":true][,"d":true][,"s":true]}` — `m/d/s` omitted when false; `s` here means "is live (publishes a screen)", not the server.
+`VoiceEntry` (snapshot row, `protocol.rs`): `{"u":"<user>","c":"<chan>"[,"m":true][,"d":true][,"s":true][,"ls":<ms>]}` — `m/d/s` omitted when false; `s` here means "is live (publishes a screen)", not the server. `ls` (v0.15, GEL-109), only with `s`: when that Live began, in ms since the Unix epoch by the API's clock (the earliest of the user's seats in that channel); a seat that an API before v0.15 wrote has none, and a server before v0.15 never sends it. Clients that do not know it ignore it. Rows list the Lives first, by `ls` (those without one after), then everyone else, each by user id; the replay frames a join sends (§5.2) come in the same order. A client orders the Lives of a snapshot by `ls`, those without one after those with one, ties by user id.
 
 ### 5.2 Server behaviour
 
@@ -531,7 +530,7 @@ If the gateway socket dies the seat expires ≤ 5 s later and others see `l`
 
 | Frame | Store update |
 |---|---|
-| `t:"r"` | replace `byServer[s]` with `{u → {channelId:c, muted:m===true, deafened:d===true}}`; replace `live[s]` with `{c → {u → {s:true}}}` for entries with `s:true` |
+| `t:"r"` | replace `byServer[s]` with `{u → {channelId:c, muted:m===true, deafened:d===true}}`; replace `live[s]` with `{c → {u → {s:true}}}` for entries with `s:true`, inserted in `ls` order (without `ls` last, ties by user id) so Lives keep the order they began in |
 | `t:"j"` | `byServer[s][u] = {channelId:c, muted: m ?? prev ?? false, deafened: d ?? prev ?? false}` |
 | `t:"l"` | if user is shown in another channel than `c`: only drop their live entry in `c`; else delete `byServer[s][u]` and their live entries in `c` and their old channel |
 | `t:"m"` | patch `muted = on===true` (only if user present) |

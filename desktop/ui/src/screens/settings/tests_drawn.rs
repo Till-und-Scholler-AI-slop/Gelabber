@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use egui::{Ui, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use gelabber_call::Call;
 use gelabber_client::Client;
 
@@ -422,4 +422,83 @@ fn disconnecting_a_provider_after_the_question() {
     assert!(api.saw("DELETE /auth/oidc/google"));
     wait_for_label(&mut h, "Nicht verbunden.");
     wait_for_label(&mut h, "Verbinden");
+}
+
+/// GEL-109: the custom video limit says which values it takes once the
+/// field is left, and keeps the stored limit until it holds one of them.
+#[test]
+fn the_custom_video_limit_says_which_values_it_takes() {
+    within(30, "video-upload-limit", || {
+        let (mut h, _world, _client, _call) = harness("/settings/video", settings_page("video"));
+        super::prefs::update(&h.ctx, |p| p.video_upload_limit = 10_000_000.0);
+        h.run_steps(4);
+        const NAME: &str = "Eigenes gemeinsames Video-Limit (Mbit/s)";
+        const ERROR: &str = "Erlaubt sind 0,5 bis 100 Mbit/s. Bis dahin gilt weiter 10 Mbit/s.";
+        let enter = |h: &mut H, text: &str| {
+            h.get_by_label(NAME).focus();
+            h.run_steps(2);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.key_press(egui::Key::Backspace);
+            if !text.is_empty() {
+                h.get_by_label(NAME).type_text(text);
+            }
+            h.run_steps(2);
+        };
+        let stored = |h: &H| super::prefs::get(&h.ctx).video_upload_limit;
+
+        // Typing "0" on the way to "0.5" is no error yet.
+        enter(&mut h, "0");
+        assert!(h.query_by_label(ERROR).is_none());
+        for text in ["", "0", "0.4", "101"] {
+            enter(&mut h, text);
+            h.key_press(egui::Key::Enter);
+            h.run_steps(3);
+            assert_eq!(
+                h.get_by_label(ERROR).accesskit_node().role(),
+                egui::accesskit::Role::Alert,
+                "{text:?}"
+            );
+            assert_eq!(stored(&h), 10_000_000.0, "{text:?}");
+        }
+        enter(&mut h, "2.5");
+        h.run_steps(3);
+        assert!(h.query_by_label(ERROR).is_none());
+        assert!(h.query_by_label_contains("Erlaubt sind").is_none());
+        assert_eq!(stored(&h), 2_500_000.0);
+
+        // Left once, the field says nothing while it is typed in again:
+        // "0" on the way to "0.5" is no error yet.
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(h.ctx.memory(|m| m.focused()).is_none());
+        enter(&mut h, "0");
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("Erlaubt sind").is_none());
+        assert_eq!(stored(&h), 2_500_000.0);
+    });
+}
+
+/// GEL-109: only new values must fall in the range. A limit stored before
+/// it keeps applying, and the field showing it, left untouched, is no error.
+#[test]
+fn a_stored_video_limit_outside_the_range_keeps_applying() {
+    within(30, "video-upload-limit-stored", || {
+        let (mut h, _world, _client, _call) = harness("/settings/video", settings_page("video"));
+        const NAME: &str = "Eigenes gemeinsames Video-Limit (Mbit/s)";
+        for limit in [200_000_000.0, 200_000.0] {
+            super::prefs::update(&h.ctx, |p| p.video_upload_limit = limit);
+            h.run_steps(4);
+            h.get_by_label(NAME).focus();
+            h.run_steps(2);
+            assert!(h.ctx.memory(|m| m.focused()).is_some(), "{limit}");
+            h.key_press(egui::Key::Enter);
+            h.run_steps(3);
+            assert!(h.ctx.memory(|m| m.focused()).is_none(), "{limit}");
+            assert!(
+                h.query_by_label_contains("Erlaubt sind").is_none(),
+                "{limit}"
+            );
+            assert_eq!(super::prefs::get(&h.ctx).video_upload_limit, limit);
+        }
+    });
 }

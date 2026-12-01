@@ -470,11 +470,26 @@ impl Client {
         }
     }
 
+    /// Reads a server's detail. Reads of one server can overlap (the
+    /// gateway reads every loaded server after it connects, each write
+    /// reads its server again): an answer that arrives after the answer of
+    /// a read sent later is older than that one and is dropped, so a read
+    /// that left before a delete was saved does not bring the deleted row
+    /// back (GEL-469).
     async fn reload_server(&self, id: Uuid) -> Result<(), ApiError> {
         let epoch = self.epoch();
+        let sent = self.write(|s| {
+            s.server_reads_sent += 1;
+            s.server_reads_sent
+        });
         match self.http().server(id).await {
             Ok(detail) => {
                 self.write_in(epoch, |s| {
+                    let written = s.server_read_written.entry(id).or_default();
+                    if *written >= sent {
+                        return;
+                    }
+                    *written = sent;
                     if let Some(entry) = s.servers.iter_mut().find(|v| v.id == id) {
                         *entry = detail.server.clone();
                     }
@@ -496,6 +511,8 @@ impl Client {
                         entry.blocked = true;
                     }
                     s.server_details.remove(&id);
+                    // Reads sent before must not put the detail back.
+                    s.server_read_written.insert(id, s.server_reads_sent);
                 });
                 self.sync_topics();
                 Err(e)
@@ -992,10 +1009,11 @@ impl Client {
                 let request = self
                     .write_in(epoch, |s| {
                         s.apply_message(message);
-                        s.dm(channel).is_some_and(|d| d.request.is_some())
+                        s.count_request_send(channel)
                     })
                     .unwrap_or(false);
-                // A message request counts down what may still go (#563).
+                // A message request counts down what may still go (#563):
+                // the store did at once, the fetch confirms it.
                 if request {
                     self.load_dm(channel);
                 }
@@ -1010,16 +1028,28 @@ impl Client {
                     self.blocks_changed();
                 }
             }
-            Err((stage, error)) => self.update_pending(epoch, channel, nonce, |row| {
-                row.stage = stage;
-                row.uncertain = crate::store::send_uncertain(stage, &error);
-                // These ids may be taken (a lost bind) or were turned down:
-                // a retry uploads the files again.
-                if row.uncertain || crate::store::rejected_uploads(&error).is_some() {
-                    row.uploaded.clear();
+            Err((stage, error)) => {
+                let uncertain = crate::store::send_uncertain(stage, &error);
+                self.update_pending(epoch, channel, nonce, |row| {
+                    row.stage = stage;
+                    row.uncertain = uncertain;
+                    // These ids may be taken (a lost bind) or were turned
+                    // down: a retry uploads the files again.
+                    if row.uncertain || crate::store::rejected_uploads(&error).is_some() {
+                        row.uploaded.clear();
+                    }
+                    row.failed = Some(error);
+                });
+                // The server may have taken it and counted it against a
+                // message request (#563): the DM's fetch says.
+                let request = uncertain
+                    && self.with_state(|s| {
+                        s.epoch() == epoch && s.dm(channel).is_some_and(|d| d.request.is_some())
+                    });
+                if request {
+                    self.load_dm(channel);
                 }
-                row.failed = Some(error);
-            }),
+            }
         }
     }
 
@@ -4140,5 +4170,148 @@ mod tests {
                 seen.lock()
             );
         }
+    }
+
+    /// Holds the first read of `server` until `release` sends, after saying
+    /// on `held` that it arrived, and answers it with `stale`; every later
+    /// read gets `fresh`. Deletes answer `204`, the session its CSRF token.
+    fn holding_first_read(
+        server: Uuid,
+        stale: String,
+        fresh: String,
+    ) -> (
+        String,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (held_tx, held) = std::sync::mpsc::channel();
+        let (release, release_rx) = std::sync::mpsc::channel::<()>();
+        let first = Arc::new(parking_lot::Mutex::new(Some((held_tx, release_rx))));
+        let read = format!("GET /api/servers/{server} ");
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let (first, read) = (first.clone(), read.clone());
+                let (stale, fresh) = (stale.clone(), fresh.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let line = head.lines().next().unwrap_or("").to_owned();
+                    let ok = |body: &str| {
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    let answer = if line.starts_with("GET /api/auth/session ") {
+                        ok(r#"{"user":null,"csrf_token":"t"}"#)
+                    } else if line.starts_with(&read) {
+                        let held = first.lock().take();
+                        if let Some((held_tx, release_rx)) = held {
+                            held_tx.send(()).unwrap();
+                            release_rx.recv().unwrap();
+                            ok(&stale)
+                        } else {
+                            ok(&fresh)
+                        }
+                    } else if line.starts_with("DELETE ") {
+                        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
+                    } else {
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                    };
+                    let _ = stream.write_all(answer.as_bytes());
+                });
+            }
+        });
+        (format!("http://{addr}"), held, release)
+    }
+
+    /// A read of the server that reached the database before a delete was
+    /// saved (the gateway reads every loaded server after it connects) and
+    /// answers after the delete's own read does not bring the deleted
+    /// channel back (GEL-469).
+    #[test]
+    fn a_read_that_left_before_a_delete_does_not_bring_the_channel_back() {
+        let raw = include_str!("../tests/fixtures/server_detail.json");
+        let with: ServerDetail = serde_json::from_str(raw).unwrap();
+        let server = with.server.id;
+        let channel = with.channels[0].id;
+        let mut without: serde_json::Value = serde_json::from_str(raw).unwrap();
+        without["channels"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|ch| ch["id"] != channel.to_string());
+        let (url, held, release) = holding_first_read(server, raw.to_owned(), without.to_string());
+        let client = Client::new(&url).unwrap();
+        client.write(|s| {
+            s.server_details.insert(server, with);
+        });
+        let shows = |c: &Client| {
+            c.with_state(|s| {
+                s.server_details[&server]
+                    .channels
+                    .iter()
+                    .any(|ch| ch.id == channel)
+            })
+        };
+
+        let reader = client.clone();
+        let stale = std::thread::spawn(move || {
+            let _ = reader.block_on(reader.reload_server(server));
+        });
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        client.delete_channel(server, channel);
+        let start = Instant::now();
+        while shows(&client) {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the delete's own read never answered"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        release.send(()).unwrap();
+        stale.join().unwrap();
+        assert!(!shows(&client), "the deleted channel came back");
+    }
+
+    /// A server left, lost or banned from while a read of it was on its way
+    /// does not come back when that read answers.
+    #[test]
+    fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
+        let raw = include_str!("../tests/fixtures/server_detail.json");
+        let detail: ServerDetail = serde_json::from_str(raw).unwrap();
+        let server = detail.server.id;
+        let (url, held, release) = holding_first_read(server, raw.to_owned(), raw.to_owned());
+        let client = Client::new(&url).unwrap();
+        client.write(|s| {
+            s.servers.push(detail.server.clone());
+            s.server_details.insert(server, detail);
+        });
+
+        let reader = client.clone();
+        let stale = std::thread::spawn(move || {
+            let _ = reader.block_on(reader.reload_server(server));
+        });
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+        client.write(|s| s.forget_server(server));
+
+        release.send(()).unwrap();
+        stale.join().unwrap();
+        client.with_state(|s| {
+            assert!(
+                !s.server_details.contains_key(&server),
+                "its detail came back"
+            );
+            assert!(
+                !s.servers.iter().any(|v| v.id == server),
+                "it is listed again"
+            );
+        });
     }
 }

@@ -811,12 +811,7 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
     {
         return;
     }
-    let ptt = {
-        let p = crate::screens::settings::prefs::get(ctx);
-        (p.voice_input == "ptt")
-            .then(|| crate::screens::settings::media::window_key(&p.ptt_key, &p.ptt_key_label))
-            .flatten()
-    };
+    let ptt = window_ptt(ctx);
     // An open menu or popover (the call bar's too) closes on Esc first.
     let popover = crate::widgets::popover::any_open(ctx);
     let mut action = None;
@@ -850,9 +845,19 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
     }
 }
 
+/// The window's push-to-talk key while push-to-talk is the chosen input:
+/// Kino's K leaves it alone (the composer's typing only while the window
+/// follows it, `call_bar::following`).
+fn window_ptt(ctx: &egui::Context) -> Option<crate::screens::settings::media::WindowKey> {
+    let p = crate::screens::settings::prefs::get(ctx);
+    (p.voice_input == "ptt")
+        .then(|| crate::screens::settings::media::window_key(&p.ptt_key, &p.ptt_key_label))
+        .flatten()
+}
+
 /// The push-to-talk key as Kino compares it with this press's `key`: by
 /// what typed its label, or this press when it is at its place.
-fn ptt_of(
+pub(crate) fn ptt_of(
     ptt: Option<crate::screens::settings::media::WindowKey>,
     key: egui::Key,
     physical: Option<egui::Key>,

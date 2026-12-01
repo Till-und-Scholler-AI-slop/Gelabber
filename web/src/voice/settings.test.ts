@@ -77,6 +77,11 @@ describe("capture and explicit bandwidth preferences", () => {
     expect(uploadLimitFromField("0.5")).toBe(500_000);
     expect(uploadLimitFromField("12")).toBe(12_000_000);
     expect(uploadLimitFromField("1,5")).toBe(1_500_000);
+    // Outside 0.5 to 100 Mbit/s: no limit, not a clamped one.
+    for (const text of ["0.49", "100.01", "5000"])
+      expect(uploadLimitFromField(text)).toBeNull();
+    expect(uploadLimitFromField("0.5")).toBe(500_000);
+    expect(uploadLimitFromField("100")).toBe(100_000_000);
   });
   it("keeps every capture resolution/FPS independent of bandwidth", () => {
     for (const height of VIDEO_RESOLUTIONS)

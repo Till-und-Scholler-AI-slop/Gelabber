@@ -667,6 +667,11 @@ pub struct State {
     /// (or a background refetch began), for the stale refetch.
     pub(crate) servers_fetched: Option<Instant>,
     pub(crate) server_fetched: HashMap<Uuid, Instant>,
+    /// Each read of a server's detail is numbered when it is sent; per
+    /// server, the number of the read whose answer was written last. An
+    /// answer to an earlier read is older than that one and is dropped.
+    pub(crate) server_reads_sent: u64,
+    pub(crate) server_read_written: HashMap<Uuid, u64>,
     /// Bumped by every account reset; answers started before are dropped.
     pub(crate) epoch: u64,
     /// `/public-pages.json`: what the instance published (the legal links
@@ -722,6 +727,22 @@ impl State {
                 .as_ref()
                 .and_then(|list| list.iter().find(|d| d.id == id))
         })
+    }
+
+    /// The server took the user's message into `channel`: a message
+    /// request of theirs counts down what may still go at once, before the
+    /// DM is fetched again (#563). True while `channel` is a request.
+    pub fn count_request_send(&mut self, channel: Uuid) -> bool {
+        if let Some(request) = self
+            .dms
+            .iter_mut()
+            .find(|d| d.id == channel)
+            .and_then(|d| d.request.as_mut())
+            .filter(|r| !r.incoming)
+        {
+            request.remaining = (request.remaining - 1).max(0);
+        }
+        self.dm(channel).is_some_and(|d| d.request.is_some())
     }
 
     pub fn messages(&self, channel: Uuid) -> Option<&ChannelMessages> {
@@ -1019,6 +1040,9 @@ impl State {
 
     /// Kicked, banned, left or deleted: drop everything of that server.
     pub fn forget_server(&mut self, server: Uuid) {
+        // A read of it still on its way must not bring it back (GEL-469).
+        self.server_read_written
+            .insert(server, self.server_reads_sent);
         self.ops.remove(&format!("server:{server}"));
         self.server_fetched.remove(&server);
         self.servers.retain(|s| s.id != server);
@@ -1232,8 +1256,14 @@ impl State {
                 })
                 .collect();
             self.voice.insert(server, roster);
+            // Lives by when they began, ties by user id; not in the
+            // snapshot's order. Those without a start time (a v0.14 server)
+            // go after them: `e.ls.is_none()`, remove in v0.16 with `id(3)`
+            // in `a_snapshot_keeps_the_order_lives_began_in`.
+            let mut lives: Vec<&VoiceEntry> = snap.iter().filter(|e| e.s).collect();
+            lives.sort_by_key(|e| (e.ls.is_none(), e.ls, e.u));
             let mut live: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-            for entry in snap.iter().filter(|e| e.s) {
+            for entry in lives {
                 live.entry(entry.c).or_default().push(entry.u);
             }
             self.live.insert(server, live);
@@ -1974,6 +2004,7 @@ mod tests {
             m: false,
             d: false,
             s: true,
+            ls: None,
         }
     }
 
@@ -2308,6 +2339,7 @@ mod tests {
                 m: true,
                 d: false,
                 s: true,
+                ls: None,
             }]),
             u: None,
             ..sig(SigKind::R, None)
@@ -2329,6 +2361,65 @@ mod tests {
         assert_eq!(s.voice_occupants(srv, b).len(), 1);
         s.apply_sig(&sig(SigKind::L, Some(b)));
         assert!(s.voice_occupants(srv, b).is_empty());
+    }
+
+    /// GEL-109: a snapshot (a reconnect, a subscribe) keeps the order people
+    /// went live in, not its own order by user id.
+    #[test]
+    fn a_snapshot_keeps_the_order_lives_began_in() {
+        let mut s = State::default();
+        let (srv, room) = (id(1), id(2));
+        let entry = |u, ls| VoiceEntry {
+            u,
+            c: room,
+            m: false,
+            d: false,
+            s: true,
+            ls,
+        };
+        let snap = |entries| SigFrame {
+            t: SigKind::R,
+            s: srv,
+            c: None,
+            u: None,
+            k: None,
+            on: None,
+            m: None,
+            d: None,
+            snap: Some(entries),
+            replay: false,
+            w: None,
+        };
+        // id(9) went live first, id(5) after; id(3)'s seat came from an
+        // older server, without a start time: it stands last
+        // (remove in v0.16).
+        s.apply_sig(&snap(vec![
+            entry(id(3), None),
+            entry(id(5), Some(2_000)),
+            VoiceEntry {
+                s: false,
+                ..entry(id(7), None)
+            },
+            entry(id(9), Some(1_000)),
+        ]));
+        assert_eq!(s.live[&srv][&room], vec![id(9), id(5), id(3)]);
+        // A Live that starts now goes behind them, and the next snapshot
+        // keeps it there.
+        s.apply_sig(&SigFrame {
+            t: SigKind::P,
+            c: Some(room),
+            u: Some(id(4)),
+            k: Some(TrackKind::S),
+            snap: None,
+            ..snap(vec![])
+        });
+        assert_eq!(s.live[&srv][&room], vec![id(9), id(5), id(3), id(4)]);
+        s.apply_sig(&snap(vec![
+            entry(id(4), Some(3_000)),
+            entry(id(5), Some(2_000)),
+            entry(id(9), Some(1_000)),
+        ]));
+        assert_eq!(s.live[&srv][&room], vec![id(9), id(5), id(4)]);
     }
 
     #[test]
@@ -2386,6 +2477,7 @@ mod tests {
             m: false,
             d: false,
             s: u == owner,
+            ls: None,
         };
         s.apply_sig(&watch(cid, room, vec![owner]));
         s.apply_sig(&SigFrame {

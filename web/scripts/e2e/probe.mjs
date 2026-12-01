@@ -21,6 +21,9 @@ export function instrument({ relay }) {
     renderedVideos: new WeakMap(),
     voiceRoster: [],
     voiceRosterSnapshots: 0,
+    // Rosters that showed nobody in `expectedVoiceChannel`: a frame, so a
+    // scenario sees an empty room however briefly it lasted (GEL-421).
+    voiceRosterEmptied: 0,
     cancelNextCapture: false,
   });
   const Peer = window.RTCPeerConnection;
@@ -172,6 +175,12 @@ export function instrument({ relay }) {
           ) {
             state.voiceRoster = frame.snap;
             state.voiceRosterSnapshots++;
+            if (
+              !frame.snap.some(
+                (entry) => entry.c === state.expectedVoiceChannel,
+              )
+            )
+              state.voiceRosterEmptied++;
           }
           if (frame.op === "gap") item.gaps++;
           if (frame.op === "resync") item.resyncs++;
