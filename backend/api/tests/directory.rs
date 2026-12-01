@@ -1439,7 +1439,7 @@ where
     browser.csrf = client.csrf.clone();
     let pending = tokio::spawn(call(browser));
     // The call waits for the account's row.
-    common::lock_waiters(pool, 1).await;
+    common::lock_waiters(pool, 1, || pending.is_finished()).await;
     sqlx::query("UPDATE users SET deleted_at = now() WHERE id = $1")
         .bind(user)
         .execute(&mut *deleting)

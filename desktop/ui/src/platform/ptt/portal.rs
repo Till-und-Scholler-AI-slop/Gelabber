@@ -487,21 +487,17 @@ mod tests {
                 let _ = events.lock().send(e);
             }),
         );
-        let wait = Duration::from_secs(10);
+        assert_eq!(logged.recv().unwrap(), "bind push-to-talk Some(\"F13\")");
         assert_eq!(
-            logged.recv_timeout(wait).unwrap(),
-            "bind push-to-talk Some(\"F13\")"
-        );
-        assert_eq!(
-            got.recv_timeout(wait).unwrap(),
+            got.recv().unwrap(),
             Event::Bound {
                 trigger: Some("F13".into())
             }
         );
-        assert_eq!(got.recv_timeout(wait).unwrap(), Event::Press);
-        assert_eq!(got.recv_timeout(wait).unwrap(), Event::Release);
+        assert_eq!(got.recv().unwrap(), Event::Press);
+        assert_eq!(got.recv().unwrap(), Event::Release);
         drop(session);
-        assert_eq!(logged.recv_timeout(wait).unwrap(), "close");
+        assert_eq!(logged.recv().unwrap(), "close");
         assert!(got.recv_timeout(Duration::from_millis(300)).is_err());
     }
 
@@ -519,7 +515,7 @@ mod tests {
                 let _ = events.lock().send(e);
             }),
         );
-        let Event::Failed { reason } = got.recv_timeout(Duration::from_secs(10)).unwrap() else {
+        let Event::Failed { reason } = got.recv().unwrap() else {
             panic!("not a failure");
         };
         assert!(reason.contains("GlobalShortcuts"));

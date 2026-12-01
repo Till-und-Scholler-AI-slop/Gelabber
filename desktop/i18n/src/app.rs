@@ -340,22 +340,6 @@ pub fn notify_mentioned_title(author: &str, label: &str) -> String {
     }
 }
 
-/// `system.liveStarted`: a Live's system message as a notification.
-pub fn notify_live_started(author: &str, voice: &str) -> String {
-    match get() {
-        Locale::De => format!("{author} ist live in {voice}."),
-        Locale::En => format!("{author} is live in {voice}."),
-    }
-}
-
-/// `system.unknown`: a system message this app does not know.
-pub fn notify_system_unknown(author: &str) -> String {
-    match get() {
-        Locale::De => format!("Systemnachricht von {author}"),
-        Locale::En => format!("System message from {author}"),
-    }
-}
-
 /// The portal refused a request.
 pub fn ptt_portal_refuses(method: &str, code: impl std::fmt::Display) -> String {
     match get() {

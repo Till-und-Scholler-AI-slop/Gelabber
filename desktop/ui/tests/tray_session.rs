@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gelabber_ui::platform::tray::{Event, Events, Tray, Unread};
 use zbus::blocking::{Connection, Proxy, connection};
@@ -96,10 +96,11 @@ impl Watcher {
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
 type ToolTip = (String, Pixmaps, String, String);
 
+/// Polls until `done`; a wait that never ends is nextest's to stop, and
+/// `what` says in its output what the test waited for (GEL-495).
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let start = Instant::now();
+    eprintln!("waiting for {what}");
     while !done() {
-        assert!(start.elapsed() < Duration::from_secs(10), "{what}");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -136,7 +137,7 @@ fn the_tray_registers_follows_the_unread_state_and_answers_clicks() {
         .build()
         .unwrap();
     let mut tray = Tray::start(events.clone(), wake).expect("a tray with a host");
-    let service = registered.recv_timeout(Duration::from_secs(10)).unwrap();
+    let service = registered.recv().unwrap();
     assert!(tray.visible());
 
     let bus = Connection::session().unwrap();

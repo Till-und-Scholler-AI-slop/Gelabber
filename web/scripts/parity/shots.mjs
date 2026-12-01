@@ -70,9 +70,14 @@ function stopCall(child) {
 
 // Scenes with `desktop`: the web client as the Tauri app showed it, which the
 // native app follows: without install offers (NO_INSTALL) and with the app's
-// own "Instanz wechseln …" in the user menu (USER_MENU).
+// own "Instanz wechseln …" in the user menu (USER_MENU) and its key in the
+// shortcut sheet (SHORTCUT_SHEET).
 const NO_INSTALL = await readFile(join(repo, "desktop/parity/reference/no-install.css"), "utf8");
 const USER_MENU = await readFile(join(repo, "desktop/parity/reference/user-menu.js"), "utf8");
+const SHORTCUT_SHEET = await readFile(
+  join(repo, "desktop/parity/reference/shortcut-sheet.js"),
+  "utf8",
+);
 // Scenes with `update` (and `desktop`): the update the app offers, as
 // update.rs `update_state` reports it, and its notice, the BANNER script
 // the Tauri app put into every page. The install it starts stays at work.
@@ -236,6 +241,7 @@ for (const scene of scenes) {
         ${BANNER}`,
       });
     if (scene.desktop) await page.addInitScript({ content: USER_MENU });
+    if (scene.desktop) await page.addInitScript({ content: SHORTCUT_SHEET });
     // The desktop-app toast comes after a delay, so only the longer scenes
     // caught it, and the app never shows it: mark it as shown (desktopApp.ts).
     await page.addInitScript(() => {

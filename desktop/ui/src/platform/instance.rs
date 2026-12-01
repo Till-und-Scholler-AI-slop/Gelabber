@@ -423,8 +423,8 @@ mod tests {
     /// must find `show` set, once (the UI shows the window then).
     fn shown(instance: &Instance, wake_ups: &mpsc::Receiver<bool>) {
         let set = wake_ups
-            .recv_timeout(Duration::from_secs(30))
-            .expect("no wake-up within 30 s");
+            .recv()
+            .expect("the instance went without a wake-up");
         assert!(set, "woken before show was set");
         assert!(instance.take_show(), "woken, but nothing to show");
         assert!(!instance.take_show());

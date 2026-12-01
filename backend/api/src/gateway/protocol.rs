@@ -338,6 +338,10 @@ pub struct VoiceEntry {
     /// Occupant publishes a screen (`s`): Live, several per channel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub s: bool,
+    /// Live since (ms since the epoch), with `s`: clients order Lives by
+    /// it. Absent for a seat an API before v0.15 wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ls: Option<u64>,
 }
 
 /// Compact signaling payload. Redis Pub/Sub carries this as `{"op":"sig",…}`.
@@ -1366,6 +1370,7 @@ mod tests {
                 m: true,
                 d: false,
                 s: true,
+                ls: None,
             }],
         )
         .to_json()

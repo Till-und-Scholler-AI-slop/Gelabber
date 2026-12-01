@@ -88,6 +88,9 @@ crate::strings! {
     keys_ctrl = "Strg" | "Ctrl";
     keys_alt = "Alt" | "Alt";
     keys_shift = "Umschalt" | "Shift";
+    keys_enter = "Eingabe" | "Enter";
+    keys_home = "Pos1" | "Home";
+    keys_end = "Ende" | "End";
 
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
     shortcuts_general = "Allgemein" | "General";
@@ -102,6 +105,13 @@ crate::strings! {
         | "Close, otherwise mark the conversation as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
     shortcuts_help = "Diese Übersicht" | "This overview";
+    shortcuts_messages = "In der Nachrichtenliste" | "In the message list";
+    shortcuts_message = "Vorherige oder nächste Nachricht" | "Previous or next message";
+    shortcuts_message_controls = "Zu Links, Reaktionen und Aktionen der Nachricht"
+        | "To the message's links, reactions and actions";
+    shortcuts_message_back = "Zurück zur Nachricht" | "Back to the message";
+    shortcuts_message_ends = "Erste oder letzte geladene Nachricht" | "First or last loaded message";
+    shortcuts_messages_leave = "Liste verlassen" | "Leave the list";
     shortcuts_voice = "Im Sprachkanal" | "In a voice channel";
     shortcuts_mute = "Stummschaltung ein oder aus" | "Mute on or off";
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
@@ -220,6 +230,15 @@ pub fn switcher_empty(query: &str) -> String {
     match get() {
         Locale::De => format!("Nichts gefunden für „{query}“."),
         Locale::En => format!("Nothing found for “{query}”."),
+    }
+}
+
+/// The picker's match count, read out as the list changes (web
+/// `picker.matches`).
+pub fn picker_matches(count: u64) -> String {
+    match get() {
+        Locale::De => format!("{count} Treffer"),
+        Locale::En => plural(count, format!("{count} match"), format!("{count} matches")),
     }
 }
 

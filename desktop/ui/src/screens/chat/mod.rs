@@ -13,6 +13,7 @@ mod files;
 mod gif;
 mod header;
 pub(crate) use header::members_toggle;
+mod list_keys;
 pub mod markdown;
 pub(crate) mod mentions;
 mod notice;
@@ -421,8 +422,12 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             let theme = Theme::of(ui.ctx());
             let page = ui.max_rect();
             ui.painter().rect_filled(page, 0.0, theme.c.bg);
-            // Gone: back to the list. Else the error, centred in `p-8`.
+            // Gone: say why and go back to the list (#519), which already
+            // dropped the DM. The answer is forgotten: opened again, the
+            // page waits for a new one. Else the error, centred in `p-8`.
             if gone {
+                app.toasts.notify(gelabber_i18n::dms::conversation_gone());
+                app.client.clear_op(format!("dm_load:{channel}"));
                 app.nav.replace("/d");
             } else if let Some(pending) = error {
                 let message = texts::load_dm();
@@ -603,15 +608,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         .as_ref()
         .and_then(crate::screens::shell::friends::outgoing_note)
         .map(|note| {
-            crate::text::Block::wrapped(
+            let block = crate::text::Block::wrapped(
                 ui,
                 &note,
                 crate::text::META.line_height(1.5),
                 c.muted,
                 page.width() - 32.0,
-            )
+            );
+            (block, note)
         });
-    let note_h = note.as_ref().map_or(0.0, |b| b.height() + 8.0);
+    let note_h = note.as_ref().map_or(0.0, |(b, _)| b.height() + 8.0);
     let composer_h = if incoming.is_some() || conv.closed.is_some() {
         crate::screens::shell::friends::BAR_HEIGHT
     } else {
@@ -735,12 +741,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             Vec::new()
         }
         (None, None) => {
-            if let Some(note) = &note {
-                ui.painter().rect_filled(
-                    Rect::from_min_size(composer_rect.min, vec2(page.width(), note_h)),
-                    0.0,
-                    c.bg,
+            if let Some((note, text)) = &note {
+                let rect = Rect::from_min_size(composer_rect.min, vec2(page.width(), note_h));
+                ui.painter().rect_filled(rect, 0.0, c.bg);
+                // `role="status"`: screen readers hear the count change.
+                let response = ui.interact(
+                    rect,
+                    egui::Id::unique("gelabber-request-note"),
+                    egui::Sense::hover(),
                 );
+                crate::widgets::announce(&response, egui::Role::Status, text);
                 note.paint(
                     ui.painter(),
                     pos2(composer_rect.left() + 16.0, composer_rect.top() + 4.0),
@@ -973,6 +983,8 @@ fn row_action(
             let content = client.with_state(|s| s.find_message(id).map(|m| m.content.clone()));
             if let Some(content) = content {
                 pane.start_edit(id, mentions::from_wire(&content, &conv.members));
+                // Back to the edit button afterwards (GEL-401).
+                pane.keys.edit_opened(ui.ctx(), id);
             }
         }
         RowAction::Menu(id, anchor) => {
@@ -1057,6 +1069,7 @@ fn row_action(
                 .as_ref()
                 .is_some_and(|(_, draft)| edit_error(client, conv, id, draft).is_none());
             if valid && let Some((_, draft)) = pane.editing.take() {
+                pane.keys.edit_closed(id);
                 let wire = mentions::to_wire(&draft, &conv.members, &HashMap::new());
                 let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
                 // Kept until the server has it: turned down, the editor
@@ -1065,7 +1078,11 @@ fn row_action(
                 client.edit_message(id, &wire);
             }
         }
-        RowAction::CancelEdit => pane.editing = None,
+        RowAction::CancelEdit => {
+            if let Some((id, _)) = pane.editing.take() {
+                pane.keys.edit_closed(id);
+            }
+        }
     }
 }
 
@@ -1143,6 +1160,7 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
         };
         let mine = message.author.id == me;
         let can_react = conv.can_send;
+        // `system`: a v0.14 server's old Live notices; remove in v0.16.
         let can_edit = mine && conv.can_send && message.gif.is_none() && message.system.is_none();
         let can_delete = mine || conv.can_moderate;
         let reacted: Vec<String> = message
@@ -1810,6 +1828,181 @@ mod page_tests {
         harness.get_by_label("Jonas");
     }
 
+    /// The conversation is gone (its peer deleted their account): the page
+    /// says so in a toast and opens the list, which no longer has it
+    /// (`DmChannelPage`, #519). Opened again, the page goes by the server's
+    /// new answer, not by the one that closed it.
+    #[test]
+    fn a_gone_dm_says_why_and_opens_the_list() {
+        use crate::app::testkit::{wait_for_path, wait_until_idle};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _config = TempConfig::new("dm-gone");
+        let here = Arc::new(AtomicBool::new(false));
+        let found = here.clone();
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", p) if p == format!("/dms/{DM}") && found.load(Ordering::SeqCst) => {
+                Some(Reply::json(json!({
+                    "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                    "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null}
+                })))
+            }
+            ("GET", p) if p == format!("/dms/{DM}") => Some(Reply::error(404, "not_found")),
+            _ => dms(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/d/{DM}"));
+        wait_for_path(&mut harness, "/d");
+        wait_for_label(
+            &mut harness,
+            "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde.",
+        );
+        wait_until_idle(&mut harness);
+        // Forgotten, so an opening in the same frame cannot act on it.
+        let key = format!("dm_load:{DM}");
+        let kept = harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .client()
+            .with_state(|s| s.op(&key).is_some());
+        assert!(!kept, "the answer that closed the page is forgotten");
+        here.store(true, Ordering::SeqCst);
+        harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .navigate(&format!("/d/{DM}"));
+        crate::app::testkit::wait_for_text(&mut harness, "Nachricht an");
+        wait_until_idle(&mut harness);
+        assert_eq!(
+            harness.state_mut().app().expect("app").nav().route().path(),
+            format!("/d/{DM}"),
+        );
+    }
+
+    /// The user's own message request: each message the server took counts
+    /// down the note at once, before the DM's fetch confirms it, and the
+    /// last allowed one turns it into "Warte" (#563, GEL-97).
+    #[test]
+    fn a_sent_request_message_counts_down_at_once() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        use std::sync::{Arc, Condvar, Mutex};
+        let _config = TempConfig::new("dm-request-count");
+        let sent = Arc::new(AtomicI64::new(0));
+        // The DM's fetches after a send wait until the end of the test.
+        let hold = Arc::new((Mutex::new(true), Condvar::new()));
+        let (count, held) = (sent.clone(), hold.clone());
+        let dm = move |remaining: i64| {
+            json!({
+                "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null},
+                "request": {"incoming": false, "remaining": remaining}
+            })
+        };
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/dms") => Some(Reply::json(json!([dm(2)]))),
+            ("GET", p) if p == format!("/dms/{DM}") => {
+                if count.load(Ordering::SeqCst) > 0 {
+                    let (lock, ready) = &*held;
+                    let mut waiting = lock.lock().expect("hold");
+                    while *waiting {
+                        waiting = ready.wait(waiting).expect("hold");
+                    }
+                }
+                Some(Reply::json(dm(2 - count.load(Ordering::SeqCst))))
+            }
+            ("POST", p) if p == format!("/channels/{DM}/messages") => {
+                let body: serde_json::Value = serde_json::from_str(body).ok()?;
+                let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                Some(Reply::json(json!({
+                    "id": format!("00000000-0000-4000-8000-0000000002{n:02}"),
+                    "channel_id": DM,
+                    "author": {"id": crate::app::testkit::LENA, "name": "Lena", "avatar_url": null},
+                    "content": body["content"],
+                    "created_at": format!("2026-11-27T12:0{n}:00Z"),
+                    "edited_at": null,
+                    "revision": 1,
+                    "created_order": n,
+                    "nonce": body["nonce"],
+                })))
+            }
+            _ => dms(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/d/{DM}"));
+        wait_for_label(
+            &mut harness,
+            "Nachrichtenanfrage: Bis Jonas annimmt, gehen noch 2 Nachrichten, nur Text ohne Links.",
+        );
+        crate::app::testkit::click_node(&mut harness, "the composer", |h| {
+            h.query_by_label_contains("Nachricht an")
+                .map(crate::app::testkit::id_of)
+        });
+        harness.event(egui::Event::Text("Hallo Jonas".into()));
+        harness.key_press(egui::Key::Enter);
+        wait_for_label(
+            &mut harness,
+            "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
+        );
+        harness.event(egui::Event::Text("Noch eine".into()));
+        harness.key_press(egui::Key::Enter);
+        let full =
+            "Nachrichtenanfrage: Warte, bis Jonas annimmt. Mehr Nachrichten gehen erst danach.";
+        wait_for_label(&mut harness, full);
+        assert_eq!(sent.load(Ordering::SeqCst), 2);
+        // The fetches only confirm it.
+        *hold.0.lock().expect("hold") = false;
+        hold.1.notify_all();
+        crate::app::testkit::wait_until_idle(&mut harness);
+        harness.get_by_label(full);
+    }
+
+    /// A send into the user's message request whose answer was lost may
+    /// still have counted: the DM is fetched again and its note says what
+    /// the server counted (#563, GEL-97).
+    #[test]
+    fn a_lost_request_send_asks_the_server_what_counted() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let _config = TempConfig::new("dm-request-lost");
+        let saved = Arc::new(AtomicI64::new(0));
+        let count = saved.clone();
+        let dm = move |remaining: i64| {
+            json!({
+                "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null},
+                "request": {"incoming": false, "remaining": remaining}
+            })
+        };
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/dms") => Some(Reply::json(json!([dm(2)]))),
+            ("GET", p) if p == format!("/dms/{DM}") => {
+                Some(Reply::json(dm(2 - count.load(Ordering::SeqCst))))
+            }
+            // Saved, but the answer is a gateway's error.
+            ("POST", p) if p == format!("/channels/{DM}/messages") => {
+                count.fetch_add(1, Ordering::SeqCst);
+                Some(Reply::error(502, "internal"))
+            }
+            _ => dms(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/d/{DM}"));
+        wait_for_label(
+            &mut harness,
+            "Nachrichtenanfrage: Bis Jonas annimmt, gehen noch 2 Nachrichten, nur Text ohne Links.",
+        );
+        crate::app::testkit::click_node(&mut harness, "the composer", |h| {
+            h.query_by_label_contains("Nachricht an")
+                .map(crate::app::testkit::id_of)
+        });
+        harness.event(egui::Event::Text("Hallo Jonas".into()));
+        harness.key_press(egui::Key::Enter);
+        wait_for_label(
+            &mut harness,
+            "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
+        );
+        assert_eq!(saved.load(Ordering::SeqCst), 1);
+    }
+
     /// The list did not load: the page fetches its DM anyway and shows the
     /// conversation (`useDm` does not wait for the list).
     #[test]
@@ -2218,6 +2411,139 @@ mod page_tests {
                 .collect::<Vec<_>>(),
             ["Hallo"]
         );
+    }
+
+    /// GEL-483: after Esc took the keyboard out of the composer, the next
+    /// letter typed lands in it again, in the app with its shell around it;
+    /// the shell's Alt+↓ still moves to the next channel. (Alt+↓ carries no
+    /// text, so it says nothing about the composer: no key that types is
+    /// taken by the shell on a chat page.)
+    #[test]
+    fn a_letter_typed_after_escape_lands_in_the_composer() {
+        let (_config, api) = writable("type-to-composer");
+        let home = crate::app::testkit::HOME;
+        let allgemein = crate::app::testkit::ALLGEMEIN;
+        let mut harness = launcher(&api, &format!("/s/{home}/c/{allgemein}"));
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(4);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        assert!(!harness.get_by_label("Nachricht an #allgemein").is_focused());
+        harness.input_mut().events.extend([
+            egui::Event::Key {
+                key: egui::Key::H,
+                physical_key: Some(egui::Key::H),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            },
+            egui::Event::Text("H".into()),
+        ]);
+        harness.run_steps(2);
+        assert!(harness.get_by_label("Nachricht an #allgemein").is_focused());
+        let drafts = |harness: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            crate::screens::chat::chat_state(&harness.ctx)
+                .lock()
+                .composers
+                .values()
+                .map(|c| c.draft.clone())
+                .filter(|draft| !draft.is_empty())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drafts(&harness), ["H"]);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowDown);
+        crate::app::testkit::wait_until(&mut harness, "the next channel", |h| {
+            h.state_mut().app().expect("app").nav().route().path()
+                != format!("/s/{home}/c/{allgemein}")
+        });
+    }
+
+    /// GEL-483: in a call with push-to-talk on V and the microphone on, the
+    /// window follows V: it opens the microphone and types nothing, and a
+    /// letter typed while V is held does not take the keyboard (which would
+    /// close the microphone). Muted, the window does not follow V, and "v"
+    /// lands in the composer like any letter.
+    #[test]
+    fn in_a_call_the_push_to_talk_key_talks_instead_of_typing() {
+        let (_config, api) = writable("type-to-composer-ptt");
+        let home = crate::app::testkit::HOME;
+        let allgemein = crate::app::testkit::ALLGEMEIN;
+        let mut harness = launcher(&api, &format!("/s/{home}/c/{allgemein}"));
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        crate::screens::settings::prefs::update(&harness.ctx, |p| {
+            p.voice_input = "ptt".into();
+            p.ptt_key = "KeyV".into();
+            p.ptt_key_label = "V".into();
+        });
+        let call = harness.state_mut().app().expect("app").call().clone();
+        let in_call = |muted: bool| gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(home.parse().unwrap()),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            muted,
+            ..gelabber_call::CallState::default()
+        };
+        call.set_state(in_call(false));
+        call.set_settings(crate::screens::voice::sync::settings(
+            &crate::screens::settings::prefs::get(&harness.ctx),
+        ));
+        wait_for_label(&mut harness, "Verlassen");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        let field = "Nachricht an #allgemein";
+        assert!(!harness.get_by_label(field).is_focused());
+        let key = |key: egui::Key, pressed: bool| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let drafts = |harness: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            crate::screens::chat::chat_state(&harness.ctx)
+                .lock()
+                .composers
+                .values()
+                .map(|c| c.draft.clone())
+                .filter(|draft| !draft.is_empty())
+                .collect::<Vec<_>>()
+        };
+        harness
+            .input_mut()
+            .events
+            .extend([key(egui::Key::V, true), egui::Event::Text("v".into())]);
+        harness.run_steps(2);
+        assert!(call.push_to_talk_held(), "V talks");
+        assert!(!harness.get_by_label(field).is_focused(), "V types nothing");
+        harness
+            .input_mut()
+            .events
+            .extend([key(egui::Key::H, true), egui::Event::Text("h".into())]);
+        harness.run_steps(2);
+        assert!(
+            !harness.get_by_label(field).is_focused(),
+            "a letter while V is held"
+        );
+        assert!(call.push_to_talk_held(), "the microphone stays open");
+        harness
+            .input_mut()
+            .events
+            .extend([key(egui::Key::H, false), key(egui::Key::V, false)]);
+        harness.run_steps(2);
+        assert!(!call.push_to_talk_held());
+        assert!(drafts(&harness).is_empty());
+
+        call.set_state(in_call(true));
+        harness.run_steps(2);
+        harness
+            .input_mut()
+            .events
+            .extend([key(egui::Key::V, true), egui::Event::Text("v".into())]);
+        harness.run_steps(2);
+        assert!(harness.get_by_label(field).is_focused(), "muted, V types");
+        assert_eq!(drafts(&harness), ["v"]);
     }
 
     /// A picker left open closes with its page: back (Alt+←) and forward

@@ -556,13 +556,8 @@ export async function mediaScenarios(h, f) {
             actualConsumerInventory: beforeStopInventory,
           },
         );
-        // The watcher stops watching before the Live ends, so each cycle
-        // starts from "Zuschauen": whether the same person's next Live is
-        // watched by itself is not this scenario's claim.
-        await f.watcher.page
-          .getByRole("button", { name: "Nicht mehr zuschauen", exact: true })
-          .first()
-          .click();
+        // The watcher watches until the Live ends. The end takes the watch
+        // along (GEL-454): the next cycle's Live asks with "Zuschauen" again.
         await click(f.owner, "Live beenden");
         await until(
           () => snapshot(f.owner),

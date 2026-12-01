@@ -857,13 +857,11 @@ mod tests {
     }
 
     fn saved(ctx: &egui::Context) -> Vec<(String, bool)> {
-        let start = std::time::Instant::now();
         loop {
             let notices = take_notices(ctx);
             if !notices.is_empty() {
                 return notices;
             }
-            assert!(start.elapsed().as_secs() < 10, "no notice");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
@@ -1043,9 +1041,7 @@ mod tests {
                 }
                 show_in_app(ui.ctx());
             });
-        let start = std::time::Instant::now();
         while harness.query_by_label("Dateipfad").is_none() {
-            assert!(start.elapsed().as_secs() < 10, "no path field");
             harness.step();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }

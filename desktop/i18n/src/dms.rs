@@ -15,6 +15,8 @@ crate::strings! {
     new_message_nobody = "Keine Personen. Schreiben kannst du Freunden und Mitgliedern deiner Server."
         | "Nobody here. You can message friends and members of your servers.";
     open_failed = "Unterhaltung nicht geöffnet." | "Conversation not opened.";
+    conversation_gone = "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde."
+        | "This conversation no longer exists, for example because the other account was deleted.";
     index_load_failed = "Die Direktnachrichten konnten nicht geladen werden."
         | "Couldn’t load your direct messages.";
     index_pick = "Wähle eine Unterhaltung." | "Pick a conversation.";

@@ -41,6 +41,7 @@ pub struct TextField<'a> {
     disabled: bool,
     char_limit: Option<usize>,
     alert: bool,
+    invalid: bool,
 }
 
 impl<'a> TextField<'a> {
@@ -58,6 +59,7 @@ impl<'a> TextField<'a> {
             disabled: false,
             char_limit: None,
             alert: false,
+            invalid: false,
         }
     }
 
@@ -82,6 +84,13 @@ impl<'a> TextField<'a> {
     /// The error under the field; also turns the border red.
     pub fn error(mut self, error: Option<&'a str>) -> Self {
         self.error = error;
+        self
+    }
+
+    /// The red border of an error whose text its caller draws apart from
+    /// the field (a narrow field in a row).
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
         self
     }
 
@@ -164,7 +173,7 @@ impl<'a> TextField<'a> {
         let box_rect = snap(ui.ctx(), field_rect);
         let focused = ui.memory(|m| m.has_focus(self.id));
         let f = theme.field;
-        let border = if self.error.is_some() {
+        let border = if self.error.is_some() || self.invalid {
             c.danger
         } else if focused {
             f.border_focus

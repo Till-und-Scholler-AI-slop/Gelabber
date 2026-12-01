@@ -1136,23 +1136,8 @@ async fn a_transfer_waits_for_a_running_disable(pool: PgPool) {
             .send(Method::POST, &path, Some(json!({ "user_id": target })))
             .await
     });
-    let waited = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let waiting: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-                 WHERE datname = current_database() AND wait_event_type = 'Lock')",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if waiting || transfer.is_finished() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await;
-    assert!(waited.is_ok(), "the transfer neither waited nor finished");
+    // The transfer waits for the lock or has finished.
+    common::waiters_or(&pool, common::Wait::Lock, 1, || transfer.is_finished()).await;
     disabling.commit().await.unwrap();
 
     let res = (&mut transfer).await.unwrap();

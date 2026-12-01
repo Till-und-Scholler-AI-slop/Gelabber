@@ -14,7 +14,14 @@ push run's outcome for its issue: `failure` when one failed or was cancelled
 cancelled), `success` when every needed job ran green, otherwise `other`:
 a run that skipped a job says nothing about it, so it neither opens nor
 closes the issue.
+
+`report <outcome>`: the push run's issue "Extended E2E fails on <branch>"
+through `gh` (GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, GITHUB_SHA and
+RUN_URL from the environment): `failure` comments on the open one or opens
+it, `success` comments on it and closes it, `other` leaves it as it is.
 """
+import json
+import os
 import re
 import subprocess
 import sys
@@ -33,7 +40,10 @@ WORKFLOW = ('.github/workflows/e2e-extended.yml', '.github/workflows/scripts/e2e
             'rust-toolchain.toml')
 JOBS = {
     # The web client in browsers against the API and the SFU.
-    'faults': ('backend/', 'web/') + WORKFLOW,
+    'faults': ('backend/', 'web/',
+               # Its fault runs, browser checks and PWA smoke.
+               '.github/workflows/scripts/e2e-faults.sh', '.github/workflows/scripts/e2e-server-checks.sh',
+               '.github/workflows/scripts/e2e-pwa-smoke.sh') + WORKFLOW,
     # The desktop app against the API and the SFU, on the parity stack: its
     # seed is a web script, the call's people use the web client, and every
     # request goes through Vite's proxy.
@@ -70,9 +80,39 @@ def result(*results):
     return 'success' if all(r == 'success' for r in results) else 'other'
 
 
+def gh(repo, *args):
+    """`gh <args> --repo <repo>`'s output; its errors reach the log."""
+    return subprocess.run(['gh', *args, '--repo', repo], check=True, stdout=subprocess.PIPE,
+                          text=True).stdout
+
+
+def report(outcome, env=os.environ):
+    """Opens, comments on or closes the branch's issue for the push run's outcome."""
+    repo, run_url, sha = env['GITHUB_REPOSITORY'], env['RUN_URL'], env['GITHUB_SHA']
+    title = f"Extended E2E fails on {env['GITHUB_REF_NAME']}"
+    # The search also finds other branches' titles that contain this one.
+    found = json.loads(gh(repo, 'issue', 'list', '--state', 'open', '--search', f'in:title "{title}"',
+                          '--json', 'number,title'))
+    number = next((str(issue['number']) for issue in found if issue['title'] == title), None)
+    if outcome == 'success' and number:
+        print(f'Closing #{number}: {title}')
+        gh(repo, 'issue', 'comment', number, '--body', f'Green again at {sha}: {run_url}')
+        gh(repo, 'issue', 'close', number)
+    elif outcome == 'failure':
+        body = f"Run {run_url} failed at {sha}. Its reports are the run's artifacts."
+        print(f'Commenting on #{number}: {title}' if number else f'Opening: {title}')
+        if number:
+            gh(repo, 'issue', 'comment', number, '--body', body)
+        else:
+            gh(repo, 'issue', 'create', '--title', title, '--body', body)
+
+
 def main(argv):
     if argv[:1] == ['result']:
         print(result(*argv[1:]))
+        return
+    if argv[:1] == ['report']:
+        report(argv[1])
         return
     if argv[:1] == ['plan']:
         event, before = argv[1:3]

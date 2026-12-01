@@ -33,28 +33,70 @@ pub async fn settled_mails(mailer: &gelabber_api::mail::Mailer) -> Vec<gelabber_
     mailer.outbox()
 }
 
+/// What a statement waits for, as `pg_stat_activity` names it.
+#[derive(Clone, Copy, Debug)]
+pub enum Wait {
+    /// Any lock (`wait_event_type = 'Lock'`), advisory locks included.
+    Lock,
+    /// An advisory lock (`wait_event = 'advisory'`), such as
+    /// `delivery::lock_channel` or a test's own `pg_advisory_lock`.
+    Advisory,
+}
+
 /// Waits until `count` statements of this test's database wait for a
 /// lock: the work that should block on a row someone holds now does.
-/// Fails after [`ws::WAIT`].
-pub async fn lock_waiters(pool: &PgPool, count: i64) {
-    let found = tokio::time::timeout(ws::WAIT, async {
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity \
-                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
-            )
+/// Fails once `ended()` holds first: that work finished without blocking.
+///
+/// There is no deadline (GEL-488): a loaded host only makes the wait
+/// longer. Work that neither blocks nor ends hangs the test: plain
+/// `cargo test` has no per-test limit, so run such a test with
+/// `cargo nextest run`, as CI does, which ends it after the limit in
+/// `backend/.config/nextest.toml`.
+pub async fn lock_waiters(pool: &PgPool, count: i64, ended: impl Fn() -> bool) {
+    assert!(
+        waiters_or(pool, Wait::Lock, count, ended).await,
+        "the work ended before {count} statements waited for a lock"
+    );
+}
+
+/// [`lock_waiters`] for advisory locks only.
+pub async fn advisory_waiters(pool: &PgPool, count: i64, ended: impl Fn() -> bool) {
+    assert!(
+        waiters_or(pool, Wait::Advisory, count, ended).await,
+        "the work ended before {count} statements waited for an advisory lock"
+    );
+}
+
+/// Waits until `count` statements of this test's database wait for `kind`
+/// (true), or until `ended()` holds first (false). No deadline, as for
+/// [`lock_waiters`].
+pub async fn waiters_or(pool: &PgPool, kind: Wait, count: i64, ended: impl Fn() -> bool) -> bool {
+    let query = match kind {
+        Wait::Lock => {
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        }
+        Wait::Advisory => {
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event = 'advisory'"
+        }
+    };
+    loop {
+        let waiting: i64 = sqlx::query_scalar(query)
             .fetch_one(pool)
             .await
             .expect("pg_stat_activity");
-            if waiting >= count {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        if waiting >= count {
+            return true;
         }
-    })
-    .await;
-    found.unwrap_or_else(|_| panic!("no {count} statements waiting for a lock"));
+        if ended() {
+            return false;
+        }
+        // A poll interval, not a deadline.
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
 }
+
 pub const CSRF: &str = "gelabber_csrf";
 
 pub fn state(pool: PgPool) -> AppState {
