@@ -812,17 +812,11 @@ impl Laid {
                     // Links: underline in alpha accent, currentColor on hover.
                     // A link is one control, named by its text, however many
                     // runs and lines it spans: its first box takes the focus.
-                    let shown_text = t.block.visible_text();
                     let link_text = |index: usize| -> String {
                         t.sections
                             .iter()
                             .filter(|s| s.span == Span::Link(index))
-                            .flat_map(|s| {
-                                shown_text
-                                    .chars()
-                                    .skip(s.chars.0)
-                                    .take(s.chars.1 - s.chars.0)
-                            })
+                            .map(|s| t.block.visible_chars(s.chars.0, s.chars.1))
                             .collect()
                     };
                     let mut named: Vec<usize> = Vec::new();
@@ -1160,6 +1154,20 @@ mod tests {
             .click();
         harness.run_steps(2);
         assert_eq!(harness.state().asked, vec!["https://example.org/plan"]);
+    }
+
+    /// A link after a hidden spoiler is named by its own text, not by the
+    /// text shifted by the spoiler's hidden characters.
+    #[test]
+    fn a_link_after_a_hidden_spoiler_is_named_by_its_text() {
+        let mut harness = harness("||Geheim|| https://example.com".into());
+        harness.run_steps(2);
+        use egui_kittest::kittest::NodeT as _;
+        let links: Vec<String> = harness
+            .query_all_by_role(egui::accesskit::Role::Link)
+            .map(|n| n.accesskit_node().label().unwrap_or_default())
+            .collect();
+        assert_eq!(links, ["https://example.com"]);
     }
 
     /// A code block's copy button lies over its selectable text, also on
