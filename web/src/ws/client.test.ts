@@ -122,6 +122,48 @@ describe("gateway client", () => {
     gateway.stop();
   });
 
+  it("says which conversation the page shows while it is in front", async () => {
+    const sockets: FakeSocket[] = [];
+    const gateway = new Gateway({
+      url: "ws://test/ws",
+      retryMs: 10,
+      maxRetryMs: 10,
+      heartbeatMs: 10_000,
+      deadMs: 20_000,
+      open: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    gateway.start();
+    sockets[0]?.emit("open");
+    const focus = (socket?: FakeSocket) =>
+      socket?.sent.filter((frame) => frame.startsWith('{"op":"f"'));
+    // In the background a change of conversation says nothing.
+    gateway.setShowing("ch1");
+    expect(focus(sockets[0])).toEqual([]);
+    gateway.setInFront(true);
+    gateway.setShowing("ch2");
+    gateway.setShowing("ch2");
+    gateway.setShowing(null);
+    expect(focus(sockets[0])).toEqual([
+      '{"op":"f","on":true,"c":"ch1"}',
+      '{"op":"f","on":true,"c":"ch2"}',
+      '{"op":"f","on":true}',
+    ]);
+    gateway.setShowing("ch3");
+    sockets[0]?.emit("close");
+    await vi.waitFor(() => {
+      expect(sockets.length).toBe(2);
+    });
+    sockets[1]?.emit("open");
+    expect(focus(sockets[1])).toEqual(['{"op":"f","on":true,"c":"ch3"}']);
+    gateway.setInFront(false);
+    expect(focus(sockets[1])?.at(-1)).toBe('{"op":"f","on":false}');
+    gateway.stop();
+  });
+
   it("hands the directory's frames to the account listeners", () => {
     const socket = new FakeSocket();
     const gateway = new Gateway({

@@ -53,8 +53,9 @@ export type ClientFrame =
   | { op: "s"; s: string; c?: string; n?: number; ep?: string }
   | { op: "u"; s: string; c?: string }
   | { op: "p"; st?: "o" | "i" }
-  /** The page is in front (#243): no Web Push for the account meanwhile. */
-  | { op: "f"; on: boolean }
+  /** The page is in front (#243): no Web Push for the account meanwhile.
+   * `c`: the conversation it shows there, for the account's `nf` (GEL-125). */
+  | { op: "f"; on: boolean; c?: string }
   | { op: "y"; s: string; c: string; on: boolean }
   | SigClientFrame;
 
@@ -152,6 +153,14 @@ export type AccountFrame =
   | {
       /** The signed-in user blocked or unblocked someone (#565). */
       op: "bl";
+    }
+  | {
+      /** Who announces the account's messages (GEL-125): the conversations
+       * its clients show in front, and whether the desktop app (with its
+       * notifications on) is connected. */
+      op: "nf";
+      front: string[];
+      native: boolean;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */
@@ -226,7 +235,8 @@ export function decode(raw: string): ServerFrame | null {
     op === "jq" ||
     op === "fr" ||
     op === "mr" ||
-    op === "bl"
+    op === "bl" ||
+    op === "nf"
   ) {
     if (op === "p") return presenceFrame(value as PresenceFrame);
     return value as ServerFrame;

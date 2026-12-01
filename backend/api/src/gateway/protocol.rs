@@ -530,9 +530,18 @@ pub enum ClientFrame {
         o: Option<Uuid>,
     },
     /// The page is in front (focused and visible) or not (#243): while one
-    /// is, no Web Push goes to the account.
+    /// is, no Web Push goes to the account. `c` is the conversation it
+    /// shows in front, `n` that this client shows system notifications
+    /// itself (the desktop app with them on): both feed the account's `nf`
+    /// (GEL-125). Clients before v0.15 send only `on`.
     #[serde(rename = "f")]
-    Focus { on: bool },
+    Focus {
+        on: bool,
+        #[serde(default)]
+        c: Option<Uuid>,
+        #[serde(default)]
+        n: bool,
+    },
     /// Presence: `o` / `i`. Absent `st` means "I am active".
     #[serde(rename = "p")]
     Presence {
@@ -686,6 +695,13 @@ pub enum ServerFrame {
     /// blocked person is not told.
     #[serde(rename = "bl")]
     Blocks,
+    /// Who announces the account's messages (GEL-125): `front` the
+    /// conversations its clients show in front, `native` whether a client
+    /// that shows system notifications itself (the desktop app) is
+    /// connected. Only to that account's own sockets: on a change, and to a
+    /// socket that connects while either is set.
+    #[serde(rename = "nf")]
+    Notifiers { front: Vec<Uuid>, native: bool },
 }
 
 /// A conversation's new read position and what is still unread after it.
@@ -938,6 +954,8 @@ pub enum UserFrame {
     MessageRequests,
     #[serde(rename = "bl")]
     Blocks,
+    #[serde(rename = "nf")]
+    Notifiers { front: Vec<Uuid>, native: bool },
 }
 
 impl From<UserFrame> for ServerFrame {
@@ -952,6 +970,7 @@ impl From<UserFrame> for ServerFrame {
             UserFrame::Friends => Self::Friends,
             UserFrame::MessageRequests => Self::MessageRequests,
             UserFrame::Blocks => Self::Blocks,
+            UserFrame::Notifiers { front, native } => Self::Notifiers { front, native },
         }
     }
 }

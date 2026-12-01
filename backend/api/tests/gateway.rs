@@ -2566,6 +2566,62 @@ async fn frames_over_the_budget_wait_and_none_is_lost(pool: PgPool) {
     assert!(rate_limited(&state, "ws_frames") >= 1);
 }
 
+/// Who announces the account's messages (GEL-125): every socket of the
+/// account hears which conversations its clients show in front and whether
+/// a client that shows system notifications itself is connected; a socket
+/// that connects later hears it at once.
+#[sqlx::test]
+async fn the_account_hears_who_announces_its_messages(pool: PgPool) {
+    let (owner, _) = two_users(pool.clone()).await;
+    let cookie = session_cookie(&owner);
+    let (addr, _) = common::serve_ws(pool).await;
+    let mut tab = connect(addr, &cookie, None).await;
+    ws::registered(&mut tab).await;
+    let mut app = connect(addr, &cookie, None).await;
+    ws::registered(&mut app).await;
+    let nf = |f: &Value| f["op"] == "nf";
+
+    // The desktop app, in the background with its notifications on.
+    send(&mut app, json!({ "op": "f", "on": false, "n": true })).await;
+    for ws in [&mut tab, &mut app] {
+        let frame = until(ws, nf).await;
+        assert_eq!(frame, json!({ "op": "nf", "front": [], "native": true }));
+    }
+    // The tab comes to the front with a conversation.
+    let channel = Uuid::new_v4();
+    send(&mut tab, json!({ "op": "f", "on": true, "c": channel })).await;
+    let frame = until(&mut app, nf).await;
+    assert_eq!(
+        frame,
+        json!({ "op": "nf", "front": [channel], "native": true })
+    );
+    // A socket that connects now hears it at once.
+    let mut phone = connect(addr, &cookie, None).await;
+    let frame = until(&mut phone, nf).await;
+    assert_eq!(
+        frame,
+        json!({ "op": "nf", "front": [channel], "native": true })
+    );
+    // The app goes away: no native client is left.
+    app.close(None).await.unwrap();
+    let frame = until(&mut tab, |f| nf(f) && f["native"] == false).await;
+    assert_eq!(
+        frame,
+        json!({ "op": "nf", "front": [channel], "native": false })
+    );
+    // The tab leaves the front; a focus frame of an older client (only
+    // `on`) says nothing more.
+    send(&mut tab, json!({ "op": "f", "on": false })).await;
+    let frame = until(&mut phone, |f| nf(f) && f["front"] == json!([])).await;
+    assert_eq!(frame, json!({ "op": "nf", "front": [], "native": false }));
+    // Nothing is left to say to a socket that connects now: its first
+    // frames, up to the answer to its heartbeat, hold no `nf`.
+    let mut late = connect(addr, &cookie, None).await;
+    send(&mut late, json!({ "op": "h" })).await;
+    let (_, before) = ws::until_skipping(&mut late, |f| f["op"] == "h").await;
+    assert!(!before.iter().any(nf), "{before:?}");
+}
+
 // ---- GEL-83: the close frame says why the session ended ----
 
 /// The close code when the session ended; the reason says why.

@@ -199,6 +199,95 @@ fn focus_key(user_id: Uuid) -> String {
     format!("{REDIS_PREFIX}fx:{user_id}")
 }
 
+/// What each socket of a user says about announcing messages (GEL-125), as
+/// a hash: field the socket, value `until|front|channel|native` with
+/// `until` when the claim runs out (Unix ms) and `-` for no channel.
+fn notifier_key(user_id: Uuid) -> String {
+    format!("{REDIS_PREFIX}nf:{user_id}")
+}
+
+/// One socket's part in announcing the account's messages (GEL-125).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Notifier {
+    /// The page is in front (focused and visible).
+    pub front: bool,
+    /// The conversation it shows, if any.
+    pub channel: Option<Uuid>,
+    /// It shows system notifications itself (the desktop app with them on).
+    pub native: bool,
+}
+
+impl Notifier {
+    /// Whether it tells the account anything.
+    pub fn says_anything(&self) -> bool {
+        (self.front && self.channel.is_some()) || self.native
+    }
+
+    fn encode(&self, until: i64) -> String {
+        let channel = self
+            .channel
+            .map_or_else(|| "-".to_owned(), |c| c.to_string());
+        format!(
+            "{until}|{}|{channel}|{}",
+            u8::from(self.front),
+            u8::from(self.native)
+        )
+    }
+
+    /// The claim and when it runs out; `None` for a value it cannot read.
+    fn decode(raw: &str) -> Option<(i64, Notifier)> {
+        let mut parts = raw.split('|');
+        let until = parts.next()?.parse().ok()?;
+        let front = parts.next()? == "1";
+        let channel = match parts.next()? {
+            "-" => None,
+            id => Some(id.parse().ok()?),
+        };
+        let native = parts.next()? == "1";
+        Some((
+            until,
+            Notifier {
+                front,
+                channel,
+                native,
+            },
+        ))
+    }
+}
+
+/// What the account's `nf` frame says: the conversations shown in front
+/// (sorted, once each) and whether a native client is connected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Notifiers {
+    pub front: Vec<Uuid>,
+    pub native: bool,
+}
+
+impl Notifiers {
+    /// The account's view from its sockets' claims that still hold at `now`.
+    pub fn of<'a>(claims: impl IntoIterator<Item = &'a str>, now: i64) -> Self {
+        let mut view = Notifiers::default();
+        for (until, claim) in claims.into_iter().filter_map(Notifier::decode) {
+            if until <= now {
+                continue;
+            }
+            if claim.front
+                && let Some(channel) = claim.channel
+            {
+                view.front.push(channel);
+            }
+            view.native |= claim.native;
+        }
+        view.front.sort_unstable();
+        view.front.dedup();
+        view
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.front.is_empty() && !self.native
+    }
+}
+
 /// The user aggregate around one write: what others were shown before and
 /// are shown now (the manual mode applied), and whether any socket is left.
 struct Aggregate {
@@ -265,6 +354,68 @@ impl Gateway {
         })
         .await
         .map_err(super::hub::redis_err)
+    }
+
+    /// This socket's part in announcing messages (GEL-125). A claim runs
+    /// out after `ttl` unless renewed, like a focus claim; one that says
+    /// nothing is removed.
+    pub async fn set_notifier(
+        &self,
+        user_id: Uuid,
+        id: ConnId,
+        notifier: Notifier,
+        ttl: std::time::Duration,
+    ) -> Result<(), ApiError> {
+        let key = notifier_key(user_id);
+        let member = id.redis_id().to_string();
+        let until = chrono::Utc::now().timestamp_millis() + ttl_ms(ttl);
+        let px = ttl_ms(ttl);
+        self.with_conn(|mut conn| {
+            let key = key.clone();
+            let member = member.clone();
+            async move {
+                let mut pipe = redis::pipe();
+                if notifier.says_anything() {
+                    pipe.cmd("HSET")
+                        .arg(&key)
+                        .arg(&member)
+                        .arg(notifier.encode(until))
+                        .ignore();
+                    pipe.cmd("PEXPIRE").arg(&key).arg(px).ignore();
+                } else {
+                    pipe.cmd("HDEL").arg(&key).arg(&member).ignore();
+                }
+                pipe.query_async::<()>(&mut conn).await
+            }
+        })
+        .await
+        .map_err(super::hub::redis_err)
+    }
+
+    /// The account's `nf` view right now (GEL-125).
+    pub async fn notifiers(&self, user_id: Uuid) -> Result<Notifiers, ApiError> {
+        let key = notifier_key(user_id);
+        let claims: Vec<String> = self
+            .with_conn(|mut conn| {
+                let key = key.clone();
+                async move { redis::cmd("HVALS").arg(&key).query_async(&mut conn).await }
+            })
+            .await
+            .map_err(super::hub::redis_err)?;
+        Ok(Notifiers::of(
+            claims.iter().map(String::as_str),
+            chrono::Utc::now().timestamp_millis(),
+        ))
+    }
+
+    /// Tells every socket of the account who announces its messages now.
+    pub async fn publish_notifiers(&self, user_id: Uuid) -> Result<(), ApiError> {
+        let Notifiers { front, native } = self.notifiers(user_id).await?;
+        self.publish_user(
+            user_id,
+            &super::protocol::UserFrame::Notifiers { front, native },
+        )
+        .await
     }
 
     /// Whether any page of the user is in front right now.
@@ -1101,6 +1252,43 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use tokio::sync::mpsc;
+
+    /// The account's view takes the claims that still hold: the channels
+    /// shown in front once each, and any native client.
+    #[test]
+    fn notifiers_take_the_claims_that_hold() {
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        let claim = |front, channel, native| Notifier {
+            front,
+            channel,
+            native,
+        };
+        let claims = [
+            claim(true, Some(b), false).encode(200),
+            claim(true, Some(a), false).encode(200),
+            claim(true, Some(a), false).encode(200),
+            // In the background: its channel is not shown.
+            claim(false, Some(b), false).encode(200),
+            // Ran out.
+            claim(false, None, true).encode(50),
+            "garbage".to_owned(),
+        ];
+        let view = Notifiers::of(claims.iter().map(String::as_str), 100);
+        assert_eq!(
+            view,
+            Notifiers {
+                front: vec![a, b],
+                native: false,
+            }
+        );
+        let native = [claim(false, None, true).encode(200)];
+        let view = Notifiers::of(native.iter().map(String::as_str), 100);
+        assert!(view.native && view.front.is_empty());
+        assert!(Notifiers::of([], 100).is_empty());
+        assert!(!claim(true, None, false).says_anything());
+        assert!(claim(false, None, true).says_anything());
+    }
 
     /// A member whose status ran out is pruned by the next snapshot, and the
     /// server's watchers hear that it went offline.

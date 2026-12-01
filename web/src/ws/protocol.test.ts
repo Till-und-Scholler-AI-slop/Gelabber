@@ -164,6 +164,7 @@ describe("ws protocol", () => {
       { op: "fr" },
       { op: "mr" },
       { op: "bl" },
+      { op: "nf", front: ["ch"], native: true },
     ])
       expect(decode(JSON.stringify(frame)), frame.op).toEqual(frame);
   });

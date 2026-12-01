@@ -55,6 +55,7 @@ import type { Message } from "./types.ts";
 import { isMessage } from "../api/wire.ts";
 import { asGif } from "./types.ts";
 import { asSystem, systemText } from "./system.ts";
+import { announcedElsewhere } from "../pwa/notifiers.ts";
 
 /** The new message of a create event; the message cache reports a malformed
  *  one, and no toast shows for it. */
@@ -221,7 +222,12 @@ export function useMessageToastsBridge(): void {
         });
       const now = Date.now();
       const pacing = deliveries.current!.pacing;
-      if (decision.desktop && pacing.take(event.c, now)) {
+      // Shown in front by another client, or the desktop app announces it.
+      if (
+        decision.desktop &&
+        !announcedElsewhere(event.c) &&
+        pacing.take(event.c, now)
+      ) {
         const channelId = event.c;
         void showMessageNotification(
           {

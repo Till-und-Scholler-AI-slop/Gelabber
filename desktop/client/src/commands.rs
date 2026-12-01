@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::Client;
 use crate::api::HistoryQuery;
-use crate::gateway::{Gateway, GatewayEvent, GatewayStatus};
+use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::http::ApiError;
 use crate::models::*;
 use crate::presence;
@@ -1350,15 +1350,40 @@ impl Client {
     }
 
     fn update_front(&self, focused: bool) {
-        let front = {
+        {
             let mut local = self.inner.local.lock();
-            let front = focused && !local.presence.window_idle(Instant::now());
-            let changed = local.in_front != front;
-            local.in_front = front;
-            changed.then_some(front)
+            local.in_front = focused && !local.presence.window_idle(Instant::now());
+        }
+        self.sync_focus();
+    }
+
+    /// Whether the app shows system notifications for messages (its
+    /// setting): while it does, the account's browser tabs leave them to it
+    /// (GEL-125).
+    pub fn set_notifies(&self, on: bool) {
+        self.inner.local.lock().notifies = on;
+        self.sync_focus();
+    }
+
+    /// Hands the gateway the focus claim when it changed: in front, the
+    /// conversation shown, notifications on (GEL-125).
+    fn sync_focus(&self) {
+        let channel = self.with_state(|s| s.view.channel);
+        let claim = {
+            let mut local = self.inner.local.lock();
+            let claim = FocusClaim {
+                on: local.in_front,
+                channel,
+                notifies: local.notifies,
+            };
+            if local.claimed == Some(claim) {
+                return;
+            }
+            local.claimed = Some(claim);
+            claim
         };
-        if let (Some(front), Some(gateway)) = (front, self.gateway()) {
-            gateway.set_focus(front);
+        if let Some(gateway) = self.gateway() {
+            gateway.set_focus(claim);
         }
     }
 
@@ -2414,9 +2439,19 @@ impl Client {
             handler,
         ));
         // A focus claim made before the socket existed.
-        let front = self.inner.local.lock().in_front;
-        if front && let Some(gateway) = slot.as_ref() {
-            gateway.set_focus(true);
+        let claim = {
+            let mut local = self.inner.local.lock();
+            local.claimed = None;
+            FocusClaim {
+                on: local.in_front,
+                channel: None,
+                notifies: local.notifies,
+            }
+        };
+        if claim.says_anything()
+            && let Some(gateway) = slot.as_ref()
+        {
+            gateway.set_focus(claim);
         }
     }
 
@@ -2437,7 +2472,11 @@ impl Client {
                 self.write(|s| s.gateway = status);
             }
             GatewayEvent::Ready => {
-                self.write(|s| s.session_end_said = None);
+                // A new socket hears who announces from the server again.
+                self.write(|s| {
+                    s.notifiers = Notifiers::default();
+                    s.session_end_said = None;
+                });
                 let this = self.clone();
                 self.spawn(async move { this.reload_presence_mode().await });
                 // The server marks a new socket online; say so if we idle.
@@ -2572,6 +2611,9 @@ impl Client {
             ServerFrame::Friends => self.load_friends(),
             ServerFrame::MessageRequests => self.load_dm_requests(),
             ServerFrame::Blocks => self.blocks_changed(),
+            ServerFrame::Notifiers { front, native } => {
+                self.write(|s| s.notifiers = Notifiers { front, native });
+            }
             _ => {}
         }
     }

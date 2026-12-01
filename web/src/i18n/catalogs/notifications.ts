@@ -13,6 +13,7 @@ export const notifications = defineCatalog(
     "alerts.sound": "Ton bei Benachrichtigungen am Computer",
     "alerts.soundHint":
       "Ein Ton für mehrere Nachrichten kurz hintereinander, keiner, während du taubgeschaltet bist. Auf dem Handy gilt die Geräteeinstellung.",
+    "alerts.soundBlocked": "Klicke irgendwo, um Töne zu erlauben",
 
     "permission.pushOn":
       "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist.",
@@ -86,6 +87,7 @@ export const notifications = defineCatalog(
     "alerts.sound": "Sound for notifications on a computer",
     "alerts.soundHint":
       "One sound for several messages in a row, none while you are deafened. On a phone, the device setting applies.",
+    "alerts.soundBlocked": "Click anywhere to allow sounds",
 
     "permission.pushOn": "Notifications arrive even when Gelabber is closed.",
     "permission.pushAfterAllow":

@@ -1,5 +1,7 @@
 import { renderCue, type CueName } from "./callSoundSynth.ts";
 import { useMediaSettings, type MediaSettings } from "./settings.ts";
+import { useToasts } from "../components/toasts.ts";
+import { SOUND_NOTICE_MS, soundUnlockOffer } from "./soundUnlock.ts";
 
 /** A call cue: every call event has its own (callSoundSynth.ts). */
 export type CallSound = Exclude<CueName, "message">;
@@ -111,6 +113,8 @@ export class CallSoundPlayer {
   constructor(
     private readonly settings: () => MediaSettings,
     private readonly createAudio: () => SoundAudio | null,
+    /** The browser refused to play (autoplay rules, GEL-125). */
+    private readonly onBlocked?: () => void,
   ) {}
 
   stop(): void {
@@ -135,7 +139,10 @@ export class CallSoundPlayer {
     };
     audio.src = src;
     audio.volume = volume;
-    void audio.play().catch(() => {});
+    void audio.play().catch((error: unknown) => {
+      if ((error as { name?: unknown } | null)?.name === "NotAllowedError")
+        this.onBlocked?.();
+    });
   }
 
   setDeafened(value: boolean): void {
@@ -211,13 +218,22 @@ export const playCallSound = (
 
 // Its own element and switch: a message cue neither cuts off a call cue nor
 // plays when only call sounds are on. Same volume as the call cues.
-const messagePlayer = new CallSoundPlayer(
+const messagePlayer: CallSoundPlayer = new CallSoundPlayer(
   () => {
     const settings = useMediaSettings.getState();
     return { ...settings, callSounds: settings.messageSound };
   },
   () => (typeof Audio === "undefined" ? null : new Audio()),
+  // Blocked until the page gets a click or a key (GEL-125): say so once.
+  () => offerSoundUnlock(),
 );
+const offerSoundUnlock = soundUnlockOffer({
+  unlock: () => messagePlayer.unlock(),
+  say: (text) =>
+    useToasts.getState().push("info", text, { duration: SOUND_NOTICE_MS }),
+  dismiss: (id) => useToasts.getState().dismiss(id),
+  target: typeof window === "undefined" ? null : window,
+});
 useMediaSettings.subscribe((next, prev) => {
   if (
     next.messageSound !== prev.messageSound ||
