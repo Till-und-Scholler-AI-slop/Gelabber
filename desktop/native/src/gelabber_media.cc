@@ -770,7 +770,8 @@ char* gm_audio_devices(gm_engine* engine)
 		std::lock_guard lock(engine->audioMutex);
 		out["input"]  = engine->inputId;
 		out["output"] = engine->outputId;
-		// Device names come from the system and need not be valid UTF-8.
+		// The listing reads names and ids as valid UTF-8 (AudioDeviceText),
+		// so that an id comes back as it was listed; replacing stays a guard.
 		return dupString(out.dump(-1, ' ', false, json::error_handler_t::replace));
 	});
 }
