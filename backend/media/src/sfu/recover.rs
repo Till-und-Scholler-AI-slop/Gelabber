@@ -171,14 +171,15 @@ pub(super) async fn probe<F: Future<Output = ()>>(
 }
 
 /// A viewer transport as `probe` sees it, through its engine's command slots
-/// and deadline.
+/// and deadline. It holds the transport weakly: one whose viewer left closes
+/// with its last owner, as without a probe, and needs no lift.
 struct Viewer {
     engine: Arc<Engine>,
-    transport: WebRtcTransport,
+    transport: mediasoup::webrtc_transport::WeakWebRtcTransport,
 }
 impl Probed for Viewer {
     async fn estimate(&self) -> Option<u64> {
-        let t = self.transport.clone();
+        let t = self.transport.upgrade()?;
         self.engine
             .native(t, |t| async move { t.get_stats().await })
             .await
@@ -187,7 +188,7 @@ impl Probed for Viewer {
             .available_outgoing_bitrate
     }
     async fn cap(&self, bitrate: u64) -> Result<(), SfuError> {
-        let t = self.transport.clone();
+        let t = self.transport.upgrade().ok_or(SfuError::Unavailable)?;
         self.engine
             .native(t, move |t| async move {
                 t.set_max_outgoing_bitrate(bitrate).await
@@ -195,7 +196,7 @@ impl Probed for Viewer {
             .await
     }
     fn closed(&self) -> bool {
-        self.transport.closed()
+        self.transport.upgrade().is_none_or(|t| t.closed())
     }
 }
 
@@ -255,6 +256,7 @@ impl Sfu {
                         continue;
                     }
                     let probing = probing.clone();
+                    let transport = transport.downgrade();
                     tokio::spawn(async move {
                         let viewer = Viewer { engine, transport };
                         let end = probe(&viewer, tokio::time::sleep(HOLD), || {
