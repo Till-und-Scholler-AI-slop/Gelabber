@@ -623,11 +623,14 @@ pub(crate) fn render(cue: Cue, rate: u32) -> Vec<f32> {
     out
 }
 
+/// The bytes before the samples in [`wave`]'s WAV.
+pub(crate) const WAVE_HEADER: usize = 44;
+
 /// 16-bit mono PCM WAV of `samples` at `rate`, scaled by `volume`
 /// (`callSoundWave`; the element volume of the web is applied here).
 pub(crate) fn wave(samples: &[f32], rate: u32, volume: f64) -> Vec<u8> {
     let data = (samples.len() * 2) as u32;
-    let mut bytes = Vec::with_capacity(44 + data as usize);
+    let mut bytes = Vec::with_capacity(WAVE_HEADER + data as usize);
     bytes.extend_from_slice(b"RIFF");
     bytes.extend_from_slice(&(36 + data).to_le_bytes());
     bytes.extend_from_slice(b"WAVEfmt ");
