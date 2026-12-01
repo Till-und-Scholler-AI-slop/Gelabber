@@ -37,6 +37,7 @@ mod attach;
 mod authority;
 mod codecs;
 mod layers;
+mod recover;
 mod rpc;
 mod sharp;
 mod stats;
@@ -425,6 +426,7 @@ impl Sfu {
         });
         Self::watch_stats(Arc::downgrade(&sfu));
         Self::keep_sharp(Arc::downgrade(&sfu));
+        Self::recover_layers(Arc::downgrade(&sfu));
         for engine in engines {
             Self::supervise(Arc::downgrade(&sfu), engine);
         }
