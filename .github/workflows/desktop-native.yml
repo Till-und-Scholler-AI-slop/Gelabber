@@ -50,9 +50,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Line tables keep backtraces; full debug info made the target directory
-  # and its cache about a third larger.
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # No debug info, as in ci.yml (GEL-477). Build scripts get none either, so
+  # `cargo test --test <name>` reuses the units of `cargo test`.
+  CARGO_PROFILE_DEV_DEBUG: "0"
   RELEASE_TAG: ${{ inputs.release_tag }}
   CANDIDATE: ${{ inputs.candidate }}
 
@@ -294,9 +294,6 @@ jobs:
     timeout-minutes: 60
     env:
       GELABBER_LIBWEBRTC_DIR: /mnt/libwebrtc-package
-      # Build scripts get debug info too; otherwise `cargo test --test <name>`
-      # rebuilds quote/syn and a second mediasoup worker (~6 min).
-      CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

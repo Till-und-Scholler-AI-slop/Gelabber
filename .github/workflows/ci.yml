@@ -212,9 +212,9 @@ jobs:
     env:
       DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
       REDIS_URL: redis://127.0.0.1:6379
-      # Line tables keep backtraces; full debug info made each of the 61 test
-      # binaries slower to link and the cache larger (as in desktop-native.yml).
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # No debug info: a panic still names its file and line, and nothing here
+      # reads a backtrace; line tables doubled the test binaries (GEL-477).
+      CARGO_PROFILE_DEV_DEBUG: "0"
       MINIO_ENDPOINT: http://127.0.0.1:9000
       MINIO_ROOT_USER: gelabber-ci
       MINIO_ROOT_PASSWORD: gelabber-ci-test-password
