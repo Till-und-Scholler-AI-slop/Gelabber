@@ -106,6 +106,7 @@ pub fn show(
             ui.allocate_exact_size(Vec2::new(width, block.height() + 32.0), Sense::hover());
         // `role="status"`: read out as the list changes, why none matches.
         crate::widgets::announce(&response, egui::Role::Status, empty);
+        polite(ui, response.id);
         block.paint(
             ui.painter(),
             pos2(rect.center().x - block.width() / 2.0, rect.top() + 16.0),
@@ -174,8 +175,16 @@ pub fn show(
         egui::Role::Status,
         &gelabber_i18n::shell::picker_matches(rows.len() as u64),
     );
+    polite(ui, count.id);
     state.active = active;
     picked
+}
+
+/// A browser reads a `role="status"` out by itself (an implicit polite live
+/// region); AccessKit only announces a node whose `live` is set.
+fn polite(ui: &Ui, id: egui::Id) {
+    ui.ctx()
+        .accesskit_node_builder(id, |n| n.set_live(egui::accesskit::Live::Polite));
 }
 
 fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, active: bool) {
@@ -379,6 +388,12 @@ mod tests {
         let status = |h: &egui_kittest::Harness<'static>, label: &str| {
             let node = h.get_by_label(label);
             assert_eq!(node.accesskit_node().role(), egui::Role::Status, "{label}");
+            // Without `live` a screen reader never hears it.
+            assert_eq!(
+                node.accesskit_node().live(),
+                egui::accesskit::Live::Polite,
+                "{label}"
+            );
         };
         {
             let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
