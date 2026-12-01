@@ -488,7 +488,7 @@ Track kinds `k` (`protocol.rs:187-222`): `a` microphone, `v` camera, `s` screen
 (= "Live"; several per channel), `sa` screen audio (requires `s` published by
 the same seat; unpublishing `s` also removes `sa`).
 
-`VoiceEntry` (snapshot row, `protocol.rs:224-236`): `{"u":"<user>","c":"<chan>"[,"m":true][,"d":true][,"s":true]}` — `m/d/s` omitted when false; `s` here means "is live (publishes a screen)", not the server.
+`VoiceEntry` (snapshot row, `protocol.rs`): `{"u":"<user>","c":"<chan>"[,"m":true][,"d":true][,"s":true][,"ls":<ms>]}` — `m/d/s` omitted when false; `s` here means "is live (publishes a screen)", not the server. `ls` (v0.15, GEL-109), only with `s`: when that Live began, in ms since the Unix epoch by the API's clock (the earliest of the user's seats in that channel); a seat that an API before v0.15 wrote has none, and a server before v0.15 never sends it. Clients that do not know it ignore it. Rows list the Lives first, by `ls` (those without one after), then everyone else, each by user id; the replay frames a join sends (§5.2) come in the same order. A client orders the Lives of a snapshot by `ls`, those without one after those with one, ties by user id.
 
 ### 5.2 Server behaviour
 
@@ -531,7 +531,7 @@ If the gateway socket dies the seat expires ≤ 5 s later and others see `l`
 
 | Frame | Store update |
 |---|---|
-| `t:"r"` | replace `byServer[s]` with `{u → {channelId:c, muted:m===true, deafened:d===true}}`; replace `live[s]` with `{c → {u → {s:true}}}` for entries with `s:true` |
+| `t:"r"` | replace `byServer[s]` with `{u → {channelId:c, muted:m===true, deafened:d===true}}`; replace `live[s]` with `{c → {u → {s:true}}}` for entries with `s:true`, inserted in `ls` order (without `ls` last, ties by user id) so Lives keep the order they began in |
 | `t:"j"` | `byServer[s][u] = {channelId:c, muted: m ?? prev ?? false, deafened: d ?? prev ?? false}` |
 | `t:"l"` | if user is shown in another channel than `c`: only drop their live entry in `c`; else delete `byServer[s][u]` and their live entries in `c` and their old channel |
 | `t:"m"` | patch `muted = on===true` (only if user present) |
