@@ -808,6 +808,74 @@ pub fn bundled(
     Some(texture)
 }
 
+/// A bundled picture [`bundled_async`] decodes on the image worker.
+#[derive(Clone)]
+enum Bundled {
+    Loading,
+    Ready(TextureHandle),
+    Failed,
+}
+
+/// The pictures of one context that [`bundled_async`] asked for.
+type BundledDecodes = Arc<Mutex<HashMap<&'static str, Bundled>>>;
+
+fn bundled_id() -> egui::Id {
+    egui::Id::unique("gelabber-bundled-decodes")
+}
+
+/// A bundled image (assets/images) too large to decode in a frame (the
+/// sign-in pages' artwork took about 30 ms in a release build, GEL-498):
+/// decoded on the image worker the first time a context asks for it, then
+/// kept for that context. `None` until it arrives, and for good when it
+/// cannot be decoded; a repaint follows its arrival.
+pub fn bundled_async(
+    ctx: &egui::Context,
+    name: &'static str,
+    bytes: &'static [u8],
+) -> Option<TextureHandle> {
+    let decodes = ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<BundledDecodes>(bundled_id())
+            .clone()
+    });
+    {
+        let mut decodes = decodes.lock();
+        match decodes.get(name) {
+            Some(Bundled::Ready(texture)) => return Some(texture.clone()),
+            Some(Bundled::Loading | Bundled::Failed) => return None,
+            None => {
+                decodes.insert(name, Bundled::Loading);
+            }
+        }
+    }
+    let job_ctx = ctx.clone();
+    let job_decodes = decodes.clone();
+    decode_off_thread(Box::new(move || {
+        // A decoder that panics fails the picture, not the worker.
+        let state = match std::panic::catch_unwind(|| decode(bytes)).ok().flatten() {
+            Some(image) => Bundled::Ready(job_ctx.load_texture(name, image, PHOTO)),
+            None => Bundled::Failed,
+        };
+        job_decodes.lock().insert(name, state);
+        job_ctx.request_repaint();
+    }));
+    // Without a worker the decode ran here.
+    match decodes.lock().get(name) {
+        Some(Bundled::Ready(texture)) => Some(texture.clone()),
+        _ => None,
+    }
+}
+
+/// True while a [`bundled_async`] picture of `ctx` is still being decoded.
+pub fn bundled_loading(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<BundledDecodes>(bundled_id()))
+        .is_some_and(|decodes| {
+            decodes
+                .lock()
+                .values()
+                .any(|b| matches!(b, Bundled::Loading))
+        })
+}
+
 /// The UV rect that makes an image of `image` size cover `target` like
 /// CSS `background-size: cover; background-position: center`.
 pub fn cover_uv(image: egui::Vec2, target: egui::Vec2) -> egui::Rect {
@@ -865,6 +933,30 @@ pub(crate) mod tests {
         out.extend_from_slice(&app1);
         out.extend_from_slice(&plain[2..]);
         out
+    }
+
+    /// A second sign-in page in the same window takes the artwork already
+    /// decoded: one decode, one texture (GEL-498).
+    #[test]
+    fn a_bundled_picture_is_decoded_once_per_context() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        let png: &'static [u8] = Box::leak(png.into_boxed_slice());
+        let ctx = egui::Context::default();
+        let _ = bundled_async(&ctx, "decoded-once", png);
+        crate::app::testkit::eventually("the decode", || !bundled_loading(&ctx));
+        let first = bundled_async(&ctx, "decoded-once", png).expect("decoded");
+        let again = bundled_async(&ctx, "decoded-once", png).expect("kept");
+        assert_eq!(first.id(), again.id());
+        let textures = ctx
+            .tex_manager()
+            .read()
+            .allocated()
+            .filter(|(_, meta)| meta.name == "decoded-once")
+            .count();
+        assert_eq!(textures, 1);
     }
 
     #[test]
