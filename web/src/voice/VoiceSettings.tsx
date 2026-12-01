@@ -505,7 +505,8 @@ export function MediaSettingsForm({
 /** The custom limit in Mbit/s. The text is its own while typing: a field
  * that holds no accepted limit (empty, "0" on the way to "0.5", out of
  * range) keeps the stored limit. Leaving it or pressing Enter then says so,
- * with the accepted range, until the field holds a limit again (GEL-109). */
+ * with the accepted range, until the field is typed in again (GEL-109). A
+ * limit stored before the range keeps applying and is no error. */
 function UploadLimitField({
   limit,
   onLimit,
@@ -523,7 +524,9 @@ function UploadLimitField({
     if (uploadLimitFromField(text) !== limit)
       setText(String(limit / 1_000_000));
   }
-  const accepted = uploadLimitFromField(text) !== null;
+  // The stored limit is no error, also one stored before the range.
+  const accepted =
+    text === String(limit / 1_000_000) || uploadLimitFromField(text) !== null;
   const error =
     checked && !accepted
       ? t("upload.customLimitError", {
@@ -552,6 +555,8 @@ function UploadLimitField({
           value={text}
           onChange={(event) => {
             setText(event.target.value);
+            // Typing again: no error until the field is left again.
+            setChecked(false);
             const next = uploadLimitFromField(event.target.value);
             if (next !== null) onLimit(next);
           }}
