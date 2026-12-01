@@ -1,6 +1,7 @@
 """Which jobs of e2e-extended.yml a push starts, and the outcome its issue
 reports (.github/workflows/scripts/e2e_jobs.py, GEL-376)."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -41,6 +42,9 @@ class Plan(unittest.TestCase):
                 ('.github/workflows/scripts/start-minio.sh', both),
                 ('.github/workflows/scripts/playwright-browsers.sh', both),
                 ('.github/workflows/scripts/previous_release.sh', desktop),
+                ('.github/workflows/scripts/e2e-faults.sh', faults),
+                ('.github/workflows/scripts/e2e-server-checks.sh', faults),
+                ('.github/workflows/scripts/e2e-pwa-smoke.sh', faults),
                 ('deploy/compose/compose.yaml', both),
                 ('docs/README.md', set()),
                 ('deploy/backup.sh', set()),
@@ -133,8 +137,71 @@ class Outcome(unittest.TestCase):
         # It only reads, so every run shows it; only the issue is for pushes.
         self.assertEqual(jobs['outcome']['if'], '${{ !cancelled() }}')
         self.assertEqual(jobs['report']['needs'], 'outcome')
-        step = jobs['report']['steps'][0]
+        step = next(step for step in jobs['report']['steps'] if 'run' in step)
         self.assertEqual(step['env']['RESULT'], '${{ needs.outcome.outputs.result }}')
+        self.assertEqual(step['run'], 'python3 .github/workflows/scripts/e2e_jobs.py report "$RESULT"')
+
+
+# `gh issue list` answers with OPEN_ISSUES (JSON); every other call is recorded.
+FAKE_GH = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[:2] == ['issue', 'list']:
+    print(os.environ['OPEN_ISSUES'])
+    sys.exit(0)
+with open(os.environ['CALLS'], 'a') as calls:
+    calls.write(json.dumps(args) + '\n')
+'''
+
+
+class Report(unittest.TestCase):
+    """`report <outcome>` with a stand-in gh: what it does to the branch's
+    issue, without writing a real one."""
+
+    def report(self, outcome, *open_issues):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / 'gh').write_text(FAKE_GH)
+        (tmp / 'gh').chmod(0o755)
+        calls = tmp / 'calls'
+        calls.touch()
+        issues = [{'number': number, 'title': title} for number, title in open_issues]
+        env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', CALLS=str(calls),
+                   OPEN_ISSUES=json.dumps(issues), GITHUB_REPOSITORY='owner/repo',
+                   GITHUB_REF_NAME='v0.14', GITHUB_SHA='abc123', RUN_URL='https://example.test/run/1')
+        done = subprocess.run([sys.executable, str(SCRIPT), 'report', outcome], env=env,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [json.loads(line) for line in calls.read_text().splitlines()]
+
+    OPEN = (7, 'Extended E2E fails on v0.14')
+    RED = "Run https://example.test/run/1 failed at abc123. Its reports are the run's artifacts."
+
+    def test_a_red_push_run_opens_the_branchs_issue(self):
+        self.assertEqual(self.report('failure'), [
+            ['issue', 'create', '--title', 'Extended E2E fails on v0.14', '--body', self.RED,
+             '--repo', 'owner/repo']])
+
+    def test_a_red_push_run_comments_on_the_open_issue(self):
+        self.assertEqual(self.report('failure', self.OPEN), [
+            ['issue', 'comment', '7', '--body', self.RED, '--repo', 'owner/repo']])
+
+    def test_a_green_push_run_closes_the_open_issue_with_a_comment(self):
+        self.assertEqual(self.report('success', self.OPEN), [
+            ['issue', 'comment', '7', '--body', 'Green again at abc123: https://example.test/run/1',
+             '--repo', 'owner/repo'],
+            ['issue', 'close', '7', '--repo', 'owner/repo']])
+
+    def test_a_green_push_run_without_an_issue_does_nothing(self):
+        self.assertEqual(self.report('success'), [])
+
+    def test_a_run_that_skipped_a_job_leaves_the_issue(self):
+        self.assertEqual(self.report('other', self.OPEN), [])
+
+    def test_only_the_branchs_own_title_counts(self):
+        # The search also finds v0.14.1's issue: v0.14 gets its own.
+        other = (8, 'Extended E2E fails on v0.14.1')
+        self.assertEqual(self.report('success', other), [])
+        self.assertEqual(self.report('failure', other)[0][:2], ['issue', 'create'])
 
 
 class PreviousMinor(unittest.TestCase):

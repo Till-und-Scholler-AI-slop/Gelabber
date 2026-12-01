@@ -16,10 +16,9 @@ AREAS = {
                 '.github/workflows/scripts/previous_release.sh'),
     # The emoji data is generated into the backend, the web client and the
     # desktop app, and checked in the web job; landingImage.test.mjs reads the
-    # drawn preview the landing page must not show; ci-fault-loop.checks.mjs
-    # runs a step of e2e-extended.yml.
+    # drawn preview the landing page must not show.
     'web': ('web/', 'backend/shared/data/', 'desktop/ui/assets/emoji/',
-            'docs/design/v0.10/landing-preview-en.png', CI, '.github/workflows/e2e-extended.yml'),
+            'docs/design/v0.10/landing-preview-en.png', CI),
     'desktop': ('desktop/', 'rust-toolchain.toml',
                 # theme.rs checks its tokens against the web's (#561).
                 'web/src/theme/tokens.fixture.json',
