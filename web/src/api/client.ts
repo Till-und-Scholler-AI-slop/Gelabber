@@ -347,9 +347,9 @@ function isSignInPath(path: string): boolean {
   );
 }
 
-/** Both end this browser's session; "everywhere" also ends all others. */
+/** Ends this browser's session. */
 function isLogoutPath(path: string): boolean {
-  return path === "/auth/logout" || path === "/auth/logout-all";
+  return path === "/auth/logout";
 }
 
 export function setSessionSink(sink: SessionSink | null): void {

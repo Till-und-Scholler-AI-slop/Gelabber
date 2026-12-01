@@ -420,25 +420,14 @@ export async function requestPasswordReset(email: string): Promise<void> {
 }
 
 /** Optimistically release the current account, then revoke its cookie. */
-export function logout(): Promise<void> {
-  return endSession("/auth/logout");
-}
-
-/** Like `logout`, and every other session of the account ends too. */
-export function logoutEverywhere(): Promise<void> {
-  return endSession("/auth/logout-all");
-}
-
-async function endSession(
-  path: "/auth/logout" | "/auth/logout-all",
-): Promise<void> {
+export async function logout(): Promise<void> {
   const logoutUserId = useSession.getState().user?.id ?? failedLogoutUserId;
   const intent = startAuthIntent();
   useSessionProblems.setState({ logout: null });
   loggedOutHere = true;
   applySession(null);
   try {
-    await api<LogoutResponse>(path, {
+    await api<LogoutResponse>("/auth/logout", {
       method: "POST",
       logoutUserId,
       authIntent: () => authIntent === intent,

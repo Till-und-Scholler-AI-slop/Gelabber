@@ -83,14 +83,6 @@ export const settings = defineCatalog(
     "security.change": "Passwort ändern",
     "security.changing": "Ändern…",
     "security.changed": "Geändert. Andere Geräte sind abgemeldet.",
-    "security.everywhere.title": "Überall abmelden",
-    "security.everywhere.hint":
-      "Beendet jede Anmeldung, auch auf diesem Gerät.",
-    "security.everywhere.button": "Auf allen Geräten abmelden",
-    "security.everywhere.confirmTitle": "Auf allen Geräten abmelden?",
-    "security.everywhere.confirmMessage":
-      "Auch dieses Gerät. Danach musst du dich überall neu anmelden.",
-    "security.everywhere.confirmLabel": "Überall abmelden",
     "security.signIn.title": "Anmeldung",
     "security.signIn.loadFailed":
       "Deine Anmeldemethoden konnten nicht geladen werden.",
@@ -239,13 +231,6 @@ export const settings = defineCatalog(
     "security.change": "Change password",
     "security.changing": "Changing…",
     "security.changed": "Changed. Your other devices are signed out.",
-    "security.everywhere.title": "Sign out everywhere",
-    "security.everywhere.hint": "Ends every session, on this device too.",
-    "security.everywhere.button": "Sign out on all devices",
-    "security.everywhere.confirmTitle": "Sign out on all devices?",
-    "security.everywhere.confirmMessage":
-      "This device too. Afterwards you need to sign in again everywhere.",
-    "security.everywhere.confirmLabel": "Sign out everywhere",
     "security.signIn.title": "Sign-in",
     "security.signIn.loadFailed": "Your sign-in methods could not be loaded.",
     "security.signIn.password": "Password",

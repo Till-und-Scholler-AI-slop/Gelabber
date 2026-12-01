@@ -24,6 +24,15 @@ export const account = defineCatalog(
     },
     "devices.signOut": "Abmelden",
     "devices.signingOut": "Abmelden…",
+    "devices.unknownHint":
+      "Du erkennst ein Gerät nicht? Melde es ab und ändere dein Passwort.",
+    "devices.others": "Alle anderen Geräte abmelden",
+    "devices.others.hint": "Dieses Gerät bleibt angemeldet.",
+    "devices.others.failed":
+      "Die anderen Geräte sind noch angemeldet. Versuche es erneut.",
+    "devices.one.title": "{device} abmelden?",
+    "devices.one.failed": "Das Gerät ist noch angemeldet. Versuche es erneut.",
+    "devices.confirm.password": "Bestätige mit deinem Passwort.",
 
     "data.title": "Kontodaten",
     "export.title": "Daten exportieren",
@@ -83,6 +92,15 @@ export const account = defineCatalog(
     },
     "devices.signOut": "Sign out",
     "devices.signingOut": "Signing out…",
+    "devices.unknownHint":
+      "Don't recognise a device? Sign it out and change your password.",
+    "devices.others": "Sign out all other devices",
+    "devices.others.hint": "This device stays signed in.",
+    "devices.others.failed":
+      "The other devices are still signed in. Try again.",
+    "devices.one.title": "Sign out {device}?",
+    "devices.one.failed": "The device is still signed in. Try again.",
+    "devices.confirm.password": "Confirm with your password.",
 
     "data.title": "Account data",
     "export.title": "Export data",
