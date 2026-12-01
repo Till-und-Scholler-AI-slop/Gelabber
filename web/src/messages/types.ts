@@ -1,6 +1,5 @@
 // Wire shapes of `/api/channels/{id}/messages` and `/api/messages/{id}`.
 
-
 export type MessageAuthor = {
   id: string;
   name: string;
