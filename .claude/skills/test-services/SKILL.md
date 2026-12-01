@@ -24,9 +24,13 @@ them with `&&` instead of starting them in an earlier call.
 - One Postgres server per run: when another run (a second worktree, another
   agent) may test at the same time, give this one its own server, for
   example `docker run -d --name gelabber-test-postgres-<port> -p 127.0.0.1:<port>:5432 -e POSTGRES_USER=gelabber -e POSTGRES_PASSWORD=gelabber postgres:19.0-alpine3.24`
-  (the image of `deploy/compose/compose.yaml`), and export
+  (the image of `deploy/compose/compose.yaml`), wait until it accepts
+  connections (`until docker exec gelabber-test-postgres-<port> pg_isready -q -U gelabber; do sleep 1; done`;
+  tests started earlier fail with "connection refused"), and export
   `DATABASE_URL=postgres://gelabber:gelabber@127.0.0.1:<port>/gelabber`
-  after the script's lines; remove the container afterwards. `#[sqlx::test]`
+  after the script's lines, in the same command:
+  `eval "$(.claude/skills/test-services/services.sh)" && export DATABASE_URL=… && cd backend && cargo test --locked -p gelabber-api`.
+  Remove the container afterwards. `#[sqlx::test]`
   names each test's database after the test's path alone, and database names
   hold for the whole server: the second run of a test drops the database the
   first run is still using. Another database in `DATABASE_URL` on the same
