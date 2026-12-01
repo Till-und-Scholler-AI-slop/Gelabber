@@ -417,8 +417,9 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    // In order; Bob's message only for him stays his.
-    assert_eq!(ids, [GREETING, PLAN, GIF, LIVE, ORPHAN_REPLY], "{page}");
+    // In order; Bob's message only for him stays his. The Live notice is
+    // gone (migration 0049, `old_live_notices_are_deleted`).
+    assert_eq!(ids, [GREETING, PLAN, GIF, ORPHAN_REPLY], "{page}");
     let messages = &page["messages"];
     let greeting = find(messages, "id", GREETING);
     assert!(greeting["edited_at"].is_string(), "{greeting}");
@@ -438,12 +439,6 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(reaction["user_ids"], json!([ADA, BOB]), "{plan}");
     assert_eq!(plan["previews"][0]["title"], "Beispiel", "{plan}");
     assert_eq!(find(messages, "id", GIF)["gif"]["slug"], "hammer");
-    let live = find(messages, "id", LIVE);
-    assert_eq!(live["system"]["kind"], "live_started", "{live}");
-    assert_eq!(
-        live["system"]["params"]["voice_name"], "Wohnzimmer",
-        "{live}"
-    );
     let orphan = find(messages, "id", ORPHAN_REPLY);
     // Its original is gone, as migration 0017 left such replies.
     assert_eq!(orphan["reply"]["deleted"], true, "{orphan}");
@@ -451,7 +446,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     find(&bobs_page["messages"], "id", BOBS_OWN);
 
     // Ada read up to Bob's plan: of what came after, Bob's reply is unread
-    // (her own GIF and Live are not, his message only for him is not hers).
+    // (her own GIF is not, his message only for him is not hers).
     let unread = get(&mut ada, "/api/messages/unread").await;
     let text = find(&unread, "channel_id", TEXT);
     assert_eq!(text["read_message_id"], PLAN, "{unread}");
@@ -544,4 +539,90 @@ async fn every_table_of_the_previous_release_gets_a_row(pool: PgPool) {
         tables.len(),
         ONLY_WRITTEN.len()
     );
+}
+
+/// Migration 0049 (GEL-418): the Live notices that v0.8.0 to v0.8.6 wrote
+/// (`system_kind = 'live_started'`) are deleted as if someone had deleted
+/// them, and the system-message columns go. A reply that quoted one shows
+/// its original as deleted; a notice from before v0.8.0, plain text, stays
+/// an ordinary message.
+#[sqlx::test(migrations = false)]
+async fn old_live_notices_are_deleted(pool: PgPool) {
+    // The last migration before 0049, whatever the previous release is.
+    up_to(48).run(&pool).await.expect("migrations up to 0048");
+    let hash = gelabber_api::password::hash(PASSWORD.to_owned())
+        .await
+        .unwrap();
+    const PLAIN_NOTICE: &str = "00000000-0000-4000-8000-000000000207";
+    const ANSWER: &str = "00000000-0000-4000-8000-000000000208";
+    let rows = format!(
+        "INSERT INTO users (id, email, name, password_hash, email_verified_at) VALUES \
+           ('{ADA}', 'ada@example.test', 'Ada', '{hash}', now()), \
+           ('{BOB}', 'bob@example.test', 'Bob', '{hash}', now()); \
+         INSERT INTO servers (id, name, owner_id) VALUES ('{SERVER}', 'Werkstatt', '{ADA}'); \
+         INSERT INTO server_members (server_id, user_id, joined_at) VALUES \
+           ('{SERVER}', '{ADA}', now() - interval '1 day'), \
+           ('{SERVER}', '{BOB}', now() - interval '1 day'); \
+         INSERT INTO channels (id, server_id, name, kind) VALUES \
+           ('{TEXT}', '{SERVER}', 'allgemein', 'text'); \
+         INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES \
+           ('{PLAIN_NOTICE}', '{TEXT}', '{ADA}', 'Ada ist live in Wohnzimmer.', \
+            now() - interval '3 minutes'); \
+         INSERT INTO messages (id, channel_id, author_id, content, created_at, system_kind, \
+                               system_params) VALUES \
+           ('{LIVE}', '{TEXT}', '{ADA}', '', now() - interval '2 minutes', 'live_started', \
+            '{{\"voice_channel_id\":\"{VOICE}\",\"voice_name\":\"Wohnzimmer\"}}'); \
+         INSERT INTO message_reactions (message_id, user_id, emoji) VALUES ('{LIVE}', '{BOB}', '🎉'); \
+         INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to) VALUES \
+           ('{ANSWER}', '{TEXT}', '{BOB}', 'Viel Spaß', now() - interval '1 minute', '{LIVE}');"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(rows))
+        .execute(&pool)
+        .await
+        .expect("rows in the schema of 0048");
+
+    common::state(pool.clone())
+        .migrate()
+        .await
+        .expect("migration 0049 on a Live notice");
+
+    let mut bob = Client::new(pool.clone());
+    bob.bootstrap().await;
+    let res = bob.login("bob@example.test", PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let page = get(&mut bob, &format!("/api/channels/{TEXT}/messages")).await;
+    let messages = page["messages"].as_array().unwrap();
+    let ids: Vec<&str> = messages.iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [PLAIN_NOTICE, ANSWER], "{page}");
+    assert_eq!(
+        find(&page["messages"], "id", PLAIN_NOTICE)["content"],
+        "Ada ist live in Wohnzimmer.",
+        "{page}"
+    );
+    let answer = find(&page["messages"], "id", ANSWER);
+    assert_eq!(
+        answer["reply"],
+        json!({ "id": LIVE, "deleted": true }),
+        "{answer}"
+    );
+    for message in messages {
+        assert!(message.get("system").is_none(), "{message}");
+    }
+
+    let reactions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM message_reactions WHERE message_id = $1::uuid")
+            .bind(LIVE)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(reactions, 0, "the notice's reactions go with it");
+    let columns: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name::text FROM information_schema.columns \
+         WHERE table_schema = 'public' AND table_name = 'messages' \
+           AND column_name IN ('system_kind', 'system_params')",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(columns.is_empty(), "{columns:?}");
 }

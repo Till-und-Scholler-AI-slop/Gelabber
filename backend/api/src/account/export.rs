@@ -514,8 +514,6 @@ struct MessageRow {
     content: String,
     reply_to: Option<Uuid>,
     gif: Option<sqlx::types::Json<Value>>,
-    system_kind: Option<String>,
-    system_params: Option<sqlx::types::Json<Value>>,
 }
 
 #[derive(FromRow)]
@@ -1093,8 +1091,7 @@ impl Serialize for MessagePages<'_> {
                     // message they edited for themselves under a block (GEL-21).
                     sqlx::query_as(
                         "SELECT id, created_at, COALESCE(sender_only_edited_at, edited_at) AS edited_at, \
-                                COALESCE(sender_only_content, content) AS content, reply_to, gif, \
-                                system_kind, system_params \
+                                COALESCE(sender_only_content, content) AS content, reply_to, gif \
                          FROM messages \
                          WHERE author_id = $1 AND channel_id = $2 \
                            AND ($3::timestamptz IS NULL OR (created_at, id) > ($3, $4)) \
@@ -1154,8 +1151,6 @@ impl Serialize for MessagePages<'_> {
                     "content": message.content,
                     "reply_to": message.reply_to,
                     "gif": message.gif.map(|gif| gif.0),
-                    "system_kind": message.system_kind,
-                    "system_params": message.system_params.map(|params| params.0),
                     "attachments": attachments,
                 }))?;
             }

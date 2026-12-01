@@ -1152,6 +1152,7 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
         };
         let mine = message.author.id == me;
         let can_react = conv.can_send;
+        // `system`: a v0.14 server's old Live notices; remove in v0.16.
         let can_edit = mine && conv.can_send && message.gif.is_none() && message.system.is_none();
         let can_delete = mine || conv.can_moderate;
         let reacted: Vec<String> = message

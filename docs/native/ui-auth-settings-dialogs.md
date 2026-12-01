@@ -268,7 +268,7 @@ Missing from the shell/chat specs; shown for chat messages in a channel/DM you a
 | text column | the whole card is one button (column, gap 2, left-aligned, no bg/border); each line single-line ellipsis |
 | line 1 "where" | 400 12px/1.4 muted: channel label `#{channel}` (DM: **"Direktnachricht"**, the author line already names the person; fallback "Kanal"); when stacked: `{label} · {n} neu` |
 | line 2 "who" | 600 13px/1.35 text: author name; mention adds `<small>` " hat dich erwähnt" (400, muted, same size) |
-| line 3 preview | 400 14px/1.5 muted: whitespace-collapsed text, >140 chars → first 137 + "…"; empty → "GIF" / "Datei" (attachment) / "Neue Nachricht"; mentions shown as names; system messages as their sentence |
+| line 3 preview | 400 14px/1.5 muted: whitespace-collapsed text, >140 chars → first 137 + "…"; empty → "GIF" / "Datei" (attachment) / "Neue Nachricht"; mentions shown as names |
 | close | IconButton **xs 28×28**, `CloseIcon 14`, "Schließen", absolute top 6 / right 6, above the card button |
 | timing | hold **6000 ms**; a message in the same channel within **1600 ms** bumps the count and restarts the timer; a new burst in a channel replaces its old card; hover/focus pauses, resume with ≥1500 ms left |
 | motion | enter opacity 0 + translateY **−8px** → 0, 180ms ease-enter; exit opacity 0, scale .98, 130ms ease-exit |

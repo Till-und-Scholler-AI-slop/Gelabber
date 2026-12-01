@@ -31,7 +31,7 @@ macro_rules! message_columns {
                   ELSE m.revision END AS revision, \
              m.created_order, m.gif, \
              mentions_seen_by(m.mentions, m.hidden_mentions, $", $n, ") AS mentions, \
-             m.mentions_everyone, m.system_kind, m.system_params, \
+             m.mentions_everyone, \
              CASE WHEN m.author_id = $", $n, " THEN m.sender_only_descriptions END AS own_descriptions, \
              COALESCE(m.author_id = $", $n, " AND m.sender_only_content IS NOT NULL, false) AS own_text, \
              COALESCE((SELECT jsonb_agg(jsonb_build_object('emoji', r.emoji, 'user_ids', r.user_ids) ORDER BY r.emoji) \
@@ -46,7 +46,6 @@ macro_rules! message_columns {
 pub mod mentions;
 pub mod reactions;
 pub mod replies;
-pub mod system;
 pub mod validate;
 mod workflows;
 
@@ -77,7 +76,6 @@ use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
 use crate::state::AppState;
 
-use self::system::SystemMessage;
 use self::validate::Cursor;
 
 pub fn router() -> Router<AppState> {
@@ -135,10 +133,6 @@ pub struct Message {
     /// Link previews (#254), filled in after sending by an edit event.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub previews: Vec<LinkPreview>,
-    /// Written by the server, not typed (#314): the client renders the text
-    /// from kind and params, and `content` is empty (`system.rs`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub system: Option<SystemMessage>,
     /// The sender's send attempt (#355), echoed on the create response and
     /// its event only: the sending client swaps its pending row for this
     /// message in one render, whichever of the two arrives first.
@@ -186,8 +180,6 @@ struct MessageRow {
     /// `mentions_seen_by(m.mentions, m.hidden_mentions, <viewer>)` (GEL-43).
     mentions: Vec<Uuid>,
     mentions_everyone: bool,
-    system_kind: Option<String>,
-    system_params: Option<sqlx::types::Json<serde_json::Value>>,
     /// Only [`MESSAGE_BY_ID_SQL`] reads it; lists filter by viewer instead.
     #[sqlx(default)]
     sender_only: bool,
@@ -221,7 +213,6 @@ impl From<MessageRow> for Message {
             mention_everyone: row.mentions_everyone,
             reply: None,
             previews: Vec::new(),
-            system: SystemMessage::from_columns(row.system_kind, row.system_params),
             nonce: None,
             sender_only: row.sender_only,
             own_descriptions: row.own_descriptions.map(|own| own.0),
@@ -274,8 +265,6 @@ struct MessageInsert {
     mentions: Vec<Uuid>,
     hidden_mentions: Vec<Uuid>,
     mentions_everyone: bool,
-    system_kind: Option<String>,
-    system_params: Option<sqlx::types::Json<serde_json::Value>>,
     /// After an edit: the alt texts the author still keeps for themselves.
     #[sqlx(default)]
     own_descriptions: Option<sqlx::types::Json<BTreeMap<Uuid, Option<String>>>>,
@@ -309,7 +298,6 @@ impl MessageInsert {
             mention_everyone: self.mentions_everyone,
             reply: None,
             previews: Vec::new(),
-            system: SystemMessage::from_columns(self.system_kind, self.system_params),
             nonce: None,
             sender_only: false,
             own_descriptions: self.own_descriptions.map(|own| own.0),
@@ -514,7 +502,7 @@ async fn create_message(
     let row = sqlx::query_as::<_, MessageInsert>(
         "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
-         RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, system_kind, system_params",
+         RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone",
     )
     .bind(channel_id)
     .bind(user.id)
@@ -655,12 +643,6 @@ async fn update_message(
             "not_editable",
         )])));
     }
-    if current.system.is_some() {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "system",
-            "not_editable",
-        )])));
-    }
 
     let mut errors = FieldErrors::new();
     let content = match &body.content {
@@ -786,7 +768,7 @@ async fn update_message(
              sender_only_content = NULL, sender_only_edited_at = NULL, \
              sender_only_descriptions = NULLIF(sender_only_descriptions - $7::text[], '{}'::jsonb) \
          WHERE id = $1 \
-         RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, system_kind, system_params, \
+         RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, \
                    sender_only_descriptions AS own_descriptions",
     )
     .bind(message_id)

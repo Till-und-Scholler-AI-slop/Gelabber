@@ -65,8 +65,6 @@ export const chat = defineCatalog(
     "row.replyDeleted": "Die ursprüngliche Nachricht wurde gelöscht.",
     "row.replyAttachment": "Anhang",
     "row.replyLabel": "Antwort auf {name}: {summary}. Zur Nachricht springen",
-    "system.liveStarted": "{author} ist live in {voice}.",
-    "system.unknown": "Systemnachricht von {author}",
     "row.failed": "Diese Nachricht kann nicht angezeigt werden.",
 
     // The message menu (right click, "Mehr", long press).
@@ -340,8 +338,6 @@ export const chat = defineCatalog(
     "row.replyDeleted": "The original message was deleted.",
     "row.replyAttachment": "Attachment",
     "row.replyLabel": "Reply to {name}: {summary}. Jump to message",
-    "system.liveStarted": "{author} is live in {voice}.",
-    "system.unknown": "System message from {author}",
     "row.failed": "This message cannot be shown.",
 
     "menu.label": "Message from {name}",
