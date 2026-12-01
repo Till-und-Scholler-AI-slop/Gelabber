@@ -640,32 +640,9 @@ try {
       await page.keyboard.press("Enter");
       const input = ownedRow.locator("textarea");
       await until(() => focused(input), Boolean, "own-message-edit-focus");
-      // The row grows into the editor and the list keeps its anchor: read
-      // the position once it has held still for a few frames.
-      const editTop = await log.evaluate(async (el) => {
-        let still = 0;
-        let last = el.scrollTop;
-        while (still < 5) {
-          await new Promise(requestAnimationFrame);
-          still = el.scrollTop === last ? still + 1 : 0;
-          last = el.scrollTop;
-        }
-        return last;
-      });
-      // End belongs to the editor, not to the list, which ignores keys typed
-      // in fields: the caret goes to the end and the history stays. The
-      // caret's arrival shows the key was handled. PageDown is left out:
-      // Chromium passes it from a field that cannot scroll on to the list,
-      // and whether the app should stop that is open (#1183).
-      await input.evaluate((el) => el.setSelectionRange(0, 0));
-      await page.keyboard.press("End");
-      await until(
-        () => input.evaluate((el) => el.selectionStart === el.value.length),
-        Boolean,
-        "edit-end-caret",
-      );
-      assert.equal(
-        await log.evaluate(async (el) => {
+      // The history's position once it has held still for a few frames.
+      const stillTop = () =>
+        log.evaluate(async (el) => {
           let still = 0;
           let last = el.scrollTop;
           while (still < 5) {
@@ -674,18 +651,47 @@ try {
             last = el.scrollTop;
           }
           return last;
-        }),
+        });
+      // The row grows into the editor and the list keeps its anchor.
+      const editTop = await stillTop();
+      // End belongs to the editor, not to the list, which ignores keys typed
+      // in fields: the caret goes to the end and the history stays. The
+      // caret's arrival shows the key was handled.
+      await input.evaluate((el) => el.setSelectionRange(0, 0));
+      await page.keyboard.press("End");
+      await until(
+        () => input.evaluate((el) => el.selectionStart === el.value.length),
+        Boolean,
+        "edit-end-caret",
+      );
+      assert.equal(
+        await stillTop(),
         editTop,
         "editing keys jumped canonical history",
       );
+      // PageDown in the edit field is left to the browser (GEL-439): Chromium
+      // passes it from a field that cannot scroll on to the list, so the
+      // history may move. The edit stays open, with its text and the focus.
+      // The list renders its rows for where it came to rest.
+      const editText = await input.inputValue();
+      await page.keyboard.press("PageDown");
+      await stillTop();
+      assert.equal(await input.count(), 1, "edit PageDown closed the edit");
+      assert.equal(
+        await input.inputValue(),
+        editText,
+        "edit PageDown changed the edit text",
+      );
+      assert.ok(await focused(input), "edit PageDown lost the edit focus");
       await page.keyboard.press("Escape");
       await capture("12b-edit-escape");
       // Asserted in its own check below, so this one goes on.
       escapeFocus = await focused(edit);
+      const escapeTop = await stillTop();
       await page.keyboard.press("PageDown");
       await until(
         () => log.evaluate((el) => el.scrollTop),
-        (top) => top > editTop + 50,
+        (top) => top > escapeTop + 50,
         "native-history-pagedown",
       );
       const visibleAdd = log
