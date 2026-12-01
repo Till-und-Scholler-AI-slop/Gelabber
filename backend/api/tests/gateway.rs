@@ -2683,8 +2683,29 @@ async fn signing_out_a_device_says_signed_out(pool: PgPool) {
         .as_str()
         .unwrap()
         .to_owned();
+    // Another device needs the password (GEL-139).
     let res = second
-        .send(Method::DELETE, &format!("/api/auth/sessions/{other}"), None)
+        .send(
+            Method::DELETE,
+            &format!("/api/auth/sessions/{other}"),
+            Some(json!({ "current_password": ADA_PASSWORD })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_ended(&mut ws, "signed_out").await;
+}
+
+#[sqlx::test]
+async fn signing_out_all_other_devices_says_signed_out(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let (mut ws, mut second) = ada_on_two_devices(&state).await;
+    ws::registered(&mut ws).await;
+    let res = second
+        .send(
+            Method::POST,
+            "/api/auth/sessions/revoke-others",
+            Some(json!({ "current_password": ADA_PASSWORD })),
+        )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     assert_ended(&mut ws, "signed_out").await;
