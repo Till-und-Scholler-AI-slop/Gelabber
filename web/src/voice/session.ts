@@ -426,6 +426,9 @@ function onSig(event: SigEvent): void {
         voice.awaitingJoin &&
         event.c === voice.awaitingJoin.channelId
       ) {
+        // The room's replay comes before this own `j`. Settled while the
+        // join is still awaited, so a watch that ended is not announced.
+        settleWatches(state.participants);
         voice.awaitingJoin = null;
         if (voice.soundOnJoin) {
           voice.soundOnJoin = false;
@@ -457,10 +460,7 @@ function onSig(event: SigEvent): void {
         // stays until the receiver track or this peer connection ends.
         // A watched Live without its picture ended with the leave; one
         // whose picture still arrives ends with it (liveMediaEnded).
-        if (state.sourceSubscriptions[userId]?.s) {
-          if (liveArriving(userId)) voice.watchedAway.add(userId);
-          else endWatch(userId);
-        }
+        if (state.sourceSubscriptions[userId]?.s) ownerAway(userId);
       }
       return;
     case "m": {
@@ -857,6 +857,9 @@ function stopPeer(preserveCapture = false): void {
   clearRecovery(voice.seatRecoverySlot);
   detachDiagnostics("voice");
   voice.seat.close();
+  // GEL-454: a Live whose owner left the room ends with its picture, and
+  // the pictures went with this connection.
+  for (const owner of [...voice.watchedAway]) endWatch(owner);
   voice.micEpoch += 1;
   voice.cameraProfileEpoch += 1;
   voice.screenProfileEpoch += 1;
@@ -1562,15 +1565,43 @@ function endWatch(owner: string): void {
   voice.watchedAway.delete(owner);
   const state = useVoice.getState();
   if (state.status !== "joined" || !state.sourceSubscriptions[owner]?.s) return;
-  // Nobody asked for this: a refusal is logged, not shown.
-  setSourceWatch(owner, "s", false, (error) =>
-    logVoice("warn", "watch-end", { peer: owner, detail: String(error) }),
+  // Nobody asked for this: a refusal is logged, not shown. A media
+  // connection that is not up yet sends only the watches left.
+  const seated = voice.seat.isOpen() && voice.seat.accepted;
+  setSourceWatch(
+    owner,
+    "s",
+    false,
+    (error) =>
+      logVoice("warn", "watch-end", { peer: owner, detail: String(error) }),
+    seated,
   );
 }
 
-/** Whether `owner`'s Live picture still arrives on the open media peer. */
+/** A watched Live whose owner is no longer announced in the room: it ended,
+ * unless its picture still arrives (then it ends with the picture). */
+function ownerAway(owner: string): void {
+  if (liveArriving(owner)) voice.watchedAway.add(owner);
+  else endWatch(owner);
+}
+
+/**
+ * GEL-454: once a join's replay is in (it comes before the own `j`), a
+ * watched Live the room does not announce ended while this client was away
+ * or before it came in: the same rule as a leave.
+ */
+function settleWatches(participants: Record<string, VoiceParticipant>): void {
+  for (const [owner, kinds] of Object.entries(
+    useVoice.getState().sourceSubscriptions,
+  ))
+    if (kinds?.s && !participants[owner]?.pubs.includes("s")) ownerAway(owner);
+}
+
+/** Whether `owner`'s Live picture still arrives on the open media peer. A
+ * closed one is rebuilt without the pictures it had. */
 function liveArriving(owner: string): boolean {
   return (
+    voice.seat.isOpen() &&
     voice.receivedVideo
       .get(owner)
       ?.s?.getVideoTracks()
@@ -1589,6 +1620,7 @@ function setSourceWatch(
   kind: "s",
   on: boolean,
   onError: (error: unknown) => void,
+  media = true,
 ): void {
   const state = useVoice.getState();
   voice.watchedAway.delete(userId);
@@ -1598,7 +1630,7 @@ function setSourceWatch(
       [userId]: { ...state.sourceSubscriptions[userId], [kind]: on },
     },
   });
-  if (state.sourceWatchSupported)
+  if (media && state.sourceWatchSupported)
     void voice.seat.request("w", { u: userId, k: kind, on }).catch(onError);
   // Before the join's ack there is no seat to hold it; the ack announces
   // every watch (and a refusal then would read as a refused join).
