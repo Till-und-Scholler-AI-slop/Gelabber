@@ -667,6 +667,11 @@ pub struct State {
     /// (or a background refetch began), for the stale refetch.
     pub(crate) servers_fetched: Option<Instant>,
     pub(crate) server_fetched: HashMap<Uuid, Instant>,
+    /// Each read of a server's detail is numbered when it is sent; per
+    /// server, the number of the read whose answer was written last. An
+    /// answer to an earlier read is older than that one and is dropped.
+    pub(crate) server_reads_sent: u64,
+    pub(crate) server_read_written: HashMap<Uuid, u64>,
     /// Bumped by every account reset; answers started before are dropped.
     pub(crate) epoch: u64,
     /// `/public-pages.json`: what the instance published (the legal links
