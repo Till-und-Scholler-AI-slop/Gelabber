@@ -687,11 +687,19 @@ try {
       await capture("12b-edit-escape");
       // Asserted in its own check below, so this one goes on.
       escapeFocus = await focused(edit);
-      const escapeTop = await stillTop();
+      // The edit field's PageDown may have taken the history to its end;
+      // Home brings it back, so the history's own PageDown has room to move.
+      await page.keyboard.press("Home");
+      await until(
+        () => log.evaluate((el) => el.scrollTop),
+        (top) => top < 30,
+        "native-history-home-after-edit",
+      );
+      const homeTop = await stillTop();
       await page.keyboard.press("PageDown");
       await until(
         () => log.evaluate((el) => el.scrollTop),
-        (top) => top > escapeTop + 50,
+        (top) => top > homeTop + 50,
         "native-history-pagedown",
       );
       const visibleAdd = log
