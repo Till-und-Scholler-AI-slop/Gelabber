@@ -60,6 +60,70 @@ export async function restoreSessionPlayback(watcher, budgetMs = 5_000) {
     });
 }
 
+// The media settings this file's Live sound scenario changes through the
+// UI; they are kept in the browser (voice/settings.ts), so a later scenario
+// would inherit them.
+const LIVE_SOUND_SETTINGS = [
+  "sourceAudioShare",
+  "sourceAudioVolume",
+  "sourceAudioMuted",
+];
+async function liveSoundSettings(actors) {
+  const saved = [];
+  for (const [role, actor] of Object.entries(actors))
+    saved.push({
+      role,
+      actor,
+      stored: await nativeEvaluate(
+        actor,
+        (keys) => {
+          const raw = window.localStorage.getItem("gelabber.media");
+          const state = raw ? JSON.parse(raw).state : null;
+          return state
+            ? Object.fromEntries(keys.map((key) => [key, state[key] ?? null]))
+            : null;
+        },
+        LIVE_SOUND_SETTINGS,
+      ),
+    });
+  return saved;
+}
+/** Puts the settings back as they were and reloads, so that the page's
+ * store does not write its own copy over them. */
+async function restoreLiveSoundSettings(saved) {
+  const failedSteps = await attemptAll(
+    saved.map(({ role, actor, stored }) => [
+      `live-sound-settings-restore-${role}`,
+      async () => {
+        if (actor.nativeEvaluationUnusable || actor.page.isClosed?.()) return;
+        await nativeEvaluate(
+          actor,
+          ({ keys, stored }) => {
+            const raw = window.localStorage.getItem("gelabber.media");
+            if (!raw) return;
+            const entry = JSON.parse(raw);
+            for (const key of keys)
+              if (stored?.[key] == null) delete entry.state[key];
+              else entry.state[key] = stored[key];
+            window.localStorage.setItem(
+              "gelabber.media",
+              JSON.stringify(entry),
+            );
+          },
+          { keys: LIVE_SOUND_SETTINGS, stored },
+        );
+        await actor.page.reload();
+      },
+    ]),
+  );
+  if (failedSteps.length)
+    throw new NativeInterfaceFailure({
+      stage: "live-sound-settings-restore",
+      failedSteps,
+      nativeDataAvailable: false,
+    });
+}
+
 export async function concurrentLive(h, f, { reset, options }) {
   await reset(f);
   for (const actor of [f.owner, f.member]) {
@@ -792,4 +856,194 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
       }
     },
   );
+  // One call, room A: the owner is live with sound, the member talks, and
+  // the watcher watches. The Live's own volume and mute act on its sound
+  // only; deafen silences it with the voices, undeafen brings it back.
+  await h.run("live-sound-volume-mute-deafen", ["08a", "08b"], async () => {
+    await reset(f);
+    const saved = await liveSoundSettings({
+      owner: f.owner,
+      watcher: f.watcher,
+    });
+    let stage = "publisher-share-sound";
+    try {
+      await click(f.owner, "Beitreten");
+      // The Live carries sound only when its publisher asked for it before
+      // the picker opens: the switch sits in the Live menu.
+      await f.owner.page
+        .getByRole("button", { name: "Live gehen", exact: true })
+        .first()
+        .click();
+      const share = f.owner.page.getByRole("menuitemcheckbox", {
+        name: "Ton mitsenden",
+        exact: true,
+      });
+      await share.click();
+      await until(
+        () => share.getAttribute("aria-checked"),
+        (checked) => checked === "true",
+        "fixture-live-share-sound-not-on",
+      );
+      await f.owner.page
+        .getByRole("menuitem", { name: "Live gehen", exact: true })
+        .click();
+      const shared = await until(
+        () => snapshot(f.owner),
+        (s) =>
+          s.captures.some(
+            (c) =>
+              c.kind === "display" && c.state === "live" && c.audio === "live",
+          ),
+        "fixture-live-capture-without-sound",
+      );
+      await click(f.member, "Beitreten");
+      await until(
+        () => snapshot(f.member),
+        (s) => audioPackets(s) > 0,
+        "fixture-bidirectional-audio-not-received",
+      );
+      stage = "watch-live";
+      await click(f.watcher, "Beitreten");
+      await progress(f.watcher, options);
+      await nativeEvaluate(
+        f.watcher,
+        (publishers) => {
+          window.__e2e.expectedAudioPublishers = publishers;
+          window.__e2e.expectedLivePublisher = publishers[0];
+        },
+        [f.owner.id, f.member.id],
+      );
+      const plays = (s) =>
+        s.playback.filter((p) => p.kind === "audio" && p.audioTracks > 0);
+      const voices = (s) => plays(s).filter((p) => !p.liveSound);
+      const liveSound = (s) => plays(s).filter((p) => p.liveSound);
+      // The owner's and the member's microphone.
+      const paths = 2;
+      // How the voices play: what the Live's own controls must not move.
+      const voiceLevels = (s) =>
+        voices(s).map((p) => ({ volume: p.volume, muted: p.muted }));
+      const voicesAsBefore = (s, before) =>
+        JSON.stringify(voiceLevels(s)) === JSON.stringify(voiceLevels(before));
+      stage = "live-sound-plays";
+      const playing = await until(
+        () => snapshot(f.watcher),
+        (s) =>
+          s.roomAudio.perSource.length === paths &&
+          s.roomAudio.perSource.every((n) => n === 1) &&
+          s.roomAudio.foreign === 0 &&
+          s.roomAudio.liveSound.selected === 1 &&
+          s.roomAudio.liveSound.paired === 1 &&
+          s.roomAudio.liveSound.foreign === 0 &&
+          voices(s).length === paths &&
+          liveSound(s).length === 1 &&
+          liveSound(s)[0].livePublisher === true &&
+          plays(s).every((p) => !p.paused && !p.muted) &&
+          !s.duplicateAudioPlaybackTracks,
+        "live-sound-not-played-once-paired-to-publisher",
+      );
+      stage = "live-sound-volume";
+      // While a Live plays in the call, the call bar's "Lautstärke" holds
+      // the Live's own volume ("Live-Ton") beside the call volume.
+      await f.watcher.page
+        .getByRole("region", { name: "Aktive Medien", exact: true })
+        .getByRole("button", { name: "Lautstärke", exact: true })
+        .click();
+      const dialog = f.watcher.page.getByRole("dialog", {
+        name: "Lautstärke",
+        exact: true,
+      });
+      const volume = dialog.getByRole("slider", {
+        name: "Live-Ton",
+        exact: true,
+      });
+      // 1 % a step up to 100 %; 60 % is no level the voices play at here.
+      await volume.press("Home");
+      for (let i = 0; i < 60; i++) await volume.press("ArrowRight");
+      const lower = await until(
+        () => snapshot(f.watcher),
+        (s) =>
+          liveSound(s).length === 1 &&
+          Math.abs(liveSound(s)[0].volume - 0.6) < 0.001 &&
+          !liveSound(s)[0].muted &&
+          !liveSound(s)[0].paused,
+        "live-sound-volume-not-applied",
+      );
+      check(
+        voices(lower).length === paths && voicesAsBefore(lower, playing),
+        "live-sound-volume-moved-voices",
+        { playing, lower },
+      );
+      stage = "live-sound-mute";
+      const mute = dialog.getByRole("button", {
+        name: "Live-Ton stummschalten",
+        exact: true,
+      });
+      await mute.click();
+      const muted = await until(
+        () => snapshot(f.watcher),
+        (s) => liveSound(s).length === 1 && liveSound(s)[0].muted,
+        "live-sound-mute-not-applied",
+      );
+      check(
+        voices(muted).length === paths && voicesAsBefore(muted, playing),
+        "live-sound-mute-silenced-voices",
+        { playing, muted },
+      );
+      await mute.click();
+      const unmuted = await until(
+        () => snapshot(f.watcher),
+        (s) =>
+          liveSound(s).length === 1 &&
+          !liveSound(s)[0].muted &&
+          Math.abs(liveSound(s)[0].volume - 0.6) < 0.001,
+        "live-sound-unmute-not-applied",
+      );
+      await f.watcher.page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      stage = "deafen";
+      await click(f.watcher, "Taubschalten");
+      const deafened = await until(
+        () => snapshot(f.watcher),
+        (s) =>
+          voices(s).length === paths &&
+          liveSound(s).length === 1 &&
+          plays(s).every((p) => p.muted),
+        "deafen-did-not-silence-live-sound-with-voices",
+      );
+      stage = "undeafen";
+      await click(f.watcher, "Taubschalten");
+      const hearing = await until(
+        () => snapshot(f.watcher),
+        (s) =>
+          voices(s).length === paths &&
+          voicesAsBefore(s, playing) &&
+          liveSound(s).length === 1 &&
+          !liveSound(s)[0].muted &&
+          !liveSound(s)[0].paused &&
+          Math.abs(liveSound(s)[0].volume - 0.6) < 0.001,
+        "undeafen-did-not-restore-live-sound",
+      );
+      return {
+        shared,
+        playing,
+        lower,
+        muted,
+        unmuted,
+        deafened,
+        hearing,
+        contract:
+          "the selected Live's sound once, paired to its video; its own volume and mute leave the voices; deafen and undeafen take it along",
+        limitation:
+          "native playback element properties only; human audible quality remains manual",
+      };
+    } catch (error) {
+      if (error instanceof CheckFailure) throw error;
+      throw new CheckFailure("live-sound-interface-error", {
+        stage,
+        last: await snapshot(f.watcher).catch(() => null),
+      });
+    } finally {
+      await restoreLiveSoundSettings(saved);
+    }
+  });
 }
