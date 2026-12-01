@@ -461,27 +461,6 @@ async fn disabling_is_refused_whole_when_its_sessions_cannot_end(pool: PgPool) {
     assert!(audit_rows(&pool).await.is_empty());
 }
 
-/// Waits until a statement of this test's database waits on a row lock.
-async fn lock_waiter(pool: &PgPool) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let waiting: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-                 WHERE datname = current_database() AND wait_event_type = 'Lock')",
-            )
-            .fetch_one(pool)
-            .await
-            .unwrap();
-            if waiting {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("a statement waits on a lock");
-}
-
 /// A socket's frame holds its session row and may then lock the user row
 /// (`presence::restore`), the reverse of disabling's order. When the two
 /// meet in a deadlock and Postgres aborts the disable, it tries again.
@@ -515,7 +494,7 @@ async fn disabling_tries_again_after_a_deadlock_with_a_socket(pool: PgPool) {
         let id = tom_id.to_string();
         let disabling = tokio::spawn(async move { disable(&mut op, &id, json!({})).await });
         // Disabling holds the user row and waits to delete that session.
-        lock_waiter(&pool).await;
+        common::lock_waiters(&pool, 1, || disabling.is_finished()).await;
         // Now the user row: the cycle is complete.
         let socket_aborted =
             match sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")

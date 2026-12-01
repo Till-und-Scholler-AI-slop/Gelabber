@@ -488,8 +488,12 @@ impl Inner {
     }
 
     pub(crate) fn play(&self, sound: Sound, remote: Option<bool>) {
-        let settings = self.settings.read().sounds();
-        self.player.play(synth::Cue::of(sound), remote, settings);
+        let (settings, device) = {
+            let settings = self.settings.read();
+            (settings.sounds(), settings.output.clone())
+        };
+        self.player
+            .play(synth::Cue::of(sound), remote, settings, &device);
     }
 
     pub(crate) fn set_sounds_deafened(&self, deafened: bool) {
@@ -1082,7 +1086,7 @@ impl Call {
             };
             self.inner
                 .player
-                .play(synth::Cue::Message, Some(false), message);
+                .play(synth::Cue::Message, Some(false), message, &settings.output);
             return;
         }
         // The test tone ("Testton abspielen") is not an event of a call.
@@ -1210,6 +1214,23 @@ mod tests {
         assert_eq!(call.video_request(key), None);
         call.request_video(key, 640, 360, 30);
         assert_eq!(call.video_request(key), Some((640, 360, 30)));
+    }
+
+    /// Cues, the settings' test sound and the message sound included, go
+    /// to the output device chosen for calls (GEL-117).
+    #[test]
+    fn sounds_play_on_the_output_device_of_calls() {
+        let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
+        call.play_sound(Sound::JoinSelf);
+        call.set_output(Some("USB Headset".into()));
+        call.play_sound(Sound::JoinSelf);
+        call.play_sound(Sound::Message);
+        call.inner.play(Sound::JoinOther, None);
+        assert_eq!(
+            call.inner.player.played_on(),
+            ["", "USB Headset", "USB Headset", "USB Headset"]
+        );
+        call.inner.stop_sounds();
     }
 
     #[test]

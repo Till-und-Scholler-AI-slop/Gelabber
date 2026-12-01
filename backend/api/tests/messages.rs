@@ -164,76 +164,6 @@ async fn member_can_post_read_edit_and_delete_own_message(pool: PgPool) {
     assert_eq!(empty.body["messages"], json!([]));
 }
 
-/// Going live no longer posts a notice, but notices stored before (#314)
-/// still read as system messages, stay read-only, and carry into replies.
-#[sqlx::test]
-async fn stored_live_notice_still_reads_and_cannot_be_edited(pool: PgPool) {
-    let (mut owner, mut member) = two_users(pool.clone()).await;
-    let server = server_with_member(&mut owner, &mut member).await;
-    let channel_id = text_channel_id(&server);
-    let voice_id = Uuid::new_v4();
-    let params = json!({ "voice_channel_id": voice_id, "voice_name": "Lounge" });
-    let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO messages (channel_id, author_id, content, system_kind, system_params) \
-         VALUES ($1, $2, '', 'live_started', $3) RETURNING id",
-    )
-    .bind(channel_id.parse::<Uuid>().unwrap())
-    .bind(
-        server["owner_id"]
-            .as_str()
-            .unwrap()
-            .parse::<Uuid>()
-            .unwrap(),
-    )
-    .bind(sqlx::types::Json(&params))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-
-    let page = member
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel_id}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    let notice = &page.body["messages"][0];
-    assert_eq!(notice["id"], id.to_string());
-    assert_eq!(notice["content"], "");
-    assert_eq!(notice["author"]["name"], "Ada");
-    assert_eq!(
-        notice["system"],
-        json!({ "kind": "live_started", "params": params })
-    );
-
-    let edit = owner
-        .send(
-            Method::PATCH,
-            &format!("/api/messages/{id}"),
-            Some(json!({ "content": "selbst geschrieben" })),
-        )
-        .await;
-    assert_eq!(
-        edit.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "{}",
-        edit.body
-    );
-    assert_eq!(edit.body["fields"]["system"], "not_editable");
-
-    let answer = member
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel_id}/messages"),
-            Some(json!({ "content": "viel Spaß", "reply_to": id })),
-        )
-        .await;
-    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
-    assert_eq!(answer.body["reply"]["excerpt"], "");
-    assert_eq!(answer.body["reply"]["system"], notice["system"]);
-}
-
 #[sqlx::test]
 async fn content_is_validated(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
@@ -461,7 +391,7 @@ async fn in_flight_send_rechecks_membership_after_the_writer_lock(pool: PgPool) 
             .await
     });
     // A send that read its access before the ban must not slip past it.
-    common::lock_waiters(&pool, 1).await;
+    common::lock_waiters(&pool, 1, || send.is_finished()).await;
     assert!(!send.is_finished(), "the send waits for the server's row");
     sqlx::query("DELETE FROM server_members WHERE server_id=$1 AND user_id=$2")
         .bind(server_id)
@@ -503,7 +433,7 @@ async fn in_flight_moderator_delete_rechecks_manage_messages(pool: PgPool) {
     let mut revoke = hold_server_row(&pool, server_id).await;
     let path = format!("/api/messages/{message}");
     let delete = tokio::spawn(async move { member.send(Method::DELETE, &path, None).await });
-    common::lock_waiters(&pool, 1).await;
+    common::lock_waiters(&pool, 1, || delete.is_finished()).await;
     assert!(
         !delete.is_finished(),
         "the delete waits for the server's row"
@@ -551,23 +481,8 @@ async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgP
     delivery::lock_channel(&mut blocker, channel).await.unwrap();
     let path = format!("/api/messages/{message}/previews");
     let removal = tokio::spawn(async move { owner.send(Method::DELETE, &path, None).await });
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity \
-                 WHERE datname = current_database() AND wait_event = 'advisory'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if waiting >= 1 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the removal waits on the channel lock");
+    // The removal waits on the channel lock.
+    common::advisory_waiters(&pool, 1, || removal.is_finished()).await;
     // The author's edit from another device, made under the lock the
     // removal waits for: it commits with the lock's release, before the
     // removal runs.
@@ -856,23 +771,11 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
     });
     let by_owner = tokio::spawn(async move { owner.send(Method::DELETE, &path, None).await });
     // Both have passed `message_for` once they wait on the lock.
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity \
-                 WHERE datname = current_database() AND wait_event = 'advisory'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if waiting >= 2 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    // Both deletes wait on the channel lock.
+    common::advisory_waiters(&pool, 2, || {
+        by_author.is_finished() || by_owner.is_finished()
     })
-    .await
-    .expect("both deletes wait on the channel lock");
+    .await;
     blocker.commit().await.unwrap();
     let by_author = by_author.await.unwrap();
     let by_owner = by_owner.await.unwrap();

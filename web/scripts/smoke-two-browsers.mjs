@@ -28,6 +28,8 @@ const pages = [];
 async function participant(name) {
   const context = await browser.newContext({
     permissions: ["camera", "microphone"],
+    // The labels below are German; the app follows the browser's language.
+    locale: "de-DE",
   });
   await context.addInitScript(() => {
     const NativePeer = window.RTCPeerConnection;
@@ -91,21 +93,23 @@ async function participant(name) {
     .fill(
       `smoke-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}@example.test`,
     );
-  await page.getByLabel("Passwort").fill(password);
+  await page.getByLabel("Passwort", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Registrieren" }).click();
   await page.waitForURL((url) => !url.pathname.includes("register"));
   return { context, page };
 }
 
-/** Waits for a playing video whose caption includes `name`, or, with
- * `LIVE`, for a playing Live on the stage (its caption has the LIVE badge). */
+/** Waits for a playing video whose tile is named `name`, or, with `LIVE`,
+ * for a playing Live on the stage (its caption has the LIVE badge). A camera
+ * tile has no caption; its name is the figure's label (#521). */
 const LIVE = "voice-live-caption";
 async function remoteVideo(page, name) {
   await page.waitForFunction(
     ([label, live]) =>
       [...document.querySelectorAll("figure")].some((figure) => {
         const element = figure.querySelector("figcaption");
-        const caption = element?.textContent ?? "";
+        const caption =
+          element?.textContent ?? figure.getAttribute("aria-label") ?? "";
         const video = figure.querySelector("video");
         return (
           (label === live
@@ -315,6 +319,12 @@ try {
     .selectOption("2160");
   await settings.locator("#screen-stream-profile-fps").selectOption("60");
   await settings.getByLabel("Ton mitsenden", { exact: true }).check();
+  // Video is uncapped by default; camera and Live share a budget only under
+  // an explicit limit (or the data saver). The sender check below needs it.
+  await settings.getByLabel("Eigenes Limit", { exact: true }).check();
+  await settings
+    .getByLabel("Eigenes gemeinsames Video-Limit (Mbit/s)", { exact: true })
+    .fill("4");
   // Back to the voice room, past the settings' two pages.
   await a.page.goBack();
   await a.page.goBack();
@@ -460,19 +470,28 @@ try {
       .locator("form textarea")
       .fill(`Browser upload ${extension} ${suffix}`);
     await a.page.getByRole("button", { name: "Senden" }).click();
+    // A picture loads once in view (loading="lazy") and may re-mount after a
+    // failed first try. With a thumbnail's srcset its width says nothing
+    // (#574), so it has to decode; the bytes are compared below.
+    const picture = b.page.locator(`img[alt="${filename}"]`).last();
+    await picture.scrollIntoViewIfNeeded({ timeout: 30_000 });
     await b.page.waitForFunction(
       (name) =>
-        [...document.images].some(
-          (image) =>
-            image.alt === name && image.complete && image.naturalWidth === 8,
-        ),
+        [...document.images]
+          .filter((image) => image.alt === name)
+          .at(-1)
+          ?.decode()
+          .then(
+            () => true,
+            () => false,
+          ),
       filename,
       { timeout: 30_000 },
     );
-    const src = await b.page
-      .locator(`img[alt="${filename}"]`)
-      .getAttribute("src");
-    const response = await b.page.request.get(new URL(src, base).href);
+    // The original, not the `?size=400` thumbnail the page shows.
+    const original = new URL(await picture.getAttribute("src"), base);
+    original.searchParams.delete("size");
+    const response = await b.page.request.get(original.href);
     assert.equal(response.status(), 200);
     assert.deepEqual(await response.body(), bytes);
   }

@@ -165,8 +165,8 @@ crate::strings! {
         | "Sounds for join, leave, mute, deafen, camera and Live.";
     media_output_other_mute_sounds = "Töne, wenn andere sich stumm schalten" | "Sounds when others mute";
     media_output_call_sound_volume = "Lautstärke der Signaltöne" | "Call sound volume";
-    media_output_call_sound_volume_hint = "Nutzt die Wiedergabelautstärke. Signaltöne spielen auf dem Standard-Ausgabegerät des Systems."
-        | "Uses the playback volume. Call sounds play on the system’s default output device.";
+    media_output_call_sound_volume_hint = "Nutzt die Wiedergabelautstärke. Signaltöne spielen auf dem gewählten Ausgabegerät."
+        | "Uses the playback volume. Call sounds play on the chosen output device.";
     media_output_test_sound = "Testton abspielen" | "Play test sound";
     media_advanced_title = "Echo und WebRTC-Filter" | "Echo and WebRTC filters";
     media_advanced_subtitle = "Für Musik oder Lautsprecher" | "For music or speakers";
@@ -206,6 +206,7 @@ crate::strings! {
     media_upload_no_limit = "Ohne Limit" | "No limit";
     media_upload_custom_limit = "Eigenes Limit" | "Custom limit";
     media_upload_custom_limit_unit = "Mbit/s für alle Videos zusammen" | "Mbit/s for all videos combined";
+    media_upload_custom_limit_label = "Eigenes gemeinsames Video-Limit (Mbit/s)" | "Custom combined video limit (Mbit/s)";
     media_upload_limit_hint = "Die Desktop-App passt die tatsächliche Bitrate an die Verbindung an. Das Limit ist eine Obergrenze, keine feste Datenrate."
         | "The desktop app adapts the actual bitrate to the connection. The limit is a cap, not a fixed rate.";
     media_apply_note = "Änderungen gelten beim nächsten Start und werden, soweit unterstützt, auch auf laufende Streams angewendet."
@@ -500,6 +501,22 @@ pub fn media_live_sound_quiet(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} (gerade still)"),
         Locale::En => format!("{name} (quiet right now)"),
+    }
+}
+
+/// The custom video limit's field holds no value it accepts: the range
+/// (Mbit/s, without grouping, as the web's) and the limit that still
+/// applies (`upload.customLimitError`).
+pub fn media_upload_custom_limit_error(min: f64, max: f64, limit: &str) -> String {
+    match get() {
+        Locale::De => {
+            let (min, max) = (
+                min.to_string().replace('.', ","),
+                max.to_string().replace('.', ","),
+            );
+            format!("Erlaubt sind {min} bis {max} Mbit/s. Bis dahin gilt weiter {limit}.")
+        }
+        Locale::En => format!("Enter {min} to {max} Mbit/s. Until then, {limit} still applies."),
     }
 }
 

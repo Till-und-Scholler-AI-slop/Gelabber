@@ -439,6 +439,11 @@ pub fn status(
     // Ping trace.
     let seconds = pings.len() as u64 * diag::INTERVAL_MS / 1000;
     let known: Vec<f64> = pings.iter().flatten().copied().collect();
+    let range_ms = (!known.is_empty()).then(|| {
+        let low = known.iter().copied().fold(f64::INFINITY, f64::min).round() as i64;
+        let high = known.iter().copied().fold(0.0, f64::max).round() as i64;
+        (low, high)
+    });
     if !compact {
         let caption = Block::single(
             ui,
@@ -447,9 +452,7 @@ pub fn status(
             c.subtle,
         );
         caption.paint(&painter, pos2(inner_left, y));
-        if !known.is_empty() {
-            let low = known.iter().copied().fold(f64::INFINITY, f64::min).round() as i64;
-            let high = known.iter().copied().fold(0.0, f64::max).round() as i64;
+        if let Some((low, high)) = range_ms {
             let range = if low == high {
                 format!("{low} ms")
             } else {
@@ -486,6 +489,20 @@ pub fn status(
             color.gamma_multiply(alpha),
         );
     }
+    // `role="img"` with the range in words: the bars alone say nothing to
+    // a screen reader.
+    let trace_label = match range_ms {
+        Some((low, high)) => {
+            texts::trace_label(&seconds.to_string(), &low.to_string(), &high.to_string())
+        }
+        None => texts::trace_label_empty(&seconds.to_string()),
+    };
+    let trace = ui.interact(
+        Rect::from_min_size(pos2(inner_left, y), vec2(inner_w, bars_area)),
+        ui.scope_id().with("ping-trace"),
+        Sense::hover(),
+    );
+    crate::widgets::announce(&trace, egui::Role::Image, &trace_label);
     y += bars_area;
     crate::widgets::rule_h(&painter, c.border, inner_left..=inner_left + inner_w, y);
     y += 1.0 + 5.0;
@@ -1428,6 +1445,37 @@ mod tests {
             used >= 2.0 * pad + painted,
             "row height {used} < painted value {painted} plus padding"
         );
+    }
+
+    /// The ping history is an image with its range in words, as the web
+    /// client's `role="img"` (GEL-93), also before anything was measured.
+    #[test]
+    fn the_ping_history_has_a_label() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let draw = |pings: Vec<Option<f64>>, compact: bool| {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(800.0, 400.0))
+                .build_ui(move |ui| {
+                    crate::fonts::install(ui.ctx());
+                    crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                    status(ui, None, true, &pings, compact, 560.0);
+                });
+            harness.run_steps(2);
+            harness
+        };
+        let mut pings = vec![None; 45];
+        pings[40] = Some(38.2);
+        pings[44] = Some(51.6);
+        let h = draw(pings.clone(), false);
+        let trace = h.get_by_label("Ping over the last 90 seconds: 38 to 52 milliseconds");
+        assert_eq!(trace.accesskit_node().role(), egui::Role::Image);
+        let h = draw(pings[15..].to_vec(), true);
+        let trace = h.get_by_label("Ping over the last 60 seconds: 38 to 52 milliseconds");
+        assert_eq!(trace.accesskit_node().role(), egui::Role::Image);
+        let h = draw(vec![None; 45], false);
+        let trace = h.get_by_label("Ping over the last 90 seconds: nothing measured yet");
+        assert_eq!(trace.accesskit_node().role(), egui::Role::Image);
     }
 
     #[test]

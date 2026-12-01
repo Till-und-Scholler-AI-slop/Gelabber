@@ -85,6 +85,7 @@ import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
+import { useMessageListKeys } from "./messageListKeys.ts";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
 import { isMac, keyNames } from "./shellShortcuts.ts";
 
@@ -676,7 +677,7 @@ export function MessagePane({
   );
 }
 
-function MessageList({
+export function MessageList({
   active,
   channelId,
   items,
@@ -796,7 +797,6 @@ function MessageList({
           (index === newIndex ? 28 : 0) +
           extra +
           (message.reply ? 22 : 0);
-        if (message.system) return breaks + 32;
         const gif = asGif(message.gif);
         if (gif)
           return (
@@ -816,6 +816,15 @@ function MessageList({
       },
     });
 
+  // One Tab stop for the rows; the arrow keys move inside (GEL-438).
+  const keys = useMessageListKeys({
+    scrollRef,
+    contentRef,
+    ids: () => items.map((message) => message.id),
+    scrollToIndex: (index) =>
+      virtualizer.scrollToIndex(index, { align: "auto" }),
+  });
+
   return (
     <div
       ref={scrollRef}
@@ -823,6 +832,7 @@ function MessageList({
       aria-label={t("list.label")}
       aria-busy={!ready || undefined}
       {...handlers}
+      {...keys}
       style={{ overflowAnchor: "none", overscrollBehavior: "contain" }}
       className="relative flex min-h-0 flex-1 flex-col overflow-y-auto"
     >

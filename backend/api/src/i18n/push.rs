@@ -1,11 +1,9 @@
 //! Push titles and bodies (issue #314), in the recipient's [`Locale`].
 //!
-//! The pages carry the same words (`web/src/messages/system.ts`,
-//! `web/src/messages/notificationPrivacy.ts`, `web/src/messages/mentions.ts`,
-//! `web/public/sw.js`).
+//! The pages carry the same words (`web/src/messages/notificationPrivacy.ts`,
+//! `web/src/messages/mentions.ts`, `web/public/sw.js`).
 
 use super::Locale;
-use crate::messages::system::{self, SystemMessage};
 
 /// Title of a hidden notification (#268): who wrote, nothing else.
 pub fn new_message_from(locale: Locale, author: &str) -> String {
@@ -132,29 +130,9 @@ pub fn in_a_voice_channel(locale: Locale, who: &str) -> String {
     }
 }
 
-/// A system message as a sentence; `author` is the person it is about.
-/// The same wording as `systemText` in web/src/messages/system.ts.
-pub fn system_text(locale: Locale, message: &SystemMessage, author: &str) -> String {
-    match (locale, message.kind.as_str()) {
-        (_, system::LIVE_STARTED) => live_in(locale, author, message.param("voice_name")),
-        (Locale::De, _) => format!("Systemnachricht von {author}"),
-        (Locale::En, _) => format!("System message from {author}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_unknown_system_message_falls_back_in_german() {
-        let de = Locale::De;
-        let unknown = SystemMessage {
-            kind: "later_kind".into(),
-            params: serde_json::json!({}),
-        };
-        assert_eq!(system_text(de, &unknown, "Ada"), "Systemnachricht von Ada");
-    }
 
     #[test]
     fn english_texts() {
@@ -165,15 +143,5 @@ mod tests {
         assert_eq!(unknown_user(en), "Unknown");
         assert_eq!(gif(en), "GIF");
         assert_eq!(file(en), "File");
-        let live = SystemMessage {
-            kind: system::LIVE_STARTED.into(),
-            params: serde_json::json!({ "voice_name": "Lounge" }),
-        };
-        assert_eq!(system_text(en, &live, "Ada"), "Ada is live in Lounge.");
-        let unknown = SystemMessage {
-            kind: "later_kind".into(),
-            params: serde_json::json!({}),
-        };
-        assert_eq!(system_text(en, &unknown, "Ada"), "System message from Ada");
     }
 }

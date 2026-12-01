@@ -21,8 +21,36 @@ export function instrument({ relay }) {
     renderedVideos: new WeakMap(),
     voiceRoster: [],
     voiceRosterSnapshots: 0,
+    // Rosters that showed nobody in `expectedVoiceChannel`: a frame, so a
+    // scenario sees an empty room however briefly it lasted (GEL-421).
+    voiceRosterEmptied: 0,
     cancelNextCapture: false,
   });
+  // A page given the binding `__gelabberIceRelay` reaches the media server
+  // through a UDP relay of the runner's (receive-loss.mjs, GEL-412): each of
+  // the server's candidates, which mediasoup gives as UDP host candidates in
+  // the remote SDP, is replaced by the relay's port on the same address.
+  async function relayCandidates(sdp) {
+    const lines = [];
+    for (const line of sdp.split("\r\n")) {
+      if (!line.startsWith("a=candidate:")) {
+        lines.push(line);
+        continue;
+      }
+      const parts = line.split(" ");
+      if (parts.length < 8 || parts[2].toLowerCase() !== "udp")
+        throw new Error("E2E_ICE_RELAY_UDP_ONLY");
+      parts[5] = String(
+        await window.__gelabberIceRelay({
+          address: parts[4],
+          port: Number(parts[5]),
+        }),
+      );
+      state.relayedCandidates = (state.relayedCandidates ?? 0) + 1;
+      lines.push(parts.join(" "));
+    }
+    return lines.join("\r\n");
+  }
   const Peer = window.RTCPeerConnection;
   window.RTCPeerConnection = class extends Peer {
     constructor(config) {
@@ -30,6 +58,16 @@ export function instrument({ relay }) {
       state.peers.push(this);
     }
     setRemoteDescription(description) {
+      if (
+        typeof window.__gelabberIceRelay === "function" &&
+        typeof description?.sdp === "string"
+      )
+        return relayCandidates(description.sdp).then((sdp) =>
+          this.#setRemote({ type: description.type, sdp }),
+        );
+      return this.#setRemote(description);
+    }
+    #setRemote(description) {
       if (
         state.rejectNextVideoAnswer &&
         description?.type === "answer" &&
@@ -172,6 +210,12 @@ export function instrument({ relay }) {
           ) {
             state.voiceRoster = frame.snap;
             state.voiceRosterSnapshots++;
+            if (
+              !frame.snap.some(
+                (entry) => entry.c === state.expectedVoiceChannel,
+              )
+            )
+              state.voiceRosterEmptied++;
           }
           if (frame.op === "gap") item.gaps++;
           if (frame.op === "resync") item.resyncs++;
@@ -297,8 +341,12 @@ export function instrument({ relay }) {
   };
   function canvasSource(kind, slot) {
     const canvas = document.createElement("canvas");
-    canvas.width = 640;
-    canvas.height = 360;
+    // A Live can be larger: libwebrtc sends three VP8 layers from 960x540
+    // on, two at 640x360 (receive-loss.mjs).
+    const [width, height] =
+      kind === "display" && state.displaySize ? state.displaySize : [640, 360];
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext("2d");
     let frame = 0;
     const colors =
@@ -307,12 +355,41 @@ export function instrument({ relay }) {
         : slot % 2
           ? [220, 30, 30]
           : [30, 220, 30];
+    // A larger screen also carries grain in its lower half that moves with
+    // every frame, so its layers cost what a busy real screen costs; the
+    // half's mean shade, which the probe reads, stays about the same.
+    let grain = null;
+    if (kind === "display" && state.displaySize) {
+      grain = document.createElement("canvas");
+      grain.width = width;
+      grain.height = height;
+      const g = grain.getContext("2d");
+      const noise = g.createImageData(width, height);
+      for (let i = 0; i < noise.data.length; i += 4) {
+        const v = Math.floor(Math.random() * 256);
+        noise.data.set([v, v, v, 255], i);
+      }
+      g.putImageData(noise, 0, 0);
+    }
     const draw = () => {
       ctx.fillStyle = `rgb(${colors.join(",")})`;
-      ctx.fillRect(0, 0, 640, 180);
+      ctx.fillRect(0, 0, width, height / 2);
       const shade = 15 + ((frame++ * 23) % 220);
       ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
-      ctx.fillRect(0, 180, 640, 180);
+      ctx.fillRect(0, height / 2, width, height / 2);
+      if (grain) {
+        // The grain at a new offset each frame, over the lower half only.
+        const x = Math.floor(Math.random() * width);
+        const y = Math.floor(Math.random() * (height / 2));
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, height / 2, width, height / 2);
+        ctx.clip();
+        ctx.globalAlpha = 0.25;
+        ctx.drawImage(grain, -x, height / 2 - y);
+        ctx.drawImage(grain, width - x, height / 2 - y);
+        ctx.restore();
+      }
     };
     draw();
     const timer = setInterval(draw, 100);
@@ -339,7 +416,7 @@ export function instrument({ relay }) {
     }
     return stream;
   };
-  navigator.mediaDevices.getDisplayMedia = async () => {
+  navigator.mediaDevices.getDisplayMedia = async (constraints) => {
     state.displayCalls++;
     if (state.cancelNextCapture) {
       state.cancelNextCapture = false;
@@ -348,7 +425,33 @@ export function instrument({ relay }) {
         "NotAllowedError",
       );
     }
-    return canvasSource("display", state.displayCalls);
+    const stream = canvasSource("display", state.displayCalls);
+    // As a browser's picker: sound only when the app asks for it, which it
+    // does only with "Ton mitsenden" on (sharesSourceAudio).
+    if (constraints?.audio) {
+      const context = new window.AudioContext();
+      const destination = context.createMediaStreamDestination();
+      const oscillator = context.createOscillator();
+      oscillator.frequency.value = 440;
+      oscillator.connect(destination);
+      oscillator.start();
+      // Not awaited: without user activation the promise waits for a
+      // gesture and would hold the picker. A context that stays suspended
+      // sends no sound, and the scenario's RTP checks see that.
+      void context.resume().catch(() => {});
+      const audio = destination.stream.getAudioTracks()[0];
+      const stop = audio.stop.bind(audio);
+      audio.stop = () => {
+        stop();
+        if (context.state !== "closed") {
+          oscillator.stop();
+          void context.close();
+        }
+      };
+      stream.addTrack(audio);
+      state.captures.at(-1).audio = audio;
+    }
+    return stream;
   };
 }
 export async function samplePublicationFlow({ kind }) {
@@ -952,14 +1055,40 @@ export async function sample({ deadlineEpochMs } = {}) {
           t.track.readyState === "live" &&
           audioRtpTracks.get(t.pc)?.has(t.track.id),
       );
+      // A Live's sound (`sa`) counts apart from the microphones: paired
+      // when it shares its capture epoch with that publisher's Live video
+      // whose RTP arrives here (SOURCE_AUDIO.md, "Publish and pair").
+      const liveSound = incoming.filter((t) => t.sourceKind === "sa");
+      const selected = liveSound.filter(
+        (t) => t.publisher === state.expectedLivePublisher,
+      );
       return {
         perSource: (state.expectedAudioPublishers ?? []).map(
           (publisher) =>
-            incoming.filter((t) => t.publisher === publisher).length,
+            incoming.filter(
+              (t) => t.publisher === publisher && t.sourceKind !== "sa",
+            ).length,
         ),
         foreign: incoming.filter(
           (t) => !(state.expectedAudioPublishers ?? []).includes(t.publisher),
         ).length,
+        liveSound: {
+          selected: selected.length,
+          paired: selected.filter(
+            (sound) =>
+              sound.epoch != null &&
+              state.incomingTracks.some(
+                (t) =>
+                  t.publisher === sound.publisher &&
+                  t.sourceKind === "s" &&
+                  t.epoch === sound.epoch &&
+                  t.track.readyState === "live" &&
+                  t.pc.connectionState !== "closed" &&
+                  videoRtpTracks.get(t.pc)?.has(t.track.id),
+              ),
+          ).length,
+          foreign: liveSound.length - selected.length,
+        },
       };
     })(),
     watchVideoSources: (() => {
@@ -987,6 +1116,14 @@ export async function sample({ deadlineEpochMs } = {}) {
     heldVideoTracks: state.heldTracks.filter((t) => t.kind === "video").length,
     playback: [...state.mediaElements].map((el) => ({
       kind: el.tagName === "AUDIO" ? "audio" : "video",
+      // The element that plays a Live's sound (receivedAudio.ts), and
+      // whether its publisher is the one a scenario expects; only the
+      // comparison leaves the page.
+      liveSound: el.getAttribute?.("data-source-audio") === "s",
+      livePublisher:
+        el.getAttribute?.("data-source-audio") === "s"
+          ? el.getAttribute("data-publisher") === state.expectedLivePublisher
+          : null,
       paused: el.paused,
       muted: el.muted,
       volume: el.volume,
@@ -1013,6 +1150,8 @@ export async function sample({ deadlineEpochMs } = {}) {
       state: c.track.readyState,
       muted: c.track.muted,
       colors: c.colors,
+      // A display capture's sound, when the app asked for one.
+      audio: c.audio?.readyState ?? null,
     })),
     sockets: state.sockets.map((s) => ({
       plane: s.plane,

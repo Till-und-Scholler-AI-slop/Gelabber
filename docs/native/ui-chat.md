@@ -257,7 +257,7 @@ A row after either divider is never "continued" (`MessagePane.tsx:822-823`).
 
 ### 8.1 Grouping (`messages/pages.ts:272-286`)
 
-A message is **continued** (compact, no avatar/name) iff all hold: there is a previous message; message has no `reply`; neither message nor previous is a `system` message; same `author.id`; `0 ≤ created_at - prev.created_at < 5 min`; AND no day divider and not the first-unread row before it (`MessagePane.tsx:822-823`). A message being edited always renders as a group head (`MessageRow.tsx:380`).
+A message is **continued** (compact, no avatar/name) iff all hold: there is a previous message; message has no `reply`; neither message nor previous is a `system` message (native app, v0.14 servers, §17); same `author.id`; `0 ≤ created_at - prev.created_at < 5 min`; AND no day divider and not the first-unread row before it (`MessagePane.tsx:822-823`). A message being edited always renders as a group head (`MessageRow.tsx:380`).
 
 ### 8.2 Group head row geometry
 
@@ -315,7 +315,7 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 `MessageRow.tsx:600-632`, `chat.css:342-383`.
 - Button (or `p` if deleted): flex, align center, gap 6, max-width 100%, margin-bottom 2, no padding/border/bg, colour muted, 12.5px, line height 20, left-aligned.
 - Children: `ReplyIcon` 13px; author name (600, colour reply-author mix, no shrink); excerpt (single line, ellipsis, shrinks). If the excerpt exists and the original had an attachment or GIF, a `PaperclipIcon` 12px follows inline (margin-left 4, vertical-align -1px).
-- Excerpt = system sentence if original is a system message; else `reply.excerpt` with `<@id>` tokens shown as `@Name`; else "GIF" or "Anhang".
+- Excerpt = `reply.excerpt` with `<@id>` tokens shown as `@Name`; else "GIF" or "Anhang".
 - Hover/focus: excerpt colour → `--lr-text`. Click jumps to the original (scroll + highlight, or opens the context view).
 - Deleted original: italic, default cursor: icon + "Die ursprüngliche Nachricht wurde gelöscht."
 - Avatar aligns with the reply header line (row `align-items: flex-start`).
@@ -477,7 +477,14 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 
 ## 17. System messages
 
-`MessageRow.tsx:344-378`, `messages/system.ts:33-40`, `chat.css:401-416`.
+The web client has none since v0.15 (GEL-418): the only kind, the Live
+notices that servers v0.8.0 to v0.8.6 wrote (`live_started`), is deleted by
+migration 0049, and the API sends no `system` any more. The native app still
+shows the ones a v0.14 server sends, as the web client of v0.14 did
+(below); remove in v0.16 together with that code
+(`desktop/client/src/models.rs`, `SystemMessage`).
+
+v0.14's `MessageRow.tsx:344-378`, `messages/system.ts:33-40`, `chat.css:401-416`:
 - Same row container (padding 6 20 4, gap 12, hover bg, action bar) but no header.
 - Icon column: width 36, padding-top 3, centred `LiveIcon` 14 muted.
 - Text `p`: 13.5px / 1.5, muted, wraps anywhere: "{author} ist live in {voice_name}." (unknown kind: "Systemnachricht von {author}"), then a space and the time (`formatWhen`, 11px muted).
@@ -660,7 +667,7 @@ All: viewBox 24x24, `fill none`, `stroke currentColor`, stroke-width 2 (in viewB
 ## 27. German strings (verbatim)
 
 Pane/list: "Suchen", "In dieser Unterhaltung suchen", "Wörter oder eine Phrase in Anführungszeichen", "Strg F", "Lesestatus nicht gespeichert.", "Erneut versuchen", "Nachrichten", "Ältere Nachrichten…", "Nachrichten konnten nicht geladen werden.", "Ältere Nachrichten konnten nicht geladen werden.", "Erneut laden", "Wird geladen…", "Anfang des Kanals.", "Anfang der Unterhaltung.", "Noch keine Nachrichten. Schreib die erste.", "Heute", "Gestern", "Neu", "Neue Nachrichten", "Ungelesene Nachrichten", "1 neue Nachricht", "{n} neue Nachrichten", " seit {time}", "Springen", "Als gelesen markieren", "Esc", "Zu den neuesten Nachrichten".
-Row: "(bearbeitet)", "Bearbeitet am {full}", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen", "Reaktion hinzufügen", "Wird gesendet…", "Nicht gesendet", "Status unklar – Verlauf prüfen", " Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest.", "Erneut senden", "Bearbeiten", "Verwerfen", "Die ursprüngliche Nachricht wurde gelöscht.", "GIF", "Anhang", "Esc bricht ab · Enter speichert", "Abbrechen", "Speichern", "{author} ist live in {voice}.", "Systemnachricht von {author}".
+Row: "(bearbeitet)", "Bearbeitet am {full}", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen", "Reaktion hinzufügen", "Wird gesendet…", "Nicht gesendet", "Status unklar – Verlauf prüfen", " Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest.", "Erneut senden", "Bearbeiten", "Verwerfen", "Die ursprüngliche Nachricht wurde gelöscht.", "GIF", "Anhang", "Esc bricht ab · Enter speichert", "Abbrechen", "Speichern". Native only, for a v0.14 server's old Live notices (§17, remove in v0.16): "{author} ist live in {voice}.", "Systemnachricht von {author}".
 Menu: "Reagieren", "Mit {e} reagieren", "Reaktion {e} entfernen", "Andere Reaktion auswählen", "Text kopieren", "Löschen", "Löschen (Umschalt: ohne Nachfrage)", "Nachricht von {author}", "Text kopiert.", "Der Text konnte nicht kopiert werden.", "Nachricht löschen?", "Nachricht von {name} löschen?", "Das lässt sich nicht rückgängig machen.".
 Content: "Kopieren", "Kopiert", "Kopieren nicht möglich", "Spoiler anzeigen", "@Unbekannt", "Alle, die gerade online waren".
 Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden.", "Herunterladen", "Download gestartet", "Wird hochgeladen…", "Wartet", "Vorschau wird geladen…", "Vorschau nicht verfügbar.", "Vorschau: {name}", "Bild vergrößern", "Vorschauen entfernen", "Video abspielen", "▶", "Schließen".
@@ -676,7 +683,7 @@ Search: "Nachrichten suchen", "Treffer in dieser Unterhaltung", "Zurück zum Cha
 
 ## 28. Data the UI reads (`messages/types.ts`)
 
-Message (`messages/types.ts:22-54`): `id` (`tmp:` prefix = pending local), `revision?` (number), `created_order?` (number), `channel_id`, `author {id, name, avatar_url: string|null}`, `content` (wire text with `<@uuid>` tokens; empty for GIF and system messages), `created_at` (ISO), `edited_at` (ISO|null), `attachments[] {id, filename, content_type, size}` (client-only `preview_url`, `upload: "waiting"|"uploading"|"done"`), `reactions?[] {emoji, user_ids[]}`, `gif? {provider (default "klipy"), slug, title, width, height, url, still|null}` (dropped unless slug/url strings and width/height > 0), `mentions?[]` (user ids), `mention_everyone?`, `reply? {id, deleted, author?{id,name}, excerpt?, has_attachment?, has_gif?, system?}` (a deleted original is only `{id, deleted:true}`), `previews?[] {url, site_name?, title?, description?, image?{url,width,height}, youtube_id?}`, `system? {kind, params}` (only kind `live_started` with `params.voice_name` is known), `nonce?` (echo of the sender's attempt uuid).
+Message (`messages/types.ts:22-54`): `id` (`tmp:` prefix = pending local), `revision?` (number), `created_order?` (number), `channel_id`, `author {id, name, avatar_url: string|null}`, `content` (wire text with `<@uuid>` tokens; empty for a GIF), `created_at` (ISO), `edited_at` (ISO|null), `attachments[] {id, filename, content_type, size}` (client-only `preview_url`, `upload: "waiting"|"uploading"|"done"`), `reactions?[] {emoji, user_ids[]}`, `gif? {provider (default "klipy"), slug, title, width, height, url, still|null}` (dropped unless slug/url strings and width/height > 0), `mentions?[]` (user ids), `mention_everyone?`, `reply? {id, deleted, author?{id,name}, excerpt?, has_attachment?, has_gif?}` (a deleted original is only `{id, deleted:true}`), `previews?[] {url, site_name?, title?, description?, image?{url,width,height}, youtube_id?}`, `nonce?` (echo of the sender's attempt uuid).
 Normalisation the UI relies on: Redis cjson may send `{}` for an empty array — treat any non-array `attachments`/`reactions`/`mentions`/`previews` as empty. A preview is kept only if `url` is http(s); its `image` only if `image.url` starts with `/api/previews/` and width/height > 0; `youtube_id` only if it matches `^[A-Za-z0-9_-]{11}$` (`types.ts:143-174`). Reply excerpt ≤ 100 chars, server-made (`REPLY_EXCERPT_MAX`).
 Page: `{messages (oldest → newest), has_more}`; older page cursor = `"{created_at}|{id}"` of the oldest row; page size 50 (`rules.ts:7`). Content limit 2000 chars (`messages/rules.ts:6`).
 

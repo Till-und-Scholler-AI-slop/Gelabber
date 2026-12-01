@@ -257,6 +257,8 @@ pub fn readable_mentions(text: &str, names: &HashMap<String, String>) -> String 
     out
 }
 
+/// An old Live notice from a v0.14 server (`SystemMessage` in `client/src/models.rs`);
+/// remove in v0.16.
 fn system_text(msg: &Message) -> String {
     match &msg.system {
         Some(s) if s.kind == "live_started" => {

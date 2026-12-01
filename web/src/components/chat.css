@@ -295,6 +295,11 @@
 .lr-message-row:focus-within {
   background: color-mix(in srgb, var(--lr-bg), var(--lr-text) 3.5%);
 }
+/* The arrow keys move focus onto whole messages (GEL-438). A row spans the
+   list's width, which would cut a ring drawn outside it: inside instead. */
+.lr-message-row:focus-visible {
+  outline-offset: -2px;
+}
 .lr-message-row > .gel-avatar {
   width: 36px;
   height: 36px;
@@ -384,22 +389,6 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   margin-left: 4px;
   font-size: 11px;
   color: var(--lr-muted);
-}
-/* System messages (#314): one muted line in the text column, the icon where
-   the avatar would be. */
-.lr-message-system-icon {
-  display: flex;
-  justify-content: center;
-  width: 36px;
-  flex-shrink: 0;
-  padding-top: 3px;
-  color: var(--lr-muted);
-}
-.lr-message-system-text {
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--lr-muted);
-  overflow-wrap: anywhere;
 }
 /* A row that could not be drawn (GEL-420): one muted line and its retry. */
 .lr-message-failed {
