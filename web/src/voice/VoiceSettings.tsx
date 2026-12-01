@@ -14,6 +14,7 @@ import {
 import { useState, type ReactNode } from "react";
 import { useT, type TFunction } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
+import { formatNumber } from "../i18n/format.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
@@ -52,6 +53,7 @@ import {
   sharesSourceAudio,
   sourceAudioChoice,
   uploadLimitFromField,
+  VIDEO_UPLOAD_LIMIT_MBIT,
   useMediaSettings,
   videoSendBudget,
 } from "./settings.ts";
@@ -479,15 +481,12 @@ export function MediaSettingsForm({
               </label>
             </div>
             {settings.videoUploadLimit > 0 && (
-              <div className="stream-upload-limit">
-                <UploadLimitField
-                  limit={settings.videoUploadLimit}
-                  onLimit={(videoUploadLimit) =>
-                    settings.patch({ videoUploadLimit })
-                  }
-                />
-                <span>{t("upload.customLimitUnit")}</span>
-              </div>
+              <UploadLimitField
+                limit={settings.videoUploadLimit}
+                onLimit={(videoUploadLimit) =>
+                  settings.patch({ videoUploadLimit })
+                }
+              />
             )}
             <p className="media-hint">{t("upload.limitHint")}</p>
           </SettingRow>
@@ -503,9 +502,10 @@ export function MediaSettingsForm({
   );
 }
 
-/** The custom limit in Mbit/s. The text is its own while typing: an empty
- * or half-typed field ("0" on the way to "0.5") keeps the stored limit, and
- * leaving the field shows that limit again. */
+/** The custom limit in Mbit/s. The text is its own while typing: a field
+ * that holds no accepted limit (empty, "0" on the way to "0.5", out of
+ * range) keeps the stored limit. Leaving it or pressing Enter then says so,
+ * with the accepted range, until the field holds a limit again (GEL-109). */
 function UploadLimitField({
   limit,
   onLimit,
@@ -516,26 +516,58 @@ function UploadLimitField({
   const t = useT(voiceSettings);
   const [text, setText] = useState(String(limit / 1_000_000));
   const [shown, setShown] = useState(limit);
+  const [checked, setChecked] = useState(false);
   if (shown !== limit) {
     setShown(limit);
-    setText(String(limit / 1_000_000));
+    // The field's own text stays while it is the stored limit.
+    if (uploadLimitFromField(text) !== limit)
+      setText(String(limit / 1_000_000));
   }
+  const accepted = uploadLimitFromField(text) !== null;
+  const error =
+    checked && !accepted
+      ? t("upload.customLimitError", {
+          min: formatNumber(VIDEO_UPLOAD_LIMIT_MBIT.min, {
+            useGrouping: false,
+          }),
+          max: formatNumber(VIDEO_UPLOAD_LIMIT_MBIT.max, {
+            useGrouping: false,
+          }),
+          limit: formatVideoBitrate(limit),
+        })
+      : undefined;
+  const id = "video-upload-limit";
   return (
-    <Input
-      id="video-upload-limit"
-      type="number"
-      min="0.001"
-      max="4294.967"
-      step="any"
-      aria-label={t("upload.customLimitLabel")}
-      value={text}
-      onChange={(event) => {
-        setText(event.target.value);
-        const next = uploadLimitFromField(event.target.value);
-        if (next !== null) onLimit(next);
-      }}
-      onBlur={() => setText(String(limit / 1_000_000))}
-    />
+    <div className="stream-upload-limit-field">
+      <div className="stream-upload-limit">
+        <Input
+          id={id}
+          type="number"
+          min={VIDEO_UPLOAD_LIMIT_MBIT.min}
+          max={VIDEO_UPLOAD_LIMIT_MBIT.max}
+          step="any"
+          aria-label={t("upload.customLimitLabel")}
+          invalid={Boolean(error)}
+          aria-describedby={error ? `${id}-error` : undefined}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            const next = uploadLimitFromField(event.target.value);
+            if (next !== null) onLimit(next);
+          }}
+          onBlur={() => setChecked(true)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") setChecked(true);
+          }}
+        />
+        <span>{t("upload.customLimitUnit")}</span>
+      </div>
+      {error && (
+        <span id={`${id}-error`} className="ui-field-error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
   );
 }
 

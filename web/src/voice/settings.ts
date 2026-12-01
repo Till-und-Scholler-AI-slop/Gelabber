@@ -382,11 +382,22 @@ export function clampVideoUploadLimit(value: unknown): number {
   return Math.round(Math.min(0xffff_ffff, Math.max(1, value)));
 }
 
+/** The custom upload limit's range in Mbit/s: 1 kbit/s up to the most
+ * bit/s a sender's limit holds (`0xffff_ffff`). */
+export const VIDEO_UPLOAD_LIMIT_MBIT = { min: 0.001, max: 4294.967 } as const;
+
 /** The custom upload limit field's text in Mbit/s as bit/s, or `null`
- * while it holds no limit yet (empty, "0", "0." on the way to "0.5"). */
+ * while it holds no accepted limit (empty, "0", "0." on the way to "0.5",
+ * or outside {@link VIDEO_UPLOAD_LIMIT_MBIT}). */
 export function uploadLimitFromField(text: string): number | null {
   const mbit = Number(text.trim().replace(",", "."));
-  if (text.trim() === "" || !Number.isFinite(mbit) || mbit <= 0) return null;
+  if (
+    text.trim() === "" ||
+    !Number.isFinite(mbit) ||
+    mbit < VIDEO_UPLOAD_LIMIT_MBIT.min ||
+    mbit > VIDEO_UPLOAD_LIMIT_MBIT.max
+  )
+    return null;
   return clampVideoUploadLimit(mbit * 1_000_000);
 }
 
