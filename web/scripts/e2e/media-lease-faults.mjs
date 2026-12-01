@@ -71,6 +71,10 @@ export async function leaseFaultScenarios(h, options) {
           (s) => s.liveOccupancy === 1 && s.voiceOccupancy === 2,
           "fixture-positive-passive-roster-missing",
         );
+        const emptiedBefore = await nativeEvaluate(
+          f.member,
+          () => window.__e2e.voiceRosterEmptied,
+        );
         await holdActiveMedia(f.watcher);
         const faultAt = Date.now();
         if (plane === "api") await h.faultRuntime.pauseApi();
@@ -97,14 +101,20 @@ export async function leaseFaultScenarios(h, options) {
         else h.faultRuntime.redis.restore();
         restored = true;
         const restoredAt = Date.now();
-        // The seats ran out during the outage, but the room need not stay
-        // empty: the publisher's and the watcher's clients recover their
-        // call. After a stalled API the gateway renews the seats of the
-        // sockets it still holds; after Redis it is a rejoin. An empty
-        // roster is then only a passage, which the member sees only when a
-        // roster pass falls between the expiry and the renewal (GEL-421).
-        // So the member's roster must come to agree with the seats whose
-        // lease runs, whichever way the clients went.
+        // The seats ran out during the outage. What the member must see
+        // after it depends on the plane (GEL-421):
+        // - API: the clients keep their gateway sockets, and the gateway
+        //   renews the seats of the sockets it still holds. When that
+        //   renewal runs before the first roster pass, the room is never
+        //   empty in Redis and no roster frame needs to arrive. So this plane
+        //   checks only that the member's roster agrees with the seats whose
+        //   lease runs: consistency, not that a correction arrived.
+        // - Redis: the security tick that cannot renew a seat ends the
+        //   socket, so no seat outlives the outage without a fresh join, and
+        //   the first roster pass after the restore drops the stale roster.
+        //   The member must receive that empty roster, a frame counted as it
+        //   arrives, not a state the poll has to catch, and then agree with
+        //   the seats, which may again hold the clients that rejoined.
         const roster = await until(
           async () =>
             nativeEvaluate(
@@ -127,6 +137,7 @@ export async function leaseFaultScenarios(h, options) {
                       ([user, live]) => shown.get(user) === live,
                     ),
                   voiceRosterSnapshots: state.voiceRosterSnapshots,
+                  voiceRosterEmptied: state.voiceRosterEmptied,
                   voiceOccupancy: shown.size,
                   liveOccupancy: [...shown.values()].filter(Boolean).length,
                   authorityVoice: authority.size,
@@ -135,13 +146,16 @@ export async function leaseFaultScenarios(h, options) {
               },
               await h.faultRuntime.voiceSeats(channel),
             ),
-          (s) => s.matches,
+          (s) =>
+            s.matches &&
+            (plane === "api" || s.voiceRosterEmptied > emptiedBefore),
           "passive-roster-not-corrected-after-authority-recovery",
           20_000,
         );
         await releaseHeld(f.watcher);
-        // Explicit fresh voice join / Live start by B proves the expired slot can
-        // be occupied by a different owner; A's old claim cannot block it.
+        // An explicit fresh voice join / Live start by B proves that a
+        // different owner can go Live while A's old (Redis plane) or renewed
+        // (API plane) claim exists; A's claim cannot block it.
         // A's own client may stay in the call or rejoin it and go Live again
         // after the outage (a room holds several Lives), so watch B's Live by
         // name.
@@ -176,6 +190,7 @@ export async function leaseFaultScenarios(h, options) {
           closed,
           stopped,
           tail,
+          emptiedBefore,
           roster,
           recoveryMs: Date.now() - restoredAt,
           resumed,
