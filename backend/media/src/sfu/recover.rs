@@ -30,9 +30,10 @@
 //! estimate: the loss-based controller is no longer below the maximum, so it
 //! leaves its loss-limited state without lowering the estimate. A second
 //! later it lifts the cap again, and the higher maximum makes mediasoup probe
-//! up to twice the desired bitrate (`ProbeController::SetBitrates`). A link
-//! that carries more raises the estimate with that probe, and mediasoup
-//! moves the viewer up; one that does not leaves the estimate where it was.
+//! up to twice the transport's total desired bitrate, that of all its
+//! consumers (`ProbeController::SetBitrates`). A link that carries more
+//! raises the estimate with that probe, and mediasoup moves the viewer up;
+//! one that does not leaves the estimate where it was.
 //!
 //! The cap is the estimate itself, with no margin above it. While
 //! loss-limited, the controller holds its best candidate at the current
@@ -44,33 +45,48 @@
 //! gets more than the estimate: the viewer's other consumers do not climb
 //! during it, and nothing is taken from them.
 //!
-//! Only a viewer that loss stepped down gets such a probe, and only back to
-//! the layer it had: a consumer counts once it forwards a lower spatial
-//! layer than at the previous look while its score showed loss
-//! (`LOSS_WINDOW`; mediasoup's score falls with the packets the viewer
-//! reports lost), and until it forwards that layer again. A viewer whose
-//! link never carried a higher layer, or that bandwidth alone stepped down,
-//! is left to mediasoup. For simulcast that layer's stream must still be
-//! sent (the producer's score for it). An SVC producer has one score for all
-//! its layers, so there the layer the consumer forwarded before the loss is
-//! the evidence, and `MAX_PROBES` ends the probes should the publisher have
-//! stopped sending it since.
+//! Only a viewer that loss stepped down gets such a probe: a consumer counts
+//! once it forwards a lower spatial layer than at the previous look while
+//! its score showed loss (`LOSS_WINDOW`; mediasoup's score falls with the
+//! packets the viewer reports lost), and until it forwards that layer
+//! again. That layer decides only when the consumer counts as recovered;
+//! what the probe tries is mediasoup's, as above. A step down without loss
+//! in the score (the allocator moving layers, a nudge, an estimate that fell
+//! alone) does not count, and neither does a viewer whose link never carried
+//! a higher layer. This does not keep out a link that is simply too slow:
+//! congestion drops packets as well, so such a viewer counts like one behind
+//! a lossy link. Those links are held back by the gate on the score, the
+//! backoff after a failed probe and `MAX_PROBES` below, not by the trigger.
+//! For simulcast that layer's stream must still be sent (the producer's
+//! score for it). An SVC producer has one score for all its layers, so there
+//! the layer the consumer forwarded before the loss is the evidence, and
+//! `MAX_PROBES` ends the probes should the publisher have stopped sending it
+//! since.
 //!
 //! The first probe comes about 5 s after the step down, then after about 10,
 //! 20, 40 s and so on, at most every two minutes and at most `MAX_PROBES`
 //! times, until the viewer has stayed up for 30 s. While a consumer's score
 //! on the transport shows loss, a due probe waits for a clean one: the link
-//! is losing packets now, and a probe's burst would only add to it (in one
-//! of two runs on a link limited to about 1.5 times layer 1, a freeze of
-//! 6 s followed probes sent at a score of 0). A probe after which a
-//! consumer of the transport steps down within `WATCH` made things worse:
-//! the loss goes on, or the link could not take the burst. The next one then
-//! waits five minutes, doubling up to half an hour. Every wait is jittered
-//! by a quarter either way, and each worker starts at most `PROBES_PER_TICK`
-//! probes a second, so that viewers who lost their layer at once are not
-//! probed in step; the rest come in later seconds.
+//! is losing packets now, and a probe's burst would only add to it. This
+//! gate is a mitigation, not a known cure. On a link limited to about 1.5
+//! times layer 1, one run without it froze for 6.2 s from 3.6 s after a
+//! probe sent at a score of 0; the cause is unresolved, as two runs with the
+//! gate froze for 4.4 and 5.6 s before any probe. With the gate, the probes
+//! of three runs on rate-limited links, on one host, went out at a score of
+//! 10. A probe after which a consumer of the transport steps down with loss
+//! within `WATCH` made things worse: the loss goes on, or the link could not
+//! take the burst. The next one then waits five minutes, doubling up to half
+//! an hour. Every wait is jittered by a quarter either way, and each worker
+//! starts at most `PROBES_PER_TICK` probes a second, so that viewers who lost
+//! their layer at once are not probed in step; the rest come in later
+//! seconds.
+//!
+//! `MEDIA_LAYER_PROBE=off` turns the probes off; the task then only looks.
+//! `/metrics` counts the probes started, those that changed nothing, failed
+//! and lifted late, and the seconds a due probe waited, by reason
+//! (`ProbeCounters`).
 use super::*;
-use mediasoup::consumer::ConsumerType;
+use mediasoup::consumer::{ConsumerScore, ConsumerType};
 use std::hash::Hash;
 
 /// How often the SFU looks at the viewer transports.
@@ -92,8 +108,8 @@ const HOLD: Duration = Duration::from_secs(1);
 /// (`RtpStreamSend::UpdateScore`).
 const LOSS_WINDOW: Duration = Duration::from_secs(5);
 const CLEAN_SCORE: u8 = 10;
-/// A consumer of the transport that steps down this soon after a probe
-/// started makes it a failed probe.
+/// A consumer of the transport that steps down with loss this soon after
+/// a probe started makes it a failed probe.
 const WATCH: Duration = Duration::from_secs(15);
 /// The wait after a failed probe; each further one doubles it.
 const FAILED_BACKOFF: Duration = Duration::from_secs(300);
@@ -127,6 +143,8 @@ pub(super) struct LayerWatch {
     score: Option<u8>,
     lossy_at: Option<Instant>,
     down: Option<Down>,
+    /// Its last step down, until a score showing loss reports it.
+    step: Option<Instant>,
 }
 #[derive(Debug, Clone, Copy)]
 struct Down {
@@ -138,7 +156,11 @@ struct Down {
 }
 impl LayerWatch {
     /// One look: the spatial layer the consumer forwards and its score.
-    /// Returns whether it stepped down since the last look.
+    /// Returns whether this look first sees a step down together with loss in
+    /// its score, within `LOSS_WINDOW` of each other: once per such step,
+    /// on the look of the step or up to `LOSS_WINDOW` later, as the score
+    /// lags. A step without loss (the allocator moving layers, a nudge) is
+    /// never reported.
     pub(super) fn observe(&mut self, current: Option<u8>, score: u8, now: Instant) -> bool {
         self.score = Some(score);
         if score < CLEAN_SCORE {
@@ -152,6 +174,7 @@ impl LayerWatch {
             _ => None,
         };
         if let Some(previous) = stepped {
+            self.step = Some(now);
             let down = self.down;
             self.down = Some(Down {
                 from: down.map_or(previous, |d| d.from.max(previous)),
@@ -171,7 +194,11 @@ impl LayerWatch {
             self.down = None;
         }
         self.layer = current;
-        stepped.is_some()
+        lossy
+            && self
+                .step
+                .take_if(|at| now.duration_since(*at) <= LOSS_WINDOW)
+                .is_some()
     }
     /// Whether its score shows loss now.
     pub(super) fn losing(&self) -> bool {
@@ -208,6 +235,35 @@ pub(super) struct Seen<E, T, C> {
     pub score: u8,
     pub producer_scores: Vec<u8>,
 }
+impl<E, T, C> Seen<E, T, C> {
+    /// One consumer as mediasoup reports it. `score.score` is the consumer's
+    /// own stream, from the viewer's receiver reports: the loss on the way to
+    /// the viewer. `producer_score` is the publisher's upload, not this.
+    pub(super) fn new(
+        engine: E,
+        transport: T,
+        consumer: C,
+        r#type: ConsumerType,
+        current: Option<u8>,
+        score: ConsumerScore,
+        active: bool,
+    ) -> Self {
+        Self {
+            engine,
+            transport,
+            consumer,
+            layered: match r#type {
+                ConsumerType::Simulcast => Some(true),
+                ConsumerType::Svc => Some(false),
+                _ => None,
+            },
+            active,
+            current,
+            score: score.score,
+            producer_scores: score.producer_scores,
+        }
+    }
+}
 
 /// What one tick sees of one viewer transport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,8 +271,9 @@ pub(super) struct Look<E> {
     pub engine: E,
     /// One of its consumers is below the layer loss took from it.
     pub below: bool,
-    /// One of its consumers stepped down since the last tick.
-    pub stepped: bool,
+    /// One of its consumers stepped down with loss in its score
+    /// (`LayerWatch::observe`), first seen this tick.
+    pub lost_layer: bool,
     /// One of its consumers' scores shows loss now.
     pub losing: bool,
 }
@@ -236,7 +293,7 @@ pub(super) fn look<E: Copy, T: Copy + Eq + Hash, C: Copy + Eq + Hash>(
         let entry = looks.entry(s.transport).or_insert(Look {
             engine: s.engine,
             below: false,
-            stepped: false,
+            lost_layer: false,
             losing: false,
         });
         let (Some(simulcast), true) = (s.layered, s.active) else {
@@ -244,7 +301,7 @@ pub(super) fn look<E: Copy, T: Copy + Eq + Hash, C: Copy + Eq + Hash>(
         };
         watched.insert(s.consumer);
         let watch = watches.entry(s.consumer).or_default();
-        entry.stepped |= watch.observe(s.current, s.score, now);
+        entry.lost_layer |= watch.observe(s.current, s.score, now);
         entry.below |= watch.below(&s.producer_scores, simulcast);
         entry.losing |= watch.losing();
     }
@@ -290,7 +347,7 @@ impl Recovery {
         if let Some(at) = self.probed_at {
             if now.duration_since(at) > WATCH {
                 self.probed_at = None;
-            } else if look.stepped {
+            } else if look.lost_layer {
                 self.probed_at = None;
                 self.failures += 1;
                 let wait = FAILED_BACKOFF
@@ -319,18 +376,24 @@ impl Recovery {
         }
         failed
     }
-    /// Since when it is due for a probe, if it is. One whose link loses
+    /// Whether it is due for a probe, and since when. One whose link loses
     /// packets now waits: a probe would only add to the loss.
-    pub(super) fn due(&self, now: Instant) -> Option<Instant> {
-        let since = self.below_since?;
-        if self.probes >= MAX_PROBES || self.losing {
-            return None;
+    pub(super) fn due(&self, now: Instant) -> Due {
+        let Some(since) = self.below_since else {
+            return Due::No;
+        };
+        if self.probes >= MAX_PROBES {
+            return Due::Waits(Wait::MaxProbes);
         }
         // A new step down waits the first wait, and never less than the
         // backoff.
         let first = since + self.first_wait;
         let due = self.next_at.map_or(first, |next| next.max(first));
-        (now >= due).then_some(due)
+        match (now >= due, self.losing) {
+            (false, _) => Due::No,
+            (true, true) => Due::Waits(Wait::Losing),
+            (true, false) => Due::Now(due),
+        }
     }
     /// Records a probe started now.
     pub(super) fn started(&mut self, now: Instant, random: f64) {
@@ -338,6 +401,47 @@ impl Recovery {
         self.probed_at = Some(now);
         self.next_at = Some(now + jittered(self.backoff, random));
         self.backoff = (self.backoff * 2).min(MAX_BACKOFF);
+    }
+    /// Records that the probe started last changed nothing (`ProbeEnd::
+    /// NoEstimate`): it does not count towards `MAX_PROBES`, and a step down
+    /// after it is not its failure. Its wait stands, so that a transport
+    /// without an estimate is not asked again every second.
+    pub(super) fn not_started(&mut self) {
+        self.probes = self.probes.saturating_sub(1);
+        self.probed_at = None;
+    }
+}
+
+/// `Recovery::due`'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Due {
+    No,
+    /// Due since then.
+    Now(Instant),
+    Waits(Wait),
+}
+
+/// Why a transport below its layer goes without a probe this tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Wait {
+    /// A consumer's score shows loss now.
+    Losing,
+    /// Its worker started `PROBES_PER_TICK` this tick already.
+    Limit,
+    /// It had its `MAX_PROBES`.
+    MaxProbes,
+    /// `MEDIA_LAYER_PROBE` is off.
+    Off,
+}
+impl Wait {
+    const ALL: [Wait; 4] = [Wait::Losing, Wait::Limit, Wait::MaxProbes, Wait::Off];
+    fn label(self) -> &'static str {
+        match self {
+            Wait::Losing => "losing",
+            Wait::Limit => "limit",
+            Wait::MaxProbes => "max_probes",
+            Wait::Off => "off",
+        }
     }
 }
 
@@ -348,22 +452,36 @@ pub(super) struct Plan<E, T> {
     pub probe: Vec<(E, T)>,
     /// Transports whose last probe this tick's look failed.
     pub failed: Vec<T>,
+    /// One entry per transport below its layer that goes without a probe
+    /// this tick although it would otherwise get one, or that had its
+    /// `MAX_PROBES`.
+    pub waits: Vec<Wait>,
 }
 
 /// Feeds one tick's `looks` to each transport's `Recovery` and picks the
 /// transports to probe: due, not being probed, the longest due first, at
-/// most `PROBES_PER_TICK` per engine. Those not picked stay due.
+/// most `PROBES_PER_TICK` per engine. Those not picked stay due. With
+/// `enabled` false (`MEDIA_LAYER_PROBE=off`) it picks none. `not_started`
+/// lists the transports whose probe changed nothing since the last tick.
 pub(super) fn plan<E: Copy + Eq + Hash, T: Copy + Eq + Hash>(
     recoveries: &mut HashMap<T, Recovery>,
     looks: &HashMap<T, Look<E>>,
     probing: &HashSet<T>,
     now: Instant,
+    enabled: bool,
+    not_started: &[T],
     mut random: impl FnMut() -> f64,
 ) -> Plan<E, T> {
     recoveries.retain(|id, _| looks.contains_key(id));
+    for id in not_started {
+        if let Some(recovery) = recoveries.get_mut(id) {
+            recovery.not_started();
+        }
+    }
     let mut plan = Plan {
         probe: Vec::new(),
         failed: Vec::new(),
+        waits: Vec::new(),
     };
     let mut due = Vec::new();
     for (id, look) in looks {
@@ -371,10 +489,11 @@ pub(super) fn plan<E: Copy + Eq + Hash, T: Copy + Eq + Hash>(
         if recovery.observe(*look, now, random()) {
             plan.failed.push(*id);
         }
-        if let Some(since) = recovery.due(now)
-            && !probing.contains(id)
-        {
-            due.push((since, look.engine, *id));
+        match recovery.due(now) {
+            Due::Now(_) if !enabled => plan.waits.push(Wait::Off),
+            Due::Now(since) if !probing.contains(id) => due.push((since, look.engine, *id)),
+            Due::Waits(wait) => plan.waits.push(wait),
+            Due::Now(_) | Due::No => {}
         }
     }
     due.sort_by_key(|(since, _, _)| *since);
@@ -382,6 +501,7 @@ pub(super) fn plan<E: Copy + Eq + Hash, T: Copy + Eq + Hash>(
     for (_, engine, id) in due {
         let count = started.entry(engine).or_default();
         if *count == PROBES_PER_TICK {
+            plan.waits.push(Wait::Limit);
             continue;
         }
         *count += 1;
@@ -413,21 +533,22 @@ pub(super) enum ProbeEnd {
     Closed,
 }
 
-/// Caps `transport` at its estimate, waits `hold`, and lifts the cap again;
+/// Caps `transport` at its estimate, waits `hold` from the cap on, and lifts
+/// the cap again;
 /// a failed lift is asked again after each `retry` until it succeeds or the
 /// transport closes, since a cap left in place would keep the viewer down
 /// for good. A cap whose request failed is lifted all the same: it may have
 /// reached the worker.
 pub(super) async fn probe<F: Future<Output = ()>>(
     transport: &impl Probed,
-    hold: F,
+    hold: impl FnOnce() -> F,
     mut retry: impl FnMut() -> F,
 ) -> ProbeEnd {
     let Some(estimate) = transport.estimate().await.filter(|e| *e > 0) else {
         return ProbeEnd::NoEstimate;
     };
     let _ = transport.cap(estimate).await;
-    hold.await;
+    hold().await;
     let mut failed = 0;
     loop {
         if transport.closed() {
@@ -473,11 +594,11 @@ impl<T: Eq + Hash> Drop for Probing<T> {
 /// A viewer transport as `probe` sees it, through its engine's command slots
 /// and deadline. It holds the transport weakly: one whose viewer left closes
 /// with its last owner, as without a probe, and needs no lift.
-struct Viewer {
-    engine: Arc<Engine>,
-    transport: mediasoup::webrtc_transport::WeakWebRtcTransport,
+pub(super) struct ViewerTransport {
+    pub engine: Arc<Engine>,
+    pub transport: mediasoup::webrtc_transport::WeakWebRtcTransport,
 }
-impl Probed for Viewer {
+impl Probed for ViewerTransport {
     async fn estimate(&self) -> Option<u64> {
         let t = self.transport.upgrade()?;
         self.engine
@@ -500,16 +621,97 @@ impl Probed for Viewer {
     }
 }
 
+/// What the probes did, for `/metrics` (`Sfu::metrics_text`).
+#[derive(Debug, Default)]
+pub(super) struct ProbeCounters {
+    /// Probes that capped a transport (the cap was asked for).
+    started: AtomicU64,
+    /// Due probes that changed nothing: no estimate to cap at.
+    not_started: AtomicU64,
+    /// Probes after which a consumer stepped down with loss within `WATCH`.
+    failed: AtomicU64,
+    /// Probes whose lift failed at first and was asked again.
+    lifted_late: AtomicU64,
+    /// Per `Wait`, in `Wait::ALL`'s order: one per transport and tick.
+    waits: [AtomicU64; 4],
+}
+impl ProbeCounters {
+    /// Counts one tick's failed probes and waits.
+    pub(super) fn planned<E, T>(&self, plan: &Plan<E, T>) {
+        self.failed
+            .fetch_add(plan.failed.len() as u64, Ordering::Relaxed);
+        for wait in &plan.waits {
+            let i = Wait::ALL.iter().position(|w| w == wait).unwrap_or(0);
+            self.waits[i].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    /// Counts how one probe ended.
+    pub(super) fn ended(&self, end: &ProbeEnd) {
+        let counter = match end {
+            ProbeEnd::NoEstimate => &self.not_started,
+            ProbeEnd::Lifted(_) | ProbeEnd::Closed => &self.started,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+        if matches!(end, ProbeEnd::Lifted(failed) if *failed > 0) {
+            self.lifted_late.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    pub(super) fn metrics_text(&self) -> String {
+        let mut text = String::new();
+        for (name, help, counter) in [
+            (
+                "gelabber_media_layer_probes_started_total",
+                "Layer probes (GEL-489) that capped a viewer transport at its estimate.",
+                &self.started,
+            ),
+            (
+                "gelabber_media_layer_probes_not_started_total",
+                "Due layer probes that changed nothing, for want of an estimate; they do not count towards a transport's 8.",
+                &self.not_started,
+            ),
+            (
+                "gelabber_media_layer_probes_failed_total",
+                "Layer probes after which a consumer of the transport stepped down with loss within 15 s.",
+                &self.failed,
+            ),
+            (
+                "gelabber_media_layer_probes_lifted_late_total",
+                "Layer probes whose cap could not be lifted at first and was lifted on a retry.",
+                &self.lifted_late,
+            ),
+        ] {
+            text.push_str(&format!(
+                "# HELP {name} {help}\n# TYPE {name} counter\n{name} {}\n",
+                counter.load(Ordering::Relaxed)
+            ));
+        }
+        text.push_str("# HELP gelabber_media_layer_probe_waits_total Seconds a viewer transport below its layer went without a layer probe it would otherwise get, per transport: losing (its score shows loss now), limit (its worker started 16 that second), max_probes (it had its 8), off (MEDIA_LAYER_PROBE=off).\n# TYPE gelabber_media_layer_probe_waits_total counter\n");
+        for (wait, counter) in Wait::ALL.iter().zip(&self.waits) {
+            text.push_str(&format!(
+                "gelabber_media_layer_probe_waits_total{{reason=\"{}\"}} {}\n",
+                wait.label(),
+                counter.load(Ordering::Relaxed)
+            ));
+        }
+        text
+    }
+}
+
 impl Sfu {
     /// Probes viewer transports that loss kept below their layer, see the
-    /// module docs.
-    pub(super) fn recover_layers(weak: Weak<Self>) {
+    /// module docs. With `enabled` false (`MEDIA_LAYER_PROBE=off`) it only
+    /// looks, and counts the probes it would start as waits.
+    pub(super) fn recover_layers(weak: Weak<Self>, enabled: bool, counters: Arc<ProbeCounters>) {
+        if !enabled {
+            info!("layer probe off (MEDIA_LAYER_PROBE=off)");
+        }
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(TICK);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut watches: HashMap<ConsumerId, LayerWatch> = HashMap::new();
             let mut recoveries: HashMap<TransportId, Recovery> = HashMap::new();
             let probing: Arc<StdMutex<HashSet<TransportId>>> = Arc::default();
+            let (unstarted_tx, mut unstarted_rx) = mpsc::unbounded_channel();
             loop {
                 interval.tick().await;
                 let Some(sfu) = weak.upgrade() else { break };
@@ -525,33 +727,29 @@ impl Sfu {
                         handles
                             .entry(transport.id())
                             .or_insert_with(|| (room.engine.clone(), transport.clone()));
-                        let Some((layered, current, score)) = s.consumer.resource.with(|c| {
-                            let layered = match c.r#type() {
-                                ConsumerType::Simulcast => Some(true),
-                                ConsumerType::Svc => Some(false),
-                                _ => None,
-                            };
+                        let Some((r#type, current, score)) = s.consumer.resource.with(|c| {
                             (
-                                layered,
+                                c.r#type(),
                                 c.current_layers().map(|l| l.spatial_layer),
                                 c.score(),
                             )
                         }) else {
                             continue;
                         };
-                        seen.push(Seen {
-                            engine: room.engine.slot,
-                            transport: transport.id(),
-                            consumer: s.consumer.id(),
-                            layered,
-                            active: s.valid()
-                                && !s.consumer.paused()
-                                && !s.consumer.producer_paused(),
+                        seen.push(Seen::new(
+                            room.engine.slot,
+                            transport.id(),
+                            s.consumer.id(),
+                            r#type,
                             current,
-                            score: score.score,
-                            producer_scores: score.producer_scores,
-                        });
+                            score,
+                            s.valid() && !s.consumer.paused() && !s.consumer.producer_paused(),
+                        ));
                     }
+                }
+                let mut not_started = Vec::new();
+                while let Ok(id) = unstarted_rx.try_recv() {
+                    not_started.push(id);
                 }
                 let now = Instant::now();
                 let looks = look(&mut watches, seen, now);
@@ -559,10 +757,19 @@ impl Sfu {
                     let probing = probing
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    plan(&mut recoveries, &looks, &probing, now, random)
+                    plan(
+                        &mut recoveries,
+                        &looks,
+                        &probing,
+                        now,
+                        enabled,
+                        &not_started,
+                        random,
+                    )
                 };
-                for id in plan.failed {
-                    tracing::debug!(transport = %id, "layer probe: a consumer stepped down after it");
+                counters.planned(&plan);
+                for id in &plan.failed {
+                    tracing::debug!(transport = %id, "layer probe: a consumer stepped down with loss after it");
                 }
                 for (_, id) in plan.probe {
                     let Some((engine, transport)) = handles.remove(&id) else {
@@ -575,15 +782,23 @@ impl Sfu {
                         continue;
                     };
                     let transport = transport.downgrade();
+                    let counters = counters.clone();
+                    let unstarted = unstarted_tx.clone();
                     tokio::spawn(async move {
                         let _guard = guard;
-                        let viewer = Viewer { engine, transport };
-                        let end = probe(&viewer, tokio::time::sleep(HOLD), || {
-                            tokio::time::sleep(TICK)
-                        })
+                        let viewer = ViewerTransport { engine, transport };
+                        let end = probe(
+                            &viewer,
+                            || tokio::time::sleep(HOLD),
+                            || tokio::time::sleep(TICK),
+                        )
                         .await;
+                        counters.ended(&end);
                         match end {
-                            ProbeEnd::Lifted(0) | ProbeEnd::NoEstimate | ProbeEnd::Closed => {}
+                            ProbeEnd::NoEstimate => {
+                                let _ = unstarted.send(id);
+                            }
+                            ProbeEnd::Lifted(0) | ProbeEnd::Closed => {}
                             ProbeEnd::Lifted(failed) => {
                                 warn!(transport = %id, failed, "layer probe: the cap was lifted late");
                             }
@@ -610,7 +825,7 @@ mod tests {
         let start = Instant::now();
         let mut w = LayerWatch::default();
         assert!(!w.observe(Some(2), 10, start));
-        assert!(w.observe(Some(current), score, secs(start, 1)));
+        w.observe(Some(current), score, secs(start, 1));
         (w, start)
     }
 
@@ -716,7 +931,7 @@ mod tests {
         let mut watches = HashMap::new();
         let first = [seen(1, 10, 2, 10), seen(1, 11, 2, 10), seen(2, 20, 2, 10)];
         let looks = look(&mut watches, first, start);
-        assert!(looks.values().all(|l| !l.below && !l.stepped));
+        assert!(looks.values().all(|l| !l.below && !l.lost_layer));
         // Consumer 10 loses its layer to loss; 20 to bandwidth alone.
         let second = [seen(1, 10, 1, 6), seen(1, 11, 2, 10), seen(2, 20, 1, 10)];
         let looks = look(&mut watches, second, secs(start, 1));
@@ -725,16 +940,17 @@ mod tests {
             Look {
                 engine: 0,
                 below: true,
-                stepped: true,
+                lost_layer: true,
                 losing: true
             }
         );
+        // A step without loss is not reported: it is no probe's failure.
         assert_eq!(
             looks[&2],
             Look {
                 engine: 0,
                 below: false,
-                stepped: true,
+                lost_layer: false,
                 losing: false
             }
         );
@@ -755,7 +971,7 @@ mod tests {
             ..seen(2, 20, 0, 3)
         };
         let looks = look(&mut watches, [paused, audio], secs(start, 1));
-        assert!(looks.values().all(|l| !l.below && !l.stepped));
+        assert!(looks.values().all(|l| !l.below && !l.lost_layer));
         assert!(watches.is_empty());
         // Every transport with a consumer is listed, and only those.
         let mut ids: Vec<_> = looks.keys().copied().collect();
@@ -766,7 +982,7 @@ mod tests {
     const BELOW: Look<u8> = Look {
         engine: 0,
         below: true,
-        stepped: false,
+        lost_layer: false,
         losing: false,
     };
     const UP: Look<u8> = Look {
@@ -774,7 +990,7 @@ mod tests {
         ..BELOW
     };
     const STEPPED: Look<u8> = Look {
-        stepped: true,
+        lost_layer: true,
         ..BELOW
     };
     const LOSING: Look<u8> = Look {
@@ -789,7 +1005,7 @@ mod tests {
             .filter(|s| {
                 let now = secs(start, *s);
                 r.observe(BELOW, now, random);
-                let due = r.due(now).is_some();
+                let due = matches!(r.due(now), Due::Now(_));
                 if due {
                     r.started(now, random);
                 }
@@ -807,6 +1023,7 @@ mod tests {
         let probes = probes(&mut r, start, 0, 2000, 0.5);
         assert_eq!(probes, [5, 15, 35, 75, 155, 275, 395, 515]);
         assert_eq!(probes.len(), MAX_PROBES as usize);
+        assert_eq!(r.due(secs(start, 2001)), Due::Waits(Wait::MaxProbes));
     }
 
     #[test]
@@ -830,7 +1047,7 @@ mod tests {
         let mut r = Recovery::default();
         for s in 0..=120 {
             r.observe(UP, secs(start, s), 0.5);
-            assert!(r.due(secs(start, s)).is_none());
+            assert_eq!(r.due(secs(start, s)), Due::No);
         }
     }
 
@@ -840,11 +1057,16 @@ mod tests {
         let mut r = Recovery::default();
         for s in 0..=20 {
             r.observe(LOSING, secs(start, s), 0.5);
-            assert!(r.due(secs(start, s)).is_none());
+            let due = r.due(secs(start, s));
+            if s < 5 {
+                assert_eq!(due, Due::No);
+            } else {
+                assert_eq!(due, Due::Waits(Wait::Losing));
+            }
         }
         // Due since the first wait ended, so it is probed at once.
         r.observe(BELOW, secs(start, 21), 0.5);
-        assert_eq!(r.due(secs(start, 21)), Some(secs(start, 5)));
+        assert_eq!(r.due(secs(start, 21)), Due::Now(secs(start, 5)));
     }
 
     #[test]
@@ -931,7 +1153,15 @@ mod tests {
         let probing = HashSet::new();
         let mut started: Vec<Vec<(u8, u32)>> = Vec::new();
         for s in 0..=8 {
-            let plan = plan(&mut recoveries, &all, &probing, secs(start, s), || 0.5);
+            let plan = plan(
+                &mut recoveries,
+                &all,
+                &probing,
+                secs(start, s),
+                true,
+                &[],
+                || 0.5,
+            );
             started.push(plan.probe);
         }
         let per_tick: Vec<(usize, usize)> = started
@@ -971,17 +1201,49 @@ mod tests {
         all.insert(7, UP);
         let probing = HashSet::from([1]);
         for s in 0..5 {
-            plan(&mut recoveries, &all, &probing, secs(start, s), || 0.5);
+            plan(
+                &mut recoveries,
+                &all,
+                &probing,
+                secs(start, s),
+                true,
+                &[],
+                || 0.5,
+            );
         }
-        let now = plan(&mut recoveries, &all, &probing, secs(start, 5), || 0.5);
+        let now = plan(
+            &mut recoveries,
+            &all,
+            &probing,
+            secs(start, 5),
+            true,
+            &[],
+            || 0.5,
+        );
         assert_eq!(now.probe, [(0, 0)]);
         // Once its probe ended, it gets one too.
         let free = HashSet::new();
-        let later = plan(&mut recoveries, &all, &free, secs(start, 6), || 0.5);
+        let later = plan(
+            &mut recoveries,
+            &all,
+            &free,
+            secs(start, 6),
+            true,
+            &[],
+            || 0.5,
+        );
         assert_eq!(later.probe, [(0, 1)]);
         // A transport no longer seen loses its recovery.
         all.remove(&0);
-        plan(&mut recoveries, &all, &free, secs(start, 7), || 0.5);
+        plan(
+            &mut recoveries,
+            &all,
+            &free,
+            secs(start, 7),
+            true,
+            &[],
+            || 0.5,
+        );
         assert!(!recoveries.contains_key(&0));
     }
 
@@ -992,10 +1254,26 @@ mod tests {
         let mut all = looks(1, 0);
         let free = HashSet::new();
         for s in 0..=5 {
-            plan(&mut recoveries, &all, &free, secs(start, s), || 0.5);
+            plan(
+                &mut recoveries,
+                &all,
+                &free,
+                secs(start, s),
+                true,
+                &[],
+                || 0.5,
+            );
         }
         all.insert(0, STEPPED);
-        let after = plan(&mut recoveries, &all, &free, secs(start, 8), || 0.5);
+        let after = plan(
+            &mut recoveries,
+            &all,
+            &free,
+            secs(start, 8),
+            true,
+            &[],
+            || 0.5,
+        );
         assert_eq!(after.failed, [0]);
         assert!(after.probe.is_empty());
     }
@@ -1014,20 +1292,336 @@ mod tests {
         assert!(Probing::start(&set, 7).is_some());
     }
 
-    /// Records the caps it is given; the first `refuse` lifts fail.
+    #[test]
+    fn only_a_step_down_with_loss_in_its_score_is_reported_and_once() {
+        let start = Instant::now();
+        let from_top = || {
+            let mut w = LayerWatch::default();
+            assert!(!w.observe(Some(2), 10, start));
+            w
+        };
+        // Loss at the step.
+        let mut w = from_top();
+        assert!(w.observe(Some(1), 6, secs(start, 1)));
+        assert!(!w.observe(Some(1), 6, secs(start, 2)));
+        // The score lags the step: reported on the look that shows the loss.
+        let mut w = from_top();
+        assert!(!w.observe(Some(1), 10, secs(start, 1)));
+        assert!(w.observe(Some(1), 8, secs(start, 3)));
+        assert!(!w.observe(Some(1), 8, secs(start, 4)));
+        // Loss shortly before the step.
+        let mut w = from_top();
+        assert!(!w.observe(Some(2), 7, secs(start, 1)));
+        assert!(w.observe(Some(1), 10, secs(start, 3)));
+        // No loss (the allocator moving layers, a nudge): never, and loss
+        // long after the step is not that step's.
+        let mut w = from_top();
+        for s in 1..=6 {
+            assert!(!w.observe(Some(1), 10, secs(start, s)));
+        }
+        assert!(!w.observe(Some(1), 5, secs(start, 7)));
+    }
+
+    /// One tick of the task's choice for transport 1's consumers.
+    fn tick(
+        watches: &mut HashMap<u32, LayerWatch>,
+        recoveries: &mut HashMap<u32, Recovery>,
+        now: Instant,
+        seen: impl IntoIterator<Item = Seen<u8, u32, u32>>,
+    ) -> Plan<u8, u32> {
+        let looks = look(watches, seen, now);
+        plan(recoveries, &looks, &HashSet::new(), now, true, &[], || 0.5)
+    }
+
+    #[test]
+    fn another_consumers_step_down_without_loss_after_a_probe_is_not_its_failure() {
+        let start = Instant::now();
+        let (mut watches, mut recoveries) = (HashMap::new(), HashMap::new());
+        // The screen (10) loses its layer to loss; the camera (11) on the
+        // same transport stays.
+        tick(
+            &mut watches,
+            &mut recoveries,
+            start,
+            [seen(1, 10, 2, 10), seen(1, 11, 2, 10)],
+        );
+        tick(
+            &mut watches,
+            &mut recoveries,
+            secs(start, 1),
+            [seen(1, 10, 1, 5), seen(1, 11, 2, 10)],
+        );
+        let mut probed = Vec::new();
+        for s in 2..=7 {
+            let plan = tick(
+                &mut watches,
+                &mut recoveries,
+                secs(start, s),
+                [seen(1, 10, 1, 10), seen(1, 11, 2, 10)],
+            );
+            probed.extend(plan.probe.iter().map(|_| s));
+        }
+        assert_eq!(probed, [6]);
+        // The allocator moves the camera down, its score clean: no failure.
+        let plan = tick(
+            &mut watches,
+            &mut recoveries,
+            secs(start, 8),
+            [seen(1, 10, 1, 10), seen(1, 11, 1, 10)],
+        );
+        assert!(plan.failed.is_empty());
+        // Down again with loss within the watch: that one is.
+        let plan = tick(
+            &mut watches,
+            &mut recoveries,
+            secs(start, 9),
+            [seen(1, 10, 1, 10), seen(1, 11, 0, 4)],
+        );
+        assert_eq!(plan.failed, [1]);
+    }
+
+    #[test]
+    fn a_probe_that_changed_nothing_does_not_count_towards_max_probes() {
+        let start = Instant::now();
+        let mut recoveries = HashMap::new();
+        let all = looks(1, 0);
+        let free = HashSet::new();
+        let (mut picked, mut unstarted) = (0, 0);
+        let mut not_started: Vec<u32> = Vec::new();
+        for s in 0..=4000 {
+            let plan = plan(
+                &mut recoveries,
+                &all,
+                &free,
+                secs(start, s),
+                true,
+                &not_started,
+                || 0.5,
+            );
+            not_started.clear();
+            for (_, id) in plan.probe {
+                picked += 1;
+                // The first three found no estimate.
+                if unstarted < 3 {
+                    unstarted += 1;
+                    not_started.push(id);
+                }
+            }
+        }
+        assert_eq!(picked, MAX_PROBES as usize + 3);
+    }
+
+    #[test]
+    fn a_step_down_after_a_probe_that_changed_nothing_is_not_its_failure() {
+        let start = Instant::now();
+        let mut recoveries = HashMap::new();
+        let mut all = looks(1, 0);
+        let free = HashSet::new();
+        for s in 0..=5 {
+            plan(
+                &mut recoveries,
+                &all,
+                &free,
+                secs(start, s),
+                true,
+                &[],
+                || 0.5,
+            );
+        }
+        plan(
+            &mut recoveries,
+            &all,
+            &free,
+            secs(start, 6),
+            true,
+            &[0],
+            || 0.5,
+        );
+        all.insert(0, STEPPED);
+        let after = plan(
+            &mut recoveries,
+            &all,
+            &free,
+            secs(start, 8),
+            true,
+            &[],
+            || 0.5,
+        );
+        assert!(after.failed.is_empty());
+    }
+
+    #[test]
+    fn with_the_switch_off_nothing_is_probed_and_each_due_second_is_a_wait() {
+        let start = Instant::now();
+        let mut recoveries = HashMap::new();
+        let all = looks(3, 0);
+        let free = HashSet::new();
+        let counters = ProbeCounters::default();
+        for s in 0..=60 {
+            let plan = plan(
+                &mut recoveries,
+                &all,
+                &free,
+                secs(start, s),
+                false,
+                &[],
+                || 0.5,
+            );
+            assert!(plan.probe.is_empty(), "{s}");
+            counters.planned(&plan);
+        }
+        // Due from 5 s on: 56 seconds, three transports.
+        let text = counters.metrics_text();
+        assert!(
+            text.contains("gelabber_media_layer_probe_waits_total{reason=\"off\"} 168\n"),
+            "{text}"
+        );
+        // The same transports, switched on, are probed.
+        let on = plan(
+            &mut recoveries,
+            &all,
+            &free,
+            secs(start, 61),
+            true,
+            &[],
+            || 0.5,
+        );
+        assert_eq!(on.probe.len(), 3);
+    }
+
+    #[test]
+    fn the_metrics_count_waits_by_reason_and_how_probes_ended() {
+        let start = Instant::now();
+        let mut recoveries = HashMap::new();
+        // 40 transports due at once on one worker, one more losing packets.
+        let mut all = looks(40, 0);
+        all.insert(500, LOSING);
+        let free = HashSet::new();
+        let counters = ProbeCounters::default();
+        for s in 0..=8 {
+            counters.planned(&plan(
+                &mut recoveries,
+                &all,
+                &free,
+                secs(start, s),
+                true,
+                &[],
+                || 0.5,
+            ));
+        }
+        for end in [
+            ProbeEnd::Lifted(0),
+            ProbeEnd::Lifted(2),
+            ProbeEnd::Closed,
+            ProbeEnd::NoEstimate,
+        ] {
+            counters.ended(&end);
+        }
+        let text = counters.metrics_text();
+        for line in [
+            "gelabber_media_layer_probes_started_total 3\n",
+            "gelabber_media_layer_probes_not_started_total 1\n",
+            "gelabber_media_layer_probes_lifted_late_total 1\n",
+            "gelabber_media_layer_probes_failed_total 0\n",
+            // 24 at 5 s and 8 at 6 s wait for their worker's limit.
+            "gelabber_media_layer_probe_waits_total{reason=\"limit\"} 32\n",
+            // Due from 5 s to 8 s.
+            "gelabber_media_layer_probe_waits_total{reason=\"losing\"} 4\n",
+            "gelabber_media_layer_probe_waits_total{reason=\"max_probes\"} 0\n",
+            "gelabber_media_layer_probe_waits_total{reason=\"off\"} 0\n",
+        ] {
+            assert!(text.contains(line), "{line}{text}");
+        }
+    }
+
+    #[test]
+    fn the_score_read_is_the_consumers_own_not_its_producers() {
+        // The viewer's download loses packets; the publisher's upload is clean.
+        let score = ConsumerScore {
+            score: 4,
+            producer_score: 10,
+            producer_scores: vec![10, 10, 10],
+        };
+        let screen = Seen::new(
+            0u8,
+            1u32,
+            10u32,
+            ConsumerType::Simulcast,
+            Some(1),
+            score.clone(),
+            true,
+        );
+        assert_eq!((screen.score, screen.layered), (4, Some(true)));
+        assert_eq!(screen.producer_scores, [10, 10, 10]);
+        let start = Instant::now();
+        let mut watches = HashMap::new();
+        look(&mut watches, [seen(1, 10, 2, 10)], start);
+        let looks = look(&mut watches, [screen], secs(start, 1));
+        assert!(looks[&1].below && looks[&1].lost_layer && looks[&1].losing);
+        // The other way round: loss on the upload only is not the viewer's.
+        let upload = ConsumerScore {
+            score: 10,
+            producer_score: 4,
+            producer_scores: vec![10, 4, 10],
+        };
+        assert_eq!(
+            Seen::new(0, 1, 10, ConsumerType::Simulcast, Some(1), upload, true).score,
+            10
+        );
+        for (r#type, layered) in [
+            (ConsumerType::Svc, Some(false)),
+            (ConsumerType::Simple, None),
+            (ConsumerType::Pipe, None),
+        ] {
+            assert_eq!(
+                Seen::new(0, 1, 10, r#type, None, score.clone(), true).layered,
+                layered
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_hold_starts_when_the_cap_is_set() {
+        // A status request that waits for its worker's command slot.
+        let fake = Fake {
+            estimate: Some(500_000),
+            estimating: Duration::from_millis(700),
+            ..Fake::default()
+        };
+        let end = probe(
+            &fake,
+            || tokio::time::sleep(HOLD),
+            || tokio::time::sleep(TICK),
+        )
+        .await;
+        assert_eq!(end, ProbeEnd::Lifted(0));
+        let at = fake.capped_at.lock().unwrap().clone();
+        assert_eq!(at.len(), 2);
+        assert!(at[1] - at[0] >= HOLD, "held {:?}", at[1] - at[0]);
+    }
+
+    /// Records the caps it is given and when; the first `refuse` lifts
+    /// fail. Its estimate takes `estimating`.
     #[derive(Default)]
     struct Fake {
         estimate: Option<u64>,
+        estimating: Duration,
         caps: StdMutex<Vec<u64>>,
+        capped_at: StdMutex<Vec<tokio::time::Instant>>,
         refuse: StdMutex<u32>,
         closed: AtomicBool,
     }
     impl Probed for Fake {
         async fn estimate(&self) -> Option<u64> {
+            tokio::time::sleep(self.estimating).await;
             self.estimate
         }
         async fn cap(&self, bitrate: u64) -> Result<(), SfuError> {
             self.caps.lock().unwrap().push(bitrate);
+            self.capped_at
+                .lock()
+                .unwrap()
+                .push(tokio::time::Instant::now());
             let mut refuse = self.refuse.lock().unwrap();
             if bitrate == 0 && *refuse > 0 {
                 *refuse -= 1;
@@ -1047,7 +1641,12 @@ mod tests {
             ..Fake::default()
         };
         let started = tokio::time::Instant::now();
-        let end = probe(&fake, tokio::time::sleep(HOLD), || tokio::time::sleep(TICK)).await;
+        let end = probe(
+            &fake,
+            || tokio::time::sleep(HOLD),
+            || tokio::time::sleep(TICK),
+        )
+        .await;
         assert_eq!(end, ProbeEnd::Lifted(0));
         assert_eq!(*fake.caps.lock().unwrap(), [891_517, 0]);
         assert_eq!(started.elapsed(), HOLD);
@@ -1060,7 +1659,12 @@ mod tests {
             refuse: StdMutex::new(2),
             ..Fake::default()
         };
-        let end = probe(&fake, tokio::time::sleep(HOLD), || tokio::time::sleep(TICK)).await;
+        let end = probe(
+            &fake,
+            || tokio::time::sleep(HOLD),
+            || tokio::time::sleep(TICK),
+        )
+        .await;
         assert_eq!(end, ProbeEnd::Lifted(2));
         assert_eq!(*fake.caps.lock().unwrap(), [500_000, 0, 0, 0]);
     }
@@ -1073,13 +1677,17 @@ mod tests {
             ..Fake::default()
         };
         let mut retries = 0;
-        let end = probe(&fake, tokio::time::sleep(HOLD), || {
-            retries += 1;
-            if retries == 3 {
-                fake.closed.store(true, Ordering::SeqCst);
-            }
-            tokio::time::sleep(TICK)
-        })
+        let end = probe(
+            &fake,
+            || tokio::time::sleep(HOLD),
+            || {
+                retries += 1;
+                if retries == 3 {
+                    fake.closed.store(true, Ordering::SeqCst);
+                }
+                tokio::time::sleep(TICK)
+            },
+        )
         .await;
         assert_eq!(end, ProbeEnd::Closed);
         assert_eq!(*fake.caps.lock().unwrap(), [500_000, 0, 0, 0]);
@@ -1092,7 +1700,12 @@ mod tests {
                 estimate,
                 ..Fake::default()
             };
-            let end = probe(&fake, tokio::time::sleep(HOLD), || tokio::time::sleep(TICK)).await;
+            let end = probe(
+                &fake,
+                || tokio::time::sleep(HOLD),
+                || tokio::time::sleep(TICK),
+            )
+            .await;
             assert_eq!(end, ProbeEnd::NoEstimate);
             assert!(fake.caps.lock().unwrap().is_empty());
         }
