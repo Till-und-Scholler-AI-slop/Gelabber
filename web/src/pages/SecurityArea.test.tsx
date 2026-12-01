@@ -375,6 +375,29 @@ describe("Sicherheit → Angemeldete Geräte", () => {
     expect(titles(html)).toEqual([]);
   });
 
+  it("opens the sign-out dialog again after a fresh sign-in", () => {
+    fixture.search = { sign_out: "others" };
+    const others = devices(listed(SESSIONS));
+    expect(others).toContain(">Alle anderen Geräte abmelden</h2>");
+    expect(others).not.toContain("abmelden?</h2>");
+
+    fixture.search = { sign_out: SESSIONS[2]!.id };
+    const one = devices(listed(SESSIONS));
+    expect(one).toContain(">Gelabber für Windows abmelden?</h2>");
+    expect(one).not.toContain(">Alle anderen Geräte abmelden</h2>");
+  });
+
+  it("opens none after a failed sign-in or a stray marker", () => {
+    for (const search of [
+      { sign_out: "others", oidc_error: "failed" },
+      { sign_out: "everything" },
+      {},
+    ]) {
+      fixture.search = search;
+      expect(devices(listed(SESSIONS))).not.toContain("</h2>");
+    }
+  });
+
   it("says on the row that the other devices are still signed in, with a retry", () => {
     const html = wrap(
       <ul>

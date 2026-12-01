@@ -57,11 +57,12 @@ export function reopensDeletion(search: unknown): boolean {
 }
 
 /**
- * The address's search without what `signInFeedback` and
- * `reopensDeletion` read.
+ * The address's search without what `signInFeedback`, `reopensDeletion`
+ * and `reopensSignOut` read.
  */
 export function withoutFeedback<T extends object>(search: T): T {
   const rest: Partial<Record<string, unknown>> = { ...search };
+  delete rest.sign_out;
   delete rest.connected;
   delete rest.oidc_error;
   delete rest.delete;
@@ -124,4 +125,29 @@ export function disconnectConfirm(providerName: string): ConfirmRequest {
       "security.signIn.disconnect.confirmLabel",
     ),
   };
+}
+
+/**
+ * Where "Mit … bestätigen" in a sign-out dialog of "Angemeldete Geräte"
+ * comes back to, so that dialog opens again once the person has signed in
+ * afresh (GEL-139): `others` for "Alle anderen Geräte abmelden", else the
+ * id of the one device. Only the marker travels, never a password.
+ */
+export function signOutReturn(target: "others" | { id: string }): string {
+  const marker = target === "others" ? "others" : target.id;
+  return `${SECURITY_PATH}?sign_out=${encodeURIComponent(marker)}`;
+}
+
+const DEVICE_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Back from that sign-in, and it worked: the sign-out dialog to open again,
+ * `others` or a device id. A failed sign-in (`oidc_error`) opens none.
+ */
+export function reopensSignOut(search: unknown): string | null {
+  if (typeof search !== "object" || search === null) return null;
+  const { sign_out: marker, oidc_error } = search as Record<string, unknown>;
+  if (oidc_error !== undefined || typeof marker !== "string") return null;
+  return marker === "others" || DEVICE_ID.test(marker) ? marker : null;
 }

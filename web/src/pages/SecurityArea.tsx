@@ -65,6 +65,8 @@ import {
   withPassword,
   withoutFeedback,
   type SignInFeedback,
+  reopensSignOut,
+  signOutReturn,
 } from "../auth/signInMethods.ts";
 import type { AuthProvider, SignInMethods } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
@@ -157,18 +159,20 @@ export function SignInSection({ userId }: { userId: string }) {
 function useSignInFeedback(): SignInFeedback {
   const search = useSearch({ strict: false });
   const navigate = useNavigate();
+  // Back from "Mit … bestätigen" in a device sign-out (GEL-139).
+  const signingOut = "sign_out" in search;
   const [feedback] = useState(() => signInFeedback(search));
   const reported =
     "connected" in search || "oidc_error" in search || "delete" in search;
   useEffect(() => {
-    if (!reported) return;
+    if (!reported && !signingOut) return;
     void navigate({
       to: ".",
       search: withoutFeedback,
       replace: true,
       resetScroll: false,
     });
-  }, [reported, navigate]);
+  }, [reported, signingOut, navigate]);
   return feedback;
 }
 
@@ -707,6 +711,11 @@ export function ConnectProviderDialog({
 export function DevicesSection({ userId }: { userId: string }) {
   const t = useT(account);
   const query = useSessions(userId);
+  const search = useSearch({ strict: false });
+  // Back from "Mit … bestätigen": that sign-out dialog is open again. The
+  // sign-in section's feedback hook takes `sign_out` out of the address,
+  // so it is read once here, before the list has loaded.
+  const [reopen] = useState(() => reopensSignOut(search));
   const list = useRef<HTMLUListElement>(null);
   // The row being signed out, whose button focus leaves with it.
   const leaving = useRef<{ id: string; index: number } | null>(null);
@@ -734,6 +743,7 @@ export function DevicesSection({ userId }: { userId: string }) {
               key={session.id}
               userId={userId}
               session={session}
+              reopen={reopen === session.id}
               onSignOut={() => {
                 leaving.current = { id: session.id, index };
               }}
@@ -752,7 +762,9 @@ export function DevicesSection({ userId }: { userId: string }) {
             )}
           </li>
         )}
-        {others ? <OtherDevicesRow userId={userId} /> : null}
+        {others ? (
+          <OtherDevicesRow userId={userId} reopen={reopen === "others"} />
+        ) : null}
       </ul>
     </section>
   );
@@ -761,15 +773,22 @@ export function DevicesSection({ userId }: { userId: string }) {
 function DeviceRow({
   userId,
   session,
+  reopen,
   onSignOut,
 }: {
   userId: string;
   session: DeviceSession;
+  reopen: boolean;
   onSignOut: () => void;
 }) {
   if (session.current) return <ThisDeviceRow session={session} />;
   return (
-    <OtherDeviceRow userId={userId} session={session} onSignOut={onSignOut} />
+    <OtherDeviceRow
+      userId={userId}
+      session={session}
+      reopen={reopen}
+      onSignOut={onSignOut}
+    />
   );
 }
 
@@ -816,11 +835,14 @@ function ThisDeviceRow({ session }: { session: DeviceSession }) {
 export function OtherDeviceRow({
   userId,
   session,
+  reopen = false,
   onSignOut = () => {},
   initialFailed = false,
 }: {
   userId: string;
   session: DeviceSession;
+  /** Opens with the dialog, back from "Mit … bestätigen". */
+  reopen?: boolean;
   onSignOut?: () => void;
   /** Opens with the failure line and "Erneut versuchen" (for tests). */
   initialFailed?: boolean;
@@ -837,6 +859,7 @@ export function OtherDeviceRow({
       dialogTitle={t("devices.one.title", { device: label })}
       failedMessage={t("devices.one.failed")}
       onSignOut={onSignOut}
+      reopen={reopen}
       initialFailed={initialFailed}
     />
   );
@@ -846,9 +869,12 @@ export function OtherDeviceRow({
  * device stays signed in. */
 export function OtherDevicesRow({
   userId,
+  reopen = false,
   initialFailed = false,
 }: {
   userId: string;
+  /** Opens with the dialog, back from "Mit … bestätigen". */
+  reopen?: boolean;
   /** Opens with the failure line and "Erneut versuchen" (for tests). */
   initialFailed?: boolean;
 }) {
@@ -864,6 +890,7 @@ export function OtherDevicesRow({
       dialogTitle={t("devices.others")}
       failedMessage={t("devices.others.failed")}
       onSignOut={() => {}}
+      reopen={reopen}
       initialFailed={initialFailed}
     />
   );
@@ -886,6 +913,7 @@ function SignOutRow({
   dialogTitle,
   failedMessage,
   onSignOut,
+  reopen,
   initialFailed,
 }: {
   userId: string;
@@ -897,12 +925,13 @@ function SignOutRow({
   dialogTitle: string;
   failedMessage: string;
   onSignOut: () => void;
+  reopen: boolean;
   initialFailed: boolean;
 }) {
   const t = useT(account);
   const tc = useT(common);
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(reopen);
   const [failed, setFailed] = useState(initialFailed);
   // The confirmation the failed request sent, for "Erneut versuchen".
   const kept = useRef("");
@@ -1045,7 +1074,7 @@ export function SignOutDialog({
 
   const confirm = useMutation({
     mutationFn: (id: string) =>
-      startOidc(id, { purpose: "sign_in", redirect: SECURITY_PATH }),
+      startOidc(id, { purpose: "sign_in", redirect: signOutReturn(target) }),
     onError: fromError,
   });
 
