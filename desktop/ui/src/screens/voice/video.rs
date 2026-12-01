@@ -871,10 +871,7 @@ mod tests {
     fn draws_frames_on_the_gpu() {
         let red = Arc::new(solid(64, 36, 81, 90, 240, 1));
         let tall = Arc::new(solid(36, 64, 145, 54, 34, 1));
-        let render_state = egui_kittest::wgpu::create_render_state(
-            egui_kittest::wgpu::default_wgpu_setup(),
-            egui_wgpu::RendererOptions::PREDICTABLE,
-        );
+        let render_state = crate::app::testkit::gpu();
         install(&render_state);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(300.0, 120.0))
@@ -926,10 +923,7 @@ mod tests {
     #[test]
     fn copies_of_tiles_no_one_draws_are_freed() {
         let red = Arc::new(solid(64, 36, 81, 90, 240, 1));
-        let render_state = egui_kittest::wgpu::create_render_state(
-            egui_kittest::wgpu::default_wgpu_setup(),
-            egui_wgpu::RendererOptions::PREDICTABLE,
-        );
+        let render_state = crate::app::testkit::gpu();
         install(&render_state);
         let shown = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let on = shown.clone();
@@ -984,10 +978,7 @@ mod tests {
         halves.u[32 * 16..].fill(54);
         halves.v[32 * 16..].fill(34);
         let halves = Arc::new(halves);
-        let render_state = egui_kittest::wgpu::create_render_state(
-            egui_kittest::wgpu::default_wgpu_setup(),
-            egui_wgpu::RendererOptions::PREDICTABLE,
-        );
+        let render_state = crate::app::testkit::gpu();
         install(&render_state);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(120.0, 120.0))
