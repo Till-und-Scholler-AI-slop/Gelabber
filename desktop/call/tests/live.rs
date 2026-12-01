@@ -311,10 +311,56 @@ fn lena_joins_sofa_with_jonas_and_mira() {
     wait("watching ends again", Duration::from_secs(5), || {
         tom_call.frame(VideoKey::live(lena)).is_none()
     });
+    // GEL-454: Tom watches until the Live ends; its end takes the watch
+    // along, and Lena's next Live asks again.
+    tom_call.watch(lena, true);
+    wait("Tom watches until the end", Duration::from_secs(20), || {
+        tom_call
+            .frame(VideoKey::live(lena))
+            .is_some_and(|f| f.serial > 3)
+    });
     call.stop_live();
     wait("Live off for the others", Duration::from_secs(10), || {
         published.lock().contains(&(SigKind::U, Some(TrackKind::S)))
     });
+    let lena_at_tom = || {
+        tom_call.with_state(|s| {
+            s.participants
+                .iter()
+                .find(|p| p.user == lena)
+                .map(|p| (p.live.is_some(), p.watching))
+        })
+    };
+    wait(
+        "the end takes Tom's watch along",
+        Duration::from_secs(10),
+        || lena_at_tom() == Some((false, false)) && tom_call.frame(VideoKey::live(lena)).is_none(),
+    );
+    call.start_live(LiveSource::Screen { with_audio: true });
+    wait(
+        "Lena's next Live asks Tom again",
+        Duration::from_secs(10),
+        || lena_at_tom() == Some((true, false)),
+    );
+    tom_call.watch(lena, true);
+    wait("Tom watches the next Live", Duration::from_secs(20), || {
+        tom_call
+            .frame(VideoKey::live(lena))
+            .is_some_and(|f| f.serial > 3)
+    });
+    let ended = || {
+        published
+            .lock()
+            .iter()
+            .filter(|seen| **seen == (SigKind::U, Some(TrackKind::S)))
+            .count()
+    };
+    call.stop_live();
+    wait(
+        "the next Live off for the others",
+        Duration::from_secs(10),
+        || ended() >= 2,
+    );
     tom_call.leave();
 
     call.leave();
