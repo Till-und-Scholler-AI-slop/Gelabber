@@ -174,6 +174,8 @@ export async function progress(
     budget = 5_000,
     relay = false,
     publisher,
+    // Any simulcast layer of the 640×360 fixture (mediasoupConnection.ts).
+    widths = [160, 320, 640],
   } = {},
 ) {
   const start = Date.now();
@@ -194,8 +196,7 @@ export async function progress(
       const video = measuredVideo(s, kind, publisher);
       return (
         decoded(s) > 0 &&
-        // Any simulcast layer of the 640×360 fixture (mediasoupConnection.ts).
-        [160, 320, 640].includes(video?.width) &&
+        widths.includes(video?.width) &&
         video.height === (video.width * 9) / 16 &&
         !video.paused &&
         sourceMatches(video, color)
@@ -238,8 +239,18 @@ async function reset(f) {
     await openJoinAudio(actor);
   }
 }
-async function begin(f) {
+/** The publisher goes live and, with `watch`, the watcher watches.
+ * `displaySize` is the size of the publisher's synthetic screen (probe.mjs). */
+export async function begin(f, { displaySize, watch = true } = {}) {
   await reset(f);
+  if (displaySize)
+    await nativeEvaluate(
+      f.owner,
+      (size) => {
+        window.__e2e.displaySize = size;
+      },
+      displaySize,
+    );
   await click(f.owner, "Beitreten");
   await click(f.owner, "Live gehen");
   f.liveStartedAt = Date.now();
@@ -248,7 +259,7 @@ async function begin(f) {
     (s) => encoded(s) > 0,
     "publisher-encode-deadline",
   );
-  await click(f.watcher, "Zuschauen");
+  if (watch) await click(f.watcher, "Zuschauen");
 }
 export async function interrupt(actor, plane) {
   check(["gateway", "media"].includes(plane), "unsupported-fault-plane");
@@ -840,6 +851,8 @@ export async function mediaScenarios(h, f) {
   );
   const { leaseFaultScenarios } = await import("./media-lease-faults.mjs");
   await leaseFaultScenarios(h, options);
+  const { receiveLossScenario } = await import("./receive-loss.mjs");
+  await receiveLossScenario(h, f, options);
   h.blocked(
     "packet-loss-audible-quality",
     "selected-UDP kernel harness reviewed; full remote netem and audible quality remain open",
