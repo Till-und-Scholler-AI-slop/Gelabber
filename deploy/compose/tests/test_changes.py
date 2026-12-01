@@ -103,8 +103,9 @@ class Areas(unittest.TestCase):
 
     def test_files_other_areas_read_start_them(self):
         # Read by test_public_pages.py, test_update_signature.py,
-        # generate-emoji-data.py --check, landingImage.test.mjs and the
-        # packaging tests (prerequisites.py, workflow_data.py and its PyYAML). Also the
+        # test_e2e_faults_steps.py (web/Dockerfile), generate-emoji-data.py
+        # --check, landingImage.test.mjs and the packaging tests
+        # (prerequisites.py, workflow_data.py and its PyYAML). Also the
         # deployment tests' own inputs outside deploy/: the Claude Code hooks,
         # both versions, the backend's build.
         for path, area in (('.claude/hooks/fast_checks.py', 'deploy'),
@@ -112,6 +113,7 @@ class Areas(unittest.TestCase):
                            ('backend/build/run-native-ci.sh', 'deploy'), ('.dockerignore', 'deploy'),
                            ('.dockerignore', 'backend'), ('backend/build/run-native-ci.sh', 'backend'),
                            ('web/docker-entrypoint.d/50-gelabber-public-pages.sh', 'deploy'),
+                           ('web/Dockerfile', 'deploy'),
                            ('desktop/packaging/updater.pub', 'deploy'),
                            ('desktop/ui/assets/emoji/emoji-data.json', 'web'),
                            ('docs/design/v0.10/landing-preview-en.png', 'web'),

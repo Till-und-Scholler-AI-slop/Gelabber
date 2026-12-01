@@ -31,12 +31,12 @@ AREAS = {
                 CI, '.github/workflows/desktop-native.yml', '.github/workflows/desktop-release.yml',
                 '.github/workflows/libwebrtc-store.yml', '.github/workflows/scripts/apt-install.sh'),
     # The deployment tests also read the backend's build, both versions, the
-    # web image's start script, the updater key and the workflows, which
-    # zizmor and actionlint check here. They test the Claude Code hooks too,
-    # so .claude/ is here.
+    # web image's start script and Dockerfile (the PWA smoke's nginx), the
+    # updater key and the workflows, which zizmor and actionlint check here.
+    # They test the Claude Code hooks too, so .claude/ is here.
     'deploy': ('deploy/', 'backend/', 'desktop/Cargo.toml', 'rust-toolchain.toml', '.dockerignore',
                '.claude/', '.github/', 'web/docker-entrypoint.d/50-gelabber-public-pages.sh',
-               'desktop/packaging/updater.pub'),
+               'web/Dockerfile', 'desktop/packaging/updater.pub'),
     'minio': ('deploy/compose/minio/', 'deploy/compose/mc/', 'deploy/compose/minio-init.sh',
               'deploy/compose/compose.yaml',
               CI, '.github/workflows/minio-images.yml', '.github/workflows/publish-minio.yml'),
