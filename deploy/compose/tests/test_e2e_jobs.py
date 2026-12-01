@@ -143,12 +143,24 @@ class Outcome(unittest.TestCase):
         self.assertEqual(step['run'], 'python3 .github/workflows/scripts/e2e_jobs.py report "$RESULT"')
 
 
-# `gh issue list` answers with OPEN_ISSUES (JSON); every other call is recorded.
+# `gh issue list` answers from ISSUES (JSON) as gh does: only the --state
+# asked for (gh's default is open), only titles containing the
+# `in:title "<phrase>"` search, only the --json fields. Every other call is
+# recorded.
 FAKE_GH = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 args = sys.argv[1:]
 if args[:2] == ['issue', 'list']:
-    print(os.environ['OPEN_ISSUES'])
+    flags = dict(zip(args[2::2], args[3::2]))
+    state = flags.get('--state', 'open')
+    phrase = re.fullmatch(r'in:title "([^"]*)"', flags.get('--search', ''))
+    if state not in ('open', 'closed', 'all') or not phrase or '--json' not in flags:
+        sys.exit(f'stand-in gh: unexpected issue list {args}')
+    fields = flags['--json'].split(',')
+    print(json.dumps([{field: issue[field] for field in fields}
+                      for issue in json.loads(os.environ['ISSUES'])
+                      if state in ('all', issue['state'])
+                      and phrase[1].lower() in issue['title'].lower()]))
     sys.exit(0)
 with open(os.environ['CALLS'], 'a') as calls:
     calls.write(json.dumps(args) + '\n')
@@ -159,15 +171,17 @@ class Report(unittest.TestCase):
     """`report <outcome>` with a stand-in gh: what it does to the branch's
     issue, without writing a real one."""
 
-    def report(self, outcome, *open_issues):
+    def report(self, outcome, *issues):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (tmp / 'gh').write_text(FAKE_GH)
         (tmp / 'gh').chmod(0o755)
         calls = tmp / 'calls'
         calls.touch()
-        issues = [{'number': number, 'title': title} for number, title in open_issues]
+        # (number, title) is an open issue; a third item is its state.
+        issues = [{'number': issue[0], 'title': issue[1], 'state': (issue[2:] or ('open',))[0]}
+                  for issue in issues]
         env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', CALLS=str(calls),
-                   OPEN_ISSUES=json.dumps(issues), GITHUB_REPOSITORY='owner/repo',
+                   ISSUES=json.dumps(issues), GITHUB_REPOSITORY='owner/repo',
                    GITHUB_REF_NAME='v0.14', GITHUB_SHA='abc123', RUN_URL='https://example.test/run/1')
         done = subprocess.run([sys.executable, str(SCRIPT), 'report', outcome], env=env,
                               capture_output=True, text=True)
@@ -203,6 +217,16 @@ class Report(unittest.TestCase):
         other = (8, 'Extended E2E fails on v0.14.1')
         self.assertEqual(self.report('success', other), [])
         self.assertEqual(self.report('failure', other)[0][:2], ['issue', 'create'])
+
+    def test_a_closed_issue_is_not_the_branchs_issue(self):
+        # A red run after a fixed one opens a new issue, rather than comment
+        # on the closed one nobody watches; a green run leaves it closed.
+        closed = (6, 'Extended E2E fails on v0.14', 'closed')
+        self.assertEqual(self.report('failure', closed), [
+            ['issue', 'create', '--title', 'Extended E2E fails on v0.14', '--body', self.RED,
+             '--repo', 'owner/repo']])
+        self.assertEqual(self.report('success', closed), [])
+        self.assertEqual(self.report('failure', closed, self.OPEN)[0][:3], ['issue', 'comment', '7'])
 
 
 class PreviousMinor(unittest.TestCase):
