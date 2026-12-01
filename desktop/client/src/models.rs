@@ -874,6 +874,7 @@ pub struct Message {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub previews: Vec<LinkPreview>,
+    /// An old Live notice on a v0.14 server ([`SystemMessage`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemMessage>,
     /// Echo of the sender's attempt, on the create response and its event.
@@ -986,6 +987,8 @@ pub struct Reply {
     pub has_attachment: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_gif: bool,
+    /// The original is an old Live notice on a v0.14 server
+    /// ([`SystemMessage`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemMessage>,
 }
@@ -1018,8 +1021,13 @@ pub struct PreviewImage {
     pub height: u32,
 }
 
-/// Written by the server; today only `live_started` with `voice_channel_id`
-/// and `voice_name` in `params`.
+/// A Live notice that servers v0.8.0 to v0.8.6 wrote (`live_started`, with
+/// `voice_channel_id` and `voice_name` in `params`). Servers from v0.15 on
+/// delete them (migration 0049, GEL-418) and send no `system`; a v0.14
+/// server still sends the ones it holds. For v0.14 servers, remove in v0.16
+/// together with its rendering (`screens/chat/row.rs`, `screens/chat/pane.rs`,
+/// `screens/chat/mod.rs`, `screens/shell/overview.rs`) and its two strings
+/// in `gelabber_i18n::chat`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SystemMessage {
     pub kind: String,
