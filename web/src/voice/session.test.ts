@@ -975,6 +975,106 @@ describe("voice session", () => {
     ]);
   });
 
+  /** In the room with media up, watching Ada's Live, whose picture arrives. */
+  async function watchingAda() {
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    const base = { op: "sig" as const, s: "srv", c: "voice" };
+    f.emitSig({ ...base, t: "j", u: "u-self" });
+    await until(() =>
+      expect(useVoice.getState().sourceWatchSupported).toBe(true),
+    );
+    f.emitSig({ ...base, t: "j", u: "ada" });
+    f.emitSig({ ...base, t: "p", u: "ada", k: "s" });
+    toggleSourceWatch("ada", "s");
+    const picture = f.peers[0]!.receive("ada", "s", fakeVideoStream("live-1"));
+    expect(useVoice.getState().remote.ada?.s).toBe(picture.stream);
+    f.sent.length = 0;
+    f.mediaSent.length = 0;
+    const watchFrames = () => ({
+      gateway: f.sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
+      media: f.mediaSent
+        .filter((frame) => frame.op === "w")
+        .map((frame) => ({ u: frame.u, k: frame.k, on: frame.on })),
+    });
+    return { ...f, base, picture, watchFrames };
+  }
+
+  it("GEL-454: a Live that ends takes the watch along; the next one asks again", async () => {
+    const f = await watchingAda();
+    f.emitSig({ ...f.base, t: "u", u: "ada", k: "s" });
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(false);
+    // The media server and the gateway keep a watch across Lives: both
+    // hear that this one ended.
+    expect(f.watchFrames()).toEqual({
+      gateway: [
+        {
+          op: "sig",
+          t: "w",
+          s: "srv",
+          c: "voice",
+          o: "ada",
+          k: "s",
+          on: false,
+        },
+      ],
+      media: [{ u: "ada", k: "s", on: false }],
+    });
+    // Ada's next Live: "Zuschauen" again, no picture until it is clicked.
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    const next = f.peers[0]!.receive(
+      "ada",
+      "s",
+      fakeVideoStream("live-2"),
+      "consumer-ada-s-2",
+    );
+    expect(useVoice.getState().remote.ada?.s).toBeUndefined();
+    toggleSourceWatch("ada", "s");
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
+    expect(useVoice.getState().remote.ada?.s).toBe(next.stream);
+  });
+
+  it("GEL-454: a Live that runs on keeps its watch through the owner's reconnects", async () => {
+    const f = await watchingAda();
+    // Ada's gateway comes back while her Live's picture still arrives.
+    f.emitSig({ ...f.base, t: "l", u: "ada" });
+    f.emitSig({ ...f.base, t: "j", u: "ada" });
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    // Her media seat comes back while she stays in the room.
+    f.peers[0]!.removeReceived(f.picture);
+    const again = f.peers[0]!.receive(
+      "ada",
+      "s",
+      fakeVideoStream("live-1-again"),
+      "consumer-ada-s-2",
+    );
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
+    expect(useVoice.getState().remote.ada?.s).toBe(again.stream);
+    expect(f.watchFrames()).toEqual({ gateway: [], media: [] });
+  });
+
+  it("GEL-454: a Live whose owner left ends with its picture, in either order", async () => {
+    for (const pictureFirst of [false, true]) {
+      const f = await watchingAda();
+      if (pictureFirst) f.peers[0]!.removeReceived(f.picture);
+      f.emitSig({ ...f.base, t: "l", u: "ada" });
+      if (!pictureFirst) {
+        // Gone from the room, the picture still arrives: not over yet.
+        expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
+        f.peers[0]!.removeReceived(f.picture);
+      }
+      expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(false);
+      expect(f.watchFrames().media).toEqual([{ u: "ada", k: "s", on: false }]);
+      // She comes back and goes live again: it asks again.
+      f.emitSig({ ...f.base, t: "j", u: "ada" });
+      f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+      f.peers[0]!.receive("ada", "s", fakeVideoStream("live-2"), "c-2");
+      expect(useVoice.getState().remote.ada?.s).toBeUndefined();
+      resetVoiceForTests();
+      resetVoiceRoster();
+    }
+  });
+
   it("re-sends every watch after the gateway comes back", async () => {
     for (const keepMedia of [false, true]) {
       const f = install();

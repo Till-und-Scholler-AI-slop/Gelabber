@@ -328,6 +328,7 @@ function noteReceived(
     if (!next.v && !next.s) voice.receivedVideo.delete(userId);
     else voice.receivedVideo.set(userId, next);
     dropRemote(userId, kind);
+    if (kind === "s") liveMediaEnded(userId);
   });
 }
 
@@ -417,6 +418,8 @@ function onSig(event: SigEvent): void {
         if (!event.replay && !state.participants[userId])
           playCallSound("joinOther");
         voice.peers.set(userId, { since: Date.now(), muted: event.m === true });
+        // Back before the Live's picture ended: the Live ran on.
+        voice.watchedAway.delete(userId);
       }
       if (
         userId === currentUserId() &&
@@ -452,6 +455,12 @@ function onSig(event: SigEvent): void {
         useVoice.setState({ participants: next });
         // Gateway absence is not the end of the media track. The tile
         // stays until the receiver track or this peer connection ends.
+        // A watched Live without its picture ended with the leave; one
+        // whose picture still arrives ends with it (liveMediaEnded).
+        if (state.sourceSubscriptions[userId]?.s) {
+          if (liveArriving(userId)) voice.watchedAway.add(userId);
+          else endWatch(userId);
+        }
       }
       return;
     case "m": {
@@ -498,6 +507,7 @@ function onSig(event: SigEvent): void {
           // means that the camera or a Live actually ended.
           forgetReceived(userId, event.k);
           if (event.k !== "v") voice.receivedAudio.dropSource(userId, event.k);
+          if (event.k === "s" && userId !== currentUserId()) endWatch(userId);
         } else if (userId !== currentUserId()) {
           reattachReceived(userId, event.k);
         }
@@ -761,6 +771,7 @@ function closeReceivedSource(source: ReceivedSource): void {
     forgetReceived(source.owner, source.k);
     dropRemote(source.owner, source.k);
   }
+  if (source.k === "s") liveMediaEnded(source.owner);
 }
 
 function makeMediaConnection(
@@ -912,6 +923,7 @@ function rollbackSeat(error?: unknown, lost = false): void {
   voice.awaitingJoin = null;
   voice.republishOnJoin = false;
   voice.peers.clear();
+  voice.watchedAway.clear();
   stopPeer();
   vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -1318,6 +1330,7 @@ export function joinVoice(input: {
   stopPeer();
   const self = userId;
   voice.peers.clear();
+  voice.watchedAway.clear();
   useVoice.setState({
     status: "joined",
     connection: "connecting",
@@ -1372,6 +1385,7 @@ export function leaveVoice(): void {
   voice.awaitingJoin = null;
   voice.republishOnJoin = false;
   voice.peers.clear();
+  voice.watchedAway.clear();
   stopPeer();
   vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -1525,11 +1539,59 @@ export function voiceSessionForTests(): {
   return { current: voice, fresh: createVoiceSession(), epochs: VOICE_EPOCHS };
 }
 
-/** A user's source subscription survives route changes and transport recovery. */
+/** A user's source subscription survives route changes and transport
+ * recovery, and ends with the Live (GEL-454). */
 export function toggleSourceWatch(userId: string, kind: "s"): void {
   const state = useVoice.getState();
   if (state.status !== "joined" || userId === currentUserId()) return;
-  const on = !state.sourceSubscriptions[userId]?.[kind];
+  setSourceWatch(
+    userId,
+    kind,
+    !state.sourceSubscriptions[userId]?.[kind],
+    (error) => voice.deps?.onError?.(error),
+  );
+}
+
+/**
+ * GEL-454: a Live is watched only after "Zuschauen" for that Live. When it
+ * ends, its watch ends as if the viewer had stopped watching, and the
+ * owner's next Live asks again. The media server and the gateway keep a
+ * watch across Lives, so both hear of it.
+ */
+function endWatch(owner: string): void {
+  voice.watchedAway.delete(owner);
+  const state = useVoice.getState();
+  if (state.status !== "joined" || !state.sourceSubscriptions[owner]?.s) return;
+  // Nobody asked for this: a refusal is logged, not shown.
+  setSourceWatch(owner, "s", false, (error) =>
+    logVoice("warn", "watch-end", { peer: owner, detail: String(error) }),
+  );
+}
+
+/** Whether `owner`'s Live picture still arrives on the open media peer. */
+function liveArriving(owner: string): boolean {
+  return (
+    voice.receivedVideo
+      .get(owner)
+      ?.s?.getVideoTracks()
+      .some((track) => track.readyState !== "ended") === true
+  );
+}
+
+/** The Live's picture ended. After its owner left the room, so did the
+ * Live: a seat that comes back would have kept it. */
+function liveMediaEnded(owner: string): void {
+  if (voice.watchedAway.has(owner)) endWatch(owner);
+}
+
+function setSourceWatch(
+  userId: string,
+  kind: "s",
+  on: boolean,
+  onError: (error: unknown) => void,
+): void {
+  const state = useVoice.getState();
+  voice.watchedAway.delete(userId);
   useVoice.setState({
     sourceSubscriptions: {
       ...state.sourceSubscriptions,
@@ -1537,9 +1599,7 @@ export function toggleSourceWatch(userId: string, kind: "s"): void {
     },
   });
   if (state.sourceWatchSupported)
-    void voice.seat
-      .request("w", { u: userId, k: kind, on })
-      .catch((error) => voice.deps?.onError?.(error));
+    void voice.seat.request("w", { u: userId, k: kind, on }).catch(onError);
   // Before the join's ack there is no seat to hold it; the ack announces
   // every watch (and a refusal then would read as a refused join).
   if (!voice.awaitingJoin) sendWatch(userId, on);
