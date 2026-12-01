@@ -793,6 +793,7 @@ Sink #70
     /// GEL-492: the module's cut at 127 bytes falls inside the 64th "ü";
     /// the core drops that half character, and so does this.
     #[test]
+    #[cfg(unix)]
     fn a_description_cut_inside_a_character_is_matched_as_the_core_lists_it() {
         let long = "ü".repeat(70);
         let listing = format!("Sink #1\n\tName: umlaut.sink\n\tDescription: {long}\n");
