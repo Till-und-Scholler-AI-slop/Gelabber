@@ -30,21 +30,36 @@ with open(os.environ['CALLS'], 'a') as calls:
     calls.write(' '.join([name, *sys.argv[1:]]) + (f' (in {where})' if where != '.' else '') + '\n')
 '''
 # A server that runs until it is stopped: it records its start, pid and the
-# environment it was given, logs a line and waits.
+# environment it was given, logs a line and waits. With VITE_LAZY, Vite comes
+# up only once curl asked for it: the checks then run before it unless the
+# script waits for it.
 SERVER = RECORD + r'''
-import signal
+import signal, time
+if name == 'node' and os.environ.get('VITE_LAZY'):
+    deadline = time.monotonic() + 30
+    while ('curl -fsS http://127.0.0.1:5174/' not in open(os.environ['CALLS']).read()
+           and time.monotonic() < deadline):
+        time.sleep(0.01)
 with open(os.environ['CALLS'], 'a') as calls:
     calls.write(f'started {name} pid={os.getpid()} ice={os.environ.get("MEDIA_ICE_BIND", "")} '
                 f'advertised={os.environ.get("MEDIA_ADVERTISED_IP", "")}\n')
 print(f'{name} log line', flush=True)
 signal.pause()
 '''
-# Ready once the server behind the URL started (never with CURL_NEVER).
+# Ready once the server behind the URL started. With CURL_NEVER the servers
+# run but never answer: it fails once the script's servers have all started
+# (SERVERS), so none is stopped before it could record itself.
 CURL = RECORD + r'''
+import time
 servers = {'http://127.0.0.1:8080/ready': 'gelabber-api', 'http://127.0.0.1:8081/ready': 'gelabber-media',
            'http://127.0.0.1:5174/': 'node', 'http://127.0.0.1:4173/': 'docker'}
 url = sys.argv[-1]
 started = open(os.environ['CALLS']).read()
+deadline = time.monotonic() + 30
+while (os.environ.get('CURL_NEVER') and started.count('started ') < int(os.environ.get('SERVERS', '0'))
+       and time.monotonic() < deadline):
+    time.sleep(0.01)
+    started = open(os.environ['CALLS']).read()
 up = servers[url] == 'docker' and 'docker run' in started or f'started {servers[url]} ' in started
 sys.exit(0 if up and not os.environ.get('CURL_NEVER') else 7)
 '''
@@ -192,7 +207,7 @@ class ServerChecks(unittest.TestCase):
 
     def test_the_checks_run_once_all_three_answer(self):
         scratch = self.scratch()
-        result = self.run_checks(scratch)
+        result = self.run_checks(scratch, VITE_LAZY='1')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = scratch.recorded()
         checks = calls.index('npm run --prefix web test:e2e-server')
@@ -208,13 +223,13 @@ class ServerChecks(unittest.TestCase):
 
     def test_the_checks_result_is_the_steps(self):
         scratch = self.scratch()
-        result = self.run_checks(scratch, NPM_STATUS='3')
+        result = self.run_checks(scratch, NPM_STATUS='3', VITE_LAZY='1')
         self.assertEqual(result.returncode, 3)
         self.assert_stopped(scratch)
 
     def test_servers_that_do_not_answer_in_time_fail_with_their_logs(self):
         scratch = self.scratch()
-        result = self.run_checks(scratch, CURL_NEVER='1', READY_SECONDS='0')
+        result = self.run_checks(scratch, CURL_NEVER='1', SERVERS='3', READY_SECONDS='0')
         self.assertEqual(result.returncode, 1)
         self.assertIn('API, SFU or Vite did not come up within 0s', result.stdout)
         for log in ('api', 'media', 'vite'):
