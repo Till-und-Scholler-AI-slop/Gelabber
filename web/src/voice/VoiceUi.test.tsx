@@ -370,8 +370,11 @@ describe("active media UI", () => {
     expect(html).toContain("Alice ist da.");
     expect(html).not.toContain("(du)");
     expect(html).not.toContain("noch nicht verbunden");
+    // The seat says "Beitreten" too (GEL-167; VoiceRoom.browser.test.tsx
+    // clicks it).
     expect(html.match(/<li class="voice-room-seat"/g)).toHaveLength(1);
-    expect(html).toContain("Platz frei");
+    expect(html.match(/>Beitreten<\/button>/g)).toHaveLength(2);
+    expect(html).not.toContain("Platz frei");
     // The visible text is the button's name.
     expect(html).toMatch(/<button[^>]*>(?:<svg.*?<\/svg>)?Beitreten<\/button>/);
     expect(html).not.toContain('aria-label="Beitreten"');

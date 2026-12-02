@@ -22,6 +22,7 @@ import {
   ChevronIcon,
   GearIcon,
   PencilIcon,
+  PhoneIcon,
   PlusIcon,
   TrashIcon,
 } from "./Icons.tsx";
@@ -44,6 +45,7 @@ const ICONS = {
   "bell-off": BellOffIcon,
   gear: GearIcon,
   pencil: PencilIcon,
+  phone: PhoneIcon,
   plus: PlusIcon,
   trash: TrashIcon,
 } satisfies Record<MenuIcon, unknown>;

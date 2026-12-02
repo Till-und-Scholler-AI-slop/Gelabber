@@ -75,5 +75,13 @@ is the order of the work; check each step's result before the next one.
    the next one, and write the next milestone's goal if it has none.
 9. **Sync** `main` into the development line: branch `sync/main-into-vX.Y`,
    PR to the development line, keeping the release commits.
+10. **Next line.** Once `vX.(Y+1)` is cut from `main`, the upgrade test
+    (`backend/api/tests/upgrade.rs`) starts from vX.Y.Z's schema there. If
+    the release shipped a migration that changes a table or column its
+    `ROWS` write, the test fails on the new line and no pull request to it
+    gets a green `ci-ok` (GEL-504). See it on `main` before the cut:
+    `UPGRADE_FROM=vX.Y.Z UPGRADE_FROM_MIGRATION=<its highest migration> sh backend/build/run-native-ci.sh nextest run --locked -p gelabber-api --test upgrade`.
+    Then the new line's first pull request brings `ROWS` and the
+    expectations to vX.Y.Z's schema and removes tests of the step before it.
 
 Tell the person what operators have to do from the notes' upgrade section.
