@@ -1,7 +1,9 @@
-// The gear's quick settings: devices, the two volumes and how the
-// microphone opens, one tap away in a call and before it. Everything else
-// stays in the full dialog, linked at the bottom. While a Live plays, the
-// call bar adds a speaker with just the volumes.
+// The quick call settings: devices, the noise filter, the two volumes and
+// how the microphone opens, one tap away before a call (the voice page's
+// gear) and in it (the arrows beside the call bar's microphone and
+// headset, VoiceControls.tsx). Everything else stays in the full dialog,
+// linked at the bottom. While a Live plays, the call bar adds a speaker
+// with just the volumes.
 
 import {
   useEffect,
@@ -12,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { dialogInitialFocus } from "../components/dialogFocus.ts";
 import { GearIcon, SpeakerIcon, SpeakerOffIcon } from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
@@ -21,6 +24,7 @@ import { Select } from "../components/ui/Select.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
+import type { CallSettingsTarget } from "./callBar.ts";
 import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
 import { useOpenMediaSettings } from "./mediaSettingsLink.ts";
 import {
@@ -32,11 +36,14 @@ import { createMicrophoneSession, sentLevelMeter } from "./microphone.ts";
 import type { VoiceInputMode } from "./pushToTalk.ts";
 import { useVoice, voiceMicrophones } from "./session.ts";
 import {
+  AUDIO_PROCESSING,
   PLAYBACK_SLIDER_MAX,
+  asProcessingMode,
   playbackSliderFill,
   playbackSliderPosition,
   playbackSliderVolume,
   useMediaSettings,
+  type AudioProcessingMode,
 } from "./settings.ts";
 import "./room.css";
 
@@ -160,7 +167,15 @@ export function CallSound() {
   );
 }
 
-export function QuickCallSettings({ onMore }: { onMore: () => void }) {
+export function QuickCallSettings({
+  onMore,
+  focus = "microphone",
+}: {
+  onMore: () => void;
+  /** Where focus starts: the microphone, or the speaker (the volume of the
+   * calls where the browser chooses the speaker itself). */
+  focus?: CallSettingsTarget;
+}) {
   const t = useT(voiceSettings);
   const ids = useId();
   const settings = useMediaSettings();
@@ -173,12 +188,14 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
   const speaker = deviceChoices(devices.audiooutput, settings.audioOutputId);
   const camera = deviceChoices(devices.videoinput, settings.videoInputId);
   const [denied, setDenied] = useState(false);
+  const chooseSpeaker = canChooseSpeaker();
   return (
     <div className="voice-quick">
       <div className="voice-quick-field">
         <label htmlFor={`${ids}-mic`}>{t("input.microphone")}</label>
         <Select
           id={`${ids}-mic`}
+          {...dialogInitialFocus(focus === "microphone")}
           value={microphone.value}
           onChange={(event) =>
             settings.patch({ audioInputId: event.target.value })
@@ -206,11 +223,36 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
           </div>
         ) : null}
       </div>
-      {canChooseSpeaker() ? (
+      {/* In a call only, as the level: before one the popover hangs under
+          its gear, where one more field would not fit a small window. */}
+      {joined ? (
+        <div className="voice-quick-field">
+          <label htmlFor={`${ids}-filter`}>{t("quick.noiseFilter")}</label>
+          <Select
+            id={`${ids}-filter`}
+            value={settings.processingMode}
+            onChange={(event) =>
+              settings.patch({
+                processingMode: asProcessingMode(event.target.value),
+              })
+            }
+          >
+            {(Object.keys(AUDIO_PROCESSING) as AudioProcessingMode[]).map(
+              (mode) => (
+                <option key={mode} value={mode}>
+                  {t(AUDIO_PROCESSING[mode].label)}
+                </option>
+              ),
+            )}
+          </Select>
+        </div>
+      ) : null}
+      {chooseSpeaker ? (
         <div className="voice-quick-field">
           <label htmlFor={`${ids}-speaker`}>{t("output.speaker")}</label>
           <Select
             id={`${ids}-speaker`}
+            {...dialogInitialFocus(focus === "speaker")}
             value={speaker.value}
             onChange={(event) =>
               settings.patch({ audioOutputId: event.target.value })
@@ -256,6 +298,7 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
         id={`${ids}-voices`}
         label={t("output.calls")}
         value={settings.outputVolume}
+        focus={focus === "speaker" && !chooseSpeaker}
         onChange={(outputVolume) => settings.patch({ outputVolume })}
       />
       <Volume
@@ -298,6 +341,7 @@ function Volume({
   label,
   value,
   disabled = false,
+  focus = false,
   onChange,
   action,
 }: {
@@ -305,6 +349,8 @@ function Volume({
   label: string;
   value: number;
   disabled?: boolean;
+  /** Focus starts here when the popover opens. */
+  focus?: boolean;
   onChange: (value: number) => void;
   /** A button after the percentage, such as the volume's mute. */
   action?: ReactNode;
@@ -319,6 +365,7 @@ function Volume({
       <input
         id={id}
         type="range"
+        {...dialogInitialFocus(focus)}
         min={0}
         max={PLAYBACK_SLIDER_MAX}
         value={playbackSliderPosition(value)}

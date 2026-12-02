@@ -7,6 +7,7 @@ const fixture = vi.hoisted(() => ({
     self: "self" as string | null,
     sender: undefined as unknown,
     received: [] as unknown[],
+    capture: null as unknown,
   },
 }));
 vi.mock("./session.ts", async () => {
@@ -18,12 +19,21 @@ vi.mock("./session.ts", async () => {
       channelId: null as string | null,
       muted: false,
       deafened: false,
+      mic: "live",
+      participants: {} as Record<string, unknown>,
     })),
     voiceMicrophones: () => fixture.microphones,
   };
 });
 
 import { useVoice } from "./session.ts";
+import { useMediaSettings } from "./settings.ts";
+import {
+  SILENT_MIC_LEVEL,
+  SILENT_MIC_MS,
+  dismissSilentMic,
+  useSilentMic,
+} from "./silentMic.ts";
 import {
   SPEAKING_HOLD_MS,
   receiverLevel,
@@ -135,13 +145,20 @@ describe("watchSpeaking", () => {
   let stop: () => void = () => {};
   beforeEach(() => {
     vi.useFakeTimers();
-    fixture.microphones = { self: "self", sender: undefined, received: [] };
+    fixture.microphones = {
+      self: "self",
+      sender: undefined,
+      received: [],
+      capture: null,
+    };
     useVoice.setState({
       status: "idle",
       serverId: null,
       channelId: null,
       muted: false,
       deafened: false,
+      mic: "live",
+      participants: { self: {} },
     } as never);
   });
   afterEach(() => {
@@ -370,6 +387,142 @@ describe("watchSpeaking", () => {
       expect(useSpeakingStore.getState().users).toEqual({ self: true });
       page.dispatchEvent(new Event("keydown"));
       expect(context.resume).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("a microphone that sends no sound (GEL-169)", () => {
+    /** What the capture delivers, as RMS of a signal around zero. */
+    let captured = 0;
+    let state: AudioContextState = "running";
+    const microphone = (deviceId: string) => ({
+      readyState: "live",
+      getSettings: () => ({ deviceId, groupId: "g" }),
+    });
+    const silent = () => useSilentMic.getState().silent;
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+    beforeEach(() => {
+      captured = 0;
+      state = "running";
+      useMediaSettings.getState().patch({ voiceInput: "activity" });
+      vi.stubGlobal(
+        "MediaStream",
+        class {
+          constructor(readonly tracks: unknown[]) {}
+        },
+      );
+      vi.stubGlobal(
+        "AudioContext",
+        class {
+          state = state;
+          resume = vi.fn(async () => {});
+          close = vi.fn(async () => {});
+          createAnalyser() {
+            return {
+              fftSize: 0,
+              disconnect: vi.fn(),
+              getFloatTimeDomainData: (samples: Float32Array) =>
+                samples.forEach((_, i) => {
+                  samples[i] = i % 2 ? captured : -captured;
+                }),
+            };
+          }
+          createMediaStreamSource() {
+            return { connect: vi.fn(), disconnect: vi.fn() };
+          }
+        },
+      );
+      fixture.microphones.capture = microphone("headset");
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      useMediaSettings.getState().patch({ voiceInput: "activity" });
+    });
+
+    it("is noticed after 8 seconds alone in a call, and until a signal comes", async () => {
+      stop = watchSpeaking();
+      join();
+      await pass(7_500);
+      expect(silent()).toBe(false);
+      await pass(1_000);
+      expect(silent()).toBe(true);
+
+      captured = SILENT_MIC_LEVEL * 10;
+      await poll();
+      expect(silent()).toBe(false);
+      // Not again in this call on this microphone.
+      captured = 0;
+      await pass(3 * SILENT_MIC_MS);
+      expect(silent()).toBe(false);
+
+      // Another microphone, also dead: said again.
+      fixture.microphones.capture = microphone("webcam");
+      await pass(SILENT_MIC_MS + 500);
+      expect(silent()).toBe(true);
+    });
+
+    it("waits with others in the call until one of them speaks", async () => {
+      let level = 0.001;
+      fixture.microphones.received = [remote("u1", () => level)];
+      stop = watchSpeaking();
+      join({ participants: { self: {}, u1: {} } });
+      await pass(3 * SILENT_MIC_MS);
+      expect(silent()).toBe(false);
+      level = 0.3;
+      await pass(SILENT_MIC_MS + 500);
+      expect(silent()).toBe(true);
+    });
+
+    it("says nothing of a quiet room, whose capture still carries its noise", async () => {
+      captured = SILENT_MIC_LEVEL * 2;
+      stop = watchSpeaking();
+      join();
+      await pass(3 * SILENT_MIC_MS);
+      expect(silent()).toBe(false);
+    });
+
+    it.each([
+      ["muted", { muted: true }],
+      ["deafened", { deafened: true }],
+      ["without a microphone", { mic: "unavailable" }],
+    ])("says nothing while %s", async (_, patch) => {
+      stop = watchSpeaking();
+      join(patch);
+      await pass(3 * SILENT_MIC_MS);
+      expect(silent()).toBe(false);
+    });
+
+    it("says nothing with push-to-talk, whose key keeps the microphone closed", async () => {
+      useMediaSettings.getState().patch({ voiceInput: "ptt" });
+      stop = watchSpeaking();
+      join();
+      await pass(3 * SILENT_MIC_MS);
+      expect(silent()).toBe(false);
+    });
+
+    it("says nothing where the level cannot be read", async () => {
+      state = "suspended";
+      stop = watchSpeaking();
+      join();
+      await pass(3 * SILENT_MIC_MS);
+      expect(silent()).toBe(false);
+    });
+
+    it("goes when put away or when the call ends, and the next call asks again", async () => {
+      stop = watchSpeaking();
+      join();
+      await pass(SILENT_MIC_MS + 500);
+      expect(silent()).toBe(true);
+      dismissSilentMic();
+      await pass(3 * SILENT_MIC_MS);
+      expect(silent()).toBe(false);
+
+      useVoice.setState({ status: "idle" } as never);
+      join();
+      await pass(SILENT_MIC_MS + 500);
+      expect(silent()).toBe(true);
+      useVoice.setState({ status: "idle" } as never);
+      expect(silent()).toBe(false);
     });
   });
 

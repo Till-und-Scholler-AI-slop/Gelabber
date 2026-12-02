@@ -185,6 +185,8 @@ export const voiceSettings = defineCatalog(
     "micTest.allowBrowser":
       "Bitte erlaube den lokalen Mikrofonzugriff im Browser.",
     "micTest.speak": "Sprich, um den Pegel zu prüfen.",
+    "micTest.silent":
+      "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.",
     "micTest.allow": "Bitte erlaube den lokalen Mikrofonzugriff.",
     "micTest.error.noiseFilter":
       "Rauschfilter ausgefallen. Beende den Test und starte ihn erneut.",
@@ -210,6 +212,7 @@ export const voiceSettings = defineCatalog(
     "quick.noKey": "Keine Taste festgelegt. Das Mikrofon bleibt stumm.",
     "quick.allSettings": "Alle Audio-Einstellungen →",
     "quick.sendLevel": "Pegel, den die anderen hören",
+    "quick.noiseFilter": "Rauschfilter",
   },
   {
     "diagnostics.title": "Diagnostics",
@@ -390,6 +393,8 @@ export const voiceSettings = defineCatalog(
     "micTest.allowBrowser":
       "Please allow local microphone access in your browser.",
     "micTest.speak": "Speak to check the level.",
+    "micTest.silent":
+      "Your microphone sends no sound. Check the device or choose another.",
     "micTest.allow": "Please allow local microphone access.",
     "micTest.error.noiseFilter":
       "Noise filter failed. Stop the test and start it again.",
@@ -414,5 +419,6 @@ export const voiceSettings = defineCatalog(
     "quick.noKey": "No key set. Your microphone stays muted.",
     "quick.allSettings": "All audio settings →",
     "quick.sendLevel": "Level the others hear",
+    "quick.noiseFilter": "Noise filter",
   },
 );

@@ -768,6 +768,40 @@ describe("active media UI", () => {
       null,
     ]);
   });
+  // GEL-169: the call settings without leaving the stage.
+  it("puts an arrow to the call settings beside the microphone and the headset", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+    });
+    const names = (html: string) =>
+      [...html.matchAll(/<button[^>]*aria-label="([^"]*)"/g)].map(
+        (match) => match[1],
+      );
+    const bar = renderToStaticMarkup(<VoiceControls />);
+    expect(names(bar).slice(0, 4)).toEqual([
+      "Stummschalten",
+      "Eingabe-Einstellungen",
+      "Taubschalten",
+      "Ausgabe-Einstellungen",
+    ]);
+    for (const label of ["Eingabe-Einstellungen", "Ausgabe-Einstellungen"])
+      expect(control(bar, label)).toContain(
+        'aria-haspopup="dialog" aria-expanded="false"',
+      );
+    // Without a microphone the way to another one stays.
+    fixture.voice.mic = "unavailable";
+    expect(names(renderToStaticMarkup(<VoiceControls />)).slice(0, 2)).toEqual([
+      "Kein Mikrofon",
+      "Eingabe-Einstellungen",
+    ]);
+    // The fullscreen strip keeps to mute and deafen.
+    expect(names(renderToStaticMarkup(<VoiceAudioToggles />))).toEqual([
+      "Kein Mikrofon",
+      "Taubschalten",
+    ]);
+  });
   it("offers going live and its sound in the Live menu", () => {
     Object.assign(fixture.voice, {
       status: "joined",

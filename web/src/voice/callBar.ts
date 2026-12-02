@@ -1,10 +1,24 @@
 // What the call bar says beyond its controls: the one notice it shows about
 // the own Live's sound, and what a screen reader hears when the call
-// changes.
+// changes. And which of its two arrows has the call settings open.
+
+import { create } from "zustand";
 
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import type { VoiceState } from "./session.ts";
+
+/** The arrow the call settings open from, and the field they start on: the
+ * microphone's or the headset's. */
+export type CallSettingsTarget = "microphone" | "speaker";
+
+export const useCallSettings = create<{ open: CallSettingsTarget | null }>(
+  () => ({ open: null }),
+);
+
+export function openCallSettings(target: CallSettingsTarget | null): void {
+  useCallSettings.setState({ open: target });
+}
 
 export type NoticeContext = {
   /** In a call, with the sound of a Live switched on. */

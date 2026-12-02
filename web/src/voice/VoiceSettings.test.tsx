@@ -143,6 +143,8 @@ describe("quick call settings", () => {
     listing.loaded = true;
     const html = quick();
     expect(html).toContain(">Mikrofon</label>");
+    // The noise filter comes in a call (VoiceControls.browser.test.tsx).
+    expect(html).not.toContain("Rauschfilter");
     expect(html).toContain(">Kamera</label>");
     expect(html).toContain(">Gespräche</label>");
     expect(html).toContain(">Live-Ton</label>");

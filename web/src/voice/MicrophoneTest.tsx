@@ -33,6 +33,7 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
     before: 0,
     after: 0,
     clipping: false,
+    silent: false,
   });
   const [clips, setClips] = useState<ComparisonClips | null>(null);
   const [recording, setRecording] = useState(false);
@@ -53,7 +54,7 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
   }
   function stop() {
     session.current?.stop();
-    setLevels({ before: 0, after: 0, clipping: false });
+    setLevels({ before: 0, after: 0, clipping: false, silent: false });
     setState({
       phase: "idle",
       message: t("micTest.stopped"),
@@ -105,7 +106,12 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
             </label>
           ))}
         </fieldset>
-        <p role="status">{state.message}</p>
+        {/* A microphone that delivers nothing says so, as in a call. */}
+        <p role="status">
+          {state.phase === "active" && levels.silent
+            ? t("micTest.silent")
+            : state.message}
+        </p>
         {levels.clipping && <p role="status">{t("micTest.clipping")}</p>}
         <div className="voice-microphone-test-actions">
           {running ? (

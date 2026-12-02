@@ -620,16 +620,19 @@ function diagnosticAudioSources(): Record<string, AudioSource> {
 }
 
 /** The seat's microphones for the speaking indicator: the own sender and
- * every received microphone, never screen or Live sound. */
+ * every received microphone, never screen or Live sound. `capture` is the
+ * own microphone before the noise filter and the input gate. */
 export function voiceMicrophones(): {
   self: string | null;
   sender: MediaSender | undefined;
   received: ReceivedSource[];
+  capture: MediaStreamTrack | null;
 } {
   const connection = voice.seat.connection;
   return {
     self: currentUserId(),
     sender: connection?.sender("a"),
+    capture: voice.rawMicStream?.getAudioTracks()[0] ?? null,
     received: (connection?.consumers() ?? []).filter(
       (source) => source.kind === "audio" && source.k === "a",
     ),

@@ -6,6 +6,8 @@ import { create } from "zustand";
 
 import type { MediaSender, ReceivedSource } from "./mediasoupConnection.ts";
 import { useVoice, voiceMicrophones } from "./session.ts";
+import { useMediaSettings } from "./settings.ts";
+import { noteSilentMic, resetSilentMic, signalLevel } from "./silentMic.ts";
 
 /** RMS share of full scale (about -34 dBFS) that counts as speech; the
  * readers below all report on that scale. */
@@ -137,52 +139,28 @@ export async function senderLevel(
   return level;
 }
 
-/** RMS of the own send track where the browser reports no level (Firefox). */
-class TrackMeter {
+/** The page's one audio context for measuring tracks, started with the
+ * first track and closed with the call. */
+class MeterContext {
   private context: AudioContext | null = null;
-  private node: MediaStreamAudioSourceNode | null = null;
-  private analyser: AnalyserNode | null = null;
-  private track: MediaStreamTrack | null = null;
-  private samples: Float32Array<ArrayBuffer> | null = null;
   /** Removes the gesture listeners while they wait to resume the context. */
   private unlisten: (() => void) | null = null;
 
-  level(track: MediaStreamTrack): number | null {
-    if (track !== this.track) this.attach(track);
-    const analyser = this.analyser;
-    const samples = this.samples;
-    if (this.context?.state === "suspended") this.resumeOnGesture();
-    if (!analyser || !samples || this.context?.state !== "running") return null;
-    analyser.getFloatTimeDomainData(samples);
-    let sum = 0;
-    for (const sample of samples) sum += sample * sample;
-    return Math.sqrt(sum / samples.length);
+  /** The context, made on first use; null where the page has none. */
+  get(): AudioContext | null {
+    if (this.context || typeof AudioContext === "undefined")
+      return this.context;
+    this.context = new AudioContext();
+    // Runs at once where the page may play (a click to join, or an
+    // active microphone in Firefox); otherwise see resumeOnGesture.
+    if (this.context.state === "suspended")
+      void this.context.resume().catch(() => {});
+    return this.context;
   }
 
-  private attach(track: MediaStreamTrack): void {
-    this.node?.disconnect();
-    this.node = null;
-    this.track = track;
-    if (typeof AudioContext === "undefined") return;
-    try {
-      if (!this.context) {
-        this.context = new AudioContext();
-        // Runs at once where the page may play (a click to join, or an
-        // active microphone in Firefox); otherwise see resumeOnGesture.
-        if (this.context.state === "suspended")
-          void this.context.resume().catch(() => {});
-      }
-      this.analyser ??= this.context.createAnalyser();
-      this.analyser.fftSize = 1024;
-      this.samples ??= new Float32Array(this.analyser.fftSize);
-      this.node = this.context.createMediaStreamSource(
-        new MediaStream([track]),
-      );
-      // No destination: nothing is played back or sent from here.
-      this.node.connect(this.analyser);
-    } catch {
-      this.node = null;
-    }
+  running(): boolean {
+    if (this.context?.state === "suspended") this.resumeOnGesture();
+    return this.context?.state === "running";
   }
 
   /**
@@ -208,16 +186,75 @@ class TrackMeter {
 
   dispose(): void {
     this.unlisten?.();
-    this.node?.disconnect();
-    this.analyser?.disconnect();
     if (this.context && this.context.state !== "closed")
       void this.context.close().catch(() => {});
     this.context = null;
+  }
+}
+
+/** RMS of a track of the own microphone: the send track where the browser
+ * reports no level (Firefox), and the capture before filter and gate for
+ * the silent microphone's notice. */
+class TrackMeter {
+  private node: MediaStreamAudioSourceNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private track: MediaStreamTrack | null = null;
+  private samples: Float32Array<ArrayBuffer> | null = null;
+
+  constructor(
+    private readonly shared: MeterContext,
+    /** Measures around the mean, so a constant offset is no signal. */
+    private readonly withoutOffset = false,
+  ) {}
+
+  level(track: MediaStreamTrack): number | null {
+    if (track !== this.track) this.attach(track);
+    const analyser = this.analyser;
+    const samples = this.samples;
+    const running = this.shared.running();
+    if (!this.node || !analyser || !samples || !running) return null;
+    analyser.getFloatTimeDomainData(samples);
+    if (this.withoutOffset) return signalLevel(samples);
+    let sum = 0;
+    for (const sample of samples) sum += sample * sample;
+    return Math.sqrt(sum / samples.length);
+  }
+
+  private attach(track: MediaStreamTrack): void {
+    this.node?.disconnect();
+    this.node = null;
+    this.track = track;
+    try {
+      const context = this.shared.get();
+      if (!context) return;
+      this.analyser ??= context.createAnalyser();
+      this.analyser.fftSize = 1024;
+      this.samples ??= new Float32Array(this.analyser.fftSize);
+      this.node = context.createMediaStreamSource(new MediaStream([track]));
+      // No destination: nothing is played back or sent from here.
+      this.node.connect(this.analyser);
+    } catch {
+      this.node = null;
+    }
+  }
+
+  dispose(): void {
+    this.node?.disconnect();
+    this.analyser?.disconnect();
     this.node = null;
     this.analyser = null;
     this.track = null;
     this.samples = null;
   }
+}
+
+/** The device a capture comes from, as far as the browser says: its id and
+ * group (the system default keeps its id when the device behind it
+ * changes), else the chosen one. */
+function captureDevice(track: MediaStreamTrack): string {
+  const settings = track.getSettings?.() ?? {};
+  const id = settings.deviceId ?? useMediaSettings.getState().audioInputId;
+  return `${id}/${settings.groupId ?? ""}`;
 }
 
 /** Polls while a call is joined; returns the stop for tests and HMR. */
@@ -228,7 +265,10 @@ export function watchSpeaking(): () => void {
   let session = 0;
   let call: string | null = null;
   const lastLoud = new Map<string, number>();
-  const meter = new TrackMeter();
+  const context = new MeterContext();
+  const meter = new TrackMeter(context);
+  /** The capture before filter and gate, for the silent microphone. */
+  const captureMeter = new TrackMeter(context, true);
   /** The send track the browser was last asked about, and how many polls
    * in a row it reported no level for it. */
   let senderTrack: MediaStreamTrack | null = null;
@@ -261,7 +301,7 @@ export function watchSpeaking(): () => void {
       return;
     const current = callKey(state.serverId, state.channelId);
     const mine = session;
-    const { self, sender, received } = voiceMicrophones();
+    const { self, sender, received, capture } = voiceMicrophones();
     const levels = new Map<string, number>();
     const note = (user: string, level: number | null) => {
       if (level !== null)
@@ -310,6 +350,22 @@ export function watchSpeaking(): () => void {
       else lastLoud.delete(user);
     }
     publish(current, users);
+    // The own microphone, open and without a signal (silentMic.ts).
+    const open =
+      !after.muted &&
+      !after.deafened &&
+      after.mic === "live" &&
+      useMediaSettings.getState().voiceInput !== "ptt";
+    const live = capture?.readyState === "live" ? capture : null;
+    noteSilentMic({
+      now,
+      level: open && live ? captureMeter.level(live) : null,
+      device: live ? captureDevice(live) : null,
+      open: open && live !== null,
+      missed:
+        Object.keys(users).some((user) => user !== self) ||
+        Object.keys(after.participants).length <= 1,
+    });
   }
 
   function tick() {
@@ -340,6 +396,9 @@ export function watchSpeaking(): () => void {
     senderTrack = null;
     senderMisses = 0;
     meter.dispose();
+    captureMeter.dispose();
+    context.dispose();
+    resetSilentMic();
     publish(null, NOBODY);
   }
 
@@ -351,6 +410,9 @@ export function watchSpeaking(): () => void {
     if (timer !== null) clearInterval(timer);
     timer = null;
     meter.dispose();
+    captureMeter.dispose();
+    context.dispose();
+    resetSilentMic();
     publish(null, NOBODY);
   };
 }

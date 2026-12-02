@@ -1413,6 +1413,17 @@ a.voice-session-link:hover > span {
   rotate: 180deg;
   opacity: 0.75;
 }
+/* The microphone and the headset, each with the arrow that opens the call
+   settings: a pair without a gap, the arrow as high and half as wide. */
+.voice-control-split {
+  display: inline-flex;
+  align-items: center;
+}
+.voice-session-dock .voice-control-compact.voice-control-more {
+  width: 20px;
+  min-width: 20px;
+  padding: 0;
+}
 .voice-session-dock .voice-control-live,
 .voice-session-dock .voice-control-live:hover {
   background: var(--lr-live);
@@ -1774,6 +1785,10 @@ a.voice-session-link:hover > span {
   flex: 1;
   min-width: 0;
 }
+/* "Mikrofon wählen" beside the words keeps its width. */
+.voice-session-notice > .ui-button {
+  flex-shrink: 0;
+}
 /* Mute and deafen marks next to names in lists and rooms. */
 .voice-state-icons {
   color: var(--lr-muted);
@@ -1897,6 +1912,11 @@ html[data-reduced-motion="true"]
   .voice-control-dot {
     top: 10px;
     left: 25px;
+  }
+  /* The arrow beside the microphone and the headset, wide enough to hit. */
+  .voice-session-dock .voice-control-compact.voice-control-more {
+    width: 28px;
+    min-width: 28px;
   }
   .voice-session-dock .voice-session-link {
     justify-content: center;

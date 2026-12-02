@@ -48,8 +48,10 @@ import { sharesSourceAudio, useMediaSettings } from "../voice/settings.ts";
 import {
   callAnnouncement,
   dockNotices,
+  openCallSettings,
   type CallMoment,
 } from "../voice/callBar.ts";
+import { dismissSilentMic, useSilentMic } from "../voice/silentMic.ts";
 import "../voice/room.css";
 
 /** Active sessions stay controllable independently of the currently open
@@ -63,6 +65,7 @@ export function VoiceSessionControls() {
   const sourceAudioShare = useMediaSettings((s) => s.sourceAudioShare);
   const capable = useCapabilities();
   const pushToTalk = usePushToTalk((s) => s.active);
+  const silentMic = useSilentMic((s) => s.silent);
   const touch = useMediaQuery("(pointer: coarse)");
   const visible =
     session.status === "joined" ||
@@ -181,6 +184,8 @@ export function VoiceSessionControls() {
               {t("dock.startPlayback")}
             </button>
           </div>
+        ) : joined && silentMic ? (
+          <SilentMicNotice />
         ) : notice ? (
           <div role="status" className="voice-session-notice">
             <WarningIcon size={15} />
@@ -197,6 +202,29 @@ export function VoiceSessionControls() {
         ) : null}
       </section>
     </>
+  );
+}
+
+/** The microphone is open and delivers nothing (silentMic.ts): said before
+ * anything about a Live's sound, with the way to another microphone. It
+ * goes with the first signal; "Hinweis schließen" puts it away for the
+ * call. */
+export function SilentMicNotice() {
+  const t = useT(texts);
+  return (
+    <div role="status" className="voice-session-notice">
+      <WarningIcon size={15} />
+      <span>{t("notice.micSilent")}</span>
+      <Button size="sm" onClick={() => openCallSettings("microphone")}>
+        {t("notice.chooseMic")}
+      </Button>
+      <IconButton
+        label={t("dock.dismissNotice")}
+        size="xs"
+        icon={<CloseIcon size={14} />}
+        onClick={() => dismissSilentMic()}
+      />
+    </div>
   );
 }
 
