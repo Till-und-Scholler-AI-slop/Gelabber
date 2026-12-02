@@ -11,9 +11,10 @@ use gelabber_client::Client;
 use super::{JONAS, LENA, SERVER, SOFA};
 use crate::app::{AppCtx, Nav, Session};
 use crate::images::Images;
+use crate::screens::settings::prefs;
 use crate::screens::voice::session::{Person, Picture};
 use crate::screens::voice::stage::{Kind, PicId};
-use crate::screens::voice::{call_bar, tile, window};
+use crate::screens::voice::{call_bar, quick, tile, window};
 use crate::toasts::Toasts;
 
 fn offline() -> (Client, Call) {
@@ -127,7 +128,6 @@ fn without_a_microphone_the_bar_says_why_and_retries() {
 
 /// Push-to-talk on `KeyA`, the call following the device settings.
 fn push_to_talk_on(ctx: &egui::Context, call: &Call) {
-    use crate::screens::settings::prefs;
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
         p.ptt_key = "KeyA".into();
@@ -166,7 +166,6 @@ fn key_event(logical: egui::Key, physical: Option<egui::Key>, pressed: bool) -> 
 
 /// `code` and its label as the settings store them, the call following.
 fn push_to_talk_key(ctx: &egui::Context, call: &Call, code: &str, label: &str) {
-    use crate::screens::settings::prefs;
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
         p.ptt_key = code.into();
@@ -868,7 +867,6 @@ fn only_a_room_nobody_else_is_in_asks_for_company() {
 /// kept on this device; in a call elsewhere they are that call's.
 #[test]
 fn the_room_sets_the_microphone_and_headset_to_join_with() {
-    use crate::screens::settings::prefs;
     let _config = crate::platform::paths::testing::TempConfig::new("join-toggles");
     let room =
         crate::screens::voice::session::build(&super::state(), &CallState::default(), SERVER, SOFA)
@@ -1063,6 +1061,186 @@ fn the_people_fill_the_stage_without_pictures() {
     // No pictures: no view to switch, no Kino.
     assert!(h.query_by_label("Raster").is_none());
     assert!(h.query_by_label("Kino").is_none());
+}
+
+/// Presses and lets go of the primary button at `pos`.
+fn click_at(h: &mut H, pos: egui::Pos2) {
+    h.hover_at(pos);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(2);
+    }
+}
+
+/// GEL-169: a small arrow beside the microphone and beside the headset
+/// opens the call settings, with the level the call sends.
+#[test]
+fn the_arrows_beside_microphone_and_headset_open_the_call_settings() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call.clone(), bar);
+    h.run_steps(4);
+    // Each arrow joins its button: no gap, as high, 20 wide.
+    for (button, arrow) in [
+        ("Stummschalten", "Eingabe-Einstellungen"),
+        ("Taubschalten", "Ausgabe-Einstellungen"),
+    ] {
+        let button = h.get_by_label(button).rect();
+        let arrow = h.get_by_label(arrow).rect();
+        assert_eq!(arrow.left(), button.right(), "{arrow:?} {button:?}");
+        assert_eq!((arrow.width(), arrow.height()), (20.0, button.height()));
+    }
+    // Microphone, its arrow, headset, its arrow, then the camera.
+    let lefts = [
+        "Stummschalten",
+        "Eingabe-Einstellungen",
+        "Taubschalten",
+        "Ausgabe-Einstellungen",
+        "Kamera",
+    ]
+    .map(|label| h.get_by_label(label).rect().left());
+    assert!(lefts.is_sorted(), "{lefts:?}");
+    let level = "Pegel, den die anderen hören";
+    assert!(h.query_by_label(level).is_none());
+    for arrow in ["Eingabe-Einstellungen", "Ausgabe-Einstellungen"] {
+        h.get_by_label(arrow).click();
+        h.run_steps(4);
+        // "Kamera" is there too, under the name of the bar's button.
+        for field in ["Mikrofon", "Rauschfilter", "Lautsprecher"] {
+            h.get_by_label(field);
+        }
+        h.get_by_label(level);
+        h.get_by_label("Gespräche");
+        h.get_by_label("Live-Ton");
+        h.get_by_label("Alle Audio-Einstellungen →");
+        // The same arrow closes them.
+        h.get_by_label(arrow).click();
+        h.run_steps(4);
+        assert!(h.query_by_label(level).is_none(), "{arrow} closes");
+    }
+    // Without a microphone the way to another one stays.
+    call.set_state(in_sofa(MicStatus::Unavailable));
+    h.run_steps(4);
+    let problem = h.get_by_label("Kein Mikrofon").rect();
+    assert_eq!(
+        h.get_by_label("Eingabe-Einstellungen").rect().left(),
+        problem.right()
+    );
+}
+
+/// GEL-169: the noise filter is chosen in the call settings.
+#[test]
+fn the_call_settings_choose_the_noise_filter() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call.clone(), bar);
+    h.run_steps(4);
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "enhanced");
+    h.get_by_label("Eingabe-Einstellungen").click();
+    h.run_steps(4);
+    // The select under its label: 6px apart, 37 high.
+    let label = h.get_by_label("Rauschfilter").rect();
+    click_at(&mut h, pos2(label.center().x, label.bottom() + 6.0 + 18.0));
+    h.run_steps(4);
+    for mode in [
+        "Verbesserte Sprache: Standard",
+        "Verbesserte Sprache: Stark",
+        "WebRTC-Filter",
+    ] {
+        h.get_by_label(mode);
+    }
+    h.get_by_label("Original / Musik").click();
+    h.run_steps(4);
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "original");
+    // The settings stay open for the next change.
+    h.get_by_label("Rauschfilter");
+}
+
+/// GEL-169: before a call the settings keep to what fits under their gear
+/// in a small window; the noise filter comes with the call, as the level.
+#[test]
+fn before_a_call_the_settings_have_no_noise_filter() {
+    let (client, call) = offline();
+    let gear = Rect::from_min_size(pos2(600.0, 300.0), vec2(36.0, 36.0));
+    let mut h = harness(client, call, move |ui, app| {
+        let response = ui.allocate_rect(gear, egui::Sense::click());
+        quick::button(ui, app, response, gear);
+    });
+    quick::open_at(&h.ctx, gear);
+    h.run_steps(4);
+    for field in ["Mikrofon", "Lautsprecher", "Kamera", "Gespräche"] {
+        h.get_by_label(field);
+    }
+    assert!(h.query_by_label("Rauschfilter").is_none());
+}
+
+/// GEL-169: a microphone that sends no sound is said in a row of the bar,
+/// with the way to another one; put away, it stays away.
+#[test]
+fn a_silent_microphone_is_said_in_the_bar_with_the_way_to_another() {
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.mic_silent = true;
+    // Said before anything about a Live's sound.
+    state.live = true;
+    state.live_sound = LiveSound::Ended;
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), wide_bar);
+    h.run_steps(4);
+    let text = "Dein Mikrofon sendet keinen Ton.";
+    let notice = h.get_by_label(text).rect();
+    assert!(
+        h.query_by_label_contains("Live-Ton wurde beendet")
+            .is_none()
+    );
+    let leave = h.get_by_label("Verlassen").rect();
+    let choose = h.get_by_label("Mikrofon wählen").rect();
+    let close = h.get_by_label("Hinweis schließen").rect();
+    // A row under the controls: the words, the action, then the close.
+    assert!(notice.top() >= leave.bottom() + 6.0, "{notice:?} {leave:?}");
+    assert_eq!(choose.height(), 32.0);
+    assert!(
+        notice.right() <= choose.left() - 8.0,
+        "{notice:?} {choose:?}"
+    );
+    assert_eq!(choose.right(), close.left() - 8.0);
+    assert!(choose.bottom() <= 800.0 - 8.0, "{choose:?}");
+
+    // "Mikrofon wählen" opens the call settings at the microphone's arrow.
+    let level = "Pegel, den die anderen hören";
+    assert!(h.query_by_label(level).is_none());
+    h.get_by_label("Mikrofon wählen").click();
+    h.run_steps(4);
+    let arrow = h.get_by_label("Eingabe-Einstellungen").rect();
+    let field = h.get_by_label("Rauschfilter").rect();
+    assert!(
+        field.bottom() < arrow.top() && field.right() <= arrow.right(),
+        "{field:?} {arrow:?}"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Rauschfilter").is_none());
+
+    // Put away, it is gone for the call, and the next notice has its turn.
+    h.get_by_label("Hinweis schließen").click();
+    h.run_steps(4);
+    assert!(!call.state().mic_silent);
+    assert!(h.query_by_label(text).is_none());
+    h.get_by_label("Der Live-Ton wurde beendet. Das Video läuft weiter.");
+
+    // In English.
+    call.set_state(state);
+    let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    h.run_steps(4);
+    h.get_by_label("Your microphone sends no sound.");
+    h.get_by_label("Choose microphone");
+    h.get_by_label("Input settings");
+    h.get_by_label("Output settings");
 }
 
 /// The call bar has no settings gear; the connection's bars and word are

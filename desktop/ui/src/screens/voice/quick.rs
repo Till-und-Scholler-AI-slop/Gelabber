@@ -1,7 +1,8 @@
-//! The voice room gear's quick settings (voice/QuickCallSettings.tsx,
-//! room.css `.voice-quick`): microphone, speaker and camera, the two
+//! The quick call settings (voice/QuickCallSettings.tsx, room.css
+//! `.voice-quick`): microphone, noise filter, speaker and camera, the two
 //! volumes, voice activation or push-to-talk, and the way to Settings →
-//! Audio. Width 312.
+//! Audio. Width 312. They open from the voice room's gear before a call
+//! and from the arrows beside the call bar's microphone and headset in it.
 
 use egui::{Id, Rect, Response, Sense, Ui, UiBuilder, vec2};
 use gelabber_call::{CallStatus, Device, MicStatus, logic};
@@ -25,7 +26,14 @@ fn open_id() -> Id {
     Id::unique("gelabber-voice-quick-open")
 }
 
-/// Opens and closes the popover from the gear `response` at `anchor`.
+/// Opens the popover at `anchor`, the rect of a control that calls
+/// [`button`] (the call bar's "Mikrofon wählen" at the microphone's arrow).
+pub fn open_at(ctx: &egui::Context, anchor: Rect) {
+    ctx.data_mut(|d| d.insert_temp(open_id(), Some(anchor)));
+}
+
+/// Opens and closes the popover from the gear or arrow `response` at
+/// `anchor`.
 pub fn button(ui: &mut Ui, app: &mut AppCtx, response: Response, anchor: Rect) {
     let ctx = ui.ctx().clone();
     let open: Option<Rect> = ctx.data(|d| d.get_temp(open_id())).flatten();
@@ -190,7 +198,8 @@ fn content(ui: &mut Ui, app: &mut AppCtx) -> bool {
         ui.spacing_mut().item_spacing.y = 0.0;
         let label = |ui: &mut Ui, s: &str| {
             let b = Block::single(ui, s, text::META.weight(600.0), c.muted);
-            let (r, _) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
+            let (r, response) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, s));
             b.paint(ui.painter(), r.min);
             ui.add_space(6.0);
         };
@@ -224,6 +233,17 @@ fn content(ui: &mut Ui, app: &mut AppCtx) -> bool {
                 egui::WidgetInfo::labeled(egui::Role::Meter, true, texts::quick_send_level())
             });
             ctx.request_repaint_after(logic::SPEAKING_POLL);
+        }
+        // In a call only, as the level: before one the popover hangs under
+        // its gear, where one more field would not fit a small window.
+        if joined {
+            ui.add_space(14.0);
+            label(ui, texts::quick_noise_filter());
+            let filters: Vec<(String, String)> = crate::screens::settings::media::PROCESSING_MODES
+                .iter()
+                .map(|(mode, name, _)| ((*mode).to_owned(), name().to_owned()))
+                .collect();
+            controls::select(ui, "quick-filter", &filters, &mut p.processing_mode);
         }
         ui.add_space(14.0);
         label(ui, texts::output_speaker());

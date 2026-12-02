@@ -268,6 +268,8 @@ crate::strings! {
         | "All audio settings →";
     quick_send_level = "Pegel, den die anderen hören"
         | "Level the others hear";
+    quick_noise_filter = "Rauschfilter"
+        | "Noise filter";
 
     // The desktop app's own.
     devices_system_default = "Systemstandard" | "System default";

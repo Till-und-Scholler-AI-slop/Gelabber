@@ -36,6 +36,10 @@ crate::strings! {
         | "Deafened";
     controls_ptt_badge = "PTT"
         | "PTT";
+    controls_input_settings = "Eingabe-Einstellungen"
+        | "Input settings";
+    controls_output_settings = "Ausgabe-Einstellungen"
+        | "Output settings";
     controls_camera = "Kamera"
         | "Camera";
     controls_camera_on = "Kamera einschalten"
@@ -144,6 +148,10 @@ crate::strings! {
         | "The Live audio has ended. The video keeps going.";
     notice_sound_next_live = "Ton ab dem nächsten Live."
         | "Sound from your next Live.";
+    notice_mic_silent = "Dein Mikrofon sendet keinen Ton."
+        | "Your microphone sends no sound.";
+    notice_choose_mic = "Mikrofon wählen"
+        | "Choose microphone";
     announce_lost = "Verbindung verloren"
         | "Connection lost";
     announce_disconnected = "Getrennt"

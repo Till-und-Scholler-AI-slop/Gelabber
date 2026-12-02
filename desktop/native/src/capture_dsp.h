@@ -6,6 +6,7 @@
 #pragma once
 
 #include "input_gate.h"
+#include "signal_level.h"
 #include "strong_filter.h"
 
 #include <atomic>
@@ -45,6 +46,10 @@ namespace gelabber
 		// 0..100 like the web client's meter: min(100, round(RMS * 350)).
 		int raw{ 0 };
 		int processed{ 0 };
+		// The same window before RNNoise and gain, in dB of full scale
+		// around its mean (signal_level.h): tells a quiet room from a
+		// device that delivers nothing, which `raw` rounds to 0 alike.
+		float rawDb{ kSignalSilenceDb };
 		bool clipping{ false };
 		// RNNoise ran on the last block (needs 48 kHz, 10 ms blocks).
 		bool denoised{ false };
@@ -106,6 +111,8 @@ namespace gelabber
 		InputGate gate;
 		StrongFilter strong;
 		double rawSum{ 0 };
+		// The samples themselves, for the mean `rawDb` leaves out.
+		double rawOffset{ 0 };
 		double processedSum{ 0 };
 		uint64_t samples{ 0 };
 		int windowFrames{ 0 };
@@ -113,6 +120,7 @@ namespace gelabber
 		bool windowClipping{ false };
 
 		std::atomic<int> rawLevel{ 0 };
+		std::atomic<float> rawDb{ kSignalSilenceDb };
 		std::atomic<int> processedLevel{ 0 };
 		std::atomic<bool> clipping{ false };
 		std::atomic<bool> denoised{ false };

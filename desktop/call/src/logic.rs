@@ -758,6 +758,132 @@ impl Speaking {
     }
 }
 
+// ----------------------------------------------------- silent microphone
+
+/// The product rule (GEL-169, `SILENT_MIC_MS`): this long without a signal
+/// while it would be missed, and the call bar says so.
+pub const SILENT_MIC: Duration = Duration::from_secs(8);
+/// Below this the capture carries no signal (`SILENT_MIC_LEVEL`, as dB of
+/// full scale): a device that is switched off delivers zeros, at most its
+/// converter's last bit or an echo canceller's comfort noise (-90 dBFS and
+/// below); a microphone in a quiet room stays well above.
+pub const SILENT_MIC_FLOOR_DB: f64 = -80.0;
+/// Two samples further apart than this say nothing about the time between
+/// them.
+const SILENT_MIC_MAX_STEP: Duration = Duration::from_secs(1);
+
+/// The capture's level in dB of full scale before filter and gate
+/// (`inputDb` of `gm_audio_levels`), if the core reports it.
+pub fn input_db(levels: &Value) -> Option<f64> {
+    levels.get("inputDb")?.as_f64()
+}
+
+/// One look at the own microphone and the call around it.
+#[derive(Clone, Copy, Debug)]
+pub struct SilentMicSample<'a> {
+    /// The capture's level before filter and gate; `None` where it cannot
+    /// be measured right now.
+    pub level_db: Option<f64>,
+    /// The device the capture comes from; `None` while there is none to
+    /// ask, which changes nothing.
+    pub device: Option<&'a str>,
+    /// Muted or deafened.
+    pub muted: bool,
+    /// Push-to-talk holds the microphone closed between words.
+    pub push_to_talk: bool,
+    pub mic: crate::MicStatus,
+    /// Nobody else is in the call.
+    pub alone: bool,
+    /// Someone else speaks.
+    pub others_speak: bool,
+}
+
+impl SilentMicSample<'_> {
+    /// The microphone is meant to send: unmuted, captured, and not held
+    /// closed by push-to-talk.
+    fn open(&self) -> bool {
+        !self.muted
+            && !self.push_to_talk
+            && self.mic == crate::MicStatus::Live
+            && self.device.is_some()
+    }
+
+    /// Its silence would be missed: someone else speaks, or nobody else is
+    /// in the call.
+    fn missed(&self) -> bool {
+        self.alone || self.others_speak
+    }
+}
+
+/// Whether the notice of a microphone that sends no sound shows, sample by
+/// sample (web `createSilentMicDetector`). One per call; all time comes in
+/// with the samples.
+#[derive(Debug, Default)]
+pub struct SilentMic {
+    device: Option<String>,
+    quiet: Duration,
+    /// The last silent sample that counted, to measure the next one from.
+    last: Option<Instant>,
+    raised: bool,
+    /// The notice came and went on this device: it stays away.
+    done: bool,
+}
+
+impl SilentMic {
+    pub fn note(&mut self, sample: SilentMicSample<'_>, now: Instant) -> bool {
+        if let Some(device) = sample.device
+            && self.device.as_deref() != Some(device)
+        {
+            *self = Self {
+                device: Some(device.to_owned()),
+                ..Self::default()
+            };
+        }
+        if !sample.open() {
+            // Muted or push-to-talk: nothing to say, and the count starts over.
+            self.quiet = Duration::ZERO;
+            self.last = None;
+            self.raised = false;
+            return false;
+        }
+        let Some(level) = sample.level_db else {
+            self.last = None;
+            return self.raised;
+        };
+        if level >= SILENT_MIC_FLOOR_DB {
+            self.quiet = Duration::ZERO;
+            self.last = None;
+            if self.raised {
+                self.raised = false;
+                self.done = true;
+            }
+            return false;
+        }
+        if self.done || self.raised {
+            return self.raised;
+        }
+        if !sample.missed() {
+            // Nobody speaks: the count waits.
+            self.last = None;
+            return false;
+        }
+        if let Some(last) = self.last {
+            self.quiet += now.saturating_duration_since(last).min(SILENT_MIC_MAX_STEP);
+        }
+        self.last = Some(now);
+        self.raised = self.quiet >= SILENT_MIC;
+        self.raised
+    }
+
+    /// "Hinweis schließen": gone for this call and device.
+    pub fn dismiss(&mut self) {
+        if self.raised {
+            self.raised = false;
+            self.done = true;
+        }
+    }
+}
+
 /// The fake microphone as the web's parity shots meet it in Chromium: its
 /// fake capture device beeps every 500 ms (sine peak about 0.65 after
 /// processing), and the page reads it as libwebrtc's send level.
@@ -1444,6 +1570,173 @@ mod tests {
             speaking.note(user, fake_beep_level(origin, now), now);
             assert_eq!(speaking.speaking(now), vec![user], "poll {poll}");
         }
+    }
+
+    /// A detector on a clock the test moves: `run` feeds one sample every
+    /// 120 ms for `time` and returns what the last one said. It starts
+    /// alone in a call with a microphone that delivers nothing.
+    struct Silence {
+        mic: SilentMic,
+        now: Instant,
+        sample: SilentMicSample<'static>,
+    }
+
+    const SILENT_STEP: Duration = Duration::from_millis(120);
+    const DEAD: Option<f64> = Some(-100.0);
+    const ROOM: Option<f64> = Some(SILENT_MIC_FLOOR_DB + 10.0);
+
+    impl Silence {
+        fn new() -> Self {
+            Self {
+                mic: SilentMic::default(),
+                now: Instant::now(),
+                sample: SilentMicSample {
+                    level_db: DEAD,
+                    device: Some("headset"),
+                    muted: false,
+                    push_to_talk: false,
+                    mic: crate::MicStatus::Live,
+                    alone: true,
+                    others_speak: false,
+                },
+            }
+        }
+
+        fn run(&mut self, time: Duration) -> bool {
+            let mut raised = false;
+            let mut passed = Duration::ZERO;
+            while passed < time {
+                passed += SILENT_STEP;
+                self.now += SILENT_STEP;
+                raised = self.mic.note(self.sample, self.now);
+            }
+            raised
+        }
+    }
+
+    #[test]
+    fn a_silent_microphone_is_noticed_after_eight_seconds() {
+        let mut s = Silence::new();
+        // The product rule itself, not the constant.
+        assert!(
+            !s.run(Duration::from_secs(8) - SILENT_STEP),
+            "not before 8 s"
+        );
+        assert!(s.run(2 * SILENT_STEP), "after 8 s");
+    }
+
+    #[test]
+    fn the_notice_goes_with_a_signal_and_stays_away_until_the_device_changes() {
+        let mut s = Silence::new();
+        assert!(s.run(SILENT_MIC + SILENT_STEP));
+        s.sample.level_db = ROOM;
+        assert!(!s.run(SILENT_STEP), "a signal takes it away");
+        s.sample.level_db = DEAD;
+        assert!(!s.run(3 * SILENT_MIC), "not again in this call");
+        // No capture to ask for its device changes nothing.
+        s.sample.device = None;
+        s.run(SILENT_STEP);
+        s.sample.device = Some("headset");
+        assert!(!s.run(2 * SILENT_MIC), "the same device again");
+        s.sample.device = Some("webcam");
+        assert!(!s.run(SILENT_MIC - SILENT_STEP));
+        assert!(s.run(2 * SILENT_STEP), "another device, also dead");
+    }
+
+    #[test]
+    fn a_quiet_room_is_no_silent_microphone() {
+        let mut s = Silence::new();
+        for _ in 0..4 {
+            s.sample.level_db = DEAD;
+            assert!(!s.run(SILENT_MIC - 2 * SILENT_STEP));
+            // Room noise, far below speech.
+            s.sample.level_db = Some(-70.0);
+            assert!(!s.run(SILENT_STEP));
+        }
+    }
+
+    #[test]
+    fn a_converters_last_bit_is_no_signal() {
+        let mut s = Silence::new();
+        s.sample.level_db = Some(-90.0);
+        assert!(s.run(SILENT_MIC + SILENT_STEP));
+    }
+
+    #[test]
+    fn with_others_in_the_call_silence_counts_only_while_one_of_them_speaks() {
+        let mut s = Silence::new();
+        s.sample.alone = false;
+        s.sample.others_speak = true;
+        assert!(!s.run(SILENT_MIC / 2));
+        // Nobody speaks: the count waits, however long.
+        s.sample.others_speak = false;
+        assert!(!s.run(10 * SILENT_MIC));
+        s.sample.others_speak = true;
+        assert!(!s.run(SILENT_MIC / 2 - 2 * SILENT_STEP));
+        assert!(s.run(4 * SILENT_STEP));
+    }
+
+    #[test]
+    fn push_to_talk_and_a_missing_microphone_are_no_silent_microphone() {
+        let mut s = Silence::new();
+        s.sample.push_to_talk = true;
+        assert!(!s.run(3 * SILENT_MIC), "push-to-talk");
+        s.sample.push_to_talk = false;
+        for mic in [crate::MicStatus::Unavailable, crate::MicStatus::Denied] {
+            s.sample.mic = mic;
+            assert!(!s.run(3 * SILENT_MIC), "{mic:?}");
+        }
+        s.sample.mic = crate::MicStatus::Live;
+        assert!(!s.run(SILENT_MIC - SILENT_STEP), "the count starts over");
+        assert!(s.run(2 * SILENT_STEP));
+    }
+
+    #[test]
+    fn a_muted_microphone_says_nothing_and_starts_over() {
+        let mut s = Silence::new();
+        s.sample.muted = true;
+        assert!(!s.run(3 * SILENT_MIC));
+        s.sample.muted = false;
+        assert!(!s.run(SILENT_MIC - SILENT_STEP));
+        assert!(s.run(2 * SILENT_STEP));
+        // Muting takes the notice away; the microphone is still dead after.
+        s.sample.muted = true;
+        assert!(!s.run(SILENT_STEP));
+        s.sample.muted = false;
+        assert!(!s.run(SILENT_MIC - SILENT_STEP));
+        assert!(s.run(2 * SILENT_STEP));
+    }
+
+    #[test]
+    fn time_nobody_measured_is_no_silence() {
+        let mut s = Silence::new();
+        s.run(SILENT_STEP);
+        // The poll stood still for a minute.
+        s.now += Duration::from_secs(60);
+        assert!(!s.run(SILENT_STEP));
+        // A capture that delivers no block is no silence either.
+        s.sample.level_db = None;
+        assert!(!s.run(3 * SILENT_MIC));
+    }
+
+    #[test]
+    fn a_dismissed_notice_stays_away_until_the_device_changes() {
+        let mut s = Silence::new();
+        assert!(s.run(SILENT_MIC + SILENT_STEP));
+        s.mic.dismiss();
+        assert!(!s.run(2 * SILENT_MIC));
+        s.sample.device = Some("webcam");
+        assert!(s.run(SILENT_MIC + SILENT_STEP));
+    }
+
+    #[test]
+    fn the_capture_level_is_read_where_the_core_reports_it() {
+        assert_eq!(
+            input_db(&json!({"input": 0, "inputDb": -72.5})),
+            Some(-72.5)
+        );
+        // No such level: nothing to hold against the floor.
+        assert_eq!(input_db(&json!({"input": 0})), None);
     }
 
     #[test]

@@ -133,7 +133,9 @@ GM_API int gm_audio_configure(gm_engine* engine, const char* options_json);
  * The mode and gain apply engine-wide, also to a microphone sending. */
 GM_API int gm_audio_monitor(gm_engine* engine, const char* options_json);
 /* Microphone meters while capture runs, 0..100 like the web client's:
- * {"input": before RNNoise and gain, "processed": as sent, "clipping": bool,
+ * {"input": before RNNoise and gain, "inputDb": the same window in dB of
+ *  full scale around its mean (-100 = nothing at all; "input" rounds a quiet
+ *  room to 0 too), "processed": as sent, "clipping": bool,
  *  "denoised": bool (RNNoise ran; also in "strong", for the gate),
  *  "filter": "off|standard|strong" (whose output the last block carries:
  *  RNNoise's is "standard", also in "strong" until DeepFilterNet3 is ready or

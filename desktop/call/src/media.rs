@@ -158,6 +158,7 @@ pub(crate) fn join(inner: &Arc<Inner>, server: Uuid, channel: Uuid, mute: bool) 
         channel,
         me,
         fake: crate::fake_media(),
+        fake_silent: crate::fake_silent_mic(),
         st: Mutex::new(St {
             awaiting_join: true,
             sound_on_join: !same,
@@ -543,6 +544,12 @@ pub(crate) fn retry_microphone(inner: &Arc<Inner>) {
     }
 }
 
+pub(crate) fn dismiss_silent_mic(inner: &Arc<Inner>) {
+    if let Some(session) = inner.media.current() {
+        session.st.lock().silent_mic.dismiss();
+    }
+}
+
 /// How often the microphone test reads the meters (`POLL_MS`).
 const MIC_TEST_POLL: Duration = Duration::from_millis(80);
 /// A capture that delivers no block for this long has failed (`STALL_MS`).
@@ -830,6 +837,8 @@ struct St {
     recovery_token: u64,
     speaking: logic::Speaking,
     speaking_now: HashSet<Uuid>,
+    /// Whether the open microphone delivers a signal, for this call.
+    silent_mic: logic::SilentMic,
     mic_blocks: Option<u64>,
     /// The fake microphone's first beep.
     beep_origin: Option<Instant>,
@@ -851,6 +860,8 @@ pub(crate) struct Session {
     channel: Uuid,
     me: Uuid,
     fake: bool,
+    /// Fake media's microphone delivers no signal (`fake_silent_mic`).
+    fake_silent: bool,
     st: Mutex<St>,
     stopped: AtomicBool,
     /// Held while the microphone's track flag is decided and set.
@@ -2684,6 +2695,9 @@ impl Session {
         let now = Instant::now();
         let (muted, deafened) = inner.read(|s| (s.muted, s.deafened));
         let mut levels: Vec<(Uuid, f64)> = Vec::new();
+        // The capture before filter and gate, in dB, for the notice of a
+        // microphone that sends no sound; `None` while nothing measures it.
+        let mut input_db: Option<f64> = None;
         let sending = !muted && !deafened && inner.gate_open();
         if !sending {
             inner.write(|s| {
@@ -2697,7 +2711,13 @@ impl Session {
             let mut st = self.st.lock();
             let origin = *st.beep_origin.get_or_insert(now);
             if sending && st.mic.is_some() {
-                levels.push((self.me, logic::fake_beep_level(origin, now)));
+                if self.fake_silent {
+                    input_db = Some(-100.0);
+                } else {
+                    let level = logic::fake_beep_level(origin, now);
+                    input_db = Some(20.0 * level.max(1e-5).log10());
+                    levels.push((self.me, level));
+                }
             }
         } else if sending && let Ok(meters) = engine.audio_levels() {
             let gate = logic::gate_levels(&meters);
@@ -2708,6 +2728,8 @@ impl Session {
             });
             let blocks = meters["blocks"].as_u64().unwrap_or(0);
             let moved = self.st.lock().mic_blocks.replace(blocks) != Some(blocks);
+            // A capture that delivers no block says nothing about its device.
+            input_db = logic::input_db(&meters).filter(|_| moved);
             levels.push((
                 self.me,
                 logic::Speaking::level(meters["processed"].as_f64().unwrap_or(0.0), moved),
@@ -2754,6 +2776,31 @@ impl Session {
             }
             st.speaking.speaking(now).into_iter().collect()
         };
+        // The own microphone, open and without a signal (`logic::SilentMic`).
+        let push_to_talk = inner.settings().push_to_talk;
+        let (mic, device, alone) = inner.read(|s| {
+            (
+                s.mic,
+                s.mic_input.clone(),
+                !s.participants.iter().any(|p| !p.me),
+            )
+        });
+        let silent = self.st.lock().silent_mic.note(
+            logic::SilentMicSample {
+                level_db: input_db,
+                device: device.as_deref(),
+                muted: muted || deafened,
+                push_to_talk,
+                mic,
+                alone,
+                others_speak: speaking.iter().any(|user| *user != self.me),
+            },
+            now,
+        );
+        // A call that ended meanwhile has put its notice away.
+        if self.live() {
+            inner.write(|s| s.mic_silent = silent);
+        }
         let changed = {
             let mut st = self.st.lock();
             let changed = st.speaking_now != speaking;
@@ -4123,6 +4170,7 @@ mod tests {
             channel: Uuid::new_v4(),
             me: Uuid::new_v4(),
             fake: true,
+            fake_silent: false,
             st: Mutex::new(St::default()),
             stopped: AtomicBool::new(false),
             gating: Mutex::new(()),
