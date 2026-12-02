@@ -51,14 +51,37 @@ chat creates of others, level and mute from the unread row or the settings,
 only while the window is not in front (unfocused, minimized or in the tray),
 the device setting "desktopNotify", live messages only (30 s on the server
 clock), one per conversation in 5 s, each message once. The title is
-`Anna · #kanal` (`hat dich erwähnt` for a mention), or only
-`Neue Nachricht von Anna` while the account hides content (unknown counts as
-hidden). Tags are `gelabber:<user>:<channel>`: reading the conversation,
-signing out and switching on "Inhalt verbergen" take them down. A click
-shows the window and opens `/s/…/c/…` or `/d/…`. A direct message while the
-window is away asks for attention (taskbar flash, urgent hint). The message
-sound goes through `Call::play_sound(Sound::Message)`, once per burst, not
-while deafened, only with "messageSound".
+`Anna · #kanal · Server` (`hat dich erwähnt` for a mention; a direct message
+is `Anna · Direktnachricht`), or only `Neue Nachricht von Anna` while the
+account hides content (unknown counts as hidden). Tags are
+`gelabber:<user>:<channel>`: reading the conversation, signing out and
+switching on "Inhalt verbergen" take them down. A click shows the window and
+opens `/s/…/c/…` or `/d/…`. A direct message while the window is away asks
+for attention (taskbar flash, urgent hint).
+
+A notification that replaces an older one of its conversation starts with
+`3 neue Nachrichten` (GEL-201). The count starts again once the conversation
+is read, the notification is clicked or dismissed (`Report::Closed`), or the
+service dropped it: a service that keeps no expired notification (mako)
+counts only what arrives while one still shows.
+
+The sender's picture (`notify/picture.rs`): an avatar this server stores
+(`/api/avatars/…`) is fetched through the session, scaled to 96 px and kept;
+the notice waits up to 2 s for it and shows without one after that. A
+linked avatar on another host is never fetched for a notification. With the
+content hidden the picture stays: it says no more than the name. Linux
+sends the pixels as the `image-data` hint; a Windows toast takes a file, a
+PNG in `%TEMP%\io.github.till-und-scholler-ai-slop.gelabber-notify`
+(emptied at the start and the end of the app), as `appLogoOverride`.
+
+The message sound goes through `Call::play_sound(Sound::Message)`, once per
+burst, not while deafened, only with "messageSound". It plays with a shown
+notification, and while the window is in front (GEL-201) with the popup of
+a direct message or mention in another conversation ("messageToasts" on,
+and no other client of the account shows that conversation). The
+conversation being read is silent unless "openConversationSound" ("Ton für
+die geöffnete Unterhaltung", off by default) is on; then any message there
+plays it.
 
 Linux uses `org.freedesktop.Notifications` through zbus, Windows toasts
 through WinRT (from the Tauri app's code). Without a service the app runs

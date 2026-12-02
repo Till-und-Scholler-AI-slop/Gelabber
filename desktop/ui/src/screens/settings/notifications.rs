@@ -43,14 +43,24 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         false,
         texts::alerts_desktop_app_note(),
     );
-    let off = !p.desktop_notify;
+    // The cue goes with the popup too (GEL-201), so it does not hang on the
+    // system notifications.
     controls::switch_row(
         ui,
         "message-sound",
         texts::alerts_sound(),
         Some(texts::alerts_sound_hint()),
         &mut p.message_sound,
-        off,
+        false,
+    );
+    let silent = !p.message_sound;
+    controls::switch_row(
+        ui,
+        "open-conversation-sound",
+        texts::alerts_open_sound(),
+        Some(texts::alerts_open_sound_hint()),
+        &mut p.open_conversation_sound,
+        silent,
     );
     if p != before {
         prefs::update(&ctx, |x| *x = p);

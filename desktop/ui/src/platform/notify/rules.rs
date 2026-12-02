@@ -93,6 +93,24 @@ pub fn wants_desktop(enabled: bool, in_front: bool, own: bool) -> bool {
     enabled && !in_front && !own
 }
 
+/// `messageSoundInFront` (GEL-201): the cue while the window is in front,
+/// where no system notification shows. With the popup of a direct message
+/// or mention (`addressed`), unless another client of the account shows
+/// the conversation; for the conversation being read only where the switch
+/// `openConversationSound` asks for it.
+pub fn sound_in_front(
+    reading: bool,
+    open_sound: bool,
+    toasts: bool,
+    addressed: bool,
+    elsewhere: bool,
+) -> bool {
+    if reading {
+        return open_sound;
+    }
+    toasts && addressed && !elsewhere
+}
+
 /// The web's `announcedElsewhere`, from the app's side: a client of the
 /// account shows the conversation in front, so no client announces it
 /// (GEL-125). The app is the native client itself, so `native` says nothing
@@ -642,5 +660,21 @@ mod tests {
         assert!(!wants_desktop(true, true, false));
         assert!(!wants_desktop(true, false, true));
         assert!(!wants_desktop(false, false, false));
+    }
+
+    // notify.test.ts "the cue without a system notification".
+    #[test]
+    fn in_front_the_cue_goes_with_the_popup_or_the_open_conversation() {
+        // Another conversation: a direct message or mention, with the popup.
+        assert!(sound_in_front(false, false, true, true, false));
+        assert!(!sound_in_front(false, false, true, false, false));
+        assert!(!sound_in_front(false, false, false, true, false));
+        // Another client of the account shows it: that one is looked at.
+        assert!(!sound_in_front(false, false, true, true, true));
+        // The conversation being read: only where asked for, then any message.
+        assert!(!sound_in_front(true, false, true, true, false));
+        assert!(sound_in_front(true, true, false, false, false));
+        // The switch for the open conversation says nothing about others.
+        assert!(!sound_in_front(false, true, true, false, false));
     }
 }

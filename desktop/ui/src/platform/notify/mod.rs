@@ -5,6 +5,7 @@
 
 #[cfg(target_os = "linux")]
 mod dbus;
+pub mod picture;
 pub mod rules;
 #[cfg(windows)]
 mod toast;
@@ -17,6 +18,7 @@ use gelabber_client::{Client, EventFrame, EventKind, EventTap, State};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
+use picture::{Lookup, Picture, Pictures};
 use rules::{Dedupe, Pacing, Setting};
 
 /// Longest tag and text, as the Tauri app's notify.rs capped them.
@@ -30,6 +32,8 @@ pub struct Notice {
     pub tag: String,
     pub title: String,
     pub body: String,
+    /// The sender's avatar, where the service shows one (GEL-201).
+    pub picture: Option<Arc<Picture>>,
 }
 
 impl Notice {
@@ -45,6 +49,7 @@ impl Notice {
             tag,
             title: cut(title),
             body: cut(body),
+            picture: None,
         })
     }
 }
@@ -58,6 +63,10 @@ pub enum Report {
         tag: String,
         activation: Option<String>,
     },
+    /// The notification with this tag is gone without a click (dismissed,
+    /// or expired from a service that keeps none): the next one of its
+    /// conversation replaces nothing.
+    Closed { tag: String },
 }
 
 pub type Callback = Arc<dyn Fn(Report) + Send + Sync>;
@@ -114,20 +123,29 @@ pub fn escape_xml(text: &str) -> String {
 }
 
 /// A toast's template (Windows): bold title, the text below, silent.
-pub fn toast_xml(title: &str, body: &str) -> String {
+/// `picture` (a `file:` URL) takes the place of the app's logo, round as
+/// an avatar.
+pub fn toast_xml(title: &str, body: &str, picture: Option<&str>) -> String {
     let body = if body.is_empty() {
         String::new()
     } else {
         format!("<text>{}</text>", escape_xml(body))
     };
+    let picture = picture.map_or_else(String::new, |src| {
+        format!(
+            r#"<image placement="appLogoOverride" hint-crop="circle" src="{}"/>"#, // i18n-ok
+            escape_xml(src)
+        )
+    });
     format!(
         concat!(
             r#"<toast><visual><binding template="ToastGeneric">"#,
-            r#"<text hint-maxLines="2">{}</text>{}"#,
+            r#"<text hint-maxLines="2">{}</text>{}{}"#,
             r#"</binding></visual><audio silent="true"/></toast>"#
         ),
         escape_xml(title),
-        body
+        body,
+        picture
     )
 }
 
@@ -164,7 +182,9 @@ pub struct Outcome {
     /// A direct message while the window is not in front: the taskbar
     /// button flashes (`requestDesktopAttention`).
     pub attention: bool,
-    /// A notification was shown: the message cue plays once for a burst.
+    /// A notification was shown, or in front the popup of a direct message
+    /// or mention, or a message in the open conversation where that is
+    /// asked for (GEL-201): the message cue plays once for a burst.
     pub sound: bool,
     /// A Live notice was shown: its cue plays (`playLiveSound`), never
     /// into a deafened call.
@@ -177,6 +197,10 @@ pub struct Context {
     /// Focused, not minimized and not hidden in the tray.
     pub in_front: bool,
     pub desktop_enabled: bool,
+    /// The `messageToasts` switch: the popup the cue goes with in front.
+    pub toasts: bool,
+    /// The `openConversationSound` switch.
+    pub open_sound: bool,
     pub now_ms: i64,
     pub server_now: DateTime<Utc>,
     /// The voice channel this device's call is in, `(server, channel)`.
@@ -184,12 +208,27 @@ pub struct Context {
     pub deafened: bool,
 }
 
+/// A notice that waits for its sender's picture.
+struct Waiting {
+    notice: Notice,
+    path: String,
+    avatar: String,
+    /// It shows without the picture from here on.
+    until_ms: i64,
+}
+
 pub struct Notifier {
     backend: Option<Arc<dyn Backend>>,
     inbox: Arc<Mutex<Vec<EventFrame>>>,
     clicks: Arc<Mutex<Vec<Report>>>,
+    repaint: Arc<dyn Fn() + Send + Sync>,
     /// tag → (account, conversation path) of what was shown.
     targets: HashMap<String, (Uuid, String)>,
+    /// tag → the messages its standing notification replaced, itself
+    /// included: from the second on the text starts with their number.
+    counts: HashMap<String, u32>,
+    pictures: Pictures,
+    waiting: Vec<Waiting>,
     account: Option<Uuid>,
     dedupe: Dedupe,
     pacing: Pacing,
@@ -212,15 +251,20 @@ impl Notifier {
     ) -> Self {
         let clicks: Arc<Mutex<Vec<Report>>> = Arc::default();
         let sink = clicks.clone();
+        let wake = repaint.clone();
         let backend = backend(Arc::new(move |report| {
             sink.lock().push(report);
-            repaint();
+            wake();
         }));
         Self {
             backend,
             inbox: Arc::default(),
             clicks,
+            repaint,
             targets: HashMap::new(),
+            counts: HashMap::new(),
+            pictures: Pictures::default(),
+            waiting: Vec::new(),
             account: None,
             dedupe: Dedupe::default(),
             pacing: Pacing::default(),
@@ -255,7 +299,38 @@ impl Notifier {
     /// One pass on the UI thread.
     pub fn frame(&mut self, client: &Client, cx: Context) -> Outcome {
         let state = client.state();
-        self.pass(&state, cx)
+        let out = self.pass(&state, cx);
+        for url in self.pictures.take_wanted() {
+            self.fetch(client, url);
+        }
+        out
+    }
+
+    /// Fetches an avatar through the session and wakes the UI thread once
+    /// it is decoded, for the notice that waits for it.
+    fn fetch(&self, client: &Client, url: String) {
+        let http = client.http().clone();
+        let (pictures, repaint) = (self.pictures.clone(), self.repaint.clone());
+        client.spawn(async move {
+            let bytes = http
+                .bytes(&url, gelabber_client::Download::Image)
+                .await
+                .ok();
+            // Decoding is not for the two runtime workers.
+            let decode = {
+                let (pictures, url) = (pictures.clone(), url.clone());
+                move || {
+                    pictures.settle(&url, bytes.as_deref());
+                    repaint();
+                }
+            };
+            let spawned = std::thread::Builder::new()
+                .name("gelabber-notify-picture".into())
+                .spawn(decode);
+            if spawned.is_err() {
+                pictures.settle(&url, None);
+            }
+        });
     }
 
     fn pass(&mut self, state: &State, cx: Context) -> Outcome {
@@ -269,19 +344,28 @@ impl Notifier {
                 backend.close(&rules::tag_of(old, None), true);
             }
             self.targets.retain(|_, (user, _)| Some(*user) == me);
+            self.counts.clear();
+            self.waiting.clear();
             self.account = me;
             self.dedupe = Dedupe::default();
             self.pacing = Pacing::default();
             self.silenced = None;
             self.hid_content = false;
         }
-        for Report::Clicked { tag, .. } in clicks {
-            out.focus = true;
-            if let Some((user, path)) = self.targets.remove(&tag)
-                && Some(user) == me
-            {
-                out.navigate = Some(path);
-            }
+        for report in clicks {
+            let tag = match report {
+                Report::Clicked { tag, .. } => {
+                    out.focus = true;
+                    if let Some((user, path)) = self.targets.remove(&tag)
+                        && Some(user) == me
+                    {
+                        out.navigate = Some(path);
+                    }
+                    tag
+                }
+                Report::Closed { tag } => tag,
+            };
+            self.counts.remove(&tag);
         }
         let Some(me) = me else {
             return out;
@@ -292,6 +376,8 @@ impl Notifier {
             if let Some(backend) = &self.backend {
                 backend.close(&rules::tag_of(me, None), true);
             }
+            self.counts.clear();
+            self.waiting.clear();
         }
         self.hid_content = hide;
         // The conversation being read takes its notification down.
@@ -301,30 +387,81 @@ impl Notifier {
                 backend.close(&rules::tag_of(me, Some(channel)), false);
                 self.targets.remove(&rules::tag_of(me, Some(channel)));
             }
+            if let Some(channel) = reading {
+                let tag = rules::tag_of(me, Some(channel));
+                self.counts.remove(&tag);
+                self.waiting.retain(|w| w.notice.tag != tag);
+            }
             self.silenced = reading;
         }
         // Do not disturb (#590): no notification, cue or flash; what came
         // meanwhile is dropped, not saved up for later.
         if state.presence_mode_now() == gelabber_client::PresenceMode::Dnd {
             self.live_seen = state.live_started.last().map_or(0, |l| l.seq);
+            self.waiting.clear();
             return out;
         }
+        // What waited for its picture shows with it, or without once the
+        // wait is over.
+        for waiting in std::mem::take(&mut self.waiting) {
+            match self.pictures.waited(&waiting.avatar) {
+                Lookup::Loading if cx.now_ms < waiting.until_ms => self.waiting.push(waiting),
+                found => self.show(me, waiting.notice, waiting.path, found, cx, &mut out),
+            }
+        }
         for event in events {
-            if let Some(notice) = self.decide(state, me, &event, cx, &mut out) {
-                let shown = match &self.backend {
-                    Some(backend) => backend.show(notice.0.clone()).is_ok(),
-                    None => false,
-                };
-                if shown {
-                    self.targets.insert(notice.0.tag, (me, notice.1));
-                    if self.sound.take(Uuid::nil(), cx.now_ms) {
-                        out.sound = true;
-                    }
-                }
+            let Some((notice, path, avatar)) = self.decide(state, me, &event, cx, &mut out) else {
+                continue;
+            };
+            match (self.pictures.want(avatar.as_deref()), avatar) {
+                (Lookup::Loading, Some(avatar)) => self.waiting.push(Waiting {
+                    notice,
+                    path,
+                    avatar,
+                    until_ms: cx.now_ms + picture::WAIT_MS,
+                }),
+                (found, _) => self.show(me, notice, path, found, cx, &mut out),
             }
         }
         self.live(state, me, cx, &mut out);
         out
+    }
+
+    /// Shows a message's notice. One that replaces older ones of its
+    /// conversation starts with how many messages it stands for, as the
+    /// web's (pwa/notifications.ts `countedBody`).
+    fn show(
+        &mut self,
+        me: Uuid,
+        mut notice: Notice,
+        path: String,
+        picture: Lookup,
+        cx: Context,
+        out: &mut Outcome,
+    ) {
+        let count = self.counts.get(&notice.tag).copied().unwrap_or(0) + 1;
+        if count > 1 {
+            let more = gelabber_i18n::app::notify_new_count(count);
+            notice.body = if notice.body.is_empty() {
+                more
+            } else {
+                format!("{more}\n{}", notice.body)
+            };
+        }
+        if let Lookup::Ready(picture) = picture {
+            notice.picture = Some(picture);
+        }
+        let shown = match &self.backend {
+            Some(backend) => backend.show(notice.clone()).is_ok(),
+            None => false,
+        };
+        if shown {
+            self.counts.insert(notice.tag.clone(), count);
+            self.targets.insert(notice.tag, (me, path));
+            if self.sound.take(Uuid::nil(), cx.now_ms) {
+                out.sound = true;
+            }
+        }
     }
 
     /// New Lives as system notifications (`createLiveNotices`): one per
@@ -392,6 +529,8 @@ impl Notifier {
                 None => false,
             };
             if shown {
+                // It replaced what stood for this channel.
+                self.counts.remove(&notice.tag);
                 self.targets.insert(notice.tag, (me, path));
                 if !cx.deafened && self.live_sound.take(Uuid::nil(), cx.now_ms) {
                     out.live_sound = true;
@@ -400,7 +539,8 @@ impl Notifier {
         }
     }
 
-    /// The notice for one event, with where its click leads.
+    /// The notice for one event, with where its click leads and its
+    /// author's avatar.
     fn decide(
         &mut self,
         state: &State,
@@ -408,7 +548,7 @@ impl Notifier {
         event: &EventFrame,
         cx: Context,
         out: &mut Outcome,
-    ) -> Option<(Notice, String)> {
+    ) -> Option<(Notice, String, Option<String>)> {
         let channel = event.c?;
         let message = event.message()?;
         if !self.dedupe.first(channel, message.id) {
@@ -436,11 +576,27 @@ impl Notifier {
         if dm && !own && !cx.in_front && live && self.attention.take(Uuid::nil(), cx.now_ms) {
             out.attention = true;
         }
+        let elsewhere = rules::shown_elsewhere(&state.notifiers, channel);
+        if cx.in_front {
+            // In front no system notification shows: the cue goes with the
+            // popup, or with the conversation being read (GEL-201).
+            let wanted = rules::sound_in_front(
+                state.view.channel == Some(channel),
+                cx.open_sound,
+                cx.toasts,
+                dm || mentioned,
+                elsewhere,
+            );
+            if !own && live && wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                out.sound = true;
+            }
+            return None;
+        }
         if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, own) || !live {
             return None;
         }
         // Another client of the account shows it in front (GEL-125).
-        if rules::shown_elsewhere(&state.notifiers, channel) {
+        if elsewhere {
             return None;
         }
         if !self.pacing.take(channel, cx.now_ms) {
@@ -465,7 +621,7 @@ impl Notifier {
         );
         let tag = rules::tag_of(me, Some(channel));
         let path = rules::conversation_path(dm, event.s, channel);
-        Notice::new(tag, title, body).map(|n| (n, path))
+        Notice::new(tag, title, body).map(|n| (n, path, message.author.avatar_url.clone()))
     }
 
     /// Takes down everything this run showed (the app ends).
@@ -481,7 +637,8 @@ fn hides_content(state: &State) -> bool {
     state.notification_privacy.is_none_or(|p| p.hide_content)
 }
 
-/// `channelLabel`: the author already names a DM, the place says what it is.
+/// `channelLabel`: the author already names a DM, the place says what it
+/// is; a channel with its server, as several have a "#allgemein" (GEL-201).
 fn label(state: &State, server: Uuid, channel: Uuid, dm: bool) -> String {
     if dm {
         return gelabber_i18n::app::notify_direct_message().into();
@@ -489,8 +646,10 @@ fn label(state: &State, server: Uuid, channel: Uuid, dm: bool) -> String {
     state
         .server_details
         .get(&server)
-        .and_then(|d| d.channels.iter().find(|c| c.id == channel))
-        .map(|c| format!("#{}", c.name))
+        .and_then(|d| {
+            let channel = d.channels.iter().find(|c| c.id == channel)?;
+            Some(format!("#{} · {}", channel.name, d.server.name))
+        })
         .unwrap_or_else(|| gelabber_i18n::app::notify_channel().into())
 }
 
@@ -581,10 +740,41 @@ mod tests {
         }
     }
 
+    /// The message as its author with an avatar sends it.
+    fn pictured(mut event: EventFrame, avatar: &str) -> EventFrame {
+        event.d.as_mut().unwrap()["author"]["avatar_url"] = json!(avatar);
+        event
+    }
+
+    /// The server "Runde" with the text channel "allgemein".
+    fn detail(server: Uuid, channel: Uuid) -> gelabber_client::ServerDetail {
+        serde_json::from_value(json!({
+            "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": [], "blocked": false, "member_permissions": [],
+            "roles": [], "categories": [],
+            "channels": [{
+                "id": channel, "server_id": server, "limited": false, "role_ids": [],
+                "category_id": null, "name": "allgemein", "kind": "text",
+                "created_at": "2026-10-01T00:00:00Z",
+            }],
+            "members": [],
+        }))
+        .unwrap()
+    }
+
+    fn notifier() -> (Notifier, Arc<Fake>) {
+        let fake = Arc::new(Fake::default());
+        let backend: Arc<dyn Backend> = fake.clone();
+        (Notifier::new(move |_| Some(backend), Arc::new(|| {})), fake)
+    }
+
     fn cx(in_front: bool) -> Context {
         Context {
             in_front,
             desktop_enabled: true,
+            toasts: true,
+            open_sound: false,
             now_ms: 0,
             server_now: Utc::now(),
             joined: None,
@@ -827,6 +1017,371 @@ mod tests {
         assert_eq!(shown[0].body, "Film oder ▒▒▒?");
     }
 
+    /// Several servers have a "#allgemein": the title says which (GEL-201).
+    #[test]
+    fn a_channels_notification_names_its_server() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.server_details.insert(server, detail(server, channel));
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, channel, anna, "hallo", &[]));
+        notifier.pass(&st, cx(false));
+        tap(&created(server, channel, anna, "du da", &[me]));
+        notifier.pass(
+            &st,
+            Context {
+                now_ms: 6_000,
+                ..cx(false)
+            },
+        );
+        let titles: Vec<String> = fake.shown.lock().iter().map(|n| n.title.clone()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Anna · #allgemein · Runde",
+                "Anna hat dich erwähnt · #allgemein · Runde"
+            ]
+        );
+        // With the content hidden, neither the channel nor the server.
+        st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
+        tap(&created(server, channel, anna, "geheim", &[]));
+        notifier.pass(
+            &st,
+            Context {
+                now_ms: 12_000,
+                ..cx(false)
+            },
+        );
+        assert_eq!(
+            fake.shown.lock().last().unwrap().title,
+            "Neue Nachricht von Anna"
+        );
+    }
+
+    /// In front no system notification shows; the cue goes with the popup
+    /// of a direct message or mention (GEL-201).
+    #[test]
+    fn in_front_a_direct_message_or_mention_sounds_with_its_popup() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel, dm) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let mut now_ms = 0;
+        // Each pass a burst later, so only the rules decide.
+        let mut sounds = |notifier: &mut Notifier, st: &State, event: EventFrame, cx: Context| {
+            now_ms += 6_000;
+            tap(&event);
+            notifier.pass(st, Context { now_ms, ..cx }).sound
+        };
+        let front = cx(true);
+        // Any message of a channel has its popup, but only who is addressed
+        // hears it.
+        let plain = || created(server, channel, anna, "hallo", &[]);
+        let mention = || created(server, channel, anna, "du", &[me]);
+        let direct = || created(dm, dm, anna, "hallo", &[]);
+        assert!(!sounds(&mut notifier, &st, plain(), front));
+        assert!(sounds(&mut notifier, &st, mention(), front));
+        assert!(sounds(&mut notifier, &st, direct(), front));
+        assert!(!sounds(
+            &mut notifier,
+            &st,
+            created(dm, dm, me, "meins", &[]),
+            front
+        ));
+        // Without the popup there is nothing the cue goes with.
+        let no_popup = Context {
+            toasts: false,
+            ..front
+        };
+        assert!(!sounds(&mut notifier, &st, direct(), no_popup));
+        // Another client of the account shows the conversation.
+        st.notifiers.front = vec![dm];
+        assert!(!sounds(&mut notifier, &st, direct(), front));
+        st.notifiers.front.clear();
+        // A muted conversation stays silent.
+        st.notification_settings = vec![NotificationSetting {
+            scope: SettingScope::Channel,
+            id: dm,
+            level: None,
+            muted: true,
+            muted_until: None,
+            voice: false,
+        }];
+        assert!(!sounds(&mut notifier, &st, direct(), front));
+        st.notification_settings.clear();
+        // Nothing of this is a system notification.
+        assert!(fake.shown.lock().is_empty());
+        // One cue for a burst.
+        tap(&direct());
+        tap(&mention());
+        let at = Context {
+            now_ms: 1_000_000,
+            ..front
+        };
+        assert!(notifier.pass(&st, at).sound);
+        tap(&direct());
+        let soon = Context {
+            now_ms: 1_004_000,
+            ..front
+        };
+        assert!(!notifier.pass(&st, soon).sound);
+    }
+
+    /// The conversation being read is silent unless the switch "Ton für die
+    /// geöffnete Unterhaltung" asks for the cue; then any message has it.
+    #[test]
+    fn the_open_conversation_sounds_only_where_asked_for() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.view.channel = Some(channel);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, channel, anna, "du", &[me]));
+        assert!(!notifier.pass(&st, cx(true)).sound);
+        let asked = |now_ms| Context {
+            open_sound: true,
+            now_ms,
+            ..cx(true)
+        };
+        tap(&created(server, channel, anna, "hallo", &[]));
+        assert!(notifier.pass(&st, asked(6_000)).sound);
+        // My own message is not news to me.
+        tap(&created(server, channel, me, "meins", &[]));
+        assert!(!notifier.pass(&st, asked(12_000)).sound);
+        // Another conversation keeps its own rule: no cue for a plain message.
+        tap(&created(server, Uuid::new_v4(), anna, "nebenan", &[]));
+        assert!(!notifier.pass(&st, asked(18_000)).sound);
+        assert!(fake.shown.lock().is_empty());
+    }
+
+    /// A notification that replaces older ones of its conversation says how
+    /// many messages it stands for (GEL-201).
+    #[test]
+    fn a_notification_that_replaces_older_ones_counts_the_messages() {
+        let fake = Arc::new(Fake::default());
+        let backend: Arc<dyn Backend> = fake.clone();
+        let reports: Arc<Mutex<Option<Callback>>> = Arc::default();
+        let keep = reports.clone();
+        let mut notifier = Notifier::new(
+            move |report| {
+                *keep.lock() = Some(report);
+                Some(backend)
+            },
+            Arc::new(|| {}),
+        );
+        let (me, anna, server, channel, other) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let mut now_ms = 0;
+        let mut body = |notifier: &mut Notifier, st: &State, channel: Uuid, text: &str| {
+            now_ms += 6_000;
+            tap(&created(server, channel, anna, text, &[]));
+            notifier.pass(
+                st,
+                Context {
+                    now_ms,
+                    ..cx(false)
+                },
+            );
+            fake.shown.lock().last().unwrap().body.clone()
+        };
+        assert_eq!(body(&mut notifier, &st, channel, "eins"), "eins");
+        assert_eq!(
+            body(&mut notifier, &st, channel, "zwei"),
+            "2 neue Nachrichten\nzwei"
+        );
+        // Each conversation counts its own.
+        assert_eq!(body(&mut notifier, &st, other, "nebenan"), "nebenan");
+        assert_eq!(
+            body(&mut notifier, &st, channel, "drei"),
+            "3 neue Nachrichten\ndrei"
+        );
+        // Dismissed, the next one replaces nothing.
+        let report = reports.lock().clone().unwrap();
+        report(Report::Closed {
+            tag: format!("gelabber:{me}:{channel}"),
+        });
+        assert_eq!(body(&mut notifier, &st, channel, "vier"), "vier");
+        assert_eq!(
+            body(&mut notifier, &st, channel, "fünf"),
+            "2 neue Nachrichten\nfünf"
+        );
+        // Read, the count starts again.
+        st.view.channel = Some(channel);
+        notifier.pass(&st, cx(true));
+        st.view.channel = None;
+        assert_eq!(body(&mut notifier, &st, channel, "sechs"), "sechs");
+        // A click opens the conversation: the same.
+        report(Report::Clicked {
+            tag: format!("gelabber:{me}:{channel}"),
+            activation: None,
+        });
+        assert_eq!(body(&mut notifier, &st, channel, "sieben"), "sieben");
+        // With the content hidden the number is all the text says. Switching
+        // that on took the standing notifications down.
+        st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
+        assert_eq!(body(&mut notifier, &st, channel, "acht"), "");
+        assert_eq!(
+            body(&mut notifier, &st, channel, "neun"),
+            "2 neue Nachrichten"
+        );
+    }
+
+    /// The sender's uploaded avatar is the notification's picture: the
+    /// notice waits for it, and shows without one when it does not come.
+    #[test]
+    fn a_notification_shows_its_senders_picture() {
+        use picture::tests::{AVATAR, png};
+        let (mut notifier, fake) = notifier();
+        let (me, anna, dm, slow) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&pictured(created(dm, dm, anna, "hallo", &[]), AVATAR));
+        let out = notifier.pass(&st, cx(false));
+        // Nothing yet, and no cue without its notification.
+        assert!(fake.shown.lock().is_empty() && !out.sound);
+        assert_eq!(notifier.pictures.take_wanted(), [AVATAR]);
+        assert!(!notifier.pass(&st, cx(false)).sound);
+        assert!(fake.shown.lock().is_empty());
+        notifier.pictures.settle(AVATAR, Some(&png(8, 8)));
+        let out = notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].body, "hallo");
+        let picture = shown[0].picture.as_deref().expect("a picture");
+        assert_eq!((picture.width, picture.height), (8, 8));
+        assert!(out.sound);
+        // The next one has it at once; with the content hidden too, as a
+        // face says nothing the name does not.
+        st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
+        tap(&pictured(created(dm, dm, anna, "geheim", &[]), AVATAR));
+        notifier.pass(
+            &st,
+            Context {
+                now_ms: 6_000,
+                ..cx(false)
+            },
+        );
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[1].title, "Neue Nachricht von Anna");
+        assert!(shown[1].picture.is_some());
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: false,
+        });
+        // A linked avatar is another host's: the app's icon stays, at once.
+        tap(&pictured(
+            created(slow, slow, anna, "verlinkt", &[]),
+            "https://bilder.example/anna.png",
+        ));
+        notifier.pass(
+            &st,
+            Context {
+                now_ms: 12_000,
+                ..cx(false)
+            },
+        );
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 3);
+        assert_eq!(shown[2].picture, None);
+        assert!(notifier.pictures.take_wanted().is_empty());
+        // A picture that does not come: the notice shows without it once
+        // the wait is over, not before.
+        let other = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/2b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+        tap(&pictured(created(slow, slow, anna, "langsam", &[]), other));
+        let at = |now_ms| Context {
+            now_ms,
+            ..cx(false)
+        };
+        notifier.pass(&st, at(20_000));
+        notifier.pass(&st, at(20_000 + picture::WAIT_MS - 1));
+        assert_eq!(fake.shown.lock().len(), 3);
+        let out = notifier.pass(&st, at(20_000 + picture::WAIT_MS));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 4);
+        // It replaces the one before in this conversation.
+        assert_eq!(shown[3].body, "2 neue Nachrichten\nlangsam");
+        assert_eq!(shown[3].picture, None);
+        assert!(out.sound);
+        // Read before the picture came, the notice is not needed any more.
+        notifier.pictures.settle(other, None);
+        tap(&pictured(created(slow, slow, anna, "gelesen", &[]), other));
+        notifier.pass(&st, at(30_000));
+        st.view.channel = Some(slow);
+        notifier.pass(
+            &st,
+            Context {
+                in_front: true,
+                ..at(30_001)
+            },
+        );
+        st.view.channel = None;
+        notifier.pass(&st, at(30_000 + picture::WAIT_MS));
+        assert_eq!(fake.shown.lock().len(), 4);
+    }
+
+    /// The avatar comes through the client's session from the server.
+    #[test]
+    fn the_picture_is_fetched_from_the_server() {
+        use picture::tests::{AVATAR, png};
+        let origin = crate::images::tests::serve(vec![(AVATAR, png(200, 200))]);
+        let client = Client::new(&origin).expect("client");
+        let (notifier, _fake) = notifier();
+        assert_eq!(notifier.pictures.want(Some(AVATAR)), Lookup::Loading);
+        for url in notifier.pictures.take_wanted() {
+            notifier.fetch(&client, url);
+        }
+        let mut found = Lookup::Loading;
+        crate::app::testkit::eventually("the avatar to be fetched and decoded", || {
+            found = notifier.pictures.waited(AVATAR);
+            found != Lookup::Loading
+        });
+        let Lookup::Ready(picture) = found.clone() else {
+            panic!("no picture");
+        };
+        assert_eq!(
+            (picture.width, picture.height),
+            (picture::SIDE, picture::SIDE)
+        );
+        // A file the server does not have settles too, without a picture.
+        let gone = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/3b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+        assert_eq!(notifier.pictures.want(Some(gone)), Lookup::Loading);
+        notifier.fetch(&client, gone.to_owned());
+        crate::app::testkit::eventually("the missing avatar to settle", || {
+            found = notifier.pictures.waited(gone);
+            found != Lookup::Loading
+        });
+        assert_eq!(found, Lookup::None);
+    }
+
     #[test]
     fn notices_need_a_tag_and_long_texts_are_cut() {
         assert!(Notice::new(String::new(), "t".into(), "b".into()).is_none());
@@ -843,14 +1398,24 @@ mod tests {
             "&lt;b&gt;Tom &amp; Jerry&lt;/b&gt;"
         );
         assert_eq!(
-            toast_xml("Anna · #a&b", "<hi>"),
+            toast_xml("Anna · #a&b", "<hi>", None),
             concat!(
                 r#"<toast><visual><binding template="ToastGeneric">"#,
                 r#"<text hint-maxLines="2">Anna · #a&amp;b</text><text>&lt;hi&gt;</text>"#,
                 r#"</binding></visual><audio silent="true"/></toast>"#
             )
         );
-        assert!(!toast_xml("Neue Nachricht von Anna", "").contains("<text></text>"));
+        assert!(!toast_xml("Neue Nachricht von Anna", "", None).contains("<text></text>"));
+        // The sender's picture takes the logo's place; its path is text too.
+        assert_eq!(
+            toast_xml("Anna", "", Some("file:///C:/Users/a&b/x.png")),
+            concat!(
+                r#"<toast><visual><binding template="ToastGeneric">"#,
+                r#"<text hint-maxLines="2">Anna</text>"#,
+                r#"<image placement="appLogoOverride" hint-crop="circle" src="file:///C:/Users/a&amp;b/x.png"/>"#,
+                r#"</binding></visual><audio silent="true"/></toast>"#
+            )
+        );
         assert!(matches("gelabber:u1:c1", "gelabber:u1:", true));
         assert!(!matches("gelabber:u1:c1", "gelabber:u1:", false));
     }

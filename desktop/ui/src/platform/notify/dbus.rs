@@ -12,6 +12,7 @@ use zbus::blocking::{Connection, MessageIterator, connection};
 use zbus::message::Type;
 use zbus::zvariant::Value;
 
+use super::picture::Picture;
 use super::{Callback, Notice, Report, escape_markup, matches};
 
 const SERVICE: &str = "org.freedesktop.Notifications";
@@ -211,11 +212,19 @@ fn listen(conn: &Connection, shown: Arc<Mutex<Shown>>, report: Callback) {
                         }
                     }
                     "NotificationClosed" => {
-                        if let Ok((id, _reason)) = body.deserialize::<(u32, u32)>()
-                            && let Ok(mut s) = shown.lock()
-                        {
+                        let Ok((id, _reason)) = body.deserialize::<(u32, u32)>() else {
+                            continue;
+                        };
+                        // One this app closed or that was clicked is no
+                        // longer among the ids: nothing to report.
+                        let closed = shown.lock().ok().and_then(|mut s| {
+                            let tag = s.tag_of(id);
                             s.ids.retain(|_, shown| *shown != id);
                             s.tokens.remove(&id);
+                            tag
+                        });
+                        if let Some(tag) = closed {
+                            report(Report::Closed { tag });
                         }
                     }
                     _ => {}
@@ -275,7 +284,7 @@ fn work(
                             notice.title.as_str(),
                             body.as_str(),
                             actions,
-                            hints(),
+                            hints(notice.picture.as_deref()),
                             -1i32,
                         ),
                     )
@@ -332,15 +341,36 @@ fn work(
 }
 
 /// The app it is from (GNOME and KDE group by it), a chat message, normal
-/// urgency, and no sound from the service: the app plays its own cue.
-fn hints() -> HashMap<&'static str, Value<'static>> {
-    HashMap::from([
+/// urgency, and no sound from the service: the app plays its own cue. The
+/// sender's picture goes as `image-data` (the specification's `iiibiiay`:
+/// width, height, row stride, alpha, bits a sample, channels, pixels),
+/// which a service shows in place of the app's icon or beside it.
+fn hints(picture: Option<&Picture>) -> HashMap<&'static str, Value<'static>> {
+    let mut hints = HashMap::from([
         ("desktop-entry", Value::from(crate::platform::APP_ID)),
         ("category", Value::from("im.received")),
         ("urgency", Value::U8(1)),
         ("suppress-sound", Value::Bool(true)),
         ("sender-pid", Value::I64(i64::from(std::process::id()))),
-    ])
+    ]);
+    let pixels = picture.and_then(|p| {
+        let (width, height) = (i32::try_from(p.width).ok()?, i32::try_from(p.height).ok()?);
+        (p.rgba.len() == p.width as usize * p.height as usize * 4).then(|| {
+            Value::from(zbus::zvariant::Structure::from((
+                width,
+                height,
+                width * 4,
+                true,
+                8i32,
+                4i32,
+                p.rgba.clone(),
+            )))
+        })
+    });
+    if let Some(pixels) = pixels {
+        hints.insert("image-data", pixels);
+    }
+    hints
 }
 
 /// The icon by name where a package installed it into the icon theme,
@@ -389,6 +419,9 @@ mod tests {
     use crate::platform::testing::{Daemon, private_bus};
     use zbus::blocking::Connection;
 
+    /// `iiibiiay`.
+    type Pixels = (i32, i32, i32, bool, i32, i32, Vec<u8>);
+
     #[derive(Debug, PartialEq)]
     enum Call {
         Notify {
@@ -397,6 +430,9 @@ mod tests {
             body: String,
             actions: Vec<String>,
             desktop_entry: Option<String>,
+            /// The `image-data` hint: width, height, row stride, alpha,
+            /// bits a sample, channels and the first pixel.
+            picture: Option<Pixels>,
         },
         Close(u32),
     }
@@ -426,6 +462,14 @@ mod tests {
             let desktop_entry = hints
                 .get("desktop-entry")
                 .and_then(|v| String::try_from(v.clone()).ok());
+            let picture = hints
+                .get("image-data")
+                .and_then(|v| zbus::zvariant::Structure::try_from(v.clone()).ok())
+                .and_then(|s| Pixels::try_from(s).ok())
+                .map(|(w, h, stride, alpha, bits, channels, data)| {
+                    assert_eq!(data.len(), (stride * h) as usize);
+                    (w, h, stride, alpha, bits, channels, data[..4].to_vec())
+                });
             self.calls
                 .lock()
                 .unwrap()
@@ -435,6 +479,7 @@ mod tests {
                     body,
                     actions,
                     desktop_entry,
+                    picture,
                 })
                 .unwrap();
             7
@@ -490,6 +535,7 @@ mod tests {
             tag: "gelabber:u1:c1".into(),
             title: title.into(),
             body: body.into(),
+            picture: None,
         }
     }
 
@@ -505,8 +551,7 @@ mod tests {
         let backend = Backend::start(
             Some(address),
             Arc::new(move |report| {
-                let Report::Clicked { tag, activation } = report;
-                let _ = reports.lock().unwrap().send((tag, activation));
+                let _ = reports.lock().unwrap().send(report);
             }),
         );
         assert!(backend.available());
@@ -521,6 +566,7 @@ mod tests {
                 body: "&lt;3 &amp; mehr".into(),
                 actions: vec!["default".into(), "Öffnen".into()],
                 desktop_entry: Some(crate::platform::APP_ID.into()),
+                picture: None,
             }
         );
         backend.show(notice("click", "")).unwrap();
@@ -531,7 +577,10 @@ mod tests {
         click(&backend, &service);
         assert_eq!(
             reported.recv().unwrap(),
-            ("gelabber:u1:c1".to_owned(), Some("token-1".to_owned()))
+            Report::Clicked {
+                tag: "gelabber:u1:c1".into(),
+                activation: Some("token-1".into()),
+            }
         );
         // One listener thread handles the signals in order and reports at
         // once: a second report would already be here.
@@ -550,6 +599,86 @@ mod tests {
         // commands before Settled are done.
         settled(&backend, "the backend to finish clearing");
         assert!(called.try_recv().is_err());
+    }
+
+    /// The sender's picture goes to the service as pixels, and a
+    /// notification someone dismissed is reported: the next one of its
+    /// conversation replaces nothing (GEL-201).
+    #[test]
+    fn a_notification_carries_its_picture_and_reports_its_dismissal() {
+        let Some((_daemon, address)): Option<(Daemon, String)> = private_bus("notify-picture")
+        else {
+            return gelabber_testing::missing("dbus-daemon");
+        };
+        let (calls, called) = mpsc::channel();
+        let service = serve(&address, calls);
+        let (reports, reported) = mpsc::channel();
+        let reports = Mutex::new(reports);
+        let backend = Backend::start(
+            Some(address),
+            Arc::new(move |report| {
+                let _ = reports.lock().unwrap().send(report);
+            }),
+        );
+        assert!(backend.available());
+        let mut rgba = vec![9u8, 8, 7, 255];
+        rgba.extend(std::iter::repeat_n(0u8, 3 * 2 * 4 - 4));
+        let pictured = Notice {
+            picture: Some(Arc::new(Picture {
+                width: 3,
+                height: 2,
+                rgba,
+            })),
+            ..notice("Anna", "hallo")
+        };
+        backend.show(pictured).unwrap();
+        let Call::Notify { picture, .. } = called.recv().unwrap() else {
+            panic!("not a notification");
+        };
+        assert_eq!(picture, Some((3, 2, 12, true, 8, 4, vec![9, 8, 7, 255])));
+        // The service closes another app's notification 3, then this one.
+        settled(&backend, "the backend to take the answer to Notify");
+        let closed = |id: u32| {
+            service
+                .emit_signal(
+                    None::<&str>,
+                    PATH,
+                    SERVICE,
+                    "NotificationClosed",
+                    &(id, 2u32),
+                )
+                .unwrap();
+        };
+        closed(3);
+        closed(7);
+        assert_eq!(
+            reported.recv().unwrap(),
+            Report::Closed {
+                tag: "gelabber:u1:c1".into()
+            }
+        );
+        // Gone, the next one replaces nothing; one this app closes itself
+        // is not reported.
+        backend.show(notice("Anna", "noch was")).unwrap();
+        let Call::Notify { replaces, .. } = called.recv().unwrap() else {
+            panic!("not a notification");
+        };
+        assert_eq!(replaces, 0);
+        backend.close("gelabber:u1:", true);
+        assert_eq!(called.recv().unwrap(), Call::Close(7));
+        closed(7);
+        // A click after it is reported after anything the close would
+        // have reported: the listener handles the signals in order.
+        backend.show(notice("Anna", "und noch")).unwrap();
+        let _ = called.recv().unwrap();
+        click(&backend, &service);
+        assert_eq!(
+            reported.recv().unwrap(),
+            Report::Clicked {
+                tag: "gelabber:u1:c1".into(),
+                activation: Some("token-1".into()),
+            }
+        );
     }
 
     #[test]

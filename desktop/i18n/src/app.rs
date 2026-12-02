@@ -332,6 +332,15 @@ pub fn notify_new_message_from(author: &str) -> String {
     }
 }
 
+/// `notify.newCount`: what a notification that replaced older ones of its
+/// conversation starts with.
+pub fn notify_new_count(count: u32) -> String {
+    match get() {
+        Locale::De => format!("{count} neue Nachrichten"),
+        Locale::En => format!("{count} new messages"),
+    }
+}
+
 /// `notify.mentionedTitle`.
 pub fn notify_mentioned_title(author: &str, label: &str) -> String {
     match get() {

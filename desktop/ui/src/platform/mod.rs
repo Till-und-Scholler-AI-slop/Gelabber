@@ -363,6 +363,8 @@ impl Platform {
             notify::Context {
                 in_front,
                 desktop_enabled: p.desktop_notify,
+                toasts: p.message_toasts,
+                open_sound: p.open_conversation_sound,
                 now_ms: state::now_ms(),
                 server_now: client.http().server_now(),
                 joined,

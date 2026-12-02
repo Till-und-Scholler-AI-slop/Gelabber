@@ -90,6 +90,8 @@ pub struct Prefs {
     pub message_toasts: bool,
     pub desktop_notify: bool,
     pub message_sound: bool,
+    /// The cue also for the conversation being read (GEL-201).
+    pub open_conversation_sound: bool,
     /// `activity` or `ptt`.
     pub voice_input: String,
     pub ptt_key: String,
@@ -142,6 +144,7 @@ impl Default for Prefs {
             // apps do (`desktopNotify: isDesktopApp()`).
             desktop_notify: true,
             message_sound: true,
+            open_conversation_sound: false,
             voice_input: "activity".into(),
             ptt_key: String::new(),
             ptt_key_label: String::new(),
@@ -208,6 +211,7 @@ impl Prefs {
             message_toasts: b("messageToasts", d.message_toasts),
             desktop_notify: b("desktopNotify", d.desktop_notify),
             message_sound: b("messageSound", d.message_sound),
+            open_conversation_sound: b("openConversationSound", d.open_conversation_sound),
             voice_input: if s("voiceInput", "activity") == "ptt" {
                 "ptt".into()
             } else {
@@ -267,6 +271,7 @@ impl Prefs {
         put("messageToasts", json!(self.message_toasts));
         put("desktopNotify", json!(self.desktop_notify));
         put("messageSound", json!(self.message_sound));
+        put("openConversationSound", json!(self.open_conversation_sound));
         put("voiceInput", json!(self.voice_input));
         put("pttKey", json!(self.ptt_key));
         put("pttKeyLabel", json!(self.ptt_key_label));
@@ -424,6 +429,7 @@ mod tests {
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
+            open_conversation_sound: true,
             locale: Some(gelabber_i18n::Locale::En),
             ..Prefs::default()
         };
@@ -434,6 +440,8 @@ mod tests {
         assert_eq!(partial.input_gain, 2.0);
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
+        // Off until someone asks for it (GEL-201).
+        assert!(!partial.open_conversation_sound);
     }
 
     /// GEL-492: a device whose name the media core of v0.14 cut inside a
