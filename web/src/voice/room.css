@@ -690,7 +690,9 @@ html[data-compact-rooms="true"] .voice-room-seat {
   width: calc(100% + 2 * var(--lr-space-3));
   margin: 8px calc(-1 * var(--lr-space-3)) 0;
 }
-/* Free seats before joining: an empty chair, not a person. */
+/* Free seats before joining: an empty chair, not a person. A seat is a way
+   in for the pointer: its label is "Beitreten", a button that takes the
+   whole seat. */
 .voice-room-seat {
   color: var(--lr-subtle);
   font: var(--lr-type-meta);
@@ -698,6 +700,23 @@ html[data-compact-rooms="true"] .voice-room-seat {
 .voice-room-seat-circle {
   margin-bottom: 6px;
   border: 1.5px dashed var(--lr-border-strong);
+}
+.voice-room-seat-join {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.voice-room-seat-join::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--lr-radius-lg);
+}
+.voice-room-seat:hover {
+  color: var(--lr-text);
+}
+.voice-room-seat:hover > .voice-room-seat-circle {
+  border-color: var(--lr-accent);
 }
 .voice-room-actions {
   display: flex;
