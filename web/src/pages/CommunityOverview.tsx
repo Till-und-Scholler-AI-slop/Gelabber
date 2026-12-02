@@ -82,6 +82,7 @@ import {
 import { joinVoice, useVoice } from "../voice/session.ts";
 import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
+import { usePictureWakeLock } from "../voice/wakeLock.ts";
 import "./overview.css";
 
 /**
@@ -417,7 +418,7 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
     >
       <span className="overview-stream__picture">
         {stream ? (
-          <StreamVideo stream={stream} />
+          <StreamVideo stream={stream} own={own} />
         ) : (
           <span className="overview-stream__stand-in">
             <Avatar
@@ -470,9 +471,17 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
   );
 }
 
-/** A Live's picture, muted: its sound belongs to the call. */
-function StreamVideo({ stream }: { stream: MediaStream }) {
+/** A Live's picture, muted: its sound belongs to the call. Someone else's
+ * keeps the screen on while it plays, as on the stage (GEL-152). */
+export function StreamVideo({
+  stream,
+  own,
+}: {
+  stream: MediaStream;
+  own: boolean;
+}) {
   const ref = useRef<HTMLVideoElement>(null);
+  usePictureWakeLock(!own);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;

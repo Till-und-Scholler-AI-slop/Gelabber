@@ -46,11 +46,15 @@ import {
 } from "./stage.ts";
 import { LiveViewMenu } from "./LiveViewMenu.tsx";
 import { useWake } from "./useWake.ts";
+import { usePictureWakeLock } from "./wakeLock.ts";
 import "./viewer.css";
 
 type VoiceTileProps = {
   stream: MediaStream | null;
   label: string;
+  /** The viewer's own camera or Live: a preview, which does not keep the
+   * screen on as a received picture does (GEL-152). */
+  own?: boolean;
   mirror?: boolean;
   screen?: boolean;
   /** The camera's owner is speaking. */
@@ -169,6 +173,7 @@ function lockLandscape(lock: boolean): void {
 function VideoSurface({
   stream,
   label,
+  own = false,
   mirror,
   screen: isScreen,
   speaking,
@@ -193,6 +198,7 @@ function VideoSurface({
   const t = useT(voice);
   const [framed, setFramed] = useState<MediaStream | null>(null);
   const picture = stream !== null && framed === stream;
+  usePictureWakeLock(picture && !own);
   const joined = useVoice((s) => s.status === "joined");
   const figureRef = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
