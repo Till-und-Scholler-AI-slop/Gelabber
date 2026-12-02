@@ -10,13 +10,17 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Stroke,
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
+use super::emoji::{JUMBO_MAX, emoji_len, only_emoji, title_of};
 use super::markdown::{Block as MdBlock, Inline, parse_message};
 use crate::icons::{self, Icon};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
+use crate::widgets::tooltip::{Side, Tooltip};
 
 /// `.lr-message-text`: 14.5px / 1.5.
 pub const BODY: TextStyle = TextStyle::new(14.5, 400.0, 1.5);
+/// A message of only emoji (web `.lr-md-jumbo`, GEL-177): 29px / 1.25.
+pub const JUMBO: TextStyle = TextStyle::new(29.0, 400.0, 1.25);
 /// `0.88em` of the body.
 const MONO_SIZE: f32 = 12.76;
 /// `pre`: 14.5px strut × 1.45, in Blink's 1/64 px layout units.
@@ -66,6 +70,9 @@ pub struct TextPart {
     links: Vec<String>,
     /// Left inset (quote bar and padding).
     inset: f32,
+    /// The emoji in this part's plain text: char range in the block and
+    /// tooltip (GEL-177).
+    emoji: Vec<((usize, usize), String)>,
 }
 
 pub struct CodePart {
@@ -117,6 +124,31 @@ impl Laid {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// The emoji under `pos` when the content is painted at `origin`: its
+    /// box (one line high per row it spans) and tooltip.
+    fn emoji_at(&self, origin: Pos2, pos: Pos2) -> Option<(Rect, &str)> {
+        let line = self.body.line_px();
+        for part in &self.parts {
+            let PartKind::Text(t) = &part.kind else {
+                continue;
+            };
+            let top = origin.y + part.y;
+            let left = origin.x + t.inset;
+            for (range, title) in &t.emoji {
+                for (r, lo, hi) in extents(&t.block, *range) {
+                    let rect = Rect::from_min_max(
+                        pos2(left + lo, top + r as f32 * line),
+                        pos2(left + hi, top + (r + 1) as f32 * line),
+                    );
+                    if rect.contains(pos) {
+                        return Some((rect, title.as_str()));
+                    }
+                }
+            }
+        }
+        None
+    }
 }
 
 /// What a click inside the content asks for.
@@ -150,6 +182,9 @@ struct Builder<'a> {
     body: TextStyle,
     /// Words to mark, lower-cased (`search::search_terms`).
     terms: &'a [String],
+    /// Name the emoji of plain text (the chat's rows only).
+    titles: bool,
+    emoji: Vec<((usize, usize), String)>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -198,6 +233,12 @@ impl Builder<'_> {
         let leading = std::mem::take(&mut self.pending_space) + pad;
         self.pending_space = if span == Span::Edited { 0.0 } else { pad };
         let len = text.chars().count();
+        if self.titles
+            && matches!(span, Span::Plain | Span::Match)
+            && marks.spoiler.is_none_or(|(_, shown)| shown)
+        {
+            self.name_emoji(text);
+        }
         self.sections.push(SectionInfo {
             span,
             spoiler: marks.spoiler,
@@ -205,6 +246,27 @@ impl Builder<'_> {
         });
         self.chars += len;
         self.job.append(text, leading, format);
+    }
+
+    /// Notes the emoji of a run that starts at `self.chars` with their
+    /// names (web `MessageContent`'s `lr-emoji` spans).
+    fn name_emoji(&mut self, text: &str) {
+        let mut at = self.chars;
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            let Some(len) = emoji_len(rest) else {
+                at += 1;
+                rest = &rest[c.len_utf8()..];
+                continue;
+            };
+            let emoji = &rest[..len];
+            let chars = emoji.chars().count();
+            if let Some(title) = title_of(emoji) {
+                self.emoji.push(((at, at + chars), title));
+            }
+            at += chars;
+            rest = &rest[len..];
+        }
     }
 
     fn inline(&mut self, nodes: &[Inline], marks: Marks) {
@@ -359,6 +421,23 @@ fn mono_size(body: TextStyle) -> f32 {
     }
 }
 
+/// One paragraph of plain text holding 1 to JUMBO_MAX emoji and nothing
+/// else but spaces, tabs and line breaks (web `isJumbo`). Any markup keeps
+/// text size.
+fn is_jumbo(blocks: &[MdBlock]) -> bool {
+    let [MdBlock::Paragraph(nodes)] = blocks else {
+        return false;
+    };
+    let mut text = String::new();
+    for node in nodes {
+        let Inline::Text(t) = node else {
+            return false;
+        };
+        text.push_str(t);
+    }
+    only_emoji(&text).is_some_and(|count| count <= JUMBO_MAX)
+}
+
 /// Lays out `content` for a text column `width` wide. `edited` appends the
 /// "(bearbeitet)" marker after the last glyph.
 pub fn layout(
@@ -431,8 +510,16 @@ fn layout_as(
     let theme = Theme::of(ui.ctx());
     let terms = hit.unwrap_or_default();
     let hit = hit.is_some();
-    let body = if hit { HIT_BODY } else { BODY };
     let blocks = parse_message(content);
+    // A message of only emoji is large in the chat's rows only (GEL-177);
+    // hits and the overview's cards keep their size.
+    let body = if hit {
+        HIT_BODY
+    } else if is_jumbo(&blocks) {
+        JUMBO
+    } else {
+        BODY
+    };
     let named = named_tokens(&blocks);
     let hereish = mentions.everyone
         || mentions
@@ -470,6 +557,8 @@ fn layout_as(
                     theme: &theme,
                     body,
                     terms,
+                    titles: !hit,
+                    emoji: Vec::new(),
                 };
                 b.inline(nodes, Marks::default());
                 if edited && last {
@@ -490,6 +579,7 @@ fn layout_as(
                         sections: b.sections,
                         links: b.links,
                         inset,
+                        emoji: b.emoji,
                     }),
                 ));
             }
@@ -553,6 +643,8 @@ fn layout_as(
             theme: &theme,
             body,
             terms,
+            titles: false,
+            emoji: Vec::new(),
         };
         push_edited(&mut b, &theme);
         b.job.wrap.max_width = width.max(1.0);
@@ -567,6 +659,7 @@ fn layout_as(
                 sections: b.sections,
                 links: b.links,
                 inset: 0.0,
+                emoji: Vec::new(),
             }),
         ));
     }
@@ -992,6 +1085,20 @@ impl Laid {
                 }
             }
         }
+        // The emoji under the pointer names itself (GEL-177). Sensing hover
+        // only, it takes no click or drag from the text, links or row.
+        if interactive
+            && let Some(pos) = ui.ctx().pointer_hover_pos()
+            && ui.clip_rect().contains(pos)
+            && let Some((rect, title)) = self.emoji_at(origin, pos)
+        {
+            let response = ui.interact(
+                rect,
+                id.with(("emoji", rect.min.x as i32, rect.min.y as i32)),
+                Sense::hover(),
+            );
+            Tooltip::new(title).on_hover(&response, Side::Above);
+        }
         Painted { action, text }
     }
 }
@@ -1223,5 +1330,137 @@ mod tests {
         harness.run();
         drop(harness);
         assert_eq!(marked.into_inner(), ["Snacks"]);
+    }
+
+    /// `f` on `content` laid out 2000 wide in German, as the chat's row
+    /// does (`hit`: as a search hit), the spoilers `revealed` open.
+    fn with_laid<R>(
+        content: &str,
+        edited: bool,
+        revealed: &[usize],
+        hit: bool,
+        f: impl Fn(&Laid) -> R,
+    ) -> R {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let revealed: HashSet<usize> = revealed.iter().copied().collect();
+        let out = std::cell::RefCell::new(None);
+        let mut harness = Harness::builder()
+            // CI has no colour emoji font.
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::ensure(ui.ctx());
+                let names = HashMap::new();
+                let mentions = Mentions {
+                    names: &names,
+                    me: None,
+                    everyone: false,
+                    mentions: &[],
+                };
+                let laid = if hit {
+                    layout_hit(ui, content, 2000.0, &mentions, &[])
+                } else {
+                    layout(ui, content, 2000.0, &mentions, &revealed, edited)
+                };
+                *out.borrow_mut() = Some(f(&laid));
+            });
+        harness.run_steps(2);
+        drop(harness);
+        out.into_inner().expect("laid out")
+    }
+
+    /// A message of only emoji (up to 27, with spaces) is drawn at 29px /
+    /// 1.25 in the chat (`.lr-md-jumbo`); one with anything else, and a
+    /// search hit, stays at text size.
+    #[test]
+    fn a_message_of_only_emoji_is_drawn_large() {
+        let height = |content: &str| with_laid(content, false, &[], false, |l| l.height);
+        assert_eq!(JUMBO.line_px(), 36.25);
+        assert_eq!(BODY.line_px(), 21.75);
+        assert_eq!(height("👍 🎉"), JUMBO.line_px());
+        assert_eq!(height("👍 ok"), BODY.line_px());
+        assert_eq!(height(&"👍".repeat(27)), JUMBO.line_px());
+        assert_eq!(height(&"👍".repeat(28)), BODY.line_px());
+        assert_eq!(height("**👍**"), BODY.line_px());
+        let hit = |content: &str| with_laid(content, false, &[], true, |l| l.height);
+        assert_eq!(hit("👍"), hit("x"));
+    }
+
+    /// "(bearbeitet)" stays on the large emoji's line.
+    #[test]
+    fn the_edited_mark_follows_large_emoji_on_their_line() {
+        let (height, rows) = with_laid("👍", true, &[], false, |l| {
+            let rows: Vec<usize> = l
+                .parts
+                .iter()
+                .map(|p| match &p.kind {
+                    PartKind::Text(t) => t.block.rows(),
+                    PartKind::Code(_) => 0,
+                })
+                .collect();
+            (l.height, rows)
+        });
+        assert_eq!(rows, [1]);
+        assert_eq!(height, 36.25);
+    }
+
+    /// Emoji in plain text carry their name for the tooltip; code, links,
+    /// hidden spoilers and search hits have none.
+    #[test]
+    fn emoji_in_text_are_named() {
+        let named = |content: &str, revealed: &[usize], hit: bool| {
+            with_laid(content, false, revealed, hit, |l| {
+                l.parts
+                    .iter()
+                    .flat_map(|p| match &p.kind {
+                        PartKind::Text(t) => t.emoji.clone(),
+                        PartKind::Code(_) => Vec::new(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let family = "👨\u{200D}👩\u{200D}👧\u{200D}👦";
+        assert_eq!(
+            named(&format!("Hallo 👍 und {family}"), &[], false),
+            [
+                ((6, 7), ":daumen_hoch:".to_owned()),
+                ((12, 19), ":familie_mann_frau_mädchen_und_junge:".to_owned()),
+            ]
+        );
+        assert!(named("`👍`", &[], false).is_empty());
+        assert!(named("https://example.com/👍", &[], false).is_empty());
+        assert!(named("||👍||", &[], false).is_empty());
+        assert_eq!(
+            named("||👍||", &[0], false),
+            [((0, 1), ":daumen_hoch:".to_owned())]
+        );
+        assert!(named("👍", &[], true).is_empty());
+    }
+
+    /// The emoji under the pointer is found by its glyph's box.
+    #[test]
+    fn the_emoji_under_the_pointer_is_found() {
+        let origin = pos2(10.0, 10.0);
+        let found = with_laid("Hallo 👍", false, &[], false, |l| {
+            let PartKind::Text(t) = &l.parts[0].kind else {
+                panic!("a text part");
+            };
+            let line = l.body.line_px();
+            let middle = |range| {
+                let (r, lo, hi) = extents(&t.block, range)[0];
+                pos2(
+                    origin.x + t.inset + (lo + hi) / 2.0,
+                    origin.y + l.parts[0].y + r as f32 * line + line / 2.0,
+                )
+            };
+            let title = |pos| l.emoji_at(origin, pos).map(|(_, t)| t.to_owned());
+            let emoji = middle((6, 7));
+            [
+                title(emoji),
+                title(middle((0, 5))),
+                title(emoji + Vec2::new(0.0, line)),
+            ]
+        });
+        assert_eq!(found, [Some(":daumen_hoch:".to_owned()), None, None]);
     }
 }
