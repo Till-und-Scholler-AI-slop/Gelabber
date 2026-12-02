@@ -33,12 +33,14 @@ import { GifMessageButton } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { ReactionBar } from "./ReactionBar.tsx";
 import { useReaction } from "./useReaction.ts";
+import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
 import {
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
   ReplyIcon,
+  TrashIcon,
   WarningIcon,
 } from "./Icons.tsx";
 import {
@@ -270,6 +272,9 @@ function MessageRowContent({
   // A `tmp:` row is being sent until its attempt says otherwise.
   const sendState = pending ? (attempt?.status ?? "sending") : null;
   const showDelete = canDelete && !pending && !editing;
+  // Shift offers "Löschen" in the bar of an own message (GEL-177); a
+  // moderator deletes others' messages from the menu.
+  const shiftDelete = useShiftHeld(mine && showDelete) && menu === null;
   const gif = asGif(message.gif);
   const showEdit = mine && canSend && !pending && !editing && !gif;
   const canReact = canSend && !pending && !editing;
@@ -409,6 +414,20 @@ function MessageRowContent({
         >
           <PencilIcon size={14} />
         </IconButton>
+      ) : null}
+      {shiftDelete ? (
+        // No tab stop: pressing Shift (also for Shift+Tab) must not change
+        // where the keyboard is. The menu has "Löschen" for the keyboard.
+        <button
+          type="button"
+          tabIndex={-1}
+          title={t("menu.deleteHint")}
+          aria-label={tc("delete")}
+          className="lr-message-action is-danger"
+          onClick={(event) => onDelete(event.shiftKey)}
+        >
+          <TrashIcon size={14} />
+        </button>
       ) : null}
       <IconButton
         buttonRef={moreButton}

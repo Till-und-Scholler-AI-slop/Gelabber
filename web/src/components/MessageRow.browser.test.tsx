@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -422,5 +422,122 @@ describe("hover bar", () => {
       "Mit 👍 reagieren",
       "Mit ❤️ reagieren",
     ]);
+  });
+
+  describe("Shift", () => {
+    afterEach(async () => {
+      await userEvent.keyboard("{/Shift}");
+    });
+
+    const deleteButton = () =>
+      barButtons().find((button) => button.ariaLabel === "Löschen");
+
+    it("shows „Löschen“ for my own message while Shift is held", async () => {
+      const { screen, onDelete } = await renderRow();
+      expect(deleteButton()).toBeUndefined();
+      await userEvent.hover(screen.getByText("Treffen wir uns um acht?"));
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      expect(barLabels().slice(-3)).toEqual([
+        "Nachricht bearbeiten",
+        "Löschen",
+        "Weitere Aktionen",
+      ]);
+      await userEvent.click(deleteButton()!);
+      expect(onDelete).toHaveBeenCalledExactlyOnceWith(true);
+      await userEvent.keyboard("{/Shift}");
+      await expect.poll(deleteButton).toBeUndefined();
+    });
+
+    it("asks first when Shift is no longer held at the click", async () => {
+      const { onDelete } = await renderRow();
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      deleteButton()!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, shiftKey: false }),
+      );
+      expect(onDelete).toHaveBeenCalledExactlyOnceWith(false);
+    });
+
+    it("not for someone else's message", async () => {
+      // Mine above, Bea's below; I may delete both (a moderator).
+      const bea: Message = {
+        ...message,
+        id: "m2",
+        author: { id: "u2", name: "Bea", avatar_url: null },
+        content: "Bis dann",
+      };
+      const screen = await render(
+        <QueryClientProvider client={new QueryClient()}>
+          {[message, bea].map((shown) => (
+            <MessageRow
+              key={shown.id}
+              message={shown}
+              continued={false}
+              mine={shown === message}
+              canSend
+              canDelete
+              onEdit={() => {}}
+              onDelete={() => {}}
+            />
+          ))}
+        </QueryClientProvider>,
+      );
+      const bars = () => [...document.querySelectorAll(".lr-message-actions")];
+      const deleteIn = (bar: Element) =>
+        [...bar.querySelectorAll("button")].some(
+          (button) => button.ariaLabel === "Löschen",
+        );
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(() => deleteIn(bars()[0])).toBe(true);
+      expect(deleteIn(bars()[1])).toBe(false);
+      await userEvent.keyboard("{/Shift}");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Weitere Aktionen" }).nth(1),
+      );
+      await expect
+        .element(
+          page
+            .getByRole("menu", { name: "Nachricht von Bea" })
+            .getByRole("menuitem", { name: "Löschen" }),
+        )
+        .toBeVisible();
+    });
+
+    it("keeps the keyboard's place when Shift goes down", async () => {
+      const { screen } = await renderRow();
+      const edit = screen
+        .getByRole("button", { name: "Nachricht bearbeiten" })
+        .element();
+      (edit as HTMLElement).focus();
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      expect(document.activeElement).toBe(edit);
+      expect(deleteButton()!.getAttribute("tabindex")).toBe("-1");
+      await userEvent.keyboard("{/Shift}");
+      await expect.poll(deleteButton).toBeUndefined();
+      expect(document.activeElement).toBe(edit);
+    });
+
+    it("forgets Shift when the window loses focus", async () => {
+      await renderRow();
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      window.dispatchEvent(new Event("blur"));
+      await expect.poll(deleteButton).toBeUndefined();
+    });
+
+    it("not while the message menu is open", async () => {
+      const { more, menu } = await renderRow();
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      await userEvent.click(more);
+      await expect.element(menu).toBeVisible();
+      // Shift is still held; the menu has its own entry.
+      await expect
+        .element(menu.getByRole("menuitem", { name: "Löschen" }))
+        .toBeVisible();
+      expect(deleteButton()).toBeUndefined();
+    });
   });
 });

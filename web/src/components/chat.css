@@ -806,6 +806,10 @@ button.lr-preview-video:focus-visible .lr-preview-play {
 .lr-message-quick.is-mine {
   background: var(--lr-selected);
 }
+/* "Löschen" while Shift is held on an own message (GEL-177). */
+.lr-message-action.is-danger {
+  color: var(--lr-danger);
+}
 @media (pointer: coarse) {
   /* Fingers hold the message instead and get the action sheet, so a tap no
      longer floats the toolbar over the message above. It stays for a
