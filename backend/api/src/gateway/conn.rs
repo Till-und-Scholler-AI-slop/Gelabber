@@ -397,6 +397,11 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             frame = rx.recv() => {
                 let Some(frame) = frame else { break };
                 let Ok(batch) = take_batch(frame, &mut rx, user.id) else { break };
+                // Redis lost its state (GEL-164): announce the socket on every
+                // server again before the client reads `resync`.
+                if batch.iter().any(|(frame, _)| matches!(frame, ServerFrame::Resync)) {
+                    announce_everywhere(&state, conn, user.id).await;
+                }
                 match deliver(&state, &session, user.id, conn, &mut sink, batch, &mut rosters).await {
                     Ok(true) => checked = Instant::now(),
                     Ok(false) => {}

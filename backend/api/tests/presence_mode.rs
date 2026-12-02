@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use common::ws::{self, Ws, send, until_skipping};
+use common::ws::{self, Ws, send, until, until_skipping};
 use common::{Client, SESSION};
 
 struct World {
@@ -1089,6 +1089,49 @@ async fn a_new_server_lists_its_creator_who_never_opened_it(pool: PgPool) {
     let mut ada_ws = connect(addr, &owner).await;
     assert_eq!(
         listed(&watch(&mut ada_ws, neu).await, &bob).as_deref(),
+        Some("o")
+    );
+}
+
+/// Redis restarted under an open socket that subscribed to nothing: the
+/// socket is announced again on every server before it reads `resync`, so
+/// its member stays online where no client of theirs looks (GEL-164).
+#[sqlx::test]
+async fn presence_is_back_on_every_server_after_redis_lost_it(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        server,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = member.user_id().to_owned();
+    let b = second_server(&mut owner, Some(&mut member)).await;
+    let state = ws_state(pool.clone());
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut bob_ws = connect(addr, &member).await;
+    until_in_set(b, &bob).await;
+    // What a restart loses.
+    let mut lost = vec![
+        format!("{REDIS_PREFIX}p:u:{bob}"),
+        format!("{REDIS_PREFIX}p:u:{bob}:s"),
+        format!("{REDIS_PREFIX}p:n:{bob}"),
+        format!("{REDIS_PREFIX}p:s:{server}"),
+        format!("{REDIS_PREFIX}p:s:{b}"),
+    ];
+    let sockets: Vec<String> = redis::cmd("KEYS")
+        .arg(format!("{REDIS_PREFIX}p:c:{bob}:*"))
+        .query_async(&mut redis().await)
+        .await
+        .unwrap();
+    assert!(!sockets.is_empty(), "Bob's socket has no status");
+    lost.extend(sockets);
+    del(&lost).await;
+
+    state.gateway.resync().await;
+    until(&mut bob_ws, |f| f["op"] == "resync").await;
+    let mut ada_ws = connect(addr, &owner).await;
+    assert_eq!(
+        listed(&watch(&mut ada_ws, b).await, &bob).as_deref(),
         Some("o")
     );
 }
