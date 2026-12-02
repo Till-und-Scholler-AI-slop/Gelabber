@@ -123,6 +123,23 @@ end
 return removed
 "#;
 
+/// A member joined a server (GEL-164): add a connected account to its
+/// presence set, no socket needed. KEYS: user status, server set, the
+/// user's servers, mode. ARGV: user id, server id, ttl_ms. Not connected (no
+/// status): writes nothing and returns `{'', '', 0}`. Otherwise returns the
+/// status, the manual mode (#590) and whether the user is new in the set.
+const ANNOUNCE_MEMBER_LUA: &str = r#"
+local st = redis.call('GET', KEYS[1])
+if not st then
+  return {'', '', 0}
+end
+local added = redis.call('SADD', KEYS[2], ARGV[1])
+redis.call('SADD', KEYS[3], ARGV[2])
+redis.call('PEXPIRE', KEYS[2], ARGV[3])
+redis.call('PEXPIRE', KEYS[3], ARGV[3])
+return {st, redis.call('GET', KEYS[4]) or '', added}
+"#;
+
 /// Refresh TTLs without changing status. Empty string = key was gone.
 const TOUCH_PRESENCE_LUA: &str = r#"
 local st = redis.call('GET', KEYS[1])
@@ -749,6 +766,34 @@ impl Gateway {
                 .map(|(server_id, _)| *server_id)
                 .collect();
             self.publish_presence_on(user_id, agg.now, &first).await?;
+        }
+        Ok(())
+    }
+
+    /// A member joined `server_id` (GEL-164): an account connected anywhere
+    /// is shown there at once, without opening it. The caller holds the
+    /// server row, so this cannot follow a removal of the member.
+    pub async fn announce_member(&self, user_id: Uuid, server_id: Uuid) -> Result<(), ApiError> {
+        let px = ttl_ms(self.presence_ttl());
+        let (status, mode, added): (String, String, i64) = self
+            .with_conn(|mut conn| async move {
+                redis::Script::new(ANNOUNCE_MEMBER_LUA)
+                    .key(user_key(user_id))
+                    .key(server_set_key(server_id))
+                    .key(user_servers_key(user_id))
+                    .key(mode_key(user_id))
+                    .arg(user_id.to_string())
+                    .arg(server_id.to_string())
+                    .arg(px)
+                    .invoke_async(&mut conn)
+                    .await
+            })
+            .await
+            .map_err(super::hub::redis_err)?;
+        let shown = parse_st(&status).shown(PresenceMode::from_redis(&mode));
+        // Invisible or not connected: the server's members have nothing to hear.
+        if added == 1 && shown != PresenceStatus::Offline {
+            self.publish_presence(server_id, user_id, shown).await?;
         }
         Ok(())
     }

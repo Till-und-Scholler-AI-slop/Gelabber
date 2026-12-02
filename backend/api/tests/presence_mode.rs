@@ -1024,3 +1024,71 @@ async fn a_removal_under_way_is_not_undone_by_a_connect(pool: PgPool) {
     heard.await.unwrap();
     assert!(!in_set(b, &bob).await);
 }
+
+/// A connected member who joins a server is shown there at once, without
+/// opening it; leaving takes them out, and a reconnect does not bring them
+/// back (GEL-164).
+#[sqlx::test]
+async fn joining_shows_the_presence_at_once_and_leaving_removes_it(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        server,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = member.user_id().to_owned();
+    let b = second_server(&mut owner, None).await;
+    let addr = serve(pool).await;
+    let mut ada_b = connect(addr, &owner).await;
+    watch(&mut ada_b, b).await;
+    let mut ada_a = connect(addr, &owner).await;
+    watch(&mut ada_a, server).await;
+    let mut bob_ws = connect(addr, &member).await;
+    until_skipping(&mut ada_a, presence_on(server, &bob, "o")).await;
+
+    invite_and_join(&mut owner, &mut member, b).await;
+    until_skipping(&mut ada_b, presence_on(b, &bob, "o")).await;
+    let res = member
+        .send(Method::POST, &format!("/api/servers/{b}/leave"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    until_skipping(&mut ada_b, presence_on(b, &bob, "x")).await;
+
+    bob_ws.close(None).await.ok();
+    drop(bob_ws);
+    until_skipping(&mut ada_a, presence_on(server, &bob, "x")).await;
+    let _bob_ws = connect(addr, &member).await;
+    // That socket's announce is done.
+    until_skipping(&mut ada_a, presence_on(server, &bob, "o")).await;
+    assert!(!in_set(b, &bob).await);
+    let mut late = connect(addr, &owner).await;
+    assert_eq!(listed(&watch(&mut late, b).await, &bob), None);
+}
+
+/// The creator of a server is shown on it while connected, though no
+/// client of theirs opened it (GEL-164).
+#[sqlx::test]
+async fn a_new_server_lists_its_creator_who_never_opened_it(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        server,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = member.user_id().to_owned();
+    let addr = serve(pool).await;
+    let _bob_ws = connect(addr, &member).await;
+    // The socket's own announce is done before the server exists.
+    until_in_set(server, &bob).await;
+    let res = member
+        .send(Method::POST, "/api/servers", Some(json!({ "name": "Neu" })))
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let neu: Uuid = res.body["id"].as_str().unwrap().parse().unwrap();
+    invite_and_join(&mut member, &mut owner, neu).await;
+    let mut ada_ws = connect(addr, &owner).await;
+    assert_eq!(
+        listed(&watch(&mut ada_ws, neu).await, &bob).as_deref(),
+        Some("o")
+    );
+}
