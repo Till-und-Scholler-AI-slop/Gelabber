@@ -74,6 +74,39 @@ pub fn recently_signed_in(current: &CurrentSession) -> Result<(), ApiError> {
     }
 }
 
+/// Checks that `current` is the account's owner before a step a stolen
+/// session must not take: the current password, counted like a password
+/// change (`422` with `current_password` `required` or `wrong`), or for an
+/// account without one a sign-in less than [`REAUTH_WINDOW`] ago
+/// (`403 reauth_required`).
+pub(crate) async fn confirm_owner(
+    state: &AppState,
+    current: &CurrentSession,
+    current_password: String,
+) -> Result<(), ApiError> {
+    let Some(stored) = user::password_hash_by_id(&state.db, current.user.id).await? else {
+        return recently_signed_in(current);
+    };
+    if current_password.is_empty() {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "current_password",
+            "required",
+        )])));
+    }
+    let key = validate::canonical(&current.user.email);
+    let guess = limits::login_attempt(state, &key, Guesser::Session)?;
+    let ok = current_password.chars().count() <= validate::PASSWORD_MAX
+        && password::verify(current_password, Some(stored)).await?;
+    if !ok {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "current_password",
+            "wrong",
+        )])));
+    }
+    limits::login_succeeded(state, guess);
+    Ok(())
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/auth/register", post(register))
@@ -93,6 +126,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/registration", get(registration_status))
         .merge(oidc::routes::router())
         .route("/api/auth/sessions", get(devices::list))
+        .route(
+            "/api/auth/sessions/revoke-others",
+            post(devices::revoke_others),
+        )
         .route("/api/auth/sessions/{id}", delete(devices::revoke))
 }
 
@@ -691,7 +728,10 @@ async fn change_password(
 }
 
 /// Ends every session of the signed-in account, on every device, and clears
-/// this browser's cookie like `logout`.
+/// this browser's cookie like `logout`. The clients of v0.15 no longer offer
+/// it: they sign out the other devices with the password
+/// (`/api/auth/sessions/revoke-others`, GEL-139). Kept for the apps of v0.14
+/// (remove in v0.16).
 async fn logout_all(
     State(state): State<AppState>,
     current: CurrentSession,

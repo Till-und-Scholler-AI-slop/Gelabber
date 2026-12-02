@@ -165,7 +165,7 @@ socket whose session ended sends code **`4401`** with the reason why:
 | Reason | Cause |
 |---|---|
 | `expired` | the idle window or the absolute TTL ran out, or no other reason is known (a lost Redis note, see below) |
-| `signed_out` | a logout, "sign out everywhere" (`POST /api/auth/logout-all`), the signed-in devices list (`DELETE /api/auth/sessions/{id}`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account |
+| `signed_out` | a logout, "sign out everywhere" (`POST /api/auth/logout-all`, apps of v0.14), the signed-in devices list (`DELETE /api/auth/sessions/{id}`, v0.15: `POST /api/auth/sessions/revoke-others`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account |
 | `password_changed` | `POST /api/auth/password` or a password reset (`/password-reset/confirm`) |
 | `disabled` | an operator disabled the account |
 | `deleted` | the account was deleted |

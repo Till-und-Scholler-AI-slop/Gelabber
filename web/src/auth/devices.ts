@@ -1,5 +1,6 @@
-// The signed-in devices of an account (#519): `GET /api/auth/sessions` and
-// `DELETE /api/auth/sessions/{id}`, and how Sicherheit words a device.
+// The signed-in devices of an account (#519): `GET /api/auth/sessions`,
+// `DELETE /api/auth/sessions/{id}` and `POST /api/auth/sessions/revoke-others`
+// (GEL-139), and how Sicherheit words a device.
 
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 
@@ -35,10 +36,29 @@ export async function listSessions(
   return body.sessions;
 }
 
-/** Signs another device of the account out (204). */
-export async function revokeSession(id: string): Promise<void> {
+/**
+ * Signs another device of the account out (204). It needs the current
+ * password; an account without one sends none and needs a recent sign-in
+ * (`403 reauth_required`).
+ */
+export async function revokeSession(
+  id: string,
+  currentPassword: string,
+): Promise<void> {
   await api<null>(`/auth/sessions/${encodeURIComponent(id)}`, {
     method: "DELETE",
+    body: { current_password: currentPassword },
+  });
+}
+
+/** Signs out every device of the account but this one (204), with the
+ * same check as [`revokeSession`]. */
+export async function revokeOtherSessions(
+  currentPassword: string,
+): Promise<void> {
+  await api<null>("/auth/sessions/revoke-others", {
+    method: "POST",
+    body: { current_password: currentPassword },
   });
 }
 
@@ -54,26 +74,46 @@ export function useSessions(userId: string) {
   });
 }
 
+/** "Abmelden" on this device's row: as the user panel does (after asking
+ * when that ends a call). */
+export async function signOutHere(): Promise<"signedOutHere" | "stayed"> {
+  return (await logOut()) ? "signedOutHere" : "stayed";
+}
+
 /**
- * "Abmelden" on a device row. This device signs out as the user panel does
- * (after asking when that ends a call); another one is ended through the
- * API without asking, and the list is fetched again. A device that is gone
- * already (expired, or signed out elsewhere) only refreshes the list.
+ * Signs out another device, or with `"others"` every device but this one,
+ * once the password dialog was confirmed, and fetches the list again. A
+ * device that is gone already (expired, or signed out elsewhere) only
+ * refreshes the list. Any other failure leaves the list as it is.
  */
-export async function signOutDevice(
-  session: Pick<DeviceSession, "id" | "current">,
+export async function signOutDevices(
+  target: { id: string } | "others",
+  currentPassword: string,
   userId: string,
   queryClient: QueryClient,
-): Promise<"signedOutHere" | "stayed" | "revoked"> {
-  if (session.current) return (await logOut()) ? "signedOutHere" : "stayed";
+): Promise<void> {
   try {
-    await revokeSession(session.id);
+    if (target === "others") await revokeOtherSessions(currentPassword);
+    else await revokeSession(target.id, currentPassword);
   } catch (error) {
     if (!(error instanceof ApiError && error.code === "not_found")) throw error;
   }
-  // Pending until the list no longer has the row.
+  // Pending until the list no longer has the rows.
   await queryClient.invalidateQueries({ queryKey: sessionsKey(userId) });
-  return "revoked";
+}
+
+/**
+ * Whether a failed sign-out belongs in the password dialog (the password
+ * is missing or wrong, the API wants a fresh sign-in, or too many guesses)
+ * rather than on the row: there the devices are still signed in.
+ */
+export function failsInDialog(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === "validation_failed" ||
+      error.code === "reauth_required" ||
+      error.code === "rate_limited")
+  );
 }
 
 // Product and system names are the same in every language.

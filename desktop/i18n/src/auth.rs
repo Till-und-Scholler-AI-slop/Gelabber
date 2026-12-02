@@ -116,9 +116,6 @@ crate::strings! {
     // Problems the sign-out strip shows (auth/session.ts).
     session_logout_unconfirmed = "Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut."
         | "The server couldn’t confirm the sign-out. Please try again.";
-    /// "Überall abmelden" left before the server confirmed it.
-    session_logout_everywhere_unconfirmed = "Die Abmeldung auf allen Geräten konnte nicht bestätigt werden. Bitte versuche es erneut."
-        | "The server couldn’t confirm the sign-out on all devices. Please try again.";
 
     // The auth frame.
     layout_invite_banner = "Einladung erhalten. Melde dich an oder registriere dich, um beizutreten."

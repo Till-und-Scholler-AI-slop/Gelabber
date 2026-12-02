@@ -93,10 +93,6 @@ impl Http {
         self.send_empty(Method::POST, "/auth/logout").await
     }
 
-    pub async fn logout_all(&self) -> Result<CsrfResponse> {
-        self.send_empty(Method::POST, "/auth/logout-all").await
-    }
-
     /// Changes the password; this client gets a fresh session, all others
     /// are revoked.
     pub async fn change_password(
@@ -275,13 +271,50 @@ impl Http {
             .map(|answer| answer.sessions.0)
     }
 
-    /// Signs one session of the account out. Another one: `204`, its
-    /// sockets close. This app's own: a logout (`200 {"csrf_token"}`, the
-    /// cookie cleared). `404` for one that is gone already.
-    pub async fn revoke_session(&self, id: Uuid) -> Result<()> {
+    /// Signs another session of the account out (`204`, its sockets
+    /// close), with the current password; an account without one sends ""
+    /// and needs a recent sign-in (`403 reauth_required`). `422` with
+    /// `current_password` `required` or `wrong`; `404` for one that is gone
+    /// already. This app's own session signs out through [`Self::logout`].
+    pub async fn revoke_session(&self, id: Uuid, current_password: &str) -> Result<()> {
         let _: serde_json::Value = self
-            .send_empty(Method::DELETE, &format!("/auth/sessions/{id}"))
+            .send(
+                Method::DELETE,
+                &format!("/auth/sessions/{id}"),
+                &json!({ "current_password": current_password }),
+            )
             .await?;
+        Ok(())
+    }
+
+    /// `POST /api/auth/sessions/revoke-others` (GEL-139): every session of
+    /// the account but this one, with the same check as
+    /// [`Self::revoke_session`]. `204`; this app stays signed in.
+    ///
+    /// A v0.14 server has no such route (`405`, or `404` behind a proxy):
+    /// then each other session of the list is signed out on its own, which
+    /// that server allows without the password (remove in v0.16).
+    pub async fn revoke_other_sessions(&self, current_password: &str) -> Result<()> {
+        let answer: Result<serde_json::Value> = self
+            .send(
+                Method::POST,
+                "/auth/sessions/revoke-others",
+                &json!({ "current_password": current_password }),
+            )
+            .await;
+        match answer {
+            Err(e) if matches!(e.status(), Some(404 | 405)) => {}
+            other => return other.map(|_| ()),
+        }
+        for session in self.sessions().await? {
+            if session.current {
+                continue;
+            }
+            match self.revoke_session(session.id, current_password).await {
+                Err(e) if e.code() != "not_found" => return Err(e),
+                _ => {}
+            }
+        }
         Ok(())
     }
 
@@ -1582,6 +1615,9 @@ mod tests {
                 ["DELETE", path] if path.starts_with("/api/auth/sessions/") => {
                     ("204 No Content", String::new())
                 }
+                ["POST", "/api/auth/sessions/revoke-others"] => {
+                    ("204 No Content", String::new())
+                }
                 ["GET", "/api/me/export"] => ("200 OK", r#"{"export":null,"mail":false}"#.to_owned()),
                 ["POST", "/api/me/export"] => ("202 Accepted", export.to_owned()),
                 ["DELETE", "/api/me"] => ("202 Accepted", r#"{"csrf_token":"n"}"#.to_owned()),
@@ -1597,7 +1633,8 @@ mod tests {
             let sessions = http.sessions().await.unwrap();
             assert_eq!(sessions.len(), 1, "the unreadable row is left out");
             assert_eq!(sessions[0].os, DeviceOs::Windows);
-            http.revoke_session(Uuid::from_u128(2)).await.unwrap();
+            http.revoke_session(Uuid::from_u128(2), "pw").await.unwrap();
+            http.revoke_other_sessions("pw").await.unwrap();
             assert!(http.export_status().await.unwrap().export.is_none());
             assert!(http.request_export().await.unwrap().building());
             let deleted = http
@@ -1614,7 +1651,11 @@ mod tests {
             ("GET /api/auth/sessions".to_owned(), String::new()),
             (
                 "DELETE /api/auth/sessions/00000000-0000-0000-0000-000000000002".to_owned(),
-                String::new(),
+                r#"{"current_password":"pw"}"#.to_owned(),
+            ),
+            (
+                "POST /api/auth/sessions/revoke-others".to_owned(),
+                r#"{"current_password":"pw"}"#.to_owned(),
             ),
             ("GET /api/me/export".to_owned(), String::new()),
             ("POST /api/me/export".to_owned(), String::new()),
@@ -1633,6 +1674,68 @@ mod tests {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, &want_body, "{line}");
         }
+    }
+
+    /// A v0.14 server knows no `revoke-others` (`405`): every other session
+    /// of the list is signed out on its own, this one stays (remove in
+    /// v0.16 with the fallback).
+    #[test]
+    fn a_v014_server_signs_out_the_others_one_by_one() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
+                ["POST", "/api/auth/sessions/revoke-others"] => (
+                    "405 Method Not Allowed",
+                    String::new(),
+                ),
+                ["GET", "/api/auth/sessions"] => (
+                    "200 OK",
+                    r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"linux","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true},{"id":"00000000-0000-0000-0000-000000000002","client":"firefox","os":"windows","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":false},{"id":"00000000-0000-0000-0000-000000000003","client":"safari","os":"ios","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":false}]}"#
+                        .to_owned(),
+                ),
+                ["DELETE", "/api/auth/sessions/00000000-0000-0000-0000-000000000003"] => (
+                    "404 Not Found",
+                    r#"{"error":"not_found","message":"gone"}"#.to_owned(),
+                ),
+                ["DELETE", path] if path.starts_with("/api/auth/sessions/") => {
+                    ("204 No Content", String::new())
+                }
+                _ => ("500 Internal Server Error", String::new()),
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        runtime
+            .block_on(http.revoke_other_sessions("pw"))
+            .expect("the others signed out");
+        let lines: Vec<String> = seen.lock().iter().map(|(line, _)| line.clone()).collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /api/auth/sessions/revoke-others HTTP/1.1",
+                "GET /api/auth/sessions HTTP/1.1",
+                "DELETE /api/auth/sessions/00000000-0000-0000-0000-000000000002 HTTP/1.1",
+                "DELETE /api/auth/sessions/00000000-0000-0000-0000-000000000003 HTTP/1.1",
+            ]
+        );
+    }
+
+    /// A refusal of the password by a v0.15 server is not a missing route.
+    #[test]
+    fn a_wrong_password_for_the_others_is_no_fallback() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|_| {
+            (
+                "422 Unprocessable Entity",
+                r#"{"error":"validation_failed","message":"x","fields":{"current_password":"wrong"}}"#
+                    .to_owned(),
+            )
+        });
+        let http = Http::new(&base).unwrap();
+        let error = runtime
+            .block_on(http.revoke_other_sessions("pw"))
+            .expect_err("refused");
+        assert_eq!(error.code(), "validation_failed");
+        assert_eq!(seen.lock().len(), 1);
     }
 
     /// `409 owns_servers` is an answer, not a failure: it names the servers

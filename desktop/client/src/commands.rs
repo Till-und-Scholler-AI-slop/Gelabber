@@ -276,18 +276,8 @@ impl Client {
     }
 
     /// Optimistic like the web: signed out at once, then the server is
-    /// told. Op key `logout` reports the server's answer; until it confirms,
-    /// this repeats a failed [`Self::logout_all`].
+    /// told. Op key `logout` reports the server's answer.
     pub fn logout(&self) {
-        self.sign_out(false);
-    }
-
-    /// Ends every session of the account. Op key `logout`.
-    pub fn logout_all(&self) {
-        self.sign_out(true);
-    }
-
-    fn sign_out(&self, everywhere: bool) {
         let this = self.clone();
         self.spawn(async move {
             this.stop_typing();
@@ -297,7 +287,7 @@ impl Client {
                 s.session = Session::Anonymous;
             });
             let http = this.http().clone();
-            this.op("logout", async move { http.sign_out(everywhere).await })
+            this.op("logout", async move { http.sign_out().await })
                 .await;
         });
     }
@@ -2261,20 +2251,35 @@ impl Client {
         );
     }
 
-    /// "Abmelden" on another device's row (`signOutDevice`): ended through
-    /// the API without asking, then the list is read again; one that is
-    /// gone already only refreshes the list. This device's row signs out
-    /// as the user panel does ([`Self::logout`]). Op key
-    /// `revoke_device:<id>`, done once the list is read again.
-    pub fn revoke_device(&self, id: Uuid) {
+    /// "Abmelden" on another device's row, once the password dialog was
+    /// confirmed (`signOutDevices`): ended through the API, then the list is
+    /// read again; one that is gone already only refreshes the list. This
+    /// device's row signs out as the user panel does ([`Self::logout`]).
+    /// Op key `revoke_device:<id>`, done once the list is read again.
+    pub fn revoke_device(&self, id: Uuid, current_password: String) {
         let http = self.http().clone();
         self.run(
             format!("revoke_device:{id}"),
             async move {
-                match http.revoke_session(id).await {
+                match http.revoke_session(id, &current_password).await {
                     Err(e) if e.code() != "not_found" => return Err(e),
                     _ => {}
                 }
+                http.sessions().await
+            },
+            |s, list| s.devices = Some(list),
+        );
+    }
+
+    /// "Alle anderen Geräte abmelden" once the password dialog was confirmed
+    /// (GEL-139): every device but this one, then the list is read again.
+    /// Op key `revoke_others`, done once the list is read again.
+    pub fn revoke_other_devices(&self, current_password: String) {
+        let http = self.http().clone();
+        self.run(
+            "revoke_others",
+            async move {
+                http.revoke_other_sessions(&current_password).await?;
                 http.sessions().await
             },
             |s, list| s.devices = Some(list),
@@ -3786,7 +3791,7 @@ mod tests {
         let client = Client::new(&url).unwrap();
         signed_in(&client, Uuid::from_u128(5));
         let other = Uuid::from_u128(2);
-        client.revoke_device(other);
+        client.revoke_device(other, "pw".into());
         let key = format!("revoke_device:{other}");
         wait("not revoked", || {
             client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))

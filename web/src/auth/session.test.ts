@@ -22,7 +22,6 @@ import {
   ensureSession,
   login,
   logout,
-  logoutEverywhere,
   loggedOutOnPurpose,
   noteSessionEnd,
   OIDC_LEAVING_MS,
@@ -441,25 +440,6 @@ describe("session store", () => {
     release?.();
     await done;
     expect(getCsrfToken()).toBe("c4");
-  });
-
-  it("logoutEverywhere ends this tab at once and asks the server to end all", async () => {
-    const calls = fakeApi({
-      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
-      "POST /api/auth/logout-all": () => json(200, { csrf_token: "c5" }),
-    });
-    await login("ada@example.com", "password123");
-
-    const done = logoutEverywhere();
-    expect(useSession.getState()).toEqual({
-      status: "anonymous",
-      user: null,
-      operator: false,
-    });
-    await done;
-    expect(calls).toContain("POST /api/auth/logout-all");
-    expect(getCsrfToken()).toBe("c5");
-    expect(useSessionProblems.getState().logout).toBeNull();
   });
 
   it("deleteAccount signs this tab out once the server deleted it", async () => {
