@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { setLocale } from "../i18n/locale.ts";
+import { loadEmojiTitles, resetEmojiTitlesForTests } from "./emojiTitles.ts";
 import { MessageContent } from "./MessageContent.tsx";
 
 const html = (content: string, interactive = true) =>
@@ -96,6 +98,58 @@ describe("message content", () => {
   it("hides spoilers until they are clicked", () => {
     expect(html("||secret||")).toContain(
       '<span class="lr-md-spoiler" role="button" tabindex="0" aria-label="Spoiler anzeigen"><span aria-hidden="true" inert="">secret</span></span>',
+    );
+  });
+});
+
+describe("emoji in message content (GEL-177)", () => {
+  afterEach(() => {
+    resetEmojiTitlesForTests();
+    setLocale("de", { persist: false });
+  });
+
+  it("draws a message of only emoji large", () => {
+    expect(html("👍 🎉")).toContain('<span class="lr-md-jumbo">');
+    for (const out of [
+      html("👍 ok"),
+      html("👍".repeat(28)),
+      html("**👍**"),
+      html("👍", false),
+    ])
+      expect(out).not.toContain("lr-md-jumbo");
+  });
+
+  it("wraps each emoji in the text, and only there", () => {
+    expect(html("Hallo 👍!")).toContain(
+      'Hallo <span class="lr-emoji">👍</span>!',
+    );
+    expect(html("**👍**")).toContain(
+      '<strong><span class="lr-emoji">👍</span></strong>',
+    );
+    for (const out of [
+      html("`👍`"),
+      html("👍", false),
+      html("https://example.com/👍"),
+    ])
+      expect(out).not.toContain("lr-emoji");
+  });
+
+  it("names an emoji once the names are loaded, in the interface's language", async () => {
+    expect(html("👍")).not.toContain("title=");
+    await loadEmojiTitles("de");
+    expect(html("👍")).toContain(
+      '<span class="lr-emoji" title=":daumen_hoch:">👍</span>',
+    );
+    setLocale("en", { persist: false });
+    await loadEmojiTitles("en");
+    expect(html("👍")).toContain('title=":thumbs_up:"');
+    expect(html("👨‍👩‍👧‍👦")).toContain('title=":family_man_woman_girl_boy:"');
+  });
+
+  it("keeps emoji in a hidden spoiler unnamed", async () => {
+    await loadEmojiTitles("de");
+    expect(html("||👍||")).toContain(
+      'inert=""><span class="lr-emoji">👍</span></span>',
     );
   });
 });

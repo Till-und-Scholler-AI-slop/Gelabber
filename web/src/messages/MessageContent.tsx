@@ -1,11 +1,22 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { CopyLabel } from "../components/ui/CopyButton.tsx";
 import { COPIED_MS, useCopied } from "../components/ui/useCopied.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { useCurrentLocale } from "../i18n/locale.ts";
 import { copyText } from "../servers/clipboard.ts";
+import { emojiRuns, isJumbo } from "./emojiText.ts";
+import { loadEmojiTitles, useEmojiTitle } from "./emojiTitles.ts";
 import { parseMessage, type Block, type Inline } from "./markdown.ts";
 import { markMatches } from "./searchTerms.ts";
 
@@ -19,7 +30,8 @@ export type MentionRenderer = (part: MentionPart) => ReactNode;
  * places that are themselves a button, like search hits: links and the copy
  * button turn into plain text there and spoilers stay hidden. `highlight`
  * marks these words (lower-cased, `searchTerms`) in the text outside
- * spoilers, code and links.
+ * spoilers, code and links. Interactive content draws a message of only
+ * emoji large and names each emoji in its text on hover (GEL-177).
  */
 export function MessageContent({
   content,
@@ -33,7 +45,11 @@ export function MessageContent({
   highlight?: readonly string[];
 }) {
   const blocks = useMemo(() => parseMessage(content), [content]);
-  const ctx = { renderMention, interactive, highlight };
+  const jumbo = useMemo(
+    () => interactive && isJumbo(blocks),
+    [interactive, blocks],
+  );
+  const ctx = { renderMention, interactive, highlight, jumbo };
   return <>{blocks.map((block, n) => renderBlock(block, n, ctx))}</>;
 }
 
@@ -43,30 +59,68 @@ type Ctx = {
   renderMention?: MentionRenderer;
   interactive: boolean;
   highlight: readonly string[];
+  /** A message of only emoji: its paragraph is drawn large. */
+  jumbo: boolean;
 };
 
-/** Plain text, with the searched words in `<mark>`. */
-function marked(text: string, key: number, terms: readonly string[]) {
-  if (!terms.length) return text;
+/** Plain text, with the searched words in `<mark>` and, in interactive
+ * content, each emoji in a span that names it on hover. */
+function marked(text: string, key: number, ctx: Ctx) {
+  if (!ctx.highlight.length) return withEmoji(text, key, ctx);
   return (
     <Fragment key={key}>
-      {markMatches(text, terms).map((run, n) =>
+      {markMatches(text, ctx.highlight).map((run, n) =>
         run.match ? (
           <mark key={n} className="lr-search-mark">
-            {run.text}
+            {withEmoji(run.text, n, ctx)}
           </mark>
         ) : (
-          run.text
+          withEmoji(run.text, n, ctx)
         ),
       )}
     </Fragment>
   );
 }
 
+function withEmoji(text: string, key: number, ctx: Ctx): ReactNode {
+  if (!ctx.interactive) return text;
+  const runs = emojiRuns(text);
+  if (!runs.some((run) => run.emoji)) return text;
+  return (
+    <Fragment key={key}>
+      {runs.map((run, n) =>
+        run.emoji ? <Emoji key={n} emoji={run.text} /> : run.text,
+      )}
+    </Fragment>
+  );
+}
+
+/** Inside a spoiler that is not revealed yet: emoji stay unnamed. */
+const InHiddenSpoiler = createContext(false);
+
+function Emoji({ emoji }: { emoji: string }) {
+  const locale = useCurrentLocale();
+  const title = useEmojiTitle(emoji);
+  const hidden = useContext(InHiddenSpoiler);
+  return (
+    <span
+      className="lr-emoji"
+      title={hidden ? undefined : title}
+      onPointerEnter={() => void loadEmojiTitles(locale)}
+    >
+      {emoji}
+    </span>
+  );
+}
+
 function renderBlock(block: Block, key: number, ctx: Ctx): ReactNode {
   switch (block.type) {
     case "paragraph":
-      return <span key={key}>{renderInline(block.children, ctx)}</span>;
+      return (
+        <span key={key} className={ctx.jumbo ? "lr-md-jumbo" : undefined}>
+          {renderInline(block.children, ctx)}
+        </span>
+      );
     case "quote":
       return ctx.interactive ? (
         <blockquote key={key} className="lr-md-quote">
@@ -93,7 +147,7 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
   return nodes.map((node, key) => {
     switch (node.type) {
       case "text":
-        return marked(node.text, key, ctx.highlight);
+        return marked(node.text, key, ctx);
       case "strong":
         return <strong key={key}>{renderInline(node.children, ctx)}</strong>;
       case "em":
@@ -188,7 +242,7 @@ function Spoiler({
       ) : (
         // Links inside stay out of reach, by keyboard too, until revealed.
         <span aria-hidden inert>
-          {children}
+          <InHiddenSpoiler.Provider value>{children}</InHiddenSpoiler.Provider>
         </span>
       )}
     </span>

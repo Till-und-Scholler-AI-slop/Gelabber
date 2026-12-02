@@ -327,3 +327,13 @@ describe("reactions (GEL-181)", () => {
     expect(sent.api).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("emoji in a message", () => {
+  it("hovering an emoji loads and shows its name", async () => {
+    const { screen } = await renderRow({ ...message, content: "Hallo 👍" });
+    const emoji = screen.getByText("👍", { exact: true });
+    await expect.element(emoji).not.toHaveAttribute("title");
+    await userEvent.hover(emoji);
+    await expect.element(emoji).toHaveAttribute("title", ":daumen_hoch:");
+  });
+});
