@@ -136,6 +136,38 @@ Breakpoints that matter (all `max-width` unless noted):
 
 At 1280 and 1600 none of the ≤ queries apply (1280 > 1130, so the member panel is inline there).
 
+### 2.1 The chat beside the stage (v0.16, GEL-211)
+
+`components/VoiceChat.tsx`, `components/useVoiceChat.ts`, `components/voiceChatState.ts`, `pages/ChannelPage.tsx` (`VoiceChannel`), `components/chat.css` (`.voice-channel-stage`, `.voice-chat-*`); native `desktop/ui/src/screens/voice/chat.rs`, `screens/shell.rs` (`voice_page`), `screens/layout.rs` (`chat_layout`).
+
+Each voice channel has a chat of its own: the message pane of a text channel (ui-chat §3) for the voice channel's id. It is reachable without joining the call.
+
+**Layout.** `page` is the width between the channel list and the member list (the room box of the table above).
+
+| Page width | Mode | Geometry |
+|---|---|---|
+| ≥ 720 (`STAGE_MIN` 440 + `CHAT_MIN` 280) | column | `[stage: flex 1, ≥ 440] [chat: chosen width]`. Chat width = clamp(chosen ?? 340, 280, min(560, page - 440)). At 1280x800 with both sidebars at their defaults: page 744 → stage 440, chat 304. At 1600x900: stage 724, chat 340 |
+| < 720 | panel | the open chat takes the stage's place, as wide as the page; the stage stays mounted under it on the web (`display: none`), the native app does not draw it |
+
+- Column: `<aside class="voice-chat-column is-column" aria-label="Chat von {channel}">`, border-left 1px `--lr-border`, bg `--lr-bg`. Open state and width are kept per device (web `localStorage` `gelabber.voiceChat.open` = `"1"`, `gelabber.voiceChat.width`; native `sidebars.chat_open` and `sidebars.chat` in `native-state.json`) and hold for every voice channel.
+- Panel: open per voice channel and only until the page is left; never stored, so a narrow window opens a voice channel on its stage.
+- Kino hides the chat in both modes; leaving Kino shows it again.
+- Edge (column only, not on touch): the sidebars' edge (`.sidebar-edge.is-chat`, ui-tokens-shell) on the chat's left border, `role="separator"` named "Breite des Chats" / "Chat width", value = width, min 280, max as above. Drag sets the width, a drag more than 60 under the minimum closes the chat, double-click goes back to the default. Keys on the focused edge: Left +16, Right -16, Home 280, End max, Enter closes the chat and moves the focus to the Chat button.
+
+**Chat button** (stage header, before the members button; `.lr-header-icon.voice-chat-toggle`, 32x32, `ChatIcon` 18): named "Chat", `aria-pressed`, tooltip "Chat einblenden" / "Chat ausblenden"; lit (`.is-on`) while the chat shows. While the chat is closed it carries the channel's unread badge (ui-chat's `UnreadBadge`): the count pill of unread mentions at top -4 / right -4 with a 2px ring in `--lr-bg`, else the 8px accent dot at top 2 / right 2; the badge's text is the button's description in both clients ("1 ungelesene Benachrichtigung", "Ungelesene Nachrichten"). In column mode this button is the only way to close the chat besides the edge; the chat's header has no close button there.
+
+**Chat header** (ui-chat §3.1 with these changes): title `ChatIcon` 18 muted + "Chat" (15px/650) instead of `#name`; no Live pill, no member toggle. Column: gap 6, padding-left 16, and the search is the phone's: a 34px button that opens over the title while focused or filled (no `kbd`); message rows and the history start have 16px inline padding, the composer `0 12 12`. Panel: a close button "Chat schließen" (`CloseIcon` 18) at the header's end. Web: opening the panel moves the focus to that button and closing it back to the Chat button; native: the composer takes the focus as in every conversation, closing hands it to the Chat button.
+
+**History start and composer.** `SpeakerIcon` 20 + channel name, "Anfang des Chats dieses Sprachkanals." / "Start of this voice channel’s chat."; composer placeholder "Nachricht an {name}" without `#`.
+
+**Preview of a new message** (chat closed, the voice channel's page on screen): instead of a toast the message shows over the stage's top left corner (`.voice-chat-preview`: top header 52 + 12, left 12, width min(100% - 24, 320); in Kino top 68, left 16), drawn as a message toast without its place line (avatar 32, author 600, " hat dich erwähnt" for a mention, preview text), for 6 s (`TOAST_HOLD_MS`); a newer message replaces it and counts anew. Click opens the chat; the close button ("Vorschau schließen") dismisses it. Accessible name "Chat öffnen: {author}: {preview}" / "Chat öffnen: {author} hat dich erwähnt: {preview}". It follows the channel's notification level and mute and Do not disturb like a toast, and has its own switch under Einstellungen › Benachrichtigungen ("Vorschau über der Bühne bei neuen Nachrichten im Chat des Sprachkanals", on by default; web `voiceChatPreview` in the voice settings, native `voiceChatPreview` in the preferences). The toasts' switch does not turn it off, nor the other way round.
+
+**Which conversation is in front.** On a voice channel's page with the chat closed none is: its messages are announced (preview, system notification, sound) and stay unread. With the chat open it is the voice channel: its messages are read as they arrive and announced nowhere. A toast or a system notification of a voice chat's message, on another page, says "Chat in {voice}" where a text channel says `#name`, and opening it opens the page with the chat (native: the notification's path ends in `#chat`).
+
+**Unread, level and mute** are the channel's own, as for a text channel: the row in the channel list (§7) and the row menu's notification entries.
+
+**Servers of v0.15** have no such chat. The native app offers it (button, row menu, unread on the row) only where the unread list holds a row for the voice channel (`State::has_voice_chat`), so against a v0.15 server the voice page is the stage alone; remove in v0.17.
+
 ---
 
 ## 3. VoiceRoom (`voice/VoiceRoom.tsx`, CSS `voice/room.css`)
@@ -550,7 +582,7 @@ Default modal width 448. Column gap 14: `MicIcon 36` accent-text; muted text `De
 
 ## 7. Voice channel occupants in the sidebar (`components/ChannelSidebar.tsx:98-147, 723-777, 862-1000`; `index.css:819-937, 2124-2171`)
 
-Voice channel row (36 px virtual row; row box 34 high, radius 7, 14px, muted; hover bg hover + text; active bg selected + text, icon accent-text): `SpeakerIcon` drawn 17x17, gap 10, padding 0 10, name ellipsis. In own call (`is-in-voice`): text colour, icon online-text, tooltip `{name} · verbunden`. Live: badge right-aligned `LIVE` (text "Live" uppercase), padding 1 5, radius 5, `--lr-live`, ink `--lr-on-live`, 700 10px, letter-spacing .4px; tooltip `liveSentence` (e.g. `Mia ist live`).
+Voice channel row (36 px virtual row; row box 34 high, radius 7, 14px, muted; hover bg hover + text; active bg selected + text, icon accent-text): `SpeakerIcon` drawn 17x17, gap 10, padding 0 10, name ellipsis. In own call (`is-in-voice`): text colour, icon online-text, tooltip `{name} · verbunden`. Live: badge right-aligned `LIVE` (text "Live" uppercase), padding 1 5, radius 5, `--lr-live`, ink `--lr-on-live`, 700 10px, letter-spacing .4px; tooltip `liveSentence` (e.g. `Mia ist live`). From v0.16 the row also shows the state of the channel's chat like a text channel's row (GEL-211): unread → name in text colour, weight 600, and the edge bar; an unread mention → the `@` pill before the `LIVE` badge; muted → the name at half strength; a draft → the pencil; the row menu ("…", right-click) holds the notification entries for everyone, named after the channel without `#`. Accessible name: `{name}, {unread text}`.
 
 Participant rows (directly under the channel, sorted by name `localeCompare(…,"de")`, name fallback `Jemand`):
 
