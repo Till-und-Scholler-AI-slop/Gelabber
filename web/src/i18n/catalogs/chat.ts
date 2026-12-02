@@ -268,6 +268,7 @@ export const chat = defineCatalog(
     "notify.mentionedTitle": "{author} hat dich erwähnt · {label}",
     "notify.newMessageFrom": "Neue Nachricht von {author}",
     "notify.newMessage": "Neue Nachricht",
+    "notify.newCount": "{count} neue Nachrichten",
     "notify.file": "Datei",
     "permission.granted": "Browser-Benachrichtigungen sind erlaubt.",
     "permission.default":
@@ -275,7 +276,7 @@ export const chat = defineCatalog(
     "permission.insecure":
       "Benachrichtigungen gibt es nur, wenn Gelabber über HTTPS geöffnet ist.",
     "permission.denied":
-      "Browser-Benachrichtigungen sind blockiert. Du kannst sie in den Website-Einstellungen deines Browsers erlauben.",
+      "Der Browser blockiert Benachrichtigungen für Gelabber. Erlaube sie in den Website-Einstellungen: über das Symbol links neben der Adresse, auf dem Handy in den Einstellungen des Browsers oder der App. Danach lässt sich der Schalter wieder einschalten.",
     "permission.iosBrowser":
       "Auf iPhone und iPad gibt es Benachrichtigungen nur in der installierten App. Füge Gelabber über „Teilen“ zum Home-Bildschirm hinzu und öffne es von dort.",
     "permission.unsupported":
@@ -524,6 +525,7 @@ export const chat = defineCatalog(
     "notify.mentionedTitle": "{author} mentioned you · {label}",
     "notify.newMessageFrom": "New message from {author}",
     "notify.newMessage": "New message",
+    "notify.newCount": "{count} new messages",
     "notify.file": "File",
     "permission.granted": "Browser notifications are allowed.",
     "permission.default":
@@ -531,7 +533,7 @@ export const chat = defineCatalog(
     "permission.insecure":
       "Notifications only work when Gelabber is opened over HTTPS.",
     "permission.denied":
-      "Browser notifications are blocked. You can allow them in your browser’s site settings.",
+      "The browser blocks notifications for Gelabber. Allow them in the site settings: through the icon to the left of the address, on a phone in the settings of the browser or the app. Then the switch can be turned on again.",
     "permission.iosBrowser":
       "On iPhone and iPad, notifications only work in the installed app. Add Gelabber to your Home Screen via “Share” and open it from there.",
     "permission.unsupported":

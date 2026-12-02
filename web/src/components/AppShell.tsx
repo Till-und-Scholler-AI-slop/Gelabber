@@ -30,6 +30,7 @@ import { useMessageToastsBridge } from "../messages/useMessageToasts.ts";
 import { RouteErrorPage } from "../pages/RouteErrorPage.tsx";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { ConnectionNotice } from "./ConnectionNotice.tsx";
+import { NotificationOffer } from "./NotificationOffer.tsx";
 import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
 import { InvitePromptHost } from "./InviteDialog.tsx";
 import { isChromeLongPress } from "./longPress.ts";
@@ -129,6 +130,7 @@ export function AppShell() {
       {user ? <AuthenticatedRealtime key={user.id} /> : null}
       {user ? <ConnectionNotice /> : null}
       <VersionNotice />
+      {user ? <NotificationOffer userId={user.id} /> : null}
       <Toasts />
       <MessageToasts />
       <ConfirmHost />

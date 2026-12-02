@@ -12,8 +12,18 @@ export const notifications = defineCatalog(
       "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist",
     "alerts.sound": "Ton bei Benachrichtigungen am Computer",
     "alerts.soundHint":
-      "Ein Ton für mehrere Nachrichten kurz hintereinander, keiner, während du taubgeschaltet bist. Auf dem Handy gilt die Geräteeinstellung.",
+      "Auch zum Popup einer Direktnachricht oder Erwähnung. Ein Ton für mehrere Nachrichten kurz hintereinander, keiner, während du taubgeschaltet bist. Auf dem Handy gilt die Geräteeinstellung.",
+    "alerts.openSound": "Ton für die geöffnete Unterhaltung",
+    "alerts.openSoundHint":
+      "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.",
     "alerts.soundBlocked": "Klicke irgendwo, um Töne zu erlauben",
+
+    "offer.text":
+      "Verpasse keine Nachricht: Gelabber kann dich benachrichtigen, auch wenn es nicht im Vordergrund ist.",
+    "offer.accept": "Benachrichtigungen einschalten",
+    "offer.dismiss": "Nicht jetzt",
+    "offer.failed":
+      "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
 
     "permission.pushOn":
       "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist.",
@@ -86,8 +96,17 @@ export const notifications = defineCatalog(
     "alerts.desktop": "Browser notification when the tab is in the background",
     "alerts.sound": "Sound for notifications on a computer",
     "alerts.soundHint":
-      "One sound for several messages in a row, none while you are deafened. On a phone, the device setting applies.",
+      "Also with the pop-up of a direct message or a mention. One sound for several messages in a row, none while you are deafened. On a phone, the device setting applies.",
+    "alerts.openSound": "Sound for the open conversation",
+    "alerts.openSoundHint":
+      "Messages in the conversation you are reading play the sound too.",
     "alerts.soundBlocked": "Click anywhere to allow sounds",
+
+    "offer.text":
+      "Do not miss a message: Gelabber can notify you, even when it is not in front.",
+    "offer.accept": "Turn on notifications",
+    "offer.dismiss": "Not now",
+    "offer.failed": "Could not ask for permission. Try again.",
 
     "permission.pushOn": "Notifications arrive even when Gelabber is closed.",
     "permission.pushAfterAllow":

@@ -1,25 +1,21 @@
 import { useEffect, useState } from "react";
 
-import {
-  notificationPermissionText,
-  type NotificationPermissionState,
-} from "../messages/notify.ts";
+import { notificationPermissionText } from "../messages/notify.ts";
 import { useT } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { useInstallation } from "../pwa/install.ts";
+import {
+  requestNotificationPermission,
+  useNotificationPermission,
+} from "../pwa/permission.ts";
 import { syncPush, type PushResult } from "../pwa/push.ts";
 import { Button } from "./ui/Button.tsx";
-
-function permission(): NotificationPermissionState {
-  return typeof Notification === "undefined"
-    ? "unsupported"
-    : Notification.permission;
-}
 
 /** `id` names the status line, for the switch it describes. */
 export function NotificationPermissionStatus({ id }: { id?: string }) {
   const t = useT(notifications);
-  const [state, setState] = useState(permission);
+  // Shared with the switch above it, which follows the same answer.
+  const state = useNotificationPermission();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const device = useInstallation();
@@ -36,23 +32,13 @@ export function NotificationPermissionStatus({ id }: { id?: string }) {
       live = false;
     };
   }, [state]);
-  useEffect(() => {
-    const refresh = () => setState(permission());
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, []);
   const request = async () => {
     if (state === "unsupported") return;
     setPending(true);
     setFailed(false);
     try {
       // Called straight from the click: browsers only ask on a user gesture.
-      // Older Safari answers through a callback and returns nothing.
-      setState((await Notification.requestPermission()) ?? permission());
+      await requestNotificationPermission();
     } catch {
       setFailed(true);
     } finally {

@@ -250,6 +250,19 @@ describe("capture and explicit bandwidth preferences", () => {
       desktopNotify: true,
     });
   });
+  it("keeps the open conversation silent until someone asks for its sound (GEL-201)", async () => {
+    const storage = useMediaSettings.persist.getOptions().storage!;
+    // What a browser stored before the switch existed.
+    await storage.setItem("gelabber.media", {
+      state: { messageSound: true, desktopNotify: true } as never,
+    });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().openConversationSound).toBe(false);
+    useMediaSettings.getState().patch({ openConversationSound: true });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().openConversationSound).toBe(true);
+  });
+
   it("persists the new modes and independent playback/call-sound choices", async () => {
     useMediaSettings.getState().patch({
       processingMode: "original",
@@ -553,6 +566,7 @@ describe("every setting on its own", () => {
     messageToasts: false,
     desktopNotify: true,
     messageSound: false,
+    openConversationSound: true,
     voiceInput: "ptt",
     pttKey: "KeyV",
     pttKeyLabel: "V",

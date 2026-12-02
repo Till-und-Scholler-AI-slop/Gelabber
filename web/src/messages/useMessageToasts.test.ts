@@ -1,11 +1,18 @@
 import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { blockKeys, blocksAuthor } from "../blocks/queries.ts";
+import type { MessageNotification } from "../pwa/notifications.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
-import { channelLabel } from "./useMessageToasts.ts";
+import { privacyKey } from "./notificationPrivacy.ts";
+import { settingsKey } from "./notificationSettings.ts";
+import {
+  channelLabel,
+  createMessageNotices,
+  type MessageDevice,
+} from "./useMessageToasts.ts";
 
 const event = (s: string, c: string): ChatEvent => ({
   op: "e",
@@ -47,5 +54,267 @@ describe("blocksAuthor", () => {
     expect(blocksAuthor(client, "me", 0, "bob")).toBe(true);
     expect(blocksAuthor(client, "me", 0, "cara")).toBe(false);
     expect(blocksAuthor(client, "me", 1, "bob")).toBe(false);
+  });
+});
+
+describe("a new message", () => {
+  const NOW = Date.parse("2026-12-02T10:00:00Z");
+  const AVATAR =
+    "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+  let nextId = 1;
+
+  /** A create event as the gateway hands it on. */
+  function created(
+    serverId: string,
+    channelId: string,
+    patch: {
+      author?: string;
+      content?: string;
+      mentions?: string[];
+      created_at?: string;
+    } = {},
+  ): ChatEvent {
+    return {
+      ...event(serverId, channelId),
+      d: {
+        id: `m${nextId++}`,
+        channel_id: channelId,
+        content: patch.content ?? "hallo",
+        created_at: patch.created_at ?? new Date(NOW).toISOString(),
+        edited_at: null,
+        author: {
+          id: patch.author ?? "ada",
+          name: patch.author === "me" ? "Ich" : "Ada",
+          avatar_url: AVATAR,
+        },
+        attachments: [],
+        reactions: [],
+        mentions: patch.mentions ?? [],
+        mention_everyone: false,
+        revision: 1,
+      },
+    };
+  }
+
+  /** In front, reading #lesen of the server, with the default switches. */
+  const IN_FRONT: MessageDevice = {
+    toasts: true,
+    desktop: false,
+    openConversationSound: false,
+    hidden: false,
+    focused: true,
+    viewingChannelId: "lesen",
+    doNotDisturb: false,
+    mobile: false,
+    deafened: false,
+  };
+
+  function world(device: Partial<MessageDevice> = {}) {
+    const client = new QueryClient();
+    client.setQueryData(serverKeys.detail("me", 0, "srv"), {
+      name: "Runde",
+      channels: [
+        { id: "spiele", name: "spiele" },
+        { id: "lesen", name: "lesen" },
+      ],
+      members: [],
+    } as unknown as ServerDetail);
+    client.setQueryData(privacyKey({ userId: "me", generation: 0 }), {
+      hide_content: false,
+    });
+    const state = {
+      device: { ...IN_FRONT, ...device },
+      now: NOW,
+      elsewhere: null as "viewed" | "native" | null,
+      shown: "page" as "worker" | "page" | "viewed" | "none",
+    };
+    const toast = vi.fn();
+    const sound = vi.fn();
+    const addressed = vi.fn();
+    const open = vi.fn();
+    const notified: MessageNotification[] = [];
+    let settled: Promise<unknown> = Promise.resolve();
+    const handle = createMessageNotices({
+      client,
+      userId: "me",
+      generation: 0,
+      holds: () => true,
+      now: () => state.now,
+      serverNow: () => state.now,
+      device: () => state.device,
+      elsewhere: () => state.elsewhere,
+      toast,
+      notify: (notification) => {
+        notified.push(notification);
+        const answer = Promise.resolve(state.shown);
+        settled = answer;
+        return answer;
+      },
+      sound,
+      open,
+      addressed,
+    });
+    return {
+      client,
+      state,
+      toast,
+      sound,
+      addressed,
+      notified,
+      /** Hands the event in and waits for a notification's answer. */
+      async hear(heard: ChatEvent) {
+        handle(heard);
+        await settled;
+        await Promise.resolve();
+      },
+    };
+  }
+
+  // GEL-201: the popup of a message written to me by name can be heard.
+  it("sounds with the popup of a direct message while the window is in front", async () => {
+    const w = world();
+    await w.hear(created("dm1", "dm1"));
+    expect(w.toast).toHaveBeenCalledOnce();
+    expect(w.sound).toHaveBeenCalledOnce();
+    // In front there is no system notification: the cue did not wait for one.
+    expect(w.notified).toEqual([]);
+  });
+
+  it("sounds with the popup of a mention, not with that of any other channel message", async () => {
+    const w = world();
+    await w.hear(created("srv", "spiele"));
+    expect(w.toast).toHaveBeenCalledOnce();
+    expect(w.sound).not.toHaveBeenCalled();
+    await w.hear(created("srv", "spiele", { mentions: ["me"] }));
+    expect(w.toast).toHaveBeenCalledTimes(2);
+    expect(w.sound).toHaveBeenCalledOnce();
+  });
+
+  it("stays quiet for the conversation being read, unless its switch is on", async () => {
+    const quiet = world();
+    await quiet.hear(created("srv", "lesen", { mentions: ["me"] }));
+    expect(quiet.sound).not.toHaveBeenCalled();
+    const loud = world({ openConversationSound: true });
+    await loud.hear(created("srv", "lesen"));
+    expect(loud.sound).toHaveBeenCalledOnce();
+    // It is on screen: no popup, no notification.
+    expect(loud.toast).not.toHaveBeenCalled();
+    expect(loud.notified).toEqual([]);
+    // My own message never sounds.
+    await loud.hear(created("srv", "lesen", { author: "me" }));
+    expect(loud.sound).toHaveBeenCalledOnce();
+  });
+
+  it("plays one cue for a burst, none on a phone or into a deafened call", async () => {
+    const w = world();
+    await w.hear(created("dm1", "dm1"));
+    w.state.now += 4_999;
+    await w.hear(created("dm2", "dm2"));
+    expect(w.sound).toHaveBeenCalledOnce();
+    w.state.now += 1;
+    await w.hear(created("dm1", "dm1"));
+    expect(w.sound).toHaveBeenCalledTimes(2);
+    for (const device of [{ mobile: true }, { deafened: true }]) {
+      const silent = world(device);
+      await silent.hear(created("dm1", "dm1"));
+      expect(silent.toast, JSON.stringify(device)).toHaveBeenCalledOnce();
+      expect(silent.sound, JSON.stringify(device)).not.toHaveBeenCalled();
+    }
+  });
+
+  it("leaves the cue to the client that announces the message", async () => {
+    // The desktop app is connected and notifies, with its own cue.
+    const w = world();
+    w.state.elsewhere = "native";
+    await w.hear(created("dm1", "dm1"));
+    expect(w.toast).toHaveBeenCalledOnce();
+    expect(w.sound).not.toHaveBeenCalled();
+  });
+
+  it("stays silent where the conversation is muted or in do not disturb", async () => {
+    const muted = world();
+    muted.client.setQueryData(settingsKey({ userId: "me", generation: 0 }), [
+      {
+        scope: "channel",
+        id: "dm1",
+        level: null,
+        muted: true,
+        muted_until: null,
+        voice: false,
+      },
+    ]);
+    await muted.hear(created("dm1", "dm1"));
+    expect(muted.sound).not.toHaveBeenCalled();
+    expect(muted.addressed).not.toHaveBeenCalled();
+    const dnd = world({ doNotDisturb: true });
+    await dnd.hear(created("dm1", "dm1"));
+    expect(dnd.sound).not.toHaveBeenCalled();
+    expect(dnd.toast).not.toHaveBeenCalled();
+    expect(dnd.addressed).not.toHaveBeenCalled();
+  });
+
+  it("still plays the cue with a system notification this window showed", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    await w.hear(created("srv", "spiele"));
+    expect(w.notified).toHaveLength(1);
+    expect(w.sound).toHaveBeenCalledOnce();
+    // Shown by nobody (another window reads it): no cue.
+    const other = world({ desktop: true, hidden: true, focused: false });
+    other.state.shown = "viewed";
+    await other.hear(created("srv", "spiele"));
+    expect(other.notified).toHaveLength(1);
+    expect(other.sound).not.toHaveBeenCalled();
+  });
+
+  // GEL-201: two servers may each have a #spiele.
+  it("titles a channel's notification with its server and hands on the author's picture", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    await w.hear(created("srv", "spiele", { content: "wer spielt?" }));
+    expect(w.notified[0]).toMatchObject({
+      title: "Ada · #spiele · Runde",
+      body: "wer spielt?",
+      channelId: "spiele",
+      path: "/s/srv/c/spiele",
+      icon: AVATAR,
+      counted: true,
+    });
+    w.state.now += 5_000;
+    await w.hear(created("srv", "spiele", { mentions: ["me"] }));
+    expect(w.notified[1].title).toBe("Ada hat dich erwähnt · #spiele · Runde");
+    // A direct message has no server: its title is as before.
+    await w.hear(created("dm1", "dm1"));
+    expect(w.notified[2].title).toBe("Ada · Direktnachricht");
+  });
+
+  it("names no place, the server included, where notifications hide the content", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    w.client.setQueryData(privacyKey({ userId: "me", generation: 0 }), {
+      hide_content: true,
+    });
+    await w.hear(created("srv", "spiele", { content: "geheim" }));
+    expect(w.notified[0]).toMatchObject({
+      title: "Neue Nachricht von Ada",
+      body: "",
+    });
+  });
+
+  // GEL-201: the moment to offer notifications (pwa/notificationOffer.ts).
+  it("reports a direct message or a mention, and nothing else, as written to me", async () => {
+    const w = world();
+    await w.hear(created("srv", "spiele"));
+    await w.hear(created("dm1", "dm1", { author: "me" }));
+    // A replay after a reconnect is no news.
+    await w.hear(
+      created("dm1", "dm1", {
+        created_at: new Date(NOW - 60_000).toISOString(),
+      }),
+    );
+    expect(w.addressed).not.toHaveBeenCalled();
+    await w.hear(created("dm1", "dm1"));
+    expect(w.addressed).toHaveBeenCalledOnce();
+    // Also in the conversation being read: notifications are for when it
+    // is not.
+    await w.hear(created("srv", "lesen", { mentions: ["me"] }));
+    expect(w.addressed).toHaveBeenCalledTimes(2);
   });
 });

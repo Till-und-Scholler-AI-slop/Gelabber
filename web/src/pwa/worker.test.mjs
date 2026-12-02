@@ -1,4 +1,4 @@
-/* global Response, Request, URL */
+/* global Response, Request, URL, AbortSignal, btoa */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -87,6 +87,8 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
     },
     fetch,
     URL,
+    AbortSignal,
+    btoa,
     Request: class extends Request {
       constructor(path, init) {
         super(new URL(path, origin), init);
@@ -608,6 +610,189 @@ describe("PWA push", () => {
       "Ada · #allgemein",
       expect.objectContaining({ body: "Nachricht gelöscht", silent: true }),
     );
+  });
+});
+
+// GEL-201: who wrote, as a picture, and how many messages came.
+describe("PWA push: the author's picture and the count", () => {
+  const AVATAR =
+    "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+  // As the server sends a message's push (`Extras` in backend/api/src/push):
+  // the picture's path and the words for the count, both in `data`.
+  const pushed = (patch = {}) => ({
+    web_push: 8030,
+    notification: {
+      title: "Ada · #allgemein · Runde",
+      body: "@Bob schau mal",
+      data: {
+        path: "/s/s1/c/c1",
+        user: "u1",
+        channel: "c1",
+        message: "m2",
+        at: "2026-10-17T10:00:00.000002Z",
+        more: "{count} neue Nachrichten",
+        ...patch,
+      },
+    },
+  });
+  const image = (bytes = [1, 2, 255], type = "image/webp", status = 200) =>
+    new Response(new Uint8Array(bytes), {
+      status,
+      headers: { "Content-Type": type },
+    });
+  const shownOptions = (w) => w.showNotification.mock.calls.at(-1)[1];
+
+  it("shows the author's picture, loaded with the session", async () => {
+    const w = worker();
+    w.fetch.mockResolvedValue(image());
+    await w.push(pushed({ icon: AVATAR }));
+    expect(w.fetch).toHaveBeenCalledExactlyOnceWith(
+      AVATAR,
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
+    expect(shownOptions(w).icon).toBe("data:image/webp;base64,AQL/");
+  });
+
+  it("keeps the app's icon where the picture cannot be had", async () => {
+    for (const answer of [
+      // Signed out on this device, not an image, far too large, offline.
+      image([1], "application/json", 401),
+      image([1], "text/html"),
+      image(Array(256 * 1024 + 1).fill(0), "image/png"),
+      new TypeError("offline"),
+    ]) {
+      const w = worker();
+      if (answer instanceof Error) w.fetch.mockRejectedValue(answer);
+      else w.fetch.mockResolvedValue(answer);
+      await w.push(pushed({ icon: AVATAR }));
+      expect(w.showNotification).toHaveBeenCalledOnce();
+      expect(shownOptions(w).icon).toBe("/icons/icon-192.png");
+    }
+  });
+
+  it("loads nothing but an uploaded picture of this server", async () => {
+    for (const icon of [
+      "https://evil.example/a.png",
+      "//evil.example/api/avatars/x/y",
+      "/api/auth/logout",
+      `${AVATAR}/../../auth/logout`,
+      7,
+      undefined,
+    ]) {
+      const w = worker();
+      await w.push(pushed({ icon }));
+      expect(w.fetch, String(icon)).not.toHaveBeenCalled();
+      expect(shownOptions(w).icon).toBe("/icons/icon-192.png");
+    }
+  });
+
+  it("starts with how many messages came once it replaces an older one", async () => {
+    const w = worker();
+    await w.push(pushed({ message: "m1", at: "2026-10-17T10:00:00.000001Z" }));
+    expect(shownOptions(w)).toMatchObject({
+      body: "@Bob schau mal",
+      data: { message: "m1", count: 1 },
+    });
+    // The worker's list is what was shown: the next push counts on.
+    const second = worker({
+      notifications: [{ tag: "gelabber:u1:c1", ...shownOptions(w) }],
+    });
+    await second.push(pushed());
+    expect(shownOptions(second)).toMatchObject({
+      body: "2 neue Nachrichten\n@Bob schau mal",
+      data: { message: "m2", count: 2 },
+    });
+  });
+
+  it("counts on from a page's notification, also with the content hidden", async () => {
+    const w = worker({
+      notifications: [
+        {
+          title: "Neue Nachricht von Ada",
+          body: "2 neue Nachrichten",
+          tag: "gelabber:u1:c1",
+          // What src/pwa/notifications.ts writes.
+          data: { message: "m1", at: "2026-10-17T09:59:59Z", count: 2 },
+        },
+      ],
+    });
+    await w.push({
+      web_push: 8030,
+      notification: {
+        ...pushed().notification,
+        title: "New message from Ada",
+        body: "",
+        data: { ...pushed().notification.data, more: "{count} new messages" },
+      },
+    });
+    expect(shownOptions(w)).toMatchObject({
+      body: "3 new messages",
+      data: { count: 3 },
+    });
+  });
+
+  it("counts nothing a push brought no words for, and nothing shown without a count", async () => {
+    const earlier = {
+      title: "Ada · Runde",
+      body: "Ada ist live in Lounge.",
+      tag: "gelabber:u1:c1",
+      data: { message: "live", at: "2026-10-17T09:00:00Z" },
+    };
+    // A message over a Live notice, or over what a worker before the count
+    // showed: the first that counts.
+    const w = worker({ notifications: [earlier] });
+    await w.push(pushed());
+    expect(shownOptions(w).body).toBe("@Bob schau mal");
+    expect(shownOptions(w).data.count).toBe(1);
+    // A Live over two messages (backend/api/src/push/voice.rs sends no
+    // `more`) says only itself.
+    const live = worker({
+      notifications: [{ ...earlier, data: { ...earlier.data, count: 2 } }],
+    });
+    await live.push(pushed({ more: undefined }));
+    expect(shownOptions(live).body).toBe("@Bob schau mal");
+    expect(shownOptions(live).data).not.toHaveProperty("count");
+  });
+
+  it("no longer counts a message that was deleted", async () => {
+    const w = worker({
+      notifications: [
+        {
+          title: "Ada · #allgemein · Runde",
+          body: "3 neue Nachrichten\n@Bob schau mal",
+          tag: "gelabber:u1:c1",
+          icon: "data:image/webp;base64,AQL/",
+          data: { message: "m2", at: "2026-10-17T10:00:00.000002Z", count: 3 },
+        },
+      ],
+    });
+    await w.push(
+      pushed({ recall: true, more: undefined, body: "Nachricht gelöscht" }),
+    );
+    expect(shownOptions(w)).toMatchObject({
+      silent: true,
+      data: { message: "m2", count: 2 },
+    });
+  });
+
+  it("shows a notification again with the picture it had", async () => {
+    const w = worker({
+      notifications: [
+        {
+          title: "Ada · #allgemein · Runde",
+          body: "schon da",
+          tag: "gelabber:u1:c1",
+          icon: "data:image/webp;base64,AQL/",
+          data: { message: "m2", at: "2026-10-17T10:00:00.000002Z", count: 1 },
+        },
+      ],
+    });
+    await w.push(pushed());
+    expect(shownOptions(w)).toMatchObject({
+      body: "schon da",
+      silent: true,
+      icon: "data:image/webp;base64,AQL/",
+    });
   });
 });
 

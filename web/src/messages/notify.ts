@@ -68,6 +68,45 @@ export function messageNotificationDecision(input: {
   };
 }
 
+/**
+ * Whether the message cue plays at once, with no system notification
+ * (GEL-201). Only while the window is in front, so one window of the app
+ * plays it and never together with the cue of a notification, which shows
+ * only while the window is not in front.
+ *  - A direct message or a mention in another conversation sounds with its
+ *    popup, unless another client of the account announces it
+ *    (`announcedElsewhere` in pwa/notifiers.ts) and plays the cue itself.
+ *  - The conversation being read sounds only with its own switch on.
+ */
+export function messageSoundInFront(input: {
+  /** The popup shows (`messageNotificationDecision`). */
+  toast: boolean;
+  hidden: boolean;
+  /** The window has the keyboard focus. Absent counts as focused. */
+  focused?: boolean;
+  type: "c" | "e" | "d";
+  own: boolean;
+  dm: boolean;
+  mentioned: boolean;
+  channelId: string;
+  viewingChannelId: string | undefined;
+  /** The switch "Ton für die geöffnete Unterhaltung". */
+  openConversationSound: boolean;
+  announcedElsewhere: boolean;
+  /** Since the message was created, on the server clock. Absent is live. */
+  ageMs?: number;
+  doNotDisturb?: boolean;
+}): boolean {
+  if (input.doNotDisturb || input.type !== "c" || input.own) return false;
+  if (input.hidden || input.focused === false) return false;
+  if (input.ageMs !== undefined && input.ageMs >= LIVE_MESSAGE_MS) return false;
+  if (input.viewingChannelId === input.channelId)
+    return input.openConversationSound;
+  return (
+    input.toast && (input.dm || input.mentioned) && !input.announcedElsewhere
+  );
+}
+
 /** Where a tap on a message notification leads, as the router spells it. */
 export function conversationPath(
   dm: boolean,
