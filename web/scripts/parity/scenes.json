@@ -1169,6 +1169,28 @@
       ]
     },
     {
+      "name": "rail-call",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "actions": [
+        {
+          "hover": "Wohnzimmer"
+        }
+      ]
+    },
+    {
+      "name": "rail-live",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted",
+      "actions": [
+        {
+          "hover": "Wohnzimmer"
+        }
+      ]
+    },
+    {
       "name": "theme-terminal",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
