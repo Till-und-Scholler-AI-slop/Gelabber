@@ -109,6 +109,13 @@ fn load(names: &Value) -> Data {
 }
 
 /// The emoji's name in the interface's language, if the data knows it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "GEL-177 names the menu's quick reactions with it; remove this then"
+    )
+)]
 pub(super) fn label_of(emoji: &str) -> Option<&'static str> {
     let d = data();
     d.index.get(emoji).map(|&i| d.entries[i].label.as_str())

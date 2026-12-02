@@ -969,8 +969,10 @@ fn row_action(
     let client = app.client;
     match action {
         RowAction::React(id, emoji, add) => {
-            pane.intents.insert((id, emoji.clone()), (add, now_t));
-            client.set_reaction(id, &emoji, add);
+            let me = client
+                .with_state(|s| s.me().map(|u| u.id))
+                .unwrap_or_default();
+            react(ui.ctx(), client, pane, me, id, &emoji, add, now_t);
         }
         RowAction::Picker(id) => pane.picker = Some(id),
         RowAction::Reply(id) => {
@@ -1143,6 +1145,32 @@ fn paint_typing(ui: &Ui, rect: Rect, text: &str) {
 }
 
 /// The menu of a row, the pickers and the delete confirmation.
+/// A reaction this account gives counts as a use for the picker's "Häufig
+/// verwendet" (useReaction.ts); one taken back does not.
+fn note_reaction(ctx: &egui::Context, me: Uuid, emoji: &str, add: bool) {
+    if add {
+        emoji_usage::record(ctx, me, emoji, emoji_usage::Use::Reaction);
+    }
+}
+
+/// The one way the chat sets a reaction (chip, menu, picker): the
+/// optimistic intent, the request, the count.
+#[allow(clippy::too_many_arguments)]
+fn react(
+    ctx: &egui::Context,
+    client: &Client,
+    pane: &mut PaneState,
+    me: Uuid,
+    id: Uuid,
+    emoji: &str,
+    add: bool,
+    now_t: f64,
+) {
+    pane.intents.insert((id, emoji.to_owned()), (add, now_t));
+    client.set_reaction(id, emoji, add);
+    note_reaction(ctx, me, emoji, add);
+}
+
 fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatState, me: Uuid) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -1282,8 +1310,7 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             pane.menu = None;
             match choice {
                 MenuChoice::React(emoji, add) => {
-                    pane.intents.insert((id, emoji.clone()), (add, now_t));
-                    client.set_reaction(id, &emoji, add);
+                    react(&ctx, client, pane, me, id, &emoji, add, now_t);
                 }
                 MenuChoice::Picker => pane.picker = Some(id),
                 MenuChoice::Reply => {
@@ -1359,14 +1386,16 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             me,
             &mut chat.picker,
         ) {
-            Some(emoji::PickerEvent::Picked { emoji, .. }) => {
+            Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
                 let pane = chat.panes.entry(channel).or_default();
-                pane.picker = None;
                 let add = !client
                     .with_state(|s| s.find_message(id).is_some_and(|m| m.reacted(&emoji, me)));
-                pane.intents.insert((id, emoji.clone()), (add, now_t));
-                client.set_reaction(id, &emoji, add);
-                chat.picker = Default::default();
+                react(&ctx, client, pane, me, id, &emoji, add, now_t);
+                // With Shift the picker stays for the next reaction.
+                if !keep_open {
+                    pane.picker = None;
+                    chat.picker = Default::default();
+                }
             }
             Some(emoji::PickerEvent::Closed) => {
                 chat.panes.entry(channel).or_default().picker = None;
@@ -1385,14 +1414,23 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             me,
             &mut chat.picker,
         ) {
-            Some(emoji::PickerEvent::Picked { emoji, .. }) => {
+            Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
+                emoji_usage::record(&ctx, me, &emoji, emoji_usage::Use::Insert);
                 let composer = chat.composers.entry(channel).or_default();
-                composer.emoji_open = false;
-                composer.insert(&emoji);
-                chat.picker = Default::default();
+                // With Shift the picker stays open and keeps the keyboard;
+                // the next emoji goes after this one.
+                composer.insert(&emoji, !keep_open);
+                if !keep_open {
+                    composer.emoji_open = false;
+                    chat.picker = Default::default();
+                }
             }
             Some(emoji::PickerEvent::Closed) => {
-                chat.composers.entry(channel).or_default().emoji_open = false;
+                let composer = chat.composers.entry(channel).or_default();
+                composer.emoji_open = false;
+                // After picks with Shift the keyboard returns to the draft,
+                // as the web's dialog returns it to the page.
+                composer.focus = true;
                 chat.picker = Default::default();
             }
             None => {}
@@ -1579,6 +1617,20 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    /// A reaction this account gives counts as a use of that emoji for the
+    /// picker's "Häufig verwendet"; one taken back does not (GEL-181).
+    #[test]
+    fn a_reaction_given_counts_and_one_taken_back_does_not() {
+        use super::emoji_usage::{Use, ranked};
+        let _config = crate::platform::paths::testing::TempConfig::new("note-reaction");
+        let ctx = egui::Context::default();
+        let me = Uuid::from_u128(1);
+        super::note_reaction(&ctx, me, "👍", true);
+        super::note_reaction(&ctx, me, "🎉", false);
+        assert_eq!(ranked(&ctx, me, Some(Use::Reaction), 3), ["👍"]);
+        assert!(ranked(&ctx, me, Some(Use::Insert), 3).is_empty());
     }
 
     #[test]
