@@ -125,6 +125,8 @@ export default function EmojiPicker({
   };
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
+    // Ctrl, Alt and Meta chords are the browser's and the system's.
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key === "ArrowDown" && cells.length > 0) {
       event.preventDefault();
       focusCell(0);

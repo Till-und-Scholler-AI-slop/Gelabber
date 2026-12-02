@@ -42,7 +42,6 @@ async function renderPicker() {
     screen.getByRole("button", { name, exact: true });
   const grid = screen.getByLabelText("Emoji-Auswahl", { exact: true });
   const frequent = screen.getByRole("group", { name: "Häufig verwendet" });
-  (search.element() as HTMLElement).focus();
   return { screen, onSelect, search, cell, grid, frequent };
 }
 
@@ -198,6 +197,16 @@ describe("emoji picker (GEL-181)", () => {
     expect(focused()).toBe(
       cell("grinsendes Gesicht mit großen Augen").element(),
     );
+  });
+
+  it("leaves Enter with Ctrl in the search field alone", async () => {
+    const { onSelect, search } = await renderPicker();
+    await expect.element(search).toHaveFocus();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(onSelect).not.toHaveBeenCalled();
+    // The same key without Ctrl picks: the field did get the key.
+    await userEvent.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
   it("Enter in the search field inserts the first match", async () => {

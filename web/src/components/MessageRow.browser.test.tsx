@@ -12,6 +12,11 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/client.ts")>()),
   api: sent.api,
 }));
+// Every emoji counts as drawable: the real check depends on the machine's fonts.
+vi.mock("./emojiSupport.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./emojiSupport.ts")>()),
+  useMissingEmoji: () => new Set<string>(),
+}));
 
 import { useSession } from "../auth/store.ts";
 import {

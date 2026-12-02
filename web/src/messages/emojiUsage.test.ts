@@ -178,6 +178,39 @@ describe("emoji usage", () => {
     expect(storage.items.size).toBe(stored);
   });
 
+  it("keeps the history for the page when storage takes no write", () => {
+    const storage = {
+      ...memoryStorage(),
+      setItem: () => {
+        throw new DOMException("full", "QuotaExceededError");
+      },
+    };
+    vi.stubGlobal("localStorage", storage);
+    bindEmojiUsageAccount("u-me");
+    recordEmojiUse("👍", "reaction", T0);
+    recordEmojiUse("🎉", "insert", T0);
+    expect(Object.keys(useEmojiUsage.getState().usage).sort()).toEqual(
+      ["👍", "🎉"].sort(),
+    );
+  });
+
+  it("starts again from what the page knows when the stored history is broken", () => {
+    const storage = memoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    bindEmojiUsageAccount("u-me");
+    recordEmojiUse("👍", "reaction", T0);
+    storage.setItem("gelabber.emoji-usage:u-me", "{not json");
+    recordEmojiUse("🎉", "insert", T0);
+    expect(
+      Object.keys(JSON.parse(storage.items.get("gelabber.emoji-usage:u-me")!)),
+    ).toEqual(expect.arrayContaining(["👍", "🎉"]));
+    // A broken history alone reads as none.
+    storage.setItem("gelabber.emoji-usage:u-me", "{not json");
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u-me");
+    expect(useEmojiUsage.getState().usage).toEqual({});
+  });
+
   it("a use in another tab is not lost", () => {
     const storage = memoryStorage();
     vi.stubGlobal("localStorage", storage);

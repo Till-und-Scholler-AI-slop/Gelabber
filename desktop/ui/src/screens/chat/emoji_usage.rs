@@ -162,9 +162,9 @@ fn now_ms() -> i64 {
 }
 
 /// `recordEmojiUse`: counts one use for `account` and queues the file's
-/// write.
+/// write. Nothing is counted for nobody (the nil id of a signed-out app).
 pub fn record(ctx: &egui::Context, account: Uuid, emoji: &str, kind: Use) {
-    if emoji.is_empty() {
+    if emoji.is_empty() || account.is_nil() {
         return;
     }
     let usage = with_usage(ctx, account, |usage| {
@@ -396,5 +396,13 @@ mod tests {
         let restarted = egui::Context::default();
         assert_eq!(ranked(&restarted, a, None, 16), ["👍"]);
         assert_eq!(ranked(&restarted, b, None, 16), ["🎉"]);
+    }
+
+    #[test]
+    fn nothing_is_counted_for_nobody() {
+        let _config = crate::platform::paths::testing::TempConfig::new("emoji-usage-nobody");
+        let ctx = egui::Context::default();
+        record(&ctx, Uuid::nil(), "👍", Use::Reaction);
+        assert!(ranked(&ctx, Uuid::nil(), None, 16).is_empty());
     }
 }

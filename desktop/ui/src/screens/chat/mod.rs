@@ -9,7 +9,7 @@ mod composer;
 pub(crate) mod content;
 mod context;
 mod emoji;
-pub(crate) mod emoji_usage;
+mod emoji_usage;
 mod files;
 mod gif;
 mod header;
@@ -1144,7 +1144,6 @@ fn paint_typing(ui: &Ui, rect: Rect, text: &str) {
     ui.ctx().request_repaint();
 }
 
-/// The menu of a row, the pickers and the delete confirmation.
 /// A reaction this account gives counts as a use for the picker's "Häufig
 /// verwendet" (useReaction.ts); one taken back does not.
 fn note_reaction(ctx: &egui::Context, me: Uuid, emoji: &str, add: bool) {
@@ -1171,6 +1170,7 @@ fn react(
     note_reaction(ctx, me, emoji, add);
 }
 
+/// The menu of a row, the pickers and the delete confirmation.
 fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatState, me: Uuid) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;

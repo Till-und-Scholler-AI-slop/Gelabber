@@ -1,8 +1,9 @@
 //! The emoji picker (components/EmojiPicker.tsx in a wide `Modal`):
 //! search, category, "Häufig verwendet" (emoji_usage.rs), the 8-column
 //! grid of 80 at a time, "Weitere Emojis anzeigen". Arrow keys move over
-//! both parts (components/emojiGrid.ts), Enter picks, Shift keeps it open. The data is web/src/messages/emoji-data.json; in English the
-//! names, search words and categories come from emoji-names.en.json
+//! both parts (components/emojiGrid.ts), Enter picks, Shift keeps it open.
+//! The data is web/src/messages/emoji-data.json; in English the names,
+//! search words and categories come from emoji-names.en.json
 //! (components/emojiNames.ts), German where it has no entry.
 
 use std::collections::HashMap;
@@ -276,7 +277,8 @@ pub fn show(
                         search_down = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
                         search_enter = consume_enter(i);
                     });
-                } else if state.active.is_some() && focused.is_none() {
+                } else if state.active.is_some() && focused.is_none() && !state.group_open {
+                    // Not while the category list is open: its keys are its own.
                     ui.input_mut(|i| {
                         for key in [
                             egui::Key::ArrowLeft,
@@ -456,6 +458,7 @@ pub fn show(
                 let max_h = (ctx.content_rect().height() * 0.4).floor();
                 let cell_id = egui::Id::unique(("gelabber-emoji", id));
                 let active = state.active;
+                let mut clicked_cell = None;
                 egui::ScrollArea::vertical()
                     .id_salt(("gelabber-emoji-grid", id))
                     .max_height(max_h)
@@ -508,6 +511,7 @@ pub fn show(
                                 let resp = resp.on_hover_text(&e.label);
                                 if resp.clicked() {
                                     picked = Some((e.emoji.clone(), clicked_with_shift(ui)));
+                                    clicked_cell = Some(n);
                                 }
                             }
                         };
@@ -529,6 +533,11 @@ pub fn show(
                         }
                         section(ui, shown, frequent.len());
                     });
+                if clicked_cell.is_some() {
+                    // The click took the keyboard from the search field: the
+                    // arrows go on from the clicked cell (Shift kept it open).
+                    state.active = clicked_cell;
+                }
                 if matches.len() > state.limit {
                     let label = Block::single(
                         ui,
@@ -794,6 +803,45 @@ mod tests {
         assert_eq!(
             harness.state().1,
             [picked("😀", true), picked("😃", true), picked("😃", false)]
+        );
+    }
+
+    #[test]
+    fn the_arrows_go_on_from_a_clicked_cell() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&[], "");
+        harness
+            .get_by_role_and_label(
+                egui::accesskit::Role::Button,
+                "grinsendes Gesicht mit großen Augen",
+            )
+            .click_modifiers(Modifiers::SHIFT);
+        harness.run();
+        assert_eq!(harness.state().0.active, Some(1));
+        press(&mut harness, &[Key::ArrowRight, Key::Enter]);
+        assert_eq!(harness.state().1, [picked("😃", true), picked("😄", false)]);
+    }
+
+    /// Enter belongs to the control that has the keyboard: after Tab from
+    /// the search field it is the next control's, and picks no emoji.
+    #[test]
+    fn enter_on_another_control_picks_nothing() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&[], "");
+        let search = egui::Id::unique(("gelabber-emoji-search", "test"));
+        assert_eq!(harness.ctx.memory(|m| m.focused()), Some(search));
+        press(&mut harness, &[Key::Tab]);
+        let focused = harness.ctx.memory(|m| m.focused());
+        assert!(focused.is_some_and(|id| id != search), "{focused:?}");
+        press(&mut harness, &[Key::Enter]);
+        assert!(
+            !harness
+                .state()
+                .1
+                .iter()
+                .any(|event| matches!(event, PickerEvent::Picked { .. })),
+            "{:?}",
+            harness.state().1
         );
     }
 
