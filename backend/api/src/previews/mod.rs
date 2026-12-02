@@ -69,6 +69,11 @@ const YOUTUBE_THUMBNAILS: &str = "https://i.ytimg.com";
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LinkPreview {
     pub url: String,
+    /// What the link answered with. A page is sent without it, so page
+    /// cards look as before GEL-159 and a client that does not know the
+    /// field reads every preview as a page.
+    #[serde(default, skip_serializing_if = "PreviewKind::is_page")]
+    pub kind: PreviewKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,6 +93,50 @@ pub struct PreviewImage {
     pub url: String,
     pub width: u32,
     pub height: u32,
+    /// More than one frame (a GIF or animated WebP): clients play it, or
+    /// show its first frame while motion is reduced. Sent only when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub animated: bool,
+}
+
+/// What a link answered with (GEL-159): an HTML page (a card with text),
+/// a picture (shown alone, stored like a card's image), or a video or
+/// audio file (a card whose player loads the file from its host on click).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewKind {
+    #[default]
+    Page,
+    Image,
+    Video,
+    Audio,
+}
+
+impl PreviewKind {
+    pub fn is_page(&self) -> bool {
+        *self == Self::Page
+    }
+
+    /// The column value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Page => "page",
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Audio => "audio",
+        }
+    }
+
+    /// The column's text; the check constraint allows nothing else, and
+    /// anything else would read as a page.
+    fn from_db(text: &str) -> Self {
+        match text {
+            "image" => Self::Image,
+            "video" => Self::Video,
+            "audio" => Self::Audio,
+            _ => Self::Page,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -725,6 +774,8 @@ struct PreviewRow {
     image_key: Option<String>,
     image_width: Option<i32>,
     image_height: Option<i32>,
+    kind: String,
+    image_animated: bool,
 }
 
 impl From<PreviewRow> for LinkPreview {
@@ -735,12 +786,14 @@ impl From<PreviewRow> for LinkPreview {
                     url: format!("/api/previews/{path}"),
                     width: width as u32,
                     height: height as u32,
+                    animated: row.image_animated,
                 })
             }
             _ => None,
         };
         Self {
             url: row.url,
+            kind: PreviewKind::from_db(&row.kind),
             title: row.title,
             description: row.description,
             site_name: row.site_name,
@@ -751,7 +804,7 @@ impl From<PreviewRow> for LinkPreview {
 }
 
 const PREVIEWS_SQL: &str = "SELECT mp.message_id, lp.url, lp.title, lp.description, lp.site_name, \
-     lp.youtube_id, lp.image_key, lp.image_width, lp.image_height \
+     lp.youtube_id, lp.image_key, lp.image_width, lp.image_height, lp.kind, lp.image_animated \
      FROM message_previews mp JOIN link_previews lp ON lp.id = mp.preview_id \
      WHERE mp.message_id = ANY($1) AND lp.status = 'ok' \
      ORDER BY mp.message_id, mp.position";
@@ -846,10 +899,78 @@ async fn image(
 
 #[cfg(test)]
 mod tests {
-    use super::{request_host, youtube_id};
+    use super::{LinkPreview, PreviewImage, PreviewKind, request_host, youtube_id};
     use axum::http::HeaderMap;
     use axum::http::header::HOST;
+    use serde_json::json;
     use url::Url;
+
+    fn preview(url: &str, kind: PreviewKind) -> LinkPreview {
+        LinkPreview {
+            url: url.into(),
+            kind,
+            title: None,
+            description: None,
+            site_name: None,
+            image: None,
+            youtube_id: None,
+        }
+    }
+
+    /// Absent `kind` is a page card: rows and clients from before GEL-159
+    /// read and write the same bytes as before.
+    #[test]
+    fn a_page_preview_has_no_kind_on_the_wire() {
+        let page = LinkPreview {
+            title: Some("A".into()),
+            image: Some(PreviewImage {
+                url: "/api/previews/x/y".into(),
+                width: 10,
+                height: 5,
+                animated: false,
+            }),
+            ..preview("https://a.example/", PreviewKind::Page)
+        };
+        assert_eq!(
+            serde_json::to_value(&page).unwrap(),
+            json!({
+                "url": "https://a.example/",
+                "title": "A",
+                "image": {"url": "/api/previews/x/y", "width": 10, "height": 5}
+            })
+        );
+        let read: LinkPreview =
+            serde_json::from_value(json!({"url": "https://a.example/"})).unwrap();
+        assert_eq!(read.kind, PreviewKind::Page);
+    }
+
+    #[test]
+    fn a_picture_preview_says_its_kind_and_whether_it_moves() {
+        let gif = LinkPreview {
+            image: Some(PreviewImage {
+                url: "/api/previews/x/y".into(),
+                width: 640,
+                height: 360,
+                animated: true,
+            }),
+            ..preview("https://a.example/k.gif", PreviewKind::Image)
+        };
+        assert_eq!(
+            serde_json::to_value(&gif).unwrap(),
+            json!({
+                "url": "https://a.example/k.gif",
+                "kind": "image",
+                "image": {"url": "/api/previews/x/y", "width": 640, "height": 360, "animated": true}
+            })
+        );
+        for (kind, text) in [(PreviewKind::Video, "video"), (PreviewKind::Audio, "audio")] {
+            assert_eq!(
+                serde_json::to_value(preview("https://a.example/m", kind)).unwrap()["kind"],
+                text
+            );
+            assert_eq!(kind.as_str(), text);
+        }
+    }
 
     #[test]
     fn request_host_drops_the_port() {
