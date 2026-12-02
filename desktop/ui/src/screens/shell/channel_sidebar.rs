@@ -1489,11 +1489,14 @@ mod tests {
             format!("/s/{HOME}/c/{channel}")
         }
 
-        /// The app on #allgemein, settled.
+        /// The app on #allgemein, settled. Its call counts the joins and
+        /// starts none: signed in, a join would start the media engine,
+        /// which needs an audio device (`Call::count_joins_only`).
         fn open(api: &FakeApi) -> Harness<'static, Launcher> {
             let mut h = launcher(api, &page(ALLGEMEIN));
             wait_for_label(&mut h, "musik");
             wait_until_idle(&mut h);
+            call(&mut h).count_joins_only();
             h
         }
 
