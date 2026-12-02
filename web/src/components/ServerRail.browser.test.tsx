@@ -1,0 +1,377 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import type { DirectMessage } from "../dms/types.ts";
+import type { ReadState } from "../messages/readState.ts";
+import type { Server, ServerDetail } from "../servers/types.ts";
+
+const fixture = vi.hoisted(() => ({
+  rows: [] as unknown[],
+  /** What `GET /servers/{id}` answers, and which servers were asked for. */
+  details: {} as Record<string, unknown>,
+  asked: [] as string[],
+}));
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  // A plain link that says where it leads, without the router.
+  Link: ({ to, params, ...rest }: Record<string, unknown>) => {
+    // The router's own, which an anchor does not take.
+    delete rest.state;
+    delete rest.replace;
+    return (
+      <a
+        href="#rail"
+        data-to={to as string}
+        data-params={JSON.stringify(params ?? {})}
+        {...rest}
+      />
+    );
+  },
+}));
+vi.mock("../auth/scope.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/scope.ts")>()),
+  useUserId: () => "me",
+}));
+vi.mock("../messages/readState.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../messages/readState.ts")>()),
+  useReadState: () => ({ data: fixture.rows }),
+  useReadingChannel: () => null,
+}));
+vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../messages/notificationSettings.ts")
+  >()),
+  useMuteClock: () => 0,
+  useServerMuted: () => false,
+}));
+vi.mock("./navigationDrawer.ts", () => ({
+  useNavigationDrawer: () => ({ open: false, keepOpen: undefined }),
+}));
+vi.mock("./RowMenu.tsx", () => ({ NotificationRowMenu: () => null }));
+vi.mock("../servers/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/api.ts")>()),
+  getServer: (id: string) => {
+    fixture.asked.push(id);
+    return Promise.resolve(fixture.details[id]);
+  },
+}));
+
+import { scopeGeneration } from "../auth/scope.ts";
+import { useLastChannel } from "../servers/lastChannel.ts";
+import { serverKeys } from "../servers/queries.ts";
+import { applyVoiceSnap, resetVoiceRoster } from "../voice/roster.ts";
+import { ServerList, UnreadDms } from "./ServerRail.tsx";
+
+const created_at = "2026-11-23T00:00:00Z";
+const server = (id: string, name: string): Server => ({
+  id,
+  name,
+  owner_id: "ada",
+  created_at,
+  role: "member",
+  permissions: [],
+  member_permissions: [],
+  blocked: false,
+});
+const PEOPLE = ["Ada", "Bo", "Cy", "Dee", "Eve"];
+const detail = (
+  of: Server,
+  channels: [id: string, name: string, kind: "text" | "voice"][],
+): ServerDetail => ({
+  ...of,
+  categories: [],
+  channels: channels.map(([id, name, kind]) => ({
+    id,
+    server_id: of.id,
+    category_id: null,
+    name,
+    kind,
+    created_at,
+    limited: false,
+    role_ids: [],
+  })),
+  members: PEOPLE.map((name) => ({
+    user_id: name.toLowerCase(),
+    name,
+    avatar_url: null,
+    joined_at: created_at,
+    role: "member",
+    role_ids: [],
+    status_text: null,
+    accent_color: null,
+    avatar_decoration: null,
+  })),
+  roles: [],
+});
+
+const wohnzimmer = server("s-wohn", "Wohnzimmer");
+const spieleabend = server("s-spiel", "Spieleabend");
+const lesekreis = server("s-lese", "Lesekreis");
+const werkbank = server("s-werk", "Werkbank");
+
+/** The rules of index.css (and Tailwind's `sr-only`) the rail's layout
+ * needs: the tests run without the Tailwind build. */
+const LAYOUT = `
+  .rail-frame { display: flex; flex-direction: column; width: 64px; }
+  .server-rail-list { position: relative; display: flex; flex-direction: column; min-height: 0; }
+  .server-rail-scroll { overflow: hidden auto; min-height: 0; padding: 8px 0; }
+  .server-rail-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: center; }
+  .server-tile { position: relative; display: inline-flex; width: 44px; height: 44px; }
+  .relative { position: relative; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .server-rail-mention { position: absolute; left: 0; }
+  .server-rail-mention.is-above { top: 4px; }
+  .server-rail-mention.is-below { bottom: 4px; }
+`;
+
+let client: QueryClient;
+const cache = (of: ServerDetail) =>
+  client.setQueryData(serverKeys.detail("me", scopeGeneration(), of.id), of);
+
+const mount = (node: ReactNode, height = 600) =>
+  render(
+    <QueryClientProvider client={client}>
+      <style>{LAYOUT}</style>
+      <button type="button">davor</button>
+      <div className="rail-frame" style={{ height }}>
+        {node}
+      </div>
+    </QueryClientProvider>,
+  );
+
+const tile = (name: string) =>
+  document.querySelector<HTMLElement>(`a[aria-label="${name}"]`);
+const marker = (name: string) =>
+  tile(name)?.querySelector("[data-call]")?.getAttribute("data-call") ?? null;
+/** The tooltip's lines, top to bottom; none while it is not shown. */
+const tipLines = () =>
+  [...(document.querySelector(".server-tile-tip")?.children ?? [])].map(
+    (line) => line.textContent,
+  );
+/** What a screen reader is told about a tile beyond its name. */
+const described = (name: string) =>
+  (tile(name)?.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .filter(Boolean)
+    .join(" ");
+
+beforeEach(() => {
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  fixture.rows = [];
+  fixture.details = {};
+  fixture.asked = [];
+  resetVoiceRoster();
+  useLastChannel.setState({ byUser: {} });
+});
+afterEach(() => vi.useRealTimers());
+
+describe("a server tile on the rail", () => {
+  it("shows a speaker while someone is in a voice channel, the on-air sign while someone is live, and nothing otherwise", async () => {
+    cache(detail(wohnzimmer, [["sofa", "Sofa", "voice"]]));
+    cache(detail(spieleabend, [["kino", "Kino", "voice"]]));
+    applyVoiceSnap(wohnzimmer.id, [{ u: "ada", c: "sofa" }]);
+    applyVoiceSnap(spieleabend.id, [{ u: "bo", c: "kino", s: true, ls: 1 }]);
+    await mount(
+      <ServerList
+        servers={[wohnzimmer, spieleabend, lesekreis]}
+        activeId={lesekreis.id}
+      />,
+    );
+    await expect.poll(() => marker("Wohnzimmer")).toBe("voice");
+    expect(marker("Spieleabend")).toBe("live");
+    expect(marker("Lesekreis")).toBeNull();
+
+    // The call ends: the marker goes with it.
+    applyVoiceSnap(wohnzimmer.id, []);
+    await expect.poll(() => marker("Wohnzimmer")).toBeNull();
+  });
+
+  it("names the channel with up to three people in its tooltip, and where the click leads", async () => {
+    cache(
+      detail(wohnzimmer, [
+        ["allgemein", "allgemein", "text"],
+        ["sofa", "Sofa", "voice"],
+      ]),
+    );
+    cache(detail(spieleabend, [["kino", "Kino", "voice"]]));
+    cache(detail(lesekreis, [["buecher", "bücher", "text"]]));
+    applyVoiceSnap(
+      wohnzimmer.id,
+      PEOPLE.map((name) => ({ u: name.toLowerCase(), c: "sofa" })),
+    );
+    applyVoiceSnap(spieleabend.id, [{ u: "ada", c: "kino", s: true, ls: 1 }]);
+    const last = useLastChannel.getState().remember;
+    // Remembered, but someone is in voice there: the overview shows who.
+    last("me", wohnzimmer.id, "allgemein");
+    last("me", lesekreis.id, "buecher");
+    const screen = await mount(
+      <ServerList
+        servers={[wohnzimmer, spieleabend, lesekreis]}
+        activeId={undefined}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "davor" }));
+    expect(tipLines()).toEqual([]);
+
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(tile("Wohnzimmer"));
+    expect(tipLines()).toEqual([
+      "Wohnzimmer",
+      "Sofa: Ada, Bo, Cy +2",
+      "Öffnet die Übersicht",
+    ]);
+    expect(tile("Wohnzimmer")?.dataset.to).toBe("/s/$serverId");
+    expect(described("Wohnzimmer")).toBe(
+      "Sprachkanal belegt. Sofa: Ada, Bo, Cy +2. Öffnet die Übersicht",
+    );
+
+    await userEvent.keyboard("{ArrowDown}");
+    expect(tipLines()).toEqual([
+      "Spieleabend",
+      "Live · Kino: Ada",
+      "Öffnet die Übersicht",
+    ]);
+    expect(described("Spieleabend")).toBe(
+      "Live im Sprachkanal. Live · Kino: Ada. Öffnet die Übersicht",
+    );
+
+    await userEvent.keyboard("{ArrowDown}");
+    expect(tipLines()).toEqual(["Lesekreis", "Öffnet #bücher"]);
+    expect(tile("Lesekreis")?.dataset.to).toBe("/s/$serverId/c/$channelId");
+    expect(described("Lesekreis")).toBe("Öffnet #bücher");
+  });
+
+  it("reads a server's names once someone is in voice there, and a quiet server's only when asked", async () => {
+    fixture.details[wohnzimmer.id] = detail(wohnzimmer, [
+      ["sofa", "Sofa", "voice"],
+    ]);
+    fixture.details[werkbank.id] = detail(werkbank, [
+      ["werkzeug", "werkzeug", "text"],
+    ]);
+    useLastChannel.getState().remember("me", werkbank.id, "werkzeug");
+    applyVoiceSnap(wohnzimmer.id, [{ u: "ada", c: "sofa" }]);
+    const screen = await mount(
+      <ServerList servers={[wohnzimmer, werkbank]} activeId={undefined} />,
+    );
+    await expect
+      .poll(() => described("Wohnzimmer"))
+      .toBe("Sprachkanal belegt. Sofa: Ada. Öffnet die Übersicht");
+    // The quiet server was not read: its channel has no name yet.
+    expect(fixture.asked).toEqual([wohnzimmer.id]);
+    expect(described("Werkbank")).toBe("Öffnet den zuletzt geöffneten Kanal");
+
+    // Focus reads it (the tile's prefetch), and the tooltip follows.
+    await userEvent.click(screen.getByRole("button", { name: "davor" }));
+    await userEvent.keyboard("{Tab}{ArrowDown}");
+    await expect
+      .poll(() => tipLines())
+      .toEqual(["Werkbank", "Öffnet #werkzeug"]);
+  });
+
+  it("leads to the overview once the channel it remembered is gone", async () => {
+    cache(detail(lesekreis, [["buecher", "bücher", "text"]]));
+    useLastChannel.getState().remember("me", lesekreis.id, "geloescht");
+    await mount(<ServerList servers={[lesekreis]} activeId={undefined} />);
+    expect(tile("Lesekreis")?.dataset.to).toBe("/s/$serverId");
+    expect(described("Lesekreis")).toBe("Öffnet die Übersicht");
+  });
+});
+
+describe("a mention on a server outside the visible part of the rail", () => {
+  const many = Array.from({ length: 12 }, (_, index) =>
+    server(`s-${index}`, `Server ${index}`),
+  );
+  const mention = (serverId: string): ReadState =>
+    ({
+      channel_id: `c-${serverId}`,
+      server_id: serverId,
+      unread_count: 1,
+      mention_count: 1,
+    }) as ReadState;
+  const pill = (edge: "oben" | "unten") =>
+    document.querySelector<HTMLElement>(
+      `button[aria-label="Neue Erwähnung weiter ${edge}"]`,
+    );
+  const inView = (name: string) => {
+    const box = tile(name)?.getBoundingClientRect();
+    const frame = document
+      .querySelector(".server-rail-scroll")
+      ?.getBoundingClientRect();
+    return Boolean(
+      box && frame && box.top >= frame.top && box.bottom <= frame.bottom,
+    );
+  };
+
+  it("shows a pill at the bottom edge, and a click scrolls to the server", async () => {
+    fixture.rows = [mention("s-1"), mention("s-10")];
+    await mount(<ServerList servers={many} activeId={undefined} />, 240);
+    // Server 1 is in view: only the one below is pointed at.
+    await expect.poll(() => pill("unten")?.textContent).toBe("Neue Erwähnung");
+    expect(pill("oben")).toBeNull();
+    expect(inView("Server 10")).toBe(false);
+
+    await userEvent.click(pill("unten")!);
+    await expect.poll(() => inView("Server 10")).toBe(true);
+    await expect.poll(() => pill("unten")).toBeNull();
+    // Server 1 scrolled away meanwhile: it is the one above now.
+    await expect.poll(() => pill("oben")?.textContent).toBe("Neue Erwähnung");
+
+    await userEvent.click(pill("oben")!);
+    await expect.poll(() => inView("Server 1")).toBe(true);
+    await expect.poll(() => pill("oben")).toBeNull();
+  });
+
+  it("shows none for unread messages without a mention", async () => {
+    fixture.rows = [{ ...mention("s-10"), mention_count: 0 }];
+    await mount(<ServerList servers={many} activeId={undefined} />, 240);
+    // The list is laid out once its rows are there.
+    await expect.poll(() => tile("Server 0")).not.toBeNull();
+    await expect
+      .poll(() => document.querySelector(".server-rail-scroll")?.scrollHeight)
+      .toBeGreaterThan(240);
+    expect(pill("unten")).toBeNull();
+  });
+});
+
+describe("an unread direct message on the rail", () => {
+  const dm = {
+    id: "d1",
+    kind: "dm",
+    created_at,
+    peer: { id: "silas", name: "Silas", avatar_url: null },
+  } satisfies DirectMessage;
+
+  it("shows the person's name at once on keyboard focus", async () => {
+    const screen = await mount(<UnreadDms dms={[{ dm, count: 3 }]} />);
+    await userEvent.click(screen.getByRole("button", { name: "davor" }));
+    expect(tipLines()).toEqual([]);
+    // No timer runs from here on: a tooltip that waited would not come.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Silas, 3 ungelesene Nachrichten",
+    );
+    expect(tipLines()).toEqual(["Silas"]);
+    // Escape takes it away again.
+    await userEvent.keyboard("{Escape}");
+    expect(tipLines()).toEqual([]);
+  });
+
+  it("waits a moment before the tooltip on a hover", async () => {
+    await mount(<UnreadDms dms={[{ dm, count: 3 }]} />);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await userEvent.hover(
+      document.querySelector<HTMLElement>(".server-dm-tile")!,
+    );
+    expect(tipLines()).toEqual([]);
+    vi.runAllTimers();
+    await vi.waitFor(() => expect(tipLines()).toEqual(["Silas"]));
+  });
+});

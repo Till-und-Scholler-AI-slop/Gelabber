@@ -670,6 +670,38 @@ summary {
   padding: 8px 0;
   scrollbar-width: thin;
 }
+/* The server list and, over its edges, the "Neue Erwähnung" pills. */
+.server-rail-list {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
+/* A mention on a server that scrolled out of view (GEL-173): the count's
+   colours, two short lines in the rail's width; a click scrolls there. */
+.server-rail-mention {
+  position: absolute;
+  left: 50%;
+  z-index: 1;
+  width: 56px;
+  padding: 3px 2px;
+  border-radius: 10px;
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+  box-shadow: var(--lr-shadow-1);
+  font: 700 10px / 1.2 var(--lr-font);
+  text-align: center;
+  text-wrap: balance;
+  translate: -50% 0;
+}
+.server-rail-mention.is-above {
+  top: 4px;
+}
+.server-rail-mention.is-below {
+  bottom: 4px;
+}
 .server-rail-row,
 .server-rail-placeholder {
   position: absolute;
@@ -768,6 +800,27 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   right: -5px;
   bottom: -5px;
   box-shadow: 0 0 0 2px var(--lr-rail);
+}
+/* Someone is in a voice channel of the server (GEL-173): a speaker on the
+   tile's upper corner, the count keeps the lower one; on `surface`, where
+   a theme keeps `online-text` readable (theme/model.ts). While someone is
+   live there it takes the on-air colour and sign. */
+.server-tile-call {
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--lr-surface);
+  color: var(--lr-online-text);
+  box-shadow: 0 0 0 2px var(--lr-rail);
+}
+.server-tile-call.is-live {
+  background: var(--lr-live);
+  color: var(--lr-on-live);
 }
 /* Name and news beside a tile, on hover and keyboard focus. */
 .server-tile-tip {

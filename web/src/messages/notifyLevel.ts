@@ -92,6 +92,22 @@ export function sumBadges(badges: Iterable<Badge>): Badge {
   return { count, dot };
 }
 
+/** The servers whose badge has a number at `now`: a mention waits there.
+ * The rail points at those that scrolled out of view (GEL-173). */
+export function mentionedServers(
+  rows: readonly Row[],
+  reading: string | null,
+  now: number,
+): Set<string> {
+  return new Set(
+    rows.flatMap((row) =>
+      row.server_id !== null && badgeOf(row, reading, now).count > 0
+        ? [row.server_id]
+        : [],
+    ),
+  );
+}
+
 /** Whether a new message of the conversation is announced (toast, system
  * notification, sound, push). A conversation without a row yet notifies. */
 export function wantsNotification(

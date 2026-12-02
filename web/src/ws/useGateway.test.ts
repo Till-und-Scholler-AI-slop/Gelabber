@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { DirectMessage } from "../dms/types.ts";
-import type { ServerDetail } from "../servers/types.ts";
+import type { Server, ServerDetail } from "../servers/types.ts";
 import {
   mediaContextTopics,
   mergeTopics,
   notificationTopics,
+  sessionTopics,
   workspaceTopics,
 } from "./useGateway.ts";
 
@@ -98,5 +99,45 @@ describe("notification and media topic union", () => {
     expect(
       mediaContextTopics({ status: "idle", serverId: null, channelId: null }),
     ).toEqual([]);
+  });
+});
+
+describe("the rail's servers", () => {
+  const listed = [
+    { id: "srv", blocked: false },
+    { id: "other", blocked: false },
+    { id: "shut", blocked: true },
+  ] as unknown as Server[];
+  const idle = { status: "idle", serverId: null, channelId: null };
+
+  it("are subscribed too, so each tile hears of calls and Lives there", () => {
+    const topics = sessionTopics({
+      serverId: "srv",
+      channelId: "text-1",
+      server,
+      dms: [],
+      voice: idle,
+      servers: listed,
+    });
+    // A server the user is not looking at: its server topic, no channels.
+    expect(topics.filter((topic) => topic.s === "other")).toEqual([
+      { s: "other" },
+    ]);
+    // The open one is there once.
+    expect(topics.filter((topic) => topic.s === "srv" && !topic.c)).toEqual([
+      { s: "srv" },
+    ]);
+  });
+
+  it("leave out a blocked server, which refuses the subscribe", () => {
+    const topics = sessionTopics({
+      serverId: undefined,
+      channelId: undefined,
+      server: undefined,
+      dms: [],
+      voice: idle,
+      servers: listed,
+    });
+    expect(topics).toEqual([{ s: "srv" }, { s: "other" }]);
   });
 });
