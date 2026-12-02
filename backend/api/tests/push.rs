@@ -457,6 +457,9 @@ async fn a_push_declares_its_notification(pool: PgPool) {
                 "channel": dm,
                 "message": id,
                 "at": message["created_at"],
+                // What the worker starts the text with when this replaces
+                // an older notification of the conversation.
+                "more": "{count} neue Nachrichten",
             },
         })
     );
@@ -524,7 +527,7 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     let hit = next(&mut hits).await;
     assert_eq!(hit.headers["urgency"], "normal");
     let payload = browser.open(&hit);
-    assert_eq!(payload["title"], "Ada · #allgemein");
+    assert_eq!(payload["title"], "Ada · #allgemein · Chat");
     assert_eq!(payload["body"], "plain");
     assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
 
@@ -548,7 +551,7 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     // A mention wakes the phone, as a direct message does.
     assert_eq!(hit.headers["urgency"], "high");
     let payload = browser.open(&hit);
-    assert_eq!(payload["title"], "Ada · #allgemein");
+    assert_eq!(payload["title"], "Ada · #allgemein · Chat");
     assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
     post(&mut a, &channel, "@everyone Essen").await;
     assert_eq!(
@@ -651,6 +654,85 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["title"], "Ada");
     assert_eq!(payload["body"], "wieder lesbar");
+}
+
+/// GEL-201: two servers may each have an #allgemein, so the title names the
+/// server, and the worker gets the author's picture to show.
+#[sqlx::test]
+async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let ada = a.user_id().to_owned();
+    let picture = format!("/api/avatars/{ada}/{}", Uuid::new_v4());
+    let avatar = |url: Option<String>| {
+        let (pool, ada) = (pool.clone(), ada.clone());
+        async move {
+            sqlx::query("UPDATE users SET avatar_url=$1 WHERE id=$2::uuid")
+                .bind(url)
+                .bind(ada)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    avatar(Some(picture.clone())).await;
+
+    let message = post(&mut a, &channel, &format!("<@{bob}> schau mal")).await;
+    let id = message["id"].as_str().unwrap();
+    let declared = browser.message(&next(&mut hits).await)["notification"].clone();
+    assert_eq!(declared["title"], "Ada · #allgemein · Chat");
+    assert_eq!(declared["data"]["icon"], picture);
+    // The picture needs the session: only the worker can load it, so the
+    // notification a browser shows by itself declares none.
+    assert!(declared.get("icon").is_none(), "{declared}");
+    // What replaces it after a delete names the same place.
+    receipts_are(&pool, id, 1).await;
+    let r = a
+        .send(Method::DELETE, &format!("/api/messages/{id}"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let recalled = browser.open(&next(&mut hits).await);
+    assert_eq!(recalled["recall"], true);
+    assert_eq!(recalled["title"], "Ada · #allgemein · Chat");
+
+    // A direct message stays under its author's name alone.
+    post(&mut a, &dm, "hallo").await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Ada");
+    assert_eq!(payload["icon"], picture);
+
+    // With the content hidden the place stays out, the server's name
+    // included; who wrote is said, so their picture stays.
+    sqlx::query("UPDATE users SET notifications_hide_content=true WHERE id=$1::uuid")
+        .bind(&bob)
+        .execute(&pool)
+        .await
+        .unwrap();
+    post(&mut a, &channel, &format!("<@{bob}> geheim")).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Neue Nachricht von Ada");
+    assert_eq!(payload["body"], "");
+    assert_eq!(payload["icon"], picture);
+    assert_eq!(payload["more"], "{count} neue Nachrichten");
+
+    // A picture linked from another host is not handed on: a notification
+    // contacts no foreign host. No picture, no icon.
+    for url in [Some("https://cdn.test.example/ada.png".to_owned()), None] {
+        avatar(url).await;
+        post(&mut a, &dm, "ohne Bild").await;
+        let payload = browser.open(&next(&mut hits).await);
+        assert!(payload.get("icon").is_none(), "{payload}");
+    }
 }
 
 #[sqlx::test]
@@ -1205,6 +1287,7 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     let payload = bob_browser.open(&hit);
     assert_eq!(payload["title"], "New message from Ada");
     assert_eq!(payload["body"], "");
+    assert_eq!(payload["more"], "{count} new messages");
     receipts_are(&pool, id, 1).await;
     let r = a
         .send(Method::DELETE, &format!("/api/messages/{id}"), None)

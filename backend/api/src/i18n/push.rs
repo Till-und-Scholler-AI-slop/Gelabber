@@ -65,6 +65,17 @@ pub fn last_call_body(locale: Locale, last: bool) -> &'static str {
     }
 }
 
+/// What a notification's text starts with when it replaces an older one of
+/// its conversation (GEL-201). The service worker puts the number in
+/// (`counted` in web/public/sw.js); the pages say the same
+/// (`notify.newCount`).
+pub fn new_messages(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "{count} neue Nachrichten",
+        Locale::En => "{count} new messages",
+    }
+}
+
 /// A channel whose name could not be read any more.
 pub fn unnamed_channel(locale: Locale) -> &'static str {
     match locale {

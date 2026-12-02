@@ -344,6 +344,16 @@ impl Payload<'_> {
     /// `navigate` is where a tap leads when no worker answers it. The worker
     /// reads the payload under `notification` as well.
     fn encode(&self, navigate: &str, locale: Locale) -> serde_json::Result<Vec<u8>> {
+        self.encode_with(navigate, locale, &Extras::default())
+    }
+
+    /// As [`Payload::encode`], with what only a message's push carries.
+    fn encode_with(
+        &self,
+        navigate: &str,
+        locale: Locale,
+        extras: &Extras<'_>,
+    ) -> serde_json::Result<Vec<u8>> {
         #[derive(Serialize)]
         struct Message<'a> {
             web_push: u16,
@@ -372,6 +382,10 @@ impl Payload<'_> {
             at: chrono::DateTime<chrono::Utc>,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             recall: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            icon: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            more: Option<&'a str>,
         }
         serde_json::to_vec(&Message {
             web_push: 8030,
@@ -391,11 +405,28 @@ impl Payload<'_> {
                     message: self.message,
                     at: self.at,
                     recall: self.recall,
+                    icon: extras.icon,
+                    more: extras.more,
                 },
             },
             mutable: true,
         })
     }
+}
+
+/// What a message's push carries for the worker beyond [`Payload`], in the
+/// notification's `data` (GEL-201). A worker of the release before reads
+/// neither and shows the app's icon and no count.
+#[derive(Default)]
+struct Extras<'a> {
+    /// The author's picture, as a path of this server. It needs the
+    /// session, so only the worker can load it; the declared notification
+    /// names no icon.
+    icon: Option<&'a str>,
+    /// "{count} neue Nachrichten" in the recipient's language: what the
+    /// body starts with when the notification replaces an older one of its
+    /// conversation. The worker counts those; it has no texts of its own.
+    more: Option<&'a str>,
 }
 
 /// Where a tap on a declared notification leads: the page of `path` under
@@ -570,6 +601,13 @@ async fn deliver(
     let (place, path) = heading(state, message, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
+    // An uploaded picture only: a link to another host is left alone, so a
+    // notification never contacts one.
+    let icon = message
+        .author
+        .avatar_url
+        .as_deref()
+        .filter(|url| crate::avatars::parse_url(url).is_some());
     let named = if targets.iter().all(|t| t.hide_content) {
         String::new()
     } else {
@@ -628,7 +666,13 @@ async fn deliver(
                     at: message.created_at,
                     recall: false,
                 };
-                match payload.encode(link, locale) {
+                // Who wrote is said either way, so the picture stays with
+                // the content hidden; the count names no place either.
+                let extras = Extras {
+                    icon,
+                    more: Some(i18n::new_messages(locale)),
+                };
+                match payload.encode_with(link, locale, &extras) {
                     Ok(raw) => Some((target, raw)),
                     Err(err) => {
                         warn!(error = %err, "push payload not encoded");
@@ -1169,10 +1213,13 @@ async fn send(
 }
 
 /// Where a message was written: a DM, or a server channel whose name may
-/// be gone by now.
+/// be gone by now, with its server's.
 enum Place {
     Dm,
-    Channel(Option<String>),
+    Channel {
+        channel: Option<String>,
+        server: Option<String>,
+    },
 }
 
 /// Where the message was written, and where a tap leads
@@ -1185,25 +1232,42 @@ async fn heading(
     let Some(server) = server else {
         return Ok((Place::Dm, format!("/d/{}", message.channel_id)));
     };
-    let channel: Option<String> = sqlx::query_scalar("SELECT name FROM channels WHERE id=$1")
-        .bind(message.channel_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let names: Option<(Option<String>, String)> = sqlx::query_as(
+        "SELECT c.name, s.name FROM servers s
+         LEFT JOIN channels c ON c.id=$1 AND c.server_id=s.id
+         WHERE s.id=$2",
+    )
+    .bind(message.channel_id)
+    .bind(server)
+    .fetch_optional(&state.db)
+    .await?;
+    let (channel, server_name) = match names {
+        Some((channel, server)) => (channel, Some(server)),
+        None => (None, None),
+    };
     Ok((
-        Place::Channel(channel),
+        Place::Channel {
+            channel,
+            server: server_name,
+        },
         format!("/s/{server}/c/{}", message.channel_id),
     ))
 }
 
-/// "Ada" for a DM, "Ada · #allgemein" for a server channel.
+/// "Ada" for a DM, "Ada · #allgemein · Runde" for a server channel: two
+/// servers may each have an #allgemein (GEL-201).
 fn title(locale: Locale, author: &str, place: &Place) -> String {
     match place {
         Place::Dm => author.to_owned(),
-        Place::Channel(name) => format!(
-            "{author} · #{}",
-            name.as_deref()
-                .unwrap_or_else(|| i18n::unnamed_channel(locale))
-        ),
+        Place::Channel { channel, server } => {
+            let channel = channel
+                .as_deref()
+                .unwrap_or_else(|| i18n::unnamed_channel(locale));
+            match server {
+                Some(server) => format!("{author} · #{channel} · {server}"),
+                None => format!("{author} · #{channel}"),
+            }
+        }
     }
 }
 
