@@ -460,6 +460,25 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 - Remove button (author/moderator): absolute top 4 right 4, 20x20 circle, muted, `CloseIcon` 12, opacity 0 until card hover; hover bg `--lr-hover` + text. Tooltip "Vorschauen entfernen".
 - Inner widths: text column = 432 - 24 - 4 - 80 - 10 = 314 (with thumbnail).
 
+### 15.1 Direct picture link (GEL-159, `kind: "image"`)
+
+`PreviewPicture` in `components/LinkPreviews.tsx`, `chat.css` `.lr-preview-picture`.
+- No card and no text: the stored picture alone in the box of a single attachment (§13, `imageFit` / `pictures::fit`): at most 400×400, shape within 1:3, never enlarged; 1200×630 → 400×210. Radius 7, 1px `--lr-border` inside, cover.
+- Name = the link's file name (`linkFileName`), else its host.
+- Still picture: a button "Bild vergrößern: {name}" (native: "{name} vergrößern", `attachment_enlarge_label`), zoom-in cursor, opens the lightbox.
+- Animated (`image.animated`, GIF or animated WebP): the GIF message's toggle (§14): label "{name}, Animation", plays unless motion is reduced, then the first frame with the "GIF" badge bottom-left, playing while hovered; a click starts or stops it for good. The web draws the first frame on a canvas from the loaded picture; native uses the first decoded frame.
+- Picture not loaded: the address as a link in its place (13px, `--lr-accent-text`), opening the link; the message text does not show it.
+- A message whose whole text is that one link, as the only preview, hides its text (`hidesLinkText` / `hides_link_text`), as an image upload does.
+
+### 15.2 Direct video or audio link (GEL-159, `kind: "video" | "audio"`)
+
+`PreviewMedia` in `components/LinkPreviews.tsx`.
+- The page card's frame (432 max, 3px accent bar, padding 10 12), single column.
+- Text: site line = host (12px muted); title = file name or host (14px / 600, accent text, opens the link); note "Lädt von {host}" (12px muted, 18 tall), 2px below the title.
+- 10px below the text: play badge 56×40, left-aligned, radius 10, bg rgba(0,0,0,.7), white "▶" 18px, hover `#cc0000`; label "Video abspielen" / "Audio abspielen" (web: with ": {title}").
+- Native height = 22 + text height + 10 + 40.
+- Web: nothing loads before the click; then `<video controls>` (max-height 240) or `<audio controls>` from the link's host, and "Wiedergabe nicht möglich." in its place when it fails. Native has no player: title and badge open the link in the system browser.
+
 ---
 
 ## 16. Reactions bar

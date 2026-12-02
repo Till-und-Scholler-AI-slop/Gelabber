@@ -4,14 +4,15 @@
 //! pictures (or the box saying one did not load), text files as a preview
 //! to open, every other file as a download, GIFs and link previews, each
 //! sized before its image arrives. Video and audio have no player here:
-//! they are downloads, as on the web where the browser cannot play them.
+//! they are downloads, as on the web where the browser cannot play them,
+//! and a direct video or audio link (GEL-159) opens in the system browser.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_client::store::UploadState;
-use gelabber_client::{Attachment, Gif, LinkPreview};
+use gelabber_client::{Attachment, Gif, LinkPreview, PreviewKind};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -251,6 +252,8 @@ struct Shown {
     started: HashMap<Uuid, f64>,
     /// GIF messages the reader started or stopped (`chosen`).
     gifs: HashMap<Uuid, bool>,
+    /// Animated preview pictures the reader started or stopped (GEL-159).
+    pictures: HashMap<egui::Id, bool>,
     /// How far each open text preview is scrolled.
     scroll: HashMap<Uuid, Vec2>,
     /// The text preview under the pointer and the frame it was drawn in.
@@ -1726,23 +1729,7 @@ pub fn paint_gif(
         StrokeKind::Inside,
     );
     if !playing {
-        // Paused: the "GIF" badge bottom-left.
-        let badge_text = Block::single(
-            ui,
-            "GIF",
-            TextStyle::new(11.0, 700.0, 1.5).tracking(0.04),
-            Color32::WHITE,
-        );
-        let badge = Rect::from_min_size(
-            pos2(
-                rect.left() + 6.0,
-                rect.bottom() - 6.0 - badge_text.height() - 2.0,
-            ),
-            vec2(badge_text.width() + 12.0, badge_text.height() + 2.0),
-        );
-        ui.painter()
-            .rect_filled(badge, CornerRadius::same(5), Color32::from_black_alpha(166));
-        badge_text.paint(ui.painter(), pos2(badge.left() + 6.0, badge.top() + 1.0));
+        paint_gif_badge(ui, rect);
     }
     if !gif.title.is_empty() {
         crate::widgets::Tooltip::new(&gif.title)
@@ -1751,10 +1738,113 @@ pub fn paint_gif(
     None
 }
 
+/// Paused: the "GIF" badge bottom-left (`.lr-message-gif-badge`).
+fn paint_gif_badge(ui: &Ui, rect: Rect) {
+    let badge_text = Block::single(
+        ui,
+        "GIF",
+        TextStyle::new(11.0, 700.0, 1.5).tracking(0.04),
+        Color32::WHITE,
+    );
+    let badge = Rect::from_min_size(
+        pos2(
+            rect.left() + 6.0,
+            rect.bottom() - 6.0 - badge_text.height() - 2.0,
+        ),
+        vec2(badge_text.width() + 12.0, badge_text.height() + 2.0),
+    );
+    ui.painter()
+        .rect_filled(badge, CornerRadius::same(5), Color32::from_black_alpha(166));
+    badge_text.paint(ui.painter(), pos2(badge.left() + 6.0, badge.top() + 1.0));
+}
+
+/// `hidesLinkText` (web/src/messages/previews.ts): exactly one preview, a
+/// picture, and the trimmed text is one paragraph holding one link that is
+/// not suppressed and spans all of it (`markdown::parse_message`). The
+/// picture then stands for the message, as an uploaded image does.
+pub fn hides_link_text(content: &str, previews: &[LinkPreview]) -> bool {
+    use super::markdown::{Block as Md, Inline};
+    let [preview] = previews else {
+        return false;
+    };
+    if preview.kind != PreviewKind::Image {
+        return false;
+    }
+    let text = content.trim();
+    match super::markdown::parse_message(text).as_slice() {
+        [Md::Paragraph(inline)] => matches!(
+            inline.as_slice(),
+            [Inline::Link { text: link, suppressed: false, .. }] if link == text
+        ),
+        _ => false,
+    }
+}
+
+/// Whether an animated preview picture plays: the reader's choice, else
+/// unless motion is reduced, else while hovered (`GifMessageButton`).
+fn picture_plays(chosen: Option<bool>, reduced: bool, hovered: bool) -> bool {
+    chosen.unwrap_or(!reduced || hovered)
+}
+
+/// `linkFileName`: the last non-empty path segment, percent-decoded.
+fn link_file_name(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    let segment = url.path_segments()?.rev().find(|s| !s.is_empty())?;
+    let raw = segment.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while at < raw.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (raw[at], raw.get(at + 1), raw.get(at + 2)) {
+            (b'%', Some(&high), Some(&low)) if hex(high).is_some() && hex(low).is_some() => {
+                bytes.push((hex(high)? * 16 + hex(low)?) as u8);
+                at += 3;
+            }
+            (byte, _, _) => {
+                bytes.push(byte);
+                at += 1;
+            }
+        }
+    }
+    // As `decodeURIComponent`: escapes that are no UTF-8 give no name.
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|name| !name.is_empty())
+}
+
 /// Laid-out link previews.
 pub struct Previews {
-    cards: Vec<(f32, Card)>,
+    cards: Vec<(f32, Shape)>,
     pub height: f32,
+}
+
+/// One preview as it is drawn.
+enum Shape {
+    /// A page: today's card.
+    Page(Card),
+    /// A direct picture link: the picture alone (GEL-159).
+    Picture(PictureCard),
+    /// A direct video or audio link: a card that opens it (GEL-159).
+    Media(MediaCard),
+}
+
+struct PictureCard {
+    url: String,
+    image: String,
+    name: String,
+    animated: bool,
+    size: Vec2,
+    /// The address, wrapped to the box: shown when the picture failed.
+    address: Block,
+}
+
+struct MediaCard {
+    url: String,
+    site: Block,
+    title: Block,
+    note: Block,
+    video: bool,
+    size: Vec2,
 }
 
 struct Card {
@@ -1788,6 +1878,71 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
     let mut cards = Vec::new();
     let mut y = 0.0;
     for p in previews.iter().take(3) {
+        let shape = match (p.kind, &p.image) {
+            (PreviewKind::Image, Some(image)) => {
+                let size = pictures::fit(vec2(image.width as f32, image.height as f32), width).0;
+                let address = Block::wrapped(
+                    ui,
+                    &p.url,
+                    TextStyle::new(13.0, 400.0, 1.5),
+                    c.accent_text,
+                    (size.x - 16.0).max(1.0),
+                );
+                Some(Shape::Picture(PictureCard {
+                    url: p.url.clone(),
+                    image: image.url.clone(),
+                    name: link_file_name(&p.url).unwrap_or_else(|| host(&p.url)),
+                    animated: image.animated,
+                    size,
+                    address,
+                }))
+            }
+            (PreviewKind::Video | PreviewKind::Audio, _) => {
+                let inner = card_w - 3.0 - 1.0 - 24.0;
+                let site_name = host(&p.url);
+                let small = TextStyle::new(12.0, 400.0, 1.5);
+                let site = Block::wrapped(ui, &site_name, small, c.muted, inner);
+                let title = Block::wrapped(
+                    ui,
+                    p.title.as_deref().unwrap_or(&site_name),
+                    TextStyle::new(14.0, 600.0, 1.5),
+                    c.accent_text,
+                    inner,
+                );
+                let note = Block::wrapped(
+                    ui,
+                    &texts::preview_loads_from(&site_name),
+                    small,
+                    c.muted,
+                    inner,
+                );
+                let text_h = site.height() + 2.0 + title.height() + 2.0 + note.height();
+                Some(Shape::Media(MediaCard {
+                    url: p.url.clone(),
+                    site,
+                    title,
+                    note,
+                    video: p.kind == PreviewKind::Video,
+                    size: vec2(card_w, 22.0 + text_h + 10.0 + 40.0),
+                }))
+            }
+            // A picture without its picture (the web drops it), or a page.
+            (PreviewKind::Image, None) => continue,
+            (PreviewKind::Page, _) => None,
+        };
+        if let Some(shape) = shape {
+            if !cards.is_empty() {
+                y += 6.0;
+            }
+            let h = match &shape {
+                Shape::Picture(p) => p.size.y,
+                Shape::Media(m) => m.size.y,
+                Shape::Page(card) => card.size.y,
+            };
+            cards.push((y, shape));
+            y += h;
+            continue;
+        }
         let youtube = p.youtube_id.clone();
         let large = youtube.is_some() || p.image.as_ref().is_some_and(|i| i.width >= 400);
         let thumb = p.image.is_some() && !large;
@@ -1850,7 +2005,7 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
         }
         cards.push((
             y,
-            Card {
+            Shape::Page(Card {
                 url: p.url.clone(),
                 site,
                 title,
@@ -1859,7 +2014,7 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
                 youtube,
                 size,
                 text_h,
-            },
+            }),
         ));
         y += size.y;
     }
@@ -1880,8 +2035,25 @@ impl Previews {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
         let mut action = None;
-        for (n, (y, card)) in self.cards.iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(origin.x, origin.y + y), card.size);
+        for (n, (y, shape)) in self.cards.iter().enumerate() {
+            let at = pos2(origin.x, origin.y + y);
+            let card = match shape {
+                Shape::Page(card) => card,
+                Shape::Picture(picture) => {
+                    if let Some(a) = picture.paint(ui, images, at, id.with(("preview-picture", n)))
+                    {
+                        action = Some(a);
+                    }
+                    continue;
+                }
+                Shape::Media(media) => {
+                    if let Some(a) = media.paint(ui, at, id.with(("preview-media", n)), text) {
+                        action = Some(a);
+                    }
+                    continue;
+                }
+            };
+            let rect = Rect::from_min_size(at, card.size);
             let painter = ui.painter();
             painter.rect(
                 rect,
@@ -2005,6 +2177,185 @@ impl Previews {
     }
 }
 
+impl PictureCard {
+    /// The picture in the box of a single attachment: a still one opens
+    /// large, an animated one plays and stops (GIF message). A picture that
+    /// did not load shows the address instead, which the text hides.
+    fn paint(&self, ui: &mut Ui, images: &Images, at: Pos2, id: egui::Id) -> Option<MediaAction> {
+        let theme = Theme::of(ui.ctx());
+        let c = theme.c;
+        let rect = Rect::from_min_size(at, self.size);
+        let response = ui.interact(rect, id, Sense::click());
+        if images.failed(ui.ctx(), &self.image, Fit::Inline) {
+            ui.painter().rect_filled(rect, corner(7.0), c.panel);
+            ui.painter().rect_stroke(
+                rect,
+                corner(7.0),
+                Stroke::new(1.0, c.border),
+                StrokeKind::Inside,
+            );
+            // The box keeps its height (rows are measured once); a long
+            // address is cut at its edge.
+            self.address.paint(
+                &ui.painter().with_clip_rect(rect),
+                pos2(rect.left() + 8.0, rect.top() + 6.0),
+            );
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &self.url));
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            return response
+                .clicked()
+                .then(|| MediaAction::External(self.url.clone()));
+        }
+        let playing = self.animated && {
+            let chosen = shown(ui.ctx()).lock().pictures.get(&id).copied();
+            picture_plays(chosen, !animate(ui), response.hovered())
+        };
+        ui.painter().rect_filled(rect, corner(7.0), c.panel);
+        if let ImageState::Ready(texture) =
+            images.frame(ui.ctx(), &self.image, playing, Fit::Inline)
+        {
+            let inner = rect.shrink(1.0);
+            ui.painter().add(
+                egui::epaint::RectShape::filled(inner, CornerRadius::same(6), Color32::WHITE)
+                    .with_texture(texture.id(), cover_uv(texture.size_vec2(), inner.size())),
+            );
+        }
+        ui.painter().rect_stroke(
+            rect,
+            corner(7.0),
+            Stroke::new(1.0, c.border),
+            StrokeKind::Inside,
+        );
+        if self.animated {
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    texts::gif_animation_label(&self.name),
+                )
+            });
+            if !playing {
+                paint_gif_badge(ui, rect);
+            }
+            if response.clicked() {
+                shown(ui.ctx()).lock().pictures.insert(id, !playing);
+            }
+            return None;
+        }
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                texts::attachment_enlarge_label(&self.name),
+            )
+        });
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
+        }
+        response
+            .clicked()
+            .then(|| MediaAction::Open(self.image.clone(), self.name.clone()))
+    }
+}
+
+impl MediaCard {
+    /// The card of a video or audio link: site, title and where it loads
+    /// from, then the play badge of the YouTube card. The app has no
+    /// player: title and badge open the link in the browser.
+    fn paint(
+        &self,
+        ui: &mut Ui,
+        at: Pos2,
+        id: egui::Id,
+        text: &mut Option<egui::Response>,
+    ) -> Option<MediaAction> {
+        let theme = Theme::of(ui.ctx());
+        let c = theme.c;
+        let mut action = None;
+        let rect = Rect::from_min_size(at, self.size);
+        ui.painter().rect(
+            rect,
+            corner(5.0),
+            c.panel,
+            Stroke::new(1.0, c.border),
+            StrokeKind::Inside,
+        );
+        ui.painter().rect_filled(
+            Rect::from_min_max(rect.min, pos2(rect.left() + 3.0, rect.bottom())),
+            CornerRadius {
+                nw: 5,
+                sw: 5,
+                ne: 0,
+                se: 0,
+            },
+            mix(c.border, c.accent, 0.7),
+        );
+        let x = rect.left() + 3.0 + 12.0;
+        let mut ty = rect.top() + 11.0;
+        let site_at = pos2(x, ty);
+        let site = self.site.select(ui, id.with("site"), site_at);
+        self.site.paint_selectable(ui, &site, site_at);
+        crate::text::join(text, site);
+        ty += self.site.height() + 2.0;
+        let title_rect = Rect::from_min_size(pos2(x, ty), self.title.size());
+        let selection = self.title.select(ui, id.with("title-text"), title_rect.min);
+        let response = ui.interact(title_rect, id.with("title"), Sense::click());
+        self.title.paint_selectable(ui, &selection, title_rect.min);
+        crate::text::join(text, selection);
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            crate::widgets::link::underline(
+                ui.painter(),
+                TextStyle::new(14.0, 600.0, 1.5),
+                ty,
+                x,
+                x + self.title.width(),
+                c.accent_text,
+            );
+        }
+        if response.clicked() {
+            action = Some(MediaAction::External(self.url.clone()));
+        }
+        ty += self.title.height() + 2.0;
+        let note_at = pos2(x, ty);
+        let note = self.note.select(ui, id.with("note"), note_at);
+        self.note.paint_selectable(ui, &note, note_at);
+        crate::text::join(text, note);
+        ty += self.note.height() + 10.0;
+        let badge = Rect::from_min_size(pos2(x, ty), vec2(56.0, 40.0));
+        let play = ui.interact(badge, id.with("play"), Sense::click());
+        play.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                if self.video {
+                    texts::preview_play_label()
+                } else {
+                    texts::preview_play_audio_label()
+                },
+            )
+        });
+        let fill = if play.hovered() {
+            Color32::from_rgb(0xcc, 0, 0)
+        } else {
+            Color32::from_black_alpha(178)
+        };
+        ui.painter()
+            .rect_filled(badge, CornerRadius::same(10), fill);
+        let glyph = Block::single(ui, "▶", TextStyle::new(18.0, 400.0, 1.5), Color32::WHITE);
+        glyph.paint(ui.painter(), badge.center() - glyph.size() / 2.0);
+        if play.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if play.clicked() {
+            action = Some(MediaAction::External(self.url.clone()));
+        }
+        action
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2055,6 +2406,208 @@ mod tests {
             !images.busy()
         });
         harness.run_steps(3);
+    }
+
+    /// A preview as the server sends it (GEL-159).
+    fn link_preview(url: &str, kind: PreviewKind) -> LinkPreview {
+        LinkPreview {
+            url: url.into(),
+            kind,
+            title: None,
+            description: None,
+            site_name: None,
+            image: None,
+            youtube_id: None,
+        }
+    }
+
+    fn picture_preview(url: &str, animated: bool) -> LinkPreview {
+        LinkPreview {
+            image: Some(gelabber_client::PreviewImage {
+                url: "/api/previews/x/y".into(),
+                width: 1200,
+                height: 630,
+                animated,
+            }),
+            ..link_preview(url, PreviewKind::Image)
+        }
+    }
+
+    /// A small PNG to serve as a stored preview picture.
+    fn small_png() -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([9, 8, 7, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        png
+    }
+
+    /// A GIF89a, 1×1, two frames (red, then blue), 10 s each, looping.
+    fn two_frames() -> Vec<u8> {
+        let mut b = b"GIF89a".to_vec();
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&[0xF1, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0]);
+        b.extend_from_slice(&[0x21, 0xFF, 0x0B]);
+        b.extend_from_slice(b"NETSCAPE2.0");
+        b.extend_from_slice(&[3, 1, 0, 0, 0]);
+        for i in 0..2 {
+            b.extend_from_slice(&[0x21, 0xF9, 4, 0, 0xE8, 0x03, 0, 0]);
+            b.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+            b.extend_from_slice(&[2, 2, if i == 0 { 0x44 } else { 0x4C }, 1, 0]);
+        }
+        b.push(0x3B);
+        b
+    }
+
+    type Clicked = Arc<Mutex<Option<MediaAction>>>;
+
+    /// Draws `previews` as a message row does, in a 600 wide column, with
+    /// pictures from `origin`; keeps the last action a click asked for.
+    fn preview_harness<'a>(
+        previews: Vec<LinkPreview>,
+        origin: &str,
+    ) -> (egui_kittest::Harness<'a>, Images, Clicked) {
+        let images = Images::new(gelabber_client::Client::new(origin).expect("client"));
+        let drawn = images.clone();
+        let clicked: Clicked = Arc::default();
+        let keep = clicked.clone();
+        let harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(700.0, 500.0))
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), Theme::dark());
+                if let Some(cards) = layout_previews(ui, &previews, 600.0) {
+                    let mut text = None;
+                    if let Some(action) = cards.paint(
+                        ui,
+                        &drawn,
+                        pos2(10.0, 10.0),
+                        egui::Id::unique("previews"),
+                        &mut text,
+                    ) {
+                        *keep.lock() = Some(action);
+                    }
+                }
+            });
+        (harness, images, clicked)
+    }
+
+    #[test]
+    fn only_a_picture_link_hides_its_address() {
+        let url = "https://pics.example/katze.gif";
+        let picture = vec![picture_preview(url, false)];
+        assert!(hides_link_text(url, &picture));
+        assert!(hides_link_text(&format!("  {url}\n"), &picture));
+        for content in [
+            format!("schau {url}"),
+            format!("{url}!"),
+            format!("<{url}>"),
+            format!("||{url}||"),
+            format!("{url} https://pics.example/b.gif"),
+        ] {
+            assert!(!hides_link_text(&content, &picture), "{content}");
+        }
+        let page = vec![LinkPreview {
+            kind: PreviewKind::Page,
+            ..picture[0].clone()
+        }];
+        assert!(!hides_link_text(url, &page));
+        assert!(!hides_link_text(url, &[]));
+        let two = vec![picture[0].clone(), picture[0].clone()];
+        assert!(!hides_link_text(url, &two));
+    }
+
+    #[test]
+    fn a_picture_link_is_drawn_in_the_box_of_an_attachment() {
+        let url = "https://pics.example/foto.png";
+        let ctx = egui::Context::default();
+        let mut height = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::fonts::install(ui.ctx());
+            height = layout_previews(ui, &[picture_preview(url, false)], 600.0).map(|p| p.height);
+        });
+        output.textures_delta.clear();
+        // 1200×630 in the single picture's box: 400×210.
+        let height = height.expect("laid out");
+        assert!((height - 210.0).abs() < 0.5, "{height}");
+
+        let origin = crate::images::tests::serve(vec![("/api/previews/x/y", small_png())]);
+        let (mut harness, images, clicked) =
+            preview_harness(vec![picture_preview(url, false)], &origin);
+        settle(&mut harness, &images);
+        assert!(harness.query_by_label("pics.example").is_none());
+        harness.get_by_label("foto.png vergrößern").click();
+        harness.run_steps(2);
+        match clicked.lock().take() {
+            Some(MediaAction::Open(picture, name)) => {
+                assert_eq!(picture, "/api/previews/x/y");
+                assert_eq!(name, "foto.png");
+            }
+            _ => panic!("the picture does not open large"),
+        }
+    }
+
+    #[test]
+    fn an_animated_picture_is_a_toggle_not_a_lightbox() {
+        let origin = crate::images::tests::serve(vec![("/api/previews/x/y", two_frames())]);
+        let (mut harness, images, clicked) = preview_harness(
+            vec![picture_preview("https://pics.example/katze.gif", true)],
+            &origin,
+        );
+        settle(&mut harness, &images);
+        harness.get_by_label("katze.gif, Animation").click();
+        harness.run_steps(2);
+        assert!(clicked.lock().is_none(), "a toggle opens nothing");
+        assert!(harness.query_by_label("katze.gif vergrößern").is_none());
+    }
+
+    #[test]
+    fn reduced_motion_waits_for_hover_or_click() {
+        assert!(!picture_plays(None, true, false));
+        assert!(picture_plays(None, true, true));
+        assert!(picture_plays(Some(true), true, false));
+        assert!(!picture_plays(Some(false), false, true));
+        assert!(picture_plays(None, false, false));
+    }
+
+    #[test]
+    fn a_picture_that_did_not_load_shows_its_address() {
+        let url = "https://pics.example/foto.png";
+        let (mut harness, images, clicked) =
+            preview_harness(vec![picture_preview(url, false)], "http://127.0.0.1:9");
+        settle(&mut harness, &images);
+        harness.get_by_label(url).click();
+        harness.run_steps(2);
+        match clicked.lock().take() {
+            Some(MediaAction::External(link)) => assert_eq!(link, url),
+            _ => panic!("the address does not open the link"),
+        }
+    }
+
+    #[test]
+    fn a_media_link_says_where_it_loads_from_and_opens_the_browser() {
+        let url = "https://media.example/clip.mp4";
+        for (kind, button) in [
+            (PreviewKind::Video, "Video abspielen"),
+            (PreviewKind::Audio, "Audio abspielen"),
+        ] {
+            let media = LinkPreview {
+                title: Some("clip.mp4".into()),
+                ..link_preview(url, kind)
+            };
+            let (mut harness, images, clicked) = preview_harness(vec![media], "http://127.0.0.1:9");
+            settle(&mut harness, &images);
+            harness.get_by_label("media.example");
+            harness.get_by_label("clip.mp4");
+            harness.get_by_label("Lädt von media.example");
+            harness.get_by_label(button).click();
+            harness.run_steps(2);
+            match clicked.lock().take() {
+                Some(MediaAction::External(link)) => assert_eq!(link, url),
+                _ => panic!("{button} does not open the browser"),
+            }
+        }
     }
 
     #[test]

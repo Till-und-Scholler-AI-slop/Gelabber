@@ -412,7 +412,11 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         let h = editor + 6.0 + error + 26.0;
         let top = stack.add(4.0, h, 0.0);
         out.edit = Some((top, editor));
-    } else if !msg.content.is_empty() || msg.gif.is_none() {
+    } else if (!msg.content.is_empty() || msg.gif.is_none())
+        // A message that is only a picture link shows the picture alone,
+        // as an image upload does (GEL-159).
+        && !attachments::hides_link_text(&msg.content, &msg.previews)
+    {
         let laid = content::layout(
             ui,
             &msg.content,
