@@ -5,7 +5,7 @@ resolver = "3"
 members = ["core", "client", "call", "ui", "gelabber", "parity", "i18n", "testing"]
 
 [workspace.package]
-version = "0.14.1"
+version = "0.15.0"
 edition = "2024"
 rust-version = "1.100.0"
 license = "MIT"
@@ -30,4 +30,11 @@ opt-level = 3
 [profile.dev.package.realfft]
 opt-level = 3
 [profile.dev.package.ndarray]
+opt-level = 3
+# The sign-in pages' artwork (ui/assets/images/community-banner.webp) in
+# debug builds: unoptimised its decode took some 0.6 s of CPU, paid again by
+# every test that shows an auth page (GEL-498).
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.image]
 opt-level = 3

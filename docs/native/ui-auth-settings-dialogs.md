@@ -230,7 +230,7 @@ All confirm texts in this area:
 | Where | Title | Message | Button | Tone |
 |---|---|---|---|---|
 | Dirty modal (`modalClose.ts:25`) | Änderungen verwerfen? | Deine Eingaben gehen verloren. | Verwerfen | danger |
-| Profilkarte leave (`pages/ProfileCardForm.tsx:72-81`) | Ungespeicherte Änderungen verwerfen? | Deine Änderungen an der Profilkarte gehen verloren. | Verwerfen | danger |
+| Profil leave (`pages/ProfileForm.tsx`, `useBlocker`) | Ungespeicherte Änderungen verwerfen? | Deine Änderungen am Profil gehen verloren. | Verwerfen | danger |
 | Theme draft (`theme/discardDraft.ts:5-7`) | Ungespeicherten Theme-Entwurf verwerfen? | Deine Änderungen an diesem Theme gehen verloren. | Verwerfen | danger |
 | Theme pending (`theme/ThemesPanel.tsx:287-292`) | Lokale Änderung verwerfen? | Gelabber lädt dann wieder den Theme-Stand deines Kontos. | Gespeicherten Stand laden | danger |
 | Theme delete (`ThemesPanel.tsx:548-551`) | Theme „{name}“ löschen? | — | Löschen | danger |
@@ -268,7 +268,7 @@ Missing from the shell/chat specs; shown for chat messages in a channel/DM you a
 | text column | the whole card is one button (column, gap 2, left-aligned, no bg/border); each line single-line ellipsis |
 | line 1 "where" | 400 12px/1.4 muted: channel label `#{channel}` (DM: **"Direktnachricht"**, the author line already names the person; fallback "Kanal"); when stacked: `{label} · {n} neu` |
 | line 2 "who" | 600 13px/1.35 text: author name; mention adds `<small>` " hat dich erwähnt" (400, muted, same size) |
-| line 3 preview | 400 14px/1.5 muted: whitespace-collapsed text, >140 chars → first 137 + "…"; empty → "GIF" / "Datei" (attachment) / "Neue Nachricht"; mentions shown as names; system messages as their sentence |
+| line 3 preview | 400 14px/1.5 muted: whitespace-collapsed text, >140 chars → first 137 + "…"; empty → "GIF" / "Datei" (attachment) / "Neue Nachricht"; mentions shown as names |
 | close | IconButton **xs 28×28**, `CloseIcon 14`, "Schließen", absolute top 6 / right 6, above the card button |
 | timing | hold **6000 ms**; a message in the same channel within **1600 ms** bumps the count and restarts the timer; a new burst in a channel replaces its old card; hover/focus pauses, resume with ≥1500 ms left |
 | motion | enter opacity 0 + translateY **−8px** → 0, 180ms ease-enter; exit opacity 0, scale .98, 130ms ease-exit |
@@ -556,7 +556,7 @@ Sidebar `.settings-sidebar` (224px, panel, border-right):
 | hover | bg hover, text |
 | current | bg selected, text, weight 600, plus accent bar: 3px wide, from y=7 to bottom−7, at x=0, radius 0 3 3 0 |
 
-Areas (order; `settingsAreas.ts:15-76`): Konto → **Profil** (`profil`), **Profilkarte** (`profilkarte`), **Sicherheit** (`konto`), **Feedback** (`feedback`, v0.10: only while `GET /api/feedback/status` says `enabled`; while a reply is unread its row carries the 8px accent `.unread-dot` at its right end, padding 10, and its name gains ", neue Antwort"; native `screens/settings/mod.rs` `AREAS: [Area; 10]`); App → **Darstellung** (`darstellung`, default for `/settings`), **Themes**, **Audio**, **Video**, **Benachrichtigungen**, **App** (only when installable — hidden in the desktop app). User panel at bottom (shell spec).
+Areas (order; `settingsAreas.ts:15-76`): Konto → **Profil** (`profil`; v0.15, GEL-101: holds the former Profilkarte, whose address `/settings/profilkarte` now opens Profil), **Sicherheit** (`konto`), **Feedback** (`feedback`, v0.10: only while `GET /api/feedback/status` says `enabled`; while a reply is unread its row carries the 8px accent `.unread-dot` at its right end, padding 10, and its name gains ", neue Antwort"; native `screens/settings/mod.rs` `AREAS: [Area; 10]`); App → **Darstellung** (`darstellung`, default for `/settings`), **Themes**, **Audio**, **Video**, **Benachrichtigungen**, **App** (only when installable — hidden in the desktop app). User panel at bottom (shell spec).
 
 Main: `.settings-screen` column: header `.lr-channel-header` with h1 **"Einstellungen"** (gap 4); beside the sidebar the h1 is `sr-only` (the sidebar title names the page) and the header is an empty 52px bar with its bottom rule; on a phone (list first) it shows with the back button, then a scroll area containing `.settings-area`: max-width **1040**, padding **32 40 48** (left-aligned). Content width **912 @1280**, **960 @1600** (1312 − 80 > 1040 − 80).
 
@@ -564,8 +564,7 @@ Area heading (margin-bottom 24): title row flex wrap gap 8/12: h2 label 600 **20
 
 | Area | Badge | Description |
 |---|---|---|
-| Profil | Für dein Konto | Name und Profilbild. |
-| Profilkarte | Für dein Konto | So sehen dich andere. |
+| Profil | Für dein Konto | Name, Bild und Profilkarte: so sehen dich andere. |
 | Sicherheit | Für dein Konto | Passwort ändern und überall abmelden. |
 | Darstellung | — (per group) | Farbschema, Textgröße und Bewegung. |
 | Themes | Für dein Konto | Farbpaletten und eigene Themes. |
@@ -577,38 +576,31 @@ Area heading (margin-bottom 24): title row flex wrap gap 8/12: h2 label 600 **20
 
 Shared building blocks (`settings.css:129-270`): `.settings-form` column gap 20, max-width 560. Group (`components/SettingsGroup.tsx`): fieldset, legend flex wrap gap 6/10, margin-bottom 8, 600 16px/1.3 + scope badge; consecutive groups 32px apart. `.settings-row` (a Switch row): min-height 64, padding-y 12, border-bottom 1 border, gap 18; description small line-height 1.5, margin-top 2. `.settings-hint` 12px/1.5 muted. `.settings-actions` flex wrap centre gap 8/12. `.settings-row-noted`: a switch row with a note boxed under it (padding-bottom 12, border-bottom 1 border; the switch row inside has no rule); `.settings-row-note`: padding 10/12, radius md, bg surface, muted meta 12px/1.5, and the switch is `aria-describedby` its status line. `.settings-danger`: max 560, margin-top 40, padding-top 24, border-top. Loading area body: 4 skeleton rows; load failure "Dieser Bereich konnte nicht geladen werden.".
 
-### 6.2 Profil (`pages/ProfilePage.tsx:74-294`)
-
-`.settings-form` (560 max):
-1. Avatar row (flex centre gap 16): Avatar **lg 64** (preview of typed URL after 400ms) + actions column: sm secondary **"Bild hochladen"** (pending "Lädt hoch…"; file types png/jpeg/webp/gif; applies immediately) and, when an avatar is set, sm ghost **"Entfernen"** (pending "Entfernt…").
-2. Field **"Name"** (max 64).
-3. Field **"Avatar-URL"** (type url, placeholder "https://…" or "Hochgeladenes Bild"); hint: "Eine URL hier ersetzt das hochgeladene Bild." (uploaded) / "Wird beim Speichern entfernt." / "Wird bei jedem Aufruf von der fremden Seite geladen."
-4. FormError.
-5. Actions: primary **"Speichern"** (pending "Speichern…", disabled while unchanged) + hint **"Keine Änderungen."** while unchanged + InlineStatus **"Gespeichert."**.
-Image errors: "Das Bild ist zu groß (höchstens 20 MB)." / "Dieses Bild kann der Browser nicht lesen. PNG, JPEG, WebP oder GIF gehen." (`auth/avatarImage.ts:133-136`).
-
-### 6.3 Profilkarte (`pages/ProfileCardForm.tsx:61-478`, `settings.css:219-261, 366-492, 653-699`)
+### 6.2 Profil (`pages/ProfileForm.tsx`, native `screens/settings/card.rs`; `settings.css:219-261, 366-492, 653-699`)
 
 Container ≥760px (true at 1280 and 1600): grid `minmax(0,1fr) 320px`, gap 40; form left (**552px @1280**, 600 @1600), preview right **320px**, sticky top 24. ("Ganze Karte" toggle hidden on desktop.)
 
 Preview = ProfileCardView (§8.1) of the form state.
 
-Form (`.settings-form`, gap 20):
-1. **"Banner"** label, then actions: sm secondary **"Bannerbild hochladen"** (pending "Lädt hoch…"), sm ghost **"Bannerbild entfernen"** (if set), InlineStatus "Banner gespeichert."; hint **"Wird auf 3 : 1 zugeschnitten und sofort gespeichert."**
-2. Two columns (gap 20): colour fields **"Bannerfarbe"** and **"Akzentfarbe"**: swatch button 48×36 (padding 2, border 1 border-strong, radius 5, colour picker), value text (12px muted) `#rrggbb` or **"Standard"**, and when set an IconButton sm `CloseIcon 16` "{Label} zurücksetzen". Unset swatch shows what the card uses (banner: accent colour or accent 65%/panel mix; accent: theme accent). Picker start colour when unset `#7c6cf2`.
-3. fieldset **"Avatar-Rahmen"**: grid `repeat(auto-fill, minmax(76px,1fr))` gap 8; option: column centre gap 8, padding 12/6/8, border 1 border, radius 7, 12px; avatar md 36 with the decoration; label **"Keiner"**, **"Ring"**, **"Leuchten"**, **"Regenbogen"**, **"Sterne"**; hover bg hover; checked border accent + 1px accent ring.
-4. Field **"Pronomen"** (max 40, placeholder "z. B. sie/ihr").
-5. Field **"Status"** (max 80, hint "Steht in der Mitgliederliste unter deinem Namen.").
-6. **"Über mich"** textarea, `rows=4` → **100px** tall (4×21 + 14 padding + 2 border, above the 88 min), vertical resize; then optional field error, then counter "{n} / 190 Zeichen" (12px/1.4 muted; danger colour when over) (`ProfileCardForm.tsx:351-373`).
-7. FormError.
-8. Save bar: when dirty becomes sticky bottom 12, padding 10/12/10/16, border, radius 10, bg elevated, shadow-2, flex wrap gap 8/12: text **"Ungespeicherte Änderungen"** (500 13px, flex 1) + ghost **"Verwerfen"** + primary **"Speichern"** (pending "Speichern…"); InlineStatus "Gespeichert." after save.
+Form (`.settings-form`, gap 20). One rule for images: uploading or removing the picture (upload or link alike) or the banner saves at once with an InlineStatus; every text field, the avatar link included, waits for the save bar.
+1. Field **"Name"** (max 64); the preview shows the typed name.
+2. **"Profilbild"** label, then a row (flex centre gap 16): Avatar **lg 64** (the typed link after 400ms, else initials) + sm secondary **"Bild hochladen"** (pending "Lädt hoch…"; png/jpeg/webp/gif), when a picture is saved sm ghost **"Entfernen"** (pending "Entfernt…"), InlineStatus **"Profilbild gespeichert."**. Image errors: "Das Bild ist zu groß (höchstens 20 MB)." / "Dieses Bild kann der Browser nicht lesen. PNG, JPEG, WebP oder GIF gehen." (`auth/avatarImage.ts`). Native: a file dropped on the banner block is the banner, anywhere else on the page the picture.
+3. Field **"Avatar-URL"** (type url, placeholder "https://…" or "Hochgeladenes Bild"); hint "Eine URL hier ersetzt das hochgeladene Bild." (uploaded) / "Wird bei jedem Aufruf von der fremden Seite geladen."
+4. **"Banner"** label, then actions: sm secondary **"Bannerbild hochladen"** (pending "Lädt hoch…"), sm ghost **"Bannerbild entfernen"** (if set), InlineStatus "Banner gespeichert."; hint **"Wird auf 3 : 1 zugeschnitten und sofort gespeichert."**
+5. Two columns (gap 20): colour fields **"Bannerfarbe"** and **"Akzentfarbe"**: swatch button 48×36 (padding 2, border 1 border-strong, radius 5, colour picker), value text (12px muted) `#rrggbb` or **"Standard"**, and when set an IconButton sm `CloseIcon 16` "{Label} zurücksetzen". Unset swatch shows what the card uses (banner: accent colour or accent 65%/panel mix; accent: theme accent). Picker start colour when unset `#7c6cf2`.
+6. fieldset **"Avatar-Rahmen"**: grid `repeat(auto-fill, minmax(76px,1fr))` gap 8; option: column centre gap 8, padding 12/6/8, border 1 border, radius 7, 12px; avatar md 36 with the decoration; label **"Keiner"**, **"Ring"**, **"Leuchten"**, **"Regenbogen"**, **"Sterne"**; hover bg hover; checked border accent + 1px accent ring.
+7. Field **"Pronomen"** (max 40, placeholder "z. B. sie/ihr").
+8. Field **"Status"** (max 80, hint "Steht in der Mitgliederliste unter deinem Namen.").
+9. **"Über mich"** textarea, `rows=4` → **100px** tall (4×21 + 14 padding + 2 border, above the 88 min), vertical resize; then optional field error, then counter "{n} / 190 Zeichen" (12px/1.4 muted; danger colour when over) (`ProfileForm.tsx`).
+10. FormError.
+11. Save bar: when dirty becomes sticky bottom 12, padding 10/12/10/16, border, radius 10, bg elevated, shadow-2, flex wrap gap 8/12: text **"Ungespeicherte Änderungen"** (500 13px, flex 1) + ghost **"Verwerfen"** + primary **"Speichern"** (pending "Speichern…"); InlineStatus "Gespeichert." after save.
 Leaving the area while dirty → confirm (§2.2).
 
-### 6.4 Sicherheit (`ProfilePage.tsx:297-408`)
+### 6.3 Sicherheit (`ProfilePage.tsx:297-408`)
 
 Form: hint "Angemeldet als **{email}**" (email 600 text colour); PasswordField **"Aktuelles Passwort"**; PasswordField **"Neues Passwort"** (hint "Andere Geräte werden dabei abgemeldet."); FormError; primary **"Passwort ändern"** (pending "Ändern…") + InlineStatus "Geändert. Andere Geräte sind abgemeldet.". Danger section: h3 **"Überall abmelden"** (600 16px), hint "Beendet jede Anmeldung, auch auf diesem Gerät." (margin 4 0 12) + danger-outline **"Auf allen Geräten abmelden"** (confirm §2.2).
 
-### 6.5 Darstellung (`pages/AppearanceSettings.tsx:16-154`, `settings.css:272-364`)
+### 6.4 Darstellung (`pages/AppearanceSettings.tsx:16-154`, `settings.css:272-364`)
 
 Group **"Farbschema"** [FÜR DEIN KONTO]:
 - Three mode cards in a grid of 3 equal columns, gap 12, max-width 640, margin-top 4 → each **205.3px** wide. Card: grid `auto 1fr`, gap 10, padding 10/12/12, border 1 border-strong, radius 7, bg panel; hover bg hover; checked: border accent + inset 1px accent (2px total); keyboard focus outline 2px focus offset 2.
@@ -622,7 +614,7 @@ Group **"Ansicht"** [NUR DIESES GERÄT] (groups sit directly in `.settings-area`
 - Switch row **"Kompakte Sprachkanäle"** / "Kleinere Avatare und weniger Abstand."
 - Switch row **"Bewegung reduzieren"** / "Berücksichtigt auch die Einstellung deines Geräts."
 
-### 6.6 Themes (`theme/ThemesPanel.tsx:118-604`, `theme/themes.css`, `theme/ThemePreview.tsx`)
+### 6.5 Themes (`theme/ThemesPanel.tsx:118-604`, `theme/themes.css`, `theme/ThemePreview.tsx`)
 
 Vertical order: toolbar → (sync box) → notice → filter chips → two-column layout → (preview bar) → footnote.
 
@@ -646,7 +638,7 @@ Vertical order: toolbar → (sync box) → notice → filter chips → two-colum
 - Preview bar while a card is only "tried on" (sticky bottom 0, margin-top 20, padding 12/16, border, radius 10, elevated, shadow-2, 500 13px, flex space-between wrap): "**„{name}“** wird angezeigt" + primary **"Behalten"** + ghost **"Zurück zu {active name}"**. Esc reverts. Clicking a card previews it app-wide immediately.
 - Footnote (margin-top 24, 13px/1.6 muted): "Mit deinem Konto synchronisiert." (or "Deine Themes gehören zu deinem Konto.") + " Paletten nach " + underlined link "Omarchy" + ", für Gelabber angepasst."
 
-### 6.7 Audio / Video (`voice/VoiceSettings.tsx:69-516`, `voice/settingsLayout.tsx`, `voice/quality.css:92-289`, overrides `pages/settings.css:584-614`)
+### 6.6 Audio / Video (`voice/VoiceSettings.tsx:69-516`, `voice/settingsLayout.tsx`, `voice/quality.css:92-289`, overrides `pages/settings.css:584-614`)
 
 Form: column gap 20, max-width **720** (container 720 > 480 → two-column rows at 1280/1600). Overrides inside settings: every `<button>` min-height 36 and **text colour accent-text**; selects full width with bg **surface** and border-strong.
 - Group (`.media-group`): head (flex baseline space-between, gap 12, padding-top 6): h3 600 12px/1.4 **subtle**; optional value pill (padding 2/8, radius 5, bg selected, accent-text, 12px).
@@ -654,18 +646,18 @@ Form: column gap 20, max-width **720** (container 720 > 480 → two-column rows 
 
 Audio area content (strings verbatim; desktop-app variants where they differ):
 - **Eingabe**: "Mikrofon" device select (first option = system default); "Mikrofonverstärkung" slider 0–200 %, scale "0 %"/"100 %"/"200 %", hint "100 % fügt keine Verstärkung hinzu."; "Senden" ChipGroup **"Sprachaktivierung"** / **"Push-to-Talk"** + hint "Das Mikrofon sendet, sobald du sprichst." / "Das Mikrofon sendet nur, solange du die Taste hältst."; (PTT) "Taste" sm button "Taste festlegen" / key name / "Taste oder Maustaste drücken … (Esc bricht ab)", hint "Ohne Taste bleibt dein Mikrofon im Gespräch stumm."; (PTT) "Nachlaufzeit" slider "{n} ms", hint "So lange sendet das Mikrofon nach dem Loslassen weiter."; "Filter" RadioCards (column gap 6; `voice/settings.ts:44-73`): desktop **"Verbesserte Sprache"** / "Lokale Rauschunterdrückung", **"WebRTC-Filter"** / "Rauschunterdrückung und Auto-Gain von WebRTC", **"Original / Musik"** / "Stereo sofern unterstützt, ohne Rauschfilter, Auto-Gain oder Sprechpausen-Erkennung" (web reference screenshots instead show "Verbesserte Sprache" / "Lokale Rauschunterdrückung und Auto-Gain; Browserfilter als Ersatz" and **"Browserfilter"** / "Rauschunterdrückung und Auto-Gain deines Browsers"); then status line + sm button **"Mikrofon testen"**.
-- **Ausgabe**: "Lautsprecher" select; "Gespräche" slider (0 % … 100 % middle … max), hint "Über 100 % wird der Ton digital verstärkt."; "Live-Ton" slider + Switch "Live-Ton stummschalten", hint "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus."; "Signaltöne" SwitchLine "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live.", Switch "Töne, wenn andere sich stumm schalten", field label (12px subtle) "Lautstärke der Signaltöne" + slider (default 35 %), hint "Nutzt die Wiedergabelautstärke. Signaltöne spielen auf dem Standard-Ausgabegerät des Systems.", sm button **"Testton abspielen"**.
+- **Ausgabe**: "Lautsprecher" select; "Gespräche" slider (0 % … 100 % middle … max), hint "Über 100 % wird der Ton digital verstärkt."; "Live-Ton" slider + Switch "Live-Ton stummschalten", hint "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus."; "Signaltöne" SwitchLine "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live.", Switch "Töne, wenn andere sich stumm schalten", field label (12px subtle) "Lautstärke der Signaltöne" + slider (default 35 %), hint "Nutzt die Wiedergabelautstärke. Signaltöne spielen auf dem gewählten Ausgabegerät.", sm button **"Testton abspielen"**.
 - Disclosure (`quality.css:226-280`; in settings it is collapsed; border 1 border, radius 7; summary flex centre gap 12, min-height 44, padding 0 14, 600 13px text, hover bg hover; **leading** chevron = 6×6 box with 2px right+bottom borders in currentColor, rotated −45° (points right) closed / 45° (points down) open, 180ms; then title; then right-aligned (margin-left auto) small "Für Musik oder Lautsprecher" 12px/1.4 subtle; body padding 0 14, last row no border): title **"Echo und WebRTC-Filter"** (web: "Echo und Browserfilter"); rows "Echo" ("Echo-Unterdrückung (AEC). Bei Lautsprechern empfohlen. Für Musik mit Kopfhörern kannst du sie ausschalten."), "Rauschfilter" (only in WebRTC-filter mode: "Rauschunterdrückung von WebRTC."), "Auto-Gain" (not in Original: "Auto-Gain von WebRTC. Gleicht leise und laute Mikrofone auf einen hörbaren Pegel an.").
 
 Video area content:
 - **Kamera** [pill "Automatisch" or "1080p · 60 FPS"]: "Gerät" select; "Qualität": two selects side by side (grid 2 cols gap 12) with 12px subtle labels "Auflösung" ("Auto (bis 1080p)", "…p", "4K · 2160p") and "Bildrate" ("Auto (bis 30 FPS)", "{n} FPS"); apply note "Auf den laufenden Stream angewendet." / "Bitrate und FPS-Limit gelten sofort. Die Auflösung gilt ab dem nächsten Stream."
 - **Live** [pill]: "Qualität" as above + hint "Höhere Werte brauchen mehr Rechenleistung und Upload. Die erreichbare Qualität hängt von Quelle, Gerät und Verbindung ab."; "Text scharf halten" SwitchLine (off by default, GEL-26); (if app audio capable) "Ton mitsenden" SwitchLine + "Ton von" select (default "Alle Anwendungen außer Gelabber" / "Alle Anwendungen"; "(gerade still)" suffix).
-- **Upload** [pill "ohne Limit" or bitrate]: "Sparmodus" SwitchLine ("Für wenig Upload: Sprache 64 kbit/s, Live-Ton 128 kbit/s, Video gemeinsam …"); "Video-Limit" two bordered radio pills (flex wrap gap 10; each min-height 36, padding 0 12, border 1 border, radius 7, 500 13px; checked border accent + bg selected) **"Ohne Limit"** (or "Sparmodus (2,5 Mbit/s)") and **"Eigenes Limit"**; custom: number input 8rem right-aligned + "Mbit/s für alle Videos zusammen"; hint "Die Desktop-App passt die tatsächliche Bitrate an die Verbindung an. Das Limit ist eine Obergrenze, keine feste Datenrate."
+- **Upload** [pill "ohne Limit" or bitrate]: "Sparmodus" SwitchLine ("Für wenig Upload: Sprache 64 kbit/s, Live-Ton 128 kbit/s, Video gemeinsam …"); "Video-Limit" two bordered radio pills (flex wrap gap 10; each min-height 36, padding 0 12, border 1 border, radius 7, 500 13px; checked border accent + bg selected) **"Ohne Limit"** (or "Sparmodus (2,5 Mbit/s)") and **"Eigenes Limit"**; custom: number input 8rem right-aligned + "Mbit/s für alle Videos zusammen" (accepts 0,5 to 100 Mbit/s; left or Enter with another value: danger border and, underneath, "Erlaubt sind 0,5 bis 100 Mbit/s. Bis dahin gilt weiter {limit}." in danger, the stored limit kept, until it is typed in again; a stored limit outside the range, from before it, keeps applying and is no error, GEL-109); hint "Die Desktop-App passt die tatsächliche Bitrate an die Verbindung an. Das Limit ist eine Obergrenze, keine feste Datenrate."
 - Footer line 12px subtle "Änderungen gelten beim nächsten Start und werden, soweit unterstützt, auch auf laufende Streams angewendet."
 
 In-call dialog variant (removed in #570; the call's ways in navigate to this page, and Settings → Audio ends with the "Diagnose" section) (`components/VoiceSettingsDialog.tsx:12-90`, `quality.css:52-90`): Modal **"Audio & Video"** large (640), footer ghost **"Fertig"**; sticky tab row (gap 4, border-bottom, bg elevated, margin-bottom 20) with tabs **"Audio"**, **"Video & Live"**, **"Diagnose"**: min-height 36, padding 0 12, 500 13px muted, 2px transparent bottom border; selected text colour, 600, accent bottom border; hover text.
 
-### 6.8 Benachrichtigungen (`components/MessageAlertSettings.tsx`, `NotificationPrivacy.tsx`, `NotificationPermission.tsx`)
+### 6.7 Benachrichtigungen (`components/MessageAlertSettings.tsx`, `NotificationPrivacy.tsx`, `NotificationPermission.tsx`)
 
 Group **"Nachrichten"** [NUR DIESES GERÄT] switch rows: "Popup bei neuen Nachrichten in anderen Chats" (default on); desktop: "Benachrichtigung, wenn das Gelabber-Fenster nicht im Vordergrund ist" (web: "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist"; default off); "Ton bei Benachrichtigungen am Computer" / "Ein Ton für mehrere Nachrichten kurz hintereinander, keiner, während du taubgeschaltet bist. Auf dem Handy gilt die Geräteeinstellung." (disabled while the previous is off); desktop only: "Fenster schließen minimiert in den Infobereich" / "Ein laufender Anruf geht weiter. Beenden über das Symbol im Infobereich." (`components/CloseToTray.tsx`; the native app has it in App).
 Group **"Sperrbildschirm"** [FÜR DEIN KONTO]: "Inhalt in Benachrichtigungen verbergen" / "Benachrichtigungen zeigen nur „Neue Nachricht von …“, ohne Text und ohne Chat. Gilt für alle Geräte deines Kontos."; error "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut."
@@ -673,11 +665,11 @@ Permission note (`.settings-row-note`, §6.1) boxed under the desktop-notify swi
 
 ---
 
-### 6.9 Feedback (v0.10, #542; `feedback/FeedbackArea.tsx`, `feedback/FeedbackThread.tsx`, `feedback/feedback.css`; native `screens/settings/feedback.rs`)
+### 6.8 Feedback (v0.10, #542; `feedback/FeedbackArea.tsx`, `feedback/FeedbackThread.tsx`, `feedback/feedback.css`; native `screens/settings/feedback.rs`)
 
 `/settings/feedback` waits for the status and falls back to Darstellung while the instance takes no feedback. `.feedback-area` column gap 16:
 
-1. Primary md button **"Feedback geben"** (opens the dialog of the user menu, §6.10).
+1. Primary md button **"Feedback geben"** (opens the dialog of the user menu, §6.9).
 2. Loading: 3 skeleton rows (§1.15). Failed with nothing loaded: LoadError "Feedback konnte nicht geladen werden." with "Erneut laden". Empty (`.feedback-empty`, gap 4): "Du hast noch kein Feedback geschickt." (16px/1.5 text), hint "Ideen, Probleme und Lob gehen direkt an die Betreiber dieser Instanz." (meta muted).
 3. Entries (`.feedback-entries`, gap 12), from `GET /api/feedback` (20 a page; "Mehr laden", secondary md, centred, 16 below, while entries are left). Each `.feedback-entry`: column gap 12, padding 16, border 1 `--lr-border`, radius md, bg `--lr-surface`:
    - head (flex centre gap 8, meta muted): neutral Badge **IDEE / PROBLEM / LOB**, the date (`formatDate`, "12. November 2026"), status Badge **OFFEN** (neutral) or **ERLEDIGT** (success);
@@ -689,13 +681,13 @@ Permission note (`.settings-row-note`, §6.1) boxed under the desktop-notify swi
    - sm secondary **"Antworten"**, which opens in place: label "Deine Antwort" (ui 13px, 6 above the field), a 3-row textarea (4000 characters), FormError, then right-aligned ghost "Abbrechen" and primary "Senden" (pending "Wird gesendet…"), column gap 12. An empty reply shows "Schreib ein paar Worte."; a sent one is appended, opens a done entry again, closes the form and puts the focus back on "Antworten" with the status "Antwort gesendet.". Refused with `text: too_many` (the thread holds 200 messages): "Dieser Verlauf ist voll (200 Nachrichten)." under the field. The native app goes further than the web here: a reply to an entry the operators deleted meanwhile (`404`) closes the form, shows the error toast "Dieses Feedback gibt es nicht mehr." (the operator catalog's `toasts.feedbackGone`) and reads the list again; the web shows the generic not-found text in the form.
 4. Each entry with `unread: true` and at least one message gets `POST /api/feedback/{id}/read` with `{"through": <id of its last message in the list on screen>}` once it has shown, then the status is read again (protocol-rest-auth §3.5). An operator reply that arrived after the list was loaded stays unread on the server and shows as new next time. The answer patches the list as the web's `markFeedbackRead` does: the messages up to `through` lose `new`, and the entry stays unread while one after it is still new. A failed call (also `422 through: invalid` or `400`) is tried again with the next list the entry shows up in, not on the next frame. The "Neu" marks stay until the area is left.
 
-### 6.10 Dialog "Feedback geben" (v0.10, #542; `feedback/FeedbackDialog.tsx`, `feedback/dialogStore.ts`, `feedback/feedback.css`; native `screens/feedback/dialog.rs`)
+### 6.9 Dialog "Feedback geben" (v0.10, #542; `feedback/FeedbackDialog.tsx`, `feedback/dialogStore.ts`, `feedback/feedback.css`; native `screens/feedback/dialog.rs`)
 
-Opened from the user menu (shell spec) or §6.9's button; one dialog for the app, Modal 512 wide, title "Feedback geben". Column gap 16: the lead "Sag den Betreibern dieser Instanz, was dir auffällt." (muted); while a reply is unread the line with the accent dot "Es gibt eine neue Antwort auf dein Feedback. Ansehen" (the link closes the dialog for §6.9); "Worum geht es?" with the chips Idee · Problem · Lob (Idee first); "Deine Nachricht", a textarea of 6 rows (4000 characters, placeholder by kind), the counter "Noch {n} Zeichen" from 3,600 on; the image: thumbnail at most 160 high with "Bild entfernen", sm secondary "Bild anhängen" (paperclip) and the hint; `<details>` "Wird mitgeschickt", open, with App, System, Version, Sprache and Seite (the page path in the monospace stack at 12px) and "Sonst nichts: keine Protokolle, keine weiteren Daten."; FormError; ghost "Abbrechen" and primary "Senden" ("Wird gesendet…" while pending).
+Opened from the user menu (shell spec) or §6.8's button; one dialog for the app, Modal 512 wide, title "Feedback geben". Column gap 16: the lead "Sag den Betreibern dieser Instanz, was dir auffällt." (muted); while a reply is unread the line with the accent dot "Es gibt eine neue Antwort auf dein Feedback. Ansehen" (the link closes the dialog for §6.8); "Worum geht es?" with the chips Idee · Problem · Lob (Idee first); "Deine Nachricht", a textarea of 6 rows (4000 characters, placeholder by kind), the counter "Noch {n} Zeichen" from 3,600 on; the image: thumbnail at most 160 high with "Bild entfernen", sm secondary "Bild anhängen" (paperclip) and the hint; `<details>` "Wird mitgeschickt", open, with App, System, Version, Sprache and Seite (the page path in the monospace stack at 12px) and "Sonst nichts: keine Protokolle, keine weiteren Daten."; FormError; ghost "Abbrechen" and primary "Senden" ("Wird gesendet…" while pending).
 
 - **The hint differs on purpose.** The web's ends "… Du kannst ein Bild auch einfügen." / "You can also paste one." The app takes no image from the clipboard but a file dropped on the window, so its hint reads "PNG, JPEG oder WebP, höchstens 5 MB. Du kannst ein Bild auch hierher ziehen." / "PNG, JPEG or WebP, at most 5 MB. You can also drop one here." (the owner's wording). A drop while the dialog is open is the dialog's alone: the chat's composer and the settings pages under it take nothing while any dialog is open.
 - **Refusals.** A wrong type ("Nur PNG, JPEG oder WebP."), over 5 MB ("Das Bild ist größer als 5 MB."), a `413` or `image: invalid` from the server ("Das Bild ließ sich nicht verwenden. Versuch ein anderes.") show under "Bild anhängen" and are said by the polite status line, as are "Bild angehängt." and "Bild ersetzt.". A refused context field (`page`, `os`, …) has no control: its message is the form's line.
-- **Sending.** The image goes up right before the entry (protocol-rest-auth §3.5). The send runs on when the dialog closes: on success the dialog is closed, the draft emptied, the toast "Danke! Dein Feedback ist angekommen." with "Ansehen" (to §6.9) shown, and the status and §6.9's list read again. A dialog opened again while it runs shows "Senden" pending and sends nothing twice. An error shows only in the dialog.
+- **Sending.** The image goes up right before the entry (protocol-rest-auth §3.5). The send runs on when the dialog closes: on success the dialog is closed, the draft emptied, the toast "Danke! Dein Feedback ist angekommen." with "Ansehen" (to §6.8) shown, and the status and §6.8's list read again. A dialog opened again while it runs shows "Senden" pending and sends nothing twice. An error shows only in the dialog.
 - **Draft.** Closing keeps the draft (kind, text, image) until it is sent; a sign-out drops it. A dialog left open when the session ends does not open again, and its draft is not offered, for the next sign-in, the same account's included (the web's `scopeGeneration`; native: the account and the store's epoch).
 
 ## 7. Server settings `/s/{id}/settings` (`pages/ServerSettingsPage.tsx`, `settings.css:494-582`)

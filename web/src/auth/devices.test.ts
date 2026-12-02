@@ -15,9 +15,11 @@ import { ApiError } from "../api/client.ts";
 import { setLocale } from "../i18n/locale.ts";
 import {
   deviceLabel,
+  failsInDialog,
   lastActiveLabel,
   sessionsKey,
-  signOutDevice,
+  signOutDevices,
+  signOutHere,
 } from "./devices.ts";
 
 afterEach(() => setLocale("de", { persist: false }));
@@ -119,9 +121,9 @@ describe("lastActiveLabel", () => {
   });
 });
 
-describe("signOutDevice", () => {
+describe("signOutDevices", () => {
   const USER = "00000000-0000-0000-0000-000000000001";
-  const OTHER = { id: "00000000-0000-0000-0000-0000000000aa", current: false };
+  const OTHER = { id: "00000000-0000-0000-0000-0000000000aa" };
   let client: QueryClient;
   let invalidate: ReturnType<typeof vi.spyOn>;
 
@@ -132,11 +134,23 @@ describe("signOutDevice", () => {
     invalidate = vi.spyOn(client, "invalidateQueries");
   });
 
-  it("ends another device through the API, then fetches the list again", async () => {
+  it("ends another device with the password, then fetches the list again", async () => {
     fixture.api.mockResolvedValue(null);
-    await expect(signOutDevice(OTHER, USER, client)).resolves.toBe("revoked");
+    await signOutDevices(OTHER, "hunter22", USER, client);
     expect(fixture.api).toHaveBeenCalledWith(`/auth/sessions/${OTHER.id}`, {
       method: "DELETE",
+      body: { current_password: "hunter22" },
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: sessionsKey(USER) });
+    expect(fixture.logOut).not.toHaveBeenCalled();
+  });
+
+  it("ends all other devices with the password, then fetches the list again", async () => {
+    fixture.api.mockResolvedValue(null);
+    await signOutDevices("others", "hunter22", USER, client);
+    expect(fixture.api).toHaveBeenCalledWith("/auth/sessions/revoke-others", {
+      method: "POST",
+      body: { current_password: "hunter22" },
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: sessionsKey(USER) });
     expect(fixture.logOut).not.toHaveBeenCalled();
@@ -144,29 +158,50 @@ describe("signOutDevice", () => {
 
   it("only refreshes the list for a device that is gone already", async () => {
     fixture.api.mockRejectedValue(new ApiError("not_found", 404, "gone"));
-    await expect(signOutDevice(OTHER, USER, client)).resolves.toBe("revoked");
+    await signOutDevices(OTHER, "hunter22", USER, client);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: sessionsKey(USER) });
   });
 
   it("reports any other failure and keeps the list", async () => {
     fixture.api.mockRejectedValue(new ApiError("internal", 500, "boom"));
-    await expect(signOutDevice(OTHER, USER, client)).rejects.toThrow("boom");
+    await expect(
+      signOutDevices("others", "hunter22", USER, client),
+    ).rejects.toThrow("boom");
     expect(invalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("failsInDialog", () => {
+  it("keeps a wrong password, a fresh sign-in and a rate limit in the dialog", () => {
+    for (const [code, status] of [
+      ["validation_failed", 422],
+      ["reauth_required", 403],
+      ["rate_limited", 429],
+    ] as const)
+      expect(failsInDialog(new ApiError(code, status, "no")), code).toBe(true);
+  });
+
+  it("puts any other failure on the row: the devices are still signed in", () => {
+    expect(failsInDialog(new ApiError("internal", 500, "boom"))).toBe(false);
+    expect(failsInDialog(new TypeError("Failed to fetch"))).toBe(false);
+  });
+});
+
+describe("signOutHere", () => {
+  beforeEach(() => {
+    fixture.api.mockReset();
+    fixture.logOut.mockReset();
   });
 
   it("signs this device out as the user panel does", async () => {
     fixture.logOut.mockResolvedValue(true);
-    await expect(
-      signOutDevice({ id: OTHER.id, current: true }, USER, client),
-    ).resolves.toBe("signedOutHere");
+    await expect(signOutHere()).resolves.toBe("signedOutHere");
     expect(fixture.logOut).toHaveBeenCalledOnce();
     expect(fixture.api).not.toHaveBeenCalled();
   });
 
   it("stays when signing out here was called off", async () => {
     fixture.logOut.mockResolvedValue(false);
-    await expect(
-      signOutDevice({ id: OTHER.id, current: true }, USER, client),
-    ).resolves.toBe("stayed");
+    await expect(signOutHere()).resolves.toBe("stayed");
   });
 });

@@ -200,6 +200,11 @@ export type MediaSettings = {
   gateAuto: boolean;
   /** The threshold without `gateAuto`, in dB (`GATE_THRESHOLD_MIN`..0). */
   gateThresholdDb: number;
+  /** How the next call starts (GEL-114): the microphone choice, kept apart
+   * from deafen as in a call, and whether the headset is off. The call keeps
+   * them up to date, so a join arrives as the last call left off. */
+  joinMuted: boolean;
+  joinDeafened: boolean;
 };
 
 /** The input sensitivity slider's range and start, in dB. */
@@ -246,6 +251,8 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   pttReleaseDelay: PTT_RELEASE_DELAY_DEFAULT,
   gateAuto: true,
   gateThresholdDb: GATE_THRESHOLD_DEFAULT,
+  joinMuted: false,
+  joinDeafened: false,
 };
 
 type MediaSettingsState = MediaSettings & {
@@ -375,11 +382,23 @@ export function clampVideoUploadLimit(value: unknown): number {
   return Math.round(Math.min(0xffff_ffff, Math.max(1, value)));
 }
 
+/** The custom upload limit's range in Mbit/s: below 0.5 Mbit/s no usable
+ * picture arrives, and 100 Mbit/s covers a 4K60 Live in H.264 with its
+ * simulcast layers. Limits stored before this range keep applying. */
+export const VIDEO_UPLOAD_LIMIT_MBIT = { min: 0.5, max: 100 } as const;
+
 /** The custom upload limit field's text in Mbit/s as bit/s, or `null`
- * while it holds no limit yet (empty, "0", "0." on the way to "0.5"). */
+ * while it holds no accepted limit (empty, "0", "0." on the way to "0.5",
+ * or outside {@link VIDEO_UPLOAD_LIMIT_MBIT}). */
 export function uploadLimitFromField(text: string): number | null {
   const mbit = Number(text.trim().replace(",", "."));
-  if (text.trim() === "" || !Number.isFinite(mbit) || mbit <= 0) return null;
+  if (
+    text.trim() === "" ||
+    !Number.isFinite(mbit) ||
+    mbit < VIDEO_UPLOAD_LIMIT_MBIT.min ||
+    mbit > VIDEO_UPLOAD_LIMIT_MBIT.max
+  )
+    return null;
   return clampVideoUploadLimit(mbit * 1_000_000);
 }
 
@@ -416,6 +435,8 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     pttReleaseDelay: state.pttReleaseDelay,
     gateAuto: state.gateAuto,
     gateThresholdDb: state.gateThresholdDb,
+    joinMuted: state.joinMuted,
+    joinDeafened: state.joinDeafened,
   };
 }
 
@@ -525,6 +546,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
             partial.gateThresholdDb !== undefined
               ? clampGateThreshold(partial.gateThresholdDb)
               : prev.gateThresholdDb,
+          joinMuted: partial.joinMuted ?? prev.joinMuted,
+          joinDeafened: partial.joinDeafened ?? prev.joinDeafened,
         });
         listener?.(prev, snapshot(get()));
       },
@@ -616,6 +639,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
           ),
           gateAuto: flag(stored.gateAuto, current.gateAuto),
           gateThresholdDb: clampGateThreshold(stored.gateThresholdDb),
+          joinMuted: flag(stored.joinMuted, current.joinMuted),
+          joinDeafened: flag(stored.joinDeafened, current.joinDeafened),
           cameraProfileApply: current.cameraProfileApply,
           screenProfileApply: current.screenProfileApply,
         };

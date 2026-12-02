@@ -60,8 +60,8 @@ crate::strings! {
     user_panel_sign_out = "Abmelden" | "Sign out";
     user_panel_status = "Status" | "Status";
     user_panel_saving = "Speichert…" | "Saving…";
-    /// The desktop app's own menu item: back to the server setup.
-    user_panel_switch_server = "Server wechseln …" | "Switch server…";
+    /// The desktop app's own menu item: back to the instance setup.
+    user_panel_switch_server = "Instanz wechseln …" | "Switch instance…";
 
     row_menu_not_saved = "Nicht gespeichert." | "Not saved.";
     row_menu_mark_read = "Als gelesen markieren" | "Mark as read";
@@ -88,12 +88,16 @@ crate::strings! {
     keys_ctrl = "Strg" | "Ctrl";
     keys_alt = "Alt" | "Alt";
     keys_shift = "Umschalt" | "Shift";
+    keys_enter = "Eingabe" | "Enter";
+    keys_home = "Pos1" | "Home";
+    keys_end = "Ende" | "End";
 
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
     shortcuts_general = "Allgemein" | "General";
     shortcuts_switcher = "Server, Kanal oder Unterhaltung öffnen"
         | "Open a server, channel or conversation";
     shortcuts_search = "In der Unterhaltung suchen" | "Search the conversation";
+    shortcuts_channel_list = "Kanalliste ein- oder ausblenden" | "Show or hide the channel list";
     shortcuts_channel = "Vorheriger oder nächster Kanal" | "Previous or next channel";
     shortcuts_unread_channel = "Vorheriger oder nächster ungelesener Kanal"
         | "Previous or next unread channel";
@@ -102,6 +106,13 @@ crate::strings! {
         | "Close, otherwise mark the conversation as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
     shortcuts_help = "Diese Übersicht" | "This overview";
+    shortcuts_messages = "In der Nachrichtenliste" | "In the message list";
+    shortcuts_message = "Vorherige oder nächste Nachricht" | "Previous or next message";
+    shortcuts_message_controls = "Zu Links, Reaktionen und Aktionen der Nachricht"
+        | "To the message's links, reactions and actions";
+    shortcuts_message_back = "Zurück zur Nachricht" | "Back to the message";
+    shortcuts_message_ends = "Erste oder letzte geladene Nachricht" | "First or last loaded message";
+    shortcuts_messages_leave = "Liste verlassen" | "Leave the list";
     shortcuts_voice = "Im Sprachkanal" | "In a voice channel";
     shortcuts_mute = "Stummschaltung ein oder aus" | "Mute on or off";
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
@@ -110,9 +121,9 @@ crate::strings! {
     shortcuts_fullscreen_mute_keys = "M / Leertaste" | "M / Space";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";
-    /// The desktop app's own shortcut, as "Server wechseln …".
-    shortcuts_switch_server = "Mit einem anderen Gelabber-Server verbinden"
-        | "Connect to another Gelabber server";
+    /// The desktop app's own shortcut, as "Instanz wechseln …".
+    shortcuts_switch_server = "Mit einer anderen Gelabber-Instanz verbinden"
+        | "Connect to another Gelabber instance";
 
     someone = "Jemand" | "Someone";
     overview = "Übersicht" | "Overview";
@@ -220,6 +231,15 @@ pub fn switcher_empty(query: &str) -> String {
     match get() {
         Locale::De => format!("Nichts gefunden für „{query}“."),
         Locale::En => format!("Nothing found for “{query}”."),
+    }
+}
+
+/// The picker's match count, read out as the list changes (web
+/// `picker.matches`).
+pub fn picker_matches(count: u64) -> String {
+    match get() {
+        Locale::De => format!("{count} Treffer"),
+        Locale::En => plural(count, format!("{count} match"), format!("{count} matches")),
     }
 }
 

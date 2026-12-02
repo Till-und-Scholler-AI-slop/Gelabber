@@ -65,12 +65,6 @@
       "desktop": true
     },
     {
-      "name": "settings-profilkarte",
-      "path": "/settings/profilkarte",
-      "user": "lena",
-      "desktop": true
-    },
-    {
       "name": "settings-konto",
       "path": "/settings/konto",
       "user": "lena",
@@ -302,7 +296,8 @@
         {
           "key": "Control+/"
         }
-      ]
+      ],
+      "desktop": true
     },
     {
       "name": "member-profile",
@@ -1191,7 +1186,7 @@
     {
       "name": "setup-error",
       "page": "desktop/parity/reference/setup/index.html",
-      "query": "?server=http%3A%2F%2F127.0.0.1%3A1&error=Server%20antwortet%20nicht%20%E2%80%93%20stimmen%20Adresse%20und%20Port%3F&detail=Connection%20refused%20(os%20error%20111)",
+      "query": "?server=http%3A%2F%2F127.0.0.1%3A1&error=Die%20Instanz%20antwortet%20nicht%20%E2%80%93%20stimmen%20Adresse%20und%20Port%3F&detail=Connection%20refused%20(os%20error%20111)",
       "scheme": "dark"
     },
     {
@@ -1405,6 +1400,19 @@
         {
           "wait": 500
         }
+      ]
+    },
+    {
+      "name": "composer-multiline",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        { "focus": "Nachricht an #allgemein" },
+        { "type": "Erste Zeile" },
+        { "key": "Shift+Enter" },
+        { "type": "Zweite Zeile" },
+        { "key": "Shift+Enter" },
+        { "type": "Dritte Zeile" }
       ]
     },
     {

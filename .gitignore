@@ -6,7 +6,7 @@
 !**/.env.example
 !**/.env.homelab.example
 
-node_modules/
+node_modules
 dist/
 coverage/
 target/

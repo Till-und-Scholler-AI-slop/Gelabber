@@ -20,6 +20,7 @@ import {
 import {
   AT_END,
   endDistance,
+  reachesEnd,
   scrollEndIntent,
   type ScrollPosition,
 } from "../messages/scrollPosition.ts";
@@ -31,6 +32,7 @@ import {
 import type { Message } from "../messages/types.ts";
 import { anchoredScrollTop } from "./scrollAnchor.ts";
 import { inList, scrollsList } from "./listInput.ts";
+import { movesBetweenRows } from "./messageListKeys.ts";
 
 export function useMessageScroll({
   active,
@@ -94,6 +96,12 @@ export function useMessageScroll({
   const heldTop = useRef<number | null>(null);
   // Whether the browser put the list exactly at the held position.
   const heldLanded = useRef(false);
+  // Whether the hold keeps a row in place because rows vanished. Where the
+  // browser clamps that position, the list lost rows below the reader and
+  // stands at its end for good: no row still to be laid out moves it back
+  // (GEL-490). Not after a prepend or for the opening at the first unread
+  // row: their clamp lasts only until the rows above are laid out.
+  const heldAfterVanish = useRef(false);
   // With unread messages the list opens at the first of them, which may
   // take older pages first. Until it settled it is not at the newest, so
   // nothing is marked read. `pending` waits for the read state.
@@ -118,8 +126,10 @@ export function useMessageScroll({
 
   // `pinEnd` is for size changes only. Scroll handlers just read: writing
   // scrollTop while the user scrolls cuts WebKit's momentum scrolling.
+  // `readerIntent` is what the reader's input (wheel, key, touch) says about
+  // the end, if anything.
   const updateLatest = useCallback(
-    (pinEnd = true) => {
+    (pinEnd = true, readerIntent?: boolean) => {
       const element = scrollRef.current;
       if (!element) return;
       if (pinEnd && stickToBottom.current)
@@ -129,6 +139,22 @@ export function useMessageScroll({
         height: element.scrollHeight,
         viewport: element.clientHeight,
       };
+      // A list that came to stand at its end is at the end, also without a
+      // scroll event (a taller window moves no scrollTop) or when this
+      // position was recorded between a scripted move and its event, which
+      // then sees no move (GEL-464), or because rows below the reader were
+      // deleted (GEL-490). Not where the browser clamped a position held
+      // for rows added above: those are not laid out yet, and the list
+      // moves away from the end as they are.
+      if (
+        !(hold.current && !heldLanded.current && !heldAfterVanish.current) &&
+        reachesEnd(lastPosition.current, position)
+      )
+        stickToBottom.current = true;
+      // The reader's input comes after where the layout put the list since
+      // the last recording (a keyboard that closed before its
+      // ResizeObserver ran): a move up leaves the end even so.
+      if (readerIntent !== undefined) stickToBottom.current = readerIntent;
       lastPosition.current = position;
       // The row at the top and its offset as of the last scroll or resize:
       // what a prepend or a vanished row must not move. From the
@@ -155,7 +181,8 @@ export function useMessageScroll({
       content = contentRef.current;
     if (!element || !content) return;
     // The viewport also changes when the keyboard model, dock, or search
-    // controls resize. Keep history intent even if the browser clamps to end.
+    // controls resize. History intent stays unless the list comes to stand
+    // at its end (updateLatest).
     const observer = new ResizeObserver(() => updateLatest());
     observer.observe(element);
     observer.observe(content);
@@ -231,18 +258,29 @@ export function useMessageScroll({
               : -1;
         const start = index >= 0 ? startOf(index) : undefined;
         const viewport = scrollRef.current?.clientHeight ?? 0;
+        // Where the unread messages begin inside that row: below what the
+        // first row carries above its message (the start of the
+        // conversation, a day line), at the "Neu" divider.
+        const inset =
+          contentRef.current?.querySelector<HTMLElement>(
+            `[data-index="${index}"] [data-unread-start]`,
+          )?.offsetTop ?? 0;
         // Unread rows that fit below the top third stay at the end, where
         // they are all in view and get marked read.
         if (
           start !== undefined &&
-          virtualizer.getTotalSize() - start > (viewport * 2) / 3
+          virtualizer.getTotalSize() - start - inset > (viewport * 2) / 3
         ) {
           stickToBottom.current = false;
           // Row offsets count from the rows' box, below the paging line.
           const above = contentRef.current?.offsetTop ?? 0;
+          // Never above the list's top: a hold the browser clamps counts
+          // no scroll as the reader's, so it would pull the list back to
+          // the first row at the next change (GEL-122, a channel never read
+          // opens at its first row).
           unreadTop = {
             id: items[index]!.id,
-            offset: Math.round(viewport / 3) - above,
+            offset: Math.min(Math.round(viewport / 3) - above - inset, start),
           };
         }
         onOpened(unreadTop !== null);
@@ -261,6 +299,7 @@ export function useMessageScroll({
       // also while the new rows above it are measured in later commits.
       olderAnchor.current = false;
       hold.current = pin.current;
+      heldAfterVanish.current = false;
     } else if (stickToBottom.current) {
       // Native bottom pin below owns the end. scrollToIndex's asynchronous
       // measurement retries can otherwise pull a measured list back upwards.
@@ -272,10 +311,18 @@ export function useMessageScroll({
     ) {
       // A row vanished (own delete or WS), or the oldest rows moved out of
       // the list. Keep the first visible id at the same offset so the list
-      // does not jump.
+      // does not jump. A hold still in place keeps its reason: the rows of
+      // an older page, or those above the first unread row, may still be
+      // laid out, and their clamp still does not count. (A delete that
+      // clamps the list moved it, which ended that hold: see above.)
+      heldAfterVanish.current =
+        hold.current === null || heldAfterVanish.current;
       hold.current = pin.current;
     }
-    if (unreadTop) hold.current = unreadTop;
+    if (unreadTop) {
+      hold.current = unreadTop;
+      heldAfterVanish.current = false;
+    }
     if (hold.current && scrollRef.current) {
       const top = anchoredScrollTop(items, hold.current, startOf);
       if (top === undefined) {
@@ -398,19 +445,18 @@ export function useMessageScroll({
         )
           return;
         release();
-        if (
+        updateLatest(
+          false,
           event.deltaY < 0 &&
-          event.currentTarget.scrollHeight >
-            event.currentTarget.clientHeight + 16
-        )
-          stickToBottom.current = false;
-        else if (
-          event.deltaY > 0 &&
-          lastPosition.current &&
-          endDistance(lastPosition.current) < 96
-        )
-          stickToBottom.current = true;
-        updateLatest(false);
+            event.currentTarget.scrollHeight >
+              event.currentTarget.clientHeight + 16
+            ? false
+            : event.deltaY > 0 &&
+                lastPosition.current &&
+                endDistance(lastPosition.current) < 96
+              ? true
+              : undefined,
+        );
       },
       onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {
         if (
@@ -423,14 +469,19 @@ export function useMessageScroll({
         )
           return;
         release();
-        if (
+        updateLatest(
+          false,
           ["ArrowUp", "PageUp", "Home"].includes(event.key) &&
-          event.currentTarget.scrollHeight >
-            event.currentTarget.clientHeight + 16
-        )
-          stickToBottom.current = false;
-        if (event.key === "End") stickToBottom.current = true;
-        updateLatest(false);
+            // ↑ that moves the focus to the message above often moves no
+            // list: its scroll event, if any, decides (GEL-438).
+            !movesBetweenRows(event, contentRef.current) &&
+            event.currentTarget.scrollHeight >
+              event.currentTarget.clientHeight + 16
+            ? false
+            : event.key === "End"
+              ? true
+              : undefined,
+        );
       },
       onTouchStartCapture: (event: TouchEvent<HTMLDivElement>) => {
         if (
@@ -449,20 +500,18 @@ export function useMessageScroll({
         const current = event.touches[0]?.clientY;
         if (current === undefined || touchY.current === null) return;
         release();
-        if (
+        const intent =
           current > touchY.current &&
           event.currentTarget.scrollHeight >
             event.currentTarget.clientHeight + 16
-        )
-          stickToBottom.current = false;
-        else if (
-          current < touchY.current &&
-          lastPosition.current &&
-          endDistance(lastPosition.current) < 96
-        )
-          stickToBottom.current = true;
+            ? false
+            : current < touchY.current &&
+                lastPosition.current &&
+                endDistance(lastPosition.current) < 96
+              ? true
+              : undefined;
         touchY.current = current;
-        updateLatest(false);
+        updateLatest(false, intent);
       },
       onTouchEndCapture: () => {
         touchY.current = null;

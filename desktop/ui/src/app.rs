@@ -391,14 +391,16 @@ pub struct GelabberApp {
     workspace: bool,
     /// The client's own session was signed in last frame.
     client_signed_in: bool,
-    /// The server ended the session: the way to the login page says so.
-    expired: bool,
+    /// The server ended the session: the way to the login page says why.
+    ended: Option<gelabber_client::SessionEnd>,
     /// The video tiles' pipeline is installed in the renderer.
     video_ready: bool,
     /// The theme's page colour, for the window's clear colour.
     background: std::cell::Cell<egui::Color32>,
     /// The signed-in account and the language it was last seen with.
     account_locale: Option<(String, String)>,
+    /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
+    ctx: egui::Context,
 }
 
 impl GelabberApp {
@@ -440,16 +442,20 @@ impl GelabberApp {
             toasts: Toasts::default(),
             workspace: false,
             client_signed_in: false,
-            expired: false,
+            ended: None,
             video_ready: false,
             background: std::cell::Cell::new(Theme::dark().c.bg),
             account_locale: None,
+            ctx: ctx.clone(),
         }
     }
 
     /// True while data or images are still loading.
     pub fn busy(&self) -> bool {
-        self.client.busy() || self.images.busy() || self.call.busy()
+        self.client.busy()
+            || self.images.busy()
+            || self.call.busy()
+            || crate::images::bundled_loading(&self.ctx)
     }
 
     pub fn nav(&self) -> &Nav {
@@ -489,11 +495,7 @@ impl GelabberApp {
             route if is_workspace(route) && !signed_in => {
                 let href = location.href();
                 let redirect = if href == "/" { String::new() } else { href };
-                let reason = if std::mem::take(&mut self.expired) {
-                    "expired"
-                } else {
-                    ""
-                };
+                let reason = self.ended.take().map_or("", |end| end.as_str());
                 self.nav.replace(&with_query(
                     "/login",
                     &[("redirect", &redirect), ("reason", reason)],
@@ -509,17 +511,17 @@ impl GelabberApp {
     /// and follows the client when the server ends the session.
     fn sync_workspace(&mut self) {
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
-        let (client_signed_in, expired, deleted) = self.client.with_state(|s| {
+        let (client_signed_in, ended, deleted) = self.client.with_state(|s| {
             (
                 matches!(s.session, gelabber_client::Session::Authenticated(_)),
-                s.session_expired,
+                s.session_ended,
                 s.account_deleted,
             )
         });
         if signed_in && self.client_signed_in && !client_signed_in {
             self.session.adopt(&Value::Null);
             self.workspace = false;
-            self.expired = expired;
+            self.ended = ended;
             // Deleted from Sicherheit (`deleteAndLeave`): the call ends and
             // the sign-in page says why.
             if deleted {
@@ -528,7 +530,7 @@ impl GelabberApp {
             }
         } else if signed_in && !self.workspace {
             self.workspace = true;
-            self.expired = false;
+            self.ended = None;
             if client_signed_in {
                 self.client.bootstrap();
             } else {
@@ -629,6 +631,26 @@ impl GelabberApp {
         // The first Tab stop of every page.
         let skip = skip_link(ui);
 
+        // A server that no longer supports this app: one notice, not a
+        // failure per page and action. A call ends with it: its bar is gone.
+        if self.client.with_state(|s| s.update_required) {
+            if self.call.with_state(|s| s.channel.is_some()) {
+                self.call.leave();
+            }
+            let mut app = AppCtx {
+                client: &self.client,
+                call: &self.call,
+                images: &self.images,
+                nav: &mut self.nav,
+                session: &mut self.session,
+                account_mail: self.account_mail,
+                toasts: &mut self.toasts,
+                public_pages: self.client.with_state(|s| s.public_pages.clone()),
+            };
+            screens::auth::update_required::show(ui, &mut app);
+            return;
+        }
+
         if self.session.status == SessionStatus::Unknown {
             let mut app = AppCtx {
                 client: &self.client,
@@ -684,6 +706,8 @@ impl GelabberApp {
             screens::shell::connection::show(ui, gelabber_client::GatewayStatus::Idle, None);
         }
         logout_failed(ui, &self.client, signed_in);
+        // This app and the server too far apart: who has to update.
+        screens::shell::version_notice::show(&ctx, &self.client);
         // A file choice that no desktop chooser took: the path field.
         crate::platform::files::show_in_app(&ctx);
         // Where a save went, or why it did not.
@@ -820,13 +844,7 @@ fn logout_failed(ui: &mut Ui, client: &Client, signed_in: bool) {
         .data_mut(|d| d.insert_temp(egui::Id::unique("gelabber-logout-failed"), true));
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    // "Überall abmelden" left for /login at once; until the server confirms,
-    // the other devices are still signed in, and the retry repeats it.
-    let message = if client.http().unconfirmed_sign_out_everywhere() {
-        gelabber_i18n::auth::session_logout_everywhere_unconfirmed()
-    } else {
-        gelabber_i18n::auth::session_logout_unconfirmed()
-    };
+    let message = gelabber_i18n::auth::session_logout_unconfirmed();
     let screen = ui.ctx().content_rect();
     // margin 12px 16px, padding 12px 16px, the 3px warning bar on the left.
     let outer = egui::Rect::from_min_max(
@@ -966,6 +984,194 @@ mod tests {
         assert!(!nav.forward());
     }
 
+    /// A toast in a call sits above the call bar, which keeps taking
+    /// clicks while it shows (GEL-480, as the web's toasts keep off the
+    /// call dock, #375).
+    #[test]
+    fn a_toast_leaves_the_call_bar_free() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use testkit::{FakeApi, HOME, click, launcher, wait_for, workspace};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-toast-call-bar");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/");
+        wait_for(&mut harness, "the shell", |h| {
+            h.query_all_by_label("Wohnzimmer").next().is_some()
+        });
+        let app = harness.state_mut().app().expect("app");
+        app.navigate(&format!("/s/{HOME}/settings"));
+        app.call().set_state(gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(HOME.parse().unwrap()),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            ..gelabber_call::CallState::default()
+        });
+        app.client().fail_op(
+            "server_update:1",
+            gelabber_client::ApiError::Api {
+                status: 403,
+                code: "forbidden".into(),
+                message: "x".into(),
+                fields: serde_json::Value::Null,
+                retry_after: None,
+            },
+        );
+        let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_role(egui::accesskit::Role::Label)
+                // egui gives a label's text as its value.
+                .find(|n| {
+                    n.accesskit_node()
+                        .value()
+                        .is_some_and(|v| v.starts_with("Server nicht gespeichert."))
+                })
+                .map(|n| n.rect())
+        };
+        wait_for(&mut harness, "the toast and the call bar", |h| {
+            toast(h).is_some() && h.query_by_label("Verlassen").is_some()
+        });
+        // The click helper fails unless egui's hit test finds "Verlassen"
+        // under the pointer; it found nothing while the toast lay over it.
+        click(&mut harness, "Verlassen");
+        let button = harness.get_by_label("Verlassen").rect();
+        let shown = toast(&harness).expect("the toast");
+        assert!(shown.bottom() < button.top(), "{shown:?} over {button:?}");
+    }
+
+    /// A call goes on outside the workspace, and its bar with it, as the
+    /// web mounts its dock for every signed-in user (GEL-487): on the
+    /// invite page the page's end scrolls clear of the bar, on the
+    /// not-found page a toast keeps above it, and "Verlassen" takes the
+    /// click on both.
+    #[test]
+    fn the_call_bar_shows_on_the_invite_and_not_found_pages() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use testkit::{FakeApi, HOME, Reply, click, launcher, wait_for, workspace};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-call-bar-outside");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/invites/abc") => Some(Reply::json(serde_json::json!({
+                "server": {
+                    "id": "00000000-0000-4000-8000-0000000000f1",
+                    "name": "Spielwiese", "icon_url": null, "member_count": 3
+                },
+                "member": false
+            }))),
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, "/");
+        wait_for(&mut harness, "the shell", |h| {
+            h.query_all_by_label("Wohnzimmer").next().is_some()
+        });
+        let in_call = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            let app = h.state_mut().app().expect("app");
+            app.call().set_state(gelabber_call::CallState {
+                status: gelabber_call::CallStatus::Connected,
+                server: Some(HOME.parse().unwrap()),
+                channel: Some(uuid::Uuid::from_u128(0xb1)),
+                ..gelabber_call::CallState::default()
+            });
+        };
+
+        // Short, so the invite card reaches the bottom: without the bar's
+        // room the page's last button ends under the bar.
+        harness.set_size(egui::vec2(1280.0, 420.0));
+        in_call(&mut harness);
+        harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .navigate("/invite/abc");
+        wait_for(&mut harness, "the invite", |h| {
+            h.query_by_label("Beitreten").is_some()
+        });
+        wait_for(&mut harness, "the call bar on the invite page", |h| {
+            h.query_by_label("Verlassen").is_some()
+        });
+        harness.event(egui::Event::PointerMoved(egui::pos2(640.0, 100.0)));
+        for _ in 0..10 {
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -200.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(30);
+        // At the page's end the card (its last button, then its padding
+        // and border) ends above the bar's top edge.
+        let card_end =
+            harness.get_by_label("Abbrechen").rect().bottom() + crate::theme::space::S8 + 1.0;
+        let bar_top = harness.ctx.content_rect().bottom() - crate::theme::layout::DOCK_HEIGHT;
+        assert!(
+            card_end <= bar_top,
+            "the card ends at {card_end}, the bar starts at {bar_top}"
+        );
+        click(&mut harness, "Verlassen");
+
+        harness.set_size(egui::vec2(1280.0, 800.0));
+        in_call(&mut harness);
+        harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .navigate("/gibt-es-nicht");
+        wait_for(&mut harness, "the not-found page", |h| {
+            h.query_by_label("Zur Startseite").is_some()
+        });
+        wait_for(&mut harness, "the call bar on the not-found page", |h| {
+            h.query_by_label("Verlassen").is_some()
+        });
+        let app = harness.state_mut().app().expect("app");
+        app.toasts.error("Etwas ging schief.");
+        let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_role(egui::accesskit::Role::Label)
+                .find(|n| {
+                    n.accesskit_node()
+                        .value()
+                        .is_some_and(|v| v.starts_with("Etwas ging schief."))
+                })
+                .map(|n| n.rect())
+        };
+        wait_for(&mut harness, "the toast", |h| toast(h).is_some());
+        let toast = toast(&harness).expect("the toast");
+        let leave = harness.get_by_label("Verlassen").rect();
+        assert!(toast.bottom() < leave.top(), "{toast:?} over {leave:?}");
+        click(&mut harness, "Verlassen");
+    }
+
+    /// Signed out, no call bar: a call lost before the sign-out offers no
+    /// rejoin on the sign-in page, as the web mounts its dock only for a
+    /// signed-in user (GEL-487).
+    #[test]
+    fn a_lost_call_shows_no_bar_when_signed_out() {
+        use egui_kittest::kittest::Queryable;
+        use testkit::{FakeApi, HOME, launcher, wait_for, workspace};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-lost-call-signed-out");
+        let api = FakeApi::start(false, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/login");
+        harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .call()
+            .set_state(gelabber_call::CallState {
+                lost_call: Some((HOME.parse().unwrap(), uuid::Uuid::from_u128(0xb1))),
+                ..gelabber_call::CallState::default()
+            });
+        wait_for(&mut harness, "the sign-in page", |h| {
+            h.query_by_label("E-Mail-Adresse").is_some()
+        });
+        // The bar would draw in the page's own frame.
+        harness.run_steps(3);
+        assert!(
+            harness.query_by_label("Erneut versuchen").is_none(),
+            "the lost call's bar shows on the sign-in page"
+        );
+    }
+
     /// Maustaste 4 bound to push-to-talk talks in a call and does not also
     /// go back; outside the call it goes back as before.
     #[test]
@@ -1053,6 +1259,118 @@ mod tests {
             harness
                 .query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
                 .is_none()
+        );
+    }
+
+    /// The app on a stand-in API whose session answer names `version`
+    /// (signed out), at the login page.
+    fn on_server_of_version(
+        version: Option<&'static str>,
+        config: &str,
+    ) -> (
+        crate::platform::paths::testing::TempConfig,
+        testkit::FakeApi,
+        egui_kittest::Harness<'static, crate::setup::Launcher>,
+    ) {
+        use testkit::{FakeApi, Reply, launcher};
+        let config = crate::platform::paths::testing::TempConfig::new(config);
+        let api = FakeApi::start(false, move |method, path, _| {
+            let mut session =
+                serde_json::json!({"user": null, "csrf_token": "csrf", "operator": false});
+            if let Some(version) = version {
+                session["server_version"] = version.into();
+            }
+            (method == "GET" && path == "/auth/session").then(|| Reply::json(session))
+        });
+        let harness = launcher(&api, "/login");
+        (config, api, harness)
+    }
+
+    /// A server more than one minor version ahead: the app says it is too
+    /// old and leads to the download (GEL-283).
+    #[test]
+    fn an_app_too_old_for_its_server_says_so() {
+        use egui_kittest::kittest::Queryable;
+        let (_config, _api, mut harness) = on_server_of_version(Some("99.0.0"), "app-version-old");
+        testkit::wait_for_label(&mut harness, "Herunterladen");
+        assert!(
+            harness
+                .query_by_label_contains("Diese App ist zu alt für diesen Server")
+                .is_some()
+        );
+        let recording = crate::platform::open_testing::Recording::start();
+        harness.get_by_label("Herunterladen").click();
+        harness.run_steps(2);
+        assert_eq!(
+            recording.opened(),
+            vec![crate::platform::update::latest_release_page()]
+        );
+        // "Später" puts it away.
+        harness.get_by_label("Später").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Herunterladen").is_none());
+    }
+
+    /// A server more than one minor version behind: the server has to
+    /// update, so there is nothing to download.
+    #[test]
+    fn a_server_too_old_for_its_app_says_so() {
+        use egui_kittest::kittest::Queryable;
+        let (_config, _api, mut harness) =
+            on_server_of_version(Some("0.1.0"), "app-version-server-old");
+        testkit::wait_for_label(&mut harness, "Später");
+        assert!(
+            harness
+                .query_by_label_contains("Dieser Server ist zu alt für diese App")
+                .is_some()
+        );
+        assert!(harness.query_by_label("Herunterladen").is_none());
+    }
+
+    /// A server of a supported version, or one from before v0.15 that
+    /// names none: no notice.
+    #[test]
+    fn a_supported_or_unnamed_server_version_shows_nothing() {
+        use egui_kittest::kittest::Queryable;
+        for (version, config) in [
+            (
+                Some(gelabber_client::version::APP_VERSION),
+                "app-version-same",
+            ),
+            (None, "app-version-none"),
+        ] {
+            let (_config, api, mut harness) = on_server_of_version(version, config);
+            testkit::wait_for(&mut harness, "the login page", |h| {
+                h.query_by_label("Anmelden").is_some()
+            });
+            testkit::eventually("the session answer", || {
+                api.seen.lock().iter().any(|r| r == "GET /auth/session")
+            });
+            harness.run_steps(4);
+            assert!(harness.query_by_label("Später").is_none(), "{version:?}");
+        }
+    }
+
+    /// A server that no longer supports this version (`426
+    /// update_required`) gets one notice with the download link in place
+    /// of the pages, not an error per action (GEL-419).
+    #[test]
+    fn a_server_that_refuses_this_version_asks_for_an_update() {
+        use egui_kittest::kittest::Queryable;
+        use testkit::{FakeApi, Reply, launcher, wait_for_label};
+        let _config = crate::platform::paths::testing::TempConfig::new("app-update-required");
+        let api = FakeApi::start(true, |_, _, _| Some(Reply::error(426, "update_required")));
+        let mut harness = launcher(&api, "/");
+        // The heading "Update nötig" is painted; its button is in the tree.
+        wait_for_label(&mut harness, "Herunterladen");
+        // Not the page for a server that does not answer.
+        assert!(harness.query_by_label("Jetzt erneut versuchen").is_none());
+        let recording = crate::platform::open_testing::Recording::start();
+        harness.get_by_label("Herunterladen").click();
+        harness.run_steps(2);
+        assert_eq!(
+            recording.opened(),
+            vec![crate::platform::update::latest_release_page()]
         );
     }
 

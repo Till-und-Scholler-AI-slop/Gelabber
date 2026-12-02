@@ -10,7 +10,12 @@ import {
   sendTimeline,
   startSendTimeline,
 } from "./probe.mjs";
-import { armPlaybackRetry, measuredVideo, watchSource } from "./media.mjs";
+import {
+  armPlaybackRetry,
+  changingFrames,
+  measuredVideo,
+  watchSource,
+} from "./media.mjs";
 import { CheckFailure } from "./harness.mjs";
 
 function watchControlFixture(appears, nativeConsumer = false) {
@@ -170,6 +175,71 @@ test("the probe passes signaling through and SDP rejection still delegates to th
   assert.ok(
     !JSON.stringify(window.__e2e.rejectedSdpErrors).includes("PRIVATE"),
   );
+});
+
+test("a page with the relay binding reaches the media server's candidates through it", async () => {
+  const remote = [];
+  class Peer {
+    setRemoteDescription(description) {
+      remote.push(description);
+      return Promise.resolve();
+    }
+  }
+  const window = {
+    RTCPeerConnection: Peer,
+    WebSocket: class {},
+    location: { href: "http://127.0.0.1/" },
+    HTMLMediaElement: class {
+      play() {
+        return Promise.resolve();
+      }
+    },
+  };
+  runInContext(
+    `(${instrument.toString()})({relay:false})`,
+    createContext({
+      window,
+      URL,
+      navigator: { mediaDevices: { getUserMedia: async () => {} } },
+    }),
+  );
+  const sdp = [
+    "v=0",
+    "a=ice-lite",
+    "a=candidate:udpcandidate 1 udp 1076302079 10.1.2.3 20123 typ host",
+    "a=candidate:udpcandidate 1 udp 1076302079 10.1.2.3 20456 typ host",
+    "a=end-of-candidates",
+    "",
+  ].join("\r\n");
+  const peer = new window.RTCPeerConnection();
+  // Without the binding the description goes through unchanged.
+  await peer.setRemoteDescription({ type: "offer", sdp });
+  assert.equal(remote[0].sdp, sdp);
+  const asked = [];
+  window.__gelabberIceRelay = async (target) => {
+    asked.push(target);
+    return 40000 + asked.length;
+  };
+  await peer.setRemoteDescription({ type: "offer", sdp });
+  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [
+    { address: "10.1.2.3", port: 20123 },
+    { address: "10.1.2.3", port: 20456 },
+  ]);
+  assert.equal(remote[1].type, "offer");
+  assert.equal(
+    remote[1].sdp,
+    sdp.replace(" 20123 ", " 40001 ").replace(" 20456 ", " 40002 "),
+  );
+  assert.equal(window.__e2e.relayedCandidates, 2);
+  // A TCP candidate would go around the relay: refuse it.
+  await assert.rejects(
+    peer.setRemoteDescription({
+      type: "offer",
+      sdp: "a=candidate:tcp 1 tcp 1076302079 10.1.2.3 20123 typ host passive",
+    }),
+    /E2E_ICE_RELAY_UDP_ONLY/,
+  );
+  assert.equal(remote.length, 2);
 });
 
 test("room source observations require positive native RTP, deduplicate callbacks, and retain foreign-source failures", async () => {
@@ -713,6 +783,39 @@ test("a named Live is measured on its own tile, not on an unwatched tile drawn b
   assert.equal(measuredVideo(await read(), "live", "E2E C"), undefined);
 });
 
+test("a Live's pixels count as changing wherever in the fixture's sweep its first frame fell (GEL-500)", () => {
+  // A viewer's motion pixel of the 1280×720 Live with grain, read every
+  // 200 ms in a local run: the sweep reads only 73 to 213 there, so no frame
+  // lies more than 80 from this first frame of 139.
+  const recorded = [
+    139, 172, 208, 74, 109, 144, 179, 213, 100, 136, 170, 206, 73, 108, 143,
+  ];
+  const at = (frames, motion, source = [220, 30, 30]) => ({
+    peers: [{ connection: "connected", inbound: [{ kind: "video", frames }] }],
+    videos: [
+      {
+        kind: "live",
+        expectedPublisher: null,
+        renderedFrames: frames,
+        pixels: { source, motion: [motion, motion, motion] },
+      },
+    ],
+  });
+  const options = { kind: "live", color: [220, 30, 30] };
+  const accepts = (series) => {
+    const changed = changingFrames(at(1, series[0]), options);
+    return series.slice(1).findIndex((m, i) => changed(at(2 * (i + 2), m)));
+  };
+  // 208 and 74 are the first two frames more than 80 apart.
+  assert.equal(accepts(recorded), 2);
+  // A picture that stands still does not count, however many frames.
+  assert.equal(accepts(Array(15).fill(139)), -1);
+  // Nor does a frame of another source: its pixels are not the sweep's.
+  const changed = changingFrames(at(1, 139), options);
+  assert.equal(changed(at(3, 0, [0, 0, 0])), false);
+  assert.equal(changed(at(5, 172)), false);
+  assert.equal(changed(at(7, 208)), false);
+});
 test("a socket records when it opened, for waits on the app's recovery round", () => {
   const { window } = consumerProbeFixture();
   const socket = new window.WebSocket("ws://127.0.0.1/ws");
@@ -928,4 +1031,243 @@ test("the publisher's timeline holds each layer's frames, key frames and request
       active: false,
     },
   ]);
+});
+
+function displayFixture({ resumeSettles = true } = {}) {
+  const contexts = [];
+  class Track {
+    readyState = "live";
+    constructor(kind) {
+      this.kind = kind;
+    }
+    stop() {
+      this.readyState = "ended";
+    }
+  }
+  class Stream {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+    getVideoTracks() {
+      return this.tracks.filter((t) => t.kind === "video");
+    }
+    getAudioTracks() {
+      return this.tracks.filter((t) => t.kind === "audio");
+    }
+    addTrack(track) {
+      this.tracks.push(track);
+    }
+  }
+  class AudioContext {
+    state = "suspended";
+    constructor() {
+      this.oscillator = {
+        frequency: {},
+        connect: () => {},
+        start: () => {},
+        stop: () => {
+          this.oscillator.stopped = true;
+        },
+      };
+      contexts.push(this);
+    }
+    createMediaStreamDestination() {
+      return { stream: new Stream([new Track("audio")]) };
+    }
+    createOscillator() {
+      return this.oscillator;
+    }
+    resume() {
+      // Without user activation a browser holds this until a gesture.
+      if (!resumeSettles) return new Promise(() => {});
+      this.state = "running";
+      return Promise.resolve();
+    }
+    async close() {
+      this.state = "closed";
+    }
+  }
+  const window = {
+    RTCPeerConnection: class {},
+    WebSocket: class {},
+    AudioContext,
+    location: { href: "http://127.0.0.1/" },
+    HTMLMediaElement: class {
+      play() {
+        return Promise.resolve();
+      }
+    },
+  };
+  const navigator = { mediaDevices: { getUserMedia: async () => {} } };
+  runInContext(
+    `(${instrument.toString()})({relay:false})`,
+    createContext({
+      window,
+      navigator,
+      URL,
+      setInterval: () => 0,
+      clearInterval: () => {},
+      document: {
+        createElement: () => ({
+          getContext: () => ({ fillRect: () => {} }),
+          captureStream: () => new Stream([new Track("video")]),
+        }),
+      },
+    }),
+  );
+  return { window, navigator, contexts };
+}
+
+test("the Live fixture carries sound only when the app asks for it, and stopping it ends the oscillator", async () => {
+  const { window, navigator, contexts } = displayFixture();
+  const silent = await navigator.mediaDevices.getDisplayMedia({
+    audio: false,
+    video: true,
+  });
+  assert.equal(silent.getAudioTracks().length, 0);
+  assert.equal(contexts.length, 0);
+  assert.equal(window.__e2e.captures.at(-1).audio, undefined);
+  const sound = await navigator.mediaDevices.getDisplayMedia({
+    audio: { echoCancellation: false },
+    video: true,
+  });
+  const [audio] = sound.getAudioTracks();
+  assert.equal(sound.getVideoTracks().length, 1);
+  assert.equal(audio.readyState, "live");
+  assert.equal(contexts[0].state, "running");
+  assert.equal(window.__e2e.captures.at(-1).audio, audio);
+  audio.stop();
+  assert.equal(audio.readyState, "ended");
+  assert.equal(contexts[0].oscillator.stopped, true);
+  assert.equal(contexts[0].state, "closed");
+});
+
+test("the Live fixture's picker returns its sound even while the audio context waits for a gesture", async () => {
+  const { window, navigator, contexts } = displayFixture({
+    resumeSettles: false,
+  });
+  let sound;
+  void navigator.mediaDevices
+    .getDisplayMedia({ audio: true, video: true })
+    .then((stream) => (sound = stream));
+  // Every step of the stand-in settles in microtasks, all run before the
+  // next macrotask: a picker that awaits resume() has not returned then.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(sound, "the picker waits for the audio context");
+  assert.equal(sound.getAudioTracks().length, 1);
+  assert.equal(contexts[0].state, "suspended");
+  assert.equal(window.__e2e.captures.at(-1).audio, sound.getAudioTracks()[0]);
+});
+
+test("a Live's sound counts apart from the microphones, paired to its publisher's Live video by capture epoch", async () => {
+  const connection = {
+    connectionState: "connected",
+    iceConnectionState: "connected",
+    getStats: async () => report,
+    getTransceivers: () => [],
+    getSenders: () => [],
+    getReceivers: () => [],
+    localDescription: null,
+  };
+  const track = (id, kind = "audio") => ({ id, kind, readyState: "live" });
+  const source = (id, publisher, sourceKind, epoch) => ({
+    pc: connection,
+    track: track(id, sourceKind === "s" ? "video" : "audio"),
+    publisher,
+    sourceKind,
+    epoch,
+  });
+  const incomingTracks = [
+    source("owner-mic", "owner", "a"),
+    source("member-mic", "member", "a"),
+    source("owner-live", "owner", "s", "e1"),
+    source("owner-sound", "owner", "sa", "e1"),
+  ];
+  let report;
+  // Tracks whose RTP has not arrived yet.
+  const withoutRtp = new Set();
+  const received = () =>
+    new Map(
+      incomingTracks
+        .filter((t) => !withoutRtp.has(t.track.id))
+        .map((t, i) => [
+          String(i),
+          {
+            type: "inbound-rtp",
+            kind: t.track.kind,
+            trackIdentifier: t.track.id,
+            packetsReceived: 5,
+          },
+        ]),
+    );
+  const element = (attributes) => ({
+    tagName: "AUDIO",
+    paused: false,
+    muted: false,
+    volume: 1,
+    srcObject: {
+      getAudioTracks: () => [track(Math.random().toString())],
+      getVideoTracks: () => [],
+    },
+    getAttribute: (name) => attributes[name] ?? null,
+  });
+  const state = {
+    peers: [connection],
+    incomingTracks,
+    expectedAudioPublishers: ["owner", "member"],
+    expectedLivePublisher: "owner",
+    mediaElements: new Set([
+      element({ "data-voice": "owner" }),
+      element({ "data-source-audio": "s", "data-publisher": "owner" }),
+    ]),
+    heldTracks: [],
+    voiceRoster: [],
+    sockets: [],
+    captures: [],
+    renderedVideos: new WeakMap(),
+  };
+  const context = createContext({
+    window: { __e2e: state },
+    document: { querySelectorAll: () => [] },
+  });
+  const read = () => {
+    report = received();
+    return runInContext(`(${sample.toString()})()`, context);
+  };
+  const paired = await read();
+  assert.deepEqual([...paired.roomAudio.perSource], [1, 1]);
+  assert.equal(paired.roomAudio.foreign, 0);
+  assert.deepEqual(
+    { ...paired.roomAudio.liveSound },
+    { selected: 1, paired: 1, foreign: 0 },
+  );
+  // Arrays made in the page's context: compared as JSON.
+  assert.equal(
+    JSON.stringify(paired.playback.map((p) => [p.liveSound, p.livePublisher])),
+    JSON.stringify([
+      [false, null],
+      [true, true],
+    ]),
+  );
+  // The sound of an earlier capture is not paired to the current Live.
+  incomingTracks[3].epoch = "e0";
+  const stale = await read();
+  assert.equal(stale.roomAudio.liveSound.paired, 0);
+  incomingTracks[3].epoch = "e1";
+  // A Live video whose RTP does not arrive pairs nothing.
+  withoutRtp.add("owner-live");
+  const videoless = await read();
+  assert.deepEqual(
+    { ...videoless.roomAudio.liveSound },
+    { selected: 1, paired: 0, foreign: 0 },
+  );
+  withoutRtp.clear();
+  // Another publisher's Live sound is foreign, and its element says so.
+  state.expectedLivePublisher = "member";
+  const foreign = await read();
+  assert.deepEqual(
+    { ...foreign.roomAudio.liveSound },
+    { selected: 0, paired: 0, foreign: 1 },
+  );
+  assert.equal(foreign.playback[1].livePublisher, false);
 });

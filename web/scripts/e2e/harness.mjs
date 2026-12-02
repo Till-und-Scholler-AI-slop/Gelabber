@@ -979,6 +979,20 @@ export function liveTiles(page) {
 // so, or "Hierher wechseln" from another call. Only the room's: the Live
 // hint and the live toast offer their own "Zuschauen" from elsewhere.
 const VOICE_JOIN = /^(Beitreten|Hierher wechseln)$/;
+/** Opens the microphone and headset beside the room's join control. A join
+ * starts as the last call left them (GEL-114), so a scenario that muted an
+ * actor would otherwise hand the next one a muted microphone. */
+export async function openJoinAudio(actor) {
+  const room = actor.page.locator(".voice-room");
+  await room.getByRole("button", { name: VOICE_JOIN }).first().waitFor();
+  const closed = (name) =>
+    room.getByRole("button", { name, exact: true, pressed: true });
+  // The headset first: turning it on brings back the microphone choice.
+  for (const name of ["Taubschalten", "Stummschalten"])
+    if (await closed(name).count()) await closed(name).first().click();
+  for (const name of ["Taubschalten", "Stummschalten"])
+    await closed(name).first().waitFor({ state: "hidden" });
+}
 async function joinVoiceRoom(actor) {
   await actor.page
     .locator(".voice-room")

@@ -539,12 +539,11 @@ bright_foreground = "#c0caf5"
         watch(home.places(false), move |p| {
             let _ = tx.send(p);
         });
-        let wait = Duration::from_secs(10);
         let slug = |p: Option<DesktopPalette>| match p {
             Some(DesktopPalette::Omarchy { slug, .. }) => slug,
             other => panic!("{other:?}"),
         };
-        assert_eq!(slug(rx.recv_timeout(wait).unwrap()), "tokyo-night");
+        assert_eq!(slug(rx.recv().unwrap()), "tokyo-night");
         home.write(
             ".local/state/omarchy/current/theme/colors.toml",
             "mode = \"light\"\nbackground = \"#eff1f5\"\nforeground = \"#4c4f69\"\n",
@@ -554,7 +553,7 @@ bright_foreground = "#c0caf5"
             "catppuccin-latte\n",
         );
         // Two writes may land in two polls: the last answer counts.
-        let mut last = slug(rx.recv_timeout(wait).unwrap());
+        let mut last = slug(rx.recv().unwrap());
         while let Ok(next) = rx.recv_timeout(Duration::from_millis(1500)) {
             last = slug(next);
         }

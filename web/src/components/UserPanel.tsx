@@ -38,6 +38,8 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { DEFAULT_OPERATOR_PAGE } from "../operator/areas.ts";
 import { openFeedbackDialog } from "../feedback/dialogStore.ts";
+import { useInstallation } from "../pwa/install.ts";
+import { mayReload } from "./reload.ts";
 import { useFeedbackStatus } from "../feedback/queries.ts";
 import "../feedback/feedback.css";
 import "./shell.css";
@@ -149,6 +151,7 @@ export function AccountMenu({
 }) {
   const t = useT(shell);
   const operator = useSession((state) => state.operator);
+  const standalone = useInstallation((state) => state.standalone);
   const navigate = useNavigate();
   return (
     <div
@@ -196,6 +199,20 @@ export function AccountMenu({
         >
           {t("userPanel.operator")}
         </Link>
+      ) : null}
+      {standalone ? (
+        // The installed app has no browser menu and no pull-to-refresh.
+        <button
+          type="button"
+          role="menuitem"
+          className="shell-menu-item"
+          onClick={async () => {
+            onDone();
+            if (await mayReload()) window.location.reload();
+          }}
+        >
+          {t("userPanel.reload")}
+        </button>
       ) : null}
       <hr className="shell-menu-separator" />
       <button

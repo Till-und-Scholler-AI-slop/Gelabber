@@ -58,12 +58,15 @@ class Areas(unittest.TestCase):
                 ('.github/workflows/desktop-release.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/libwebrtc-store.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/scripts/apt-install.sh', {'desktop', 'deploy'}),
-                # The rust job picks and checks the upgrade test's release with it (GEL-444).
+                # The rust job picks and checks the upgrade test's release with them (GEL-444).
                 ('.github/workflows/scripts/previous_release.sh', {'backend', 'deploy'}),
+                ('.github/workflows/scripts/upgrade-from.sh', {'backend', 'deploy'}),
                 ('.github/workflows/minio-images.yml', {'minio', 'deploy'}),
                 ('.github/workflows/publish-minio.yml', {'minio', 'deploy'}),
                 ('.github/workflows/cache-cleanup.yml', {'deploy'}),
-                ('.github/workflows/e2e-extended.yml', {'web', 'deploy'}),
+                # Its scripts' tests are deployment tests (GEL-471).
+                ('.github/workflows/e2e-extended.yml', {'deploy'}),
+                ('.github/workflows/scripts/e2e-faults.sh', {'deploy'}),
                 ('.github/workflows/scripts/caches.py', {'deploy'}),
                 ('.github/dependabot.yml', {'deploy'}),
                 ('.github/ISSUE_TEMPLATE/bug_report.yml', set()),
@@ -100,9 +103,9 @@ class Areas(unittest.TestCase):
 
     def test_files_other_areas_read_start_them(self):
         # Read by test_public_pages.py, test_update_signature.py,
-        # generate-emoji-data.py --check, landingImage.test.mjs,
-        # ci-fault-loop.checks.mjs (a step of e2e-extended.yml) and the
-        # packaging tests (prerequisites.py, workflow_data.py and its PyYAML). Also the
+        # test_e2e_faults_steps.py (web/Dockerfile), generate-emoji-data.py
+        # --check, landingImage.test.mjs and the packaging tests
+        # (prerequisites.py, workflow_data.py and its PyYAML). Also the
         # deployment tests' own inputs outside deploy/: the Claude Code hooks,
         # both versions, the backend's build.
         for path, area in (('.claude/hooks/fast_checks.py', 'deploy'),
@@ -110,9 +113,9 @@ class Areas(unittest.TestCase):
                            ('backend/build/run-native-ci.sh', 'deploy'), ('.dockerignore', 'deploy'),
                            ('.dockerignore', 'backend'), ('backend/build/run-native-ci.sh', 'backend'),
                            ('web/docker-entrypoint.d/50-gelabber-public-pages.sh', 'deploy'),
+                           ('web/Dockerfile', 'deploy'),
                            ('desktop/packaging/updater.pub', 'deploy'),
                            ('desktop/ui/assets/emoji/emoji-data.json', 'web'),
-                           ('.github/workflows/e2e-extended.yml', 'web'),
                            ('docs/design/v0.10/landing-preview-en.png', 'web'),
                            ('deploy/compose/tests/prerequisites.py', 'desktop'),
                            ('deploy/compose/tests/workflow_data.py', 'desktop'),

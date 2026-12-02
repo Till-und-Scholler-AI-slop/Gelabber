@@ -3,13 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 
-const actions = vi.hoisted(() => ({ voice: false }));
+const actions = vi.hoisted(() => ({ voice: false, unread: false }));
 vi.mock("./notificationActions.ts", async (original) => ({
   ...(await original<typeof import("./notificationActions.ts")>()),
   useNotificationActions: () => ({
     own: { level: null, muted: false, muted_until: null },
     muted: false,
-    unread: false,
+    unread: actions.unread,
     serverMuted: false,
     inherited: "all",
     isLevel: (level: string | null) => level === "all",
@@ -34,6 +34,7 @@ function render(target: NotificationTarget) {
 
 afterEach(() => {
   actions.voice = false;
+  actions.unread = false;
   setLocale("de", { persist: false });
 });
 
@@ -71,5 +72,23 @@ describe("the voice push in the notification dialog (#616)", () => {
     const html = render(server);
     expect(html).toContain("Voice channels");
     expect(html).toContain("Push when a call begins");
+  });
+});
+
+describe("mark as read in the notification dialog", () => {
+  const channel: NotificationTarget = {
+    scope: "channel",
+    id: "c1",
+    name: "#allgemein",
+    serverId: "s1",
+  };
+  const button = (html: string) =>
+    html.match(/<button[^>]*>Als gelesen markieren<\/button>/)?.[0];
+
+  it("waits for something unread, like the row menu", () => {
+    expect(button(render(channel))).toMatch(/disabled=""/);
+    actions.unread = true;
+    expect(button(render(channel))).toBeDefined();
+    expect(button(render(channel))).not.toMatch(/disabled=""/);
   });
 });

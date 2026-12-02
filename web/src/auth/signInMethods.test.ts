@@ -6,12 +6,15 @@ import {
   disconnectConfirm,
   oidcErrorRows,
   signInFeedback,
+  needsFreshSignIn,
   needsReauth,
+  REAUTH_WINDOW_MS,
   reopensDeletion,
   signInProvider,
   withPassword,
   withoutFeedback,
 } from "./signInMethods.ts";
+import type { DeviceSession } from "./devices.ts";
 import type { SignInMethods } from "./types.ts";
 
 afterEach(() => setLocale("de", { persist: false }));
@@ -32,6 +35,17 @@ describe("what a link flow reports back to Sicherheit", () => {
     ).toEqual({ connected: "google", oidcError: "identity_taken" });
   });
 
+  it("reopens Passwort festlegen only after a sign-in that worked", () => {
+    expect(signInFeedback({ set_password: 1 })).toEqual({ setPassword: true });
+    expect(signInFeedback({ set_password: "1" })).toEqual({
+      setPassword: true,
+    });
+    expect(signInFeedback({ set_password: 1, oidc_error: "failed" })).toEqual({
+      oidcError: "failed",
+    });
+    expect(signInFeedback({ set_password: "yes" })).toEqual({});
+  });
+
   it("drops anything else", () => {
     expect(signInFeedback({ oidc_error: "registration_closed" })).toEqual({});
     expect(signInFeedback({ connected: "<b>x</b>" })).toEqual({});
@@ -48,6 +62,7 @@ describe("the address after the feedback was read", () => {
         connected: "google",
         oidc_error: "failed",
         delete: 1,
+        set_password: 1,
         tab: 2,
       }),
     ).toEqual({ tab: 2 });
@@ -63,6 +78,39 @@ describe("coming back to Konto löschen from a fresh sign-in", () => {
     expect(reopensDeletion({ delete: 2 })).toBe(false);
     expect(reopensDeletion({})).toBe(false);
     expect(reopensDeletion(undefined)).toBe(false);
+  });
+});
+
+describe("whether a step wants a fresh sign-in before anything is typed", () => {
+  const NOW = Date.parse("2026-12-01T12:00:00Z");
+  const session = (minutesAgo: number, current = true): DeviceSession => ({
+    id: `00000000-0000-0000-0000-00000000000${current ? 1 : 2}`,
+    client: "firefox",
+    os: "linux",
+    created_at: new Date(NOW - minutesAgo * 60_000).toISOString(),
+    last_used_at: new Date(NOW).toISOString(),
+    current,
+  });
+
+  it("follows the age of this device's sign-in, with a minute to type", () => {
+    expect(REAUTH_WINDOW_MS).toBe(10 * 60_000);
+    expect(needsFreshSignIn([session(2)], NOW)).toBe(false);
+    expect(needsFreshSignIn([session(8.5)], NOW)).toBe(false);
+    expect(needsFreshSignIn([session(9)], NOW)).toBe(true);
+    expect(needsFreshSignIn([session(60 * 24)], NOW)).toBe(true);
+  });
+
+  it("reads only the current session", () => {
+    expect(needsFreshSignIn([session(600, false), session(1)], NOW)).toBe(
+      false,
+    );
+    expect(needsFreshSignIn([session(1, false), session(600)], NOW)).toBe(true);
+  });
+
+  it("leaves it to the API while the list is unknown", () => {
+    expect(needsFreshSignIn(undefined, NOW)).toBe(false);
+    expect(needsFreshSignIn([], NOW)).toBe(false);
+    expect(needsFreshSignIn([session(1, false)], NOW)).toBe(false);
   });
 });
 

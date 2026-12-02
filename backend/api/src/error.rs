@@ -7,8 +7,10 @@
 //! `error` is a stable machine code the web client switches on, `fields`
 //! carries per-field codes (`required`, `invalid`, `too_short`, `too_long`,
 //! `taken`) so the UI can render them inline in its own language. `message`
-//! is a short English fallback. Internal failures never leak their cause into
-//! the body; the detail goes to the `error!` log line.
+//! is a short English fallback (`update_required` excepted: it is for apps
+//! that predate the code, in the request's language). Internal failures
+//! never leak their cause into the body; the detail goes to the `error!`
+//! log line.
 //!
 //! The `Forbidden` message and `NotFound` are the only per-resource signals:
 //! a server the caller is not a member of answers `404`, never `403`, so the
@@ -21,6 +23,8 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use serde::Serialize;
 use tracing::error;
+
+use crate::i18n::Locale;
 
 pub type FieldErrors = BTreeMap<&'static str, &'static str>;
 
@@ -136,6 +140,10 @@ pub enum ApiError {
     Blocked,
     /// 409: the caller blocks as many people as allowed.
     BlocksFull,
+    /// 426: a desktop app older than this server supports
+    /// (`client_version`). The message is in the request's language, since
+    /// apps from before the code show it as it is.
+    UpdateRequired(Locale),
 }
 
 /// A server that keeps an account from being deleted (`owns_servers`).
@@ -206,6 +214,7 @@ impl ApiError {
             Self::FriendRequestsFull => "friend_requests_full",
             Self::Blocked => "blocked",
             Self::BlocksFull => "blocks_full",
+            Self::UpdateRequired(_) => "update_required",
         }
     }
 
@@ -251,6 +260,7 @@ impl ApiError {
             | Self::FriendRequestsFull => StatusCode::CONFLICT,
             Self::Blocked => StatusCode::FORBIDDEN,
             Self::BlocksFull => StatusCode::CONFLICT,
+            Self::UpdateRequired(_) => StatusCode::UPGRADE_REQUIRED,
         }
     }
 
@@ -319,6 +329,12 @@ impl ApiError {
             }
             Self::Blocked => "You blocked this person. Unblock them to write.",
             Self::BlocksFull => "You block as many people as allowed.",
+            Self::UpdateRequired(Locale::De) => {
+                "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter."
+            }
+            Self::UpdateRequired(Locale::En) => {
+                "This version of the Gelabber app is too old for this server. Please download the new version."
+            }
         }
     }
 

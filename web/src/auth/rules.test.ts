@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
+import type { User } from "./types.ts";
 
 import {
   OIDC_ERRORS,
@@ -12,8 +13,9 @@ import {
   fieldMessages,
   isOidcError,
   oidcErrorMessage,
-  profileFormPatch,
-  removesAvatarAtOnce,
+  profileFieldsOf,
+  profilePatch,
+  validateProfileFields,
   validateAvatarUrl,
   validateEmail,
   validateName,
@@ -120,7 +122,9 @@ describe("copy", () => {
     expect(fieldMessage("roles", "too_many")).toBe(
       "Ein Server hat höchstens 50 Rollen.",
     );
-    expect(fieldMessage("role_ids", "invalid")).toMatch(/gibt es nicht mehr/);
+    expect(fieldMessage("role_ids", "invalid")).toBe(
+      "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.",
+    );
     expect(fieldMessage("color", "invalid")).toBe("Farbe ist ungültig.");
     expect(fieldMessage("permissions", "invalid")).toBe("Rechte ist ungültig.");
     expect(fieldMessage("name", "too_long")).toBe("Name ist zu lang.");
@@ -152,25 +156,58 @@ describe("copy", () => {
   });
 });
 
-describe("profileFormPatch", () => {
+describe("profilePatch", () => {
   const uploaded =
     "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7";
+  const saved: User = {
+    id: "0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60",
+    email: "ada@example.com",
+    name: "Ada",
+    avatar_url: uploaded,
+    created_at: "2026-01-01T00:00:00Z",
+    locale: "de",
+    pronouns: "sie/ihr",
+  };
 
-  it("leaves an unchanged avatar out, so a stale form cannot undo an upload", () => {
-    expect(profileFormPatch(" Ada ", uploaded, uploaded)).toEqual({
-      name: "Ada",
-    });
-    expect(profileFormPatch("Ada", "", null)).toEqual({ name: "Ada" });
+  it("is empty for an untouched form, so nothing waits for the save bar", () => {
+    expect(profilePatch(profileFieldsOf(saved), saved)).toEqual({});
+    expect(
+      profilePatch({ ...profileFieldsOf(saved), name: " Ada " }, saved),
+    ).toEqual({});
   });
 
-  it("sends a changed or cleared avatar, trimmed", () => {
-    expect(
-      profileFormPatch("Ada", " https://cdn.example/a.png ", uploaded),
-    ).toEqual({ name: "Ada", avatar_url: "https://cdn.example/a.png" });
-    expect(profileFormPatch("Ada", "  ", "https://cdn.example/a.png")).toEqual({
-      name: "Ada",
-      avatar_url: "",
+  it("leaves an unchanged avatar out, so a stale form cannot undo an upload", () => {
+    const form = { ...profileFieldsOf(saved), name: "Grace" };
+    expect(profilePatch(form, saved)).toEqual({ name: "Grace" });
+  });
+
+  it("sends name, link and card fields together, trimmed", () => {
+    const form = {
+      ...profileFieldsOf(saved),
+      name: " Grace ",
+      avatar_url: " https://cdn.example/a.png ",
+      pronouns: "they",
+    };
+    expect(profilePatch(form, saved)).toEqual({
+      name: "Grace",
+      avatar_url: "https://cdn.example/a.png",
+      pronouns: "they",
     });
+  });
+
+  it("checks name and link next to the card fields", () => {
+    const form = {
+      ...profileFieldsOf(saved),
+      name: " ",
+      avatar_url: "http://cdn.example/a.png",
+      accent_color: "red",
+    };
+    expect(validateProfileFields(form)).toEqual({
+      name: "required",
+      avatar_url: "invalid",
+      accent_color: "invalid",
+    });
+    expect(validateProfileFields(profileFieldsOf(saved))).toEqual({});
   });
 });
 
@@ -179,23 +216,18 @@ describe("avatar removal", () => {
     "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7";
   const link = "https://cdn.example/a.png";
 
-  it("removes a saved upload at once", () => {
-    expect(removesAvatarAtOnce(uploaded, uploaded)).toBe(true);
-    expect(removesAvatarAtOnce(uploaded, ` ${uploaded} `)).toBe(true);
+  it("empties the field for the removed picture, upload or link alike", () => {
+    expect(avatarFieldAfterRemoval(uploaded, uploaded)).toBe("");
+    expect(avatarFieldAfterRemoval(link, link)).toBe("");
+    expect(avatarFieldAfterRemoval(` ${link} `, link)).toBe("");
+    expect(avatarFieldAfterRemoval("", link)).toBe("");
   });
 
-  it("only clears the field for a link or an edited field", () => {
-    expect(removesAvatarAtOnce(link, link)).toBe(false);
-    expect(removesAvatarAtOnce(null, "")).toBe(false);
-    // The field already holds something else: that edit is cleared, unsaved.
-    expect(removesAvatarAtOnce(uploaded, link)).toBe(false);
-  });
-
-  it("keeps a link typed while the removal ran", () => {
-    expect(avatarFieldAfterRemoval(uploaded)).toBe("");
-    expect(avatarFieldAfterRemoval(link)).toBe(link);
-    expect(avatarFieldAfterRemoval("https://cdn.exa")).toBe("https://cdn.exa");
-    expect(avatarFieldAfterRemoval("")).toBe("");
+  it("keeps a different link typed while the removal ran", () => {
+    expect(avatarFieldAfterRemoval(link, uploaded)).toBe(link);
+    expect(avatarFieldAfterRemoval("https://cdn.exa", link)).toBe(
+      "https://cdn.exa",
+    );
   });
 });
 
@@ -210,6 +242,9 @@ describe("copy in English", () => {
       "At least 8 characters.",
     );
     expect(fieldMessage("whatever", "invalid")).toBe("Input is invalid.");
+    expect(fieldMessage("role_ids", "invalid")).toBe(
+      "A role was deleted in the meantime. Check the selection and save again.",
+    );
     expect(errorMessage("invalid_credentials")).toBe(
       "Wrong email or password.",
     );

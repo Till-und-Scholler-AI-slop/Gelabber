@@ -262,7 +262,7 @@ enum MenuItem {
 
 /// The account menu's entries, in the web's order (`AccountMenu`):
 /// "Profil bearbeiten", "Feedback geben" while the instance takes feedback,
-/// "Betrieb" for operators, the app's own "Server wechseln …", and after a
+/// "Betrieb" for operators, the app's own "Instanz wechseln …", and after a
 /// line "Abmelden". No "Einstellungen": the gear is beside the avatar.
 fn menu_items(operator: bool, feedback: bool) -> Vec<(MenuItem, &'static str)> {
     let mut items = vec![(MenuItem::Profile, shell::user_panel_edit_profile())];
@@ -272,7 +272,7 @@ fn menu_items(operator: bool, feedback: bool) -> Vec<(MenuItem, &'static str)> {
     if operator {
         items.push((MenuItem::Operator, shell::user_panel_operator()));
     }
-    // "Server wechseln …" is the desktop app's own (isDesktopApp).
+    // "Instanz wechseln …" is the desktop app's own (isDesktopApp).
     items.push((MenuItem::SwitchServer, shell::user_panel_switch_server()));
     items.push((MenuItem::SignOut, shell::user_panel_sign_out()));
     items
@@ -991,56 +991,6 @@ mod tests {
         });
     }
 
-    /// "Auf allen Geräten abmelden" leaves for /login before the server
-    /// answers: a failure says the other devices are not signed out yet,
-    /// and "Erneut abmelden" repeats `logout-all`.
-    #[test]
-    fn a_failed_logout_everywhere_says_so_and_is_retried_as_one() {
-        let _config = TempConfig::new("logout-all-failed");
-        let fail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let failing = fail.clone();
-        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("POST", "/auth/logout-all") if failing.load(std::sync::atomic::Ordering::SeqCst) => {
-                Some(Reply::error(500, "internal"))
-            }
-            ("POST", "/auth/logout-all") => {
-                Some(Reply::json(serde_json::json!({"csrf_token": "csrf"})))
-            }
-            _ => None,
-        });
-        // A real session: the held sign-out carries its cookie.
-        let client = gelabber_client::Client::new(&api.origin).expect("client");
-        client.http().restore_session_cookie("tok");
-        let mut harness = crate::app::testkit::launcher_with(&api, client, "/settings/konto");
-        wait_for_label(&mut harness, "Auf allen Geräten abmelden");
-        click_role(&mut harness, Role::Button, "Auf allen Geräten abmelden");
-        // The question's button; the row of Sicherheit has that title too.
-        wait_for(&mut harness, "the question", |h| {
-            h.query_by_role_and_label(Role::Button, "Überall abmelden")
-                .is_some()
-        });
-        click_role(&mut harness, Role::Button, "Überall abmelden");
-        let text = "Die Abmeldung auf allen Geräten konnte nicht bestätigt werden. Bitte versuche es erneut.";
-        wait_for_label(&mut harness, text);
-        fail.store(false, std::sync::atomic::Ordering::SeqCst);
-        click_role(&mut harness, Role::Button, "Erneut abmelden");
-        wait_for(&mut harness, "the strip to go", |h| {
-            h.query_by_label(text).is_none()
-        });
-        let posts: Vec<String> = api
-            .seen
-            .lock()
-            .iter()
-            .filter(|r| r.starts_with("POST /auth/logout"))
-            .cloned()
-            .collect();
-        assert_eq!(posts.len(), 2, "{posts:?}");
-        assert!(
-            posts.iter().all(|p| p.starts_with("POST /auth/logout-all")),
-            "{posts:?}"
-        );
-    }
-
     /// Esc closes the open menu and is used up there: the conversation
     /// under it is not marked read too, nor with Shift the whole server.
     #[test]
@@ -1105,7 +1055,7 @@ mod tests {
 
     /// The entries in the web's order (`AccountMenu`): "Profil bearbeiten",
     /// "Feedback geben" while the instance takes feedback, "Betrieb" for
-    /// operators, the app's own "Server wechseln …", then "Abmelden". No
+    /// operators, the app's own "Instanz wechseln …", then "Abmelden". No
     /// "Einstellungen": the gear is beside the avatar.
     #[test]
     fn the_menu_keeps_the_web_order() {
@@ -1166,7 +1116,7 @@ mod tests {
                 "Profil bearbeiten",
                 "Feedback geben",
                 "Betrieb",
-                "Server wechseln …",
+                "Instanz wechseln …",
                 "Abmelden"
             ]
         );
@@ -1384,7 +1334,7 @@ mod tests {
             [
                 "Profil bearbeiten",
                 "Betrieb",
-                "Server wechseln …",
+                "Instanz wechseln …",
                 "Abmelden"
             ]
         );

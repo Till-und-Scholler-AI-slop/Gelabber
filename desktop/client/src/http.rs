@@ -3,7 +3,7 @@
 //! non-safe request).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use parking_lot::RwLock;
@@ -85,12 +85,26 @@ impl ApiError {
         self.code() == "unauthenticated"
     }
 
+    /// `426 update_required`: the server no longer supports this app's
+    /// version (the server's `client_version.rs`).
+    pub fn is_update_required(&self) -> bool {
+        self.code() == "update_required"
+    }
+
+    /// Whether the server may have applied the request although it did not
+    /// say so: it ran out of time, the connection broke, or a gateway in
+    /// front of the server answered for it (502, 504).
+    pub fn outcome_unknown(&self) -> bool {
+        matches!(self.code(), "timeout" | "network") || matches!(self.status(), Some(502 | 504))
+    }
+
     /// The server hid or removed the thing (`not_found`/`forbidden`).
     pub fn is_gone(&self) -> bool {
         matches!(self.code(), "not_found" | "forbidden")
     }
 
-    fn timeout(detail: impl std::fmt::Display) -> Self {
+    /// A request the client gave up on after its time limit.
+    pub fn timeout(detail: impl std::fmt::Display) -> Self {
         Self::Transport(format!("{TIMEOUT_PREFIX}{detail}"))
     }
 
@@ -109,7 +123,7 @@ impl ApiError {
 // A marker `code()` reads, not text of its own.
 const TIMEOUT_PREFIX: &str = "Zeitüberschreitung: "; // i18n-ok
 
-const KNOWN_CODES: [&str; 48] = [
+const KNOWN_CODES: [&str; 49] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -158,6 +172,7 @@ const KNOWN_CODES: [&str; 48] = [
     "blocked",
     "dm_closed",
     "blocks_full",
+    "update_required",
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -208,6 +223,7 @@ pub fn error_message(code: &str) -> &'static str {
         "blocked" => auth::error_blocked(),
         "dm_closed" => auth::error_dm_closed(),
         "blocks_full" => auth::error_blocks_full(),
+        "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
         _ => auth::error_internal(),
@@ -215,6 +231,14 @@ pub fn error_message(code: &str) -> &'static str {
 }
 
 type Hook = Arc<dyn Fn() + Send + Sync>;
+
+/// The session cookie's value in a `Cookie` header.
+pub(crate) fn session_in(cookies: Option<&str>) -> Option<&str> {
+    cookies?
+        .split("; ")
+        .find_map(|kv| kv.strip_prefix("gelabber_session="))
+        .filter(|v| !v.is_empty())
+}
 
 /// What a download is for; each kind has its own byte cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,14 +274,19 @@ pub struct Http {
     /// Server clock minus local clock in ms, from each `Date` header.
     clock_offset: Arc<AtomicI64>,
     unauthenticated: Arc<RwLock<Option<Hook>>>,
+    /// The version the server named last (`server_version`, the `ok`
+    /// frame's `v`); `None` from servers before v0.15.
+    server_version: Arc<RwLock<Option<String>>>,
+    update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
+    /// Sign-outs sent with their own session on their way; see `Cookies`.
+    signing_out: Arc<AtomicUsize>,
 }
 
 #[derive(Clone)]
 struct HeldSignOut {
     cookie: String,
-    everywhere: bool,
 }
 
 /// `User-Agent` of every request: the version and the system this build is
@@ -279,10 +308,42 @@ fn accept_language() -> &'static str {
     }
 }
 
+/// The client's cookies: the jar, except that the answer to a sign-out
+/// sent with its own session does not clear the session cookie, while one
+/// is on its way (`signing_out`). `sign_out` takes the session out of the
+/// jar before it sends, and the answer can come after another account
+/// signed in, whose cookie the clear would end on this client (GEL-482).
+/// Any other sign-out, such as [`Http::logout`], leaves the clearing to the
+/// server's answer (GEL-485).
+struct Cookies {
+    jar: Arc<reqwest::cookie::Jar>,
+    signing_out: Arc<AtomicUsize>,
+}
+
+impl reqwest::cookie::CookieStore for Cookies {
+    fn set_cookies(
+        &self,
+        cookie_headers: &mut dyn Iterator<Item = &header::HeaderValue>,
+        url: &url::Url,
+    ) {
+        let path = url.path();
+        let sign_out = self.signing_out.load(Ordering::Acquire) > 0
+            && (path.ends_with("/api/auth/logout") || path.ends_with("/api/auth/logout-all"));
+        let mut kept = cookie_headers
+            .filter(|value| !(sign_out && value.as_bytes().starts_with(b"gelabber_session=")));
+        self.jar.set_cookies(&mut kept, url);
+    }
+
+    fn cookies(&self, url: &url::Url) -> Option<header::HeaderValue> {
+        self.jar.cookies(url)
+    }
+}
+
 impl Http {
     pub fn new(server: &str) -> Result<Self, ApiError> {
         let base = url::Url::parse(server).map_err(|e| ApiError::Transport(e.to_string()))?;
         let jar = Arc::new(reqwest::cookie::Jar::default());
+        let signing_out = Arc::new(AtomicUsize::new(0));
         let mut headers = header::HeaderMap::new();
         headers.insert(
             header::ACCEPT,
@@ -290,7 +351,10 @@ impl Http {
         );
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
-            .cookie_provider(jar.clone())
+            .cookie_provider(Arc::new(Cookies {
+                jar: jar.clone(),
+                signing_out: signing_out.clone(),
+            }))
             .default_headers(headers)
             .user_agent(user_agent)
             .timeout(REQUEST_TIMEOUT)
@@ -316,7 +380,10 @@ impl Http {
             csrf: Arc::new(RwLock::new(None)),
             clock_offset: Arc::new(AtomicI64::new(0)),
             unauthenticated: Arc::new(RwLock::new(None)),
+            server_version: Arc::new(RwLock::new(None)),
+            update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
+            signing_out,
         })
     }
 
@@ -359,11 +426,30 @@ impl Http {
     /// The session cookie's value, so the desktop app can keep the sign-in
     /// across restarts.
     pub fn session_cookie(&self) -> Option<String> {
-        self.cookie_header()?
-            .split("; ")
-            .find_map(|kv| kv.strip_prefix("gelabber_session="))
-            .filter(|v| !v.is_empty())
+        session_in(self.cookie_header().as_deref()).map(str::to_owned)
+    }
+
+    /// The `Cookie` header for a request to `url`, read from the jar once
+    /// and sent as it is (the jar is then not read again on the way), so
+    /// the session a 401 answers is known; `session` is one no longer in
+    /// the jar (an unconfirmed sign-out).
+    fn cookies_for(&self, url: &str, session: Option<&str>) -> Option<String> {
+        let jar = url::Url::parse(url)
+            .ok()
+            .and_then(|url| self.jar.cookies(&url))
+            .and_then(|v| v.to_str().ok().map(str::to_owned));
+        let Some(session) = session else { return jar };
+        // A Cookie header of our own replaces the jar's: its other cookies
+        // and `session`, never a session the jar took since, which the
+        // server would read first (GEL-482).
+        let mut cookies: Vec<String> = jar
+            .iter()
+            .flat_map(|jar| jar.split("; "))
+            .filter(|kv| !kv.starts_with("gelabber_session="))
             .map(str::to_owned)
+            .collect();
+        cookies.push(format!("gelabber_session={session}"));
+        Some(cookies.join("; "))
     }
 
     /// Puts a remembered session cookie back before the first request.
@@ -404,13 +490,44 @@ impl Http {
         *self.unauthenticated.write() = Some(hook);
     }
 
-    /// Runs the hook of [`Self::set_unauthenticated_hook`] (a 401 that did
-    /// not come over REST, e.g. on the gateway upgrade).
-    pub(crate) fn report_unauthenticated(&self) {
+    /// Runs the hook of [`Self::set_unauthenticated_hook`] for a 401 to a
+    /// request sent with the session cookie `sent` (also one that did not
+    /// come over REST, e.g. on the gateway upgrade). Only while that is
+    /// still the jar's session: a request sent before a sign-out, or
+    /// without a cookie meanwhile, says nothing about a session signed in
+    /// since (GEL-422).
+    pub(crate) fn report_unauthenticated(&self, sent: Option<&str>) {
+        if sent != self.session_cookie().as_deref() {
+            tracing::debug!("401 for an earlier session ignored");
+            return;
+        }
         let hook = self.unauthenticated.read().clone();
         if let Some(hook) = hook {
             hook();
         }
+    }
+
+    /// Called when the server answers `426 update_required`, on REST or on
+    /// the gateway upgrade.
+    pub fn set_update_required_hook(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        *self.update_required.write() = Some(hook);
+    }
+
+    /// Runs the hook of [`Self::set_update_required_hook`].
+    pub(crate) fn report_update_required(&self) {
+        let hook = self.update_required.read().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    /// The refusal, after the hook of [`Self::set_update_required_hook`]
+    /// ran for an `update_required`.
+    fn refused(&self, error: ApiError) -> ApiError {
+        if error.is_update_required() {
+            self.report_update_required();
+        }
+        error
     }
 
     pub async fn request<B: Serialize, T: DeserializeOwned>(
@@ -470,9 +587,9 @@ impl Http {
         }
         let mut retried = false;
         loop {
-            let mut req = self
-                .client
-                .request(method.clone(), self.url(&format!("/api{path}")));
+            let url = self.url(&format!("/api{path}"));
+            let cookies = self.cookies_for(&url, session);
+            let mut req = self.client.request(method.clone(), url);
             if write && let Some(token) = self.csrf.read().clone() {
                 req = req.header("X-CSRF-Token", token);
             }
@@ -482,11 +599,8 @@ impl Http {
             // The interface's language, as the browser sends its own: Klipy
             // picks the GIF locale from it.
             req = req.header(header::ACCEPT_LANGUAGE, accept_language());
-            if let Some(session) = session {
-                // A Cookie header of our own replaces the jar's: send both.
-                let jar = self.cookie_header().map(|c| format!("{c}; "));
-                let value = format!("{}gelabber_session={session}", jar.unwrap_or_default());
-                req = req.header(header::COOKIE, value);
+            if let Some(cookies) = &cookies {
+                req = req.header(header::COOKIE, cookies.as_str());
             }
             match &body {
                 Some(Body::Json(json)) => {
@@ -510,17 +624,14 @@ impl Http {
                 self.remember_csrf(&bytes);
                 return Ok(bytes.to_vec());
             }
-            let error = envelope(status, &bytes, wait);
+            let error = self.refused(envelope(status, &bytes, wait));
             if write && !retried && error.code() == "csrf_invalid" {
                 retried = true;
                 self.refresh_csrf().await?;
                 continue;
             }
             if error.is_unauthenticated() {
-                let hook = self.unauthenticated.read().clone();
-                if let Some(hook) = hook {
-                    hook();
-                }
+                self.report_unauthenticated(session_in(cookies.as_deref()));
             }
             *refusal = Some(bytes.to_vec());
             return Err(error);
@@ -669,58 +780,54 @@ impl Http {
         let status = res.status();
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
         if !status.is_success() {
-            return Err(envelope(status, &bytes, None));
+            return Err(self.refused(envelope(status, &bytes, None)));
         }
         let session: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|e| ApiError::Decode(format!("/auth/session: {e}")))?;
         if let Some(token) = session.get("csrf_token").and_then(|t| t.as_str()) {
             *self.csrf.write() = Some(token.to_owned());
         }
+        if let Some(version) = session.get("server_version").and_then(|v| v.as_str()) {
+            self.note_server_version(version);
+        }
         Ok(session)
     }
 
     /// Signs out on the server. The session cookie leaves the jar at once
     /// (so it is not kept across a restart either) and stays in memory only
-    /// until the server confirms; until then a retry, also a plain one,
-    /// repeats "everywhere" if that was asked for.
-    pub async fn sign_out(&self, everywhere: bool) -> Result<CsrfResponse, ApiError> {
+    /// until the server confirms; until then a retry sends it again.
+    pub async fn sign_out(&self) -> Result<CsrfResponse, ApiError> {
         let held = {
             let mut held = self.held.write();
-            let everywhere = everywhere || held.as_ref().is_some_and(|h| h.everywhere);
-            match self.session_cookie() {
-                Some(cookie) => {
-                    self.jar
-                        .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
-                    *held = Some(HeldSignOut { cookie, everywhere });
-                }
-                None => {
-                    if let Some(h) = held.as_mut() {
-                        h.everywhere = everywhere;
-                    }
-                }
+            if let Some(cookie) = self.session_cookie() {
+                self.jar
+                    .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
+                *held = Some(HeldSignOut { cookie });
             }
             held.clone()
         };
-        let everywhere = everywhere || held.as_ref().is_some_and(|h| h.everywhere);
-        let path = if everywhere {
-            "/auth/logout-all"
-        } else {
-            "/auth/logout"
-        };
+        let path = "/auth/logout";
         let cookie = held.as_ref().map(|h| h.cookie.as_str());
-        let bytes = self.execute_as(Method::POST, path, None, cookie).await?;
+        /// Counts the sign-out as on its way until it ends, however it ends.
+        struct OnItsWay<'a>(&'a AtomicUsize);
+        impl Drop for OnItsWay<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        let on_its_way = cookie.map(|_| {
+            self.signing_out.fetch_add(1, Ordering::AcqRel);
+            OnItsWay(&self.signing_out)
+        });
+        let bytes = self.execute_as(Method::POST, path, None, cookie).await;
+        drop(on_its_way);
+        let bytes = bytes?;
         let mut current = self.held.write();
         if current.as_ref().map(|h| &h.cookie) == held.as_ref().map(|h| &h.cookie) {
             *current = None;
         }
         drop(current);
         decode(path, &bytes)
-    }
-
-    /// Whether the sign-out the server has not confirmed yet ends every
-    /// session of the account (a retry repeats that variant).
-    pub fn unconfirmed_sign_out_everywhere(&self) -> bool {
-        self.held.read().as_ref().is_some_and(|h| h.everywhere)
     }
 
     /// A new sign-in: an old unconfirmed sign-out is not retried with it.
@@ -783,7 +890,7 @@ impl Http {
             bytes.extend_from_slice(&chunk);
         }
         if !status.is_success() {
-            return Err(envelope(status, &bytes, None));
+            return Err(self.refused(envelope(status, &bytes, None)));
         }
         Ok(bytes)
     }
@@ -801,14 +908,17 @@ impl Http {
     ) -> Result<u64, DownloadError> {
         use tokio::io::AsyncWriteExt;
 
-        let mut res = self
+        let url = self.url(path);
+        let cookies = self.cookies_for(&url, None);
+        let mut req = self
             .client
-            .get(self.url(path))
+            .get(url)
             // Large archives: no limit on the whole, only on silence.
-            .timeout(DOWNLOAD_TOTAL)
-            .send()
-            .await
-            .map_err(ApiError::from_reqwest)?;
+            .timeout(DOWNLOAD_TOTAL);
+        if let Some(cookies) = &cookies {
+            req = req.header(header::COOKIE, cookies.as_str());
+        }
+        let mut res = req.send().await.map_err(ApiError::from_reqwest)?;
         self.track_clock(&res);
         let status = res.status();
         if !status.is_success() {
@@ -820,9 +930,9 @@ impl Http {
                 }
                 body.extend_from_slice(&chunk);
             }
-            let error = envelope(status, &body, wait);
+            let error = self.refused(envelope(status, &body, wait));
             if error.is_unauthenticated() {
-                self.report_unauthenticated();
+                self.report_unauthenticated(session_in(cookies.as_deref()));
             }
             return Err(error.into());
         }
@@ -856,11 +966,32 @@ impl Http {
         if !bytes.windows(10).any(|w| w == b"csrf_token") {
             return;
         }
-        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes)
-            && let Some(token) = value.get("csrf_token").and_then(|t| t.as_str())
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            return;
+        };
+        if let Some(token) = value.get("csrf_token").and_then(|t| t.as_str())
             && !token.is_empty()
         {
             *self.csrf.write() = Some(token.to_owned());
+        }
+        // Session answers name the server's version (GEL-283).
+        if let Some(version) = value.get("server_version").and_then(|v| v.as_str()) {
+            self.note_server_version(version);
+        }
+    }
+
+    /// The version the server named last; `None` before it named one.
+    pub fn server_version(&self) -> Option<String> {
+        self.server_version.read().clone()
+    }
+
+    pub(crate) fn note_server_version(&self, version: &str) {
+        if version.trim().is_empty() {
+            return;
+        }
+        let mut current = self.server_version.write();
+        if current.as_deref() != Some(version) {
+            *current = Some(version.to_owned());
         }
     }
 
@@ -1128,6 +1259,91 @@ mod tests {
         (format!("http://{addr}"), seen)
     }
 
+    /// The session answer names the server's version (GEL-283); a server
+    /// from before v0.15 names none, and none is made up.
+    #[test]
+    fn the_session_answer_names_the_server_version() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let answer = |body: &'static str| {
+            move |_: &str| {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .into_bytes()
+            }
+        };
+        let (old, _) = serve(answer(r#"{"user":null,"csrf_token":"c","operator":false}"#));
+        let http = Http::new(&old).unwrap();
+        runtime.block_on(http.session()).unwrap();
+        assert_eq!(http.server_version(), None);
+        let (new, _) = serve(answer(
+            r#"{"user":null,"csrf_token":"c","operator":false,"server_version":"0.15.0"}"#,
+        ));
+        let http = Http::new(&new).unwrap();
+        runtime.block_on(http.session()).unwrap();
+        assert_eq!(http.server_version().as_deref(), Some("0.15.0"));
+        // Any other answer that carries a session, a sign-in say.
+        let (login, _) = serve(answer(
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1"}"#,
+        ));
+        let http = Http::new(&login).unwrap();
+        runtime
+            .block_on(http.request::<_, serde_json::Value>(
+                Method::POST,
+                "/auth/login",
+                Some(&serde_json::json!({})),
+            ))
+            .unwrap();
+        assert_eq!(http.server_version().as_deref(), Some("0.16.1"));
+    }
+
+    /// A server that no longer supports this version answers `426
+    /// update_required`: the hook runs once per refusal, on the session
+    /// check and on any other request, and the error reads as the code.
+    #[test]
+    fn update_required_runs_its_hook() {
+        use std::sync::atomic::AtomicUsize;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, _) = serve(|_| {
+            let body = r#"{"error":"update_required","message":"Diese Version der Gelabber-App ist zu alt für diesen Server."}"#;
+            format!(
+                "HTTP/1.1 426 Upgrade Required\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        });
+        let http = Http::new(&base).unwrap();
+        let refusals = Arc::new(AtomicUsize::new(0));
+        let count = refusals.clone();
+        http.set_update_required_hook(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let error = runtime.block_on(http.session()).unwrap_err();
+        assert!(error.is_update_required(), "{error:?}");
+        assert_eq!(refusals.load(Ordering::SeqCst), 1);
+        let error = runtime
+            .block_on(http.get::<serde_json::Value>("/users/me"))
+            .unwrap_err();
+        assert_eq!(error.code(), "update_required");
+        assert_eq!(
+            error.text(),
+            "Diese Version von Gelabber ist zu alt für diesen Server. Bitte lade die neue Version herunter."
+        );
+        assert_eq!(refusals.load(Ordering::SeqCst), 2);
+        // Other refusals leave it alone.
+        let (other, _) = serve(|_| {
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+        });
+        let http = Http::new(&other).unwrap();
+        let count = refusals.clone();
+        http.set_update_required_hook(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(runtime.block_on(http.session()).is_err());
+        assert_eq!(refusals.load(Ordering::SeqCst), 2);
+    }
+
     fn ok_body(len: usize) -> Vec<u8> {
         let mut out = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nContent-Length: {len}\r\n\r\n"
@@ -1192,14 +1408,44 @@ mod tests {
         assert!(api_seen.lock()[0].contains("gelabber_session=secret"));
     }
 
-    /// "Sign out everywhere" that the server did not confirm: the cookie is
-    /// gone from the jar at once, and the retry (the strip's plain one) is
-    /// again "everywhere", with the old session.
+    /// A sign-out sent with the jar's session ([`Http::logout`]) leaves
+    /// the clearing to the server's answer: the cookie goes (GEL-485).
     #[test]
-    fn an_unconfirmed_sign_out_everywhere_is_retried_as_one() {
+    fn a_plain_sign_out_takes_the_servers_clear() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let fail = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let failing = fail.clone();
+        let (base, _) = serve(|head| {
+            let (status, extra, body) = if head.starts_with("GET ") {
+                ("200 OK", "", r#"{"user":null,"csrf_token":"c"}"#)
+            } else {
+                (
+                    "200 OK",
+                    "Set-Cookie: gelabber_session=; Path=/; Max-Age=0\r\n",
+                    r#"{"csrf_token":"d"}"#,
+                )
+            };
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        });
+        let http = Http::new(&base).unwrap();
+        http.restore_session_cookie("a");
+        runtime.block_on(http.logout()).unwrap();
+        assert_eq!(http.session_cookie(), None);
+    }
+
+    /// A sign-out refused for its CSRF token is sent again, and account B
+    /// signed in meanwhile: the retry carries A's session alone, never B's,
+    /// which the server would read first and end, and the answer's clear of
+    /// the session cookie leaves B's in the jar (GEL-482).
+    #[test]
+    fn a_retried_sign_out_sends_only_its_own_session() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let http: Arc<parking_lot::Mutex<Option<Http>>> = Arc::default();
+        let next = http.clone();
+        let refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let once = refused.clone();
         let (base, seen) = serve(move |head| {
             let json = |status: &str, body: &str| {
                 format!(
@@ -1210,39 +1456,42 @@ mod tests {
             };
             if head.starts_with("GET ") {
                 json("200 OK", r#"{"user":null,"csrf_token":"c"}"#)
-            } else if failing.load(Ordering::SeqCst) {
-                json("503 Service Unavailable", r#"{"error":"internal"}"#)
+            } else if !once.swap(true, Ordering::SeqCst) {
+                // B signs in while A's sign-out is on its way.
+                if let Some(http) = next.lock().as_ref() {
+                    http.restore_session_cookie("b");
+                }
+                json("403 Forbidden", r#"{"error":"csrf_invalid","message":"x"}"#)
             } else {
-                json("200 OK", r#"{"csrf_token":"d"}"#)
+                // As the server answers a sign-out: the session cookie
+                // cleared, a new CSRF cookie.
+                let body = r#"{"csrf_token":"d"}"#;
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: gelabber_session=; Path=/; Max-Age=0\r\nSet-Cookie: gelabber_csrf=d; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .into_bytes()
             }
         });
-        let posts = || -> Vec<String> {
-            seen.lock()
-                .iter()
-                .filter(|h| h.starts_with("POST"))
-                .cloned()
-                .collect()
-        };
-        let http = Http::new(&base).unwrap();
-        http.restore_session_cookie("tok");
-        assert!(runtime.block_on(http.sign_out(true)).is_err());
-        assert!(http.unconfirmed_sign_out_everywhere());
-        assert!(!http.has_session_cookie());
-        assert_eq!(http.session_cookie(), None);
-        fail.store(false, Ordering::SeqCst);
-        runtime.block_on(http.sign_out(false)).unwrap();
-        let sent = posts();
-        assert_eq!(sent.len(), 2);
-        for head in &sent {
-            assert!(head.starts_with("POST /api/auth/logout-all "), "{head}");
-            assert!(head.contains("gelabber_session=tok"), "{head}");
+        let client = Http::new(&base).unwrap();
+        *http.lock() = Some(client.clone());
+        client.restore_session_cookie("a");
+        runtime.block_on(client.sign_out()).unwrap();
+        let posts: Vec<String> = seen
+            .lock()
+            .iter()
+            .filter(|h| h.starts_with("POST /api/auth/logout "))
+            .cloned()
+            .collect();
+        assert_eq!(posts.len(), 2, "{posts:?}");
+        for head in &posts {
+            assert!(head.contains("gelabber_session=a"), "{head}");
+            assert!(!head.contains("gelabber_session=b"), "{head}");
         }
-        // Confirmed: nothing is held any more.
-        assert!(!http.unconfirmed_sign_out_everywhere());
-        runtime.block_on(http.sign_out(false)).unwrap();
-        let last = posts().pop().unwrap();
-        assert!(last.starts_with("POST /api/auth/logout "), "{last}");
-        assert!(!last.contains("gelabber_session"), "{last}");
+        assert_eq!(client.session_cookie().as_deref(), Some("b"));
+        // The answer's other cookies are taken.
+        let jar = client.cookie_header().unwrap_or_default();
+        assert!(jar.contains("gelabber_csrf=d"), "{jar}");
     }
 
     #[test]

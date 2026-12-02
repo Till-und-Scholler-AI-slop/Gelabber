@@ -23,13 +23,13 @@ services:
     restart: unless-stopped
 
   web:
-    image: ${GELABBER_WEB_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/web:v0.14.1}
+    image: ${GELABBER_WEB_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/web:v0.15.0}
     pull_policy: missing
     build:
       context: ../../web
       dockerfile: Dockerfile
       tags:
-        - gelabber/web:v0.14.1
+        - gelabber/web:v0.15.0
     environment:
       # The same values as the API's: the app shell's Content-Security-Policy
       # allows uploads and attachments on this origin only (#288), or on the
@@ -62,13 +62,13 @@ services:
     restart: unless-stopped
 
   api:
-    image: ${GELABBER_API_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/api:v0.14.1}
+    image: ${GELABBER_API_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/api:v0.15.0}
     pull_policy: missing
     build:
       context: ../..
       dockerfile: backend/api/Dockerfile
       tags:
-        - gelabber/api:v0.14.1
+        - gelabber/api:v0.15.0
     environment:
       API_ADDR: 0.0.0.0:8080
       DATABASE_URL: postgres://${POSTGRES_USER:-gelabber}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see deploy/README.md)}@postgres:5432/${POSTGRES_DB:-gelabber}
@@ -171,13 +171,13 @@ services:
     restart: unless-stopped
 
   media:
-    image: ${GELABBER_MEDIA_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/media:v0.14.1}
+    image: ${GELABBER_MEDIA_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/media:v0.15.0}
     pull_policy: missing
     build:
       context: ../..
       dockerfile: backend/media/Dockerfile
       tags:
-        - gelabber/media:v0.14.1
+        - gelabber/media:v0.15.0
     environment:
       MEDIA_ADDR: 0.0.0.0:8081
       REDIS_URL: redis://redis:6379
@@ -187,6 +187,8 @@ services:
       MEDIA_WORKERS: ${MEDIA_WORKERS:-1}
       MEDIA_ICE_PORT_MAX: ${MEDIA_ICE_PORT_MAX:-10000}
       MEDIA_ADVERTISED_IP: ${MEDIA_ADVERTISED_IP:-127.0.0.1}
+      # on or off, see deploy/README.md ("Layer probe").
+      MEDIA_LAYER_PROBE: ${MEDIA_LAYER_PROBE:-on}
       # Empty: info.
       RUST_LOG: ${RUST_LOG:-}
     extra_hosts:

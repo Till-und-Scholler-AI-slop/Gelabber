@@ -48,9 +48,8 @@ The **shipped line** is the latest release tag on `main`.
   pushes and deletion. Nobody bypasses them, admins included. A new
   version branch name must match that pattern, or gets the same
   protection by hand before its first commit. There is no merge queue:
-  `ci.yml` does not run for one, so the ruleset
-  `Merge queue (version branches)` stays disabled unless its support comes
-  back first (GEL-362, GEL-474).
+  `ci.yml` does not run for one, so no ruleset adds one unless its support
+  comes back first (GEL-362, GEL-474).
 - **Merge and review:** a maintainer (write access or more) merges their own
   PR once `ci-ok` is green; no approval from the other maintainer is
   required. The maintainer reviews the change first, with AI if they
@@ -112,12 +111,22 @@ Rust workspace in `backend/` (`api`, `media`, `shared`), from `backend/`:
 - Tests run in the native toolchain image, as in CI. From the repo root, build
   it once with
   `docker build --target base --file backend/media/Dockerfile --tag gelabber-native-ci-toolchain:local .`,
-  then `sh backend/build/run-native-ci.sh test --locked --workspace --all-targets`
-  (CI runs the same binaries with `nextest run`, side by side).
+  install the pinned nextest once with
+  `sh .github/workflows/scripts/install-nextest.sh`, and run them as CI does:
+  `sh backend/build/run-native-ci.sh nextest run --locked --workspace --all-targets`
+  (one process per test, many side by side). Plain `test` in place of
+  `nextest run` works too but is several times slower: it runs three tests of
+  a binary at a time (`backend/.cargo/config.toml`), because sqlx's test
+  harness gives all tests of a binary 20 connections and more tests at once
+  time out on a loaded host (GEL-429).
   They need Postgres, Redis and MinIO plus `DATABASE_URL`, `REDIS_URL`,
   `MINIO_ENDPOINT`, `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` (values in
   `backend/api/.env.example`); storage and avatar tests fail without the MinIO
-  ones. The database role needs `CREATEDB` for `sqlx::test`.
+  ones. The database role needs `CREATEDB` for `sqlx::test`. Runs at the same
+  time (other worktrees or agents) each need their own Postgres server: a
+  test's database is named after the test alone, so a second run of the same
+  test drops the first one's database, whatever database `DATABASE_URL`
+  names (skill `test-services`).
 
 Deployment tests need the PyYAML that `deploy/compose/tests/requirements.txt`
 pins, installed with a Python that has `pip` (Debian's needs `python3-pip`):
@@ -188,7 +197,10 @@ minor version the development line ships, N-1 the one before it. Before
   minor version are not supported. The apps follow the newest release (the
   Windows app updates itself every 6 hours, Arch gets it with
   `pacman -Syu`), and every server's download links point there, so a
-  server stays at most one minor version behind the newest release.
+  server stays at most one minor version behind the newest release. The
+  server answers an app older than N-1 with `426 update_required`
+  (`backend/api/src/client_version.rs`), from the version in its
+  `User-Agent`; the window moves with the version bump by itself.
 - **Server upgrades** are supported from N-1 in one step. An operator on an
   older version upgrades through each minor version in between
   (`deploy/README.md`, "Supported upgrades").

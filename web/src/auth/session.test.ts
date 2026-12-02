@@ -22,8 +22,8 @@ import {
   ensureSession,
   login,
   logout,
-  logoutEverywhere,
   loggedOutOnPurpose,
+  noteSessionEnd,
   OIDC_LEAVING_MS,
   oidcPending,
   register,
@@ -32,6 +32,7 @@ import {
   resetPassword,
   resetSessionForTests,
   retrySession,
+  sessionEndReason,
   sessionRetryDelay,
   setPassword,
   signInMethods,
@@ -224,6 +225,17 @@ describe("session store", () => {
     );
     expect(calls).toEqual(["GET /api/auth/session"]);
     expect(useSessionProblems.getState().retryAt).toBeNull();
+  });
+
+  it("keeps why the server ended the session until the next sign-in (GEL-83)", async () => {
+    noteSessionEnd("password_changed");
+    expect(sessionEndReason()).toBe("password_changed");
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
+    });
+    await login("ada@example.com", "password123");
+    // A later end the gateway does not explain is an expiry again.
+    expect(sessionEndReason()).toBeNull();
   });
 
   it("login flips the store before the caller continues", async () => {
@@ -428,25 +440,6 @@ describe("session store", () => {
     release?.();
     await done;
     expect(getCsrfToken()).toBe("c4");
-  });
-
-  it("logoutEverywhere ends this tab at once and asks the server to end all", async () => {
-    const calls = fakeApi({
-      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
-      "POST /api/auth/logout-all": () => json(200, { csrf_token: "c5" }),
-    });
-    await login("ada@example.com", "password123");
-
-    const done = logoutEverywhere();
-    expect(useSession.getState()).toEqual({
-      status: "anonymous",
-      user: null,
-      operator: false,
-    });
-    await done;
-    expect(calls).toContain("POST /api/auth/logout-all");
-    expect(getCsrfToken()).toBe("c5");
-    expect(useSessionProblems.getState().logout).toBeNull();
   });
 
   it("deleteAccount signs this tab out once the server deleted it", async () => {

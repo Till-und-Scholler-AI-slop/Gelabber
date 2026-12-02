@@ -50,9 +50,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Line tables keep backtraces; full debug info made the target directory
-  # and its cache about a third larger.
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # No debug info, as in ci.yml (GEL-477). Build scripts get none either, so
+  # `cargo test --test <name>` reuses the units of `cargo test`.
+  CARGO_PROFILE_DEV_DEBUG: "0"
   RELEASE_TAG: ${{ inputs.release_tag }}
   CANDIDATE: ${{ inputs.candidate }}
 
@@ -294,9 +294,6 @@ jobs:
     timeout-minutes: 60
     env:
       GELABBER_LIBWEBRTC_DIR: /mnt/libwebrtc-package
-      # Build scripts get debug info too; otherwise `cargo test --test <name>`
-      # rebuilds quote/syn and a second mediasoup worker (~6 min).
-      CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -784,14 +781,37 @@ jobs:
           cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --test mediasoup_loopback --test screen_capture -- --nocapture --test-threads=1
           exit 0
 
+      - name: Install cargo-nextest
+        if: ${{ !cancelled() && inputs.release_tag == '' && steps.toolchain.outcome == 'success' }}
+        shell: bash
+        run: .github/workflows/scripts/install-nextest.sh
+
       # The UI's platform tests (tray, toasts, push-to-talk hook, paths) on the
       # system they are written for; no GPU, no core. Without `media`, the call
       # crate's test of a call without the core compiles here, and nowhere else.
+      # Profile ci ends a hung test and retries a failed one (GEL-497).
       - name: Platform tests of the app
         if: ${{ !cancelled() && inputs.release_tag == '' && steps.toolchain.outcome == 'success' }}
         timeout-minutes: 30
         run: |
-          cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib -- platform:: tests::without_the_core_a_call_says_why --test-threads=1
+          cargo nextest run --profile ci --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-fail-fast --test-threads 1 platform:: tests::without_the_core_a_call_says_why
+
+      - name: Flaky tests
+        if: ${{ !cancelled() && inputs.release_tag == '' }}
+        env:
+          JOB_LABEL: Native core and app (Windows x64)
+          # A panic message's non-ASCII would not fit Windows' cp1252 stdout.
+          PYTHONUTF8: "1"
+        run: python .github/workflows/scripts/flaky_tests.py summary desktop/target/nextest/ci/junit.xml
+
+      - name: Upload the test report
+        if: ${{ !cancelled() && inputs.release_tag == '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-desktop-windows
+          path: desktop/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
       # The core alone: with the app, features unify and the worker rebuilds.
       # The empty core directory keeps the build scripts from compiling the C++ again.

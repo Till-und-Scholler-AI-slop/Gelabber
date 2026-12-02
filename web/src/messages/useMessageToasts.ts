@@ -54,13 +54,13 @@ import { useMessageToasts } from "./toasts.ts";
 import type { Message } from "./types.ts";
 import { isMessage } from "../api/wire.ts";
 import { asGif } from "./types.ts";
-import { asSystem, systemText } from "./system.ts";
+import { announcedElsewhere } from "../pwa/notifiers.ts";
 
 /** The new message of a create event; the message cache reports a malformed
  *  one, and no toast shows for it. */
 function asCreated(delta: unknown): Message | null {
   if (!isMessage(delta)) return null;
-  return { ...delta, gif: asGif(delta.gif), system: asSystem(delta.system) };
+  return { ...delta, gif: asGif(delta.gif) };
 }
 
 /** Where a toast says the message landed. */
@@ -197,14 +197,11 @@ export function useMessageToastsBridge(): void {
       });
       if (!decision.toast && !decision.desktop) return;
       const label = channelLabel(client, userId, generation, event, dm);
-      const system = asSystem(message.system);
       const preview = previewText(
-        system
-          ? systemText(system, message.author.name)
-          : readableMentions(
-              plainText(message.content),
-              conversationMembers(client, userId, generation, event, dm),
-            ),
+        readableMentions(
+          plainText(message.content),
+          conversationMembers(client, userId, generation, event, dm),
+        ),
         message.attachments.length > 0,
         Boolean(message.gif),
       );
@@ -221,7 +218,12 @@ export function useMessageToastsBridge(): void {
         });
       const now = Date.now();
       const pacing = deliveries.current!.pacing;
-      if (decision.desktop && pacing.take(event.c, now)) {
+      // Shown in front by another client, or the desktop app announces it.
+      if (
+        decision.desktop &&
+        !announcedElsewhere(event.c) &&
+        pacing.take(event.c, now)
+      ) {
         const channelId = event.c;
         void showMessageNotification(
           {

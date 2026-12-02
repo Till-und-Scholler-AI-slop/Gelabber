@@ -5,12 +5,13 @@ import { BlockedArea } from "../blocks/BlockedArea.tsx";
 import { FeedbackArea } from "../feedback/FeedbackArea.tsx";
 import { MessageAlertSettings } from "../components/MessageAlertSettings.tsx";
 import { NotificationPrivacySetting } from "../components/NotificationPrivacy.tsx";
+import { PresenceSetting } from "../components/PresenceSetting.tsx";
 import { InstallApp } from "../pwa/InstallApp.tsx";
 import { ThemesPanel } from "../theme/ThemesPanel.tsx";
 import { DiagnosticsSection } from "../voice/DiagnosticsSection.tsx";
 import { MediaSettingsForm } from "../voice/VoiceSettings.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
-import { ProfileArea, ProfileCardArea } from "./ProfilePage.tsx";
+import { ProfileArea } from "./ProfilePage.tsx";
 import { SecurityArea } from "./SecurityArea.tsx";
 import type { SettingsArea } from "./settingsAreas.ts";
 
@@ -18,8 +19,6 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
   switch (area) {
     case "profil":
       return <ProfileArea />;
-    case "profilkarte":
-      return <ProfileCardArea />;
     case "konto":
       return <SecurityArea />;
     case "blockiert":
@@ -44,6 +43,7 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
         <>
           <MessageAlertSettings />
           <NotificationPrivacySetting />
+          <PresenceSetting />
         </>
       );
     case "app":

@@ -205,6 +205,9 @@ pub struct CallState {
     pub channel: Option<Uuid>,
     pub muted: bool,
     pub deafened: bool,
+    /// The microphone choice under deafen: what undeafening returns to, and
+    /// what the next call starts with (GEL-114). Without deafen it is `muted`.
+    pub pre_deafen_muted: bool,
     pub camera: bool,
     pub live: bool,
     /// The own Live sends application sound.
@@ -314,6 +317,11 @@ pub struct CallSettings {
     pub gate_auto: bool,
     /// The threshold without `gate_auto`, in dB (-80..0).
     pub gate_threshold_db: f64,
+    /// How a call joined from outside one starts (GEL-114): the microphone
+    /// choice, kept apart from deafen as [`CallState::pre_deafen_muted`],
+    /// and the headset.
+    pub join_muted: bool,
+    pub join_deafened: bool,
 }
 
 impl Default for CallSettings {
@@ -345,6 +353,8 @@ impl Default for CallSettings {
             ptt_release_delay_ms: ptt::RELEASE_DELAY_DEFAULT_MS,
             gate_auto: true,
             gate_threshold_db: logic::GATE_THRESHOLD_DEFAULT,
+            join_muted: false,
+            join_deafened: false,
         }
     }
 }
@@ -418,6 +428,8 @@ pub(crate) struct Inner {
     #[cfg(feature = "testing")]
     joins: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
+    last_join: Mutex<Option<(Uuid, Uuid, bool)>>,
+    #[cfg(feature = "testing")]
     refreshes: std::sync::atomic::AtomicU64,
     runtime: OnceLock<tokio::runtime::Runtime>,
     #[cfg(feature = "media")]
@@ -476,8 +488,12 @@ impl Inner {
     }
 
     pub(crate) fn play(&self, sound: Sound, remote: Option<bool>) {
-        let settings = self.settings.read().sounds();
-        self.player.play(synth::Cue::of(sound), remote, settings);
+        let (settings, device) = {
+            let settings = self.settings.read();
+            (settings.sounds(), settings.output.clone())
+        };
+        self.player
+            .play(synth::Cue::of(sound), remote, settings, &device);
     }
 
     pub(crate) fn set_sounds_deafened(&self, deafened: bool) {
@@ -650,6 +666,8 @@ impl Call {
                 #[cfg(feature = "testing")]
                 joins: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
+                last_join: Mutex::new(None),
+                #[cfg(feature = "testing")]
                 refreshes: std::sync::atomic::AtomicU64::new(0),
                 runtime: OnceLock::new(),
                 #[cfg(feature = "media")]
@@ -717,18 +735,33 @@ impl Call {
     }
 
     /// Joins (or moves to) a voice channel: the gateway seat at once, the
-    /// media connection in the background.
+    /// media connection in the background. From outside a call it starts
+    /// with the settings' `join_muted`/`join_deafened`; a move keeps the
+    /// call's.
     pub fn join(&self, server: Uuid, channel: Uuid) {
+        self.join_as(server, channel, false);
+    }
+
+    /// [`Self::join`], with the microphone closed when it starts a call
+    /// ("Zuschauen" from outside one, GEL-114); a move keeps the call's.
+    pub fn join_muted(&self, server: Uuid, channel: Uuid) {
+        self.join_as(server, channel, true);
+    }
+
+    fn join_as(&self, server: Uuid, channel: Uuid, mute: bool) {
         #[cfg(feature = "testing")]
-        self.inner.joins.fetch_add(1, Ordering::AcqRel);
+        {
+            self.inner.joins.fetch_add(1, Ordering::AcqRel);
+            *self.inner.last_join.lock() = Some((server, channel, mute));
+        }
         #[cfg(feature = "media")]
         {
-            media::join(&self.inner, server, channel);
+            media::join(&self.inner, server, channel, mute);
             self.sync_push_to_talk();
         }
         #[cfg(not(feature = "media"))]
         {
-            let _ = (server, channel);
+            let _ = (server, channel, mute);
             self.inner
                 .write(|s| s.status = CallStatus::Failed(logic::no_media_core().into()));
             self.inner.notify(logic::no_media_core());
@@ -770,6 +803,13 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn join_attempts(&self) -> u64 {
         self.inner.joins.load(Ordering::Acquire)
+    }
+
+    /// Tests: the last join's channel, and whether it closed the microphone
+    /// ([`Self::join_muted`]).
+    #[cfg(feature = "testing")]
+    pub fn last_join(&self) -> Option<(Uuid, Uuid, bool)> {
+        *self.inner.last_join.lock()
     }
 
     /// Tests: how often [`Self::refresh_devices`] was called.
@@ -924,6 +964,19 @@ impl Call {
         self.volumes_changed();
     }
 
+    /// The volume the media core plays `user`'s voice at (1.0 = 100 %, 0
+    /// when muted for me or deafened), once their voice is received here:
+    /// where [`Self::set_volume`] and [`Self::set_user_muted`] arrive.
+    pub fn voice_volume(&self, user: Uuid) -> Option<f64> {
+        #[cfg(feature = "media")]
+        return media::voice_volume(&self.inner, user);
+        #[cfg(not(feature = "media"))]
+        {
+            let _ = user;
+            None
+        }
+    }
+
     /// Every person's level, to keep across starts.
     pub fn volumes(&self) -> HashMap<Uuid, UserVolume> {
         self.inner.volumes.lock().clone()
@@ -1033,7 +1086,7 @@ impl Call {
             };
             self.inner
                 .player
-                .play(synth::Cue::Message, Some(false), message);
+                .play(synth::Cue::Message, Some(false), message, &settings.output);
             return;
         }
         // The test tone ("Testton abspielen") is not an event of a call.
@@ -1161,6 +1214,23 @@ mod tests {
         assert_eq!(call.video_request(key), None);
         call.request_video(key, 640, 360, 30);
         assert_eq!(call.video_request(key), Some((640, 360, 30)));
+    }
+
+    /// Cues, the settings' test sound and the message sound included, go
+    /// to the output device chosen for calls (GEL-117).
+    #[test]
+    fn sounds_play_on_the_output_device_of_calls() {
+        let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
+        call.play_sound(Sound::JoinSelf);
+        call.set_output(Some("USB Headset".into()));
+        call.play_sound(Sound::JoinSelf);
+        call.play_sound(Sound::Message);
+        call.inner.play(Sound::JoinOther, None);
+        assert_eq!(
+            call.inner.player.played_on(),
+            ["", "USB Headset", "USB Headset", "USB Headset"]
+        );
+        call.inner.stop_sounds();
     }
 
     #[test]

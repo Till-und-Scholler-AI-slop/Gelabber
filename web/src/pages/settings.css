@@ -96,7 +96,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-/* One width for every area, and one measure for rows and forms. Profilkarte
+/* One width for every area, and one measure for rows and forms. Profil
    and Themes give the rest to their previews. */
 .settings-area {
   --settings-measure: 720px;
@@ -107,12 +107,16 @@
 }
 /* No specificity, so narrower forms (.settings-form) keep
    their own width inside the measure. */
-:where(.settings-area:not(.settings-area--profilkarte, .settings-area--themes))
-  > * {
+:where(.settings-area:not(.settings-area--profil, .settings-area--themes)) > * {
   max-width: var(--settings-measure);
 }
 .settings-area-heading {
   margin-bottom: 24px;
+}
+/* Below the profile editor, as wide as its form. */
+.settings-area--profil > .friend-code {
+  max-width: 560px;
+  margin-top: 40px;
 }
 .settings-area-title {
   display: flex;
@@ -761,6 +765,9 @@
 }
 .settings-action-section > .settings-group-title {
   margin-bottom: 4px;
+}
+.settings-action-section > .settings-group-title + .settings-hint {
+  margin-bottom: 8px;
 }
 .settings-action-list {
   border-top: 1px solid var(--lr-border);

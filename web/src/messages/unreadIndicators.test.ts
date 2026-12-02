@@ -42,6 +42,40 @@ describe("unread indicators", () => {
     expect(unreadMark([], null, 0)).toEqual({ count: 0, any: false });
   });
 
+  it("leaves a channel on only mentions out unless it has one", () => {
+    const quiet = {
+      channel_id: "quiet",
+      server_id: "s",
+      unread_count: 3,
+      mention_count: 0,
+      level: "mentions" as const,
+    };
+    expect(unreadMark([quiet], null, 0)).toEqual({ count: 0, any: false });
+    expect(unreadMark([{ ...quiet, mention_count: 1 }], null, 0)).toEqual({
+      count: 1,
+      any: true,
+    });
+    // A DM on only mentions still counts: every DM message is for the user.
+    expect(
+      unreadMark([{ ...quiet, channel_id: "dm", server_id: null }], null, 0),
+    ).toEqual({ count: 3, any: true });
+  });
+
+  it("counts the mentions of a muted DM", () => {
+    const dm = {
+      channel_id: "dm",
+      server_id: null,
+      unread_count: 4,
+      mention_count: 1,
+      muted: true,
+    };
+    expect(unreadMark([dm], null, 0)).toEqual({ count: 1, any: true });
+    expect(unreadMark([{ ...dm, mention_count: 0 }], null, 0)).toEqual({
+      count: 0,
+      any: false,
+    });
+  });
+
   it("formats the tab title", () => {
     const mark = (count: number) => ({ count, any: count > 0 });
     expect(titleWith("Gelabber", mark(0))).toBe("Gelabber");

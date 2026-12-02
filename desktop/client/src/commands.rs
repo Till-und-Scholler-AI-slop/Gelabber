@@ -12,13 +12,13 @@ use uuid::Uuid;
 
 use crate::Client;
 use crate::api::HistoryQuery;
-use crate::gateway::{Gateway, GatewayEvent, GatewayStatus};
+use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::http::ApiError;
 use crate::models::*;
 use crate::presence;
 use crate::store::{
-    Notice, OpState, OutgoingFile, PAGE_SIZE, PendingMessage, SendStage, Session, State, View,
-    VoiceSelf,
+    Notice, OpState, OutgoingFile, PAGE_SIZE, PendingMessage, SendStage, Session, SessionEnd,
+    State, View, VoiceSelf,
 };
 
 /// Session check retries while the server is unreachable (`session.ts`).
@@ -276,18 +276,8 @@ impl Client {
     }
 
     /// Optimistic like the web: signed out at once, then the server is
-    /// told. Op key `logout` reports the server's answer; until it confirms,
-    /// this repeats a failed [`Self::logout_all`].
+    /// told. Op key `logout` reports the server's answer.
     pub fn logout(&self) {
-        self.sign_out(false);
-    }
-
-    /// Ends every session of the account. Op key `logout`.
-    pub fn logout_all(&self) {
-        self.sign_out(true);
-    }
-
-    fn sign_out(&self, everywhere: bool) {
         let this = self.clone();
         self.spawn(async move {
             this.stop_typing();
@@ -297,24 +287,34 @@ impl Client {
                 s.session = Session::Anonymous;
             });
             let http = this.http().clone();
-            this.op("logout", async move { http.sign_out(everywhere).await })
+            this.op("logout", async move { http.sign_out().await })
                 .await;
         });
     }
 
     /// A `401 unauthenticated` anywhere: the session ended on the server.
+    /// The HTTP layer reports only a 401 to the session in its jar; the
+    /// epoch, read now, also keeps out an account signed in before the
+    /// task runs.
     pub(crate) fn signed_out_by_server(&self) {
         let this = self.clone();
-        self.runtime().spawn(async move {
+        let epoch = self.epoch();
+        // Counted in `busy` like other work, and repainted when done.
+        self.spawn(async move {
             // A deletion on its way ends the session itself, and says so.
             let deleting =
                 this.with_state(|s| matches!(s.op("delete_account"), Some(OpState::Pending)));
             if !deleting && this.with_state(|s| matches!(s.session, Session::Authenticated(_))) {
+                if this.epoch() != epoch {
+                    return;
+                }
                 this.stop_gateway();
-                this.write(|s| {
+                this.write_in(epoch, |s| {
+                    // What the gateway said, else it expired (GEL-83).
+                    let why = s.session_end_said.take().unwrap_or(SessionEnd::Expired);
                     s.reset_account();
                     s.session = Session::Anonymous;
-                    s.session_expired = true;
+                    s.session_ended = Some(why);
                 });
             }
         });
@@ -460,11 +460,26 @@ impl Client {
         }
     }
 
+    /// Reads a server's detail. Reads of one server can overlap (the
+    /// gateway reads every loaded server after it connects, each write
+    /// reads its server again): an answer that arrives after the answer of
+    /// a read sent later is older than that one and is dropped, so a read
+    /// that left before a delete was saved does not bring the deleted row
+    /// back (GEL-469).
     async fn reload_server(&self, id: Uuid) -> Result<(), ApiError> {
         let epoch = self.epoch();
+        let sent = self.write(|s| {
+            s.server_reads_sent += 1;
+            s.server_reads_sent
+        });
         match self.http().server(id).await {
             Ok(detail) => {
                 self.write_in(epoch, |s| {
+                    let written = s.server_read_written.entry(id).or_default();
+                    if *written >= sent {
+                        return;
+                    }
+                    *written = sent;
                     if let Some(entry) = s.servers.iter_mut().find(|v| v.id == id) {
                         *entry = detail.server.clone();
                     }
@@ -486,6 +501,8 @@ impl Client {
                         entry.blocked = true;
                     }
                     s.server_details.remove(&id);
+                    // Reads sent before must not put the detail back.
+                    s.server_read_written.insert(id, s.server_reads_sent);
                 });
                 self.sync_topics();
                 Err(e)
@@ -982,10 +999,11 @@ impl Client {
                 let request = self
                     .write_in(epoch, |s| {
                         s.apply_message(message);
-                        s.dm(channel).is_some_and(|d| d.request.is_some())
+                        s.count_request_send(channel)
                     })
                     .unwrap_or(false);
-                // A message request counts down what may still go (#563).
+                // A message request counts down what may still go (#563):
+                // the store did at once, the fetch confirms it.
                 if request {
                     self.load_dm(channel);
                 }
@@ -1000,16 +1018,28 @@ impl Client {
                     self.blocks_changed();
                 }
             }
-            Err((stage, error)) => self.update_pending(epoch, channel, nonce, |row| {
-                row.stage = stage;
-                row.uncertain = crate::store::send_uncertain(stage, &error);
-                // These ids may be taken (a lost bind) or were turned down:
-                // a retry uploads the files again.
-                if row.uncertain || crate::store::rejected_uploads(&error).is_some() {
-                    row.uploaded.clear();
+            Err((stage, error)) => {
+                let uncertain = crate::store::send_uncertain(stage, &error);
+                self.update_pending(epoch, channel, nonce, |row| {
+                    row.stage = stage;
+                    row.uncertain = uncertain;
+                    // These ids may be taken (a lost bind) or were turned
+                    // down: a retry uploads the files again.
+                    if row.uncertain || crate::store::rejected_uploads(&error).is_some() {
+                        row.uploaded.clear();
+                    }
+                    row.failed = Some(error);
+                });
+                // The server may have taken it and counted it against a
+                // message request (#563): the DM's fetch says.
+                let request = uncertain
+                    && self.with_state(|s| {
+                        s.epoch() == epoch && s.dm(channel).is_some_and(|d| d.request.is_some())
+                    });
+                if request {
+                    self.load_dm(channel);
                 }
-                row.failed = Some(error);
-            }),
+            }
         }
     }
 
@@ -1187,40 +1217,48 @@ impl Client {
         });
     }
 
-    /// "Als gelesen markieren" on one conversation (a row menu, the
-    /// notification dialog): op key `read:<id>`, whose failure is a toast,
-    /// as the web's `notifyError` there. Reading it marks it by itself.
+    /// "Als gelesen markieren" on one conversation (a row menu): op key
+    /// `read:<id>`, whose failure is a toast, as the web's `notifyError`
+    /// there. Reading it marks it by itself.
     pub fn mark_conversation_read(&self, channel: Uuid) {
-        let http = self.http().clone();
-        self.run(
-            format!("read:{channel}"),
-            async move { http.mark_read(channel, None).await },
-            move |s, row| {
-                s.apply_read_states(vec![row]);
-                if s.channels.contains_key(&channel) {
-                    s.channel_mut(channel).read_failed = false;
-                }
-            },
-        );
+        self.mark_target_read(format!("read:{channel}"), ReadTarget::Conversation(channel));
     }
 
     /// "Als gelesen markieren" on a server.
     pub fn mark_server_read(&self, server: Uuid) {
-        let http = self.http().clone();
-        self.run(
-            format!("read:{server}"),
-            async move { http.mark_server_read(server).await },
-            |s, rows| s.apply_read_states(rows),
-        );
+        self.mark_target_read(format!("read:{server}"), ReadTarget::Server(server));
     }
 
     pub fn mark_all_read(&self, scope: ReadScope) {
+        self.mark_target_read("read_all", ReadTarget::All(scope));
+    }
+
+    /// Marks `target` read under the op key `op`: the notification dialog
+    /// uses one without a toast and shows the failure itself.
+    pub fn mark_target_read(&self, op: impl Into<String>, target: ReadTarget) {
         let http = self.http().clone();
-        self.run(
-            "read_all",
-            async move { http.mark_all_read(scope).await },
-            |s, rows| s.apply_read_states(rows),
-        );
+        match target {
+            ReadTarget::Conversation(channel) => self.run(
+                op,
+                async move { http.mark_read(channel, None).await },
+                move |s, row| {
+                    s.apply_read_states(vec![row]);
+                    if s.channels.contains_key(&channel) {
+                        s.channel_mut(channel).read_failed = false;
+                    }
+                },
+            ),
+            ReadTarget::Server(server) => self.run(
+                op,
+                async move { http.mark_server_read(server).await },
+                |s, rows| s.apply_read_states(rows),
+            ),
+            ReadTarget::All(scope) => self.run(
+                op,
+                async move { http.mark_all_read(scope).await },
+                |s, rows| s.apply_read_states(rows),
+            ),
+        }
     }
 
     // ------------------------------------------------------------------ DMs
@@ -1332,15 +1370,40 @@ impl Client {
     }
 
     fn update_front(&self, focused: bool) {
-        let front = {
+        {
             let mut local = self.inner.local.lock();
-            let front = focused && !local.presence.window_idle(Instant::now());
-            let changed = local.in_front != front;
-            local.in_front = front;
-            changed.then_some(front)
+            local.in_front = focused && !local.presence.window_idle(Instant::now());
+        }
+        self.sync_focus();
+    }
+
+    /// Whether the app shows system notifications for messages (its
+    /// setting): while it does, the account's browser tabs leave them to it
+    /// (GEL-125).
+    pub fn set_notifies(&self, on: bool) {
+        self.inner.local.lock().notifies = on;
+        self.sync_focus();
+    }
+
+    /// Hands the gateway the focus claim when it changed: in front, the
+    /// conversation shown, notifications on (GEL-125).
+    fn sync_focus(&self) {
+        let channel = self.with_state(|s| s.view.channel);
+        let claim = {
+            let mut local = self.inner.local.lock();
+            let claim = FocusClaim {
+                on: local.in_front,
+                channel,
+                notifies: local.notifies,
+            };
+            if local.claimed == Some(claim) {
+                return;
+            }
+            local.claimed = Some(claim);
+            claim
         };
-        if let (Some(front), Some(gateway)) = (front, self.gateway()) {
-            gateway.set_focus(front);
+        if let Some(gateway) = self.gateway() {
+            gateway.set_focus(claim);
         }
     }
 
@@ -1403,17 +1466,16 @@ impl Client {
         self.voice_join_flags(server, channel, None);
     }
 
-    /// [`Self::voice_join`] with the mute and deafen flags to take into the
-    /// channel; `None` keeps the current ones.
+    /// [`Self::voice_join`] with the flags to take into the channel: the
+    /// mute choice (which undeafening returns to) and deafen; `None` keeps
+    /// the current ones.
     pub fn voice_join_flags(&self, server: Uuid, channel: Uuid, flags: Option<(bool, bool)>) {
         self.voice_queue(move |this| {
             let mut current = this.with_state(|s| s.voice_self);
             if let Some((muted, deafened)) = flags {
                 current.muted = muted || deafened;
                 current.deafened = deafened;
-                if !deafened {
-                    this.inner.local.lock().muted_before_deafen = muted;
-                }
+                this.inner.local.lock().muted_before_deafen = muted;
             }
             if let (Some(s), Some(c)) = (current.server, current.channel)
                 && (s, c) != (server, channel)
@@ -1680,13 +1742,70 @@ impl Client {
 
     /// "Alle Mitglieder": the members' permissions, one op per write so
     /// quick toggles each get their own answer. Op key
-    /// `server_update:<id>:<seq>`.
+    /// `member_permissions:<id>:<seq>`; see
+    /// [`Self::member_permissions_answered`].
     pub fn update_member_permissions(&self, id: Uuid, permissions: Vec<Permission>, seq: u64) {
         let patch = ServerPatch {
             name: None,
             member_permissions: Some(permissions),
         };
-        self.server_update(format!("server_update:{id}:{seq}"), id, patch);
+        let http = self.http().clone();
+        let op = format!("member_permissions:{id}:{seq}");
+        let epoch = self.write(|s| {
+            s.ops.insert(op, OpState::Pending);
+            s.epoch
+        });
+        let this = self.clone();
+        self.spawn(async move {
+            let result = http.update_server(id, &patch).await;
+            if this.epoch() != epoch {
+                return;
+            }
+            let result = result.map(|server| {
+                this.write_in(epoch, |s| apply_server(s, id, server));
+            });
+            this.member_permissions_answered(id, seq, result);
+        });
+    }
+
+    /// An "Alle Mitglieder" write answered, also for the pages' tests: its
+    /// op, and for a refusal the error toast's notice, unless a newer write
+    /// of the server's member permissions was taken already. Each write
+    /// sends the whole list, so the newer one holds this one's change
+    /// (GEL-452). A write whose outcome is unknown always gets its notice:
+    /// the server may still apply it after the newer one. The client says
+    /// it, not the roles panel, which a refusal after the page was left
+    /// would no longer reach.
+    pub fn member_permissions_answered(
+        &self,
+        server: Uuid,
+        seq: u64,
+        result: Result<(), ApiError>,
+    ) {
+        let op = format!("member_permissions:{server}:{seq}");
+        match result {
+            Ok(()) => self.write(|s| {
+                let taken = s.member_permissions_taken.entry(server).or_default();
+                *taken = (*taken).max(seq);
+                s.ops.insert(op, OpState::Done);
+            }),
+            Err(error) => {
+                let moot = !error.outcome_unknown()
+                    && self.with_state(|s| {
+                        s.member_permissions_taken
+                            .get(&server)
+                            .is_some_and(|taken| *taken > seq)
+                    });
+                if moot {
+                    self.write(|s| {
+                        *s.failures.entry(op.clone()).or_default() += 1;
+                        s.ops.insert(op, OpState::Failed(error));
+                    });
+                } else {
+                    self.fail_op(&op, error);
+                }
+            }
+        }
     }
 
     fn server_update(&self, op: String, id: Uuid, patch: ServerPatch) {
@@ -1694,14 +1813,7 @@ impl Client {
         self.run(
             op,
             async move { http.update_server(id, &patch).await },
-            move |s, server| {
-                if let Some(entry) = s.servers.iter_mut().find(|v| v.id == id) {
-                    *entry = server.clone();
-                }
-                if let Some(detail) = s.server_details.get_mut(&id) {
-                    detail.server = server;
-                }
-            },
+            move |s, server| apply_server(s, id, server),
         );
     }
 
@@ -1741,6 +1853,7 @@ impl Client {
     }
 
     /// Changes on a server, then its detail is fetched again. Op key `op`.
+    /// A refusal for a role deleted in the meantime reads it again as well.
     pub fn server_change<T, F>(&self, op: impl Into<String>, server: Uuid, work: F)
     where
         T: Send + 'static,
@@ -1749,10 +1862,24 @@ impl Client {
         let this = self.clone();
         let op = op.into();
         self.spawn(async move {
-            if this.op(&op, work).await.is_some() {
+            if this.op(&op, work).await.is_some() || this.failed_on_stale_roles(&op) {
                 let _ = this.reload_server(server).await;
             }
         });
+    }
+
+    /// Whether the op `key` failed because one of the roles it sent no
+    /// longer exists: another admin deleted it before this client heard of
+    /// it, and the server's roles are read again (GEL-135).
+    fn failed_on_stale_roles(&self, key: &str) -> bool {
+        self.with_state(|s| {
+            matches!(
+                s.op(key),
+                Some(OpState::Failed(error))
+                    if error.code() == "validation_failed"
+                        && error.field("role_ids") == Some("invalid")
+            )
+        })
     }
 
     /// `role_ids` limits the new channel to those roles; `None`: everyone.
@@ -1830,10 +1957,15 @@ impl Client {
         T: Send + 'static,
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
     {
+        // Pending before the task runs: the panel reads a state left by an
+        // earlier write of the same key as this one's answer otherwise.
+        self.write(|s| s.ops.insert(op.clone(), OpState::Pending));
         let this = self.clone();
         self.spawn(async move {
             if this.op(&op, work).await.is_some() {
                 this.reload_servers().await;
+                let _ = this.reload_server(server).await;
+            } else if this.failed_on_stale_roles(&op) {
                 let _ = this.reload_server(server).await;
             }
         });
@@ -2119,20 +2251,35 @@ impl Client {
         );
     }
 
-    /// "Abmelden" on another device's row (`signOutDevice`): ended through
-    /// the API without asking, then the list is read again; one that is
-    /// gone already only refreshes the list. This device's row signs out
-    /// as the user panel does ([`Self::logout`]). Op key
-    /// `revoke_device:<id>`, done once the list is read again.
-    pub fn revoke_device(&self, id: Uuid) {
+    /// "Abmelden" on another device's row, once the password dialog was
+    /// confirmed (`signOutDevices`): ended through the API, then the list is
+    /// read again; one that is gone already only refreshes the list. This
+    /// device's row signs out as the user panel does ([`Self::logout`]).
+    /// Op key `revoke_device:<id>`, done once the list is read again.
+    pub fn revoke_device(&self, id: Uuid, current_password: String) {
         let http = self.http().clone();
         self.run(
             format!("revoke_device:{id}"),
             async move {
-                match http.revoke_session(id).await {
+                match http.revoke_session(id, &current_password).await {
                     Err(e) if e.code() != "not_found" => return Err(e),
                     _ => {}
                 }
+                http.sessions().await
+            },
+            |s, list| s.devices = Some(list),
+        );
+    }
+
+    /// "Alle anderen Geräte abmelden" once the password dialog was confirmed
+    /// (GEL-139): every device but this one, then the list is read again.
+    /// Op key `revoke_others`, done once the list is read again.
+    pub fn revoke_other_devices(&self, current_password: String) {
+        let http = self.http().clone();
+        self.run(
+            "revoke_others",
+            async move {
+                http.revoke_other_sessions(&current_password).await?;
                 http.sessions().await
             },
             |s, list| s.devices = Some(list),
@@ -2220,9 +2367,9 @@ impl Client {
                     let ended = error.is_unauthenticated();
                     if this.epoch() == epoch {
                         this.fail_op("delete_account", error);
-                    }
-                    if ended {
-                        this.signed_out_by_server();
+                        if ended {
+                            this.signed_out_by_server();
+                        }
                     }
                 }
             }
@@ -2327,9 +2474,19 @@ impl Client {
             handler,
         ));
         // A focus claim made before the socket existed.
-        let front = self.inner.local.lock().in_front;
-        if front && let Some(gateway) = slot.as_ref() {
-            gateway.set_focus(true);
+        let claim = {
+            let mut local = self.inner.local.lock();
+            local.claimed = None;
+            FocusClaim {
+                on: local.in_front,
+                channel: None,
+                notifies: local.notifies,
+            }
+        };
+        if claim.says_anything()
+            && let Some(gateway) = slot.as_ref()
+        {
+            gateway.set_focus(claim);
         }
     }
 
@@ -2350,6 +2507,11 @@ impl Client {
                 self.write(|s| s.gateway = status);
             }
             GatewayEvent::Ready => {
+                // A new socket hears who announces from the server again.
+                self.write(|s| {
+                    s.notifiers = Notifiers::default();
+                    s.session_end_said = None;
+                });
                 let this = self.clone();
                 self.spawn(async move { this.reload_presence_mode().await });
                 // The server marks a new socket online; say so if we idle.
@@ -2413,6 +2575,9 @@ impl Client {
             GatewayEvent::Gap(_) => self.schedule_recovery(false),
             GatewayEvent::Resync => self.schedule_recovery(false),
             GatewayEvent::Refused(reason) => self.write(|s| s.gateway_refused = reason),
+            GatewayEvent::SessionEnded(reason) => {
+                self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
+            }
             GatewayEvent::Frame(frame) => {
                 let voice = matches!(frame, ServerFrame::Sig(_) | ServerFrame::Err { .. });
                 let event = voice.then(|| GatewayEvent::Frame(frame.clone()));
@@ -2481,6 +2646,9 @@ impl Client {
             ServerFrame::Friends => self.load_friends(),
             ServerFrame::MessageRequests => self.load_dm_requests(),
             ServerFrame::Blocks => self.blocks_changed(),
+            ServerFrame::Notifiers { front, native } => {
+                self.write(|s| s.notifiers = Notifiers { front, native });
+            }
             _ => {}
         }
     }
@@ -2765,6 +2933,16 @@ fn owns_servers() -> ApiError {
         message: crate::http::error_message("owns_servers").into(),
         fields: serde_json::Value::Null,
         retry_after: None,
+    }
+}
+
+/// A server's new settings, in the list and its detail.
+fn apply_server(s: &mut State, id: Uuid, server: Server) {
+    if let Some(entry) = s.servers.iter_mut().find(|v| v.id == id) {
+        *entry = server.clone();
+    }
+    if let Some(detail) = s.server_details.get_mut(&id) {
+        detail.server = server;
     }
 }
 
@@ -3262,6 +3440,241 @@ mod tests {
         );
     }
 
+    /// An "Alle Mitglieder" refusal raises its notice in the client, with
+    /// no page to say it: unless a newer write of the server was taken,
+    /// which holds its change; a write whose outcome is unknown says so
+    /// even then (GEL-452).
+    #[test]
+    fn a_member_permissions_refusal_is_said_unless_a_newer_write_was_taken() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let server = Uuid::from_u128(1);
+        let refused = || ApiError::Api {
+            status: 403,
+            code: "forbidden".into(),
+            message: "x".into(),
+            fields: serde_json::Value::Null,
+            retry_after: None,
+        };
+        let said = |client: &Client| {
+            client
+                .take_notices()
+                .into_iter()
+                .filter(|n| matches!(n, Notice::Failed { failed, .. } if *failed == "Server nicht gespeichert."))
+                .count()
+        };
+        client.member_permissions_answered(server, 1, Err(refused()));
+        assert_eq!(said(&client), 1, "a refusal alone");
+        client.member_permissions_answered(server, 3, Ok(()));
+        client.member_permissions_answered(server, 2, Err(refused()));
+        assert_eq!(said(&client), 0, "older than one taken");
+        client.member_permissions_answered(server, 2, Err(ApiError::timeout("10 s")));
+        assert_eq!(said(&client), 1, "of unknown outcome");
+        client.member_permissions_answered(server, 4, Err(refused()));
+        assert_eq!(said(&client), 1, "newer than the one taken");
+        assert!(client.with_state(|s| matches!(
+            s.op(&format!("member_permissions:{server}:2")),
+            Some(OpState::Failed(_))
+        )));
+    }
+
+    /// A role write reuses its op key (`delete_role:<id>`): it is pending
+    /// before its task runs, so a failure left from an earlier write is
+    /// never read as its answer (GEL-452). All of the client's workers are
+    /// held meanwhile, so the task cannot run before the check.
+    #[test]
+    fn a_role_write_is_pending_before_its_task_runs() {
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let (server, role) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let key = format!("delete_role:{role}");
+        client.fail_op(&key, ApiError::Transport("earlier".into()));
+        // Lets the workers go however the test ends, so a failure fails
+        // instead of waiting for them.
+        struct Release(Arc<std::sync::Barrier>);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                self.0.wait();
+            }
+        }
+        let workers = client.runtime().metrics().num_workers();
+        let (started, held) = std::sync::mpsc::channel();
+        let release = Arc::new(std::sync::Barrier::new(workers + 1));
+        for _ in 0..workers {
+            let (started, release) = (started.clone(), release.clone());
+            client.runtime().spawn(async move {
+                started.send(()).unwrap();
+                release.wait();
+            });
+        }
+        for _ in 0..workers {
+            held.recv().unwrap();
+        }
+        let release = Release(release);
+        client.delete_role(server, role);
+        let state = client.with_state(|s| s.op(&key).cloned());
+        drop(release);
+        assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
+    }
+
+    /// Request lines with the Cookie header the stand-in got for each.
+    type Seen = Arc<parking_lot::Mutex<Vec<(String, String)>>>;
+
+    /// A stand-in API for the late-401 tests: the session and sign-out
+    /// answer, the request whose line starts with `held` waits for the
+    /// returned sender, and every other request answers 401. It keeps each
+    /// request line with the Cookie header the server got.
+    fn held_stub(held: &'static str) -> (std::net::SocketAddr, Seen, std::sync::mpsc::Sender<()>) {
+        use std::io::{Read, Write};
+        use std::sync::mpsc;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Cookie header per request line, as the server got it.
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::<(String, String)>::new()));
+        let log = seen.clone();
+        let (release, gate) = mpsc::channel::<()>();
+        let gate = Arc::new(parking_lot::Mutex::new(gate));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let (log, gate) = (log.clone(), gate.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let line = head.lines().next().unwrap_or("").to_owned();
+                    let cookie = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("cookie: "))
+                        .unwrap_or("")
+                        .to_owned();
+                    log.lock().push((line.clone(), cookie));
+                    let (status, body) = if line.starts_with("GET /api/auth/session ") {
+                        ("200 OK", r#"{"user":null,"csrf_token":"t"}"#)
+                    } else if line.starts_with("POST /api/auth/logout ") {
+                        ("200 OK", r#"{"csrf_token":"n"}"#)
+                    } else {
+                        if line.starts_with(held) {
+                            let _ = gate.lock().recv();
+                        }
+                        (
+                            "401 Unauthorized",
+                            r#"{"error":"unauthenticated","message":"x"}"#,
+                        )
+                    };
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    );
+                });
+            }
+        });
+        (addr, seen, release)
+    }
+
+    /// GEL-422: a request of a signed-out account whose 401 comes back
+    /// after the next account signed in leaves that account signed in; a
+    /// 401 to the next account's own request still ends its session.
+    #[test]
+    fn a_late_401_of_a_signed_out_account_spares_the_next_one() {
+        let (addr, seen, release) = held_stub("GET /api/slow ");
+        let client = Client::new(&format!("http://{addr}")).unwrap();
+        // The client's own hook, counting the 401s the HTTP layer reports;
+        // it reports before the request's answer is handed back.
+        let reported = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (count, weak) = (reported.clone(), Arc::downgrade(&client.inner));
+        client.http().set_unauthenticated_hook(Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(inner) = weak.upgrade() {
+                Client { inner }.signed_out_by_server();
+            }
+        }));
+        let reports = || reported.load(std::sync::atomic::Ordering::SeqCst);
+        let cookie_of = |path: &str| {
+            seen.lock()
+                .iter()
+                .find(|(line, _)| line.starts_with(path))
+                .map(|(_, cookie)| cookie.clone())
+        };
+        // Account A sends a request; its answer waits.
+        client.http().restore_session_cookie("a");
+        signed_in(&client, Uuid::from_u128(5));
+        let http = client.http().clone();
+        let late = client
+            .runtime()
+            .spawn(async move { http.get::<serde_json::Value>("/slow").await });
+        wait("slow request not sent", || {
+            cookie_of("GET /api/slow ").is_some()
+        });
+        assert_eq!(
+            cookie_of("GET /api/slow ").as_deref(),
+            Some("gelabber_session=a")
+        );
+        // A signs out, B signs in.
+        client.logout();
+        wait("not signed out", || {
+            client.with_state(|s| matches!(s.op("logout"), Some(OpState::Done)))
+        });
+        client.http().restore_session_cookie("b");
+        signed_in(&client, Uuid::from_u128(6));
+        // Now A's request answers 401.
+        release.send(()).unwrap();
+        let answer = client.runtime().block_on(late).unwrap();
+        assert!(answer.unwrap_err().is_unauthenticated());
+        assert_eq!(reports(), 0, "the late 401 was reported for B");
+        client.with_state(|s| {
+            assert!(s.me().is_some(), "B was signed out");
+            assert_eq!(s.session_ended, None);
+        });
+        // A 401 to B's own request is B's session ending.
+        let http = client.http().clone();
+        let own = client
+            .runtime()
+            .block_on(async move { http.get::<serde_json::Value>("/me").await });
+        assert!(own.unwrap_err().is_unauthenticated());
+        assert_eq!(reports(), 1);
+        assert_eq!(
+            cookie_of("GET /api/me ").as_deref(),
+            Some("gelabber_session=b")
+        );
+        wait("B not signed out", || {
+            client.with_state(|s| s.session_ended == Some(SessionEnd::Expired))
+        });
+        assert!(client.with_state(|s| s.me().is_none()));
+    }
+
+    /// GEL-422: account A asks for its deletion, signs out and B signs in
+    /// before the deletion's 401 comes back: that 401 was A's, and B stays
+    /// signed in.
+    #[test]
+    fn a_late_401_of_a_deletion_spares_the_next_account() {
+        let (addr, seen, release) = held_stub("DELETE /api/me ");
+        let client = Client::new(&format!("http://{addr}")).unwrap();
+        client.http().restore_session_cookie("a");
+        signed_in(&client, Uuid::from_u128(5));
+        client.delete_account(DeleteConfirmation::Password("pw".into()));
+        wait("deletion not sent", || {
+            seen.lock()
+                .iter()
+                .any(|(line, _)| line.starts_with("DELETE /api/me "))
+        });
+        client.logout();
+        wait("not signed out", || {
+            client.with_state(|s| matches!(s.op("logout"), Some(OpState::Done)))
+        });
+        client.http().restore_session_cookie("b");
+        signed_in(&client, Uuid::from_u128(6));
+        release.send(()).unwrap();
+        // The deletion's task and whatever it starts are done.
+        wait("the deletion's answer", || !client.busy());
+        client.with_state(|s| {
+            assert!(s.me().is_some(), "B was signed out");
+            assert_eq!(s.session_ended, None);
+        });
+    }
+
     /// A deletion that went through signs this client out and asks the
     /// login page for its notice; a 401 meanwhile is no expired session.
     #[test]
@@ -3278,15 +3691,47 @@ mod tests {
         client.write(|s| s.ops.insert("delete_account".into(), OpState::Pending));
         client.signed_out_by_server();
         std::thread::sleep(Duration::from_millis(50));
-        assert!(client.with_state(|s| s.me().is_some() && !s.session_expired));
+        assert!(client.with_state(|s| s.me().is_some() && s.session_ended.is_none()));
         client.delete_account(DeleteConfirmation::Password("pw".into()));
         wait("not deleted", || client.with_state(|s| s.account_deleted));
         client.with_state(|s| {
             assert!(matches!(s.session, Session::Anonymous));
-            assert!(!s.session_expired);
+            assert!(s.session_ended.is_none());
             assert!(matches!(s.op("delete_account"), Some(OpState::Done)));
         });
         assert!(seen.lock().contains(&"DELETE /api/me HTTP/1.1".to_owned()));
+    }
+
+    /// The 401 that ends the session takes the reason the gateway's close
+    /// frame gave (GEL-83); a socket that opened again since forgets it,
+    /// and without one the session expired.
+    #[test]
+    fn a_session_end_keeps_the_reason_the_gateway_gave() {
+        let (url, _) = broken_server();
+        let client = Client::new(&url).unwrap();
+        signed_in(&client, Uuid::from_u128(5));
+        client.on_gateway(GatewayEvent::SessionEnded("password_changed".into()));
+        client.signed_out_by_server();
+        wait("signed out", || {
+            client.with_state(|s| matches!(s.session, Session::Anonymous))
+        });
+        assert_eq!(
+            client.with_state(|s| s.session_ended),
+            Some(SessionEnd::PasswordChanged)
+        );
+
+        signed_in(&client, Uuid::from_u128(5));
+        client.on_gateway(GatewayEvent::SessionEnded("signed_out".into()));
+        // Another sign-in replaced the cookie: the socket opened again.
+        client.on_gateway(GatewayEvent::Ready);
+        client.signed_out_by_server();
+        wait("signed out", || {
+            client.with_state(|s| matches!(s.session, Session::Anonymous))
+        });
+        assert_eq!(
+            client.with_state(|s| s.session_ended),
+            Some(SessionEnd::Expired)
+        );
     }
 
     /// `409 owns_servers` keeps the session and names the servers.
@@ -3346,7 +3791,7 @@ mod tests {
         let client = Client::new(&url).unwrap();
         signed_in(&client, Uuid::from_u128(5));
         let other = Uuid::from_u128(2);
-        client.revoke_device(other);
+        client.revoke_device(other, "pw".into());
         let key = format!("revoke_device:{other}");
         wait("not revoked", || {
             client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
@@ -3425,6 +3870,55 @@ mod tests {
                 .iter()
                 .any(|l| l == &format!("POST /api/directory/listings/{filmclub}/join HTTP/1.1"))
         );
+    }
+
+    /// GEL-114: a call that starts deafened over an open microphone opens
+    /// it again on undeafen, whatever an earlier call left muted.
+    #[test]
+    fn a_join_takes_the_mute_choice_under_deafen_along() {
+        let client = Client::new("http://127.0.0.1:1").unwrap();
+        let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let tap = sent.clone();
+        client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+            if let ClientFrame::Sig { t, on, .. } = frame {
+                tap.lock().push((*t, *on));
+            }
+        })));
+        let wait_for = |count: usize| {
+            let start = std::time::Instant::now();
+            while sent.lock().len() < count {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "{:?}",
+                    sent.lock()
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        client.voice_join_flags(server, channel, Some((true, false)));
+        client.voice_leave();
+        wait_for(3);
+        sent.lock().clear();
+        client.voice_join_flags(server, channel, Some((false, true)));
+        client.set_voice_deafened(false);
+        // The leave goes through the same queue: once it is sent, nothing
+        // the join or the undeafen asked for is still on its way.
+        client.voice_leave();
+        wait_for(6);
+        assert_eq!(
+            *sent.lock(),
+            [
+                (SigKind::J, None),
+                (SigKind::M, Some(true)),
+                (SigKind::D, Some(true)),
+                (SigKind::M, Some(false)),
+                (SigKind::D, Some(false)),
+                (SigKind::L, None),
+            ]
+        );
+        let me = client.with_state(|s| s.voice_self);
+        assert!(!me.muted && !me.deafened);
     }
 
     /// A watch between a dropped socket and the next one's join is not sent:
@@ -3582,5 +4076,247 @@ mod tests {
         assert!(answer.is_none());
         assert!(client.with_state(|s| s.op(&key).is_none()));
         assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+    }
+
+    /// Answers every write with the refusal for a role deleted in the
+    /// meantime (`422`, `role_ids: invalid`), the session with its CSRF
+    /// token and every other read with 500; keeps the request lines.
+    fn refusing_deleted_roles() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let log = log.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let line = head.lines().next().unwrap_or("").to_owned();
+                    log.lock().push(line.clone());
+                    let answer = if line.starts_with("GET /api/auth/session ") {
+                        let body = r#"{"user":null,"csrf_token":"t"}"#;
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else if line.starts_with("GET ") {
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                    } else {
+                        let body = r#"{"error":"validation_failed","message":"role_ids invalid","fields":{"role_ids":"invalid"}}"#;
+                        format!(
+                            "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    let _ = stream.write_all(answer.as_bytes());
+                });
+            }
+        });
+        (format!("http://{addr}"), seen)
+    }
+
+    /// A channel's access or a member's roles naming a role another admin
+    /// deleted in the meantime: the server is read again, so its roles no
+    /// longer offer the deleted one (GEL-135).
+    #[test]
+    fn a_refusal_for_a_deleted_role_reads_the_server_again() {
+        let server = Uuid::from_u128(3);
+        let gone = Uuid::from_u128(4);
+        let channel = Uuid::from_u128(6);
+        let user = Uuid::from_u128(7);
+        type Send = Box<dyn Fn(&Client)>;
+        let writes: [(&str, Send); 3] = [
+            (
+                "PATCH /api/channels/",
+                Box::new(move |c: &Client| {
+                    c.update_channel(
+                        server,
+                        channel,
+                        ChannelPatch {
+                            role_ids: Some(vec![gone]),
+                            ..ChannelPatch::default()
+                        },
+                    )
+                }),
+            ),
+            (
+                "POST /api/servers/",
+                Box::new(move |c: &Client| {
+                    c.create_channel(server, "neu", ChannelKind::Text, None, Some(vec![gone]))
+                }),
+            ),
+            (
+                "PUT /api/servers/",
+                Box::new(move |c: &Client| c.set_member_roles(server, user, vec![gone], 1)),
+            ),
+        ];
+        for (write, send) in writes {
+            let (url, seen) = refusing_deleted_roles();
+            let client = Client::new(&url).unwrap();
+            signed_in(&client, Uuid::from_u128(5));
+            send(&client);
+            let reload = format!("GET /api/servers/{server} ");
+            let start = std::time::Instant::now();
+            while !seen.lock().iter().any(|l| l.starts_with(&reload)) {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "{write}: {:?}",
+                    seen.lock()
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                seen.lock().iter().any(|l| l.starts_with(write)),
+                "{:?}",
+                seen.lock()
+            );
+        }
+    }
+
+    /// Holds the first read of `server` until `release` sends, after saying
+    /// on `held` that it arrived, and answers it with `stale`; every later
+    /// read gets `fresh`. Deletes answer `204`, the session its CSRF token.
+    fn holding_first_read(
+        server: Uuid,
+        stale: String,
+        fresh: String,
+    ) -> (
+        String,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (held_tx, held) = std::sync::mpsc::channel();
+        let (release, release_rx) = std::sync::mpsc::channel::<()>();
+        let first = Arc::new(parking_lot::Mutex::new(Some((held_tx, release_rx))));
+        let read = format!("GET /api/servers/{server} ");
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let (first, read) = (first.clone(), read.clone());
+                let (stale, fresh) = (stale.clone(), fresh.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let line = head.lines().next().unwrap_or("").to_owned();
+                    let ok = |body: &str| {
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    let answer = if line.starts_with("GET /api/auth/session ") {
+                        ok(r#"{"user":null,"csrf_token":"t"}"#)
+                    } else if line.starts_with(&read) {
+                        let held = first.lock().take();
+                        if let Some((held_tx, release_rx)) = held {
+                            held_tx.send(()).unwrap();
+                            release_rx.recv().unwrap();
+                            ok(&stale)
+                        } else {
+                            ok(&fresh)
+                        }
+                    } else if line.starts_with("DELETE ") {
+                        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
+                    } else {
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                    };
+                    let _ = stream.write_all(answer.as_bytes());
+                });
+            }
+        });
+        (format!("http://{addr}"), held, release)
+    }
+
+    /// A read of the server that reached the database before a delete was
+    /// saved (the gateway reads every loaded server after it connects) and
+    /// answers after the delete's own read does not bring the deleted
+    /// channel back (GEL-469).
+    #[test]
+    fn a_read_that_left_before_a_delete_does_not_bring_the_channel_back() {
+        let raw = include_str!("../tests/fixtures/server_detail.json");
+        let with: ServerDetail = serde_json::from_str(raw).unwrap();
+        let server = with.server.id;
+        let channel = with.channels[0].id;
+        let mut without: serde_json::Value = serde_json::from_str(raw).unwrap();
+        without["channels"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|ch| ch["id"] != channel.to_string());
+        let (url, held, release) = holding_first_read(server, raw.to_owned(), without.to_string());
+        let client = Client::new(&url).unwrap();
+        client.write(|s| {
+            s.server_details.insert(server, with);
+        });
+        let shows = |c: &Client| {
+            c.with_state(|s| {
+                s.server_details[&server]
+                    .channels
+                    .iter()
+                    .any(|ch| ch.id == channel)
+            })
+        };
+
+        let reader = client.clone();
+        let stale = std::thread::spawn(move || {
+            let _ = reader.block_on(reader.reload_server(server));
+        });
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        client.delete_channel(server, channel);
+        let start = Instant::now();
+        while shows(&client) {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the delete's own read never answered"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        release.send(()).unwrap();
+        stale.join().unwrap();
+        assert!(!shows(&client), "the deleted channel came back");
+    }
+
+    /// A server left, lost or banned from while a read of it was on its way
+    /// does not come back when that read answers.
+    #[test]
+    fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
+        let raw = include_str!("../tests/fixtures/server_detail.json");
+        let detail: ServerDetail = serde_json::from_str(raw).unwrap();
+        let server = detail.server.id;
+        let (url, held, release) = holding_first_read(server, raw.to_owned(), raw.to_owned());
+        let client = Client::new(&url).unwrap();
+        client.write(|s| {
+            s.servers.push(detail.server.clone());
+            s.server_details.insert(server, detail);
+        });
+
+        let reader = client.clone();
+        let stale = std::thread::spawn(move || {
+            let _ = reader.block_on(reader.reload_server(server));
+        });
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+        client.write(|s| s.forget_server(server));
+
+        release.send(()).unwrap();
+        stale.join().unwrap();
+        client.with_state(|s| {
+            assert!(
+                !s.server_details.contains_key(&server),
+                "its detail came back"
+            );
+            assert!(
+                !s.servers.iter().any(|v| v.id == server),
+                "it is listed again"
+            );
+        });
     }
 }

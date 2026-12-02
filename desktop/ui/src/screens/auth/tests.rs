@@ -159,6 +159,105 @@ fn caps_lock_shows_under_the_password() {
     assert!(harness.query_by_label("Feststelltaste ist an").is_none());
 }
 
+/// A password manager's auto-type, `{USERNAME}{TAB}{PASSWORD}{ENTER}`,
+/// signs in (GEL-80): the email field has focus on arrival, Tab moves to the
+/// password, Enter there sends. Tab from the password reaches "Passwort
+/// anzeigen" and then the submit button, as on the web. Both fields carry
+/// their role and name for AccessKit.
+#[test]
+fn auto_type_signs_in() {
+    use crate::app::testkit::focused_label;
+    let _config = TempConfig::new("auth-auto-type");
+    let sent = std::sync::Arc::new(parking_lot::Mutex::new(None::<serde_json::Value>));
+    let seen = sent.clone();
+    let api = FakeApi::start(false, move |method, at, body| {
+        (method == "POST" && at == "/auth/login").then(|| {
+            *seen.lock() = serde_json::from_str(body).ok();
+            Reply::error(401, "invalid_credentials")
+        })
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    harness.run_steps(2);
+    assert_eq!(
+        input(&harness, "E-Mail-Adresse").accesskit_node().role(),
+        Role::TextInput
+    );
+    assert_eq!(
+        input(&harness, "Passwort").accesskit_node().role(),
+        Role::PasswordInput
+    );
+    assert_eq!(focused_label(&harness).as_deref(), Some("E-Mail-Adresse"));
+
+    harness.event(egui::Event::Text("lena@example.test".into()));
+    harness.step();
+    harness.key_press(egui::Key::Tab);
+    harness.step();
+    assert_eq!(focused_label(&harness).as_deref(), Some("Passwort"));
+    harness.event(egui::Event::Text("parity-pass-123".into()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the sign-in request", |_| {
+        sent.lock().is_some()
+    });
+    let body = sent.lock().clone().unwrap();
+    assert_eq!(body["email"], "lena@example.test");
+    assert_eq!(body["password"], "parity-pass-123");
+}
+
+/// Tab order of the sign-in form: email, password, its toggle, submit.
+#[test]
+fn tab_runs_email_password_submit() {
+    use crate::app::testkit::focused_label;
+    let _config = TempConfig::new("auth-tab-order");
+    let api = FakeApi::start(false, |_, _, _| None);
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    harness.run_steps(2);
+    let mut order = vec![focused_label(&harness).unwrap_or_default()];
+    for _ in 0..3 {
+        harness.key_press(egui::Key::Tab);
+        harness.step();
+        order.push(focused_label(&harness).unwrap_or_default());
+    }
+    assert_eq!(
+        order,
+        [
+            "E-Mail-Adresse",
+            "Passwort",
+            "Passwort anzeigen",
+            "Anmelden"
+        ]
+    );
+}
+
+/// A password pasted from a password manager's clipboard lands in the
+/// masked field.
+#[test]
+fn a_pasted_password_signs_in() {
+    let _config = TempConfig::new("auth-paste");
+    let sent = std::sync::Arc::new(parking_lot::Mutex::new(None::<serde_json::Value>));
+    let seen = sent.clone();
+    let api = FakeApi::start(false, move |method, at, body| {
+        (method == "POST" && at == "/auth/login").then(|| {
+            *seen.lock() = serde_json::from_str(body).ok();
+            Reply::error(401, "invalid_credentials")
+        })
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    input(&harness, "Passwort").focus();
+    harness.step();
+    harness.event(egui::Event::Paste("parity-pass-123".into()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the sign-in request", |_| {
+        sent.lock().is_some()
+    });
+    assert_eq!(sent.lock().clone().unwrap()["password"], "parity-pass-123");
+}
+
 /// A mailed link's 64 hex digits.
 const LINK: &str = "#token=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -404,6 +503,67 @@ fn the_column_is_centred_with_the_legal_links() {
     );
     harness.run_steps(4);
     assert_eq!(place(&harness), (top, bottom));
+}
+
+/// Records the textures each frame's shapes draw with, the first frame
+/// too (the harness runs it while it is built).
+struct DrawnTextures(std::sync::Arc<parking_lot::Mutex<Vec<Vec<egui::TextureId>>>>);
+
+impl egui::Plugin for DrawnTextures {
+    fn debug_name(&self) -> &'static str {
+        "drawn-textures"
+    }
+
+    fn output_hook(&mut self, _: &egui::Context, output: &mut egui::FullOutput) {
+        fn collect(shape: &egui::Shape, into: &mut Vec<egui::TextureId>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, into)),
+                shape => into.push(shape.texture_id()),
+            }
+        }
+        let mut drawn = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut drawn);
+        }
+        self.0.lock().push(drawn);
+    }
+}
+
+/// The first page the app shows (the setup screen on a first start) draws
+/// at once without its artwork, which comes from the image worker and shows
+/// a few frames later: decoding it in the frame took some 0.6 s of CPU in a
+/// test build (GEL-498).
+#[test]
+fn the_first_page_draws_before_its_artwork_is_decoded() {
+    let _config = TempConfig::new("auth-artwork-worker");
+    let frames: std::sync::Arc<parking_lot::Mutex<Vec<Vec<egui::TextureId>>>> =
+        std::sync::Arc::default();
+    let recorder = frames.clone();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(4)
+        .build_eframe(move |cc| {
+            cc.egui_ctx.add_plugin(DrawnTextures(recorder.clone()));
+            crate::Launcher::setup(cc, None, None, Box::new(|_| {}))
+        });
+    crate::app::testkit::wait_until_idle(&mut harness);
+    let artwork = harness
+        .ctx
+        .tex_manager()
+        .read()
+        .allocated()
+        .find(|(_, meta)| meta.name == "community-banner")
+        .map(|(id, _)| *id)
+        .expect("the artwork was decoded");
+    let frames = frames.lock();
+    assert!(
+        !frames[0].contains(&artwork),
+        "the first frame drew the artwork: it was decoded on the UI thread"
+    );
+    assert!(
+        frames.last().expect("frames").contains(&artwork),
+        "the artwork shows once it arrived"
+    );
 }
 
 // ------------------------------------------------- sign-in with Google
@@ -936,6 +1096,30 @@ fn a_refusal_for_a_code_brings_the_field_up() {
     });
 }
 
+/// The sign-in page says why the session ended (GEL-83), like the web's.
+#[test]
+fn the_login_page_says_why_the_session_ended() {
+    let _config = TempConfig::new("auth-session-ended");
+    let api = FakeApi::start(false, |_, _, _| None);
+    for (reason, text) in [
+        ("expired", "Sitzung abgelaufen. Melde dich erneut an."),
+        (
+            "signed_out",
+            "Du wurdest auf einem anderen Gerät abgemeldet. Melde dich erneut an.",
+        ),
+        (
+            "password_changed",
+            "Dein Passwort wurde geändert. Melde dich mit dem neuen Passwort an.",
+        ),
+        ("disabled", "Dein Konto wurde vom Betreiber gesperrt."),
+        ("deleted", "Dein Konto wurde gelöscht."),
+    ] {
+        let mut harness = launcher(&api, &format!("/login?reason={reason}"));
+        wait_for_label(&mut harness, "E-Mail-Adresse");
+        wait_for_label(&mut harness, text);
+    }
+}
+
 /// A disabled account's sign-in says so (`account_disabled`).
 #[test]
 fn a_disabled_account_is_told_at_sign_in() {
@@ -1072,4 +1256,103 @@ fn a_refused_password_sign_in_offers_the_link_again() {
             .query_by_role_and_label(Role::Button, "Passwort vergessen?")
             .is_none()
     );
+}
+
+/// The invite page of a signed-in Lena on `api` whose preview answers
+/// `preview` and whose join answers `join`.
+fn invite_page(
+    preview: impl Fn() -> Reply + Send + Sync + 'static,
+    join: impl Fn() -> Reply + Send + Sync + 'static,
+) -> FakeApi {
+    FakeApi::start(true, move |method, at, _| match (method, at) {
+        ("GET", "/invites/k7xm2pqrstuv") => Some(preview()),
+        ("POST", "/invites/k7xm2pqrstuv/join") => Some(join()),
+        _ => None,
+    })
+}
+
+fn blocked() -> Reply {
+    Reply::error(403, "server_blocked")
+}
+
+/// Whether the last frame painted a text that contains `text`: the result
+/// lines of the auth cards are painted, not in the accessibility tree.
+fn painted(harness: &egui_kittest::Harness<'_, crate::Launcher>, text: &str) -> bool {
+    fn walk(shape: &egui::Shape, text: &str) -> bool {
+        match shape {
+            egui::Shape::Text(t) => t.galley.text().contains(text),
+            egui::Shape::Vec(shapes) => shapes.iter().any(|s| walk(s, text)),
+            _ => false,
+        }
+    }
+    harness
+        .output()
+        .shapes
+        .iter()
+        .any(|clipped| walk(&clipped.shape, text))
+}
+
+/// `DeadInvite` for a server the operator blocked: its reason, the way to
+/// the servers, and neither a retry nor a new link to ask for.
+fn assert_blocked_invite(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
+    wait_for(harness, "the dead invite", |h| {
+        painted(h, "Dieser Server wurde vom Betreiber gesperrt.")
+            && h.query_by_label("Beitreten").is_none()
+    });
+    assert!(painted(harness, "Einladung nicht nutzbar"));
+    assert!(!painted(harness, "Frag nach einem neuen Link."));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Zu deinen Servern")
+            .is_some()
+    );
+    assert!(harness.query_by_label("Erneut versuchen").is_none());
+}
+
+/// A blocked server is a dead invite when the preview says so (GEL-86).
+#[test]
+fn a_blocked_server_on_preview_is_a_dead_invite() {
+    let _config = TempConfig::new("auth-invite-blocked-preview");
+    let api = invite_page(blocked, blocked);
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    assert_blocked_invite(&mut harness);
+}
+
+/// … and when the block lands between the preview and the join.
+#[test]
+fn a_blocked_server_on_join_is_a_dead_invite() {
+    let _config = TempConfig::new("auth-invite-blocked-join");
+    let api = invite_page(
+        || {
+            Reply::json(serde_json::json!({
+                "code": "k7xm2pqrstuv",
+                "server": {"id": "s1", "name": "Spieleabend", "member_count": 3},
+                "expires_at": null,
+                "member": false,
+            }))
+        },
+        blocked,
+    );
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    wait_for_label(&mut harness, "Beitreten");
+    click_role(&mut harness, Role::Button, "Beitreten");
+    assert_blocked_invite(&mut harness);
+}
+
+/// The other dead answers keep no retry either.
+#[test]
+fn a_dead_invite_offers_no_retry() {
+    for (code, status) in [("not_found", 404), ("invite_invalid", 410), ("banned", 403)] {
+        let _config = TempConfig::new(&format!("auth-invite-dead-{code}"));
+        let answer = move || Reply::error(status, code);
+        let api = invite_page(answer, answer);
+        let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+        wait_for(&mut harness, "the dead invite", |h| {
+            painted(h, "Einladung nicht nutzbar") || painted(h, "Kein Zutritt")
+        });
+        assert!(
+            harness.query_by_label("Erneut versuchen").is_none(),
+            "{code}"
+        );
+    }
 }

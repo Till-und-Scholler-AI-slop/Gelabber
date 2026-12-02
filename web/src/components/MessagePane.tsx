@@ -29,6 +29,7 @@ import {
   arrivedSince,
   confirmedPendingIds,
   isContinued,
+  readMarkOf,
   unreadAnchor,
   visibleMessages,
   type ReadMark,
@@ -84,8 +85,9 @@ import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
+import { useMessageListKeys } from "./messageListKeys.ts";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
-import { isMac, keyNames } from "./shellShortcuts.ts";
+import { isMac, keyNames, searchKey } from "./shellShortcuts.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
 // The key names follow the language, so they are read at render time.
@@ -212,15 +214,15 @@ export function MessagePane({
   }, [setSearchText]);
   // Strg/⌘+F searches this conversation instead of the page; Strg+K stays
   // the quick switcher (#324). Only a modal dialog blocks it: the desktop
-  // drawers are dialogs that stay open.
+  // drawers are dialogs that stay open. Pressed again in the search field,
+  // it is the browser's page search (GEL-89).
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "f" &&
-        !document.querySelector("dialog:modal")
+        searchKey(event, {
+          modal: document.querySelector("dialog:modal") !== null,
+          inSearch: document.activeElement === searchField.current,
+        })
       ) {
         event.preventDefault();
         searchField.current?.focus();
@@ -272,10 +274,9 @@ export function MessagePane({
   // How many were unread then, for the bar; null once they are read.
   const [unreadCount, setUnreadCount] = useState<number | null>(null);
   if (newAfter === undefined && (readRows || readStateFailed)) {
-    const id =
-      readRow && readRow.unread_count > 0 ? readRow.read_message_id : null;
-    setNewAfter(id ? { id, order: readRow?.read_order } : null);
-    setUnreadCount(id ? (readRow?.unread_count ?? null) : null);
+    const mark = readMarkOf(readRow, readRow?.unread_count ?? 0);
+    setNewAfter(mark);
+    setUnreadCount(mark ? (readRow?.unread_count ?? null) : null);
   }
   if (unreadCount !== null && readRow?.unread_count === 0) setUnreadCount(null);
   // Whether the list opened at the first unread row rather than the end.
@@ -676,7 +677,7 @@ export function MessagePane({
   );
 }
 
-function MessageList({
+export function MessageList({
   active,
   channelId,
   items,
@@ -796,7 +797,6 @@ function MessageList({
           (index === newIndex ? 28 : 0) +
           extra +
           (message.reply ? 22 : 0);
-        if (message.system) return breaks + 32;
         const gif = asGif(message.gif);
         if (gif)
           return (
@@ -816,6 +816,15 @@ function MessageList({
       },
     });
 
+  // One Tab stop for the rows; the arrow keys move inside (GEL-438).
+  const keys = useMessageListKeys({
+    scrollRef,
+    contentRef,
+    ids: () => items.map((message) => message.id),
+    scrollToIndex: (index) =>
+      virtualizer.scrollToIndex(index, { align: "auto" }),
+  });
+
   return (
     <div
       ref={scrollRef}
@@ -823,6 +832,7 @@ function MessageList({
       aria-label={t("list.label")}
       aria-busy={!ready || undefined}
       {...handlers}
+      {...keys}
       style={{ overflowAnchor: "none", overscrollBehavior: "contain" }}
       className="relative flex min-h-0 flex-1 flex-col overflow-y-auto"
     >
@@ -888,6 +898,7 @@ function MessageList({
               {firstNew ? (
                 <div
                   className="lr-new-divider"
+                  data-unread-start
                   role="separator"
                   aria-label={t("list.newDividerLabel")}
                 >

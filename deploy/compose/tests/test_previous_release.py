@@ -1,5 +1,6 @@
 """The upgrade test's boundary: which release a server upgrades from, by
-the event's refs (.github/workflows/scripts/previous_release.sh, GEL-413).
+the event's refs (.github/workflows/scripts/previous_release.sh, GEL-413),
+and ci.yml's step for the upgrade test (upgrade-from.sh beside it, GEL-471).
 
 Each case runs the script in a clone of a scratch repository whose origin
 holds the releases v0.13.0, v0.13.1 (migrations 1 to 3) and v0.14.0
@@ -18,6 +19,8 @@ import workflow_data
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/previous_release.sh'
 SCRIPT_PATH = '.github/workflows/scripts/previous_release.sh'
+UPGRADE = ROOT / '.github/workflows/scripts/upgrade-from.sh'
+UPGRADE_PATH = '.github/workflows/scripts/upgrade-from.sh'
 MIGRATIONS = 'backend/api/migrations'
 
 
@@ -183,22 +186,66 @@ class PreviousRelease(unittest.TestCase):
         fetched = self.run_script(shallow, '--own', '--fetch', ref_name='v0.14')
         self.assertEqual((fetched.returncode, fetched.stdout.strip()), (0, 'v0.14.0 4'), fetched.stderr)
 
-    def ci_step(self, repo, ref_name):
-        """ci.yml's own step, run in `repo` for a push to `ref_name`."""
+    def upgrade_from(self, repo, ref_name):
+        """upgrade-from.sh, which ci.yml's step runs, in `repo` for a push to `ref_name`."""
+        script = repo / UPGRADE_PATH
+        shutil.copy(UPGRADE, script)
+        self.env_file = self.base / f'{repo.name}.env'
+        self.summary = self.base / f'{repo.name}.summary'
+        env = {**os.environ, 'BASE_REF': '', 'REF_NAME': ref_name,
+               'GITHUB_ENV': str(self.env_file), 'GITHUB_STEP_SUMMARY': str(self.summary)}
+        return subprocess.run(['bash', str(script)], cwd=self.base, env=env, capture_output=True, text=True)
+
+    def fresh(self, name, branch):
+        repo = self.base / name
+        git(self.base, 'clone', '-q', str(self.origin), str(repo))
+        git(repo, 'switch', '-q', branch)
+        return repo
+
+    def test_ci_runs_upgrade_from_for_the_upgrade_test(self):
         step = next(step for step in workflow_data.load('ci.yml')['jobs']['rust']['steps']
                     if step.get('name') == 'Previous release for the upgrade test')
-        env = {**os.environ, 'BASE_REF': '', 'REF_NAME': ref_name,
-               'GITHUB_ENV': str(self.base / f'{repo.name}.env'), 'GITHUB_STEP_SUMMARY': os.devnull}
-        return subprocess.run(['bash', '--noprofile', '--norc', '-e', '-c', step['run']], cwd=repo,
-                              env=env, capture_output=True, text=True)
+        self.assertEqual(step['run'], UPGRADE_PATH)
+        self.assertEqual(step['env'], {'BASE_REF': '${{ github.base_ref }}', 'REF_NAME': '${{ github.ref_name }}'})
+
+    def test_upgrade_from_names_the_release_for_the_upgrade_test(self):
+        done = self.upgrade_from(self.fresh('upgrade-v0.15', 'v0.15'), 'v0.15')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.env_file.read_text(), 'UPGRADE_FROM=v0.14.0\nUPGRADE_FROM_MIGRATION=4\n')
+        # v0.15 adds migration 5: there is something to upgrade across.
+        self.assertNotIn('::notice', done.stdout)
+        self.assertFalse(self.summary.exists())
+
+    def test_upgrade_from_says_when_there_is_no_migration_to_upgrade_across(self):
+        repo = self.fresh('upgrade-none', 'v0.14')
+        git(repo, 'switch', '-qc', 'fix/nothing-new', 'v0.14.0')
+        done = self.upgrade_from(repo, 'v0.15')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        note = 'v0.14.0 ends at migration 4 like this tree; no migration to upgrade across'
+        self.assertIn(f'::notice title=Upgrade test::{note}', done.stdout)
+        self.assertEqual(self.summary.read_text(), f'{note}\n')
+
+    def test_upgrade_from_by_hand_prints_the_release(self):
+        repo = self.fresh('upgrade-by-hand', 'v0.15')
+        script = repo / UPGRADE_PATH
+        shutil.copy(UPGRADE, script)
+        env = {key: value for key, value in os.environ.items() if not key.startswith('GITHUB_')}
+        done = subprocess.run(['bash', str(script)], cwd=repo, env={**env, 'REF_NAME': 'v0.15'},
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (0, 'UPGRADE_FROM=v0.14.0\nUPGRADE_FROM_MIGRATION=4\n'),
+                         done.stderr)
+
+    def test_upgrade_from_refuses_a_changed_migration_of_the_previous_release(self):
+        repo = self.fresh('upgrade-changed', 'v0.15')
+        (repo / MIGRATIONS / '0003_step.sql').write_text('-- edited\n')
+        git(repo, 'commit', '-qam', 'edited a migration v0.13.1 and v0.14.0 shipped')
+        done = self.upgrade_from(repo, 'v0.15')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('released migrations changed since v0.14.0', done.stderr)
 
     def test_ci_checks_the_migrations_against_the_lines_own_release(self):
         """GEL-444: servers already run v0.14.0; its migration 4 is released."""
-        def fresh(name, branch):
-            repo = self.base / name
-            git(self.base, 'clone', '-q', str(self.origin), str(repo))
-            git(repo, 'switch', '-q', branch)
-            return repo
+        fresh = self.fresh
 
         changes = {
             'edited': lambda repo: (repo / MIGRATIONS / '0004_step.sql').write_text('-- edited\n'),
@@ -211,7 +258,7 @@ class PreviousRelease(unittest.TestCase):
                 change(repo)
                 git(repo, 'add', '-A')
                 git(repo, 'commit', '-qm', name)
-                done = self.ci_step(repo, 'v0.14')
+                done = self.upgrade_from(repo, 'v0.14')
                 self.assertNotEqual(done.returncode, 0, done.stdout)
                 self.assertIn('since v0.14.0' if name != 'inserted below it' else "v0.14.0's 4", done.stderr)
         with self.subTest('a new migration above it'):
@@ -219,10 +266,10 @@ class PreviousRelease(unittest.TestCase):
             (repo / MIGRATIONS / '0005_new.sql').write_text('-- new\n')
             git(repo, 'add', '-A')
             git(repo, 'commit', '-qm', 'new')
-            done = self.ci_step(repo, 'v0.14')
+            done = self.upgrade_from(repo, 'v0.14')
             self.assertEqual(done.returncode, 0, done.stderr)
         with self.subTest('a line without a release of its own'):
-            done = self.ci_step(fresh('own-none', 'v0.15'), 'v0.15')
+            done = self.upgrade_from(fresh('own-none', 'v0.15'), 'v0.15')
             self.assertEqual(done.returncode, 0, done.stderr)
 
 if __name__ == '__main__':

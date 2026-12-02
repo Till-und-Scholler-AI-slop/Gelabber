@@ -261,7 +261,7 @@ async fn read_all_survives_a_channel_deleted_meanwhile(pool: PgPool) {
             .await;
         (b, r)
     });
-    until_a_session_waits_for_a_lock(&pool).await;
+    common::lock_waiters(&pool, 1, || reading.is_finished()).await;
     delete.commit().await.unwrap();
     let (mut b, r) = reading.await.unwrap();
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
@@ -274,24 +274,6 @@ async fn read_all_survives_a_channel_deleted_meanwhile(pool: PgPool) {
         .collect();
     assert_eq!(moved, [general.as_str()]);
     assert_eq!(count(&unread(&mut b).await, &general), 0);
-}
-
-/// Waits until some other session of this test database blocks on a lock.
-async fn until_a_session_waits_for_a_lock(pool: &PgPool) {
-    for _ in 0..200 {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity \
-             WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        if waiting > 0 {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    panic!("the read-all never waited for the channel row");
 }
 
 /// History from before joining stays out of the counts and the bulk reads,

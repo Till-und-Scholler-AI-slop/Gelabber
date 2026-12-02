@@ -338,6 +338,10 @@ pub struct VoiceEntry {
     /// Occupant publishes a screen (`s`): Live, several per channel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub s: bool,
+    /// Live since (ms since the epoch), with `s`: clients order Lives by
+    /// it. Absent for a seat an API before v0.15 wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ls: Option<u64>,
 }
 
 /// Compact signaling payload. Redis Pub/Sub carries this as `{"op":"sig",…}`.
@@ -530,9 +534,18 @@ pub enum ClientFrame {
         o: Option<Uuid>,
     },
     /// The page is in front (focused and visible) or not (#243): while one
-    /// is, no Web Push goes to the account.
+    /// is, no Web Push goes to the account. `c` is the conversation it
+    /// shows in front, `n` that this client shows system notifications
+    /// itself (the desktop app with them on): both feed the account's `nf`
+    /// (GEL-125). Clients before v0.15 send only `on`.
     #[serde(rename = "f")]
-    Focus { on: bool },
+    Focus {
+        on: bool,
+        #[serde(default)]
+        c: Option<Uuid>,
+        #[serde(default)]
+        n: bool,
+    },
     /// Presence: `o` / `i`. Absent `st` means "I am active".
     #[serde(rename = "p")]
     Presence {
@@ -566,6 +579,10 @@ pub enum ServerFrame {
         n: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ep: Option<Uuid>,
+        /// The server's version ([`crate::SERVER_VERSION`]), so a client
+        /// whose socket comes back after an upgrade learns of it (GEL-283).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v: Option<String>,
     },
     #[serde(rename = "e")]
     Event {
@@ -682,6 +699,13 @@ pub enum ServerFrame {
     /// blocked person is not told.
     #[serde(rename = "bl")]
     Blocks,
+    /// Who announces the account's messages (GEL-125): `front` the
+    /// conversations its clients show in front, `native` whether a client
+    /// that shows system notifications itself (the desktop app) is
+    /// connected. Only to that account's own sockets: on a change, and to a
+    /// socket that connects while either is set.
+    #[serde(rename = "nf")]
+    Notifiers { front: Vec<Uuid>, native: bool },
 }
 
 /// A conversation's new read position and what is still unread after it.
@@ -718,6 +742,7 @@ impl ServerFrame {
             c: channel_id,
             n,
             ep: None,
+            v: Some(crate::SERVER_VERSION.to_owned()),
         }
     }
 
@@ -933,6 +958,8 @@ pub enum UserFrame {
     MessageRequests,
     #[serde(rename = "bl")]
     Blocks,
+    #[serde(rename = "nf")]
+    Notifiers { front: Vec<Uuid>, native: bool },
 }
 
 impl From<UserFrame> for ServerFrame {
@@ -947,6 +974,7 @@ impl From<UserFrame> for ServerFrame {
             UserFrame::Friends => Self::Friends,
             UserFrame::MessageRequests => Self::MessageRequests,
             UserFrame::Blocks => Self::Blocks,
+            UserFrame::Notifiers { front, native } => Self::Notifiers { front, native },
         }
     }
 }
@@ -1256,7 +1284,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             json,
-            format!(r#"{{"op":"ok","s":"{}","n":4}}"#, Uuid::from_u128(1))
+            format!(
+                r#"{{"op":"ok","s":"{}","n":4,"v":"{}"}}"#,
+                Uuid::from_u128(1),
+                crate::SERVER_VERSION
+            )
         );
     }
 
@@ -1338,6 +1370,7 @@ mod tests {
                 m: true,
                 d: false,
                 s: true,
+                ls: None,
             }],
         )
         .to_json()

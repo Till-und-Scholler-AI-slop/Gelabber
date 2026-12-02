@@ -45,7 +45,10 @@ import {
   ConnectProviderDialog,
   DeleteAccountDialog,
   DevicesSection,
+  OtherDeviceRow,
+  OtherDevicesRow,
   SetPasswordDialog,
+  SignOutDialog,
   SignInSection,
 } from "./SecurityArea.tsx";
 
@@ -114,7 +117,7 @@ describe("Sicherheit → Anmeldung", () => {
     expect(button(password)).toEqual({ label: "Ändern", disabled: false });
     const google = row(html, "Google");
     expect(google).toContain(
-      "Verbunden mit lena@example.test. Trennen geht nur, solange ein Passwort gesetzt ist.",
+      "Verbunden mit lena@example.test seit 10. November 2026. Trennen geht nur, solange ein Passwort gesetzt ist.",
     );
     expect(button(google)).toEqual({ label: "Trennen", disabled: false });
   });
@@ -133,9 +136,11 @@ describe("Sicherheit → Anmeldung", () => {
       "Noch keins gesetzt. Du meldest dich mit Google an.",
     );
     expect(button(password)).toEqual({ label: "Festlegen", disabled: false });
-    // The hint says why Trennen is off, and the button points to it.
+    // The hint says why Trennen is off, and the button points to it. It
+    // stays focusable (aria-disabled), so its tooltip can say it as well.
     const google = row(html, "Google");
     expect(button(google)).toEqual({ label: "Trennen", disabled: true });
+    expect(google).not.toContain('disabled=""');
     const hintId = /<span id="([^"]+-hint)"/.exec(google)?.[1];
     expect(google).toMatch(new RegExp(`aria-describedby="[^"]*${hintId}"`));
   });
@@ -159,6 +164,22 @@ describe("Sicherheit → Anmeldung", () => {
     );
   });
 
+  it("opens Festlegen again after the fresh sign-in it asked for", () => {
+    const methods = { password: false, providers: [CONNECTED] };
+    expect(section(methods)).not.toContain(">Passwort festlegen</h2>");
+    fixture.search = { set_password: 1 };
+    const html = section(methods);
+    expect(html).toContain(">Passwort festlegen</h2>");
+    expect(html).toMatch(/for="new_password"[^>]*>Neues Passwort/);
+    // Not when the sign-in failed, and not once a password is set.
+    fixture.search = { set_password: 1, oidc_error: "failed" };
+    expect(section(methods)).not.toContain(">Passwort festlegen</h2>");
+    fixture.search = { set_password: 1 };
+    expect(section({ password: true, providers: [CONNECTED] })).not.toContain(
+      ">Passwort festlegen</h2>",
+    );
+  });
+
   it("shows why a connection failed on the row that started it", () => {
     fixture.search = { oidc_error: "identity_taken" };
     const html = section({ password: true, providers: [OPEN] });
@@ -174,6 +195,9 @@ describe("Sicherheit → Anmeldung", () => {
     expect(html).toContain(">Sign-in</h3>");
     expect(row(html, "Password")).toContain(
       "None set yet. You sign in with Google.",
+    );
+    expect(row(html, "Google")).toContain(
+      "Connected to lena@example.test since 10 November 2026.",
     );
     expect(button(row(html, "Google")).label).toBe("Disconnect");
   });
@@ -222,9 +246,31 @@ describe("the dialogs of Anmeldung", () => {
       />,
     );
     expect(html).toContain(
-      "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an.",
+      "Bestätige zuerst mit Google, dass du es bist. Danach geht dieser Dialog wieder auf und du legst das Passwort fest.",
     );
     expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
+  });
+
+  it("Festlegen on an old sign-in asks for the fresh one before the password", () => {
+    const html = wrap(
+      <SetPasswordDialog
+        userId={USER}
+        provider={GOOGLE}
+        open
+        onClose={() => {}}
+        onSet={() => {}}
+        confirmFirst
+      />,
+    );
+    expect(html).toContain(
+      "Bestätige zuerst mit Google, dass du es bist. Danach geht dieser Dialog wieder auf und du legst das Passwort fest.",
+    );
+    expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
+    // Nothing to type that the way to Google would lose.
+    expect(html).not.toContain('for="new_password"');
+    expect(html).not.toContain('type="submit"');
+    // Asked for up front, not an error.
+    expect(html).not.toContain('role="alert"');
   });
 
   it("Verbinden asks for the current password before leaving", () => {
@@ -294,16 +340,16 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       (m) => m[1],
     );
 
-  it("lists the devices in the API's order, then Überall abmelden", () => {
+  it("lists the devices in the API's order, then Alle anderen Geräte abmelden", () => {
     const html = devices(listed(SESSIONS));
     expect(html).toMatch(
-      /<h3 id="devices-heading" class="settings-group-title">Angemeldete Geräte<\/h3>/,
+      /<h3 id="devices-heading" class="settings-group-title">Angemeldete Geräte<\/h3><p class="settings-hint">Du erkennst ein Gerät nicht\? Melde es ab und ändere dein Passwort\.<\/p>/,
     );
     expect(titles(html)).toEqual([
       "Gelabber für Linux",
       "Firefox unter Windows",
       "Gelabber für Windows",
-      "Überall abmelden",
+      "Alle anderen Geräte abmelden",
     ]);
   });
 
@@ -325,19 +371,32 @@ describe("Sicherheit → Angemeldete Geräte", () => {
     expect(html.match(/class="ui-badge /g)).toHaveLength(1);
   });
 
-  it("keeps Überall abmelden as a row with its danger button", () => {
-    const everywhere = row(devices(listed(SESSIONS)), "Überall abmelden");
-    expect(everywhere).toContain(
-      "Beendet jede Anmeldung, auch auf diesem Gerät.",
+  it("names the action the same on its row and button, and keeps this device", () => {
+    const others = row(
+      devices(listed(SESSIONS)),
+      "Alle anderen Geräte abmelden",
     );
-    expect(everywhere).toContain("ui-button--danger-outline");
-    expect(button(everywhere).label).toBe("Auf allen Geräten abmelden");
+    expect(others).toContain("Dieses Gerät bleibt angemeldet.");
+    expect(others).toContain("ui-button--danger-outline");
+    expect(button(others).label).toBe("Alle anderen Geräte abmelden");
   });
 
-  it("waits for the list with skeleton rows, Überall abmelden ready", () => {
+  it("no longer offers to sign out everywhere, this device included", () => {
+    const html = devices(listed(SESSIONS));
+    expect(html).not.toContain("Überall abmelden");
+    expect(html).not.toContain("Auf allen Geräten abmelden");
+  });
+
+  it("offers no Alle anderen Geräte abmelden while this device is alone", () => {
+    const html = devices(listed(SESSIONS.slice(0, 1)));
+    expect(titles(html)).toEqual(["Gelabber für Linux"]);
+  });
+
+  it("waits for the list with skeleton rows and the hint", () => {
     const html = devices();
     expect(html).toContain("ui-skeleton");
-    expect(titles(html)).toEqual(["Überall abmelden"]);
+    expect(html).toContain("Du erkennst ein Gerät nicht?");
+    expect(titles(html)).toEqual([]);
   });
 
   it("offers to load the list again when it failed", () => {
@@ -356,21 +415,147 @@ describe("Sicherheit → Angemeldete Geräte", () => {
     expect(html).toMatch(
       /role="alert" class="ui-load-error"><p>Deine Geräte konnten nicht geladen werden\.<\/p>/,
     );
-    expect(titles(html)).toEqual(["Überall abmelden"]);
+    expect(titles(html)).toEqual([]);
+  });
+
+  it("opens the sign-out dialog again after a fresh sign-in", () => {
+    fixture.search = { sign_out: "others" };
+    const others = devices(listed(SESSIONS));
+    expect(others).toContain(">Alle anderen Geräte abmelden</h2>");
+    expect(others).not.toContain("abmelden?</h2>");
+
+    fixture.search = { sign_out: SESSIONS[2]!.id };
+    const one = devices(listed(SESSIONS));
+    expect(one).toContain(">Gelabber für Windows abmelden?</h2>");
+    expect(one).not.toContain(">Alle anderen Geräte abmelden</h2>");
+  });
+
+  it("opens none after a failed sign-in or a stray marker", () => {
+    for (const search of [
+      { sign_out: "others", oidc_error: "failed" },
+      { sign_out: "everything" },
+      {},
+    ]) {
+      fixture.search = search;
+      expect(devices(listed(SESSIONS))).not.toContain("</h2>");
+    }
+  });
+
+  it("says on the row that the other devices are still signed in, with a retry", () => {
+    const html = wrap(
+      <ul>
+        <OtherDevicesRow userId={USER} initialFailed />
+      </ul>,
+    );
+    const others = row(html, "Alle anderen Geräte abmelden");
+    expect(others).toContain(
+      "Die anderen Geräte sind noch angemeldet. Versuche es erneut.",
+    );
+    expect(button(others)).toEqual({
+      label: "Erneut versuchen",
+      disabled: false,
+    });
+  });
+
+  it("says the same on a single device's row", () => {
+    const html = wrap(
+      <ul>
+        <OtherDeviceRow userId={USER} session={SESSIONS[1]!} initialFailed />
+      </ul>,
+    );
+    const firefox = row(html, "Firefox unter Windows");
+    expect(firefox).toContain(
+      "Das Gerät ist noch angemeldet. Versuche es erneut.",
+    );
+    expect(button(firefox).label).toBe("Erneut versuchen");
   });
 
   it("speaks English with the interface", () => {
     setLocale("en", { persist: false });
     const html = devices(listed(SESSIONS));
     expect(html).toContain(">Signed-in devices</h3>");
+    expect(html).toContain(
+      "Don&#x27;t recognise a device? Sign it out and change your password.",
+    );
     const here = row(html, "Gelabber for Linux");
     expect(here).toContain(">This device</span>");
     expect(here).toContain("Last active: just now");
     expect(button(here).label).toBe("Sign out");
     expect(row(html, "Firefox on Windows")).toContain("Last active: yesterday");
-    expect(button(row(html, "Sign out everywhere")).label).toBe(
-      "Sign out on all devices",
+    const others = row(html, "Sign out all other devices");
+    expect(others).toContain("This device stays signed in.");
+    expect(button(others).label).toBe("Sign out all other devices");
+  });
+});
+
+describe("the dialog that signs out other devices", () => {
+  const dialog = (
+    methods: SignInMethods,
+    target: { id: string } | "others",
+    initialReauth = false,
+  ) =>
+    wrap(
+      <SignOutDialog
+        userId={USER}
+        target={target}
+        title={
+          target === "others"
+            ? "Alle anderen Geräte abmelden"
+            : "Firefox unter Windows abmelden?"
+        }
+        lead={target === "others" ? "Dieses Gerät bleibt angemeldet." : null}
+        submitLabel={
+          target === "others" ? "Alle anderen Geräte abmelden" : "Abmelden"
+        }
+        open
+        onClose={() => {}}
+        onFailed={() => {}}
+        initialReauth={initialReauth}
+      />,
+      methods,
     );
+
+  it("asks for the current password before signing out the others", () => {
+    const html = dialog({ password: true, providers: [] }, "others");
+    expect(html).toContain(">Alle anderen Geräte abmelden</h2>");
+    expect(html).toContain("Dieses Gerät bleibt angemeldet.");
+    expect(html).toMatch(
+      /for="sign_out_current_password"[^>]*>Aktuelles Passwort/,
+    );
+    expect(html).toMatch(
+      /autoComplete="current-password"|autocomplete="current-password"/,
+    );
+    expect(html).toContain("Bestätige mit deinem Passwort.");
+    expect(html).toMatch(/<button type="button"[^>]*>Abbrechen<\/button>/);
+    expect(html).toMatch(
+      /<button type="submit" class="ui-button ui-button--danger[^"]*"[^>]*>Alle anderen Geräte abmelden<\/button>/,
+    );
+  });
+
+  it("asks for it before signing out a single device too", () => {
+    const html = dialog({ password: true, providers: [] }, { id: "a2" });
+    expect(html).toContain(">Firefox unter Windows abmelden?</h2>");
+    expect(html).toMatch(
+      /for="sign_out_current_password"[^>]*>Aktuelles Passwort/,
+    );
+  });
+
+  it("asks an account without a password for nothing to type", () => {
+    const html = dialog({ password: false, providers: [CONNECTED] }, "others");
+    expect(html).not.toContain('for="sign_out_current_password"');
+    expect(html).not.toContain("Mit Google bestätigen");
+  });
+
+  it("offers a fresh sign-in through the provider after reauth_required", () => {
+    const html = dialog(
+      { password: false, providers: [CONNECTED] },
+      "others",
+      true,
+    );
+    expect(html).toContain(
+      "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an.",
+    );
+    expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
   });
 });
 
@@ -557,9 +742,39 @@ describe("the dialog Konto löschen", () => {
       { password: false, providers: [CONNECTED] },
     );
     expect(html).toContain(
-      "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an.",
+      "Bestätige zuerst mit Google, dass du es bist. Danach geht dieser Dialog wieder auf.",
     );
     expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
+  });
+
+  it("on an old sign-in asks for the fresh one before the address", () => {
+    const html = wrap(
+      <DeleteAccountDialog
+        userId={USER}
+        open
+        onClose={() => {}}
+        confirmFirst
+      />,
+      { password: false, providers: [CONNECTED] },
+    );
+    expect(html).toContain(
+      "Bestätige zuerst mit Google, dass du es bist. Danach geht dieser Dialog wieder auf.",
+    );
+    expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
+    expect(html).not.toContain('for="delete_email"');
+    expect(html).not.toContain('type="submit"');
+    // An account with a password confirms with it, however old the sign-in.
+    const withPassword = wrap(
+      <DeleteAccountDialog
+        userId={USER}
+        open
+        onClose={() => {}}
+        confirmFirst
+      />,
+      { password: true, providers: [CONNECTED] },
+    );
+    expect(withPassword).toMatch(/for="delete_password"[^>]*>Passwort/);
+    expect(withPassword).not.toContain("Mit Google bestätigen");
   });
 
   it("lists the servers in the way, each with a way to its settings", () => {

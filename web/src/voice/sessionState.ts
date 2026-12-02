@@ -161,6 +161,10 @@ export type VoiceSession = {
   receivedAudio: ReceivedAudio;
   /** Video still arriving on the open media peer, keyed by publisher. */
   receivedVideo: Map<string, Partial<Record<"v" | "s", MediaStream>>>;
+  /** GEL-454: owners whose Live this client watches and who left the room
+   * while its picture still arrived. A seat that comes back keeps the
+   * watch; a picture that ends first ends the Live and the watch. */
+  watchedAway: Set<string>;
 };
 
 /** The epochs an answer is held to. They only ever move on, also across a
@@ -235,6 +239,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
       voiceAttached: applyLocalAudio,
     }),
     receivedVideo: new Map(),
+    watchedAway: new Set(),
   };
   if (previous) for (const key of VOICE_EPOCHS) session[key] = previous[key];
   return session;

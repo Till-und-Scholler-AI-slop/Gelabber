@@ -358,6 +358,9 @@ async fn events_only_reach_matching_subscribers(pool: PgPool) {
     let member_ok = until(&mut member_ws, |f| f["op"] == "ok").await;
     assert_eq!(owner_ok["n"], 0);
     assert_eq!(member_ok["c"], channel_id.to_string());
+    // Each ack names the server's version, so a socket that comes back after
+    // an upgrade learns of it (GEL-283).
+    assert_eq!(owner_ok["v"], gelabber_api::SERVER_VERSION);
 
     let n = publish(&state, server_id, channel_id, EventKind::C, "hello").await;
     let owner_event = until(&mut owner_ws, |f| f["op"] == "e").await;
@@ -2561,4 +2564,229 @@ async fn frames_over_the_budget_wait_and_none_is_lost(pool: PgPool) {
     assert!(answered[1] < Duration::from_millis(2500), "{answered:?}");
     assert!(answered[2] >= Duration::from_secs(5), "{answered:?}");
     assert!(rate_limited(&state, "ws_frames") >= 1);
+}
+
+/// Who announces the account's messages (GEL-125): every socket of the
+/// account hears which conversations its clients show in front and whether
+/// a client that shows system notifications itself is connected; a socket
+/// that connects later hears it at once.
+#[sqlx::test]
+async fn the_account_hears_who_announces_its_messages(pool: PgPool) {
+    let (owner, _) = two_users(pool.clone()).await;
+    let cookie = session_cookie(&owner);
+    let (addr, _) = common::serve_ws(pool).await;
+    let mut tab = connect(addr, &cookie, None).await;
+    ws::registered(&mut tab).await;
+    let mut app = connect(addr, &cookie, None).await;
+    ws::registered(&mut app).await;
+    let nf = |f: &Value| f["op"] == "nf";
+
+    // The desktop app, in the background with its notifications on.
+    send(&mut app, json!({ "op": "f", "on": false, "n": true })).await;
+    for ws in [&mut tab, &mut app] {
+        let frame = until(ws, nf).await;
+        assert_eq!(frame, json!({ "op": "nf", "front": [], "native": true }));
+    }
+    // The tab comes to the front with a conversation.
+    let channel = Uuid::new_v4();
+    send(&mut tab, json!({ "op": "f", "on": true, "c": channel })).await;
+    let frame = until(&mut app, nf).await;
+    assert_eq!(
+        frame,
+        json!({ "op": "nf", "front": [channel], "native": true })
+    );
+    // A socket that connects now hears it at once.
+    let mut phone = connect(addr, &cookie, None).await;
+    let frame = until(&mut phone, nf).await;
+    assert_eq!(
+        frame,
+        json!({ "op": "nf", "front": [channel], "native": true })
+    );
+    // The app goes away: no native client is left.
+    app.close(None).await.unwrap();
+    let frame = until(&mut tab, |f| nf(f) && f["native"] == false).await;
+    assert_eq!(
+        frame,
+        json!({ "op": "nf", "front": [channel], "native": false })
+    );
+    // The tab leaves the front; a focus frame of an older client (only
+    // `on`) says nothing more.
+    send(&mut tab, json!({ "op": "f", "on": false })).await;
+    let frame = until(&mut phone, |f| nf(f) && f["front"] == json!([])).await;
+    assert_eq!(frame, json!({ "op": "nf", "front": [], "native": false }));
+    // Nothing is left to say to a socket that connects now: its first
+    // frames, up to the answer to its heartbeat, hold no `nf`.
+    let mut late = connect(addr, &cookie, None).await;
+    send(&mut late, json!({ "op": "h" })).await;
+    let (_, before) = ws::until_skipping(&mut late, |f| f["op"] == "h").await;
+    assert!(!before.iter().any(nf), "{before:?}");
+}
+
+// ---- GEL-83: the close frame says why the session ended ----
+
+/// The close code when the session ended; the reason says why.
+const SESSION_ENDED: u16 = 4401;
+const ADA: &str = "ada@example.com";
+const ADA_PASSWORD: &str = "password123";
+
+/// Ada signed in on two devices of the same server: the first one's socket
+/// is open, the second one acts.
+async fn ada_on_two_devices(state: &AppState) -> (Ws, Client) {
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut first = Client::from_state(state.clone());
+    first.bootstrap().await;
+    let res = first.register(ADA, ADA_PASSWORD, "Ada").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let ws = ws::connect(addr, &first).await;
+    (ws, second_device(state).await)
+}
+
+async fn second_device(state: &AppState) -> Client {
+    let mut second = Client::from_state(state.clone());
+    second.bootstrap().await;
+    let res = second.login(ADA, ADA_PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    second
+}
+
+async fn assert_ended(ws: &mut Ws, reason: &str) {
+    assert_eq!(
+        ws::close_frame(ws).await,
+        Some((SESSION_ENDED, reason.to_owned()))
+    );
+}
+
+#[sqlx::test]
+async fn signing_out_everywhere_says_signed_out(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let (mut ws, mut second) = ada_on_two_devices(&state).await;
+    ws::registered(&mut ws).await;
+    let res = second
+        .send(Method::POST, "/api/auth/logout-all", Some(json!({})))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_ended(&mut ws, "signed_out").await;
+}
+
+#[sqlx::test]
+async fn signing_out_a_device_says_signed_out(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let (mut ws, mut second) = ada_on_two_devices(&state).await;
+    ws::registered(&mut ws).await;
+    let list = second.send(Method::GET, "/api/auth/sessions", None).await;
+    let other = list.body["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["current"] == false)
+        .expect("the first device")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Another device needs the password (GEL-139).
+    let res = second
+        .send(
+            Method::DELETE,
+            &format!("/api/auth/sessions/{other}"),
+            Some(json!({ "current_password": ADA_PASSWORD })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_ended(&mut ws, "signed_out").await;
+}
+
+#[sqlx::test]
+async fn signing_out_all_other_devices_says_signed_out(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let (mut ws, mut second) = ada_on_two_devices(&state).await;
+    ws::registered(&mut ws).await;
+    let res = second
+        .send(
+            Method::POST,
+            "/api/auth/sessions/revoke-others",
+            Some(json!({ "current_password": ADA_PASSWORD })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_ended(&mut ws, "signed_out").await;
+}
+
+#[sqlx::test]
+async fn a_password_change_says_password_changed(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let (mut ws, mut second) = ada_on_two_devices(&state).await;
+    ws::registered(&mut ws).await;
+    let res = second
+        .send(
+            Method::POST,
+            "/api/auth/password",
+            Some(json!({ "current_password": ADA_PASSWORD, "password": "another one 123" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_ended(&mut ws, "password_changed").await;
+}
+
+#[sqlx::test]
+async fn deleting_the_account_says_deleted(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let (mut ws, mut second) = ada_on_two_devices(&state).await;
+    ws::registered(&mut ws).await;
+    let res = second
+        .send(
+            Method::DELETE,
+            "/api/me",
+            Some(json!({ "password": ADA_PASSWORD })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    assert_ended(&mut ws, "deleted").await;
+}
+
+#[sqlx::test]
+async fn the_operator_disabling_the_account_says_disabled(pool: PgPool) {
+    let mut state = common::ws_state(pool);
+    let operator = "op@example.com";
+    state.operators = std::sync::Arc::new(std::collections::HashSet::from([operator.to_owned()]));
+    let (mut ws, second) = ada_on_two_devices(&state).await;
+    ws::registered(&mut ws).await;
+    let mut op = Client::from_state(state.clone());
+    op.bootstrap().await;
+    let res = op.register(operator, ADA_PASSWORD, "Op").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = op
+        .send(
+            Method::POST,
+            &format!("/api/operator/accounts/{}/disable", second.user_id()),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_ended(&mut ws, "disabled").await;
+}
+
+/// A socket on another API process learns of the revocation only from the
+/// database; the reason reaches it through Redis.
+#[sqlx::test]
+async fn another_process_says_why_too(pool: PgPool) {
+    let here = common::ws_state(pool.clone());
+    let there = common::ws_state(pool);
+    let (_, mut second) = ada_on_two_devices(&here).await;
+    let there_addr = common::serve_ws_state(there.clone()).await;
+    let mut first = Client::from_state(there.clone());
+    first.bootstrap().await;
+    let res = first.login(ADA, ADA_PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut ws = ws::connect(there_addr, &first).await;
+    ws::registered(&mut ws).await;
+
+    let res = second
+        .send(
+            Method::POST,
+            "/api/auth/password",
+            Some(json!({ "current_password": ADA_PASSWORD, "password": "another one 123" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_ended(&mut ws, "password_changed").await;
 }

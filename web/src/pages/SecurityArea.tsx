@@ -1,7 +1,7 @@
 // Einstellungen → Sicherheit: the section "Anmeldung" with the password and
 // one row per sign-in provider (#518), "Angemeldete Geräte" with one row
-// per signed-in device and signing out every device, and "Kontodaten" with
-// the data export and deleting the account (#519).
+// per signed-in device and signing out all the others (GEL-139), and
+// "Kontodaten" with the data export and deleting the account (#519).
 
 import {
   useMutation,
@@ -37,15 +37,16 @@ import {
 import {
   deviceLabel,
   lastActiveLabel,
+  failsInDialog,
   sessionsKey,
-  signOutDevice,
+  signOutDevices,
+  signOutHere,
   useSessions,
   type DeviceSession,
 } from "../auth/devices.ts";
 import {
   changePassword,
   disconnectProvider,
-  logoutEverywhere,
   setPassword,
   startOidc,
   useSession,
@@ -53,17 +54,20 @@ import {
 import {
   DELETE_ACCOUNT_RETURN,
   reopensDeletion,
-  SECURITY_PATH,
   oidcErrorRows,
   signInFeedback,
   signInMethodsKey,
   disconnectConfirm,
   signInProvider,
+  needsFreshSignIn,
   needsReauth,
+  SET_PASSWORD_RETURN,
   useSignInMethods,
   withPassword,
   withoutFeedback,
   type SignInFeedback,
+  reopensSignOut,
+  signOutReturn,
 } from "../auth/signInMethods.ts";
 import type { AuthProvider, SignInMethods } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
@@ -80,17 +84,18 @@ import { Badge } from "../components/ui/Badge.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
+import { useTooltip } from "../components/ui/Tooltip.tsx";
 import {
   useInlineStatus,
   type InlineStatusValue,
 } from "../components/ui/useInlineStatus.ts";
-import { T, translate, useT } from "../i18n/catalog.ts";
+import { T, useT } from "../i18n/catalog.ts";
 import { account } from "../i18n/catalogs/account.ts";
+import { formatDate } from "../i18n/format.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { useServer, useServers } from "../servers/queries.ts";
-import { leaveVoice } from "../voice/session.ts";
 import "./settings.css";
 
 /** Settings area "Sicherheit". */
@@ -157,18 +162,23 @@ export function SignInSection({ userId }: { userId: string }) {
 function useSignInFeedback(): SignInFeedback {
   const search = useSearch({ strict: false });
   const navigate = useNavigate();
+  // Back from "Mit … bestätigen" in a device sign-out (GEL-139).
+  const signingOut = "sign_out" in search;
   const [feedback] = useState(() => signInFeedback(search));
   const reported =
-    "connected" in search || "oidc_error" in search || "delete" in search;
+    "connected" in search ||
+    "oidc_error" in search ||
+    "delete" in search ||
+    "set_password" in search;
   useEffect(() => {
-    if (!reported) return;
+    if (!reported && !signingOut) return;
     void navigate({
       to: ".",
       search: withoutFeedback,
       replace: true,
       resetScroll: false,
     });
-  }, [reported, navigate]);
+  }, [reported, signingOut, navigate]);
   return feedback;
 }
 
@@ -185,7 +195,11 @@ export function SignInRows({
   const errorRows = feedback.oidcError ? oidcErrorRows(methods) : [];
   return (
     <ul className="settings-action-list">
-      <PasswordRow userId={userId} methods={methods} />
+      <PasswordRow
+        userId={userId}
+        methods={methods}
+        reopen={feedback.setPassword === true}
+      />
       {methods.providers.map((provider) => (
         <ProviderRow
           key={provider.id}
@@ -216,13 +230,19 @@ export function SignInRows({
 function PasswordRow({
   userId,
   methods,
+  reopen,
 }: {
   userId: string;
   methods: SignInMethods;
+  /** Back from the fresh sign-in Festlegen asked for: open it again. */
+  reopen: boolean;
 }) {
   const t = useT(settings);
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const sessions = useSessions(userId).data;
+  const [open, setOpen] = useState(() => reopen && !methods.password);
+  // Decided as the dialog opens, so it does not change while typing.
+  const [confirmFirst, setConfirmFirst] = useState(false);
   const { status, show } = useInlineStatus();
   const provider = signInProvider(methods);
   // A new password ends every other session, so the device list is stale.
@@ -244,6 +264,9 @@ function PasswordRow({
           aria-describedby={describedBy}
           onClick={() => {
             show(null);
+            setConfirmFirst(
+              !methods.password && needsFreshSignIn(sessions, Date.now()),
+            );
             setOpen(true);
           }}
         >
@@ -267,6 +290,7 @@ function PasswordRow({
           userId={userId}
           provider={provider}
           open={open}
+          confirmFirst={confirmFirst}
           onClose={() => setOpen(false)}
           onSet={() => {
             refreshDevices();
@@ -377,8 +401,10 @@ export function ChangePasswordDialog({
 
 /**
  * "Festlegen": the first password of an account that signs in through a
- * provider. The API wants a recent sign-in for it; when it says so, the
- * dialog offers to sign in again through that provider.
+ * provider. The API wants a recent sign-in for it. When this device's
+ * sign-in is already too old, the dialog asks for a fresh one through the
+ * provider first and opens again on the way back, so the password is typed
+ * once (GEL-80); when the API says so after a submit, it asks the same.
  */
 export function SetPasswordDialog({
   userId,
@@ -386,6 +412,7 @@ export function SetPasswordDialog({
   open,
   onClose,
   onSet,
+  confirmFirst = false,
   initialReauth = false,
 }: {
   userId: string;
@@ -393,7 +420,9 @@ export function SetPasswordDialog({
   open: boolean;
   onClose: () => void;
   onSet: () => void;
-  /** Opens on the "confirm it is you" step (for tests and previews). */
+  /** The sign-in is too old: ask for a fresh one before the password. */
+  confirmFirst?: boolean;
+  /** Opens as after `reauth_required` (for tests and previews). */
   initialReauth?: boolean;
 }) {
   const t = useT(settings);
@@ -432,12 +461,14 @@ export function SetPasswordDialog({
 
   const confirm = useMutation({
     mutationFn: (id: string) =>
-      startOidc(id, { purpose: "sign_in", redirect: SECURITY_PATH }),
+      startOidc(id, { purpose: "sign_in", redirect: SET_PASSWORD_RETURN }),
     onError: fromError,
   });
+  const confirming = reauth || confirmFirst;
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (confirming) return;
     const code = validatePassword(password);
     if (code) {
       setFields({ password: fieldMessage("password", code) });
@@ -454,25 +485,25 @@ export function SetPasswordDialog({
       dirty={password !== ""}
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
-        <PasswordField
-          id="new_password"
-          label={t("security.newPassword")}
-          autoComplete="new-password"
-          value={password}
-          onChange={(event) => {
-            setNewPassword(event.target.value);
-            clearField("password");
-          }}
-          error={errors.fields.password}
-          hint={t("security.newPasswordHint")}
-        />
-        {reauth ? (
-          <div role="alert" className="settings-row-note">
-            <p>{errorMessage("reauth_required")}</p>
+        {confirming ? (
+          // The password field waits until after the fresh sign-in: what
+          // was typed here would be lost on the way to the provider.
+          <div
+            role={reauth ? "alert" : undefined}
+            className="settings-row-note"
+          >
+            <p>
+              {provider
+                ? t("security.signIn.password.reauthLead", {
+                    provider: provider.name,
+                  })
+                : errorMessage("reauth_required")}
+            </p>
             {provider ? (
               <Button
                 size="sm"
                 className="settings-signin-reauth"
+                initialFocus
                 pending={confirm.isPending}
                 pendingLabel={ta("oidc.redirecting", {
                   provider: provider.name,
@@ -483,16 +514,31 @@ export function SetPasswordDialog({
               </Button>
             ) : null}
           </div>
-        ) : null}
+        ) : (
+          <PasswordField
+            id="new_password"
+            label={t("security.newPassword")}
+            autoComplete="new-password"
+            value={password}
+            onChange={(event) => {
+              setNewPassword(event.target.value);
+              clearField("password");
+            }}
+            error={errors.fields.password}
+            hint={t("security.newPasswordHint")}
+          />
+        )}
         <FormError message={errors.form} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
-          <SubmitButton
-            pending={mutation.isPending}
-            pendingLabel={t("security.signIn.password.setting")}
-          >
-            {t("security.signIn.password.setSubmit")}
-          </SubmitButton>
+          {confirming ? null : (
+            <SubmitButton
+              pending={mutation.isPending}
+              pendingLabel={t("security.signIn.password.setting")}
+            >
+              {t("security.signIn.password.setSubmit")}
+            </SubmitButton>
+          )}
         </div>
       </form>
     </Modal>
@@ -525,6 +571,12 @@ function ProviderRow({
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState(false);
   const [acted, setActed] = useState(false);
+  // Trennen stays focusable while it is off, so its tooltip can say why.
+  const locked = !hasPassword;
+  const lockedTip = useTooltip({
+    label: t("security.signIn.provider.disconnectNeedsPassword"),
+    disabled: !locked,
+  });
   const { status, show } = useInlineStatus();
   const report = (next: InlineStatusValue) => {
     setActed(true);
@@ -575,22 +627,29 @@ function ProviderRow({
         provider.connected
           ? t("security.signIn.provider.connected", {
               email: provider.connected.email,
+              date: formatDate(provider.connected.since),
             })
           : t("security.signIn.provider.notConnected")
       }
       status={acted ? status : feedback}
       action={(describedBy) =>
         provider.connected ? (
-          <Button
-            size="sm"
-            aria-describedby={describedBy}
-            disabled={!hasPassword}
-            pending={disconnect.isPending}
-            pendingLabel={t("security.signIn.provider.disconnecting")}
-            onClick={() => void onDisconnect()}
-          >
-            {t("security.signIn.provider.disconnect")}
-          </Button>
+          <>
+            <Button
+              {...(locked ? lockedTip.trigger : {})}
+              size="sm"
+              aria-describedby={describedBy}
+              aria-disabled={locked ? "true" : undefined}
+              pending={disconnect.isPending}
+              pendingLabel={t("security.signIn.provider.disconnecting")}
+              onClick={() => {
+                if (!locked) void onDisconnect();
+              }}
+            >
+              {t("security.signIn.provider.disconnect")}
+            </Button>
+            {lockedTip.tooltip}
+          </>
         ) : provider.configured ? (
           <Button
             size="sm"
@@ -700,12 +759,18 @@ export function ConnectProviderDialog({
 }
 
 /**
- * The section "Angemeldete Geräte": one row per session in the API's
- * order, then "Überall abmelden", which does not wait for the list.
+ * The section "Angemeldete Geräte": a hint for a device nobody knows, one
+ * row per session in the API's order, then "Alle anderen Geräte abmelden"
+ * once the list has another device (GEL-139).
  */
 export function DevicesSection({ userId }: { userId: string }) {
   const t = useT(account);
   const query = useSessions(userId);
+  const search = useSearch({ strict: false });
+  // Back from "Mit … bestätigen": that sign-out dialog is open again. The
+  // sign-in section's feedback hook takes `sign_out` out of the address,
+  // so it is read once here, before the list has loaded.
+  const [reopen] = useState(() => reopensSignOut(search));
   const list = useRef<HTMLUListElement>(null);
   // The row being signed out, whose button focus leaves with it.
   const leaving = useRef<{ id: string; index: number } | null>(null);
@@ -716,6 +781,7 @@ export function DevicesSection({ userId }: { userId: string }) {
     leaving.current = null;
     focusRowAfterRemoval(list.current, gone.index);
   }, [query.data]);
+  const others = query.data?.some((session) => !session.current) ?? false;
   return (
     <section
       className="settings-group settings-action-section"
@@ -724,6 +790,7 @@ export function DevicesSection({ userId }: { userId: string }) {
       <h3 id="devices-heading" className="settings-group-title">
         {t("devices.title")}
       </h3>
+      <p className="settings-hint">{t("devices.unknownHint")}</p>
       <ul ref={list} className="settings-action-list">
         {query.data ? (
           query.data.map((session, index) => (
@@ -731,6 +798,7 @@ export function DevicesSection({ userId }: { userId: string }) {
               key={session.id}
               userId={userId}
               session={session}
+              reopen={reopen === session.id}
               onSignOut={() => {
                 leaving.current = { id: session.id, index };
               }}
@@ -749,7 +817,9 @@ export function DevicesSection({ userId }: { userId: string }) {
             )}
           </li>
         )}
-        <EverywhereRow />
+        {others ? (
+          <OtherDevicesRow userId={userId} reopen={reopen === "others"} />
+        ) : null}
       </ul>
     </section>
   );
@@ -758,19 +828,33 @@ export function DevicesSection({ userId }: { userId: string }) {
 function DeviceRow({
   userId,
   session,
+  reopen,
   onSignOut,
 }: {
   userId: string;
   session: DeviceSession;
+  reopen: boolean;
   onSignOut: () => void;
 }) {
+  if (session.current) return <ThisDeviceRow session={session} />;
+  return (
+    <OtherDeviceRow
+      userId={userId}
+      session={session}
+      reopen={reopen}
+      onSignOut={onSignOut}
+    />
+  );
+}
+
+/** This device's row: "Abmelden" signs out here, as the user panel does. */
+function ThisDeviceRow({ session }: { session: DeviceSession }) {
   const t = useT(account);
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { status, show } = useInlineStatus();
 
   const signOut = useMutation({
-    mutationFn: () => signOutDevice(session, userId, queryClient),
+    mutationFn: signOutHere,
     onSuccess: (result) => {
       if (result === "signedOutHere") void navigate({ to: "/login" });
     },
@@ -783,22 +867,15 @@ function DeviceRow({
   return (
     <ActionRow
       title={deviceLabel(session)}
-      badge={
-        session.current ? (
-          <Badge tone="accent">{t("devices.current")}</Badge>
-        ) : null
-      }
+      badge={<Badge tone="accent">{t("devices.current")}</Badge>}
       hint={lastActiveLabel(session)}
       status={status}
       action={(describedBy) => (
         <Button
           size="sm"
           aria-describedby={describedBy}
-          pending={signOut.isPending && !session.current}
-          pendingLabel={t("devices.signingOut")}
           onClick={() => {
             show(null);
-            onSignOut();
             signOut.mutate();
           }}
         >
@@ -809,41 +886,316 @@ function DeviceRow({
   );
 }
 
-/** "Überall abmelden" (issue #188), as the last row of the devices. */
-function EverywhereRow() {
-  const t = useT(settings);
-  const navigate = useNavigate();
+/** Another device: "Abmelden" asks for the password first. */
+export function OtherDeviceRow({
+  userId,
+  session,
+  reopen = false,
+  onSignOut = () => {},
+  initialFailed = false,
+}: {
+  userId: string;
+  session: DeviceSession;
+  /** Opens with the dialog, back from "Mit … bestätigen". */
+  reopen?: boolean;
+  onSignOut?: () => void;
+  /** Opens with the failure line and "Erneut versuchen" (for tests). */
+  initialFailed?: boolean;
+}) {
+  const t = useT(account);
+  const label = deviceLabel(session);
+  return (
+    <SignOutRow
+      userId={userId}
+      target={session}
+      title={label}
+      hint={lastActiveLabel(session)}
+      buttonLabel={t("devices.signOut")}
+      dialogTitle={t("devices.one.title", { device: label })}
+      failedMessage={t("devices.one.failed")}
+      onSignOut={onSignOut}
+      reopen={reopen}
+      initialFailed={initialFailed}
+    />
+  );
+}
 
-  const onLogoutEverywhere = async () => {
-    if (
-      !(await confirmAction({
-        title: translate(settings, "security.everywhere.confirmTitle"),
-        message: translate(settings, "security.everywhere.confirmMessage"),
-        confirmLabel: translate(settings, "security.everywhere.confirmLabel"),
-      }))
-    )
-      return;
-    leaveVoice();
-    void logoutEverywhere();
-    void navigate({ to: "/login" });
-  };
+/** "Alle anderen Geräte abmelden", as the last row of the devices. This
+ * device stays signed in. */
+export function OtherDevicesRow({
+  userId,
+  reopen = false,
+  initialFailed = false,
+}: {
+  userId: string;
+  /** Opens with the dialog, back from "Mit … bestätigen". */
+  reopen?: boolean;
+  /** Opens with the failure line and "Erneut versuchen" (for tests). */
+  initialFailed?: boolean;
+}) {
+  const t = useT(account);
+  return (
+    <SignOutRow
+      userId={userId}
+      target="others"
+      title={t("devices.others")}
+      hint={t("devices.others.hint")}
+      buttonLabel={t("devices.others")}
+      buttonVariant="danger-outline"
+      dialogTitle={t("devices.others")}
+      failedMessage={t("devices.others.failed")}
+      onSignOut={() => {}}
+      reopen={reopen}
+      initialFailed={initialFailed}
+    />
+  );
+}
+
+/**
+ * A row whose button signs out other devices after the password dialog.
+ * A wrong password or a needed fresh sign-in stays in the dialog. Any other
+ * failure closes it and says on the row that the devices are still signed
+ * in, and the button becomes "Erneut versuchen", which sends the same
+ * confirmation again; the person stays on the page.
+ */
+function SignOutRow({
+  userId,
+  target,
+  title,
+  hint,
+  buttonLabel,
+  buttonVariant,
+  dialogTitle,
+  failedMessage,
+  onSignOut,
+  reopen,
+  initialFailed,
+}: {
+  userId: string;
+  target: SignOutTarget;
+  title: string;
+  hint: string;
+  buttonLabel: string;
+  buttonVariant?: "danger-outline";
+  dialogTitle: string;
+  failedMessage: string;
+  onSignOut: () => void;
+  reopen: boolean;
+  initialFailed: boolean;
+}) {
+  const t = useT(account);
+  const tc = useT(common);
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(reopen);
+  const [failed, setFailed] = useState(initialFailed);
+  // The confirmation the failed request sent, for "Erneut versuchen".
+  const kept = useRef("");
+
+  const retry = useMutation({
+    mutationFn: () => signOutDevices(target, kept.current, userId, queryClient),
+    onSuccess: () => {
+      kept.current = "";
+      setFailed(false);
+    },
+    onError: (error) => {
+      // The password no longer holds (or a fresh sign-in is due): ask again.
+      if (failsInDialog(error)) {
+        kept.current = "";
+        setFailed(false);
+        setOpen(true);
+      }
+    },
+  });
 
   return (
     <ActionRow
-      title={t("security.everywhere.title")}
-      hint={t("security.everywhere.hint")}
-      status={null}
+      title={title}
+      hint={hint}
+      status={failed ? { tone: "error", message: failedMessage } : null}
       action={(describedBy) => (
         <Button
           size="sm"
-          variant="danger-outline"
+          variant={buttonVariant}
           aria-describedby={describedBy}
-          onClick={() => void onLogoutEverywhere()}
+          pending={retry.isPending}
+          pendingLabel={t("devices.signingOut")}
+          onClick={() => {
+            if (failed) {
+              onSignOut();
+              retry.mutate();
+            } else setOpen(true);
+          }}
         >
-          {t("security.everywhere.button")}
+          {failed ? tc("tryAgain") : buttonLabel}
         </Button>
       )}
-    />
+    >
+      <SignOutDialog
+        userId={userId}
+        target={target}
+        title={dialogTitle}
+        lead={target === "others" ? t("devices.others.hint") : null}
+        submitLabel={buttonLabel}
+        open={open}
+        onClose={() => setOpen(false)}
+        onSending={onSignOut}
+        onFailed={(confirmation) => {
+          kept.current = confirmation;
+          setFailed(true);
+        }}
+      />
+    </ActionRow>
+  );
+}
+
+/** What a sign-out from the device list ends: one other device, or all. */
+type SignOutTarget = Pick<DeviceSession, "id"> | "others";
+
+/**
+ * Confirms signing out other devices: the current password, or for an
+ * account without one nothing to type, but the API may first want a fresh
+ * sign-in through the provider ("Mit … bestätigen").
+ */
+export function SignOutDialog({
+  userId,
+  target,
+  title,
+  lead,
+  submitLabel,
+  open,
+  onClose,
+  onSending = () => {},
+  onFailed,
+  initialReauth = false,
+}: {
+  userId: string;
+  target: SignOutTarget;
+  title: string;
+  lead: string | null;
+  submitLabel: string;
+  open: boolean;
+  onClose: () => void;
+  onSending?: () => void;
+  /** The request failed for another reason than the confirmation; the
+   * dialog has closed. */
+  onFailed: (confirmation: string) => void;
+  /** Opens on the "confirm it is you" step (for tests and previews). */
+  initialReauth?: boolean;
+}) {
+  const t = useT(account);
+  const ts = useT(settings);
+  const tc = useT(common);
+  const ta = useT(auth);
+  const queryClient = useQueryClient();
+  const methods = useSignInMethods(userId).data;
+  // Until the methods are known, ask for the password as before sign-in.
+  const hasPassword = methods?.password ?? true;
+  const provider = methods ? signInProvider(methods) : null;
+  const form = useRef<HTMLFormElement>(null);
+  const [password, setPassword] = useState("");
+  const [reauth, setReauth] = useState(initialReauth);
+  const { errors, clear, clearField, setFields, fromError } =
+    useFormErrors(form);
+
+  const reset = () => {
+    setPassword("");
+    setReauth(false);
+    clear();
+  };
+  const close = () => {
+    reset();
+    onClose();
+  };
+
+  const signOut = useMutation({
+    mutationFn: (confirmation: string) =>
+      signOutDevices(target, confirmation, userId, queryClient),
+    onSuccess: close,
+    onError: (error, confirmation) => {
+      if (needsReauth(error)) {
+        clear();
+        setReauth(true);
+        return;
+      }
+      if (failsInDialog(error)) {
+        fromError(error);
+        return;
+      }
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      close();
+      onFailed(confirmation);
+    },
+  });
+
+  const confirm = useMutation({
+    mutationFn: (id: string) =>
+      startOidc(id, { purpose: "sign_in", redirect: signOutReturn(target) }),
+    onError: fromError,
+  });
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (signOut.isPending) return;
+    if (hasPassword && password.length === 0) {
+      setFields({
+        current_password: fieldMessage("current_password", "required"),
+      });
+      return;
+    }
+    onSending();
+    signOut.mutate(hasPassword ? password : "");
+  };
+
+  return (
+    <Modal open={open} onClose={close} title={title} dirty={password !== ""}>
+      <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
+        {lead ? <p className="settings-hint">{lead}</p> : null}
+        {hasPassword ? (
+          <PasswordField
+            id="sign_out_current_password"
+            label={ts("security.currentPassword")}
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              clearField("current_password");
+            }}
+            error={errors.fields.current_password}
+            hint={t("devices.confirm.password")}
+          />
+        ) : null}
+        {reauth ? (
+          <div role="alert" className="settings-row-note">
+            <p>{errorMessage("reauth_required")}</p>
+            {provider ? (
+              <Button
+                size="sm"
+                className="settings-signin-reauth"
+                pending={confirm.isPending}
+                pendingLabel={ta("oidc.redirecting", {
+                  provider: provider.name,
+                })}
+                onClick={() => confirm.mutate(provider.id)}
+              >
+                {ts("security.signIn.reauth", { provider: provider.name })}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        <FormError message={errors.form} />
+        <div className="settings-dialog-actions">
+          <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
+          <Button
+            type="submit"
+            variant="danger"
+            pending={signOut.isPending}
+            pendingLabel={t("devices.signingOut")}
+          >
+            {submitLabel}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -947,9 +1299,13 @@ function ExportRow({ userId }: { userId: string }) {
 function DeleteAccountRow({ userId }: { userId: string }) {
   const t = useT(account);
   const search = useSearch({ strict: false });
+  const methods = useSignInMethods(userId).data;
+  const sessions = useSessions(userId).data;
   // Back from "Mit … bestätigen": the dialog is open again. The sign-in
   // section's feedback hook takes `delete` out of the address.
   const [open, setOpen] = useState(() => reopensDeletion(search));
+  // Decided as the dialog opens, so it does not change while typing.
+  const [confirmFirst, setConfirmFirst] = useState(false);
   return (
     <ActionRow
       title={t("delete.title")}
@@ -960,7 +1316,14 @@ function DeleteAccountRow({ userId }: { userId: string }) {
           size="sm"
           variant="danger-outline"
           aria-describedby={describedBy}
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            // Only an account without a password confirms with a sign-in.
+            setConfirmFirst(
+              methods?.password === false &&
+                needsFreshSignIn(sessions, Date.now()),
+            );
+            setOpen(true);
+          }}
         >
           {t("delete.title")}
         </Button>
@@ -969,6 +1332,7 @@ function DeleteAccountRow({ userId }: { userId: string }) {
       <DeleteAccountDialog
         userId={userId}
         open={open}
+        confirmFirst={confirmFirst}
         onClose={() => setOpen(false)}
       />
     </ActionRow>
@@ -980,18 +1344,22 @@ function DeleteAccountRow({ userId }: { userId: string }) {
  * by the API's `409 owns_servers`, which outranks it) the dialog lists them
  * with a way to their settings. Otherwise it asks for the password, or for
  * the address of an account without one; that path may first want a fresh
- * sign-in through the provider.
+ * sign-in through the provider, asked for before anything is typed when
+ * this device's sign-in is already too old (GEL-80).
  */
 export function DeleteAccountDialog({
   userId,
   open,
   onClose,
+  confirmFirst = false,
   initialOwned = null,
   initialReauth = false,
 }: {
   userId: string;
   open: boolean;
   onClose: () => void;
+  /** The sign-in is too old: ask for a fresh one before the address. */
+  confirmFirst?: boolean;
   /** Opens with these servers in the way (for tests and previews). */
   initialOwned?: OwnedServer[] | null;
   /** Opens on the "confirm it is you" step (for tests and previews). */
@@ -1020,6 +1388,7 @@ export function DeleteAccountDialog({
       open={open}
       onClose={close}
       onOwned={setRefused}
+      confirmFirst={confirmFirst && !hasPassword}
       initialReauth={initialReauth}
     />
   );
@@ -1097,6 +1466,7 @@ function ConfirmDeleteDialog({
   open,
   onClose,
   onOwned,
+  confirmFirst,
   initialReauth,
 }: {
   hasPassword: boolean;
@@ -1104,6 +1474,7 @@ function ConfirmDeleteDialog({
   open: boolean;
   onClose: () => void;
   onOwned: (servers: OwnedServer[]) => void;
+  confirmFirst: boolean;
   initialReauth: boolean;
 }) {
   const t = useT(account);
@@ -1118,6 +1489,7 @@ function ConfirmDeleteDialog({
   const { errors, clear, clearField, setFields, fromError } =
     useFormErrors(form);
   const field = hasPassword ? "password" : "email";
+  const confirming = reauth || confirmFirst;
 
   const close = () => {
     setValue("");
@@ -1152,6 +1524,7 @@ function ConfirmDeleteDialog({
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (confirming) return;
     submitDeletion(value, hasPassword, {
       pending: remove.isPending,
       required: () => setFields({ [field]: fieldMessage(field, "required") }),
@@ -1177,7 +1550,33 @@ function ConfirmDeleteDialog({
           {t("delete.confirm.lead")}
         </p>
         <p className="settings-hint">{t("delete.confirm.exportHint")}</p>
-        {hasPassword ? (
+        {confirming ? (
+          // The address waits until after the fresh sign-in.
+          <div
+            role={reauth ? "alert" : undefined}
+            className="settings-row-note"
+          >
+            <p>
+              {provider
+                ? t("delete.reauthLead", { provider: provider.name })
+                : errorMessage("reauth_required")}
+            </p>
+            {provider ? (
+              <Button
+                size="sm"
+                className="settings-signin-reauth"
+                initialFocus
+                pending={confirm.isPending}
+                pendingLabel={ta("oidc.redirecting", {
+                  provider: provider.name,
+                })}
+                onClick={() => confirm.mutate(provider.id)}
+              >
+                {ts("security.signIn.reauth", { provider: provider.name })}
+              </Button>
+            ) : null}
+          </div>
+        ) : hasPassword ? (
           <PasswordField
             id="delete_password"
             label={t("delete.password")}
@@ -1199,35 +1598,19 @@ function ConfirmDeleteDialog({
             hint={t("delete.emailHint")}
           />
         )}
-        {reauth ? (
-          <div role="alert" className="settings-row-note">
-            <p>{errorMessage("reauth_required")}</p>
-            {provider ? (
-              <Button
-                size="sm"
-                className="settings-signin-reauth"
-                pending={confirm.isPending}
-                pendingLabel={ta("oidc.redirecting", {
-                  provider: provider.name,
-                })}
-                onClick={() => confirm.mutate(provider.id)}
-              >
-                {ts("security.signIn.reauth", { provider: provider.name })}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
         <FormError message={errors.form} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
-          <Button
-            type="submit"
-            variant="danger"
-            pending={remove.isPending}
-            pendingLabel={t("delete.deleting")}
-          >
-            {t("delete.title")}
-          </Button>
+          {confirming ? null : (
+            <Button
+              type="submit"
+              variant="danger"
+              pending={remove.isPending}
+              pendingLabel={t("delete.deleting")}
+            >
+              {t("delete.title")}
+            </Button>
+          )}
         </div>
       </form>
     </Modal>

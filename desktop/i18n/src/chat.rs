@@ -290,6 +290,11 @@ pub fn unread_notifications(count: u64) -> String {
     }
 }
 
+/// A message's accessible name: "{author}, {when}".
+pub fn row_article(author: &str, when: &str) -> String {
+    format!("{author}, {when}")
+}
+
 /// "Bearbeitet am {when}".
 pub fn row_edited_at(when: &str) -> String {
     match get() {
@@ -306,7 +311,8 @@ pub fn row_reply_label(name: &str, summary: &str) -> String {
     }
 }
 
-/// The `live_started` system message.
+/// The `live_started` system message, from a v0.14 server; remove in v0.16
+/// (`SystemMessage` in `client/src/models.rs`).
 pub fn system_live_started(author: &str, voice: &str) -> String {
     match get() {
         Locale::De => format!("{author} ist live in {voice}."),
@@ -314,7 +320,8 @@ pub fn system_live_started(author: &str, voice: &str) -> String {
     }
 }
 
-/// A system message of a kind this app does not know.
+/// A system message of a kind this app does not know, from a v0.14 server;
+/// remove in v0.16 (`SystemMessage` in `client/src/models.rs`).
 pub fn system_unknown(author: &str) -> String {
     match get() {
         Locale::De => format!("Systemnachricht von {author}"),

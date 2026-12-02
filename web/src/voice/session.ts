@@ -328,6 +328,7 @@ function noteReceived(
     if (!next.v && !next.s) voice.receivedVideo.delete(userId);
     else voice.receivedVideo.set(userId, next);
     dropRemote(userId, kind);
+    if (kind === "s") liveMediaEnded(userId);
   });
 }
 
@@ -417,12 +418,17 @@ function onSig(event: SigEvent): void {
         if (!event.replay && !state.participants[userId])
           playCallSound("joinOther");
         voice.peers.set(userId, { since: Date.now(), muted: event.m === true });
+        // Back before the Live's picture ended: the Live ran on.
+        voice.watchedAway.delete(userId);
       }
       if (
         userId === currentUserId() &&
         voice.awaitingJoin &&
         event.c === voice.awaitingJoin.channelId
       ) {
+        // The room's replay comes before this own `j`. Settled while the
+        // join is still awaited, so a watch that ended is not announced.
+        settleWatches(state.participants);
         voice.awaitingJoin = null;
         if (voice.soundOnJoin) {
           voice.soundOnJoin = false;
@@ -452,6 +458,9 @@ function onSig(event: SigEvent): void {
         useVoice.setState({ participants: next });
         // Gateway absence is not the end of the media track. The tile
         // stays until the receiver track or this peer connection ends.
+        // A watched Live without its picture ended with the leave; one
+        // whose picture still arrives ends with it (liveMediaEnded).
+        if (state.sourceSubscriptions[userId]?.s) ownerAway(userId);
       }
       return;
     case "m": {
@@ -498,6 +507,7 @@ function onSig(event: SigEvent): void {
           // means that the camera or a Live actually ended.
           forgetReceived(userId, event.k);
           if (event.k !== "v") voice.receivedAudio.dropSource(userId, event.k);
+          if (event.k === "s" && userId !== currentUserId()) endWatch(userId);
         } else if (userId !== currentUserId()) {
           reattachReceived(userId, event.k);
         }
@@ -761,6 +771,7 @@ function closeReceivedSource(source: ReceivedSource): void {
     forgetReceived(source.owner, source.k);
     dropRemote(source.owner, source.k);
   }
+  if (source.k === "s") liveMediaEnded(source.owner);
 }
 
 function makeMediaConnection(
@@ -846,6 +857,9 @@ function stopPeer(preserveCapture = false): void {
   clearRecovery(voice.seatRecoverySlot);
   detachDiagnostics("voice");
   voice.seat.close();
+  // GEL-454: a Live whose owner left the room ends with its picture, and
+  // the pictures went with this connection.
+  for (const owner of [...voice.watchedAway]) endWatch(owner);
   voice.micEpoch += 1;
   voice.cameraProfileEpoch += 1;
   voice.screenProfileEpoch += 1;
@@ -912,6 +926,7 @@ function rollbackSeat(error?: unknown, lost = false): void {
   voice.awaitingJoin = null;
   voice.republishOnJoin = false;
   voice.peers.clear();
+  voice.watchedAway.clear();
   stopPeer();
   vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -1254,17 +1269,28 @@ function onMediaFrame(frame: MediaServerFrame): void {
   reportStreamOnce(frame.e);
 }
 
+/** Keeps this device's start flags for the next join in step with the call
+ * (GEL-114): `muted` is the microphone choice without deafen. */
+function rememberJoinFlags(muted: boolean, deafened: boolean): void {
+  const stored = useMediaSettings.getState();
+  if (stored.joinMuted === muted && stored.joinDeafened === deafened) return;
+  stored.patch({ joinMuted: muted, joinDeafened: deafened });
+}
+
 /**
  * Join a voice channel. Local state flips first so the click feels instant;
  * the socket frame, ticket, and ICE run after. `watch`: people whose Live
  * to watch from the start ("Zuschauen" from outside the call); the media
- * connection asks for them once it stands.
+ * connection asks for them once it stands. From outside a call the
+ * microphone and headset start as this device keeps them (GEL-114);
+ * `muted` closes the microphone on top. A switch keeps the call's state.
  */
 export function joinVoice(input: {
   serverId: string;
   channelId: string;
   channelName: string;
   watch?: string[];
+  muted?: boolean;
 }): void {
   installDiagnosticsLogoutReset();
   ensureBound();
@@ -1274,10 +1300,20 @@ export function joinVoice(input: {
   voice.soundOnJoin =
     prev.serverId !== input.serverId || prev.channelId !== input.channelId;
   unlockCallSounds();
-  const muted = prev.status === "joined" && (prev.muted || prev.deafened);
-  const deafened = prev.status === "joined" && prev.deafened;
+  if (prev.status !== "joined") {
+    const stored = useMediaSettings.getState();
+    voice.preDeafenMuted = stored.joinMuted || input.muted === true;
+    rememberJoinFlags(voice.preDeafenMuted, stored.joinDeafened);
+  }
+  const deafened =
+    prev.status === "joined"
+      ? prev.deafened
+      : useMediaSettings.getState().joinDeafened;
+  const muted =
+    prev.status === "joined"
+      ? prev.muted || prev.deafened
+      : voice.preDeafenMuted || deafened;
   setCallSoundsDeafened(deafened);
-  if (prev.status !== "joined") voice.preDeafenMuted = false;
   resetDiagnostics();
   voice.streamReported = false;
   if (
@@ -1297,6 +1333,7 @@ export function joinVoice(input: {
   stopPeer();
   const self = userId;
   voice.peers.clear();
+  voice.watchedAway.clear();
   useVoice.setState({
     status: "joined",
     connection: "connecting",
@@ -1351,6 +1388,7 @@ export function leaveVoice(): void {
   voice.awaitingJoin = null;
   voice.republishOnJoin = false;
   voice.peers.clear();
+  voice.watchedAway.clear();
   stopPeer();
   vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -1368,6 +1406,21 @@ export function leaveVoice(): void {
   }
 }
 
+/** Outside a call: the microphone for the next join, by the call bar's
+ * rule (opening it while deafened also turns the headset back on). */
+function toggleJoinMute(): void {
+  const { joinMuted, joinDeafened } = useMediaSettings.getState();
+  const muted = !(joinMuted || joinDeafened);
+  rememberJoinFlags(muted, muted ? joinDeafened : false);
+}
+
+/** Outside a call: the headset for the next join; the microphone choice
+ * comes back when it is turned on again. */
+function toggleJoinDeafen(): void {
+  const { joinMuted, joinDeafened } = useMediaSettings.getState();
+  rememberJoinFlags(joinMuted, !joinDeafened);
+}
+
 /**
  * Mute toggles immediately; the sig frame is the sync, not the wait.
  * Unmuting while deafened also undeafens so you can hear yourself speak.
@@ -1376,6 +1429,7 @@ export function toggleMute(): void {
   ensureBound();
   const state = useVoice.getState();
   if (state.status !== "joined" || !state.serverId || !state.channelId) {
+    toggleJoinMute();
     return;
   }
   const prevMuted = state.muted;
@@ -1384,6 +1438,7 @@ export function toggleMute(): void {
   const deafened = muted ? state.deafened : false;
   if (!deafened) voice.preDeafenMuted = muted;
   useVoice.setState({ muted, deafened });
+  rememberJoinFlags(voice.preDeafenMuted, deafened);
   setCallSoundsDeafened(deafened);
   playCallSound(muted ? "muteSelf" : "unmuteSelf");
   applyLocalAudio();
@@ -1404,6 +1459,7 @@ export function toggleDeafen(): void {
   ensureBound();
   const state = useVoice.getState();
   if (state.status !== "joined" || !state.serverId || !state.channelId) {
+    toggleJoinDeafen();
     return;
   }
   const prevMuted = state.muted;
@@ -1412,6 +1468,7 @@ export function toggleDeafen(): void {
   if (deafened) voice.preDeafenMuted = state.muted;
   const muted = deafened || voice.preDeafenMuted;
   useVoice.setState({ muted, deafened });
+  rememberJoinFlags(voice.preDeafenMuted, deafened);
   setCallSoundsDeafened(deafened);
   playCallSound(deafened ? "deafen" : "undeafen");
   applyLocalAudio();
@@ -1485,21 +1542,96 @@ export function voiceSessionForTests(): {
   return { current: voice, fresh: createVoiceSession(), epochs: VOICE_EPOCHS };
 }
 
-/** A user's source subscription survives route changes and transport recovery. */
+/** A user's source subscription survives route changes and transport
+ * recovery, and ends with the Live (GEL-454). */
 export function toggleSourceWatch(userId: string, kind: "s"): void {
   const state = useVoice.getState();
   if (state.status !== "joined" || userId === currentUserId()) return;
-  const on = !state.sourceSubscriptions[userId]?.[kind];
+  setSourceWatch(
+    userId,
+    kind,
+    !state.sourceSubscriptions[userId]?.[kind],
+    (error) => voice.deps?.onError?.(error),
+  );
+}
+
+/**
+ * GEL-454: a Live is watched only after "Zuschauen" for that Live. When it
+ * ends, its watch ends as if the viewer had stopped watching, and the
+ * owner's next Live asks again. The media server and the gateway keep a
+ * watch across Lives, so both hear of it.
+ */
+function endWatch(owner: string): void {
+  voice.watchedAway.delete(owner);
+  const state = useVoice.getState();
+  if (state.status !== "joined" || !state.sourceSubscriptions[owner]?.s) return;
+  // Nobody asked for this: a refusal is logged, not shown. A media
+  // connection that is not up yet sends only the watches left.
+  const seated = voice.seat.isOpen() && voice.seat.accepted;
+  setSourceWatch(
+    owner,
+    "s",
+    false,
+    (error) =>
+      logVoice("warn", "watch-end", { peer: owner, detail: String(error) }),
+    seated,
+  );
+}
+
+/** A watched Live whose owner is no longer announced in the room: it ended,
+ * unless its picture still arrives (then it ends with the picture). */
+function ownerAway(owner: string): void {
+  if (liveArriving(owner)) voice.watchedAway.add(owner);
+  else endWatch(owner);
+}
+
+/**
+ * GEL-454: once a join's replay is in (it comes before the own `j`), a
+ * watched Live the room does not announce ended while this client was away
+ * or before it came in: the same rule as a leave.
+ */
+function settleWatches(participants: Record<string, VoiceParticipant>): void {
+  for (const [owner, kinds] of Object.entries(
+    useVoice.getState().sourceSubscriptions,
+  ))
+    if (kinds?.s && !participants[owner]?.pubs.includes("s")) ownerAway(owner);
+}
+
+/** Whether `owner`'s Live picture still arrives on the open media peer. A
+ * closed one is rebuilt without the pictures it had. */
+function liveArriving(owner: string): boolean {
+  return (
+    voice.seat.isOpen() &&
+    voice.receivedVideo
+      .get(owner)
+      ?.s?.getVideoTracks()
+      .some((track) => track.readyState !== "ended") === true
+  );
+}
+
+/** The Live's picture ended. After its owner left the room, so did the
+ * Live: a seat that comes back would have kept it. */
+function liveMediaEnded(owner: string): void {
+  if (voice.watchedAway.has(owner)) endWatch(owner);
+}
+
+function setSourceWatch(
+  userId: string,
+  kind: "s",
+  on: boolean,
+  onError: (error: unknown) => void,
+  media = true,
+): void {
+  const state = useVoice.getState();
+  voice.watchedAway.delete(userId);
   useVoice.setState({
     sourceSubscriptions: {
       ...state.sourceSubscriptions,
       [userId]: { ...state.sourceSubscriptions[userId], [kind]: on },
     },
   });
-  if (state.sourceWatchSupported)
-    void voice.seat
-      .request("w", { u: userId, k: kind, on })
-      .catch((error) => voice.deps?.onError?.(error));
+  if (media && state.sourceWatchSupported)
+    void voice.seat.request("w", { u: userId, k: kind, on }).catch(onError);
   // Before the join's ack there is no seat to hold it; the ack announces
   // every watch (and a refusal then would read as a refused join).
   if (!voice.awaitingJoin) sendWatch(userId, on);

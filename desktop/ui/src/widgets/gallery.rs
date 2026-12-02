@@ -118,6 +118,7 @@ fn shot(results: &mut SnapshotResults, definition: &Definition, kind: Kind, focu
     // A picture test: the fields have no labels to name them.
     let mut h = Harness::builder()
         .with_accessibility_check(false)
+        .renderer(crate::app::testkit::gpu_renderer())
         .with_size(egui::vec2(
             276.0,
             if matches!(kind, Kind::Textarea) {

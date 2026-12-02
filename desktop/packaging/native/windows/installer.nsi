@@ -134,6 +134,7 @@ LangString deleteData ${LANG_GERMAN} "Auch die Einstellungen und die Anmeldung v
 ; Sets System.AppUserModel.ID on a shortcut, as Tauri's installer does, so
 ; that Windows groups the window and the toasts under the app's id. Plain
 ; COM through the System plugin: IShellLinkW, IPersistFile, IPropertyStore.
+; Sets the error flag when the file does not load or save (held open).
 !macro SET_LNK_AUMID shortcut
   Push $0
   Push $1
@@ -141,7 +142,9 @@ LangString deleteData ${LANG_GERMAN} "Auch die Einstellungen und die Anmeldung v
   Push $3
   Push $4
   Push $5
+  Push $6
   Push $9
+  StrCpy $6 0
   StrCpy $0 0
   System::Call 'ole32::CoCreateInstance(g "{00021401-0000-0000-C000-000000000046}", p 0, i 1, g "{000214F9-0000-0000-C000-000000000046}", *p .r0) i .r9'
   ${If} $9 = 0
@@ -150,28 +153,40 @@ LangString deleteData ${LANG_GERMAN} "Auch die Einstellungen und die Anmeldung v
     ${If} $9 = 0
       ; IPersistFile::Load with STGM_READWRITE.
       System::Call '$1->5(w "${shortcut}", i 2) i .r9'
-      StrCpy $2 0
-      System::Call '$0->0(g "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}", *p .r2) i .r9'
+      StrCpy $6 $9
       ${If} $9 = 0
-        ; PROPERTYKEY PKEY_AppUserModel_ID; PROPVARIANT VT_LPWSTR (31) with
-        ; the id in a buffer of its own that lives until the commit.
-        System::Call '*(&g16 "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}", i 5) p .r3'
-        System::Call '*(&w256 "${BUNDLEID}") p .r5'
-        System::Call '*(&i2 31, &i2 0, &i2 0, &i2 0, p r5, p 0) p .r4'
-        System::Call '$2->6(p r3, p r4) i .r9'
-        System::Call '$2->7() i .r9'
-        System::Call '$2->2()'
-        System::Free $3
-        System::Free $4
-        System::Free $5
-        ; IPersistFile::Save to the loaded file.
-        System::Call '$1->6(p 0, i 1) i .r9'
+        StrCpy $2 0
+        System::Call '$0->0(g "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}", *p .r2) i .r9'
+        ${If} $9 = 0
+          ; PROPERTYKEY PKEY_AppUserModel_ID; PROPVARIANT VT_LPWSTR (31) with
+          ; the id in a buffer of its own that lives until the commit.
+          System::Call '*(&g16 "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}", i 5) p .r3'
+          System::Call '*(&w256 "${BUNDLEID}") p .r5'
+          System::Call '*(&i2 31, &i2 0, &i2 0, &i2 0, p r5, p 0) p .r4'
+          System::Call '$2->6(p r3, p r4) i .r9'
+          ${If} $9 = 0
+            System::Call '$2->7() i .r9'
+          ${EndIf}
+          System::Call '$2->2()'
+          System::Free $3
+          System::Free $4
+          System::Free $5
+          ${If} $9 = 0
+            ; IPersistFile::Save to the loaded file.
+            System::Call '$1->6(p 0, i 1) i .r9'
+            StrCpy $6 $9
+          ${EndIf}
+        ${EndIf}
       ${EndIf}
       System::Call '$1->2()'
     ${EndIf}
     System::Call '$0->2()'
   ${EndIf}
+  ${If} $6 <> 0
+    SetErrors
+  ${EndIf}
   Pop $9
+  Pop $6
   Pop $5
   Pop $4
   Pop $3
@@ -180,9 +195,29 @@ LangString deleteData ${LANG_GERMAN} "Auch die Einstellungen und die Anmeldung v
   Pop $0
 !macroend
 
+; Writes a shortcut that another program may hold open for a moment, as
+; DELETE_LINK deletes one: a write that fails leaves the link as it was, on
+; an update one that may lead to the Tauri app's removed binary (GEL-432).
+; Tries again for up to 5 s.
 !macro SHORTCUT lnk
-  CreateShortcut "${lnk}" "$INSTDIR\${MAINBINARY}" "" "$INSTDIR\icon.ico" 0
-  !insertmacro SET_LNK_AUMID "${lnk}"
+  Push $0
+  StrCpy $0 0
+  ${Do}
+    ClearErrors
+    CreateShortcut "${lnk}" "$INSTDIR\${MAINBINARY}" "" "$INSTDIR\icon.ico" 0
+    ${IfNot} ${Errors}
+      !insertmacro SET_LNK_AUMID "${lnk}"
+      ${IfNot} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+    ${EndIf}
+    ${If} $0 >= 20
+      ${ExitDo}
+    ${EndIf}
+    IntOp $0 $0 + 1
+    Sleep 250
+  ${Loop}
+  Pop $0
 !macroend
 
 Function .onInit

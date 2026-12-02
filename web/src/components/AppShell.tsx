@@ -2,6 +2,7 @@ import {
   CatchBoundary,
   Link,
   Outlet,
+  useParams,
   useRouterState,
 } from "@tanstack/react-router";
 
@@ -23,11 +24,13 @@ import {
 } from "../ws/useGateway.ts";
 import { useFocusReport, useIdlePresence } from "../ws/useLive.ts";
 import { usePushSubscription } from "../pwa/push.ts";
+import { useNotifiersBridge } from "../pwa/notifiers.ts";
 import { usePresenceModeBridge } from "../presence/mode.ts";
 import { useMessageToastsBridge } from "../messages/useMessageToasts.ts";
 import { RouteErrorPage } from "../pages/RouteErrorPage.tsx";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { ConnectionNotice } from "./ConnectionNotice.tsx";
+import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
 import { InvitePromptHost } from "./InviteDialog.tsx";
 import { isChromeLongPress } from "./longPress.ts";
 import { MessageToasts } from "./MessageToasts.tsx";
@@ -71,7 +74,10 @@ export function AppShell() {
   );
   useGatewaySession(user?.id ?? null);
   useIdlePresence(user?.id ?? null);
-  useFocusReport(user?.id ?? null);
+  // The conversation on screen, said with the focus (GEL-125).
+  const shownChannel = useParams({ strict: false }).channelId ?? null;
+  useFocusReport(user?.id ?? null, shownChannel);
+  useNotifiersBridge(user?.id ?? null);
   usePresenceModeBridge(user?.id ?? null);
   usePushSubscription(user?.id ?? null);
   useMessageToastsBridge();
@@ -113,13 +119,16 @@ export function AppShell() {
           getResetKey={() => pathname}
           errorComponent={RouteErrorPage}
         >
-          <SessionRecoveryNotice>
-            <Outlet />
-          </SessionRecoveryNotice>
+          <VersionGate>
+            <SessionRecoveryNotice>
+              <Outlet />
+            </SessionRecoveryNotice>
+          </VersionGate>
         </CatchBoundary>
       </div>
       {user ? <AuthenticatedRealtime key={user.id} /> : null}
       {user ? <ConnectionNotice /> : null}
+      <VersionNotice />
       <Toasts />
       <MessageToasts />
       <ConfirmHost />

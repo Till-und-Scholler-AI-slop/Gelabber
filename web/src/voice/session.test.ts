@@ -925,6 +925,15 @@ describe("voice session", () => {
     });
   });
 
+  /** The join's replay of `owners`, each live: it comes before the own `j`. */
+  function replayLives(emit: (event: SigEvent) => void, ...owners: string[]) {
+    for (const u of owners) {
+      const base = { op: "sig" as const, s: "srv", c: "voice", u, replay: true };
+      emit({ ...base, t: "j" });
+      emit({ ...base, t: "p", k: "s" });
+    }
+  }
+
   it("announces the join's watches to the gateway once the join is acknowledged", () => {
     const { sent, emitSig } = install();
     joinVoice({
@@ -937,6 +946,7 @@ describe("voice session", () => {
       sent.filter((frame) => frame.op === "sig" && frame.t === "w");
     // No seat yet: a refusal now would read as a refused join.
     expect(watches()).toEqual([]);
+    replayLives(emitSig, "ada", "bob");
     emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
     expect(watches()).toEqual([
       { op: "sig", t: "w", s: "srv", c: "voice", o: "ada", k: "s", on: true },
@@ -969,10 +979,245 @@ describe("voice session", () => {
     const watches = () =>
       sent.filter((frame) => frame.op === "sig" && frame.t === "w");
     expect(watches()).toEqual([]);
+    replayLives(emitSig, "ada", "bob");
     emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
     expect(watches()).toEqual([
       { op: "sig", t: "w", s: "srv", c: "voice", o: "ada", k: "s", on: true },
     ]);
+  });
+
+  /** In the room with media up, watching Ada's Live, whose picture arrives. */
+  async function watchingAda() {
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    const base = { op: "sig" as const, s: "srv", c: "voice" };
+    f.emitSig({ ...base, t: "j", u: "u-self" });
+    await until(() =>
+      expect(useVoice.getState().sourceWatchSupported).toBe(true),
+    );
+    f.emitSig({ ...base, t: "j", u: "ada" });
+    f.emitSig({ ...base, t: "p", u: "ada", k: "s" });
+    toggleSourceWatch("ada", "s");
+    const picture = f.peers[0]!.receive("ada", "s", fakeVideoStream("live-1"));
+    expect(useVoice.getState().remote.ada?.s).toBe(picture.stream);
+    f.sent.length = 0;
+    f.mediaSent.length = 0;
+    const watchFrames = () => ({
+      gateway: f.sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
+      media: f.mediaSent
+        .filter((frame) => frame.op === "w")
+        .map((frame) => ({ u: frame.u, k: frame.k, on: frame.on })),
+    });
+    return { ...f, base, picture, watchFrames };
+  }
+
+  it("GEL-454: a Live that ends takes the watch along; the next one asks again", async () => {
+    const f = await watchingAda();
+    f.emitSig({ ...f.base, t: "u", u: "ada", k: "s" });
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(false);
+    // The media server and the gateway keep a watch across Lives: both
+    // hear that this one ended.
+    expect(f.watchFrames()).toEqual({
+      gateway: [
+        {
+          op: "sig",
+          t: "w",
+          s: "srv",
+          c: "voice",
+          o: "ada",
+          k: "s",
+          on: false,
+        },
+      ],
+      media: [{ u: "ada", k: "s", on: false }],
+    });
+    // Ada's next Live: "Zuschauen" again, no picture until it is clicked.
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    const next = f.peers[0]!.receive(
+      "ada",
+      "s",
+      fakeVideoStream("live-2"),
+      "consumer-ada-s-2",
+    );
+    expect(useVoice.getState().remote.ada?.s).toBeUndefined();
+    toggleSourceWatch("ada", "s");
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
+    expect(useVoice.getState().remote.ada?.s).toBe(next.stream);
+  });
+
+  it("GEL-454: a Live that runs on keeps its watch through the owner's reconnects", async () => {
+    const f = await watchingAda();
+    // Ada's gateway comes back while her Live's picture still arrives.
+    f.emitSig({ ...f.base, t: "l", u: "ada" });
+    f.emitSig({ ...f.base, t: "j", u: "ada" });
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    // Her media seat comes back while she stays in the room.
+    f.peers[0]!.removeReceived(f.picture);
+    const again = f.peers[0]!.receive(
+      "ada",
+      "s",
+      fakeVideoStream("live-1-again"),
+      "consumer-ada-s-2",
+    );
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
+    expect(useVoice.getState().remote.ada?.s).toBe(again.stream);
+    expect(f.watchFrames()).toEqual({ gateway: [], media: [] });
+  });
+
+  it("GEL-454: a Live whose owner left ends with its picture, in either order", async () => {
+    for (const pictureFirst of [false, true]) {
+      const f = await watchingAda();
+      if (pictureFirst) f.peers[0]!.removeReceived(f.picture);
+      f.emitSig({ ...f.base, t: "l", u: "ada" });
+      if (!pictureFirst) {
+        // Gone from the room, the picture still arrives: not over yet.
+        expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
+        f.peers[0]!.removeReceived(f.picture);
+      }
+      expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(false);
+      expect(f.watchFrames().media).toEqual([{ u: "ada", k: "s", on: false }]);
+      // She comes back and goes live again: it asks again.
+      f.emitSig({ ...f.base, t: "j", u: "ada" });
+      f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+      f.peers[0]!.receive("ada", "s", fakeVideoStream("live-2"), "c-2");
+      expect(useVoice.getState().remote.ada?.s).toBeUndefined();
+      resetVoiceForTests();
+      resetVoiceRoster();
+    }
+  });
+
+  /** The viewer's own connection comes back: the gateway (`keepMedia`) or
+   * both, as after a laptop's sleep. Returns once the media seat stands
+   * again and has sent what it watches. */
+  async function viewerReconnects(
+    f: Awaited<ReturnType<typeof watchingAda>>,
+    keepMedia: boolean,
+    replay: (emit: (event: SigEvent) => void) => void,
+  ) {
+    // A view mode follows the watches on a new seat: once it is sent, so
+    // are they.
+    setLiveViewMode("bob", "sharp");
+    if (!keepMedia) f.closeMedia();
+    f.emitReady();
+    replay(f.emitSig);
+    f.emitSig({ ...f.base, t: "j", u: "u-self" });
+    if (!keepMedia)
+      await until(() =>
+        expect(
+          f.mediaSent.filter((frame) => frame.op === "viewMode"),
+        ).toHaveLength(2),
+      );
+  }
+
+  it("GEL-454: a Live that ended while the viewer was away takes the watch along", async () => {
+    for (const keepMedia of [true, false]) {
+      const f = await watchingAda();
+      // Away; Ada's Live ends meanwhile, and no `u` reaches the viewer.
+      if (keepMedia) f.peers[0]!.removeReceived(f.picture);
+      await viewerReconnects(f, keepMedia, (emit) =>
+        // The room's replay: Ada is there, her Live is not.
+        emit({ ...f.base, t: "j", u: "ada", replay: true }),
+      );
+      expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(false);
+      // Neither the gateway's new seat nor a new media seat hears of it;
+      // a media seat that stayed hears that it ended.
+      expect(f.watchFrames()).toEqual({
+        gateway: [],
+        media: keepMedia ? [{ u: "ada", k: "s", on: false }] : [],
+      });
+      // Her next Live asks again.
+      f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+      f.peers.at(-1)!.receive("ada", "s", fakeVideoStream("live-2"), "c-2");
+      expect(useVoice.getState().remote.ada?.s).toBeUndefined();
+      resetVoiceForTests();
+      resetVoiceRoster();
+    }
+  });
+
+  it("GEL-454: a Live that runs on keeps its watch through the viewer's reconnect", async () => {
+    for (const keepMedia of [true, false]) {
+      const f = await watchingAda();
+      await viewerReconnects(f, keepMedia, (emit) => replayLives(emit, "ada"));
+      expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
+      expect(f.watchFrames()).toEqual({
+        gateway: [
+          { op: "sig", t: "w", s: "srv", c: "voice", o: "ada", k: "s", on: true },
+        ],
+        // A new media seat is told again; one that stayed still knows.
+        media: keepMedia ? [] : [{ u: "ada", k: "s", on: true }],
+      });
+      resetVoiceForTests();
+      resetVoiceRoster();
+    }
+  });
+
+  it("GEL-454: a Live whose owner is away at the viewer's reconnect ends with its picture", async () => {
+    const f = await watchingAda();
+    await viewerReconnects(f, true, () => {});
+    // Not in the room's replay, but her picture still arrives.
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
+    f.peers[0]!.removeReceived(f.picture);
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(false);
+    expect(f.watchFrames().media).toEqual([{ u: "ada", k: "s", on: false }]);
+  });
+
+  it("GEL-454: a Live whose owner left ends when the viewer's media connection is rebuilt", async () => {
+    const f = await watchingAda();
+    f.emitSig({ ...f.base, t: "l", u: "ada" });
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
+    const warn = vi.spyOn(console, "warn");
+    // The viewer's media connection drops and is rebuilt, without Ada's
+    // picture.
+    f.closeMedia();
+    await until(() => expect(f.peers).toHaveLength(2));
+    expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(false);
+    // The closed connection is not asked: the next one sends what is left.
+    expect(
+      warn.mock.calls.filter(([, fields]) => fields?.step === "watch-end"),
+    ).toEqual([]);
+    warn.mockRestore();
+    expect(f.watchFrames().gateway).toEqual([
+      { op: "sig", t: "w", s: "srv", c: "voice", o: "ada", k: "s", on: false },
+    ]);
+    // She comes back and goes live again: it asks again.
+    f.emitSig({ ...f.base, t: "j", u: "ada" });
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    await until(() => expect(f.peers[1]?.audio).toBeTruthy());
+    f.peers[1]!.receive("ada", "s", fakeVideoStream("live-2"), "c-2");
+    expect(useVoice.getState().remote.ada?.s).toBeUndefined();
+    expect(f.watchFrames().media).toEqual([]);
+  });
+
+  it("GEL-454: joining to watch a Live that ended meanwhile watches only those still live", async () => {
+    const { sent, mediaSent, emitSig } = install();
+    joinVoice({
+      serverId: "srv",
+      channelId: "voice",
+      channelName: "Lounge",
+      watch: ["ada", "bob"],
+    });
+    // Ada's Live ended between the click and the join; Bob's runs.
+    emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "ada", replay: true });
+    replayLives(emitSig, "bob");
+    emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
+    expect(useVoice.getState().sourceSubscriptions).toEqual({
+      ada: { s: false },
+      bob: { s: true },
+    });
+    expect(
+      sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
+    ).toEqual([
+      { op: "sig", t: "w", s: "srv", c: "voice", o: "bob", k: "s", on: true },
+    ]);
+    setLiveViewMode("bob", "sharp");
+    await until(() =>
+      expect(mediaSent.some((frame) => frame.op === "viewMode")).toBe(true),
+    );
+    expect(
+      mediaSent
+        .filter((frame) => frame.op === "w")
+        .map(({ u, on }) => ({ u, on })),
+    ).toEqual([{ u: "bob", on: true }]);
   });
 
   it("re-sends every watch after the gateway comes back", async () => {
@@ -987,6 +1232,7 @@ describe("voice session", () => {
       f.sent.length = 0;
       f.emitReady();
       // reannounceActive (media kept) and the plain rejoin both re-send.
+      replayLives(f.emitSig, "ada", "bob");
       f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
       expect(
         f.sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
@@ -1915,23 +2161,92 @@ describe("voice session", () => {
     });
   });
 
-  it("starts a fresh session after leave with default mute and deafen", () => {
-    install();
+  it("starts the next call after leave as the last one left off", () => {
+    const { sent } = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     toggleMute();
     toggleDeafen();
     leaveVoice();
+    expect(useMediaSettings.getState()).toMatchObject({
+      joinMuted: true,
+      joinDeafened: true,
+    });
+    const before = sent.length;
     joinVoice({ serverId: "srv", channelId: "other", channelName: "Other" });
+    expect(useVoice.getState()).toMatchObject({ muted: true, deafened: true });
+    // The others see the flags from the seat on, in socket order.
+    expect(sent.slice(before)).toEqual([
+      { op: "sig", t: "j", s: "srv", c: "other" },
+      { op: "sig", t: "m", s: "srv", c: "other", on: true },
+      { op: "sig", t: "d", s: "srv", c: "other", on: true },
+    ]);
+    expect(
+      voiceOf(useVoiceRoster.getState().byServer, "srv", "u-self"),
+    ).toMatchObject({ muted: true, deafened: true });
+    // The mute choice under deafen came along too.
+    toggleDeafen();
+    expect(useVoice.getState()).toMatchObject({ muted: true, deafened: false });
+    toggleMute();
+    leaveVoice();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     expect(useVoice.getState()).toMatchObject({
       muted: false,
       deafened: false,
     });
+  });
+
+  it("sets the next call's microphone and headset from outside a call", () => {
+    const { sent } = install();
     toggleDeafen();
-    toggleDeafen();
-    expect(useVoice.getState()).toMatchObject({
-      muted: false,
-      deafened: false,
+    expect(useMediaSettings.getState()).toMatchObject({
+      joinMuted: false,
+      joinDeafened: true,
     });
+    // Opening the microphone while deafened turns the headset on, as in a call.
+    toggleMute();
+    expect(useMediaSettings.getState()).toMatchObject({
+      joinMuted: false,
+      joinDeafened: false,
+    });
+    toggleMute();
+    toggleDeafen();
+    toggleDeafen();
+    expect(useMediaSettings.getState()).toMatchObject({
+      joinMuted: true,
+      joinDeafened: false,
+    });
+    // Nothing to tell the server, and no call started.
+    expect(sent).toEqual([]);
+    expect(useVoice.getState().status).not.toBe("joined");
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    expect(useVoice.getState()).toMatchObject({ muted: true, deafened: false });
+    expect(sent).toEqual([
+      { op: "sig", t: "j", s: "srv", c: "voice" },
+      { op: "sig", t: "m", s: "srv", c: "voice", on: true },
+    ]);
+  });
+
+  it("joins muted to watch and keeps that for the next join", () => {
+    const { sent } = install();
+    joinVoice({
+      serverId: "srv",
+      channelId: "voice",
+      channelName: "Lounge",
+      watch: ["peer"],
+      muted: true,
+    });
+    expect(useVoice.getState()).toMatchObject({
+      muted: true,
+      deafened: false,
+      camera: false,
+    });
+    expect(sent).toEqual([
+      { op: "sig", t: "j", s: "srv", c: "voice" },
+      { op: "sig", t: "m", s: "srv", c: "voice", on: true },
+    ]);
+    leaveVoice();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    expect(useVoice.getState().muted).toBe(true);
   });
 
   it("disposes late old-room capture and keeps new-room capture muted", async () => {

@@ -64,7 +64,7 @@ class PullRequestTokens(unittest.TestCase):
         found = [name for name in names() if 'merge_group' in triggers(load(name))]
         self.assertEqual(found, [], 'These run for merge_group, which no write job skips; there is no merge '
                          'queue (GEL-474): bring back its support in every write condition before '
-                         'switching the ruleset on')
+                         'a ruleset adds one')
 
     def test_workflows_a_pull_request_calls_ask_for_no_write(self):
         # GitHub checks a call against the caller's grant before any `if:`.

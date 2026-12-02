@@ -149,6 +149,37 @@ describe("call sounds", () => {
     expect(audio.play).toHaveBeenCalledTimes(2);
   });
 
+  it("says when the browser blocks a cue, and only then", async () => {
+    const settings = { ...DEFAULT_MEDIA_SETTINGS };
+    const blocked = vi.fn();
+    const refusal = Object.assign(new Error("autoplay"), {
+      name: "NotAllowedError",
+    });
+    const audio = {
+      src: "",
+      volume: 1,
+      play: vi.fn(async () => {
+        throw refusal;
+      }),
+      pause: vi.fn(),
+    };
+    const player = new CallSoundPlayer(
+      () => settings,
+      () => audio,
+      blocked,
+    );
+    player.play("message");
+    await vi.waitFor(() => expect(blocked).toHaveBeenCalledTimes(1));
+    // Any other failure (no source, an aborted load) is no autoplay block.
+    audio.play.mockImplementation(async () => {
+      throw Object.assign(new Error("gone"), { name: "AbortError" });
+    });
+    player.play("message");
+    await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(blocked).toHaveBeenCalledTimes(1);
+  });
+
   it("gives the source up once a cue ends or is stopped", () => {
     const { audio, player } = harness();
     const element = Object.assign(audio, {

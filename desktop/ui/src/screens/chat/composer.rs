@@ -1,6 +1,7 @@
 //! The composer (components/Composer.tsx, chat.css `.lr-composer`): one
-//! field holding attach, the one-line draft, emoji and send; the reply
-//! bar, files to attach and the `@…` suggestions above the row.
+//! field holding attach, the draft (as tall as its lines, up to
+//! `draft_cap`), emoji and send; the reply bar, files to attach and the
+//! `@…` suggestions above the row.
 
 use std::collections::HashMap;
 
@@ -20,7 +21,12 @@ use crate::widgets::tooltip::{Side, Tooltip};
 /// `CONTENT_MAX` (messages/rules.ts).
 const CONTENT_MAX: i64 = 2000;
 const DRAFT: TextStyle = TextStyle::new(14.5, 400.0, 22.0 / 14.5);
-const ROW: f32 = 5.0 + 34.0 + 5.0;
+/// The row's padding around the draft and its buttons.
+const ROW_PAD: f32 = 5.0 + 5.0;
+/// The draft's field: one line and its padding, the least it is.
+const DRAFT_MIN: f32 = 34.0;
+/// The draft's limit on phones (chat.css), the least it is beside a mouse.
+const DRAFT_MIN_CAP: f32 = 160.0;
 const SUGGESTION: f32 = 33.0;
 
 #[derive(Default)]
@@ -40,6 +46,9 @@ pub struct ComposerState {
     dismissed: Option<(usize, String)>,
     pub picked: HashMap<String, Uuid>,
     pub focus: bool,
+    /// Its conversation just opened: the keyboard comes here as soon as no
+    /// dialog covers the page (GEL-143; the quick switcher closes after).
+    pub open_focus: bool,
     /// Files chosen in the system's file dialog, once it closes.
     chosen: Option<crate::platform::files::PickedMany>,
     /// Files being read (or a pasted picture encoded) off the UI thread,
@@ -102,6 +111,8 @@ pub struct ComposerInput<'a> {
     /// to roles only who can read it; `members` still turns names into
     /// mentions.
     pub mentionable: &'a [Member],
+    /// The conversation page's height: the draft grows up to half of it.
+    pub page_height: f32,
 }
 
 /// What the composer asks for.
@@ -166,6 +177,57 @@ fn file_error_height(ctx: &egui::Context, state: &ComposerState, width: f32) -> 
     4.0 + (4.0 + galley.rows.len() as f32 * NOTE.line_px()).max(NOTE_CLOSE)
 }
 
+/// How tall the draft may grow (`--lr-composer-cap`, composerHeight.ts
+/// `capByPane`): half the conversation, at least `DRAFT_MIN_CAP`; it
+/// scrolls from there.
+pub fn draft_cap(page_height: f32) -> f32 {
+    (page_height / 2.0).floor().max(DRAFT_MIN_CAP)
+}
+
+/// The draft's width in a pane `width` wide: the row less the buttons
+/// beside it (attach, emoji, GIF, send; 34px and a 2px gap each).
+fn draft_width(input: &ComposerInput, width: f32) -> f32 {
+    let row = width - 32.0 - 12.0;
+    let buttons = 2 + usize::from(input.can_send_files) + usize::from(input.gifs);
+    row - buttons as f32 * 36.0
+}
+
+/// The draft field's height (`field-sizing: content`): its lines at the
+/// field's width and the padding, at least one line, at most `draft_cap`.
+fn draft_height(
+    ctx: &egui::Context,
+    state: &ComposerState,
+    input: &ComposerInput,
+    width: f32,
+) -> f32 {
+    let wrap = draft_width(input, width) - 12.0;
+    let mut job = crate::text::job(&state.draft, DRAFT, Color32::WHITE, Some(wrap));
+    job.keep_trailing_whitespace = true;
+    let rows = ctx.fonts_mut(|f| f.layout_job(job)).rows.len().max(1);
+    (rows as f32 * DRAFT.line_px() + 12.0).clamp(DRAFT_MIN, draft_cap(input.page_height))
+}
+
+/// Whether `caret` (in chars) is inside a ``` code block that is not
+/// closed before it, read as the message markdown reads it: a backslash
+/// outside a block escapes the next character (composerEnter.ts
+/// `inOpenFence`).
+fn in_open_fence(text: &str, caret: usize) -> bool {
+    let chars: Vec<char> = text.chars().take(caret).collect();
+    let mut open = false;
+    let mut i = 0;
+    while i < chars.len() {
+        if !open && chars[i] == '\\' {
+            i += 2;
+        } else if chars[i..].starts_with(&['`'; 3]) {
+            open = !open;
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    open
+}
+
 /// The composer's height in a pane `width` wide (the list area gives way
 /// to it).
 pub fn height(
@@ -177,7 +239,7 @@ pub fn height(
     if !input.can_send {
         return 14.0 + 43.5;
     }
-    let mut field = 2.0 + ROW;
+    let mut field = 2.0 + ROW_PAD + draft_height(ctx, state, input, width);
     if dropping(ctx, input) {
         field += 10.0 + 19.5;
     }
@@ -222,6 +284,110 @@ pub fn validate_content(wire: &str) -> Option<&'static str> {
 fn remaining(state: &ComposerState, input: &ComposerInput) -> i64 {
     let wire = mentions::to_wire(&state.draft, input.members, &state.picked);
     CONTENT_MAX - wire.replace("\r\n", "\n").chars().count() as i64
+}
+
+/// GEL-483 (`forwardTypingToComposer`): whether the keys of this frame type
+/// into the composer, which is not focused. Only while nothing has the
+/// keyboard and no dialog, overlay or menu is open, and only when every key
+/// types text (`typesText`) and reaches the composer untouched: a key that
+/// the shell, Kino or a row used first stays theirs. While the window
+/// follows push-to-talk (as the web's `pushToTalk` takes its key), that key
+/// stays out, and nothing is typed while it is held: the composer taking
+/// the keyboard would close the microphone mid-sentence.
+fn takes_typing(ctx: &egui::Context) -> bool {
+    if ctx.memory(|m| m.focused().is_some())
+        || crate::widgets::modal::any_open(ctx)
+        || crate::screens::shell::dialog_open(ctx)
+        || crate::screens::shell::overlays::is_open(ctx)
+        || crate::widgets::popover::any_open(ctx)
+    {
+        return false;
+    }
+    let following = crate::screens::voice::call_bar::following(ctx);
+    if following.is_some_and(|f| f.down) {
+        return false;
+    }
+    let ptt = following.and_then(|f| f.key);
+    ctx.input(|i| typed_only(&i.raw.events, &i.events, i.modifiers, ptt))
+}
+
+/// Whether `events`, what is left of this frame's `raw` events, are only
+/// whole characters typed (`typesText`): each key press with the text it
+/// typed, one character that is not white space (Space keeps its meaning),
+/// without Strg, Alt or ⌘, not held down and not the push-to-talk key
+/// `ptt`. Nothing of them was taken, and there is no paste, copy or cut.
+///
+/// Alt Gr types: egui-winit reports it without modifiers (winit drops Strg
+/// and Alt while right Alt is down on a layout with Alt Gr, and sends no
+/// text with Strg held). The Super key is not seen on Linux and Windows
+/// (egui knows it only as ⌘ on macOS), so Super with a letter types here,
+/// unless the system takes it first.
+///
+/// An input method composes only in a field that asks for one (egui-winit
+/// allows it while a widget wants text input), so with nothing focused the
+/// first key arrives as plain text and is typed as it is; the input method
+/// composes from the next key on, in the composer. An `Ime` event that
+/// still comes in such a frame is not taken.
+fn typed_only(
+    raw: &[egui::Event],
+    events: &[egui::Event],
+    modifiers: egui::Modifiers,
+    ptt: Option<crate::screens::settings::media::WindowKey>,
+) -> bool {
+    use egui::Event;
+    let keys = |events: &[Event]| -> Vec<Event> {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::Key { .. }
+                        | Event::Text(_)
+                        | Event::Ime(_)
+                        | Event::Paste(_)
+                        | Event::Copy
+                        | Event::Cut
+                )
+            })
+            .cloned()
+            .collect()
+    };
+    let raw = keys(raw);
+    if raw != keys(events) {
+        return false;
+    }
+    let types = |m: egui::Modifiers| !(m.alt || m.ctrl || m.command || m.mac_cmd);
+    let one_char = |text: &str| {
+        let mut chars = text.chars();
+        matches!((chars.next(), chars.next()), (Some(c), None) if !c.is_whitespace())
+    };
+    let mut typed = false;
+    let mut events = raw.iter();
+    while let Some(event) = events.next() {
+        match event {
+            Event::Key { pressed: false, .. } => {}
+            Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                repeat,
+                modifiers,
+            } => {
+                let held = crate::screens::voice::page::ptt_of(ptt, *key, *physical_key);
+                if *repeat || held == Some(*key) || !types(*modifiers) {
+                    return false;
+                }
+                match events.next() {
+                    Some(Event::Text(text)) if one_char(text) => typed = true,
+                    _ => return false,
+                }
+            }
+            // A character without a key egui names.
+            Event::Text(text) if one_char(text) && types(modifiers) => typed = true,
+            _ => return false,
+        }
+    }
+    typed
 }
 
 /// Draws the composer at the bottom of `pane` (its `height()` tall).
@@ -647,14 +813,17 @@ pub fn show(
         }
     }
 
-    // The row: attach, the draft, emoji, GIF, send.
+    // The row: attach, the draft, emoji, GIF, send; the buttons at its
+    // foot (`align-items: flex-end`) while the draft grows.
+    let draft_h = draft_height(ui.ctx(), state, input, pane.width());
     let row = Rect::from_min_size(
         pos2(field.left() + 1.0 + 5.0, fy + 5.0),
-        vec2(field.width() - 12.0, 34.0),
+        vec2(field.width() - 12.0, draft_h),
     );
+    let foot = row.bottom() - 34.0;
     let mut x = row.left();
     if input.can_send_files {
-        let r = Rect::from_min_size(pos2(x, row.top()), Vec2::splat(34.0));
+        let r = Rect::from_min_size(pos2(x, foot), Vec2::splat(34.0));
         if composer_icon(
             ui,
             r,
@@ -671,25 +840,46 @@ pub fn show(
         x += 36.0;
     }
     let mut rx = row.right();
-    let send_rect = Rect::from_min_size(pos2(rx - 34.0, row.top()), Vec2::splat(34.0));
+    let send_rect = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
     rx -= 36.0;
     let gif_rect = input.gifs.then(|| {
-        let r = Rect::from_min_size(pos2(rx - 34.0, row.top()), Vec2::splat(34.0));
+        let r = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
         rx -= 36.0;
         r
     });
-    let emoji_rect = Rect::from_min_size(pos2(rx - 34.0, row.top()), Vec2::splat(34.0));
+    let emoji_rect = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
     rx -= 36.0;
     let text_rect = Rect::from_min_max(pos2(x, row.top()), pos2(rx, row.bottom()));
 
-    // Keys before the field sees them: Enter sends, ↑ edits my last one,
-    // Esc drops the reply.
+    // Keys before the field sees them: Enter sends (inside an open code
+    // block it breaks the line), ↑ edits my last one, Esc drops the reply.
     let disabled = |state: &ComposerState| {
         remaining(state, input) < 0 || (state.draft.trim().is_empty() && state.files.is_empty())
     };
     let mut submit = false;
     if focused {
-        if ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) {
+        let caret = egui::TextEdit::load_state(ui.ctx(), edit_id)
+            .and_then(|s| s.cursor.char_range())
+            .map_or(state.draft.chars().count(), |r| {
+                r.primary.index.0.min(r.secondary.index.0)
+            });
+        if in_open_fence(&state.draft, caret) {
+            // The field's own line break (Shift+Enter): at the caret, over
+            // a selection, in order with what is typed in the same frame.
+            ui.input_mut(|i| {
+                for event in &mut i.events {
+                    if let egui::Event::Key {
+                        key: egui::Key::Enter,
+                        modifiers,
+                        ..
+                    } = event
+                        && modifiers.matches_exact(egui::Modifiers::NONE)
+                    {
+                        *modifiers = egui::Modifiers::SHIFT;
+                    }
+                }
+            });
+        } else if ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) {
             submit = true;
         }
         if state.draft.is_empty() && ui.input_mut(|i| super::consume_plain(i, egui::Key::ArrowUp)) {
@@ -717,12 +907,16 @@ pub fn show(
         job.keep_trailing_whitespace = true;
         ui.fonts_mut(|f| f.layout_job(job))
     };
+    if !focused && takes_typing(ui.ctx()) {
+        // Before the field runs: it types the letter in this same frame.
+        ui.memory_mut(|m| m.request_focus(edit_id));
+    }
     let before = state.draft.clone();
     let output = ui
         .scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
             egui::ScrollArea::vertical()
                 .id_salt(edit_id.with("scroll"))
-                .max_height(34.0)
+                .max_height(draft_h)
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
@@ -769,6 +963,10 @@ pub fn show(
             .set_char_range(Some(egui::text::CCursorRange::one(cc)));
         s.store(ui.ctx(), edit_id);
         state.last_caret = Some(caret);
+    }
+    if state.open_focus && !crate::widgets::modal::any_open(ui.ctx()) {
+        state.open_focus = false;
+        state.focus = true;
     }
     if std::mem::take(&mut state.focus) {
         ui.memory_mut(|m| m.request_focus(edit_id));
@@ -1067,6 +1265,7 @@ mod tests {
                     keywords: false,
                     unsent: 0,
                     mentionable: members,
+                    page_height: 400.0,
                 };
                 let pane = ui.max_rect();
                 let _ = show(ui, pane, &mut state.borrow_mut(), &input);
@@ -1161,6 +1360,7 @@ mod tests {
                     keywords: false,
                     unsent: 0,
                     mentionable: &members,
+                    page_height: 300.0,
                 };
                 let pane = ui.max_rect();
                 for action in show(ui, pane, &mut state.borrow_mut(), &input) {
@@ -1349,5 +1549,393 @@ mod tests {
         assert!(state.borrow().file_error.is_none());
         assert!(harness.query_by_label(NOTE_TEXT).is_none());
         assert_eq!(state.borrow().files.len(), 1);
+    }
+
+    fn input_for(members: &[Member], page_height: f32) -> ComposerInput<'_> {
+        ComposerInput {
+            channel: Uuid::nil(),
+            placeholder: "#allgemein".into(),
+            can_send: true,
+            can_send_files: true,
+            gifs: false,
+            members,
+            me: None,
+            keywords: false,
+            unsent: 0,
+            mentionable: members,
+            page_height,
+        }
+    }
+
+    /// The composer in a page `page_height` tall, under a dialog while
+    /// `covered` holds; what it sends lands in `sent`.
+    fn page<'a>(
+        state: &'a std::cell::RefCell<ComposerState>,
+        members: &'a [Member],
+        page_height: f32,
+        covered: &'a std::cell::Cell<bool>,
+        sent: &'a std::cell::RefCell<Vec<String>>,
+    ) -> egui_kittest::Harness<'a> {
+        egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, page_height))
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                let input = input_for(members, page_height);
+                let pane = ui.max_rect();
+                for action in show(ui, pane, &mut state.borrow_mut(), &input) {
+                    if let ComposerAction::Send { text, .. } = action {
+                        sent.borrow_mut().push(text);
+                    }
+                }
+                if covered.get() {
+                    egui::Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
+                        ui.label("Dialog");
+                    });
+                }
+            })
+    }
+
+    fn typed(harness: &mut egui_kittest::Harness<'_>, text: &str) {
+        harness.event(egui::Event::Text(text.into()));
+        harness.run_steps(2);
+    }
+
+    /// GEL-143: Enter inside a ``` block that is still open breaks the
+    /// line; once the block is closed it sends.
+    #[test]
+    fn enter_in_an_open_code_block_breaks_the_line() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState {
+            focus: true,
+            ..ComposerState::default()
+        });
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        harness.run_steps(3);
+        typed(&mut harness, "```js");
+        key(&mut harness, egui::Key::Enter);
+        typed(&mut harness, "let a = 1;");
+        key(&mut harness, egui::Key::Enter);
+        assert!(sent.borrow().is_empty());
+        assert_eq!(state.borrow().draft, "```js\nlet a = 1;\n");
+        typed(&mut harness, "```");
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(*sent.borrow(), ["```js\nlet a = 1;\n```"]);
+    }
+
+    /// The fences are read as the message markdown reads them.
+    #[test]
+    fn open_fences_follow_the_markdown() {
+        let at = |text: &str| {
+            let caret = text.chars().position(|c| c == '|').expect("caret");
+            in_open_fence(&text.replace('|', ""), caret)
+        };
+        assert!(at("```|"));
+        assert!(at("```a``` und ```b|"));
+        assert!(at("```\nlet a;|\n```"));
+        assert!(!at("Hallo|"));
+        assert!(!at("```a```|"));
+        assert!(!at("\\```|"));
+        assert!(!at("```a\\```|"));
+        assert!(!at("``|`"));
+    }
+
+    /// GEL-143: the draft is as tall as its lines, up to half the page
+    /// and at least 160px, and the list above gives way to it.
+    #[test]
+    fn the_draft_grows_up_to_half_the_page() {
+        let members: Vec<Member> = Vec::new();
+        let (covered, sent) = Default::default();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let mut harness = page(&state, &members, 900.0, &covered, &sent);
+        harness.run_steps(2);
+        let tall = |draft: &str, page_height: f32| {
+            let state = ComposerState {
+                draft: draft.into(),
+                ..ComposerState::default()
+            };
+            height(
+                &harness.ctx,
+                &state,
+                &input_for(&members, page_height),
+                800.0,
+            )
+        };
+        let one = tall("", 900.0);
+        // Two more lines of 22px.
+        assert_eq!(tall("eins\nzwei\ndrei", 900.0) - one, 44.0);
+        // A line break at the end is a line too.
+        assert_eq!(tall("eins\n", 900.0) - one, 22.0);
+        let long = "Zeile\n".repeat(40);
+        // Half of 900px, then it scrolls.
+        assert_eq!(tall(&long, 900.0) - one, 450.0 - 34.0);
+        // Never under the phone's 160px.
+        assert_eq!(tall(&long, 240.0) - one, 160.0 - 34.0);
+    }
+
+    /// A key pressed with the text it types, in one frame, as egui-winit
+    /// sends them; `None` for a character without a key egui names.
+    fn press(
+        harness: &mut egui_kittest::Harness<'_>,
+        key: Option<egui::Key>,
+        modifiers: egui::Modifiers,
+        text: &str,
+    ) {
+        let events = &mut harness.input_mut().events;
+        if let Some(key) = key {
+            events.push(egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+        }
+        events.push(egui::Event::Text(text.into()));
+        harness.run_steps(2);
+        if let Some(key) = key {
+            harness.input_mut().events.push(egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: false,
+                repeat: false,
+                modifiers,
+            });
+            harness.run_steps(2);
+        }
+    }
+
+    /// The composer beside another text field (`other`, while it is
+    /// shown), under a dialog while `covered` holds; before the composer
+    /// a part of the page takes the key `taken` (as Kino takes K).
+    struct Beside<'a> {
+        state: &'a std::cell::RefCell<ComposerState>,
+        other: &'a std::cell::RefCell<Option<String>>,
+        covered: &'a std::cell::Cell<bool>,
+        taken: Option<egui::Key>,
+    }
+
+    fn beside<'a>(b: Beside<'a>, members: &'a [Member]) -> egui_kittest::Harness<'a> {
+        egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 400.0))
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                if let Some(key) = b.taken {
+                    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+                }
+                if let Some(text) = b.other.borrow_mut().as_mut() {
+                    let field =
+                        ui.add(egui::TextEdit::singleline(text).id(egui::Id::unique("other")));
+                    let _ = field.accessible_name("Suche");
+                }
+                let input = input_for(members, 400.0);
+                let pane = ui.max_rect();
+                show(ui, pane, &mut b.state.borrow_mut(), &input);
+                if b.covered.get() {
+                    egui::Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
+                        ui.label("Dialog");
+                    });
+                }
+            })
+    }
+
+    const FIELD: &str = "Nachricht an #allgemein";
+
+    /// GEL-483: a letter typed while nothing has the keyboard moves it into
+    /// the composer and lands there, the first one too; also after Esc took
+    /// the keyboard out of it.
+    #[test]
+    fn a_letter_typed_while_nothing_has_the_keyboard_lands_in_the_composer() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        harness.run_steps(2);
+        assert!(!harness.get_by_label(FIELD).is_focused());
+        press(
+            &mut harness,
+            Some(egui::Key::H),
+            egui::Modifiers::SHIFT,
+            "H",
+        );
+        assert_eq!(state.borrow().draft, "H");
+        assert!(harness.get_by_label(FIELD).is_focused());
+        typed(&mut harness, "allo");
+        key(&mut harness, egui::Key::Escape);
+        assert!(!harness.get_by_label(FIELD).is_focused());
+        press(
+            &mut harness,
+            Some(egui::Key::Num1),
+            egui::Modifiers::NONE,
+            "1",
+        );
+        assert_eq!(state.borrow().draft, "Hallo1");
+        assert!(harness.get_by_label(FIELD).is_focused());
+    }
+
+    /// GEL-483: Alt Gr types, as egui-winit reports it: the key and its
+    /// character without modifiers (winit drops Strg and Alt while right
+    /// Alt is down on a layout with Alt Gr). So does a character without a
+    /// key egui names.
+    #[test]
+    fn alt_gr_and_unnamed_characters_land_in_the_composer() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        harness.run_steps(2);
+        press(&mut harness, Some(egui::Key::Q), egui::Modifiers::NONE, "@");
+        assert_eq!(state.borrow().draft, "@");
+        key(&mut harness, egui::Key::Escape);
+        assert!(!harness.get_by_label(FIELD).is_focused());
+        press(&mut harness, None, egui::Modifiers::NONE, "ß");
+        assert_eq!(state.borrow().draft, "@ß");
+    }
+
+    /// GEL-483: Space keeps its meaning, keys with Strg, Alt or ⌘ are not
+    /// taken, nor is a held key. A stray input method event is not taken
+    /// either; a real input method does not compose while nothing has the
+    /// keyboard (see `typed_only`), so this is no claim about one.
+    #[test]
+    fn space_shortcuts_held_keys_and_stray_ime_events_stay_out_of_the_composer() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        harness.run_steps(2);
+        press(
+            &mut harness,
+            Some(egui::Key::Space),
+            egui::Modifiers::NONE,
+            " ",
+        );
+        press(&mut harness, Some(egui::Key::A), egui::Modifiers::ALT, "a");
+        press(
+            &mut harness,
+            Some(egui::Key::A),
+            egui::Modifiers::COMMAND,
+            "a",
+        );
+        press(
+            &mut harness,
+            Some(egui::Key::A),
+            egui::Modifiers::MAC_CMD,
+            "a",
+        );
+        // Held down (egui tells the repeat from the key still being down).
+        let down = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: Some(egui::Key::A),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness.input_mut().events.push(down.clone());
+        harness.run_steps(2);
+        harness
+            .input_mut()
+            .events
+            .extend([down, egui::Event::Text("a".into())]);
+        harness.run_steps(2);
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: "か".into(),
+                active_range_chars: None,
+            }));
+        harness.run_steps(2);
+        harness.input_mut().events.extend([
+            egui::Event::Ime(egui::ImeEvent::Commit("漢".into())),
+            egui::Event::Text("a".into()),
+        ]);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "");
+        assert!(!harness.get_by_label(FIELD).is_focused());
+    }
+
+    /// GEL-483: nothing moves under a dialog or out of another field, and
+    /// a key the page used first (Kino's K) stays there.
+    #[test]
+    fn a_dialog_another_field_or_a_used_key_keeps_the_letter() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let other = std::cell::RefCell::new(Some(String::new()));
+        let covered = std::cell::Cell::new(true);
+        let mut harness = beside(
+            Beside {
+                state: &state,
+                other: &other,
+                covered: &covered,
+                taken: Some(egui::Key::K),
+            },
+            &members,
+        );
+        harness.run_steps(2);
+        press(&mut harness, Some(egui::Key::A), egui::Modifiers::NONE, "a");
+        assert_eq!(state.borrow().draft, "", "under the dialog");
+        covered.set(false);
+        harness.run_steps(2);
+        harness
+            .ctx
+            .memory_mut(|m| m.request_focus(egui::Id::unique("other")));
+        harness.run_steps(2);
+        press(&mut harness, Some(egui::Key::A), egui::Modifiers::NONE, "a");
+        assert_eq!(state.borrow().draft, "", "another field has the keyboard");
+        assert_eq!(other.borrow().as_deref(), Some("a"));
+        // The other field goes; nothing has the keyboard now.
+        *other.borrow_mut() = None;
+        harness
+            .ctx
+            .memory_mut(|m| m.surrender_focus(egui::Id::unique("other")));
+        harness.run_steps(2);
+        press(&mut harness, Some(egui::Key::K), egui::Modifiers::NONE, "k");
+        assert_eq!(state.borrow().draft, "", "the page took K");
+        assert!(!harness.get_by_label(FIELD).is_focused());
+        press(&mut harness, Some(egui::Key::B), egui::Modifiers::NONE, "b");
+        assert_eq!(state.borrow().draft, "b");
+    }
+
+    /// GEL-483: outside a call the push-to-talk key is a letter like any
+    /// other: the window follows it only in a call (`chat::page_tests` has
+    /// the call).
+    #[test]
+    fn outside_a_call_the_push_to_talk_letter_lands_in_the_composer() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let _config = crate::platform::paths::testing::TempConfig::new("ptt-typing");
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        crate::screens::settings::prefs::update(&harness.ctx, |p| {
+            p.voice_input = "ptt".into();
+            p.ptt_key = "KeyV".into();
+            p.ptt_key_label = "V".into();
+        });
+        harness.run_steps(2);
+        press(&mut harness, Some(egui::Key::V), egui::Modifiers::NONE, "v");
+        assert_eq!(state.borrow().draft, "v");
+        assert!(harness.get_by_label(FIELD).is_focused());
+    }
+
+    /// GEL-143: an opened conversation's composer takes the keyboard, once
+    /// no dialog covers it (the quick switcher closes after it opened).
+    #[test]
+    fn an_opened_composer_takes_the_keyboard_after_the_dialog() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = (std::cell::Cell::new(true), Default::default());
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        harness.run_steps(2);
+        // Opened from the switcher, which is still drawn for a frame.
+        state.borrow_mut().open_focus = true;
+        harness.run_steps(3);
+        assert!(!harness.get_by_label("Nachricht an #allgemein").is_focused());
+        covered.set(false);
+        harness.run_steps(3);
+        assert!(harness.get_by_label("Nachricht an #allgemein").is_focused());
+        typed(&mut harness, "Hallo");
+        assert_eq!(state.borrow().draft, "Hallo");
     }
 }

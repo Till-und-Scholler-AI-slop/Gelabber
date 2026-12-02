@@ -135,20 +135,9 @@ struct Planes {
 /// How long the GPU copy of a tile that is no longer drawn stays.
 const KEEP: Duration = Duration::from_secs(2);
 
-/// The pipeline is in a renderer: pictures draw at their size.
-static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Why pictures stay small here, if they do: without the GPU pipeline
-/// (another renderer) tiles have nothing to draw them with.
-pub fn limit() -> Option<super::tile::VideoLimit> {
-    (!INSTALLED.load(std::sync::atomic::Ordering::Acquire))
-        .then_some(super::tile::VideoLimit::Renderer)
-}
-
 /// Builds the pipeline once for the renderer's target (no MSAA, no depth:
 /// eframe's defaults, which the app keeps).
 pub fn install(render_state: &egui_wgpu::RenderState) {
-    INSTALLED.store(true, std::sync::atomic::Ordering::Release);
     let mut renderer = render_state.renderer.write();
     if renderer.callback_resources.contains::<Resources>() {
         return;
@@ -882,10 +871,7 @@ mod tests {
     fn draws_frames_on_the_gpu() {
         let red = Arc::new(solid(64, 36, 81, 90, 240, 1));
         let tall = Arc::new(solid(36, 64, 145, 54, 34, 1));
-        let render_state = egui_kittest::wgpu::create_render_state(
-            egui_kittest::wgpu::default_wgpu_setup(),
-            egui_wgpu::RendererOptions::PREDICTABLE,
-        );
+        let render_state = crate::app::testkit::gpu();
         install(&render_state);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(300.0, 120.0))
@@ -937,10 +923,7 @@ mod tests {
     #[test]
     fn copies_of_tiles_no_one_draws_are_freed() {
         let red = Arc::new(solid(64, 36, 81, 90, 240, 1));
-        let render_state = egui_kittest::wgpu::create_render_state(
-            egui_kittest::wgpu::default_wgpu_setup(),
-            egui_wgpu::RendererOptions::PREDICTABLE,
-        );
+        let render_state = crate::app::testkit::gpu();
         install(&render_state);
         let shown = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let on = shown.clone();
@@ -995,10 +978,7 @@ mod tests {
         halves.u[32 * 16..].fill(54);
         halves.v[32 * 16..].fill(34);
         let halves = Arc::new(halves);
-        let render_state = egui_kittest::wgpu::create_render_state(
-            egui_kittest::wgpu::default_wgpu_setup(),
-            egui_wgpu::RendererOptions::PREDICTABLE,
-        );
+        let render_state = crate::app::testkit::gpu();
         install(&render_state);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(120.0, 120.0))

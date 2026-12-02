@@ -18,21 +18,30 @@ import {
   resumeFrame,
   topicKey,
 } from "./protocol.ts";
+import { reportServerVersion } from "../serverVersion.ts";
 
 export type GatewayStatus = "idle" | "connecting" | "open" | "reconnecting";
+
+/** What a socket event carries: `data` on a message, `code` and `reason`
+ * on a close (`CloseEvent`). */
+export type SocketEvent = { data?: string; code?: number; reason?: string };
 
 export type SocketLike = {
   send(data: string): void;
   close(): void;
   addEventListener(
     type: "open" | "message" | "close" | "error",
-    handler: (event: { data?: string }) => void,
+    handler: (event: SocketEvent) => void,
   ): void;
   removeEventListener(
     type: "open" | "message" | "close" | "error",
-    handler: (event: { data?: string }) => void,
+    handler: (event: SocketEvent) => void,
   ): void;
 };
+
+/** The close code that says the session ended; the reason says why
+ * (GEL-83, `docs/native/protocol-gateway.md` §1.5). */
+export const SESSION_ENDED = 4401;
 
 export type GatewayOptions = {
   url?: string;
@@ -97,6 +106,7 @@ export class Gateway {
   private lastServerAt = 0;
   private stopped = true;
   private inFront = false;
+  private showing: string | null = null;
   /** Last explicit presence; idle is re-announced on a new or resynced socket. */
   private idle = false;
   /** A refused handshake was reported since the last socket that opened. */
@@ -109,6 +119,7 @@ export class Gateway {
   private sigListeners = new Set<(event: SigEvent) => void>();
   private errListeners = new Set<(err: ErrFrame) => void>();
   private readyListeners = new Set<() => void>();
+  private sessionEndedListeners = new Set<(reason: string) => void>();
   private gapListeners = new Set<(gap: GapNotice) => void>();
   private presenceListeners = new Set<(frame: PresenceFrame) => void>();
   private resyncListeners = new Set<() => void>();
@@ -297,6 +308,18 @@ export class Gateway {
     };
   }
 
+  /**
+   * The server closed the socket because the session ended, with why
+   * (`expired`, `signed_out`, …). The socket still reconnects: a cookie
+   * that another sign-in in this browser replaced carries on.
+   */
+  onSessionEnded(listener: (reason: string) => void): () => void {
+    this.sessionEndedListeners.add(listener);
+    return () => {
+      this.sessionEndedListeners.delete(listener);
+    };
+  }
+
   onPresence(listener: (frame: PresenceFrame) => void): () => void {
     this.presenceListeners.add(listener);
     return () => {
@@ -329,7 +352,22 @@ export class Gateway {
   setInFront(on: boolean): void {
     if (on === this.inFront) return;
     this.inFront = on;
-    this.send({ op: "f", on });
+    this.sendFocus();
+  }
+
+  /** The conversation this page shows, said with its focus (GEL-125). */
+  setShowing(channelId: string | null): void {
+    if (channelId === this.showing) return;
+    this.showing = channelId;
+    if (this.inFront) this.sendFocus();
+  }
+
+  private sendFocus(): void {
+    this.send(
+      this.inFront && this.showing
+        ? { op: "f", on: true, c: this.showing }
+        : { op: "f", on: this.inFront },
+    );
   }
 
   sendTyping(serverId: string, channelId: string, on: boolean): void {
@@ -458,7 +496,7 @@ export class Gateway {
           ),
         );
       }
-      if (this.inFront) this.send({ op: "f", on: true });
+      if (this.inFront) this.sendFocus();
       // The server counts the subscribes above as activity.
       if (this.idle) this.send({ op: "p", st: "i" });
       for (const listener of this.readyListeners) {
@@ -479,10 +517,15 @@ export class Gateway {
         this.onFrame(frame);
       }
     };
-    const onClose = () => {
+    const onClose = (event: SocketEvent) => {
       const still = live();
       detach();
       if (!still) return;
+      if (event.code === SESSION_ENDED) {
+        for (const listener of this.sessionEndedListeners) {
+          listener(event.reason ?? "");
+        }
+      }
       this.socket = null;
       this.clearHeartbeat();
       const opened = this.openedAt !== null;
@@ -538,6 +581,7 @@ export class Gateway {
         this.send({ op: "h" });
         return;
       case "ok": {
+        reportServerVersion(frame.v);
         const key = topicKey(frame);
         const current = this.gaps.get(key) ?? this.cursors.get(key);
         if (frame.ep && current && frame.ep !== current.ep) {
@@ -651,6 +695,7 @@ export class Gateway {
       case "fr":
       case "mr":
       case "bl":
+      case "nf":
         for (const listener of this.accountListeners) {
           if (!alive()) return;
           listener(frame);

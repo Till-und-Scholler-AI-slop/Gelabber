@@ -93,6 +93,14 @@ pub fn wants_desktop(enabled: bool, in_front: bool, own: bool) -> bool {
     enabled && !in_front && !own
 }
 
+/// The web's `announcedElsewhere`, from the app's side: a client of the
+/// account shows the conversation in front, so no client announces it
+/// (GEL-125). The app is the native client itself, so `native` says nothing
+/// to it.
+pub fn shown_elsewhere(notifiers: &gelabber_client::Notifiers, channel: Uuid) -> bool {
+    notifiers.front.contains(&channel)
+}
+
 /// `conversationPath`.
 pub fn conversation_path(dm: bool, server: Uuid, channel: Uuid) -> String {
     if dm {

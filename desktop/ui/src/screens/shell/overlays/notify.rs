@@ -7,7 +7,8 @@
 use chrono::{DateTime, Datelike, Local, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
 use gelabber_client::{
-    NotificationLevel, NotificationSettingBody, OpState, ReadScope, SettingScope, SettingTarget,
+    NotificationLevel, NotificationSettingBody, OpState, ReadScope, ReadTarget, SettingScope,
+    SettingTarget,
 };
 use gelabber_i18n::{Locale, Text, intl, notifications as texts, shell};
 use uuid::Uuid;
@@ -94,7 +95,14 @@ pub struct NotifyDialog {
     /// `notifications` failures when that save was sent: a refusal can
     /// fail the op between two frames, before it is ever seen running.
     failures: u64,
+    /// "Als gelesen markieren" was pressed and its answer is outstanding
+    /// (op `MARK_OP`): the dialog closes once it is done.
+    marking: bool,
 }
+
+/// The dialog's own op for marking read: no toast, it shows the failure
+/// itself, like the web's `MarkRead`.
+const MARK_OP: &str = "notify_read";
 
 impl NotifyDialog {
     pub fn new(target: Target) -> Self {
@@ -104,6 +112,7 @@ impl NotifyDialog {
             before: Setting::default(),
             error: None,
             failures: 0,
+            marking: false,
         }
     }
 }
@@ -259,6 +268,17 @@ pub(crate) fn mark_read(app: &AppCtx, target: &Target) {
     }
 }
 
+/// What the target means to "Als gelesen markieren".
+pub(crate) fn read_target(target: &Target) -> ReadTarget {
+    if target.all_dms {
+        ReadTarget::All(ReadScope::Dms)
+    } else if target.scope == SettingScope::Server {
+        ReadTarget::Server(target.id)
+    } else {
+        ReadTarget::Conversation(target.id)
+    }
+}
+
 /// Whether the target has anything unread to mark read, muted or not.
 pub(crate) fn has_unread(s: &gelabber_client::State, target: &Target) -> bool {
     s.read.values().any(|r| {
@@ -299,7 +319,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let c = theme.c;
     let now = app.client.http().server_now();
     let target = d.target.clone();
-    let (own, server, op, failures) = app.client.with_state(|s| {
+    let (own, server, op, failures, unread, marked) = app.client.with_state(|s| {
         (
             setting_of(s, target.scope, target.id),
             target
@@ -307,8 +327,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                 .map(|id| setting_of(s, SettingScope::Server, id)),
             s.op("notifications").cloned(),
             s.failures("notifications"),
+            has_unread(s, &target),
+            s.op(MARK_OP).cloned(),
         )
     });
+    // Marking read: closes once done, stays open with the error otherwise.
+    if d.marking {
+        match marked {
+            Some(OpState::Pending) => ctx.request_repaint(),
+            Some(OpState::Failed(_)) => {
+                d.marking = false;
+                d.error = Some(texts::dialog_not_saved());
+            }
+            // Done. `run` sets the op to pending as it starts, so an
+            // earlier answer in the slot is never taken for this one.
+            _ => return false,
+        }
+    }
     let time = ctx.input(|i| i.time);
     if let Some((since, seen)) = d.saving.as_mut() {
         let stale = time - *since > 1.5;
@@ -419,8 +454,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
             }
             // `.notify-footer`: marking read is an action, beside "Fertig".
             super::row(ui, 36.0, 8.0, |ui| {
+                // Like the row menu's entry, it waits for something unread.
                 if ui
-                    .add(Button::new(texts::dialog_mark_read()).size(ButtonSize::Sm))
+                    .add(
+                        Button::new(texts::dialog_mark_read())
+                            .size(ButtonSize::Sm)
+                            .disabled(d.marking || !unread),
+                    )
                     .clicked()
                 {
                     mark = true;
@@ -439,8 +479,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
         None,
     );
     if mark {
-        mark_read(app, &target);
-        return false;
+        app.client.mark_target_read(MARK_OP, read_target(&target));
+        d.marking = true;
+        d.error = None;
+        ctx.request_repaint();
     }
     if let Some(body) = save {
         app.client.set_notifications(setting_target(&target), body);
@@ -694,7 +736,7 @@ mod tests {
         ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for_label, wait_for_text, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     /// A level a newer server stored is never saved back: the client
     /// refuses at once, and the dialog says why instead of going quiet.
@@ -718,6 +760,69 @@ mod tests {
             "Diese Stufe kennt diese Version von Gelabber nicht.",
         );
         assert!(api.seen.lock().iter().all(|r| !r.starts_with("PUT")));
+    }
+
+    /// The read row of #allgemein: `unread` unread messages.
+    fn allgemein_unread(unread: i64) -> serde_json::Value {
+        serde_json::json!({
+            "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
+            "read_at": null, "read_order": null,
+            "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+            "unread_count": unread, "mention_count": 0, "level": "all",
+            "muted": false, "muted_until": null
+        })
+    }
+
+    /// "Als gelesen markieren" waits for something unread, like the row
+    /// menu's entry.
+    #[test]
+    fn mark_read_waits_for_something_unread() {
+        let _config = TempConfig::new("notify-mark-read-idle");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        click(&mut harness, "Benachrichtigungen für #allgemein");
+        wait_for_label(&mut harness, "Als gelesen markieren");
+        let button = harness.get_by_label("Als gelesen markieren");
+        assert!(button.accesskit_node().is_disabled());
+    }
+
+    /// The dialog waits for the answer: a failure keeps it open and says
+    /// so, as the web's does; once it went through, the dialog closes.
+    #[test]
+    fn mark_read_waits_for_the_answer() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _config = TempConfig::new("notify-mark-read");
+        let fail = Arc::new(AtomicBool::new(true));
+        let failing = fail.clone();
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => {
+                Some(Reply::json(serde_json::json!([allgemein_unread(2)])))
+            }
+            ("PUT", p) if p == format!("/channels/{ALLGEMEIN}/read") => {
+                Some(if failing.load(Ordering::SeqCst) {
+                    Reply::error(500, "internal")
+                } else {
+                    Reply::json(allgemein_unread(0))
+                })
+            }
+            _ => workspace(method, path),
+        });
+        // Reading #allgemein marks it read too, and fails the same way.
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        click(&mut harness, "Benachrichtigungen für #allgemein");
+        wait_for_label(&mut harness, "Als gelesen markieren");
+        click(&mut harness, "Als gelesen markieren");
+        wait_for_text(&mut harness, "Nicht gespeichert. Versuch es noch einmal.");
+        assert!(harness.query_by_label("15 Minuten").is_some());
+        fail.store(false, Ordering::SeqCst);
+        click(&mut harness, "Als gelesen markieren");
+        crate::app::testkit::wait_for(&mut harness, "the dialog to close", |h| {
+            h.query_by_label("15 Minuten").is_none()
+        });
     }
 
     /// Items that share a line exactly stay on it whatever their

@@ -131,6 +131,14 @@ describe("router", () => {
       reason: "expired",
       email: "ada@example.org",
     });
+    for (const reason of [
+      "signed_out",
+      "password_changed",
+      "disabled",
+      "deleted",
+    ]) {
+      expect(validateAuthSearch({ reason })).toEqual({ reason });
+    }
     expect(
       validateAuthSearch({
         redirect: "//evil.example",
@@ -250,6 +258,22 @@ describe("settings routes", () => {
     expect(thrown).toMatchObject({
       options: { to: "/settings/$area", params: { area: "profil" } },
     });
+  });
+
+  it("sends the old Profilkarte area to the merged profile area", () => {
+    const thrown = guard("/workspace/settings/$area", { area: "profilkarte" });
+    expect(isRedirect(thrown)).toBe(true);
+    expect(thrown).toMatchObject({
+      options: {
+        to: "/settings/$area",
+        params: { area: "profil" },
+        replace: true,
+      },
+    });
+    // Names an object's own keys do not count as old areas.
+    expect(
+      isNotFound(guard("/workspace/settings/$area", { area: "constructor" })),
+    ).toBe(true);
   });
 
   it("opens Darstellung where the sidebar already lists the areas", () => {

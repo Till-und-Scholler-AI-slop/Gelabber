@@ -450,8 +450,8 @@ mod tests {
         let (done, settled) = mpsc::channel();
         backend.send(Command::Settled(done));
         settled
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap_or_else(|e| panic!("timed out waiting for {what}: {e}"));
+            .recv()
+            .unwrap_or_else(|e| panic!("no answer while waiting for {what}: {e}"));
     }
 
     /// The user clicks notification 7, after another app's notification 3,
@@ -510,12 +510,11 @@ mod tests {
             }),
         );
         assert!(backend.available());
-        let wait = Duration::from_secs(10);
         backend
             .show(notice("Anna · #allgemein", "<3 & mehr"))
             .unwrap();
         assert_eq!(
-            called.recv_timeout(wait).unwrap(),
+            called.recv().unwrap(),
             Call::Notify {
                 replaces: 0,
                 summary: "Anna · #allgemein".into(),
@@ -525,13 +524,13 @@ mod tests {
             }
         );
         backend.show(notice("click", "")).unwrap();
-        let Call::Notify { replaces, .. } = called.recv_timeout(wait).unwrap() else {
+        let Call::Notify { replaces, .. } = called.recv().unwrap() else {
             panic!("not a notification");
         };
         assert_eq!(replaces, 7);
         click(&backend, &service);
         assert_eq!(
-            reported.recv_timeout(wait).unwrap(),
+            reported.recv().unwrap(),
             ("gelabber:u1:c1".to_owned(), Some("token-1".to_owned()))
         );
         // One listener thread handles the signals in order and reports at
@@ -539,13 +538,13 @@ mod tests {
         assert!(reported.try_recv().is_err());
         // Clicked means gone; a close of the account takes the next one down.
         backend.show(notice("Anna", "noch was")).unwrap();
-        let Call::Notify { replaces, .. } = called.recv_timeout(wait).unwrap() else {
+        let Call::Notify { replaces, .. } = called.recv().unwrap() else {
             panic!("not a notification");
         };
         assert_eq!(replaces, 0);
         backend.close("gelabber:u2:", true);
         backend.close("gelabber:u1:", true);
-        assert_eq!(called.recv_timeout(wait).unwrap(), Call::Close(7));
+        assert_eq!(called.recv().unwrap(), Call::Close(7));
         backend.clear();
         // The worker's closes are calls the service has answered once the
         // commands before Settled are done.

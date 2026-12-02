@@ -283,7 +283,7 @@ fn answering() -> usize {
     })
 }
 
-/// The last requests the stand-in saw, for a failure's message.
+/// The last requests the stand-in saw, for the note on a long wait.
 fn last_seen() -> String {
     WATCHED.with(|w| {
         w.borrow().as_ref().map_or_else(String::new, |w| {
@@ -640,31 +640,96 @@ pub fn launcher_with(
         // (GEL-425). The waits below step it from here on.
         .with_max_steps(4)
         .with_step_dt(1.0 / 60.0)
+        .renderer(gpu_renderer())
         .build_eframe(move |cc| Launcher::with_app(cc, client.clone(), Some(route.clone())))
 }
 
-/// How long [`wait_for`] and the helpers on it give the app.
-const PATIENCE: Duration = Duration::from_secs(15);
+/// The renderer for a harness that draws pixels (`render`, snapshots),
+/// made when it first draws: kittest's default, with its device from
+/// [`gpu`]. Every harness that draws takes it (`.renderer(gpu_renderer())`).
+pub fn gpu_renderer() -> egui_kittest::LazyRenderer {
+    egui_kittest::LazyRenderer::new(|| {
+        egui_kittest::wgpu::WgpuTestRenderer::from_render_state(gpu())
+    })
+}
+
+/// A new wgpu device for a test, made while no other test makes one.
+///
+/// Making a wgpu instance has the Vulkan loader ask each installed driver
+/// for its interface. NVIDIA's (`libGLX_nvidia.so.0`, 620.73.04) is not
+/// ready for two threads at once: while one thread's call sets the driver
+/// up, the other's jumps to address 0, and the test binary dies with
+/// SIGSEGV (GEL-426; tests side by side under plain `cargo test`, where
+/// nextest gives each test a process of its own). Software rendering does
+/// not avoid it: the loader asks every driver before wgpu picks lavapipe.
+/// Only the making waits; the devices then draw side by side. Dropping a
+/// device is not under the lock: the reload that crashed needs two threads
+/// setting the driver up at once, which the lock rules out, and 325 loaded
+/// runs of the drawing tests plus the test below (20 drops per run outside
+/// the lock) never crashed.
+pub fn gpu() -> eframe::egui_wgpu::RenderState {
+    static MAKING: Mutex<()> = Mutex::new(());
+    let _one = MAKING.lock();
+    egui_kittest::wgpu::create_render_state(
+        egui_kittest::wgpu::default_wgpu_setup(),
+        eframe::egui_wgpu::RendererOptions::PREDICTABLE,
+    )
+}
+
 /// Frames in a row the tree must stay the same for the app to count as idle.
 const STILL_FRAMES: usize = 3;
 
+/// A wait that takes longer than this says on stderr what it waits for.
+/// It goes on waiting: on a busy machine a wait can take this long, and a
+/// wait that never ends is nextest's to stop
+/// (`slow-timeout` in desktop/.config/nextest.toml), with this note in
+/// the test's output (GEL-495).
+const NOTE_AFTER: Duration = Duration::from_secs(15);
+
+/// Notes once on stderr what a wait is still waiting for, after
+/// [`NOTE_AFTER`].
+struct Overdue {
+    start: Instant,
+    /// When the next note is due: after [`NOTE_AFTER`], then every
+    /// [`NOTE_EVERY`], so the last note before nextest ends the test says
+    /// what the wait was still missing then.
+    next: Duration,
+}
+
+/// nextest's `slow-timeout` period (desktop/.config/nextest.toml).
+const NOTE_EVERY: Duration = Duration::from_secs(30);
+
+impl Overdue {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            next: NOTE_AFTER,
+        }
+    }
+
+    fn check(&mut self, what: impl FnOnce() -> String) {
+        let waited = self.start.elapsed();
+        if waited >= self.next {
+            self.next = waited + NOTE_EVERY;
+            eprintln!("still waiting after {waited:?} for {}", what());
+        }
+    }
+}
+
 /// Steps (in real time: requests go to another thread) until `check`
-/// passes, and fails with its last word when it never does.
+/// passes, however long that takes; a wait that never ends says what it
+/// waits for with its last word ([`Overdue`]).
 fn step_until<'h>(
     harness: &mut Harness<'h, Launcher>,
     mut check: impl FnMut(&mut Harness<'h, Launcher>) -> Result<(), String>,
 ) {
-    let start = Instant::now();
+    let mut overdue = Overdue::new();
     loop {
         let why = match check(harness) {
             Ok(()) => return,
             Err(why) => why,
         };
-        assert!(
-            start.elapsed() < PATIENCE,
-            "timed out waiting for {why}{}",
-            last_seen()
-        );
+        overdue.check(|| format!("{why}{}", last_seen()));
         harness.step();
         // Real time only for work on other threads; frames alone need none.
         if pending(harness) {
@@ -676,11 +741,11 @@ fn step_until<'h>(
 }
 
 /// Polls `done` until it holds, for work on other threads that no harness
-/// steps (a worker, a download, the client's state); fails as [`wait_for`].
+/// steps (a worker, a download, the client's state); waits as [`wait_for`].
 pub fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let start = Instant::now();
+    let mut overdue = Overdue::new();
     while !done() {
-        assert!(start.elapsed() < PATIENCE, "timed out waiting for {what}");
+        overdue.check(|| what.to_owned());
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -990,4 +1055,27 @@ fn frames_left_on_an_ended_socket_are_not_waited_for() {
     // A push after the socket ended is not counted either.
     gateway.push(json!({"op": "h"}));
     assert_eq!(gateway.queued.load(Ordering::SeqCst), 0);
+}
+
+/// Two tests that each make and drop devices, side by side in one process
+/// as under plain `cargo test`. When the last instance goes, the Vulkan
+/// loader lets go of the drivers and loads them again for the next. With
+/// NVIDIA's driver installed, the two threads made it crash the binary
+/// every time (GEL-426: 30 runs of 30) until [`gpu`] made one at a time.
+/// It can only fail where that driver is installed: CI's runners have
+/// lavapipe alone, so a green CI says nothing about this race.
+#[test]
+fn devices_made_and_dropped_on_two_threads_do_not_crash() {
+    let threads: Vec<_> = (0..2)
+        .map(|_| {
+            std::thread::spawn(|| {
+                for _ in 0..10 {
+                    drop(gpu());
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().expect("devices");
+    }
 }

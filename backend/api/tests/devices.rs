@@ -1,7 +1,8 @@
 //! Signed-in devices (#519): `GET /api/auth/sessions` lists the account's
 //! live sessions with their device, `DELETE /api/auth/sessions/{id}` signs
-//! one out. The device comes from `User-Agent` at sign-in; `last_used_at`
-//! moves with the sliding expiry.
+//! one out and `POST /api/auth/sessions/revoke-others` all but this one
+//! (GEL-139), both with the password. The device comes from `User-Agent` at
+//! sign-in; `last_used_at` moves with the sliding expiry.
 
 mod common;
 
@@ -17,7 +18,8 @@ use uuid::Uuid;
 
 const FIREFOX_WINDOWS: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0";
-const DESKTOP_LINUX: &str = "Gelabber-Desktop/0.10.0 (linux)";
+/// This server's own version: an older app would be refused (GEL-419).
+const DESKTOP_LINUX: &str = concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION"), " (linux)");
 const SAFARI_IOS: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) \
      AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
 
@@ -217,7 +219,11 @@ async fn signing_out_another_device_ends_it_and_closes_its_socket(pool: PgPool) 
     let id = sessions[1]["id"].as_str().unwrap().to_owned();
     assert_eq!(sessions[1]["client"], "desktop");
     let res = firefox
-        .send(Method::DELETE, &format!("/api/auth/sessions/{id}"), None)
+        .send(
+            Method::DELETE,
+            &format!("/api/auth/sessions/{id}"),
+            Some(json!({ "current_password": "password123" })),
+        )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     assert!(res.set_cookie(SESSION).is_none());
@@ -229,6 +235,224 @@ async fn signing_out_another_device_ends_it_and_closes_its_socket(pool: PgPool) 
     assert_eq!(firefox.sessions().await.len(), 1);
     let res = firefox.send(Method::GET, "/api/me", None).await;
     assert_eq!(res.status, StatusCode::OK);
+}
+
+async fn session_id(pool: &PgPool, device: &Device) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM sessions WHERE token_hash = $1")
+        .bind(session_hash(device))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn live(pool: &PgPool, device: &Device) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = $1)")
+        .bind(session_hash(device))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A stolen session cannot sign the owner out: another device needs the
+/// current password, missing (as from an app of v0.14) or wrong.
+#[sqlx::test]
+async fn signing_out_another_device_needs_the_password(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let mut firefox = register(&state, FIREFOX_WINDOWS).await;
+    let desktop = login(&state, "ada@example.com", DESKTOP_LINUX).await;
+    let path = format!("/api/auth/sessions/{}", session_id(&pool, &desktop).await);
+
+    for (body, code) in [
+        (None, "required"),
+        (Some(json!({})), "required"),
+        (Some(json!({ "current_password": "" })), "required"),
+        (Some(json!({ "current_password": "password124" })), "wrong"),
+    ] {
+        let res = firefox.send(Method::DELETE, &path, body.clone()).await;
+        assert_eq!(
+            res.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{body:?}: {}",
+            res.body
+        );
+        assert_eq!(res.body["fields"]["current_password"], code, "{body:?}");
+        assert!(live(&pool, &desktop).await, "{body:?}");
+    }
+}
+
+#[sqlx::test]
+async fn signing_out_all_other_devices_keeps_this_one(pool: PgPool) {
+    let (addr, _socket_state) = common::serve_ws(pool.clone()).await;
+    let state = common::ws_state(pool.clone());
+    let mut firefox = register(&state, FIREFOX_WINDOWS).await;
+    let mut desktop = login(&state, "ada@example.com", DESKTOP_LINUX).await;
+    let mut safari = login(&state, "ada@example.com", SAFARI_IOS).await;
+    let mut socket = connect(addr, &desktop).await;
+    // Another account's session is untouched.
+    let mut bob = Client::new(pool.clone());
+    bob.bootstrap().await;
+    bob.register("bob@example.com", "password123", "Bob").await;
+
+    let res = firefox
+        .send(
+            Method::POST,
+            "/api/auth/sessions/revoke-others",
+            Some(json!({ "current_password": "password123" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert!(res.set_cookie(SESSION).is_none());
+
+    ws::closed(&mut socket).await;
+    for other in [&mut desktop, &mut safari] {
+        let res = other.send(Method::GET, "/api/me", None).await;
+        assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+    }
+    let sessions = firefox.sessions().await;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["current"], true);
+    let res = bob.send(Method::GET, "/api/me", None).await;
+    assert_eq!(res.status, StatusCode::OK);
+
+    // Alone already: nothing to sign out, and still 204.
+    let res = firefox
+        .send(
+            Method::POST,
+            "/api/auth/sessions/revoke-others",
+            Some(json!({ "current_password": "password123" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(firefox.sessions().await.len(), 1);
+}
+
+#[sqlx::test]
+async fn signing_out_all_other_devices_needs_the_password(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let mut firefox = register(&state, FIREFOX_WINDOWS).await;
+    let desktop = login(&state, "ada@example.com", DESKTOP_LINUX).await;
+
+    for (body, code) in [
+        (json!({}), "required"),
+        (json!({ "current_password": "password124" }), "wrong"),
+    ] {
+        let res = firefox
+            .send(
+                Method::POST,
+                "/api/auth/sessions/revoke-others",
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(
+            res.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}: {}",
+            res.body
+        );
+        assert_eq!(res.body["fields"]["current_password"], code, "{body}");
+    }
+    assert!(live(&pool, &desktop).await);
+    assert!(live(&pool, &firefox).await);
+}
+
+/// Wrong guesses share the count of the account's signed-in guesses with a
+/// password change: a stolen session cannot try passwords here without end.
+#[sqlx::test]
+async fn wrong_passwords_count_like_a_password_change(pool: PgPool) {
+    let config = Config::from_source(|key| match key {
+        "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
+        "API_LINK_PREVIEWS" => Some("false".to_owned()),
+        "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
+        "REDIS_URL" => Some(common::redis_url()),
+        "API_RATE_LOGIN_FAILURES_PER_ACCOUNT" => Some("2".to_owned()),
+        _ => None,
+    })
+    .expect("limit test config");
+    let state = AppState::with_pool(&config, pool.clone()).expect("state");
+    let mut firefox = register(&state, FIREFOX_WINDOWS).await;
+    let desktop = login(&state, "ada@example.com", DESKTOP_LINUX).await;
+    let path = format!("/api/auth/sessions/{}", session_id(&pool, &desktop).await);
+    let wrong = json!({ "current_password": "password124" });
+
+    let res = firefox
+        .send(
+            Method::POST,
+            "/api/auth/sessions/revoke-others",
+            Some(wrong.clone()),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    let res = firefox
+        .send(
+            Method::POST,
+            "/api/auth/password",
+            Some(json!({ "current_password": "password124", "password": "battery staple" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    // Used up: even the right password waits now, here and for one device.
+    let right = json!({ "current_password": "password123" });
+    let res = firefox
+        .send(
+            Method::POST,
+            "/api/auth/sessions/revoke-others",
+            Some(right.clone()),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.body);
+    let res = firefox.send(Method::DELETE, &path, Some(right)).await;
+    assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.body);
+    assert!(live(&pool, &desktop).await);
+}
+
+/// An account without a password (it signs in through a provider) sends
+/// none, but only from a session signed in less than ten minutes ago.
+#[sqlx::test]
+async fn an_account_without_a_password_needs_a_recent_sign_in(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let mut firefox = register(&state, FIREFOX_WINDOWS).await;
+    let mut desktop = login(&state, "ada@example.com", DESKTOP_LINUX).await;
+    let safari = login(&state, "ada@example.com", SAFARI_IOS).await;
+    sqlx::query("UPDATE users SET password_hash = NULL WHERE email = 'ada@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE sessions SET created_at = now() - interval '11 minutes' WHERE token_hash = $1",
+    )
+    .bind(session_hash(&firefox))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let res = firefox
+        .send(
+            Method::POST,
+            "/api/auth/sessions/revoke-others",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "reauth_required");
+    let path = format!("/api/auth/sessions/{}", session_id(&pool, &safari).await);
+    let res = firefox.send(Method::DELETE, &path, None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "reauth_required");
+    assert!(live(&pool, &safari).await);
+
+    // The desktop app signed in just now.
+    let res = desktop.send(Method::DELETE, &path, None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = desktop
+        .send(
+            Method::POST,
+            "/api/auth/sessions/revoke-others",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert!(!live(&pool, &firefox).await);
+    assert!(live(&pool, &desktop).await);
 }
 
 #[sqlx::test]

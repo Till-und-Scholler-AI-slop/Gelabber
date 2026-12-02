@@ -104,6 +104,21 @@ pub struct Laid {
     hit: bool,
 }
 
+impl Laid {
+    /// The text as it reads: paragraphs and code blocks on lines of their
+    /// own, hidden spoilers left out.
+    pub fn visible_text(&self) -> String {
+        self.parts
+            .iter()
+            .map(|part| match &part.kind {
+                PartKind::Text(t) => t.block.visible_text().into_owned(),
+                PartKind::Code(code) => code.text.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
 /// What a click inside the content asks for.
 pub enum ContentAction {
     OpenLink(String),
@@ -795,6 +810,16 @@ impl Laid {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     // Links: underline in alpha accent, currentColor on hover.
+                    // A link is one control, named by its text, however many
+                    // runs and lines it spans: its first box takes the focus.
+                    let link_text = |index: usize| -> String {
+                        t.sections
+                            .iter()
+                            .filter(|s| s.span == Span::Link(index))
+                            .map(|s| t.block.visible_chars(s.chars.0, s.chars.1))
+                            .collect()
+                    };
+                    let mut named: Vec<usize> = Vec::new();
                     for section in &t.sections {
                         let Span::Link(index) = section.span else {
                             continue;
@@ -816,11 +841,33 @@ impl Laid {
                         let mut clicked = false;
                         if interactive {
                             for (n, rect) in rects.iter().enumerate() {
+                                let first = !named.contains(&index);
                                 let response = ui.interact(
                                     *rect,
                                     id.with(("link", p, index, n)),
-                                    Sense::click(),
+                                    if first {
+                                        Sense::click()
+                                    } else {
+                                        Sense::click() - Sense::FOCUSABLE
+                                    },
                                 );
+                                if first {
+                                    named.push(index);
+                                    let label = link_text(index);
+                                    response.widget_info(|| {
+                                        egui::WidgetInfo::labeled(egui::Role::Link, true, &label)
+                                    });
+                                    if response.has_focus()
+                                        && crate::widgets::keyboard_focus(ui.ctx())
+                                    {
+                                        crate::widgets::focus_ring(
+                                            ui.painter(),
+                                            *rect,
+                                            2.0,
+                                            &theme,
+                                        );
+                                    }
+                                }
                                 hovered |= response.hovered();
                                 clicked |= response.clicked();
                             }
@@ -1101,9 +1148,26 @@ mod tests {
     fn a_link_in_the_text_still_opens() {
         let mut harness = harness("https://example.org/plan".into());
         harness.run_steps(2);
-        harness.get_by_label("https://example.org/plan").click();
+        // The text, not the link's own node (named alike) under it.
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Label, "https://example.org/plan")
+            .click();
         harness.run_steps(2);
         assert_eq!(harness.state().asked, vec!["https://example.org/plan"]);
+    }
+
+    /// A link after a hidden spoiler is named by its own text, not by the
+    /// text shifted by the spoiler's hidden characters.
+    #[test]
+    fn a_link_after_a_hidden_spoiler_is_named_by_its_text() {
+        let mut harness = harness("||Geheim|| https://example.com".into());
+        harness.run_steps(2);
+        use egui_kittest::kittest::NodeT as _;
+        let links: Vec<String> = harness
+            .query_all_by_role(egui::accesskit::Role::Link)
+            .map(|n| n.accesskit_node().label().unwrap_or_default())
+            .collect();
+        assert_eq!(links, ["https://example.com"]);
     }
 
     /// A code block's copy button lies over its selectable text, also on

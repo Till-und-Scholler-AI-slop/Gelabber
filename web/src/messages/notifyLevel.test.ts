@@ -5,6 +5,7 @@ import { setLocale } from "../i18n/locale.ts";
 import {
   badgeOf,
   isMuted,
+  outsideBadgeOf,
   sumBadges,
   unreadLabel,
   wantsNotification,
@@ -73,10 +74,35 @@ describe("notification levels", () => {
       badgeOf(channel({ level: "none", mention_count: 4 }), null, NOW),
     ).toEqual({ count: 0, dot: false });
     expect(badgeOf(dm(muted), null, NOW)).toEqual({ count: 0, dot: false });
+    // A muted DM counts its mentions, like a muted channel.
+    expect(badgeOf(dm({ ...muted, mention_count: 1 }), null, NOW)).toEqual({
+      count: 1,
+      dot: false,
+    });
+    expect(badgeOf(dm({ level: "none", mention_count: 1 }), null, NOW)).toEqual(
+      { count: 0, dot: false },
+    );
     // An expired mute is no mute.
     expect(
       badgeOf(channel({ muted: true, muted_until: earlier }), null, NOW),
     ).toEqual({ count: 0, dot: true });
+  });
+
+  it("keeps a channel on only mentions bold, but not outside the page", () => {
+    const quiet = channel({ level: "mentions" });
+    expect(badgeOf(quiet, null, NOW)).toEqual({ count: 0, dot: true });
+    expect(outsideBadgeOf(quiet, null, NOW)).toEqual({ count: 0, dot: false });
+    expect(
+      outsideBadgeOf(
+        channel({ level: "mentions", mention_count: 2 }),
+        null,
+        NOW,
+      ),
+    ).toEqual({ count: 2, dot: false });
+    expect(outsideBadgeOf(channel(), null, NOW)).toEqual({
+      count: 0,
+      dot: true,
+    });
   });
 
   it("adds badges up", () => {

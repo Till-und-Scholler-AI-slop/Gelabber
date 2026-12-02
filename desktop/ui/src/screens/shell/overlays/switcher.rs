@@ -237,9 +237,10 @@ fn go(ui: &Ui, app: &mut AppCtx, target: Target) {
 pub type Shortcut = (Vec<String>, &'static str);
 
 /// `shortcutGroups` with the key names of a non-Mac keyboard: the
-/// workspace's keys, with the desktop app's Strg+Umschalt+S, then the
-/// call's (`call_bar::shortcuts`, `kino_key`, the large view's M and
-/// Leertaste). `push_to_talk` is the key push-to-talk holds, when on.
+/// workspace's keys, with the desktop app's Strg+Umschalt+S, the call's
+/// (`call_bar::shortcuts`, `kino_key`, the large view's M and Leertaste),
+/// then the message list's (`chat::list_keys`). `push_to_talk` is the key
+/// push-to-talk holds, when on.
 pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Shortcut>)> {
     let keys = |k: &[&str]| k.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>();
     let (ctrl, alt, shift) = (shell::keys_ctrl(), shell::keys_alt(), shell::keys_shift());
@@ -261,6 +262,7 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
             vec![
                 (keys(&[ctrl, "K"]), shell::shortcuts_switcher()),
                 (keys(&[ctrl, "F"]), shell::shortcuts_search()),
+                (keys(&[ctrl, alt, "S"]), shell::shortcuts_channel_list()),
                 (keys(&[alt, "↑ / ↓"]), shell::shortcuts_channel()),
                 (
                     keys(&[alt, shift, "↑ / ↓"]),
@@ -270,12 +272,28 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
                 // Whatever is open takes Esc first (chat `overlay_open`).
                 (keys(&["Esc"]), shell::shortcuts_escape()),
                 (keys(&[shift, "Esc"]), shell::shortcuts_server_read()),
-                // The desktop app's own (setup.rs), as "Server wechseln …".
+                // The desktop app's own (setup.rs), as "Instanz wechseln …".
                 (keys(&[ctrl, shift, "S"]), shell::shortcuts_switch_server()),
                 (keys(&[ctrl, "/"]), shell::shortcuts_help()),
             ],
         ),
         (shell::shortcuts_voice(), voice),
+        (
+            shell::shortcuts_messages(),
+            vec![
+                (keys(&["↑ / ↓"]), shell::shortcuts_message()),
+                (
+                    vec![format!("→ / {}", shell::keys_enter())],
+                    shell::shortcuts_message_controls(),
+                ),
+                (keys(&["← / Esc"]), shell::shortcuts_message_back()),
+                (
+                    vec![format!("{} / {}", shell::keys_home(), shell::keys_end())],
+                    shell::shortcuts_message_ends(),
+                ),
+                (keys(&["Tab"]), shell::shortcuts_messages_leave()),
+            ],
+        ),
     ]
 }
 
@@ -386,7 +404,10 @@ mod tests {
     fn the_sheet_groups_the_call_keys() {
         let groups = shortcut_groups(None);
         let titles: Vec<&str> = groups.iter().map(|(t, _)| *t).collect();
-        assert_eq!(titles, ["Allgemein", "Im Sprachkanal"]);
+        assert_eq!(
+            titles,
+            ["Allgemein", "Im Sprachkanal", "In der Nachrichtenliste"]
+        );
         let voice: Vec<String> = groups[1].1.iter().map(|(k, _)| k.join("+")).collect();
         assert_eq!(
             voice,
@@ -404,6 +425,53 @@ mod tests {
                 .1
                 .iter()
                 .any(|(k, l)| k == &["F"] && *l == "Zum Sprechen gedrückt halten")
+        );
+    }
+
+    /// The message list's keys have their group, last, with the web's
+    /// words in both languages (`shortcutGroups`, GEL-438).
+    #[test]
+    fn the_sheet_lists_the_message_list_keys() {
+        let group = |groups: Vec<(&'static str, Vec<Shortcut>)>| {
+            let (title, shortcuts) = groups.last().expect("a group").clone();
+            let rows: Vec<(String, &str)> = shortcuts
+                .into_iter()
+                .map(|(keys, label)| (keys.join("+"), label))
+                .collect();
+            (title, rows)
+        };
+        assert_eq!(
+            group(shortcut_groups(None)),
+            (
+                "In der Nachrichtenliste",
+                vec![
+                    ("↑ / ↓".into(), "Vorherige oder nächste Nachricht"),
+                    (
+                        "→ / Eingabe".into(),
+                        "Zu Links, Reaktionen und Aktionen der Nachricht"
+                    ),
+                    ("← / Esc".into(), "Zurück zur Nachricht"),
+                    ("Pos1 / Ende".into(), "Erste oder letzte geladene Nachricht"),
+                    ("Tab".into(), "Liste verlassen"),
+                ]
+            )
+        );
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            group(shortcut_groups(None)),
+            (
+                "In the message list",
+                vec![
+                    ("↑ / ↓".into(), "Previous or next message"),
+                    (
+                        "→ / Enter".into(),
+                        "To the message's links, reactions and actions"
+                    ),
+                    ("← / Esc".into(), "Back to the message"),
+                    ("Home / End".into(), "First or last loaded message"),
+                    ("Tab".into(), "Leave the list"),
+                ]
+            )
         );
     }
 

@@ -1,5 +1,5 @@
 //! Personal settings (web/src/i18n/catalogs/settings.ts): the settings
-//! frame and its areas (Profil, Profilkarte, Sicherheit, Darstellung, Audio,
+//! frame and its areas (Profil, Sicherheit, Darstellung, Audio,
 //! Video, App). The Audio and Video areas keep the web's audio and video
 //! settings wording (voiceSettings), as the desktop app words them: its
 //! native core filters, not a browser. The desktop app's own area ("App":
@@ -14,9 +14,8 @@ crate::strings! {
     group_konto = "Konto" | "Account";
     group_app = "App" | "App";
     area_profil_label = "Profil" | "Profile";
-    area_profil_description = "Name und Profilbild." | "Name and profile picture.";
-    area_profilkarte_label = "Profilkarte" | "Profile card";
-    area_profilkarte_description = "So sehen dich andere." | "How others see you.";
+    area_profil_description = "Name, Bild und Profilkarte: so sehen dich andere."
+        | "Name, picture and profile card: how others see you.";
     area_konto_label = "Sicherheit" | "Security";
     area_konto_description = "Anmeldung, Geräte und Kontodaten."
         | "Sign-in, devices and account data.";
@@ -80,11 +79,11 @@ crate::strings! {
     profile_avatar_url_uploaded = "Hochgeladenes Bild" | "Uploaded picture";
     profile_avatar_url_replaces_upload = "Eine URL hier ersetzt das hochgeladene Bild."
         | "A URL here replaces the uploaded picture.";
-    profile_avatar_url_removed_on_save = "Wird beim Speichern entfernt." | "Removed when you save.";
     profile_avatar_url_hint = "Wird bei jedem Aufruf von der fremden Seite geladen."
         | "Loaded from the other site every time it is shown.";
     profile_saving = "Speichern…" | "Saving…";
-    profile_unchanged = "Keine Änderungen." | "No changes.";
+    profile_picture = "Profilbild" | "Profile picture";
+    profile_picture_saved = "Profilbild gespeichert." | "Profile picture saved.";
     /// The avatar URL field's placeholder.
     profile_avatar_url_placeholder = "https://…" | "https://…";
     /// A picked or dropped picture that is too large (web auth avatarImage).
@@ -104,18 +103,10 @@ crate::strings! {
     security_changing = "Ändern…" | "Changing…";
     security_changed = "Geändert. Andere Geräte sind abgemeldet."
         | "Changed. Your other devices are signed out.";
-    security_everywhere_title = "Überall abmelden" | "Sign out everywhere";
-    security_everywhere_hint = "Beendet jede Anmeldung, auch auf diesem Gerät."
-        | "Ends every session, on this device too.";
-    security_everywhere_button = "Auf allen Geräten abmelden" | "Sign out on all devices";
-    security_everywhere_confirm_title = "Auf allen Geräten abmelden?" | "Sign out on all devices?";
-    security_everywhere_confirm_message = "Auch dieses Gerät. Danach musst du dich überall neu anmelden."
-        | "This device too. Afterwards you need to sign in again everywhere.";
-    security_everywhere_confirm_label = "Überall abmelden" | "Sign out everywhere";
 
     card_discard_title = "Ungespeicherte Änderungen verwerfen?" | "Discard unsaved changes?";
-    card_discard_message = "Deine Änderungen an der Profilkarte gehen verloren."
-        | "Your changes to the profile card will be lost.";
+    card_discard_message = "Deine Änderungen am Profil gehen verloren."
+        | "Your changes to the profile will be lost.";
     card_discard = "Verwerfen" | "Discard";
     card_banner = "Banner" | "Banner";
     card_banner_upload = "Bannerbild hochladen" | "Upload banner image";
@@ -165,8 +156,8 @@ crate::strings! {
         | "Sounds for join, leave, mute, deafen, camera and Live.";
     media_output_other_mute_sounds = "Töne, wenn andere sich stumm schalten" | "Sounds when others mute";
     media_output_call_sound_volume = "Lautstärke der Signaltöne" | "Call sound volume";
-    media_output_call_sound_volume_hint = "Nutzt die Wiedergabelautstärke. Signaltöne spielen auf dem Standard-Ausgabegerät des Systems."
-        | "Uses the playback volume. Call sounds play on the system’s default output device.";
+    media_output_call_sound_volume_hint = "Nutzt die Wiedergabelautstärke. Signaltöne spielen auf dem gewählten Ausgabegerät."
+        | "Uses the playback volume. Call sounds play on the chosen output device.";
     media_output_test_sound = "Testton abspielen" | "Play test sound";
     media_advanced_title = "Echo und WebRTC-Filter" | "Echo and WebRTC filters";
     media_advanced_subtitle = "Für Musik oder Lautsprecher" | "For music or speakers";
@@ -206,6 +197,7 @@ crate::strings! {
     media_upload_no_limit = "Ohne Limit" | "No limit";
     media_upload_custom_limit = "Eigenes Limit" | "Custom limit";
     media_upload_custom_limit_unit = "Mbit/s für alle Videos zusammen" | "Mbit/s for all videos combined";
+    media_upload_custom_limit_label = "Eigenes gemeinsames Video-Limit (Mbit/s)" | "Custom combined video limit (Mbit/s)";
     media_upload_limit_hint = "Die Desktop-App passt die tatsächliche Bitrate an die Verbindung an. Das Limit ist eine Obergrenze, keine feste Datenrate."
         | "The desktop app adapts the actual bitrate to the connection. The limit is a cap, not a fixed rate.";
     media_apply_note = "Änderungen gelten beim nächsten Start und werden, soweit unterstützt, auch auf laufende Streams angewendet."
@@ -300,6 +292,8 @@ crate::strings! {
     security_sign_in_provider_not_connected = "Nicht verbunden." | "Not connected.";
     security_sign_in_provider_connect = "Verbinden" | "Connect";
     security_sign_in_provider_disconnect = "Trennen" | "Disconnect";
+    security_sign_in_provider_disconnect_needs_password =
+        "Erst ein Passwort festlegen" | "Set a password first";
     security_sign_in_provider_disconnecting = "Trennen…" | "Disconnecting…";
     security_sign_in_provider_disconnected = "Getrennt." | "Disconnected.";
     security_sign_in_disconnect_confirm_label = "Trennen" | "Disconnect";
@@ -321,15 +315,15 @@ pub fn security_sign_in_reauth(provider: &str) -> String {
     }
 }
 
-/// `security.signIn.provider.connected`.
-pub fn security_sign_in_provider_connected(email: &str) -> String {
+/// `security.signIn.provider.connected`, `date` as `formatDate` writes it.
+pub fn security_sign_in_provider_connected(email: &str, date: &str) -> String {
     match get() {
-        Locale::De => {
-            format!("Verbunden mit {email}. Trennen geht nur, solange ein Passwort gesetzt ist.")
-        }
-        Locale::En => {
-            format!("Connected to {email}. You can only disconnect while a password is set.")
-        }
+        Locale::De => format!(
+            "Verbunden mit {email} seit {date}. Trennen geht nur, solange ein Passwort gesetzt ist."
+        ),
+        Locale::En => format!(
+            "Connected to {email} since {date}. You can only disconnect while a password is set."
+        ),
     }
 }
 
@@ -500,6 +494,22 @@ pub fn media_live_sound_quiet(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} (gerade still)"),
         Locale::En => format!("{name} (quiet right now)"),
+    }
+}
+
+/// The custom video limit's field holds no value it accepts: the range
+/// (Mbit/s, without grouping, as the web's) and the limit that still
+/// applies (`upload.customLimitError`).
+pub fn media_upload_custom_limit_error(min: f64, max: f64, limit: &str) -> String {
+    match get() {
+        Locale::De => {
+            let (min, max) = (
+                min.to_string().replace('.', ","),
+                max.to_string().replace('.', ","),
+            );
+            format!("Erlaubt sind {min} bis {max} Mbit/s. Bis dahin gilt weiter {limit}.")
+        }
+        Locale::En => format!("Enter {min} to {max} Mbit/s. Until then, {limit} still applies."),
     }
 }
 

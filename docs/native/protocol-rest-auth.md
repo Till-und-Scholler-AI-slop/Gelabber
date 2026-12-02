@@ -71,21 +71,22 @@ Response handling (`client.ts:591-604, 646-671`):
 
 | Cookie | Value | Attributes | Set by | Cleared by |
 |---|---|---|---|---|
-| `gelabber_session` | 64 lower-case hex chars (32 random bytes, `token.rs:9-13`). Server stores only SHA-256. | `Path=/; Max-Age=<session_ttl secs>; HttpOnly; SameSite=Lax` + `; Secure` when `API_COOKIE_SECURE=true` | login, register (no mail), change-password, verify-email, password-reset confirm; v0.10: the web callback, `oidc/complete` and `oidc/desktop/exchange` (§2.3) | logout, logout-all, register-with-mail (`Max-Age=0`, empty value) |
+| `gelabber_session` | 64 lower-case hex chars (32 random bytes, `token.rs:9-13`). Server stores only SHA-256. | `Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax` + `; Secure` when `API_COOKIE_SECURE=true` (v0.15: 400 days whatever the session settings; before, `Max-Age` was the absolute TTL) | login, register (no mail), change-password, verify-email, password-reset confirm; v0.10: the web callback, `oidc/complete` and `oidc/desktop/exchange` (§2.3); v0.15: any response to a request that renewed the session, with the same value (GEL-83) | logout, logout-all, register-with-mail (`Max-Age=0`, empty value) |
 | `gelabber_csrf` | 64 hex chars | `Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax` (+`Secure`) | `GET /api/auth/session` when the browser has none or an invalid one; **rotated** by every sign-in/sign-out response above | never cleared, only replaced |
 | `gelabber_oidc` (v0.10) | 64 hex chars; the server stores only its SHA-256 in the flow | `Path=/api/auth/oidc; Max-Age=1800; HttpOnly; SameSite=Lax` (+`Secure`) | `POST /api/auth/oidc/{provider}/start` without `desktop` (§2.3) | every web callback answer except the redirect to the name step, and `oidc/complete` of a web result (`Max-Age=0`, same path) |
 
-Exact header text: `gelabber_session=<tok>; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax[; Secure]` (`cookies.rs:71-80`); a clear is `gelabber_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax[; Secure]` (`cookies.rs:62-64`, test `cookies.rs:149-155`). The CSRF cookie `Max-Age` is `365*24*3600 = 31536000` (`auth/mod.rs:51`). The "valid" check for an existing CSRF cookie is `len == 64 && all ASCII hex digits` (upper-case accepted; `token.rs:16-20`). Cookie parsing on the server: first occurrence of the name in any `Cookie` header wins; exact name match (`cookies.rs:13-24`).
+Exact header text: `gelabber_session=<tok>; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax[; Secure]` (`cookies.rs:71-80`); a clear is `gelabber_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax[; Secure]` (`cookies.rs:62-64`, test `cookies.rs:149-155`). The CSRF cookie `Max-Age` is `365*24*3600 = 31536000` (`auth/mod.rs:51`). The "valid" check for an existing CSRF cookie is `len == 64 && all ASCII hex digits` (upper-case accepted; `token.rs:16-20`). Cookie parsing on the server: first occurrence of the name in any `Cookie` header wins; exact name match (`cookies.rs:13-24`).
 
 Session lifetimes (`config.rs:80-81, 113-118`; `auth/session.rs:72-141`):
 
 | Setting | Env | Default |
 |---|---|---|
-| Absolute TTL (cookie `Max-Age`, row upper bound) | `API_SESSION_TTL_HOURS` | 720 h (30 days) |
-| Idle window (sliding) | `API_SESSION_IDLE_HOURS` | `min(336 h, TTL)` (14 days); an explicit value > TTL is a startup error (`config.rs:426-438`) |
-| Renewal step | — | `min(idle/12, 1 h)`: the row's `expires_at` is pushed to `min(now+idle, created_at+ttl)` on any authenticated request once it would move by ≥ that step |
+| Absolute TTL (row upper bound for renewals) | `API_SESSION_TTL_HOURS` | none (v0.15, GEL-83; 720 h before): a session in use never ends on a schedule |
+| Idle window (sliding) | `API_SESSION_IDLE_HOURS` | 336 h (14 days), `min(336 h, TTL)` with a TTL set; an explicit value > TTL is a startup error |
+| Renewal step | — | `min(idle/12, 1 h)`: the row's `expires_at` is pushed to `now+idle` (and no further than `created_at+ttl` with a TTL set) on any authenticated request once it would move by ≥ that step; such a response sends the session cookie again (§1.3) |
+| Voice seat hold (v0.15) | — | while a gateway socket of the session holds a voice seat, the row's `expires_at` is kept at least 60 s ahead (moved to `now+120 s`), past the idle window and the TTL alike; the session ends at most 120 s after the call is left |
 
-Any authenticated request (REST or `/ws` upgrade) renews the session; no explicit refresh call exists. An expired/revoked session answers `401 unauthenticated` on routes that need a user; `GET /api/auth/session` answers `user: null`.
+Any authenticated request (REST or `/ws` upgrade) renews the session; no explicit refresh call exists. An expired/revoked session answers `401 unauthenticated` on routes that need a user; `GET /api/auth/session` answers `user: null`. A client learns why its session ended from the gateway's close frame (`docs/native/protocol-gateway.md` §1.5); a 401 without one means it expired.
 
 ### 1.4 CSRF rule (`backend/api/src/csrf.rs:26-59`)
 
@@ -164,6 +165,7 @@ Web retry on CSRF failure (`client.ts:498-563`): when a non-GET answers `403` wi
 | `blocked` | 403 | You blocked this person. Unblock them to write. | v0.11 (#565, §5.4): `auth` `error.blocked` |
 | `dm_closed` | 403 | You can't send messages in this conversation. | v0.11: `auth` `error.dmClosed`; since v0.12 (#619) only for an edit of a message the blocker has seen; no longer sent since v0.13 (GEL-21). Clients keep the code for older servers |
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
+| `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | client-only `network` | 0 | Network error. | Keine Verbindung zum Server. |
 | client-only `timeout` | 0 | Request timed out. | Der Server antwortet nicht. Bitte noch einmal versuchen. |
 
@@ -200,8 +202,8 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 |---|---|---|---|
 | `auth` | client IP (IPv6 /64; last `X-Forwarded-For` entry, else peer) | 20 / min | POST `/api/auth/login`, `/register`, `/verify-email`, `/password-reset`, `/password-reset/confirm` (`limits.rs:422-431`), and (v0.13) `/verify-email/resend`; v0.10: every non-GET under `/api/auth/oidc/` (start, pending, complete, desktop exchange, and `DELETE /api/auth/oidc/{provider}`), and the GET callback, which counts itself (`limits::anonymous_hit`) |
 | `login` (failures) | account e-mail and client IP (as `auth`, but IPv6 per /56, v0.13) | 10 failures / 15 min → 429, also for the right password | login, verify-email wrong password |
-| `login_session` (failures, v0.13) | account e-mail, shared by all of its sessions | 10 failures / 15 min → 429, also for the right password; sign-in is not affected | change-password, `DELETE /api/me`, linking a provider wrong password |
-| `login_all` (failures, v0.13) | account e-mail | 100 failures / 15 min from all IPs together → 429 (`API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING`) | login, verify-email wrong password; not counted for an IP that signed in to the account with its password within the session lifetime plus 30 days (`API_SESSION_TTL_HOURS` + 720 h, 60 days by default), counted from its latest such sign-in (in memory) |
+| `login_session` (failures, v0.13) | account e-mail, shared by all of its sessions | 10 failures / 15 min → 429, also for the right password; sign-in is not affected | change-password, `DELETE /api/me`, linking a provider, (v0.15) signing out other devices: wrong password |
+| `login_all` (failures, v0.13) | account e-mail | 100 failures / 15 min from all IPs together → 429 (`API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING`) | login, verify-email wrong password; not counted for an IP that signed in to the account with its password within the session lifetime plus 30 days (`API_SESSION_TTL_HOURS`, 720 h when unset, + 720 h: 60 days by default), counted from its latest such sign-in (in memory) |
 | `api` | `u:{user_id}` if cookie is a live session, else IP | 180 / min | every other mutation |
 | `msg` | same | 60 / min (plus `api`) | `POST …/messages` |
 | `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10) |
@@ -240,7 +242,7 @@ Source: `web/src/auth/session.ts`, `web/src/api/client.ts`, backend `auth/mod.rs
 2. **Check failed** (network, timeout, 5xx): stay `unknown`, show `Deine Sitzung konnte nicht geprüft werden. Prüfe deine Verbindung und versuche es erneut.` (`session.ts:221`) and retry automatically after `SESSION_RETRY_MS = [2000, 5000, 15000, 30000]` ms (index = `min(max(failures,1),4) - 1`, i.e. capped at 30 s; `session.ts:44-49`) and immediately on "online"/window visible (`session.ts:44-105`). Recovery notice copy (`components/SessionRecoveryNotice.tsx:70-106`): h1 `Server antwortet nicht` (online) / `Keine Verbindung zu Gelabber` (offline); lead `Gelabber ist nicht erreichbar. Möglicherweise startet der Server neu.` / `Dein Gerät ist offline. Sobald es wieder verbunden ist, geht es weiter.`; visible status `Wird geprüft…` while checking, else `Neuer Versuch in ${seconds} s` (live countdown) or nothing at 0; screen-reader status `Neuer Versuch in ${planned} Sekunden`; primary large button `Jetzt erneut versuchen` (pending label `Wird geprüft…`) that retries at once.
 3. **Login** (`session.ts:248-269`): `POST /api/auth/login {email, password}` → `SessionResponse`; adopt `user` and the rotated `csrf_token`; drop every cache of a different previous user.
 4. **Register** (`session.ts:275-281`): `POST /api/auth/register {email, password, name, locale}`; `locale` is the language the device shows (`de` \| `en`, from v0.10). `201` = signed in (like login). `202` with `verification_sent: true` and `user: null` = account mail is on, nobody signed in; show "Postfach prüfen" screen (`pages/RegisterPage.tsx:165-222`). From v0.10 the body may also carry `invitation` and `server_invite` (invitation-only instances, see §2.2 and `GET /api/auth/registration`).
-5. **Logout** (`session.ts:317-352`): optimistic — switch to `anonymous` first, then `POST /api/auth/logout` (no body). On failure show `Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut.` and remember the user id to retry. `logout-all` identical with `POST /api/auth/logout-all`.
+5. **Logout** (`session.ts:317-352`): optimistic — switch to `anonymous` first, then `POST /api/auth/logout` (no body). On failure show `Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut.` and remember the user id to retry. `logout-all` identical with `POST /api/auth/logout-all`; the clients of v0.15 no longer call it (they sign out the other devices with `POST /api/auth/sessions/revoke-others`), the server keeps it for the apps of v0.14 until v0.16.
 6. **Any 401 `unauthenticated`** on a normal request → switch to `anonymous` (`client.ts:478-484`). Login page then may show `Sitzung abgelaufen. Melde dich erneut an.` (`pages/LoginPage.tsx:70-74`, reason `expired`).
 7. **Change password** (`session.ts:358-367`): `POST /api/auth/password {current_password, password}` → `SessionResponse` with a fresh session cookie for this client; all other sessions of the account (and their `/ws` sockets and media tickets) are revoked. Caches stay (same account).
 8. **Profile edits** are optimistic with rollback (`session.ts:406-442`); one profile write in flight at a time (`claimProfileWrite`, `session.ts:384-404`).
@@ -249,7 +251,7 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 
 ### 2.2 Auth endpoints
 
-`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool }`. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
+`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string }`. `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
 `User` (`auth/user.rs:11-38`, flattened card): see §3.1.
 
 | Method & path | Web caller | Request | Success | Errors |
@@ -320,6 +322,7 @@ An account may have no password (created through a provider). Its password login
 Every session records the device it was issued to, parsed from the `User-Agent` of the request that receives the session cookie (in `signed_in`: login, register, password change, verify-email, password reset, and a provider sign-in, where the desktop app's own `exchange`/`complete` request counts, not the system browser). Only the two codes are stored; the raw `User-Agent` is never stored or logged. A session from before v0.10 has `unknown`/`other` until its next renewal (§2.2, `session::touch`) fills them from that request; a known device is never overwritten.
 
 - **Native app:** `User-Agent: Gelabber-Desktop/{version} ({os})`, `{os}` one of `linux`, `windows`, `macos` (compile-time target) → `desktop` and that OS. Without the parenthesis (apps older than v0.10) → `desktop` / `other`.
+- **Supported versions** (v0.15, GEL-419, `client_version.rs`): every `/api` request and the `/ws` upgrade of an app whose `{version}` is older than the server's previous minor version (a v0.15 server: older than v0.14.0) is answered `426 update_required` before anything else. Requests without that `User-Agent`, and an app whose version does not start with `major.minor`, are answered as before; `/health`, `/ready` and `/metrics` are never refused. A `x.0` server refuses nothing. The header is a hint, not a security check.
 - **Browsers**, first match wins: `Edg/` → `edge`; `Firefox/` → `firefox`; `Chrome/` or `Chromium/` → `chrome`; `Safari/` without `Chrome` → `safari`; any other `Mozilla/…` → `browser`; anything else (or no header) → `unknown` / `other`.
 - **OS of a browser**, first match wins: `Android` → `android`; `iPhone`/`iPad`/`iPod` → `ios`; `Windows` → `windows`; `Mac OS X`/`Macintosh` → `macos`; `Linux`/`X11` → `linux`; else `other`.
 
@@ -328,7 +331,8 @@ Every session records the device it was issued to, parsed from the `User-Agent` 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
 | `GET /api/auth/sessions` | — | `200 {"sessions": DeviceSession[]}`: live sessions (`expires_at > now`) of the account, the caller's own first, then `last_used_at` DESC, `id`; at most 50 | `401` |
-| `DELETE /api/auth/sessions/{id}` | — (CSRF) | another session of the account: `204`; its sockets close and its media tickets end, its push subscriptions go with it. The caller's own session: the same as `POST /api/auth/logout`, `200 {"csrf_token"}` with the session cookie cleared and CSRF rotated | `401`; `403 csrf_invalid`; `404 not_found` for an unknown or expired id, another account's session, or an id that is not a UUID |
+| `DELETE /api/auth/sessions/{id}` | another session (v0.15, GEL-139): `{current_password}`; the caller's own: nothing (CSRF) | another session of the account: `204`; its sockets close and its media tickets end, its push subscriptions go with it. The caller's own session: the same as `POST /api/auth/logout`, `200 {"csrf_token"}` with the session cookie cleared and CSRF rotated | `401`; `403 csrf_invalid`; `404 not_found` for an unknown or expired id, another account's session, or an id that is not a UUID (checked before the password); another session (v0.15): `422 current_password: required\|wrong` (no body at all counts as empty, as an app of v0.14 sends it), `403 reauth_required` for an account without a password and a sign-in older than 10 minutes, `429` (`login_session` bucket) |
+| `POST /api/auth/sessions/revoke-others` (v0.15, GEL-139) | `{current_password}` (CSRF); an account without a password sends `{}` | `204`, also with no other session: every session of the account but the caller's ends, as above; the caller stays signed in. A v0.14 server has no such route (`405`); the app of v0.15 then signs out each other session of the list with `DELETE` (remove in v0.16) | `401`; `403 csrf_invalid`; `422 current_password: required\|wrong`; `403 reauth_required` (account without a password, sign-in older than 10 minutes); `429` (`login_session` bucket) |
 
 ---
 
@@ -450,7 +454,6 @@ A channel file:
 ```json
 { "channel": { "id", "name", "kind", "server": {"id","name"} | null, "peer": {"id","name"} | null },
   "messages": [ { "id", "created_at", "edited_at", "content", "reply_to", "gif",
-                  "system_kind", "system_params",
                   "attachments": [ {"id","filename","content_type","size_bytes","path": "files/<id>/<file name>" | null} ] } ] }
 ```
 
@@ -761,7 +764,7 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 | `id` | uuid | always |
 | `channel_id` | uuid | always |
 | `author` | `{id: uuid, name: string, avatar_url: nullable string}` | always |
-| `content` | string (≤ 2000 chars, may be `""` for GIF/attachment-only/system) | always |
+| `content` | string (≤ 2000 chars, may be `""` for GIF/attachment-only) | always |
 | `created_at` | ts | always |
 | `edited_at` | nullable ts | always |
 | `revision` | integer (i64) — durable delivery revision; higher = newer | always |
@@ -773,12 +776,11 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 | `mention_everyone` | bool | always |
 | `reply` | `Reply` | optional |
 | `previews` | `LinkPreview[]` | optional, absent when empty |
-| `system` | `{kind: string, params: object}` | optional; only kind today `live_started` with params `voice_channel_id`, `voice_name` (`messages/system.rs:1-35`) |
 | `nonce` | uuid | optional; only in the create response and its live event — echo of the client's attempt id |
 
 `Attachment` (`attachments/mod.rs:63-69`): `{id, filename, content_type, size: integer bytes}`.
 
-`Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true, system?: SystemMessage}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif` are omitted when false. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
+`Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif` are omitted when false. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
 
 `LinkPreview` (`previews/mod.rs:69-91`): `{url: string, title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height}, youtube_id?: 11 chars}`. Web keeps only http(s) `url`, images under `/api/previews/` with positive size, and ids matching `^[A-Za-z0-9_-]{11}$` (`messages/types.ts:145-174`).
 
@@ -1004,9 +1006,9 @@ Everything below works with today's backend; no bearer auth exists yet (planned 
 |---|---|
 | `Origin` header | Not checked on REST at all. On the `/ws` upgrade it is optional: absent → allowed; present → must be `http(s)://` + the request's `Host` (default ports ignored), `null` and non-ASCII refused, and with `API_COOKIE_SECURE=true` an `http://` origin is refused unless loopback (`gateway/mod.rs:75-117`). tokio-tungstenite sends no `Origin` by default — leave it out. |
 | `Referer`, `Sec-Fetch-*`, `Accept` | ignored by the API |
-| `User-Agent` | from v0.10 names the device in the account's device list (§2.4); send `Gelabber-Desktop/{version} ({os})` |
+| `User-Agent` | from v0.10 names the device in the account's device list (§2.4); from v0.15 an app older than the server supports gets `426 update_required`. Send `Gelabber-Desktop/{version} ({os})`, on the `/ws` upgrade too |
 | CSRF token format | the check only compares cookie and header; a client could set its own pair, but should use the server-issued token so `/api/auth/session` does not replace the cookie |
-| `Accept-Language` | only affects Klipy locale |
+| `Accept-Language` | affects the Klipy locale and the language of `update_required`'s `message` |
 
 ### 15.3 Request example (login from scratch)
 
@@ -1108,7 +1110,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/servers/{id}/join-requests | yes (v0.10) | 4.7 |
 | POST | /api/servers/{id}/join-requests/{user_id}/accept, /decline | yes (v0.10) | 4.7 |
 | GET | /api/auth/sessions | yes (v0.10) | 2.4 |
-| DELETE | /api/auth/sessions/{id} | yes (v0.10) | 2.4 |
+| DELETE | /api/auth/sessions/{id} | yes (v0.10; password for another session v0.15) | 2.4 |
+| POST | /api/auth/sessions/revoke-others | yes (v0.15) | 2.4 |
 | DELETE | /api/me | yes (v0.10) | 3.4 |
 | GET, POST | /api/me/export | yes (v0.10) | 3.4 |
 | GET | /api/me/export/download | link (v0.10) | 3.4 |

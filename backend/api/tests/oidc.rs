@@ -1501,7 +1501,10 @@ mod flows {
         let as_app = |os: &'static str| {
             move |req: &mut Builder| {
                 let taken = std::mem::take(req);
-                *req = taken.header("user-agent", format!("Gelabber-Desktop/0.10.0 ({os})"));
+                *req = taken.header(
+                    "user-agent",
+                    format!("Gelabber-Desktop/{} ({os})", env!("CARGO_PKG_VERSION")),
+                );
             }
         };
         let device = |pool: PgPool, raw: String| async move {

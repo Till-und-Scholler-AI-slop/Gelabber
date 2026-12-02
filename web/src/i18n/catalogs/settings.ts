@@ -1,6 +1,6 @@
-// Personal settings: the settings frame and its areas (Profil, Profilkarte,
-// Sicherheit, Darstellung). Themes, notifications and installing the app
-// have namespaces of their own.
+// Personal settings: the settings frame and its areas (Profil,
+// Sicherheit, Darstellung, and when one counts as away). Themes,
+// notifications and installing the app have namespaces of their own.
 import { defineCatalog } from "../catalog.ts";
 
 export const settings = defineCatalog(
@@ -15,9 +15,8 @@ export const settings = defineCatalog(
     "group.konto": "Konto",
     "group.app": "App",
     "area.profil.label": "Profil",
-    "area.profil.description": "Name und Profilbild.",
-    "area.profilkarte.label": "Profilkarte",
-    "area.profilkarte.description": "So sehen dich andere.",
+    "area.profil.description":
+      "Name, Bild und Profilkarte: so sehen dich andere.",
     "area.konto.label": "Sicherheit",
     "area.konto.description": "Anmeldung, Geräte und Kontodaten.",
     "area.blockiert.label": "Blockiert",
@@ -36,7 +35,8 @@ export const settings = defineCatalog(
     "area.video.label": "Video",
     "area.video.description": "Kamera, Live gehen und Bildqualität.",
     "area.benachrichtigungen.label": "Benachrichtigungen",
-    "area.benachrichtigungen.description": "Hinweise auf neue Nachrichten.",
+    "area.benachrichtigungen.description":
+      "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
     "area.app.label": "App",
     "area.app.description": "Desktop-App und Web-App installieren.",
 
@@ -69,11 +69,12 @@ export const settings = defineCatalog(
     "profile.avatarUrl.uploaded": "Hochgeladenes Bild",
     "profile.avatarUrl.replacesUpload":
       "Eine URL hier ersetzt das hochgeladene Bild.",
-    "profile.avatarUrl.removedOnSave": "Wird beim Speichern entfernt.",
     "profile.avatarUrl.hint":
       "Wird bei jedem Aufruf von der fremden Seite geladen.",
     "profile.saving": "Speichern…",
-    "profile.unchanged": "Keine Änderungen.",
+    "profile.formLabel": "Profil bearbeiten",
+    "profile.picture": "Profilbild",
+    "profile.picture.saved": "Profilbild gespeichert.",
 
     "security.signedInAs": "Angemeldet als <b>{email}</b>",
     "security.currentPassword": "Aktuelles Passwort",
@@ -82,14 +83,6 @@ export const settings = defineCatalog(
     "security.change": "Passwort ändern",
     "security.changing": "Ändern…",
     "security.changed": "Geändert. Andere Geräte sind abgemeldet.",
-    "security.everywhere.title": "Überall abmelden",
-    "security.everywhere.hint":
-      "Beendet jede Anmeldung, auch auf diesem Gerät.",
-    "security.everywhere.button": "Auf allen Geräten abmelden",
-    "security.everywhere.confirmTitle": "Auf allen Geräten abmelden?",
-    "security.everywhere.confirmMessage":
-      "Auch dieses Gerät. Danach musst du dich überall neu anmelden.",
-    "security.everywhere.confirmLabel": "Überall abmelden",
     "security.signIn.title": "Anmeldung",
     "security.signIn.loadFailed":
       "Deine Anmeldemethoden konnten nicht geladen werden.",
@@ -106,8 +99,12 @@ export const settings = defineCatalog(
     "security.signIn.password.setDone":
       "Festgelegt. Andere Geräte sind abgemeldet.",
     "security.signIn.reauth": "Mit {provider} bestätigen",
+    "security.signIn.password.reauthLead":
+      "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf und du legst das Passwort fest.",
     "security.signIn.provider.connected":
-      "Verbunden mit {email}. Trennen geht nur, solange ein Passwort gesetzt ist.",
+      "Verbunden mit {email} seit {date}. Trennen geht nur, solange ein Passwort gesetzt ist.",
+    "security.signIn.provider.disconnectNeedsPassword":
+      "Erst ein Passwort festlegen",
     "security.signIn.provider.notConnected": "Nicht verbunden.",
     "security.signIn.provider.connect": "Verbinden",
     "security.signIn.provider.disconnect": "Trennen",
@@ -124,12 +121,10 @@ export const settings = defineCatalog(
     "security.signIn.disconnect.confirmLabel": "Trennen",
 
     "card.discardTitle": "Ungespeicherte Änderungen verwerfen?",
-    "card.discardMessage":
-      "Deine Änderungen an der Profilkarte gehen verloren.",
+    "card.discardMessage": "Deine Änderungen am Profil gehen verloren.",
     "card.discard": "Verwerfen",
     "card.previewLabel": "Vorschau deiner Profilkarte",
     "card.wholeCard": "Ganze Karte",
-    "card.formLabel": "Profilkarte bearbeiten",
     "card.banner": "Banner",
     "card.banner.upload": "Bannerbild hochladen",
     "card.banner.remove": "Bannerbild entfernen",
@@ -150,6 +145,17 @@ export const settings = defineCatalog(
     "card.bio": "Über mich",
     "card.bio.count": "{length} / {max} Zeichen",
     "card.unsaved": "Ungespeicherte Änderungen",
+
+    "presence.title": "Abwesend",
+    "presence.system": "Eingaben am ganzen Computer zählen",
+    "presence.systemHint":
+      "Dann giltst du nach 5 Minuten ohne Eingabe am Computer als abwesend, wie in der Desktop-App. Der Browser fragt dafür einmal um Erlaubnis.",
+    "presence.withoutSystem":
+      "Sonst sieht der Browser nur Eingaben in Gelabber, nicht in anderen Programmen. Du giltst dann erst nach 15 Minuten ohne Eingabe in einem Gelabber-Tab als abwesend.",
+    "presence.browserOnly":
+      "Browser sehen keine Eingaben in anderen Programmen. Du giltst deshalb erst nach 15 Minuten ohne Eingabe in einem Gelabber-Tab als abwesend. In einem Sprachkanal bleibst du online.",
+    "presence.denied":
+      "Der Browser hat die Erlaubnis nicht gegeben. Erlaube sie in den Website-Einstellungen des Browsers und schalte es dann erneut ein.",
   },
   {
     title: "Settings",
@@ -161,9 +167,8 @@ export const settings = defineCatalog(
     "group.konto": "Account",
     "group.app": "App",
     "area.profil.label": "Profile",
-    "area.profil.description": "Name and profile picture.",
-    "area.profilkarte.label": "Profile card",
-    "area.profilkarte.description": "How others see you.",
+    "area.profil.description":
+      "Name, picture and profile card: how others see you.",
     "area.konto.label": "Security",
     "area.konto.description": "Sign-in, devices and account data.",
     "area.blockiert.label": "Blocked",
@@ -181,7 +186,8 @@ export const settings = defineCatalog(
     "area.video.label": "Video",
     "area.video.description": "Camera, Go Live and picture quality.",
     "area.benachrichtigungen.label": "Notifications",
-    "area.benachrichtigungen.description": "Alerts for new messages.",
+    "area.benachrichtigungen.description":
+      "Alerts for new messages and when you count as away.",
     "area.app.label": "App",
     "area.app.description": "Install the desktop app and the web app.",
 
@@ -213,11 +219,12 @@ export const settings = defineCatalog(
     "profile.avatarUrl.uploaded": "Uploaded picture",
     "profile.avatarUrl.replacesUpload":
       "A URL here replaces the uploaded picture.",
-    "profile.avatarUrl.removedOnSave": "Removed when you save.",
     "profile.avatarUrl.hint":
       "Loaded from the other site every time it is shown.",
     "profile.saving": "Saving…",
-    "profile.unchanged": "No changes.",
+    "profile.formLabel": "Edit profile",
+    "profile.picture": "Profile picture",
+    "profile.picture.saved": "Profile picture saved.",
 
     "security.signedInAs": "Signed in as <b>{email}</b>",
     "security.currentPassword": "Current password",
@@ -226,13 +233,6 @@ export const settings = defineCatalog(
     "security.change": "Change password",
     "security.changing": "Changing…",
     "security.changed": "Changed. Your other devices are signed out.",
-    "security.everywhere.title": "Sign out everywhere",
-    "security.everywhere.hint": "Ends every session, on this device too.",
-    "security.everywhere.button": "Sign out on all devices",
-    "security.everywhere.confirmTitle": "Sign out on all devices?",
-    "security.everywhere.confirmMessage":
-      "This device too. Afterwards you need to sign in again everywhere.",
-    "security.everywhere.confirmLabel": "Sign out everywhere",
     "security.signIn.title": "Sign-in",
     "security.signIn.loadFailed": "Your sign-in methods could not be loaded.",
     "security.signIn.password": "Password",
@@ -248,8 +248,11 @@ export const settings = defineCatalog(
     "security.signIn.password.setDone":
       "Set. Your other devices are signed out.",
     "security.signIn.reauth": "Confirm with {provider}",
+    "security.signIn.password.reauthLead":
+      "First confirm with {provider} that it’s you. This dialog then opens again and you set the password.",
     "security.signIn.provider.connected":
-      "Connected to {email}. You can only disconnect while a password is set.",
+      "Connected to {email} since {date}. You can only disconnect while a password is set.",
+    "security.signIn.provider.disconnectNeedsPassword": "Set a password first",
     "security.signIn.provider.notConnected": "Not connected.",
     "security.signIn.provider.connect": "Connect",
     "security.signIn.provider.disconnect": "Disconnect",
@@ -266,11 +269,10 @@ export const settings = defineCatalog(
     "security.signIn.disconnect.confirmLabel": "Disconnect",
 
     "card.discardTitle": "Discard unsaved changes?",
-    "card.discardMessage": "Your changes to the profile card will be lost.",
+    "card.discardMessage": "Your changes to the profile will be lost.",
     "card.discard": "Discard",
     "card.previewLabel": "Preview of your profile card",
     "card.wholeCard": "Whole card",
-    "card.formLabel": "Edit profile card",
     "card.banner": "Banner",
     "card.banner.upload": "Upload banner image",
     "card.banner.remove": "Remove banner image",
@@ -291,5 +293,16 @@ export const settings = defineCatalog(
     "card.bio": "About me",
     "card.bio.count": "{length} / {max} characters",
     "card.unsaved": "Unsaved changes",
+
+    "presence.title": "Away",
+    "presence.system": "Count input anywhere on the computer",
+    "presence.systemHint":
+      "You then count as away after 5 minutes without input anywhere on the computer, as in the desktop app. The browser asks for permission once.",
+    "presence.withoutSystem":
+      "Otherwise the browser only sees input in Gelabber, not in other programs. You then count as away only after 15 minutes without input in any Gelabber tab.",
+    "presence.browserOnly":
+      "Browsers cannot see input in other programs. So you count as away only after 15 minutes without input in any Gelabber tab. In a voice channel you stay online.",
+    "presence.denied":
+      "The browser did not give permission. Allow it in the browser’s site settings, then turn this on again.",
   },
 );

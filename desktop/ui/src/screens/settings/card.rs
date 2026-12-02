@@ -1,4 +1,4 @@
-//! "Profilkarte" (pages/ProfileCardForm.tsx) and the card itself
+//! "Profil" (pages/ProfileForm.tsx) and the card itself
 //! (components/ProfileCard.tsx, profileCard.css) with the avatar
 //! decorations of index.css (`.gel-deco-*`), for member dialogs too.
 
@@ -9,12 +9,14 @@ use gelabber_client::{ProfilePatch, User};
 use gelabber_i18n::{common, settings as texts};
 
 use super::controls::{self, Picked};
-use super::profile::uploaded;
+use super::profile::{
+    avatar_field_after_removal, is_uploaded_avatar, uploaded, validate_avatar_url,
+};
 use super::{adopt_user, op_pending, settled};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::images::{ImageState, Images};
-use crate::rules::{Failure, FormErrors, field_message};
+use crate::rules::{Failure, FormErrors, field_message, validate_name};
 use crate::screens::auth::form_error;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, hex, mix};
@@ -324,9 +326,12 @@ fn star(painter: &Painter, center: Pos2, r: f32, color: Color32, halo: Color32) 
 
 // ----------------------------------------------------------------- form
 
-/// `CardForm`: the editable fields as strings ("" = unset).
+/// `ProfileFields`: the page's text fields as strings ("" = unset). The
+/// picture and the banner image are not in it: they save at once.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Form {
+    name: String,
+    avatar_url: String,
     bio: String,
     pronouns: String,
     status_text: String,
@@ -338,6 +343,8 @@ struct Form {
 impl Form {
     fn of(u: &User) -> Self {
         Self {
+            name: u.name.clone(),
+            avatar_url: u.avatar_url.clone().unwrap_or_default(),
             bio: u.bio.clone().unwrap_or_default(),
             pronouns: u.pronouns.clone().unwrap_or_default(),
             status_text: u.status_text.clone().unwrap_or_default(),
@@ -347,13 +354,17 @@ impl Form {
         }
     }
 
-    /// `profileCardPatch`: only the fields that differ, normalised.
+    /// `profilePatch`: only the fields that differ, normalised. An
+    /// unchanged avatar stays out, so a stale form cannot undo an upload.
     fn patch(&self, saved: &User) -> ProfilePatch {
         let norm = |s: &str| s.replace("\r\n", "\n").trim().to_owned();
         let lower = |s: &str| norm(s).to_lowercase();
         let differ =
             |v: String, old: &Option<String>| (v != old.clone().unwrap_or_default()).then_some(v);
+        let name = self.name.trim().to_owned();
         ProfilePatch {
+            name: (name != saved.name).then_some(name),
+            avatar_url: differ(self.avatar_url.trim().to_owned(), &saved.avatar_url),
             bio: differ(norm(&self.bio), &saved.bio),
             pronouns: differ(norm(&self.pronouns), &saved.pronouns),
             status_text: differ(norm(&self.status_text), &saved.status_text),
@@ -380,6 +391,8 @@ impl Form {
                 .then_some("invalid")
         };
         for (field, code) in [
+            ("name", validate_name(&self.name)),
+            ("avatar_url", validate_avatar_url(&self.avatar_url)),
             ("bio", text(&self.bio, BIO_MAX, true)),
             ("pronouns", text(&self.pronouns, PRONOUNS_MAX, false)),
             (
@@ -414,25 +427,46 @@ fn is_empty_patch(p: &ProfilePatch) -> bool {
     p == &ProfilePatch::default()
 }
 
+/// The two images of the page; both save at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Image {
+    Avatar,
+    Banner,
+}
+
 #[derive(Default)]
 pub struct CardState {
     form: Option<Form>,
     /// Read by the navigation guard.
     pub dirty: bool,
     saved: bool,
+    avatar_saved: bool,
     banner_saved: bool,
     errors: FormErrors,
+    /// Which write runs: `save`, `avatar-upload`, `avatar-remove`,
+    /// `banner-upload` or `banner-remove`.
     running: Option<&'static str>,
-    picking: Option<Picked>,
-    /// The picked or dropped banner, read and cropped off the UI thread.
+    /// The picture a running removal takes away.
+    removing_avatar: String,
+    picking: Option<(Image, Picked)>,
+    /// The picked or dropped image, read and cropped off the UI thread;
+    /// `running` says which one it is.
     preparing: Option<controls::Prepared>,
     /// Which colour picker is open.
     picker: Option<&'static str>,
     /// The preview's height last frame, for its sticky stop.
     card_h: f32,
+    /// The link field as typed 400 ms ago, for the previews.
+    settled_url: Option<String>,
+    typed_at: f64,
+    /// Where the banner block was last frame: a file dropped there is the
+    /// banner, anywhere else on the page the picture.
+    banner_rect: Option<Rect>,
 }
 
-const ORDER: [&str; 6] = [
+const ORDER: [&str; 8] = [
+    "name",
+    "avatar_url",
     "banner_url",
     "banner_color",
     "accent_color",
@@ -441,72 +475,93 @@ const ORDER: [&str; 6] = [
     "bio",
 ];
 
-/// Settings area "Profilkarte": the form left, the live card right.
+/// Settings area "Profil" (pages/ProfileForm.tsx): name, picture and the
+/// card's fields left, the live card right. Uploading or removing the
+/// picture (upload or link alike) or the banner saves at once; every text
+/// field waits for the save bar.
 pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewport: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let mut form = s.form.take().unwrap_or_else(|| Form::of(user));
-    // Settled writes.
-    if let Some(which) = s.running {
-        // Saves and banner removals are both profile writes.
-        if which != "upload"
-            && let Some(result) = settled(app, "profile")
-        {
-            s.running = None;
-            match result {
-                Ok(()) => {
-                    if let Some(updated) = app.client.with_state(|st| st.me().cloned()) {
-                        adopt_user(app, &updated);
-                        if which == "save" {
-                            form = Form::of(&updated);
-                            s.saved = true;
-                        } else {
-                            s.banner_saved = true;
-                            s.errors.clear_field("banner_url");
-                        }
-                    }
-                }
-                Err(e) => s.errors.from_failure(&Failure::from_api(&e), &ORDER),
-            }
-        }
-    }
-    // The upload's answer is in the client's session, for every view of it.
-    if s.running == Some("upload")
+    // Settled writes. An upload's answer is in the client's session, for
+    // every view of it.
+    let op = match s.running {
+        Some("avatar-upload") => Some("avatar"),
+        Some("banner-upload") => Some("banner"),
+        Some(_) => Some("profile"),
+        None => None,
+    };
+    if let Some(op) = op
         && s.preparing.is_none()
-        && let Some(result) = settled(app, "banner")
+        && let Some(result) = settled(app, op)
     {
-        s.running = None;
+        let which = s.running.take();
         match result {
             Ok(()) => {
                 if let Some(updated) = app.client.with_state(|st| st.me().cloned()) {
                     adopt_user(app, &updated);
+                    match which {
+                        Some("save") => {
+                            form = Form::of(&updated);
+                            s.saved = true;
+                        }
+                        Some("avatar-upload") => {
+                            form.avatar_url = updated.avatar_url.clone().unwrap_or_default();
+                            s.avatar_saved = true;
+                            s.errors.clear_field("avatar_url");
+                        }
+                        Some("avatar-remove") => {
+                            form.avatar_url =
+                                avatar_field_after_removal(&form.avatar_url, &s.removing_avatar);
+                            s.avatar_saved = true;
+                            s.errors.clear_field("avatar_url");
+                        }
+                        _ => {
+                            s.banner_saved = true;
+                            s.errors.clear_field("banner_url");
+                        }
+                    }
+                    s.settled_url = Some(form.avatar_url.trim().to_owned());
                 }
-                s.banner_saved = true;
-                s.errors.clear_field("banner_url");
             }
             Err(e) => s.errors.from_failure(&Failure::from_api(&e), &ORDER),
         }
     }
-    if let Some(slot) = &s.picking {
+    if let Some((image, slot)) = &s.picking {
+        let image = *image;
         let done = slot.lock().take();
         if let Some(file) = done {
             s.picking = None;
             if let Some((bytes, _)) = file {
-                prepare_banner(ui.ctx(), s, controls::ImageFile::Bytes(bytes));
+                prepare(ui.ctx(), s, image, controls::ImageFile::Bytes(bytes));
             }
         }
     }
     if s.running.is_none()
         && let Some(file) = controls::dropped_image_on_page(ui.ctx())
     {
-        prepare_banner(ui.ctx(), s, file);
+        let at = ui.input(|i| i.pointer.latest_pos());
+        let image = if at.zip(s.banner_rect).is_some_and(|(p, r)| r.contains(p)) {
+            Image::Banner
+        } else {
+            Image::Avatar
+        };
+        prepare(ui.ctx(), s, image, file);
     }
     if let Some(prepared) = crate::task::poll(&mut s.preparing) {
         match prepared {
+            Ok((data, kind)) if s.running == Some("avatar-upload") => {
+                app.client.upload_avatar(kind, data);
+            }
             Ok((data, kind)) => app.client.upload_banner(kind, data),
             Err(message) => {
+                let field = if s.running == Some("avatar-upload") {
+                    "avatar_url"
+                } else {
+                    "banner_url"
+                };
                 s.running = None;
-                s.errors.set_fields(vec![("banner_url", message)]);
+                s.errors.set_fields(vec![(field, message)]);
             }
         }
     }
@@ -516,10 +571,33 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         .with_state(|st| st.me().cloned())
         .filter(|u| u.id == user.id)
         .unwrap_or_else(|| user.clone());
-    let busy = s.running.is_some() || op_pending(app, "profile") || op_pending(app, "banner");
+    let busy = s.running.is_some()
+        || op_pending(app, "profile")
+        || op_pending(app, "avatar")
+        || op_pending(app, "banner");
     let patch = form.patch(&user);
     let dirty = !is_empty_patch(&patch);
     s.dirty = dirty;
+
+    // The previews trail typing so a half-typed link is not fetched; an
+    // invalid one shows the initials.
+    let now = ui.input(|i| i.time);
+    let typed = form.avatar_url.trim();
+    let settled_url = s.settled_url.get_or_insert_with(|| typed.to_owned());
+    if typed != settled_url.as_str() {
+        if now - s.typed_at > 0.4 {
+            *settled_url = typed.to_owned();
+        } else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+    let preview_avatar =
+        Some(settled_url.clone()).filter(|u| !u.is_empty() && validate_avatar_url(u).is_none());
+    let preview_name = match form.name.trim() {
+        "" => user.name.clone(),
+        name => name.to_owned(),
+    };
 
     let top = ui.cursor().min;
     let total_w = ui.available_width();
@@ -528,11 +606,120 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     let mut save_clicked = false;
     let mut discard = false;
     controls::column(ui, form_w, |ui| {
+        let name = TextField::new("name", &mut form.name)
+            .label(texts::profile_name())
+            .char_limit(64)
+            .error(s.errors.field("name"))
+            .show(ui);
+        if name.response.changed() {
+            s.saved = false;
+            s.errors.clear_field("name");
+        }
+        save_clicked |= name.submitted;
+        ui.add_space(20.0);
+
+        // The picture: an lg avatar and its actions.
+        controls::paint(
+            ui,
+            ui.cursor().min,
+            texts::profile_picture(),
+            text::UI,
+            c.text,
+        );
+        ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
+        controls::row(ui, 16.0, 64.0, |ui| {
+            ui.add(
+                Avatar::new(&preview_name)
+                    .image(preview_avatar.as_deref(), app.images)
+                    .size(AvatarSize::Lg),
+            );
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let uploading = s.running == Some("avatar-upload");
+            let upload_clicked = ui
+                .add(
+                    Button::new(texts::profile_upload())
+                        .small()
+                        .disabled(busy && !uploading)
+                        .pending(uploading.then_some(texts::profile_uploading())),
+                )
+                .clicked();
+            if upload_clicked && !busy && s.picking.is_none() {
+                s.picking = Some((
+                    Image::Avatar,
+                    controls::pick_file(
+                        ui.ctx(),
+                        texts::profile_pick_label(),
+                        &controls::IMAGE_FILTER,
+                    ),
+                ));
+            }
+            if let Some(saved) = user.avatar_url.clone() {
+                let removing = s.running == Some("avatar-remove");
+                let remove = ui
+                    .add(
+                        Button::new(common::remove())
+                            .small()
+                            .ghost()
+                            .disabled(busy && !removing)
+                            .pending(removing.then_some(texts::profile_removing())),
+                    )
+                    .clicked();
+                if remove && !busy {
+                    s.avatar_saved = false;
+                    s.errors.clear_field("avatar_url");
+                    s.running = Some("avatar-remove");
+                    s.removing_avatar = saved;
+                    app.client.update_profile(ProfilePatch {
+                        avatar_url: Some(String::new()),
+                        ..ProfilePatch::default()
+                    });
+                }
+            }
+            if s.avatar_saved {
+                ui.add(InlineStatus::new(
+                    Some(texts::profile_picture_saved()),
+                    StatusTone::Success,
+                ));
+            }
+        });
+        ui.add_space(20.0);
+        let uploaded = is_uploaded_avatar(&form.avatar_url);
+        let hint = if uploaded {
+            texts::profile_avatar_url_replaces_upload()
+        } else {
+            texts::profile_avatar_url_hint()
+        };
+        // An uploaded picture shows as an empty field with its own placeholder.
+        let mut shown = if uploaded {
+            String::new()
+        } else {
+            form.avatar_url.clone()
+        };
+        let url = TextField::new("avatar_url", &mut shown)
+            .label(texts::profile_avatar_url())
+            .placeholder(if uploaded {
+                texts::profile_avatar_url_uploaded()
+            } else {
+                texts::profile_avatar_url_placeholder()
+            })
+            .error(s.errors.field("avatar_url"))
+            .hint(Some(hint))
+            .show(ui);
+        if url.response.changed() {
+            form.avatar_url = shown;
+            s.saved = false;
+            s.typed_at = now;
+            s.errors.clear_field("avatar_url");
+        }
+        save_clicked |= url.submitted;
+        ui.add_space(20.0);
+
         // Banner.
+        let banner_top = ui.cursor().min;
         controls::paint(ui, ui.cursor().min, texts::card_banner(), text::UI, c.text);
         ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
         controls::row(ui, 8.0, 32.0, |ui| {
-            let uploading = s.running == Some("upload");
+            let uploading = s.running == Some("banner-upload");
             if ui
                 .add(
                     Button::new(texts::card_banner_upload())
@@ -544,14 +731,17 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 && !busy
                 && s.picking.is_none()
             {
-                s.picking = Some(controls::pick_file(
-                    ui.ctx(),
-                    texts::card_banner_pick_label(),
-                    &controls::IMAGE_FILTER,
+                s.picking = Some((
+                    Image::Banner,
+                    controls::pick_file(
+                        ui.ctx(),
+                        texts::card_banner_pick_label(),
+                        &controls::IMAGE_FILTER,
+                    ),
                 ));
             }
             if user.banner_url.is_some() {
-                let removing = s.running == Some("remove");
+                let removing = s.running == Some("banner-remove");
                 if ui
                     .add(
                         Button::new(texts::card_banner_remove())
@@ -564,7 +754,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                     && !busy
                 {
                     s.banner_saved = false;
-                    s.running = Some("remove");
+                    s.running = Some("banner-remove");
                     app.client.update_profile(ProfilePatch {
                         banner_url: Some(String::new()),
                         ..ProfilePatch::default()
@@ -583,6 +773,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             Some(e) => controls::paragraph(ui, e, text::META, c.danger, form_w),
             None => controls::paragraph(ui, texts::card_banner_hint(), text::META, c.muted, form_w),
         };
+        s.banner_rect = Some(Rect::from_min_max(
+            banner_top,
+            pos2(banner_top.x + form_w, ui.cursor().min.y),
+        ));
         ui.add_space(20.0);
 
         // Two colours side by side.
@@ -676,8 +870,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 ui,
                 app.images,
                 av,
-                &user.name,
-                user.avatar_url.as_deref(),
+                &preview_name,
+                preview_avatar.as_deref(),
                 Some(deco).filter(|d| !d.is_empty()).copied(),
                 safe_color(Some(&form.accent_color)),
                 c.bg,
@@ -717,6 +911,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             s.saved = false;
             s.errors.clear_field("pronouns");
         }
+        save_clicked |= pronouns.submitted;
         ui.add_space(20.0);
         let status = TextField::new("status_text", &mut form.status_text)
             .label(texts::card_status())
@@ -728,6 +923,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             s.saved = false;
             s.errors.clear_field("status_text");
         }
+        save_clicked |= status.submitted;
         ui.add_space(20.0);
         controls::paint(ui, ui.cursor().min, texts::card_bio(), text::UI, c.text);
         ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
@@ -793,7 +989,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
-                    save_clicked = ui
+                    save_clicked |= ui
                         .add(
                             Button::new(common::save())
                                 .primary()
@@ -819,7 +1015,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         form = Form::of(&user);
         s.errors = FormErrors::default();
     }
-    if save_clicked && !busy {
+    if save_clicked && dirty && !busy {
         s.saved = false;
         let fields = form.validate();
         if fields.is_empty() {
@@ -829,13 +1025,13 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             s.errors.set_fields(fields);
         }
     }
-    // ProfileCardForm has no form ref, so focus stays where it was.
+    // ProfileForm has no form ref, so focus stays where it was.
     s.errors.focus = None;
 
     // The preview sticks 24px under the top while the form scrolls.
     let person = CardPerson {
-        name: user.name.clone(),
-        avatar_url: user.avatar_url.clone(),
+        name: preview_name,
+        avatar_url: preview_avatar,
         banner_url: user.banner_url.clone(),
         banner_color: Some(form.banner_color.clone()).filter(|v| !v.is_empty()),
         accent_color: Some(form.accent_color.clone()).filter(|v| !v.is_empty()),
@@ -855,11 +1051,22 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     s.form = Some(form);
 }
 
-/// Reads and crops the banner off the UI thread; the upload follows.
-fn prepare_banner(ctx: &egui::Context, s: &mut CardState, file: controls::ImageFile) {
-    s.banner_saved = false;
-    s.running = Some("upload");
-    s.preparing = Some(controls::prepare(ctx, file, 960, 320));
+/// Reads and crops the picture (256×256) or the banner (960×320) off the
+/// UI thread; the upload follows.
+fn prepare(ctx: &egui::Context, s: &mut CardState, image: Image, file: controls::ImageFile) {
+    let (w, h) = match image {
+        Image::Avatar => {
+            s.avatar_saved = false;
+            s.running = Some("avatar-upload");
+            (256, 256)
+        }
+        Image::Banner => {
+            s.banner_saved = false;
+            s.running = Some("banner-upload");
+            (960, 320)
+        }
+    };
+    s.preparing = Some(controls::prepare(ctx, file, w, h));
 }
 
 /// `ColorField`: label, a 48×36 swatch that opens a picker, the value or
@@ -978,8 +1185,16 @@ fn color_field(
 
 #[cfg(test)]
 mod tests {
-    use crate::app::testkit::{FakeApi, Reply, lena, wait_for};
+    use std::sync::Arc;
+
+    use parking_lot::Mutex;
+
+    use crate::app::testkit::{
+        FakeApi, Reply, click, launcher, lena, wait_for, wait_for_path, wait_for_text,
+    };
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::auth::tests::type_into;
+    use egui_kittest::kittest::Queryable;
 
     #[derive(Debug)]
     struct Dropped(std::path::PathBuf);
@@ -1006,15 +1221,17 @@ mod tests {
         });
         let client = gelabber_client::Client::new(&api.origin).expect("client");
         let watched = client.clone();
-        let mut harness = crate::app::testkit::launcher_with(&api, client, "/settings/profilkarte");
+        let mut harness = crate::app::testkit::launcher_with(&api, client, "/settings/profil");
         wait_for(&mut harness, "the card", |h| {
-            use egui_kittest::kittest::Queryable;
             h.query_by_label("Bannerbild hochladen").is_some()
         });
         let file = config.dir.join("banner.png");
         image::RgbaImage::from_pixel(96, 32, image::Rgba([200, 40, 40, 255]))
             .save(&file)
             .expect("png");
+        // On the banner's block: a drop anywhere else is the picture.
+        let at = harness.get_by_label("Bannerbild hochladen").rect().center();
+        harness.event(egui::Event::PointerMoved(at));
         harness
             .input_mut()
             .dropped_files
@@ -1024,5 +1241,101 @@ mod tests {
             banner().as_deref() == Some("/api/banners/neu.png")
         });
         assert!(api.saw("PUT /me/banner"));
+    }
+
+    /// The PATCHes the page sent, and the API answering them as Lena with
+    /// `start` applied; each one is applied on top.
+    fn profile_api(start: serde_json::Value) -> (FakeApi, Arc<Mutex<Vec<serde_json::Value>>>) {
+        let patches: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let user = Arc::new(Mutex::new(lena()));
+        for (key, value) in start.as_object().expect("fields") {
+            user.lock()[key] = value.clone();
+        }
+        let kept = patches.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
+                "user": user.lock().clone(), "csrf_token": "csrf", "operator": false
+            }))),
+            ("GET", "/me") => Some(Reply::json(user.lock().clone())),
+            ("PATCH", "/me") => {
+                let patch: serde_json::Value = serde_json::from_str(body).expect("json");
+                let mut current = user.lock();
+                for (key, value) in patch.as_object().expect("fields") {
+                    current[key] = match value.as_str() {
+                        Some("") => serde_json::Value::Null,
+                        _ => value.clone(),
+                    };
+                }
+                kept.lock().push(patch);
+                Some(Reply::json(current.clone()))
+            }
+            _ => None,
+        });
+        (api, patches)
+    }
+
+    /// "Profilkarte" became part of "Profil" (GEL-101): its old address
+    /// opens the one page, which holds the name and the card's fields.
+    #[test]
+    fn the_old_card_address_opens_the_profile() {
+        let _config = TempConfig::new("profilkarte-alias");
+        let api = FakeApi::start(true, |_, _, _| None);
+        let mut harness = launcher(&api, "/settings/profilkarte");
+        wait_for_path(&mut harness, "/settings/profil");
+        wait_for(&mut harness, "name and card on one page", |h| {
+            h.query_by_label("Name").is_some()
+                && h.query_by_label("Bannerbild hochladen").is_some()
+                && h.query_by_label("Pronomen").is_some()
+        });
+        assert!(
+            harness.query_by_label("Profilkarte").is_none(),
+            "no separate area in the navigation"
+        );
+    }
+
+    /// One rule for the picture: removing a linked one saves at once, as an
+    /// uploaded one always did, and leaves nothing to save.
+    #[test]
+    fn removing_a_linked_picture_saves_at_once() {
+        let _config = TempConfig::new("avatar-link-removal");
+        let (api, patches) = profile_api(serde_json::json!({
+            "avatar_url": "https://cdn.example/lena.png"
+        }));
+        let mut harness = launcher(&api, "/settings/profil");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Name").is_some()
+        });
+        click(&mut harness, "Entfernen");
+        wait_for_text(&mut harness, "Profilbild gespeichert.");
+        assert_eq!(
+            *patches.lock(),
+            vec![serde_json::json!({ "avatar_url": "" })]
+        );
+        assert!(harness.query_by_label("Speichern").is_none(), "no save bar");
+        assert!(harness.query_by_label("Entfernen").is_none());
+    }
+
+    /// Name and card fields wait for the one save bar and go in one PATCH.
+    #[test]
+    fn name_and_card_fields_save_together() {
+        let _config = TempConfig::new("profile-save-together");
+        let (api, patches) = profile_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/settings/profil");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Name").is_some()
+        });
+        type_into(&mut harness, "Name", "a");
+        type_into(&mut harness, "Pronomen", "sie/ihr");
+        assert!(patches.lock().is_empty(), "text waits for the save bar");
+        // The save bar appears with its button.
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for_text(&mut harness, "Gespeichert.");
+        assert_eq!(
+            *patches.lock(),
+            vec![serde_json::json!({ "name": "Lenaa", "pronouns": "sie/ihr" })]
+        );
     }
 }

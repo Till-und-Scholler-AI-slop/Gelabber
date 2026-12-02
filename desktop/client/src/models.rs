@@ -874,6 +874,7 @@ pub struct Message {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub previews: Vec<LinkPreview>,
+    /// An old Live notice on a v0.14 server ([`SystemMessage`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemMessage>,
     /// Echo of the sender's attempt, on the create response and its event.
@@ -986,6 +987,8 @@ pub struct Reply {
     pub has_attachment: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_gif: bool,
+    /// The original is an old Live notice on a v0.14 server
+    /// ([`SystemMessage`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemMessage>,
 }
@@ -1018,8 +1021,13 @@ pub struct PreviewImage {
     pub height: u32,
 }
 
-/// Written by the server; today only `live_started` with `voice_channel_id`
-/// and `voice_name` in `params`.
+/// A Live notice that servers v0.8.0 to v0.8.6 wrote (`live_started`, with
+/// `voice_channel_id` and `voice_name` in `params`). Servers from v0.15 on
+/// delete them (migration 0049, GEL-418) and send no `system`; a v0.14
+/// server still sends the ones it holds. For v0.14 servers, remove in v0.16
+/// together with its rendering (`screens/chat/row.rs`, `screens/chat/pane.rs`,
+/// `screens/chat/mod.rs`, `screens/shell/overview.rs`) and its two strings
+/// in `gelabber_i18n::chat`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SystemMessage {
     pub kind: String,
@@ -1115,7 +1123,9 @@ impl ReadState {
     }
 
     /// The web's `badgeOf`: in a server channel unread is a dot and only
-    /// mentions count; a DM always counts. The open conversation shows none.
+    /// mentions count; a DM counts every message. A mute takes the dot and
+    /// a DM's plain count away, but mentions still count, in a DM too,
+    /// unless the level is "nothing". The open conversation shows none.
     pub fn badge(&self, reading: Option<Uuid>, now: Timestamp) -> Badge {
         if reading == Some(self.channel_id) {
             return Badge::default();
@@ -1123,16 +1133,38 @@ impl ReadState {
         let muted = self.is_muted(now);
         let none = self.level == NotificationLevel::None;
         let unread = self.unread_count.max(0);
+        let mentions = if none { 0 } else { self.mention_count.max(0) };
         let dot = !muted && !none && unread > 0;
         if self.server_id.is_none() {
             return Badge {
-                count: if muted || none { 0 } else { unread },
+                count: if none {
+                    0
+                } else if muted {
+                    mentions
+                } else {
+                    unread
+                },
                 dot,
             };
         }
         Badge {
-            count: if none { 0 } else { self.mention_count.max(0) },
+            count: mentions,
             dot,
+        }
+    }
+
+    /// The web's `outsideBadgeOf`: what the conversation adds to the window
+    /// title, the tray and the launcher's count. One on "Only @mentions"
+    /// stays bold in its list, but adds no dot out there.
+    pub fn outside_badge(&self, reading: Option<Uuid>, now: Timestamp) -> Badge {
+        let badge = self.badge(reading, now);
+        if self.level == NotificationLevel::Mentions {
+            Badge {
+                dot: false,
+                ..badge
+            }
+        } else {
+            badge
         }
     }
 
@@ -1194,11 +1226,30 @@ pub struct ReadSync {
     pub mention_count: i64,
 }
 
+/// Who announces the account's messages, as the gateway's `nf` last said
+/// (GEL-125, the web's `pwa/notifiers.ts`): the conversations some client of
+/// the account shows in front, and whether a client that shows system
+/// notifications itself is connected (this app counts too).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notifiers {
+    pub front: Vec<Uuid>,
+    pub native: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReadScope {
     All,
     Dms,
+}
+
+/// What "Als gelesen markieren" marks: one conversation, a server's
+/// channels, or every conversation of a scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadTarget {
+    Conversation(Uuid),
+    Server(Uuid),
+    All(ReadScope),
 }
 
 // --------------------------------------------------- notification settings
@@ -1911,6 +1962,10 @@ pub struct VoiceEntry {
     pub d: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub s: bool,
+    /// With `s`: when the Live began (ms since the epoch); Lives stand in
+    /// this order. Servers before v0.15 send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ls: Option<u64>,
 }
 
 /// Frames the client sends on `/ws` (`gateway/protocol.rs` `ClientFrame`).
@@ -1948,8 +2003,16 @@ pub enum ClientFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         o: Option<Uuid>,
     },
+    /// In front or not; `c` the conversation shown there, `n` that this app
+    /// shows system notifications itself (GEL-125).
     #[serde(rename = "f")]
-    Focus { on: bool },
+    Focus {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        c: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        n: bool,
+    },
     #[serde(rename = "p")]
     Presence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1973,6 +2036,9 @@ pub enum ServerFrame {
         n: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ep: Option<Uuid>,
+        /// The server's version, from v0.15 (GEL-283).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        v: Option<String>,
     },
     #[serde(rename = "e")]
     Event(EventFrame),
@@ -2048,6 +2114,14 @@ pub enum ServerFrame {
     /// The user blocked or unblocked someone (#565): fetch the blocks.
     #[serde(rename = "bl")]
     Blocks,
+    /// Who announces the account's messages (GEL-125).
+    #[serde(rename = "nf")]
+    Notifiers {
+        #[serde(default)]
+        front: Vec<Uuid>,
+        #[serde(default)]
+        native: bool,
+    },
     #[serde(other)]
     Unknown,
 }
