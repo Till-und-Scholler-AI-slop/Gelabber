@@ -4,8 +4,9 @@
 //! resolves names only through [`Fetcher`]'s resolver, which refuses a name
 //! unless every address is public. That answer is the one connected to, so
 //! a second DNS answer cannot move the connection. Only ports 80 and 443,
-//! no cookies, no proxy, small bodies and short timeouts; a host that let a
-//! request time out is skipped for a while.
+//! no cookies, no proxy, small bodies (none at all for a video or audio
+//! file) and short timeouts; a host that let a request time out is skipped
+//! for a while.
 
 use std::collections::HashMap;
 use std::fmt;

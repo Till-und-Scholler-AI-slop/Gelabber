@@ -254,7 +254,7 @@ Links in messages get a preview card (title, description, image; YouTube with a 
 
 The linked sites see the server's IP address. `API_LINK_PREVIEWS=false` turns previews off; links stay clickable. Authors (and moderators) can remove the previews of a message.
 
-Hosts on your own network get no preview, on purpose: a name like `wiki.example.org` that resolves to a LAN address (`192.168.x.x`, `10.x.x.x`, …) from the server is refused like any internal target, so a message cannot make the API probe the LAN. Only cards for public sites appear. The API sends a user agent that ends in `like Twitterbot`, as Telegram's preview bot does; some sites (TikTok, for example) serve their title and image only to preview bots they know. Previews appear only for messages sent or edited after the update that brought them, and only for bare links (not in code, in `||spoilers||` or in `<…>`). A PDF or other non-HTML link gets no card.
+Hosts on your own network get no preview, on purpose: a name like `wiki.example.org` that resolves to a LAN address (`192.168.x.x`, `10.x.x.x`, …) from the server is refused like any internal target, so a message cannot make the API probe the LAN. Only cards for public sites appear. The API sends a user agent that ends in `like Twitterbot`, as Telegram's preview bot does; some sites (TikTok, for example) serve their title and image only to preview bots they know. Previews appear only for messages sent or edited after the update that brought them, and only for bare links (not in code, in `||spoilers||` or in `<…>`). A link straight at a PNG, JPEG, WebP or GIF shows the picture, copied to MinIO like a card image (same 5 MiB and 4096 px limits, charged to the author's upload quota). A link straight at an mp4, webm, mp3, ogg or m4a file gets a card with a play button: the API reads none of the file, and the viewer's browser loads it from its host only after the click. A PDF or other link gets no card.
 
 When a link shows no card, the API log says why, at the default `info` level, with the host but not the full URL: `docker compose logs api | grep "link preview"`. Each line has a `reason`:
 
@@ -267,7 +267,9 @@ When a link shows no card, the API log says why, at the default `info` level, wi
 | `http` | Connection or TLS error; `detail` has the client's text. |
 | `status` | The site answered with an error status (`detail`: `Status(403)` and so on), often bot protection. |
 | `redirects` | More than three redirects. |
-| `content_type` | Not an HTML page (a PDF, an image, a download). |
+| `content_type` | Not an HTML page, picture, video or audio file of a kind previews show (a PDF, an SVG, a download). |
+| `not_an_image`, `dimensions` | A link straight at a picture whose bytes are no PNG, JPEG, WebP or GIF, or one larger than 4096 px. |
+| `quota`, `store_failed` | A link straight at a picture that could not be stored: the author's daily upload quota is used up, or MinIO failed. |
 | `too_large` | Body larger than the limit. |
 | `no_metadata` | The page has no title, description or image. |
 | `budget` | The message's 8 s were spent on its earlier links. |

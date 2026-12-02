@@ -10,6 +10,13 @@
 //! site; a YouTube video loads from `youtube-nocookie.com` only once the
 //! viewer presses play.
 //!
+//! A link straight at a picture (PNG, JPEG, WebP or GIF, GEL-159) is its
+//! own preview: the picture is checked and stored like a card's image,
+//! within the same limits and the author's upload quota, and served from
+//! the same route. A link straight at a video or audio file stores only
+//! its kind and file name; nothing of the file is read, and the viewer's
+//! player loads it from its host after a click.
+//!
 //! Every link that gets no card logs why at `info`, with its host but not
 //! the URL, and counts in `gelabber_link_previews_total` (#349).
 //!
