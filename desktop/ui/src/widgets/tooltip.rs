@@ -1,6 +1,6 @@
 //! The custom tooltip (`.server-tile-tip`, index.css): elevated box,
-//! padding 7px 10px, a 600 title line and an optional muted meta line.
-//! First hover waits 200ms (tooltipTiming.ts).
+//! padding 7px 10px, a 600 title line and muted meta lines under it, 2px
+//! apart. First hover waits 200ms (tooltipTiming.ts).
 
 use egui::{Align2, Id, Order, Pos2, Rect, Response, Stroke, StrokeKind, Vec2, pos2};
 
@@ -12,7 +12,7 @@ const DELAY: f64 = 0.2;
 #[must_use]
 pub struct Tooltip<'a> {
     title: &'a str,
-    detail: Option<&'a str>,
+    details: Vec<&'a str>,
 }
 
 /// Where the tooltip sits relative to its anchor.
@@ -30,12 +30,19 @@ impl<'a> Tooltip<'a> {
     pub fn new(title: &'a str) -> Self {
         Self {
             title,
-            detail: None,
+            details: Vec::new(),
         }
     }
 
+    /// One more muted line under the title, if there is one.
     pub fn detail(mut self, detail: Option<&'a str>) -> Self {
-        self.detail = detail;
+        self.details.extend(detail);
+        self
+    }
+
+    /// More muted lines under the title, each on its own.
+    pub fn details(mut self, lines: impl IntoIterator<Item = &'a str>) -> Self {
+        self.details.extend(lines);
         self
     }
 
@@ -96,14 +103,18 @@ impl<'a> Tooltip<'a> {
         .show(ctx, |ui| {
             let max = 260.0 - 20.0 - 2.0;
             let title = Block::wrapped(ui, self.title, text::UI.weight(600.0), c.text, max);
-            let detail = self
-                .detail
-                .map(|d| Block::wrapped(ui, d, text::META, c.muted, max));
-            let inner_w = title.width().max(detail.as_ref().map_or(0.0, Block::width));
-            let mut inner_h = title.height();
-            if let Some(detail) = &detail {
-                inner_h += 2.0 + detail.height();
-            }
+            let details: Vec<Block> = self
+                .details
+                .iter()
+                .map(|d| Block::wrapped(ui, d, text::META, c.muted, max))
+                .collect();
+            let inner_w = details
+                .iter()
+                .map(Block::width)
+                .fold(title.width(), f32::max);
+            let inner_h = details
+                .iter()
+                .fold(title.height(), |h, detail| h + 2.0 + detail.height());
             let size = Vec2::new(inner_w + 22.0, inner_h + 16.0);
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let painter = ui.painter();
@@ -118,8 +129,9 @@ impl<'a> Tooltip<'a> {
             let mut y = rect.top() + 8.0;
             title.paint(painter, Pos2::new(rect.left() + 11.0, y));
             y += title.height() + 2.0;
-            if let Some(detail) = detail {
+            for detail in details {
                 detail.paint(painter, Pos2::new(rect.left() + 11.0, y));
+                y += detail.height() + 2.0;
             }
         });
     }

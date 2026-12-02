@@ -160,6 +160,18 @@ crate::strings! {
     rail_dms = "Direktnachrichten" | "Direct messages";
     rail_mentions_over99 = "Mehr als 99 Erwähnungen" | "More than 99 mentions";
     rail_unread = "Ungelesene Nachrichten" | "Unread messages";
+    /// A server tile's marker, for a screen reader: someone is in one of
+    /// its voice channels, or live there (GEL-173).
+    rail_voice_label = "Sprachkanal belegt" | "Voice channel in use";
+    rail_live_label = "Live im Sprachkanal" | "Live in a voice channel";
+    /// The last line of a server tile's tooltip: where a click leads.
+    rail_opens_overview = "Öffnet die Übersicht" | "Opens the overview";
+    rail_opens_last = "Öffnet den zuletzt geöffneten Kanal"
+        | "Opens the channel you last had open";
+    /// The pill at the rail's edge for a mention that scrolled out of view.
+    rail_new_mention = "Neue Erwähnung" | "New mention";
+    rail_new_mention_above_label = "Neue Erwähnung weiter oben" | "New mention further up";
+    rail_new_mention_below_label = "Neue Erwähnung weiter unten" | "New mention further down";
 
     removed_banned = "Du wurdest vom Server gesperrt." | "You were banned from the server.";
     removed_kicked = "Du wurdest vom Server entfernt." | "You were removed from the server.";
@@ -312,6 +324,90 @@ pub fn rail_mentions(count: u64) -> String {
             format!("{count} mention"),
             format!("{count} mentions"),
         ),
+    }
+}
+
+/// A voice channel and who is in it, in a server tile's tooltip:
+/// "Lounge: Ada, Bo +2".
+pub fn rail_call(channel: &str, people: &str) -> String {
+    format!("{channel}: {people}")
+}
+
+/// [`rail_call`] while someone is live there.
+pub fn rail_call_live(channel: &str, people: &str) -> String {
+    format!("Live · {channel}: {people}")
+}
+
+/// The names in [`rail_call`] with the count of the people it leaves out.
+pub fn rail_call_people_more(names: &str, count: u64) -> String {
+    format!("{names} +{count}")
+}
+
+/// The people in [`rail_call`] while none of their names is known.
+pub fn rail_call_count(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Person"),
+            format!("{count} Personen"),
+        ),
+        Locale::En => plural(count, format!("{count} person"), format!("{count} people")),
+    }
+}
+
+/// The occupied voice channels a server tile's tooltip does not list.
+pub fn rail_more_calls(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("+{count} weiterer Sprachkanal"),
+            format!("+{count} weitere Sprachkanäle"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("+{count} more voice channel"),
+            format!("+{count} more voice channels"),
+        ),
+    }
+}
+
+/// A server tile leads to the text channel last open there.
+pub fn rail_opens_channel(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Öffnet #{channel}"),
+        Locale::En => format!("Opens #{channel}"),
+    }
+}
+
+/// A server tile leads to the voice channel last open there.
+pub fn rail_opens_voice(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Öffnet den Sprachkanal {channel}"),
+        Locale::En => format!("Opens the voice channel {channel}"),
+    }
+}
+
+/// An unread direct message on the rail: who and how many.
+pub fn rail_dm_label(name: &str, count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{name}, {count} ungelesene Nachricht"),
+            format!("{name}, {count} ungelesene Nachrichten"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{name}, {count} unread message"),
+            format!("{name}, {count} unread messages"),
+        ),
+    }
+}
+
+/// [`rail_dm_label`] past 99, as the badge shows "99+".
+pub fn rail_dm_over99_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name}, mehr als 99 ungelesene Nachrichten"),
+        Locale::En => format!("{name}, more than 99 unread messages"),
     }
 }
 

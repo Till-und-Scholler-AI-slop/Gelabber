@@ -608,6 +608,39 @@ impl Client {
         });
     }
 
+    /// Reads a server's detail without showing the server: the rail names
+    /// the channel and the people of a call there (GEL-173). Nothing while
+    /// the detail is there or on its way; a read that failed is tried
+    /// again after [`SERVER_STALE`]. Cheap to call every frame.
+    pub fn load_server_names(&self, id: Uuid) {
+        let due = |s: &State| {
+            !s.server_details.contains_key(&id)
+                && s.server(id).is_some_and(|server| !server.blocked)
+                && !matches!(s.op(&format!("server:{id}")), Some(OpState::Pending))
+                && s.server_names_asked
+                    .get(&id)
+                    .is_none_or(|at| at.elapsed() >= SERVER_STALE)
+        };
+        // Read first: a write would ask for a repaint on every frame.
+        if !self.with_state(due) {
+            return;
+        }
+        let asked = self.write(|s| {
+            let asked = due(s);
+            if asked {
+                s.server_names_asked.insert(id, Instant::now());
+            }
+            asked
+        });
+        if !asked {
+            return;
+        }
+        let this = self.clone();
+        self.spawn(async move {
+            let _ = this.reload_server(id).await;
+        });
+    }
+
     /// Fetches a server's detail again (retry after an error).
     pub fn refresh_server(&self, id: Uuid) {
         let this = self.clone();
