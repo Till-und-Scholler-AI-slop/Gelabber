@@ -6,6 +6,7 @@ import { render } from "vitest-browser-react";
 
 import "../index.css";
 import "./chat.css";
+import "../voice/room.css";
 import type { Badge } from "../messages/notifyLevel.ts";
 
 const fixture = vi.hoisted(() => ({
@@ -63,7 +64,14 @@ function Workspace({
                   <span className="lr-channel-header-spacer" />
                   {toggle}
                 </header>
-                <div data-testid="stage" style={{ flex: 1, minHeight: 0 }} />
+                {/* The room before the call: its free seats (VoiceRoom.tsx). */}
+                <section className="voice-room" data-testid="stage">
+                  <ul className="voice-room-participants">
+                    <li className="voice-room-seat">Platz frei</li>
+                    <li className="voice-room-seat">Platz frei</li>
+                    <li className="voice-room-seat">Platz frei</li>
+                  </ul>
+                </section>
               </>
             )}
             chat={(close) => (
@@ -120,6 +128,13 @@ describe("the chat of a voice channel (GEL-211)", () => {
     expect(
       chat().element().getBoundingClientRect().left,
     ).toBeGreaterThanOrEqual(stage.getBoundingClientRect().right);
+    // The stage's minimum holds two of the room's cards in a row, so three
+    // free seats take two rows and the way into the call stays on screen.
+    const [first, second, third] = [
+      ...stage.querySelectorAll(".voice-room-seat"),
+    ].map((seat) => seat.getBoundingClientRect());
+    expect(second.top).toBe(first.top);
+    expect(third.top).toBeGreaterThan(first.top);
   });
 
   it("takes its chosen width where the page has room", async () => {

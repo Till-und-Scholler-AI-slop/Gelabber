@@ -14,13 +14,12 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout::{self, ChatLayout};
 use crate::screens::shell::common::{self, line};
+// `TOAST_HOLD_MS`: a preview stays as long as a toast.
+use crate::screens::shell::overlays::message_toasts::HOLD;
 use crate::text::{self, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{IconButton, count_badge, eased};
-
-/// `TOAST_HOLD_MS`: a preview stays as long as a toast.
-const HOLD: f64 = 6.0;
 
 /// The chat of the voice channel on the page, as one pass lays it out.
 #[derive(Clone, Copy, Debug, PartialEq)]

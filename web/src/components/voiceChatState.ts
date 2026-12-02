@@ -6,15 +6,17 @@
 import { create } from "zustand";
 
 import { TOAST_HOLD_MS } from "../messages/notify.ts";
-import { KEY_STEP, PAGE_MIN } from "./sidebarLayout.ts";
+import { KEY_STEP } from "./sidebarLayout.ts";
 
-export const CHAT_MIN = 280;
+export const CHAT_MIN = 272;
 export const CHAT_DEFAULT = 340;
 export const CHAT_MAX = 560;
-/** The stage beside the chat keeps what a page keeps between the sidebars.
- * A window 1280 wide with both sidebars at their defaults leaves 744:
- * the stage at this minimum and a chat of 304. */
-export const STAGE_MIN = PAGE_MIN;
+/** The stage beside the chat keeps two of the room's cards in a row (two of
+ * 200 with 12 between and 28 on each side, room.css), so the way into the
+ * call stays on screen under the free seats. A window 1280 wide with both
+ * sidebars at their defaults leaves 744: the stage at this minimum and a
+ * chat of 276. */
+export const STAGE_MIN = 468;
 /** A drag this far below the minimum closes the chat. */
 const CLOSE_BELOW = CHAT_MIN - 60;
 

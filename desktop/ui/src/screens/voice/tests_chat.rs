@@ -159,6 +159,13 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
         .rect();
     assert!(composer.left() > split && composer.right() <= 1280.0 - 248.0);
     assert!(composer.width() >= CHAT_MIN - 2.0 * 16.0 - 80.0);
+    // That minimum holds two of the room's cards in a row: under the three
+    // free seats of an empty channel the way into the call is on screen.
+    let join = harness
+        .query_by_role_and_label(Role::Button, "Beitreten")
+        .expect("the way into the call")
+        .rect();
+    assert!(join.right() < split && join.bottom() < 800.0, "{join:?}");
     // Its history shows and is read, and the choice is the device's.
     wait_for_label(&mut harness, "Wer kommt heute?");
     wait_for(&mut harness, "the read mark", |_| api.saw(&read));
@@ -207,6 +214,37 @@ fn the_chats_edge_sets_its_width_and_enter_closes_it() {
     // The width stays for the next time.
     assert_eq!(layout::sidebars(&harness.ctx).chat, Some(CHAT_MIN));
     assert!(!layout::sidebars(&harness.ctx).chat_open);
+
+    // A drag to the right narrows the chat: a little under its minimum it
+    // stays there, far under it the chat closes.
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    let at = edge(&harness).expect("edge").center();
+    harness.event(egui::Event::PointerMoved(at));
+    harness.run_steps(2);
+    harness.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(2);
+    harness.event(egui::Event::PointerMoved(at + egui::vec2(40.0, 0.0)));
+    harness.run_steps(2);
+    assert!(chat_open(&harness));
+    assert_eq!(edge(&harness).expect("edge").center().x, right - CHAT_MIN);
+    harness.event(egui::Event::PointerMoved(at + egui::vec2(100.0, 0.0)));
+    wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
+    harness.event(egui::Event::PointerButton {
+        pos: at + egui::vec2(100.0, 0.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(2);
+    assert!(!layout::sidebars(&harness.ctx).chat_open);
+    assert_eq!(layout::sidebars(&harness.ctx).chat, Some(CHAT_MIN));
 }
 
 #[test]
@@ -287,7 +325,25 @@ fn a_new_message_shows_over_the_stage_and_opens_the_chat() {
             .is_some()
     );
 
-    click(&mut harness, "Chat öffnen: Jonas: Kommt noch wer?");
+    // Opened by the stage's button, the chat takes the preview with it:
+    // closed again at once, the stage is clear.
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    press_button(&mut harness);
+    wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label_contains("Chat öffnen: Jonas")
+            .is_none()
+    );
+
+    // The next message shows again, and a click on it opens the chat.
+    *rows.lock() = json!([chat_row(1, 0)]);
+    api.gateway
+        .push(message_event(2, "Wer bringt Chips mit?", &[]));
+    wait_for_label(&mut harness, "Chat öffnen: Jonas: Wer bringt Chips mit?");
+    click(&mut harness, "Chat öffnen: Jonas: Wer bringt Chips mit?");
     wait_for(&mut harness, "the chat", chat_open);
     assert!(
         harness
@@ -296,7 +352,7 @@ fn a_new_message_shows_over_the_stage_and_opens_the_chat() {
     );
     // Open, the chat is the conversation in front: a message is drawn in
     // it and announced nowhere.
-    api.gateway.push(message_event(2, "Bin gleich da", &[]));
+    api.gateway.push(message_event(3, "Bin gleich da", &[]));
     wait_for_label(&mut harness, "Bin gleich da");
     harness.run_steps(4);
     assert!(
@@ -404,4 +460,30 @@ fn a_server_without_voice_chats_shows_the_stage_alone() {
     );
     let members = harness.get_by_label("Mitgliederliste ausblenden").rect();
     assert_eq!(members.right(), 1280.0 - 248.0 - 12.0);
+}
+
+#[test]
+fn a_notifications_path_opens_the_chat() {
+    let _config = TempConfig::new("voice-chat-path");
+    let api = api(&unread(json!([chat_row(1, 0)])));
+    // Where a system notification of the chat's message leads
+    // (`voice::chat::path`): the channel's page with its chat open.
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{LOUNGE}#chat"));
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_for_label(&mut harness, "Wer kommt heute?");
+    assert!(layout::sidebars(&harness.ctx).chat_open);
+}
+
+#[test]
+fn the_app_tells_the_server_that_it_shows_voice_chats() {
+    let _config = TempConfig::new("voice-chat-asks");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let harness = open(&api);
+    // A v0.16 server gives a desktop app the chats of voice channels only
+    // when it asks for them (backend `client_version::knows_voice_chat`):
+    // their unread rows with `voice=1`, their events with the gateway
+    // capability `vc`.
+    assert!(api.asked("GET /api/messages/unread?voice=1"));
+    assert!(api.asked("GET /ws?caps=dnd,vc"));
+    drop(harness);
 }

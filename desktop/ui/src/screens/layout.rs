@@ -30,13 +30,15 @@ pub const RAIL_PANEL_HEIGHT: f32 = 112.0;
 
 /// The chat beside a voice channel's stage (GEL-211,
 /// components/voiceChatState.ts): its narrowest, default and widest width.
-pub const CHAT_MIN: f32 = 280.0;
+pub const CHAT_MIN: f32 = 272.0;
 pub const CHAT_DEFAULT: f32 = 340.0;
 pub const CHAT_MAX: f32 = 560.0;
-/// The stage beside the chat keeps what a page keeps between the sidebars.
-/// A window 1280 wide with both sidebars at their defaults leaves 744: the
-/// stage at this minimum and a chat of 304.
-pub const STAGE_MIN: f32 = PAGE_MIN;
+/// The stage beside the chat keeps two of the room's cards in a row (two of
+/// 200 with 12 between and 28 on each side, voice/page.rs `room_content`),
+/// so the way into the call stays on screen under the free seats. A window
+/// 1280 wide with both sidebars at their defaults leaves 744: the stage at
+/// this minimum and a chat of 276.
+pub const STAGE_MIN: f32 = 468.0;
 /// A drag this far below the minimum closes the chat.
 const CHAT_CLOSE_BELOW: f32 = CHAT_MIN - 60.0;
 
@@ -460,8 +462,8 @@ mod tests {
         assert_eq!(
             chat_layout(page, None),
             ChatLayout::Column {
-                chat: 304.0,
-                max: 304.0
+                chat: 276.0,
+                max: 276.0
             }
         );
         // The chosen width gives way to the stage, not the stage to it.
@@ -475,8 +477,8 @@ mod tests {
         assert_eq!(
             chat_layout(900.0, Some(CHAT_MAX)),
             ChatLayout::Column {
-                chat: 460.0,
-                max: 460.0
+                chat: 432.0,
+                max: 432.0
             }
         );
         assert_eq!(

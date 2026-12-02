@@ -20,7 +20,7 @@ use crate::theme::{Theme, corner, mix};
 use crate::widgets::{Button, IconButton};
 
 /// `TOAST_HOLD_MS`, `TOAST_STACK_MS`, `TOAST_MAX`, `RELEASE_MIN_MS`.
-const HOLD: f64 = 6.0;
+pub(crate) const HOLD: f64 = 6.0;
 const STACK: f64 = 1.6;
 const MAX: usize = 4;
 const RELEASE_MIN: f64 = 1.5;
