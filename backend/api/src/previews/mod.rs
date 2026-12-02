@@ -610,7 +610,24 @@ async fn unfurl(previews: &Inner, url: &Url) -> Result<Unfurled, UnfurlError> {
                     let text = html::decode(&fetched.body, fetched.charset.as_deref());
                     (html::parse(&text, &fetched.url), None)
                 }
-                _ => return Err(FetchError::ContentType.into()),
+                // Nothing of the file was read: the card names the file of
+                // the message's own link, and the viewer's player loads it.
+                Some(class @ (Class::Video | Class::Audio)) => {
+                    return Ok(Unfurled {
+                        kind: if class == Class::Video {
+                            PreviewKind::Video
+                        } else {
+                            PreviewKind::Audio
+                        },
+                        meta: html::Meta {
+                            title: file_name(url),
+                            ..html::Meta::default()
+                        },
+                        youtube_id: None,
+                        image: None,
+                    });
+                }
+                None => return Err(FetchError::ContentType.into()),
             }
         }
     };
@@ -648,6 +665,35 @@ async fn fetch_image(policy: &Fetcher, url: &Url) -> Result<Image, &'static str>
         height,
         animated: false,
     })
+}
+
+/// The last non-empty path segment of a link, percent-decoded (invalid
+/// UTF-8 replaced), control characters dropped, cut at
+/// [`html::TITLE_MAX`] characters; `None` when nothing is left.
+fn file_name(url: &Url) -> Option<String> {
+    let segment = url.path_segments()?.rev().find(|s| !s.is_empty())?;
+    let raw = segment.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while at < raw.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (raw[at], raw.get(at + 1), raw.get(at + 2)) {
+            (b'%', Some(&high), Some(&low)) if hex(high).is_some() && hex(low).is_some() => {
+                bytes.push((hex(high)? * 16 + hex(low)?) as u8);
+                at += 3;
+            }
+            (byte, _, _) => {
+                bytes.push(byte);
+                at += 1;
+            }
+        }
+    }
+    let name: String = String::from_utf8_lossy(&bytes)
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(html::TITLE_MAX)
+        .collect();
+    (!name.is_empty()).then_some(name)
 }
 
 /// The type the bytes prove: PNG, JPEG, WebP or GIF. Never the response
@@ -1096,6 +1142,21 @@ mod tests {
         assert_eq!(
             super::picture(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec()).err(),
             Some("not_an_image")
+        );
+    }
+
+    #[test]
+    fn the_file_name_of_a_media_link() {
+        let name = |url: &str| super::file_name(&Url::parse(url).unwrap());
+        assert_eq!(
+            name("https://a.example/media/Mein%20Clip%20%C3%BC.mp4?x=1#t").as_deref(),
+            Some("Mein Clip ü.mp4")
+        );
+        assert_eq!(name("https://a.example/"), None);
+        assert_eq!(name("https://a.example/a/b/").as_deref(), Some("b"));
+        assert_eq!(
+            name("https://a.example/%0Aclip.webm").as_deref(),
+            Some("clip.webm")
         );
     }
 

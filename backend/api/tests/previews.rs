@@ -72,6 +72,20 @@ fn animated_webp() -> Vec<u8> {
     bytes
 }
 
+/// A media answer whose body sends one chunk and then never ends: a
+/// fetcher that read it would wait for its timeout.
+fn endless(content_type: &'static str) -> Response {
+    use futures_util::StreamExt as _;
+    let chunk = axum::body::Bytes::from_static(&[0; 1024]);
+    let body = futures_util::stream::iter([Ok::<_, std::io::Error>(chunk)])
+        .chain(futures_util::stream::pending());
+    (
+        [(CONTENT_TYPE, content_type)],
+        axum::body::Body::from_stream(body),
+    )
+        .into_response()
+}
+
 #[derive(Clone)]
 struct Site {
     origin: String,
@@ -163,6 +177,9 @@ async fn handle(State(site): State<Site>, uri: Uri) -> Response {
             "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
         )
             .into_response(),
+        "/clip.mp4" => endless("video/mp4"),
+        "/lied.mp3" => endless("audio/mpeg"),
+        "/ton.m4a" => ([(CONTENT_TYPE, "audio/x-m4a")], Vec::<u8>::new()).into_response(),
         "/bild-weiter" => (StatusCode::FOUND, [(LOCATION, "/katze.gif")]).into_response(),
         "/gif-nach-intern" => (
             StatusCode::FOUND,
@@ -727,6 +744,44 @@ async fn a_redirect_from_a_picture_link_to_an_internal_address_is_refused(pool: 
     let text = metrics(&mut client).await;
     let line = "gelabber_link_previews_total{outcome=\"refused\"} 1";
     assert!(text.contains(line), "{line}\n{text}");
+}
+
+/// A link straight at a video or audio file gets a card with its kind and
+/// file name; the file is neither downloaded nor stored, so an endless
+/// body does not hold up the worker (the requests here give up after 2 s).
+#[sqlx::test]
+async fn a_video_or_audio_link_stores_only_its_kind_and_name(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let (mut client, channel) =
+        signed_in(pool.clone(), Some(LinkPreviews::with_policy(quick(policy)))).await;
+    for (path, kind, title) in [
+        ("/clip.mp4", "video", "clip.mp4"),
+        ("/lied.mp3", "audio", "lied.mp3"),
+        ("/ton.m4a", "audio", "ton.m4a"),
+    ] {
+        let url = format!("{}{path}", site.origin);
+        let previews = previews_of(&mut client, &channel, &url).await;
+        assert_eq!(
+            previews,
+            json!([{ "url": url, "kind": kind, "title": title }]),
+            "{path}"
+        );
+    }
+    for query in [
+        "SELECT count(*) FROM link_previews WHERE image_key IS NOT NULL",
+        "SELECT count(*) FROM upload_daily_usage",
+    ] {
+        let count: i64 = sqlx::query_scalar(query).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 0, "{query}");
+    }
+    let text = metrics(&mut client).await;
+    let ok = "gelabber_link_previews_total{outcome=\"ok\"} 3";
+    assert!(
+        text.contains(ok),
+        "{ok}
+{text}"
+    );
+    assert!(!text.contains("outcome=\"timeout\""), "{text}");
 }
 
 #[sqlx::test]
