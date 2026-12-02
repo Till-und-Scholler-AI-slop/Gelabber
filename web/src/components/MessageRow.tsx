@@ -425,6 +425,10 @@ function MessageRowContent({
       {t("row.edited")}
     </span>
   ) : null;
+  // A message that is only a picture link hides its text (GEL-159); the
+  // mark that it was edited stays, on a line of its own.
+  const editedAlone =
+    linkOnly && edited ? <div className="lr-message-text">{edited}</div> : null;
   const rowClass = [
     "lr-message-row group flex items-start gap-3",
     continued ? "lr-message-continued" : "",
@@ -464,7 +468,9 @@ function MessageRowContent({
               />
               {edited}
             </div>
-          ) : null}
+          ) : (
+            editedAlone
+          )}
           {gif ? <GifMessage gif={gif} /> : null}
           <AttachmentList
             attachments={message.attachments ?? []}
@@ -585,7 +591,9 @@ function MessageRowContent({
             />
             {edited}
           </div>
-        ) : null}
+        ) : (
+          !editing && editedAlone
+        )}
         {!editing && gif ? <GifMessage gif={gif} /> : null}
         {!editing ? (
           <AttachmentList

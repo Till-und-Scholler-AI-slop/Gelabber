@@ -137,5 +137,8 @@ describe("the address of a picture link", () => {
     );
     expect(linkFileName("https://a.example/")).toBeUndefined();
     expect(linkFileName("https://a.example/%E0%A4%A")).toBeUndefined();
+    expect(linkFileName("https://a.example/100%.png")).toBeUndefined();
+    // Only blanks: no name, so the card names the host.
+    expect(linkFileName("https://a.example/%20")).toBeUndefined();
   });
 });

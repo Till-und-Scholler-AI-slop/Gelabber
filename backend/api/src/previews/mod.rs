@@ -676,7 +676,7 @@ async fn fetch_image(policy: &Fetcher, url: &Url) -> Result<Image, &'static str>
 
 /// The last non-empty path segment of a link, percent-decoded (invalid
 /// UTF-8 replaced), control characters dropped, cut at
-/// [`html::TITLE_MAX`] characters; `None` when nothing is left.
+/// [`html::TITLE_MAX`] characters and trimmed; `None` when nothing is left.
 fn file_name(url: &Url) -> Option<String> {
     let segment = url.path_segments()?.rev().find(|s| !s.is_empty())?;
     let raw = segment.as_bytes();
@@ -700,7 +700,9 @@ fn file_name(url: &Url) -> Option<String> {
         .filter(|c| !c.is_control())
         .take(html::TITLE_MAX)
         .collect();
-    (!name.is_empty()).then_some(name)
+    // A name of blanks alone (`%20`) would be a title nobody can read or click.
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// The type the bytes prove: PNG, JPEG, WebP or GIF. Never the response
@@ -1160,6 +1162,7 @@ mod tests {
             Some("Mein Clip ü.mp4")
         );
         assert_eq!(name("https://a.example/"), None);
+        assert_eq!(name("https://a.example/%20"), None);
         assert_eq!(name("https://a.example/a/b/").as_deref(), Some("b"));
         assert_eq!(
             name("https://a.example/%0Aclip.webm").as_deref(),

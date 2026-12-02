@@ -1767,7 +1767,9 @@ pub fn hides_link_text(content: &str, previews: &[LinkPreview]) -> bool {
     let [preview] = previews else {
         return false;
     };
-    if preview.kind != PreviewKind::Image {
+    // Without its picture no card is drawn (`layout_previews`): the address
+    // is all there is to show.
+    if preview.kind != PreviewKind::Image || preview.image.is_none() {
         return false;
     }
     let text = content.trim();
@@ -1786,7 +1788,9 @@ fn picture_plays(chosen: Option<bool>, reduced: bool, hovered: bool) -> bool {
     chosen.unwrap_or(!reduced || hovered)
 }
 
-/// `linkFileName`: the last non-empty path segment, percent-decoded.
+/// `linkFileName`: the last non-empty path segment, percent-decoded and
+/// trimmed. As `decodeURIComponent`, a broken escape or escapes that are no
+/// UTF-8 give no name, and the caller names the host instead.
 fn link_file_name(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
     let segment = url.path_segments()?.rev().find(|s| !s.is_empty())?;
@@ -1800,16 +1804,16 @@ fn link_file_name(url: &str) -> Option<String> {
                 bytes.push((hex(high)? * 16 + hex(low)?) as u8);
                 at += 3;
             }
+            (b'%', _, _) => return None,
             (byte, _, _) => {
                 bytes.push(byte);
                 at += 1;
             }
         }
     }
-    // As `decodeURIComponent`: escapes that are no UTF-8 give no name.
-    String::from_utf8(bytes)
-        .ok()
-        .filter(|name| !name.is_empty())
+    let name = String::from_utf8(bytes).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// Laid-out link previews.
@@ -2017,6 +2021,10 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
             }),
         ));
         y += size.y;
+    }
+    // Every preview was a picture without its picture: nothing to place.
+    if cards.is_empty() {
+        return None;
     }
     Some(Previews { cards, height: y })
 }
@@ -2516,6 +2524,40 @@ mod tests {
         assert!(!hides_link_text(url, &[]));
         let two = vec![picture[0].clone(), picture[0].clone()];
         assert!(!hides_link_text(url, &two));
+        // A picture preview that lost its picture draws no card: the
+        // address must stay, or the message would be empty.
+        let bare = vec![LinkPreview {
+            image: None,
+            ..picture[0].clone()
+        }];
+        assert!(!hides_link_text(url, &bare));
+        let ctx = egui::Context::default();
+        let mut laid_out = true;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::fonts::install(ui.ctx());
+            laid_out = layout_previews(ui, &bare, 600.0).is_some();
+        });
+        output.textures_delta.clear();
+        assert!(!laid_out, "no card, so no space kept for one");
+    }
+
+    /// The name a picture or play card shows; the host stands in when the
+    /// link gives none (`linkFileName` on the web decides the same).
+    #[test]
+    fn the_file_name_of_a_link() {
+        assert_eq!(
+            link_file_name("https://a.example/m/Mein%20Clip%20%C3%BC.mp4?x=1").as_deref(),
+            Some("Mein Clip ü.mp4")
+        );
+        assert_eq!(
+            link_file_name("https://a.example/a/b/").as_deref(),
+            Some("b")
+        );
+        assert_eq!(link_file_name("https://a.example/"), None);
+        // A broken escape, escapes that are no UTF-8, only blanks.
+        assert_eq!(link_file_name("https://a.example/100%.png"), None);
+        assert_eq!(link_file_name("https://a.example/%E0%A4%A"), None);
+        assert_eq!(link_file_name("https://a.example/%20"), None);
     }
 
     #[test]

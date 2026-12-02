@@ -258,12 +258,13 @@ describe("a message that is only a picture link (GEL-159)", () => {
   const TWO_FRAMES =
     "data:image/gif;base64,R0lGODlhAQABAPEAAP8AAAAA/wAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQA6AMAACwAAAAAAQABAAACAkQBACH5BADoAwAALAAAAAABAAEAAAICTAEAOw==";
   const url = "https://pics.example/katze.gif";
-  const row = (content: string) => (
+  const row = (content: string, editedAt: string | null = null) => (
     <QueryClientProvider client={new QueryClient()}>
       <MessageRow
         message={{
           ...message,
           content,
+          edited_at: editedAt,
           previews: [
             {
               url,
@@ -295,5 +296,18 @@ describe("a message that is only a picture link (GEL-159)", () => {
 
     await screen.rerender(row(`schau ${url}`));
     await expect.element(screen.getByRole("link", { name: url })).toBeVisible();
+  });
+
+  it("still says that a message that is only a picture link was edited", async () => {
+    const screen = await render(row(url, "2026-11-27T18:05:00Z"));
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Bild vergrößern: katze.gif" }),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText("(bearbeitet)")).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: url }))
+      .not.toBeInTheDocument();
   });
 });

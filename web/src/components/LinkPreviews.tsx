@@ -86,6 +86,9 @@ function RemoveButton({ onRemove }: { onRemove: (() => void) | null }) {
   );
 }
 
+/** The longer edge of a paused picture's still, in canvas pixels. */
+const STILL_MAX_EDGE = 800;
+
 /**
  * A direct picture link (GEL-159): the stored picture alone, in the box of
  * a single attachment. A still picture opens large; an animated one is a
@@ -119,6 +122,12 @@ export function PreviewPicture({ preview, onRemove }: CardProps) {
     if (paused) drawStill();
   }, [paused, drawStill]);
   if (!image) return null;
+  // The still is drawn for the box (at most 400px, twice that on a dense
+  // screen), not at the stored size: a 4096px canvas holds 64 MB per picture.
+  const stillScale = Math.min(
+    1,
+    STILL_MAX_EDGE / Math.max(image.width, image.height),
+  );
   const name = linkFileName(preview.url) ?? hostOf(preview.url);
   if (failed)
     return (
@@ -183,8 +192,8 @@ export function PreviewPicture({ preview, onRemove }: CardProps) {
             <canvas
               ref={still}
               className="lr-preview-still"
-              width={image.width}
-              height={image.height}
+              width={Math.max(1, Math.round(image.width * stillScale))}
+              height={Math.max(1, Math.round(image.height * stillScale))}
               aria-hidden="true"
             />
             <span className="lr-message-gif-badge" aria-hidden="true">

@@ -1,13 +1,13 @@
 import { parseMessage } from "./markdown.ts";
 import type { LinkPreview } from "./types.ts";
 
-/** The file name a link ends in, decoded; undefined without one, or when
- *  its escapes are not valid UTF-8. */
+/** The file name a link ends in, decoded and trimmed; undefined without
+ *  one, or when its escapes are broken or not valid UTF-8. */
 export function linkFileName(url: string): string | undefined {
   try {
     const segments = new URL(url).pathname.split("/").filter(Boolean);
     const last = segments.at(-1);
-    return last ? decodeURIComponent(last) || undefined : undefined;
+    return last ? decodeURIComponent(last).trim() || undefined : undefined;
   } catch {
     return undefined;
   }

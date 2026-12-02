@@ -664,7 +664,7 @@ span.lr-md-codeblock {
 @media (max-width: 640px) {
   /* Phones: a thumbnail beside the title, the full image in the lightbox. */
   .lr-preview,
-  .lr-preview.is-large:not(.is-video) {
+  .lr-preview.is-large:not(.is-video):not(.is-media) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .lr-preview:has(.lr-preview-remove) {
@@ -820,7 +820,9 @@ button.lr-preview-video:focus-visible .lr-preview-play {
 .lr-preview-media-play:focus-visible {
   background: #c00;
 }
+/* The card's full width: an audio player is too narrow to use otherwise. */
 .lr-preview-media {
+  width: 100%;
   max-width: 100%;
 }
 video.lr-preview-media {
