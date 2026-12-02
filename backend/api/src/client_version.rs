@@ -23,8 +23,8 @@ use crate::i18n::Locale;
 /// to the supported window.
 pub type Minor = (u64, u64);
 
-/// This server's version, the workspace version in `backend/Cargo.toml`.
-pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// This server's version ([`crate::SERVER_VERSION`]).
+pub use crate::SERVER_VERSION;
 
 /// `major.minor` at the start of `version`; whatever follows the minor
 /// number (`.1`, `.1-rc.1`) is ignored. `None` when it does not start with
