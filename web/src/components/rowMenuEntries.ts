@@ -8,7 +8,14 @@ import { notifications } from "../i18n/catalogs/notifications.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 
 export type MenuIcon =
-  "check-check" | "bell" | "bell-off" | "gear" | "pencil" | "plus" | "trash";
+  | "check-check"
+  | "bell"
+  | "bell-off"
+  | "gear"
+  | "pencil"
+  | "phone"
+  | "plus"
+  | "trash";
 
 export type LeafEntry =
   | {
