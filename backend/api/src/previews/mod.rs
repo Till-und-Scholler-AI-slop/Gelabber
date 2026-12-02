@@ -44,7 +44,7 @@ use crate::limits::{MINUTE, PREVIEW_SERVER_FACTOR};
 use crate::state::{AppState, Worker};
 use crate::storage::StoreError;
 
-use self::net::{FetchError, Fetcher, Kind, Policy};
+use self::net::{Class, FetchError, Fetcher, Kind, Policy};
 
 /// Previews older than this are fetched again when a new message links them.
 const FRESH_HOURS: i32 = 24;
@@ -432,12 +432,12 @@ async fn preview_for(
     }
     let previews = state.previews.as_ref().expect("previews on");
     let mut unfurled = match unfurl(&previews.inner, url).await {
-        Ok(unfurled) => {
-            state.metrics.link_preview("ok");
-            Some(unfurled)
-        }
+        Ok(unfurled) => Some(unfurled),
         Err(err) => {
             state.metrics.link_preview(err.code());
+            if let UnfurlError::Picture(reason) = err {
+                state.metrics.link_preview_image(reason);
+            }
             info!(
                 host = host_of(url),
                 reason = err.code(),
@@ -448,6 +448,11 @@ async fn preview_for(
             None
         }
     };
+    // A direct picture link is its picture: without it there is nothing to
+    // show, and the row is a failed fetch, tried again like any other.
+    let picture = unfurled
+        .as_ref()
+        .is_some_and(|u| u.kind == PreviewKind::Image);
     let id = Uuid::new_v4();
     // An image that cannot be fetched or stored costs the card its image,
     // never its text.
@@ -468,28 +473,51 @@ async fn preview_for(
             }
             Err(ApiError::QuotaExceeded) => {
                 state.metrics.link_preview_image("quota");
-                info!(
-                    host = host_of(url),
-                    "link preview: card without its image, the author's upload quota is used up"
-                );
+                if picture {
+                    state.metrics.link_preview("quota");
+                    info!(
+                        host = host_of(url),
+                        reason = "quota",
+                        "link preview: no card, the author's upload quota is used up"
+                    );
+                    unfurled = None;
+                } else {
+                    info!(
+                        host = host_of(url),
+                        "link preview: card without its image, the author's upload quota is used up"
+                    );
+                }
                 None
             }
             Err(err) => {
                 state.metrics.link_preview_image("store_failed");
-                warn!(
-                    host = host_of(url),
-                    error = ?err,
-                    "link preview image not stored; the card keeps its text"
-                );
+                if picture {
+                    state.metrics.link_preview("store_failed");
+                    warn!(
+                        host = host_of(url),
+                        error = ?err,
+                        "link preview image not stored; the picture link stays a link"
+                    );
+                    unfurled = None;
+                } else {
+                    warn!(
+                        host = host_of(url),
+                        error = ?err,
+                        "link preview image not stored; the card keeps its text"
+                    );
+                }
                 None
             }
         },
     };
+    if unfurled.is_some() {
+        state.metrics.link_preview("ok");
+    }
     let saved = save(&state.db, id, &hash, url, unfurled.as_ref(), image.as_ref()).await;
     if saved.is_err()
-        && let Some((key, _, _)) = &image
+        && let Some(stored) = &image
     {
-        discard(state, key).await;
+        discard(state, &stored.key).await;
     }
     saved?;
     Ok(if unfurled.is_some() {
@@ -500,9 +528,11 @@ async fn preview_for(
 }
 
 struct Unfurled {
+    kind: PreviewKind,
     meta: html::Meta,
     youtube_id: Option<String>,
     /// `None` when the page names no image; the error is a fixed reason.
+    /// A direct picture link's picture is always `Ok`.
     image: Option<Result<Image, &'static str>>,
 }
 
@@ -511,12 +541,25 @@ struct Image {
     content_type: &'static str,
     width: u32,
     height: u32,
+    /// More than one frame (GIF, animated WebP).
+    animated: bool,
+}
+
+/// A stored image: its object key, size and whether it moves.
+struct Stored {
+    key: String,
+    width: u32,
+    height: u32,
+    animated: bool,
 }
 
 #[derive(Debug)]
 enum UnfurlError {
     Fetch(FetchError),
     Empty,
+    /// A direct picture link whose bytes are no picture we show, with the
+    /// fixed reason ([`picture`]).
+    Picture(&'static str),
 }
 
 impl UnfurlError {
@@ -525,6 +568,7 @@ impl UnfurlError {
         match self {
             Self::Fetch(err) => err.code(),
             Self::Empty => "no_metadata",
+            Self::Picture(reason) => reason,
         }
     }
 }
@@ -535,6 +579,7 @@ impl std::fmt::Display for UnfurlError {
             // `Status(403)`, `Refused("address")`, the client's error text.
             Self::Fetch(err) => write!(f, "{err}"),
             Self::Empty => f.write_str("no title, description or image"),
+            Self::Picture(reason) => write!(f, "picture: {reason}"),
         }
     }
 }
@@ -550,9 +595,23 @@ async fn unfurl(previews: &Inner, url: &Url) -> Result<Unfurled, UnfurlError> {
     let (meta, youtube_id) = match youtube_id(url) {
         Some(id) => (youtube(previews, &id).await, Some(id)),
         None => {
-            let page = policy.get(url, Kind::Html).await?;
-            let text = html::decode(&page.body, page.charset.as_deref());
-            (html::parse(&text, &page.url), None)
+            let fetched = policy.get(url, Kind::Link).await?;
+            match net::class(&fetched.content_type) {
+                Some(Class::Image) => {
+                    let image = picture(fetched.body).map_err(UnfurlError::Picture)?;
+                    return Ok(Unfurled {
+                        kind: PreviewKind::Image,
+                        meta: html::Meta::default(),
+                        youtube_id: None,
+                        image: Some(Ok(image)),
+                    });
+                }
+                Some(Class::Page) => {
+                    let text = html::decode(&fetched.body, fetched.charset.as_deref());
+                    (html::parse(&text, &fetched.url), None)
+                }
+                _ => return Err(FetchError::ContentType.into()),
+            }
         }
     };
     if meta.is_empty() {
@@ -563,6 +622,7 @@ async fn unfurl(previews: &Inner, url: &Url) -> Result<Unfurled, UnfurlError> {
         None => None,
     };
     Ok(Unfurled {
+        kind: PreviewKind::Page,
         meta,
         youtube_id,
         image,
@@ -586,6 +646,38 @@ async fn fetch_image(policy: &Fetcher, url: &Url) -> Result<Image, &'static str>
         content_type,
         width,
         height,
+        animated: false,
+    })
+}
+
+/// The type the bytes prove: PNG, JPEG, WebP or GIF. Never the response
+/// header, never SVG (it can carry script).
+fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    crate::avatars::sniff(bytes).or_else(|| {
+        (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")).then_some("image/gif")
+    })
+}
+
+/// A direct link's picture, stored whole: the type from its bytes, its
+/// size as shown (EXIF turn applied, a GIF's canvas), both edges at most
+/// [`IMAGE_MAX_EDGE`], and whether it has more than one frame.
+fn picture(bytes: Vec<u8>) -> Result<Image, &'static str> {
+    use crate::attachments::metadata;
+    let content_type = picture_type(&bytes).ok_or("not_an_image")?;
+    let (width, height) = metadata::display_size(content_type, &bytes).ok_or("not_an_image")?;
+    if width == 0 || height == 0 {
+        return Err("not_an_image");
+    }
+    if width > IMAGE_MAX_EDGE || height > IMAGE_MAX_EDGE {
+        return Err("dimensions");
+    }
+    let animated = metadata::animated(content_type, &bytes);
+    Ok(Image {
+        bytes,
+        content_type,
+        width,
+        height,
+        animated,
     })
 }
 
@@ -662,7 +754,7 @@ async fn store_image(
     author_id: Uuid,
     id: Uuid,
     image: &Image,
-) -> Result<(String, u32, u32), ApiError> {
+) -> Result<Stored, ApiError> {
     let mut db = state.db.acquire().await?;
     crate::limits::consume_upload_quota(state, &mut db, author_id, image.bytes.len() as i64)
         .await?;
@@ -681,7 +773,12 @@ async fn store_image(
         .put(&key, image.content_type, image.bytes.clone())
         .await
         .map_err(|err| ApiError::Internal(format!("object store: {err}")))?;
-    Ok((key, image.width, image.height))
+    Ok(Stored {
+        key,
+        width: image.width,
+        height: image.height,
+        animated: image.animated,
+    })
 }
 
 /// Stores one fetch as a new row and withdraws its image's pending
@@ -692,32 +789,34 @@ async fn save(
     hash: &[u8],
     url: &Url,
     unfurled: Option<&Unfurled>,
-    image: Option<&(String, u32, u32)>,
+    image: Option<&Stored>,
 ) -> Result<(), ApiError> {
     let meta = unfurled.map(|u| &u.meta);
     let mut tx = db.begin().await?;
     sqlx::query(
         "INSERT INTO link_previews \
-           (id, url_hash, url, status, title, description, site_name, youtube_id, \
-            image_key, image_width, image_height, fetched_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())",
+           (id, url_hash, url, status, kind, title, description, site_name, youtube_id, \
+            image_key, image_width, image_height, image_animated, fetched_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())",
     )
     .bind(id)
     .bind(hash)
     .bind(url.as_str())
     .bind(if unfurled.is_some() { "ok" } else { "failed" })
+    .bind(unfurled.map_or(PreviewKind::Page, |u| u.kind).as_str())
     .bind(meta.and_then(|m| m.title.clone()))
     .bind(meta.and_then(|m| m.description.clone()))
     .bind(meta.and_then(|m| m.site_name.clone()))
     .bind(unfurled.and_then(|u| u.youtube_id.clone()))
-    .bind(image.map(|i| i.0.clone()))
-    .bind(image.map(|i| i.1 as i32))
-    .bind(image.map(|i| i.2 as i32))
+    .bind(image.map(|i| i.key.clone()))
+    .bind(image.map(|i| i.width as i32))
+    .bind(image.map(|i| i.height as i32))
+    .bind(image.is_some_and(|i| i.animated))
     .execute(&mut *tx)
     .await?;
-    if let Some((key, _, _)) = image {
+    if let Some(stored) = image {
         sqlx::query("DELETE FROM storage_cleanup WHERE object_key = $1 AND attempts = 0")
-            .bind(key)
+            .bind(&stored.key)
             .execute(&mut *tx)
             .await?;
     }
@@ -878,8 +977,13 @@ async fn image(
         Err(err) => return Err(ApiError::Internal(format!("object store: {err}"))),
     };
     // Only what the bytes prove, never the stored header, and no sniffing.
-    let content_type = crate::avatars::sniff(&bytes).ok_or(ApiError::NotFound)?;
-    if !crate::image_size::fits(&bytes, IMAGE_MAX_EDGE, IMAGE_MAX_EDGE) {
+    let content_type = picture_type(&bytes).ok_or(ApiError::NotFound)?;
+    let size = if content_type == "image/gif" {
+        crate::attachments::sniff::gif_size(&bytes)
+    } else {
+        crate::image_size::dimensions(&bytes)
+    };
+    if !size.is_some_and(|(width, height)| width <= IMAGE_MAX_EDGE && height <= IMAGE_MAX_EDGE) {
         return Err(ApiError::NotFound);
     }
     Ok((
@@ -970,6 +1074,29 @@ mod tests {
             );
             assert_eq!(kind.as_str(), text);
         }
+    }
+
+    /// A phone photo turned by EXIF (orientation 6) is shown upright, so
+    /// its box must have the turned size; SVG is never a picture.
+    #[test]
+    fn a_turned_photo_reports_the_size_as_shown() {
+        let mut bytes = vec![0xFF, 0xD8];
+        bytes.extend_from_slice(&[0xFF, 0xE1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00]);
+        bytes.extend_from_slice(&[
+            0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ]);
+        bytes.extend_from_slice(&crate::image_size::fixtures::jpeg(800, 600)[2..]);
+        // The EXIF reader walks the segments up to the end marker.
+        bytes.extend_from_slice(&[0xFF, 0xD9]);
+        let shown = super::picture(bytes).unwrap();
+        assert_eq!(shown.content_type, "image/jpeg");
+        assert_eq!((shown.width, shown.height), (600, 800));
+        assert!(!shown.animated);
+        assert_eq!(
+            super::picture(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec()).err(),
+            Some("not_an_image")
+        );
     }
 
     #[test]
