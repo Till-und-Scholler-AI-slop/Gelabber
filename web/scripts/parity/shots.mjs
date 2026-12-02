@@ -7,10 +7,11 @@
 //   node scripts/parity/shots.mjs [out-dir] [scene,…]
 // GELABBER_PARITY_BROWSER names the Chromium binary (default /usr/bin/chromium).
 // GELABBER_PARITY_LOG_INVOKE=1 prints the app commands `update` scenes call.
-/* global process, console, document, window, URL, setTimeout, structuredClone */
+/* global process, console, document, window, URL, Buffer, setTimeout, structuredClone */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { chromium } from "playwright";
 
@@ -113,6 +114,29 @@ const browser = await launch([]);
 // anzeigen": fake devices and the microphone allowed. The app names its
 // devices without asking, so its pages have no such hint.
 let mediaBrowser = null;
+// Scenes with `silentMic` (and `media`): the fake microphone is switched
+// off. Chromium's fake capture plays a file of silence instead of its beep.
+let silentBrowser = null;
+async function silentFile() {
+  const samples = 48_000;
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); // PCM
+  wav.writeUInt16LE(1, 22); // mono
+  wav.writeUInt32LE(48_000, 24);
+  wav.writeUInt32LE(96_000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  const file = join(await mkdtemp(join(tmpdir(), "gelabber-parity-")), "silence.wav");
+  await writeFile(file, wav);
+  return file;
+}
+const FAKE_DEVICES = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"];
 
 const sayWords = (words) =>
   execFileSync(process.execPath, [join(here, "say.mjs"), ...words.split(" ")], {
@@ -127,9 +151,15 @@ for (const scene of scenes) {
   // say.mjs words that set the scene up (a theme), undone by the next reset.
   if (scene.before) sayWords(scene.before);
   const devices = scene.media || scene.microphone;
-  if (devices && !mediaBrowser)
-    mediaBrowser = await launch(["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]);
-  const context = await (devices ? mediaBrowser : browser).newContext({
+  if (scene.silentMic && !silentBrowser)
+    silentBrowser = await launch([
+      ...FAKE_DEVICES,
+      `--use-file-for-fake-audio-capture=${await silentFile()}`,
+    ]);
+  else if (devices && !mediaBrowser) mediaBrowser = await launch(FAKE_DEVICES);
+  const context = await (
+    scene.silentMic ? silentBrowser : devices ? mediaBrowser : browser
+  ).newContext({
     permissions: scene.media ? ["microphone", "camera"] : scene.microphone ? ["microphone"] : [],
     baseURL: fixture.base,
     viewport: { width: size[0], height: size[1] },
@@ -373,3 +403,4 @@ for (const scene of scenes) {
 }
 await browser.close();
 await mediaBrowser?.close();
+await silentBrowser?.close();
