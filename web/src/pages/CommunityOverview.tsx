@@ -472,7 +472,8 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
 }
 
 /** A Live's picture, muted: its sound belongs to the call. Someone else's
- * keeps the screen on while it plays, as on the stage (GEL-152). */
+ * keeps the screen on while it plays, as on the stage (GEL-152): from its
+ * first frame, not while the card still waits for one. */
 export function StreamVideo({
   stream,
   own,
@@ -481,7 +482,7 @@ export function StreamVideo({
   own: boolean;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
-  usePictureWakeLock(!own);
+  const playing = usePictureWakeLock(stream, !own);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -491,7 +492,16 @@ export function StreamVideo({
       el.srcObject = null;
     };
   }, [stream]);
-  return <video ref={ref} muted autoPlay playsInline aria-hidden="true" />;
+  return (
+    <video
+      ref={ref}
+      muted
+      autoPlay
+      playsInline
+      aria-hidden="true"
+      {...playing}
+    />
+  );
 }
 
 // ---------------------------------------------------------------------------

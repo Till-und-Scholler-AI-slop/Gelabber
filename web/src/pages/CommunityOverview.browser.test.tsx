@@ -17,6 +17,42 @@ const request = vi.fn(async (type: string) => {
   return sentinel;
 });
 
+let stopDrawing = () => {};
+
+/** A stream as a camera or a Live sends one. Its track is there at once;
+ * its moving picture comes when `start` runs, as frames reach a tile some
+ * time after its stream. */
+function canvasStream(): { stream: MediaStream; start: () => void } {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 36;
+  const context = canvas.getContext("2d")!;
+  // 0: a frame is sent only when asked for.
+  const stream = canvas.captureStream(0);
+  const [track] = stream.getVideoTracks() as CanvasCaptureMediaStreamTrack[];
+  let frame = 0;
+  let next = 0;
+  const draw = () => {
+    frame += 1;
+    context.fillStyle = frame % 2 ? "#246" : "#642";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    track?.requestFrame();
+    next = requestAnimationFrame(draw);
+  };
+  stopDrawing = () => {
+    cancelAnimationFrame(next);
+    stream.getTracks().forEach((each) => each.stop());
+  };
+  return { stream, start: draw };
+}
+
+/** A stream whose picture plays already. */
+function pictureStream(): MediaStream {
+  const source = canvasStream();
+  source.start();
+  return source.stream;
+}
+
 // GEL-152: a Live watched in the call plays on its card of the overview too.
 describe("screen wake lock of a Live's card", () => {
   beforeEach(() => {
@@ -27,13 +63,14 @@ describe("screen wake lock of a Live's card", () => {
     });
   });
   afterEach(() => {
+    stopDrawing();
     delete (navigator as { wakeLock?: unknown }).wakeLock;
     request.mockClear();
     sentinels.length = 0;
   });
 
   it("keeps the screen on while someone else's Live plays, not for the own screen", async () => {
-    const stream = new MediaStream();
+    const stream = pictureStream();
     const screen = await render(<StreamVideo stream={stream} own={false} />);
     await expect.poll(() => request.mock.calls).toEqual([["screen"]]);
     expect(sentinels[0]?.release).not.toHaveBeenCalled();
@@ -43,9 +80,23 @@ describe("screen wake lock of a Live's card", () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
+  it("holds nothing while the card waits for its first frame", async () => {
+    const source = canvasStream();
+    const screen = await render(
+      <StreamVideo stream={source.stream} own={false} />,
+    );
+    const video = screen.container.querySelector("video")!;
+    // The card has its stream and nothing to show yet.
+    await expect.poll(() => video.srcObject).toBe(source.stream);
+    expect(request).not.toHaveBeenCalled();
+
+    source.start();
+    await expect.poll(() => request.mock.calls).toEqual([["screen"]]);
+  });
+
   it("lets go when the card's picture goes", async () => {
     const screen = await render(
-      <StreamVideo stream={new MediaStream()} own={false} />,
+      <StreamVideo stream={pictureStream()} own={false} />,
     );
     await expect.poll(() => request.mock.calls.length).toBe(1);
     await screen.unmount();

@@ -3,7 +3,7 @@
 // whenever the page is hidden, so it is requested again when the page comes
 // back.
 
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 /** Why the screen stays on. A call alone keeps only a touch device awake: a
  * desktop computer may blank its screen during talk. A picture someone
@@ -89,11 +89,37 @@ export function useCallWakeLock(active: boolean): void {
   );
 }
 
-/** The screen stays on while a tile plays a picture received from someone
- * else. The own camera or Live is a preview and keeps nothing awake. */
-export function usePictureWakeLock(playing: boolean): void {
+/** What a `<video>` says about its playing. */
+export type PlayingHandlers = {
+  onPlaying: () => void;
+  onPause: () => void;
+  onEmptied: () => void;
+  onEnded: () => void;
+};
+
+/** The screen stays on while a `<video>` plays `stream`, a picture received
+ * from someone else; the own camera or Live is a preview and keeps nothing
+ * awake. A stream that still waits for its first frame, or one the browser
+ * would not start (autoplay blocked), shows nobody a moving picture: the
+ * desktop app's tile counts from its first drawn frame too. Returns the
+ * handlers the element needs for this. */
+export function usePictureWakeLock(
+  stream: MediaStream | null,
+  received: boolean,
+): PlayingHandlers {
+  const [playing, setPlaying] = useState<MediaStream | null>(null);
+  const plays = received && stream !== null && playing === stream;
   useEffect(
-    () => (playing ? keepScreenAwake(window, "picture") : undefined),
-    [playing],
+    () => (plays ? keepScreenAwake(window, "picture") : undefined),
+    [plays],
   );
+  return useMemo(() => {
+    const stopped = () => setPlaying(null);
+    return {
+      onPlaying: () => setPlaying(stream),
+      onPause: stopped,
+      onEmptied: stopped,
+      onEnded: stopped,
+    };
+  }, [stream]);
 }

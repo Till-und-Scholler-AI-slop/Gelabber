@@ -198,7 +198,7 @@ function VideoSurface({
   const t = useT(voice);
   const [framed, setFramed] = useState<MediaStream | null>(null);
   const picture = stream !== null && framed === stream;
-  usePictureWakeLock(picture && !own);
+  const playing = usePictureWakeLock(stream, !own);
   const joined = useVoice((s) => s.status === "joined");
   const figureRef = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -420,7 +420,13 @@ function VideoSurface({
         playsInline
         muted
         onLoadedData={() => setFramed(stream)}
-        onPlaying={() => setFramed(stream)}
+        onPlaying={() => {
+          setFramed(stream);
+          playing.onPlaying();
+        }}
+        onPause={playing.onPause}
+        onEmptied={playing.onEmptied}
+        onEnded={playing.onEnded}
         onDoubleClick={() =>
           immersive ? exitFullscreen() : void enterFullscreen()
         }
