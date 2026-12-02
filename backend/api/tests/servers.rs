@@ -203,6 +203,7 @@ async fn foreign_servers_are_invisible(pool: PgPool) {
             Some(json!({ "name": "x" })),
         ),
         (Method::GET, format!("/api/servers/{id}/invites"), None),
+        (Method::GET, format!("/api/servers/{id}/invites/mine"), None),
         (
             Method::POST,
             format!("/api/servers/{id}/invites"),
@@ -468,6 +469,134 @@ async fn members_can_create_invites_but_only_managers_list_or_revoke_others(pool
         "revoked links are gone: {remaining:?}"
     );
     assert_eq!(remaining.len(), 1, "the link the member joined with stays");
+}
+
+fn codes(list: &Value) -> Vec<String> {
+    list.as_array()
+        .expect("list")
+        .iter()
+        .map(|i| i["code"].as_str().expect("code").to_owned())
+        .collect()
+}
+
+async fn own_invites(client: &mut Client, server_id: &str) -> Value {
+    let res = client
+        .send(
+            Method::GET,
+            &format!("/api/servers/{server_id}/invites/mine"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+}
+
+#[sqlx::test]
+async fn own_invites_list_only_the_callers_valid_links(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let member_id = member.send(Method::GET, "/api/me", None).await.body["id"].clone();
+
+    let a = create_invite(&mut member, &id, json!({})).await["code"].clone();
+    let b = create_invite(&mut member, &id, json!({ "max_uses": 1 })).await["code"].clone();
+    let c = create_invite(&mut member, &id, json!({ "expires_in_hours": 1 })).await["code"].clone();
+    let owners = create_invite(&mut owner, &id, json!({})).await["code"].clone();
+    sqlx::query("UPDATE invites SET created_at = now() - interval '1 hour' WHERE code = $1")
+        .bind(a.as_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Newest first: `a` is an hour older than the other two.
+    let mine = own_invites(&mut member, &id).await;
+    let listed = codes(&mine);
+    assert_eq!(listed.len(), 3, "{mine}");
+    assert_eq!(listed[2], a.as_str().unwrap(), "{mine}");
+    for code in [&a, &b, &c] {
+        assert!(
+            listed.contains(&code.as_str().unwrap().to_owned()),
+            "{mine}"
+        );
+    }
+    for row in mine.as_array().unwrap() {
+        assert_eq!(row["created_by"], member_id, "{row}");
+    }
+
+    // A used-up and an expired link are no longer the member's to hand out.
+    sqlx::query("UPDATE invites SET uses = 1 WHERE code = $1")
+        .bind(b.as_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE invites SET expires_at = now() - interval '1 minute' WHERE code = $1")
+        .bind(c.as_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mine = own_invites(&mut member, &id).await;
+    assert_eq!(codes(&mine), [a.as_str().unwrap()], "{mine}");
+
+    // The owner sees their own two links, the one the member joined with
+    // and the new one, and none of the member's.
+    let theirs = codes(&own_invites(&mut owner, &id).await);
+    assert_eq!(theirs.len(), 2, "{theirs:?}");
+    assert!(theirs.contains(&owners.as_str().unwrap().to_owned()));
+    for code in [&a, &b, &c] {
+        assert!(!theirs.contains(&code.as_str().unwrap().to_owned()));
+    }
+
+    // The whole list stays with the managers.
+    let res = member
+        .send(Method::GET, &format!("/api/servers/{id}/invites"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn invites_name_their_creator_even_after_they_left(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let member_id = member.send(Method::GET, "/api/me", None).await.body["id"].clone();
+
+    let made = create_invite(&mut member, &id, json!({})).await;
+    assert_eq!(made["creator_name"], "Bob", "{made}");
+    assert_eq!(made["creator_avatar_url"], Value::Null, "{made}");
+    let code = made["code"].clone();
+
+    let list = |body: &Value| -> Vec<Value> { body.as_array().expect("list").clone() };
+    let res = owner
+        .send(Method::GET, &format!("/api/servers/{id}/invites"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let rows = list(&res.body);
+    let bobs = rows.iter().find(|i| i["code"] == code).expect("Bob's link");
+    assert_eq!(bobs["creator_name"], "Bob", "{bobs}");
+    assert_eq!(bobs["created_by"], member_id, "{bobs}");
+    let adas = rows.iter().find(|i| i["code"] != code).expect("Ada's link");
+    assert_eq!(adas["creator_name"], "Ada", "{adas}");
+
+    // Leaving keeps the member's links; the list still names them.
+    let res = member
+        .send(Method::POST, &format!("/api/servers/{id}/leave"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = owner
+        .send(Method::GET, &format!("/api/servers/{id}/invites"), None)
+        .await;
+    let rows = list(&res.body);
+    let bobs = rows.iter().find(|i| i["code"] == code).expect("Bob's link");
+    assert_eq!(bobs["creator_name"], "Bob", "{bobs}");
+
+    let res = member
+        .send(
+            Method::GET,
+            &format!("/api/servers/{id}/invites/mine"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
 #[sqlx::test]
