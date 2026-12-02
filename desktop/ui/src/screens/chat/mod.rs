@@ -9,6 +9,7 @@ mod composer;
 pub(crate) mod content;
 mod context;
 mod emoji;
+pub(crate) mod emoji_usage;
 mod files;
 mod gif;
 mod header;
