@@ -58,7 +58,7 @@ pub(super) fn opened(ctx: &egui::Context) {
 /// the server, the sidebar's channel and invite dialogs with their server,
 /// the DM page's profile and "Neue Nachricht" outside the DMs. The global
 /// hosts (switcher, notifications, confirm) stay, as on the web.
-pub(super) fn follow_route(ctx: &egui::Context, route: &Route) {
+pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client, route: &Route) {
     let state = shared(ctx);
     let mut s = state.lock();
     if s.route.as_ref() == Some(route) {
@@ -92,6 +92,9 @@ pub(super) fn follow_route(ctx: &egui::Context, route: &Route) {
             Some(super::state::Dialog::Add { .. }) | None => true,
         };
         if !keep {
+            if let Some(super::state::Dialog::Invite(invite)) = &s.dialog {
+                super::dialogs::close_invite(client, invite);
+            }
             s.dialog = None;
         }
     });
@@ -236,7 +239,7 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
 /// toasts; takes the chat's requests and the client's notices first.
 pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let ctx = ui.ctx().clone();
-    follow_route(&ctx, app.nav.route());
+    follow_route(&ctx, app.client, app.nav.route());
     for request in chat::take_requests(&ctx) {
         match request {
             ChatRequest::Notifications {

@@ -1012,6 +1012,18 @@ fn expiry(at: Option<&chrono::DateTime<chrono::Utc>>, now_ms: f64) -> String {
     texts::expiry_in_days(days)
 }
 
+/// "3/∞ benutzt · läuft in 6 Tagen ab" (servers/inviteText.ts `inviteLine`).
+pub(crate) fn invite_line(invite: &Invite, now_ms: f64) -> String {
+    texts::expiry_uses(
+        &invite.uses.to_string(),
+        &invite
+            .max_uses
+            .map(|m| m.to_string())
+            .unwrap_or_else(|| "∞".into()),
+        &expiry(invite.expires_at.as_ref(), now_ms),
+    )
+}
+
 fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
@@ -1050,13 +1062,7 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                     },
                     code_style,
                 );
-                let uses = texts::expiry_uses(
-                    &inv.uses.to_string(),
-                    &inv.max_uses
-                        .map(|m| m.to_string())
-                        .unwrap_or_else(|| "∞".into()),
-                    &expiry(inv.expires_at.as_ref(), s.opened_at),
-                );
+                let uses = invite_line(inv, s.opened_at);
                 let hb = Block::single(ui, &uses, controls::HINT, c.muted);
                 let total = mono.height() + 2.0 + hb.height();
                 let y = rect.top() + (55.0 - total) / 2.0;
