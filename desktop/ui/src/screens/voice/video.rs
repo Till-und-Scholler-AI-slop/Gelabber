@@ -552,6 +552,49 @@ fn asked_id() -> egui::Id {
 /// A key no tile asked for this long has no tile any more.
 const GONE_AFTER: f64 = 0.5;
 
+/// The tile size (physical pixels) whose ask counts for a key, and when
+/// it was last said ([`prefer`]).
+#[derive(Clone, Default)]
+struct Preferred(HashMap<gelabber_call::VideoKey, ((u32, u32), f64)>);
+
+fn preferred_id() -> egui::Id {
+    egui::Id::unique("gelabber-video-preferred")
+}
+
+fn tile_px(ui: &Ui, tile: Rect) -> (u32, u32) {
+    let ppp = ui.ctx().pixels_per_point();
+    (
+        (tile.width() * ppp).round().max(1.0) as u32,
+        (tile.height() * ppp).round().max(1.0) as u32,
+    )
+}
+
+/// `tile` is the one whose size the core delivers `key` at while it says
+/// so each pass: [`request_fit`] of any other tile of that key asks for
+/// nothing. A key has one request (the last ask wins), so two tiles of
+/// different sizes drawing it in one pass would otherwise ask anew every
+/// pass. The floating view says it (GEL-147): it can show a Live beside
+/// the overview's small card of the same one.
+pub fn prefer(ui: &Ui, key: gelabber_call::VideoKey, tile: Rect) {
+    let size = tile_px(ui, tile);
+    let now = ui.ctx().input(|i| i.time);
+    ui.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<Preferred>(preferred_id())
+            .0
+            .insert(key, (size, now))
+    });
+}
+
+/// Whether another tile's size counts for `key` just now.
+fn yields(ui: &Ui, key: gelabber_call::VideoKey, tile: (u32, u32), now: f64) -> bool {
+    ui.ctx()
+        .data(|d| {
+            d.get_temp::<Preferred>(preferred_id())
+                .and_then(|p| p.0.get(&key).copied())
+        })
+        .is_some_and(|(size, at)| now - at <= GONE_AFTER && size != tile)
+}
+
 /// How far a picture's shape may stray from the tile's before a cover tile
 /// switches the side it fills by: more than the core's rounding moves it.
 const COVER_SLACK: f32 = 1.03;
@@ -599,12 +642,11 @@ pub fn request_fit(
     fit: Fit,
     fps: u32,
 ) {
-    let ppp = ui.ctx().pixels_per_point();
-    let tile_px = (
-        (tile.width() * ppp).round().max(1.0) as u32,
-        (tile.height() * ppp).round().max(1.0) as u32,
-    );
+    let tile_px = tile_px(ui, tile);
     let now = ui.ctx().input(|i| i.time);
+    if yields(ui, key, tile_px, now) {
+        return;
+    }
     let before = ui.ctx().data(|d| {
         d.get_temp::<Asked>(asked_id())
             .and_then(|a| a.0.get(&key).copied())

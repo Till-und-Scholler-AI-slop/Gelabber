@@ -326,6 +326,10 @@ crate::strings! {
     tile_close_window = "Fenster schließen" | "Close window";
     tile_own_window = "Eigenes Fenster" | "Own window";
     tile_more_actions = "Weitere Aktionen" | "More actions";
+    // The floating view (GEL-147), as the web's `float.*`.
+    float_label = "Live in der schwebenden Ansicht" | "Live in the floating view";
+    float_back = "Zurück zum Anruf" | "Back to the call";
+    float_move = "In die nächste Ecke verschieben" | "Move to the next corner";
     notice_sound_failed = "Der Live-Ton konnte nicht aufgenommen werden. Das Video läuft weiter."
         | "The Live audio could not be captured. The video keeps going.";
     notice_sound_all_apps = "Dein Stream sendet den Ton aller Anwendungen außer Gelabber."

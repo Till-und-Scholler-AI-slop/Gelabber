@@ -215,6 +215,10 @@ fn who_watches_each_live() {
 #[path = "tests_drawn.rs"]
 mod drawn;
 
+// The floating view off the call's page (GEL-147).
+#[path = "tests_floating.rs"]
+mod floating;
+
 // The drawn app in a real call against the seeded stack (GEL-437).
 #[cfg(feature = "media")]
 #[path = "tests_live.rs"]

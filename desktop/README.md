@@ -481,6 +481,11 @@ separate decision.
   (camera, screen, test pattern): they adapt before they hand a frame on.
 - Own window: a video in a window of its own, for a second monitor or a
   tiling compositor (`ui/src/screens/voice/window.rs`).
+- Floating view: off the call's page the watched Live, or the own one as
+  a preview, stays in a corner of the main window
+  (`ui/src/screens/voice/floating.rs`). It draws the call's one decoded
+  picture of that video, as the stage's tile does, and asks for it at the
+  view's size.
 - Voice: libwebrtc's audio device module (Linux: PulseAudio API, served by
   pipewire-pulse) with its APM for echo cancellation, noise suppression and
   AGC. The web client's modes carry over: `enhanced` runs RNNoise (same

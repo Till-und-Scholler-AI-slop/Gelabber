@@ -359,6 +359,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     }
     // Over the page's header line: the channel list's button and the edges.
     edges::paint(ui);
+    // The watched Live stays in view off the call's page (GEL-147); after
+    // the page, whose composer it keeps clear of.
+    let page = layout::page_rect(content, cols, members_shown);
+    voice::floating::show(ui, app, &route, page);
     call_bar(ui, app, screen, Some(cols));
     dialogs::show(ui, app);
     crate::screens::feedback::dialog::show(ui.ctx(), app);

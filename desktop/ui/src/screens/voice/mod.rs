@@ -8,6 +8,7 @@ pub mod call_bar;
 pub mod chips;
 pub mod diagnostics;
 pub mod dialogs;
+pub mod floating;
 pub mod hint;
 pub mod look;
 pub mod page;

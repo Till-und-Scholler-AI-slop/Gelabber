@@ -103,6 +103,10 @@ pub struct Prefs {
     /// (voice/sync.rs), so a join arrives as the last call left off.
     pub join_muted: bool,
     pub join_deafened: bool,
+    /// The floating view's corner (GEL-147), as the web keeps it in
+    /// `localStorage["gelabber.liveFloat.corner"]`: `top-left`, `top-right`,
+    /// `bottom-left` or `bottom-right`.
+    pub live_float_corner: String,
     /// The account's last theme, painted at start before /me/themes answers.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
@@ -150,6 +154,7 @@ impl Default for Prefs {
             gate_threshold_db: gelabber_call::logic::GATE_THRESHOLD_DEFAULT,
             join_muted: false,
             join_deafened: false,
+            live_float_corner: "bottom-right".into(),
             theme: None,
             locale: None,
         }
@@ -225,6 +230,7 @@ impl Prefs {
                 .round(),
             join_muted: b("joinMuted", d.join_muted),
             join_deafened: b("joinDeafened", d.join_deafened),
+            live_float_corner: s("liveFloatCorner", &d.live_float_corner),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -275,6 +281,7 @@ impl Prefs {
         put("gateThresholdDb", json!(self.gate_threshold_db));
         put("joinMuted", json!(self.join_muted));
         put("joinDeafened", json!(self.join_deafened));
+        put("liveFloatCorner", json!(self.live_float_corner));
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -424,11 +431,13 @@ mod tests {
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
+            live_float_corner: "top-left".into(),
             locale: Some(gelabber_i18n::Locale::En),
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
         assert_eq!(p.to_json()["locale"], "en");
+        assert_eq!(p.to_json()["liveFloatCorner"], "top-left");
         assert_eq!(Prefs::from_json(&json!({"locale": "fr"})).locale, None);
         let partial = Prefs::from_json(&json!({"inputGain": 9, "voiceInput": "x"}));
         assert_eq!(partial.input_gain, 2.0);
