@@ -29,6 +29,16 @@ pub enum Title<'a> {
         avatar: Option<&'a str>,
         presence: Presence,
     },
+    /// The chat of a voice channel (GEL-211, components/VoiceChat.tsx).
+    VoiceChat {
+        /// The channel, for the bell.
+        name: &'a str,
+        /// Beside the stage: no room for the channel list's button, the
+        /// search is a button that opens over the name, and the stage's
+        /// header closes the chat. In the stage's place it has its own
+        /// close button.
+        column: bool,
+    },
 }
 
 pub struct HeaderOut {
@@ -36,6 +46,8 @@ pub struct HeaderOut {
     pub search_focused: bool,
     pub peer_clicked: bool,
     pub bell_clicked: bool,
+    /// The close button of a voice channel's chat.
+    pub close_clicked: bool,
     /// Where the title ends and the search field starts, and the middle
     /// line: room for the Live pill between them.
     pub title_right: f32,
@@ -71,27 +83,41 @@ pub fn show(
         search_focused: false,
         peer_clicked: false,
         bell_clicked: false,
+        close_clicked: false,
         title_right: rect.left(),
         search_left: rect.right(),
         mid,
     };
-    // Right side, from the end: toggle, bell, search.
+    // A chat beside the stage is as narrow as a phone
+    // (`.voice-chat-column.is-column`): gap 6, the title at 16.
+    let column = matches!(title, Title::VoiceChat { column: true, .. });
+    let close = matches!(title, Title::VoiceChat { column: false, .. });
+    let gap = if column { 6.0 } else { 10.0 };
+    // Right side, from the end: toggle (or close), bell, search.
     let mut right = rect.right() - 12.0;
-    let toggle_rect = members_toggle.then(|| {
+    let toggle_rect = (members_toggle || close).then(|| {
         let r = Rect::from_min_size(pos2(right - 32.0, mid - 16.0), Vec2::splat(32.0));
-        right -= 32.0 + 10.0;
+        right -= 32.0 + gap;
         r
     });
     let bell_rect = Rect::from_min_size(pos2(right - 32.0, mid - 16.0), Vec2::splat(32.0));
-    right -= 32.0 + 10.0;
+    right -= 32.0 + gap;
 
     // The title starts after the channel list's button (`HEADER_LEAD`).
-    let lead = layout::HEADER_LEAD;
+    let lead = if column { -4.0 } else { layout::HEADER_LEAD };
     let max_title = right - 260.0 - 10.0 - rect.left() - lead - 20.0;
-    // NotificationBell's aria-label: "#allgemein" or the person.
+    // The search of the narrow column: a button, open over the name while
+    // it is focused or filled.
+    let id = search_id(channel);
+    let focused = ui.memory(|m| m.has_focus(id));
+    let wide = focused || !search.is_empty();
+    // NotificationBell's aria-label: "#allgemein", the voice channel or
+    // the person.
     let bell_name = match &title {
         Title::Channel { name, .. } => texts::header_bell_label(&format!("#{name}"), muted),
-        Title::Dm { name, .. } => texts::header_bell_label(name, muted),
+        Title::Dm { name, .. } | Title::VoiceChat { name, .. } => {
+            texts::header_bell_label(name, muted)
+        }
     };
     match title {
         Title::Channel {
@@ -178,15 +204,31 @@ pub fn show(
             Tooltip::new(&texts::header_profile_of(name)).on_hover(&response, Side::Below);
             out.peer_clicked = response.clicked();
         }
+        Title::VoiceChat { .. } => {
+            let x = rect.left() + lead + 20.0;
+            icons::paint(ui.painter(), Icon::Chat, pos2(x, mid - 9.0), 18.0, c.muted);
+            out.title_right = x + 18.0;
+            if !(column && wide) {
+                let block = Block::single(ui, texts::voice_chat_title(), TITLE, c.text);
+                block.paint(ui.painter(), pos2(x + 26.0, mid - TITLE.line_px() / 2.0));
+                out.title_right = x + 26.0 + block.width();
+            }
+        }
     }
 
-    // The search field: 200 wide, 260 while focused or filled.
-    let id = search_id(channel);
-    let focused = ui.memory(|m| m.has_focus(id));
-    let wide = focused || !search.is_empty();
-    let width =
+    // The search field: 200 wide, 260 while focused or filled. In the
+    // narrow column 34, and up to the title's icon while in use.
+    let width = if column {
+        if wide {
+            right - (rect.left() + lead + 20.0 + 18.0 + gap)
+        } else {
+            34.0
+        }
+    } else {
         ui.ctx()
-            .animate_value_with_time(id.with("width"), if wide { 260.0 } else { 200.0 }, 0.1);
+            .animate_value_with_time(id.with("width"), if wide { 260.0 } else { 200.0 }, 0.1)
+    };
+    let closed = column && !wide;
     let field = Rect::from_min_size(pos2(right - width, mid - 15.0), vec2(width, 30.0));
     out.search_left = field.left();
     // Clicking the frame focuses the input; Tab reaches only the input.
@@ -205,10 +247,11 @@ pub fn show(
     if focused {
         crate::widgets::field_focus_ring(ui.painter(), field, f.radius, border);
     }
+    let pad = if column { 8.0 } else { 11.0 };
     icons::paint(
         ui.painter(),
         Icon::Search,
-        pos2(field.left() + 11.0, mid - 8.0),
+        pos2(field.left() + pad, mid - 8.0),
         16.0,
         if hot { c.text } else { c.muted },
     );
@@ -222,13 +265,13 @@ pub fn show(
         pos2(field.right() - 11.0 - kbd.width() - 12.0, mid - 9.25),
         vec2(kbd.width() + 12.0, 18.5),
     );
-    let input_left = field.left() + 11.0 + 16.0 + 8.0;
+    let input_left = field.left() + pad + 16.0 + 8.0;
     // Chromium's search input while it is focused and holds text shows its
     // clear control. The input has no box of its own: the frame is the one
     // surface (#561).
     let filled = focused && !search.is_empty();
     let clear = Rect::from_center_size(pos2(field.right() - 18.5, mid - 0.5), vec2(14.0, 14.0));
-    let input_right = if search.is_empty() {
+    let input_right = if search.is_empty() && !column {
         kbd_rect.left()
     } else if filled {
         clear.left() - 4.0
@@ -282,6 +325,26 @@ pub fn show(
     if field_resp.clicked() {
         ui.memory_mut(|m| m.request_focus(id));
     }
+    if closed {
+        // The button stands for the field, as the web's icon-wide label.
+        field_resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, texts::pane_search_placeholder())
+        });
+        if field_resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
+        return finish(
+            ui,
+            out,
+            id,
+            bell_rect,
+            toggle_rect,
+            close,
+            muted,
+            &bell_name,
+        );
+    }
     let color = c.text;
     let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, _wrap: f32| {
         let mut job = crate::text::job(buf.as_str(), SEARCH, color, None);
@@ -316,6 +379,9 @@ pub fn show(
     if search.is_empty() {
         let hint = Block::single(ui, texts::pane_search_placeholder(), SEARCH, c.subtle);
         hint.paint(ui.painter(), pos2(input_left, mid - SEARCH.line_px() / 2.0));
+    }
+    // The key hint has no room in the narrow column (`> kbd`).
+    if search.is_empty() && !column {
         ui.painter().rect(
             kbd_rect,
             corner(5.0),
@@ -333,7 +399,31 @@ pub fn show(
     }
     Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
 
-    // The bell and the member toggle (`.lr-header-icon`).
+    finish(
+        ui,
+        out,
+        id,
+        bell_rect,
+        toggle_rect,
+        close,
+        muted,
+        &bell_name,
+    )
+}
+
+/// The bell and the button at the end (`.lr-header-icon`): the member
+/// toggle, or the close button of a voice channel's chat.
+#[allow(clippy::too_many_arguments)]
+fn finish(
+    ui: &mut Ui,
+    mut out: HeaderOut,
+    id: egui::Id,
+    bell_rect: Rect,
+    toggle_rect: Option<Rect>,
+    close: bool,
+    muted: bool,
+    bell_name: &str,
+) -> HeaderOut {
     let bell = header_icon(
         ui,
         bell_rect,
@@ -347,12 +437,25 @@ pub fn show(
         },
         id.with("bell"),
     );
-    bell.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &bell_name));
+    bell.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, bell_name));
     out.bell_clicked = bell.clicked();
     if let Some(r) = toggle_rect {
-        self::members_toggle(ui, r, id.with("members"));
+        if close {
+            let label = texts::voice_chat_close();
+            let button = header_icon(ui, r, Icon::Close, 18.0, false, label, close_id());
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            out.close_clicked = button.clicked();
+        } else {
+            self::members_toggle(ui, r, id.with("members"));
+        }
     }
     out
+}
+
+/// The close button of a voice channel's chat where it takes the stage's
+/// place: opening the chat hands it the focus.
+pub fn close_id() -> egui::Id {
+    egui::Id::unique("gelabber-voice-chat-close")
 }
 
 /// `MemberPanelToggle`: shows or hides the member list, in a channel's

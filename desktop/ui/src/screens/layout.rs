@@ -28,6 +28,18 @@ pub const HEADER_LEAD: f32 = 32.0;
 /// (`.is-nav-collapsed .server-rail` padding).
 pub const RAIL_PANEL_HEIGHT: f32 = 112.0;
 
+/// The chat beside a voice channel's stage (GEL-211,
+/// components/voiceChatState.ts): its narrowest, default and widest width.
+pub const CHAT_MIN: f32 = 280.0;
+pub const CHAT_DEFAULT: f32 = 340.0;
+pub const CHAT_MAX: f32 = 560.0;
+/// The stage beside the chat keeps what a page keeps between the sidebars.
+/// A window 1280 wide with both sidebars at their defaults leaves 744: the
+/// stage at this minimum and a chat of 304.
+pub const STAGE_MIN: f32 = PAGE_MIN;
+/// A drag this far below the minimum closes the chat.
+const CHAT_CLOSE_BELOW: f32 = CHAT_MIN - 60.0;
+
 /// What the user chose for the sidebars; `None` is the default width.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sidebars {
@@ -38,6 +50,12 @@ pub struct Sidebars {
     /// The channel list is folded away; the rail stays.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub collapsed: bool,
+    /// The width of the chat beside a voice channel's stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<f32>,
+    /// That chat is open, on every voice channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat_open: bool,
 }
 
 impl Sidebars {
@@ -48,7 +66,102 @@ impl Sidebars {
             sidebar: width(self.sidebar),
             members: width(self.members),
             collapsed: self.collapsed,
+            chat: self
+                .chat
+                .filter(|w| w.is_finite())
+                .map(|w| clamp_chat(w, CHAT_MAX)),
+            chat_open: self.chat_open,
         }
+    }
+}
+
+pub fn clamp_chat(width: f32, max: f32) -> f32 {
+    width.min(max).max(CHAT_MIN).round()
+}
+
+/// How a voice channel's page holds its chat (`VoiceChatLayout`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ChatLayout {
+    /// Beside the stage, `chat` wide; the edge moves it up to `max`.
+    Column { chat: f32, max: f32 },
+    /// In place of the stage, as wide as the page.
+    Panel,
+}
+
+/// What a page `page` wide has room for (`voiceChatLayout`): stage and chat
+/// side by side while the stage keeps STAGE_MIN and the chat CHAT_MIN, else
+/// the chat alone. The chosen width gives way to the stage.
+pub fn chat_layout(page: f32, chosen: Option<f32>) -> ChatLayout {
+    if page < STAGE_MIN + CHAT_MIN {
+        return ChatLayout::Panel;
+    }
+    let max = CHAT_MAX.min((page - STAGE_MIN).round());
+    ChatLayout::Column {
+        chat: clamp_chat(chosen.unwrap_or(CHAT_DEFAULT), max),
+        max,
+    }
+}
+
+/// What a key does on the chat's edge (`chatEdgeKey`): `Some(Some(width))`,
+/// `Some(None)` to close the chat, or `None` for a key it leaves alone. The
+/// edge is the chat's left one, so Left widens it.
+pub fn chat_edge_key(key: egui::Key, width: f32, max: f32) -> Option<Option<f32>> {
+    use egui::Key;
+    match key {
+        Key::ArrowLeft => Some(Some(clamp_chat(width + KEY_STEP, max))),
+        Key::ArrowRight => Some(Some(clamp_chat(width - KEY_STEP, max))),
+        Key::Home => Some(Some(CHAT_MIN)),
+        Key::End => Some(Some(max)),
+        Key::Enter => Some(None),
+        _ => None,
+    }
+}
+
+/// The width a drag asks for (`chatDragWidth`), or `None` once it goes well
+/// under the minimum. `delta` is how far the pointer moved to the right.
+pub fn chat_drag_width(start: f32, delta: f32, max: f32) -> Option<f32> {
+    let raw = start - delta;
+    (raw >= CHAT_CLOSE_BELOW).then(|| clamp_chat(raw, max))
+}
+
+/// A width for the chat; `None` goes back to the default.
+pub fn set_chat_width(ctx: &Context, width: Option<f32>) {
+    let mut s = sidebars(ctx);
+    s.chat = width.map(|w| clamp_chat(w, CHAT_MAX));
+    set_sidebars(ctx, s);
+}
+
+/// Where the page has no room for a column the chat covers the stage: the
+/// voice channel it does that for. Not stored: a narrow window opens a
+/// voice channel on its stage.
+fn chat_panel_id() -> Id {
+    Id::unique("gelabber-voice-chat-panel")
+}
+
+/// Whether the chat of `channel` shows in this layout (`chatShown`).
+pub fn chat_shown(ctx: &Context, channel: uuid::Uuid, layout: ChatLayout) -> bool {
+    match layout {
+        ChatLayout::Column { .. } => sidebars(ctx).chat_open,
+        ChatLayout::Panel => {
+            ctx.data(|d| d.get_temp::<uuid::Uuid>(chat_panel_id())) == Some(channel)
+        }
+    }
+}
+
+pub fn set_chat_shown(ctx: &Context, channel: uuid::Uuid, layout: ChatLayout, shown: bool) {
+    match layout {
+        ChatLayout::Column { .. } => {
+            let mut s = sidebars(ctx);
+            s.chat_open = shown;
+            set_sidebars(ctx, s);
+        }
+        ChatLayout::Panel => ctx.data_mut(|d| {
+            if shown {
+                d.insert_temp(chat_panel_id(), channel);
+            } else {
+                d.remove::<uuid::Uuid>(chat_panel_id());
+            }
+        }),
     }
 }
 
@@ -247,7 +360,7 @@ mod tests {
         Sidebars {
             sidebar: Some(sidebar),
             members: Some(members),
-            collapsed: false,
+            ..Sidebars::default()
         }
     }
 
@@ -307,10 +420,138 @@ mod tests {
             sidebar: Some(f32::NAN),
             members: Some(9000.0),
             collapsed: true,
+            chat: Some(9000.0),
+            chat_open: true,
         }
         .sane();
         assert_eq!(s.sidebar, None);
         assert_eq!(s.members, Some(WIDTH_MAX));
         assert!(s.collapsed);
+        assert_eq!(s.chat, Some(CHAT_MAX));
+        assert!(s.chat_open);
+    }
+
+    #[test]
+    fn the_chat_column_is_kept_with_the_sidebars() {
+        let s = Sidebars {
+            chat: Some(400.0),
+            chat_open: true,
+            ..Sidebars::default()
+        };
+        let stored = serde_json::to_value(s).expect("json");
+        assert_eq!(
+            stored,
+            serde_json::json!({"chat": 400.0, "chat_open": true})
+        );
+        assert_eq!(serde_json::from_value::<Sidebars>(stored).expect("read"), s);
+        // A file of v0.15 knows no chat: closed, at the default width.
+        let old: Sidebars =
+            serde_json::from_value(serde_json::json!({"sidebar": 300.0})).expect("read");
+        assert_eq!((old.chat, old.chat_open), (None, false));
+    }
+
+    #[test]
+    fn the_chat_is_a_column_while_the_stage_keeps_its_minimum() {
+        // The same cases as voiceChatState.test.ts. A window 1280 wide
+        // with both sidebars at their defaults leaves a page of 744.
+        let (sidebar, members) = fit(1280.0, Sidebars::default(), true);
+        let page = 1280.0 - RAIL_WIDTH - sidebar - members;
+        assert_eq!(page, 744.0);
+        assert_eq!(
+            chat_layout(page, None),
+            ChatLayout::Column {
+                chat: 304.0,
+                max: 304.0
+            }
+        );
+        // The chosen width gives way to the stage, not the stage to it.
+        assert_eq!(
+            chat_layout(1200.0, Some(400.0)),
+            ChatLayout::Column {
+                chat: 400.0,
+                max: CHAT_MAX
+            }
+        );
+        assert_eq!(
+            chat_layout(900.0, Some(CHAT_MAX)),
+            ChatLayout::Column {
+                chat: 460.0,
+                max: 460.0
+            }
+        );
+        assert_eq!(
+            chat_layout(STAGE_MIN + CHAT_MIN, None),
+            ChatLayout::Column {
+                chat: CHAT_MIN,
+                max: CHAT_MIN
+            }
+        );
+        // No room for both: the chat takes the stage's place.
+        assert_eq!(
+            chat_layout(STAGE_MIN + CHAT_MIN - 1.0, None),
+            ChatLayout::Panel
+        );
+    }
+
+    #[test]
+    fn the_chats_edge_moves_and_closes_like_the_web() {
+        use egui::Key;
+        // The edge is the chat's left one: Left widens.
+        assert_eq!(
+            chat_edge_key(Key::ArrowLeft, 340.0, 560.0),
+            Some(Some(356.0))
+        );
+        assert_eq!(
+            chat_edge_key(Key::ArrowRight, 340.0, 560.0),
+            Some(Some(324.0))
+        );
+        assert_eq!(
+            chat_edge_key(Key::ArrowLeft, 300.0, 304.0),
+            Some(Some(304.0))
+        );
+        assert_eq!(chat_edge_key(Key::Home, 340.0, 560.0), Some(Some(CHAT_MIN)));
+        assert_eq!(chat_edge_key(Key::End, 340.0, 480.0), Some(Some(480.0)));
+        assert_eq!(chat_edge_key(Key::Enter, 340.0, 560.0), Some(None));
+        assert_eq!(chat_edge_key(Key::A, 340.0, 560.0), None);
+        // A drag to the right narrows, well under the minimum closes.
+        assert_eq!(chat_drag_width(340.0, -40.0, 560.0), Some(380.0));
+        assert_eq!(chat_drag_width(340.0, 40.0, 560.0), Some(300.0));
+        assert_eq!(chat_drag_width(340.0, 100.0, 560.0), Some(CHAT_MIN));
+        assert_eq!(chat_drag_width(340.0, -400.0, 480.0), Some(480.0));
+        assert_eq!(
+            chat_drag_width(340.0, 340.0 - CHAT_CLOSE_BELOW + 1.0, 560.0),
+            None
+        );
+    }
+
+    #[test]
+    fn the_column_is_remembered_and_the_panel_is_one_channels() {
+        let ctx = Context::default();
+        let (lobby, other) = (uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2));
+        let column = ChatLayout::Column {
+            chat: 340.0,
+            max: 560.0,
+        };
+        assert!(!chat_shown(&ctx, lobby, column));
+        set_chat_shown(&ctx, lobby, column, true);
+        // Open beside every voice channel's stage, and kept (the
+        // platform writes `sidebars` to the state file).
+        assert!(chat_shown(&ctx, other, column));
+        assert!(sidebars(&ctx).chat_open);
+        // The panel is another matter: a narrow window opens a voice
+        // channel on its stage.
+        assert!(!chat_shown(&ctx, lobby, ChatLayout::Panel));
+        set_chat_shown(&ctx, lobby, ChatLayout::Panel, true);
+        assert!(chat_shown(&ctx, lobby, ChatLayout::Panel));
+        assert!(!chat_shown(&ctx, other, ChatLayout::Panel));
+        set_chat_shown(&ctx, lobby, ChatLayout::Panel, false);
+        assert!(!chat_shown(&ctx, lobby, ChatLayout::Panel));
+        assert!(sidebars(&ctx).chat_open);
+        set_chat_shown(&ctx, lobby, column, false);
+        assert!(!sidebars(&ctx).chat_open);
+        set_chat_width(&ctx, Some(9000.0));
+        assert_eq!(sidebars(&ctx).chat, Some(CHAT_MAX));
+        set_chat_width(&ctx, None);
+        assert_eq!(sidebars(&ctx).chat, None);
     }
 }

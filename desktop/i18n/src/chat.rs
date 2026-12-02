@@ -27,6 +27,8 @@ crate::strings! {
     list_empty = "Noch keine Nachrichten. Schreib die erste." | "No messages yet. Write the first one.";
     list_start_of_dm = "Anfang der Unterhaltung." | "Start of the conversation.";
     list_start_of_channel = "Anfang des Kanals." | "Start of the channel.";
+    list_start_of_voice_chat = "Anfang des Chats dieses Sprachkanals."
+        | "Start of this voice channel’s chat.";
     day_today = "Heute" | "Today";
     day_yesterday = "Gestern" | "Yesterday";
     delete_title_own = "Nachricht löschen?" | "Delete message?";
@@ -180,6 +182,9 @@ crate::strings! {
     toast_live = "<b>Live</b> in {voice}" | "<b>Live</b> in {voice}";
     toast_direct_message = "Direktnachricht" | "Direct message";
     toast_channel = "Kanal" | "Channel";
+    // The chat of a voice channel (web voice `chat.*`).
+    voice_chat_title = "Chat" | "Chat";
+    voice_chat_close = "Chat schließen" | "Close chat";
     notify_new_message = "Neue Nachricht" | "New message";
     notify_file = "Datei" | "File";
 
@@ -632,6 +637,13 @@ pub fn context_found_label(name: &str) -> String {
     match get() {
         Locale::De => format!("Gefundene Nachricht von {name}"),
         Locale::En => format!("Found message from {name}"),
+    }
+}
+
+/// "Chat in {voice}": where a message of a voice channel's chat landed.
+pub fn toast_voice_chat(voice: &str) -> String {
+    match get() {
+        Locale::De | Locale::En => format!("Chat in {voice}"),
     }
 }
 

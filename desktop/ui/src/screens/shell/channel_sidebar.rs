@@ -227,6 +227,16 @@ pub fn show(
     }
     let content_h: f32 = rows.iter().map(Row::slot).sum::<f32>() + 12.0;
     let now = chrono::Utc::now();
+    // The channels with a conversation: the text channels, and the voice
+    // channels whose chat the server has (GEL-211).
+    let chats: std::collections::HashSet<Uuid> = app.client.with_state(|s| {
+        rows.iter()
+            .filter_map(|row| match row {
+                Row::Channel(ch) if has_chat(s, ch) => Some(ch.id),
+                _ => None,
+            })
+            .collect()
+    });
     // One Tab stop for the list; the rows that take focus, in order.
     let mut nav = Vec::new();
     let mut nav_of = vec![None; rows.len()];
@@ -237,7 +247,7 @@ pub fn show(
                 if can_manage {
                     items.push(Id::unique(("edit-channel", ch.id)));
                 }
-                if can_manage || ch.kind == ChannelKind::Text {
+                if can_manage || chats.contains(&ch.id) {
                     items.push(Id::unique(("channel-more", ch.id)));
                 }
                 items
@@ -258,11 +268,9 @@ pub fn show(
         _ => None,
     });
     let roved = common::rove(ui, Id::unique(("channel-list", server)), &nav, preferred);
-    // Members have a text channel's menu ("…") as its action.
-    let any_text = rows
-        .iter()
-        .any(|row| matches!(row, Row::Channel(ch) if ch.kind == ChannelKind::Text));
-    let hint = if can_manage || any_text {
+    // Members have the menu ("…") of a channel with a conversation as its
+    // action: its notifications.
+    let hint = if can_manage || !chats.is_empty() {
         common::row_hint_text()
     } else {
         common::list_hint_text()
@@ -326,7 +334,7 @@ pub fn show(
                     Row::Channel(ch) => {
                         let row_rect = Rect::from_min_size(slot.min, Vec2::new(slot.width(), 34.0));
                         let draft = drafts.contains(&ch.id)
-                            && ch.kind == ChannelKind::Text
+                            && chats.contains(&ch.id)
                             && channel != Some(ch.id);
                         channel_row(
                             ui,
@@ -535,6 +543,12 @@ fn category_row(
     let _ = (app, theme);
 }
 
+/// Whether the channel has a conversation: a text channel, or a voice
+/// channel whose chat the server has.
+fn has_chat(state: &gelabber_client::State, ch: &Channel) -> bool {
+    ch.kind == ChannelKind::Text || state.has_voice_chat(ch.id)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn channel_row(
     ui: &mut Ui,
@@ -554,9 +568,11 @@ fn channel_row(
     let stop = keys.stop == Some(0) || ui.memory(|m| m.has_focus(link_id));
     let response = common::click_stop(ui, row, link_id, stop);
     let voice = ch.kind == ChannelKind::Voice;
-    // Its menu: a text channel's notifications for everyone, editing and
-    // deleting for those who manage channels.
-    let has_menu = can_manage || !voice;
+    // A voice channel's row shows what is unread in its chat (GEL-211).
+    let chat = app.client.with_state(|s| has_chat(s, ch));
+    // Its menu: the notifications of its conversation for everyone,
+    // editing and deleting for those who manage channels.
+    let has_menu = can_manage || chat;
     if has_menu && (response.secondary_clicked() || row_menu::menu_key(ui, &response)) {
         row_menu::open(
             ui.ctx(),
@@ -602,12 +618,12 @@ fn channel_row(
     } else {
         color
     };
-    let unread = !voice && (badge.count > 0 || badge.dot);
+    let unread = chat && (badge.count > 0 || badge.dot);
     response.widget_info(|| {
-        let name = if voice {
-            ch.name.clone()
-        } else {
+        let name = if chat {
             common::with_unread(&ch.name, badge)
+        } else {
+            ch.name.clone()
         };
         egui::WidgetInfo::labeled(egui::Role::Link, true, name)
     });
@@ -624,12 +640,9 @@ fn channel_row(
     );
     let name_left = row.left() + 10.0 + 17.0 + 10.0;
     let mut name_right = row.right() - 3.0 - 10.0;
-    // The "@" of an unread mention (a server channel counts nothing else)
-    // or the LIVE chip sit at the end of the link.
-    if badge.count > 0 && !voice {
-        let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
-        name_right = r.left() - 10.0;
-    } else if live && voice {
+    // The LIVE chip sits at the end of the link, the "@" of an unread
+    // mention (a server channel counts nothing else) before it.
+    if live && voice {
         let chip_style = text::TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
         let block = Block::single(ui, "LIVE", chip_style, c.on_live);
         let chip = Rect::from_min_max(
@@ -639,6 +652,10 @@ fn channel_row(
         painter.rect_filled(chip, corner(theme.radius.sm), c.live);
         paint_mid(&painter, &block, chip.left() + 5.0, chip.center().y);
         name_right = chip.left() - 10.0;
+    }
+    if badge.count > 0 && chat {
+        let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
+        name_right = r.left() - 10.0;
     }
     let style = if unread {
         text::BODY.weight(600.0)
@@ -650,7 +667,7 @@ fn channel_row(
     } else {
         fill
     };
-    let name_color = if muted && !voice {
+    let name_color = if muted && chat {
         mix(under, color, 0.5)
     } else {
         color

@@ -5,7 +5,7 @@
 //! hands the client's other notices (kicked, banned, errors) to the toasts.
 
 use egui::{Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
-use gelabber_client::{Message, Notice, NotificationLevel, SettingScope};
+use gelabber_client::{ChannelKind, Message, Notice, NotificationLevel, SettingScope};
 use gelabber_i18n::{chat, shell};
 use uuid::Uuid;
 
@@ -14,7 +14,7 @@ use crate::icons::Icon;
 use crate::route::Route;
 use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
-use crate::screens::voice::{hint, session};
+use crate::screens::voice::{chat as chat_panel, hint, session};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{Button, IconButton};
@@ -31,6 +31,8 @@ struct Toast {
     channel: Uuid,
     server: Uuid,
     dm: bool,
+    /// A message of a voice channel's chat: opening it opens that chat.
+    voice_chat: bool,
     label: String,
     author: String,
     avatar: Option<String>,
@@ -65,6 +67,7 @@ struct Incoming {
     channel: Uuid,
     server: Uuid,
     dm: bool,
+    voice_chat: bool,
     label: String,
     author: String,
     avatar: Option<String>,
@@ -83,6 +86,7 @@ impl MessageToasts {
         {
             t.count += 1;
             t.at = now;
+            t.voice_chat = input.voice_chat;
             t.label = input.label;
             t.author = input.author;
             t.avatar = input.avatar;
@@ -103,6 +107,7 @@ impl MessageToasts {
             channel: input.channel,
             server: input.server,
             dm: input.dm,
+            voice_chat: input.voice_chat,
             label: input.label,
             author: input.author,
             avatar: input.avatar,
@@ -180,10 +185,13 @@ fn live_after_tag(voice: &str) -> String {
 /// app's toasts.
 pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts) {
     let now = ctx.input(|i| i.time);
-    let viewing = match app.nav.route() {
+    let on_page = match app.nav.route() {
         Route::Channel(_, c) | Route::Dm(c) => Some(*c),
         _ => None,
     };
+    // A voice channel whose chat is closed puts no conversation in front.
+    let stage = chat_panel::closed_on_page(ctx);
+    let viewing = viewed_conversation(on_page, stage);
     // Do not disturb (#590): no message or Live toasts; the rest stays.
     let quiet = app
         .client
@@ -212,11 +220,32 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                 error,
             } => app.toasts.failure(failed, gone, &error),
             Notice::Message { server, message } => {
-                if quiet || !prefs::get(ctx).message_toasts || viewing == Some(message.channel_id) {
+                let prefs = prefs::get(ctx);
+                let (place, enabled) = popup(
+                    stage,
+                    message.channel_id,
+                    prefs.message_toasts,
+                    prefs.voice_chat_preview,
+                );
+                if quiet || !enabled || viewing == Some(message.channel_id) {
                     continue;
                 }
-                if let Some(incoming) = incoming(app, server, &message) {
-                    toasts.push(incoming, now);
+                let Some(incoming) = incoming(app, server, &message) else {
+                    continue;
+                };
+                match place {
+                    Place::Toasts => toasts.push(incoming, now),
+                    Place::Stage => chat_panel::show_preview(
+                        ctx,
+                        chat_panel::Preview {
+                            channel: incoming.channel,
+                            author: incoming.author,
+                            avatar: incoming.avatar,
+                            text: incoming.preview,
+                            mentioned: incoming.mentioned,
+                        },
+                        now,
+                    ),
                 }
             }
             Notice::Joined { text, .. } => {
@@ -226,10 +255,36 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
         }
     }
     // Counted while quiet too, so they do not all come once it ends.
-    for incoming in live_toasts(ctx, app, &mut toasts.live_seen, viewing) {
+    for incoming in live_toasts(ctx, app, &mut toasts.live_seen, on_page) {
         if !quiet {
             toasts.push(incoming, now);
         }
+    }
+}
+
+/// The conversation the page puts in front of the user
+/// (`viewedConversation`): a voice channel whose chat is closed (`stage`)
+/// shows none, so its messages are announced like any other channel's.
+fn viewed_conversation(on_page: Option<Uuid>, stage: Option<Uuid>) -> Option<Uuid> {
+    on_page.filter(|c| Some(*c) != stage)
+}
+
+/// Where a new message pops up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// Over the stage of the voice channel on the page.
+    Stage,
+    Toasts,
+}
+
+/// Where a new message of `channel` pops up, and whether its switch in the
+/// settings allows it (`messagePopup`): on the page of that voice channel,
+/// with its chat closed, the preview over the stage; anywhere else a toast.
+fn popup(stage: Option<Uuid>, channel: Uuid, toasts: bool, preview: bool) -> (Place, bool) {
+    if stage == Some(channel) {
+        (Place::Stage, preview)
+    } else {
+        (Place::Toasts, toasts)
     }
 }
 
@@ -291,6 +346,7 @@ fn live_toasts(
                 channel: start.channel,
                 server: start.server,
                 dm: false,
+                voice_chat: false,
                 label: detail.server.name.clone(),
                 preview: crate::platform::notify::rules::live_text(&author, &voice.name),
                 author,
@@ -352,6 +408,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
         if !wanted {
             return None;
         }
+        let mut voice_chat = false;
         let (label, names) = match dm {
             Some(dm) => (
                 // The author already names a DM: the place says what it is.
@@ -363,12 +420,12 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             ),
             None => {
                 let detail = s.detail(server);
-                let label = detail
-                    .and_then(|d| d.channels.iter().find(|c| c.id == channel))
-                    .map_or_else(
-                        || chat::toast_channel().to_owned(),
-                        |c| format!("#{}", c.name),
-                    );
+                let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
+                voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
+                let label = found.map_or_else(
+                    || chat::toast_channel().to_owned(),
+                    |c| channel_label(&c.name, voice_chat),
+                );
                 let names = detail
                     .map(|d| {
                         d.members
@@ -392,6 +449,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             channel,
             server,
             dm: dm.is_some(),
+            voice_chat,
             label,
             author: message.author.name.clone(),
             avatar: message.author.avatar_url.clone(),
@@ -400,6 +458,16 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             live: None,
         })
     })
+}
+
+/// Where a message landed (`channelLabel`): "#name", or "Chat in name" for
+/// the chat of a voice channel.
+fn channel_label(name: &str, voice_chat: bool) -> String {
+    if voice_chat {
+        chat::toast_voice_chat(name)
+    } else {
+        format!("#{name}")
+    }
 }
 
 const WHO: TextStyle = text::UI.weight(600.0);
@@ -589,6 +657,11 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
         if t.dm {
             app.nav.navigate(&format!("/d/{}", t.channel));
         } else {
+            // A message of a voice channel's chat opens that chat, not
+            // only the stage.
+            if t.voice_chat {
+                chat_panel::ask(&ctx, t.channel);
+            }
             app.nav
                 .navigate(&format!("/s/{}/c/{}", t.server, t.channel));
         }
@@ -613,6 +686,7 @@ mod tests {
             channel,
             server: Uuid::nil(),
             dm: false,
+            voice_chat: false,
             label: "#allgemein".into(),
             author: "Jonas".into(),
             avatar: None,
@@ -638,6 +712,37 @@ mod tests {
             t.push(incoming(Uuid::from_u128(n)), 6.0);
         }
         assert_eq!(t.items.len(), 4);
+    }
+
+    #[test]
+    fn a_closed_voice_chat_is_announced_over_its_stage() {
+        let (lobby, text) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        // On the voice channel's page with its chat closed nothing is in
+        // front: its messages pop up over the stage, by their own switch.
+        assert_eq!(viewed_conversation(Some(lobby), Some(lobby)), None);
+        assert_eq!(popup(Some(lobby), lobby, false, true), (Place::Stage, true));
+        assert_eq!(
+            popup(Some(lobby), lobby, true, false),
+            (Place::Stage, false)
+        );
+        // Another channel's message is a toast there, by the toasts' switch.
+        assert_eq!(popup(Some(lobby), text, true, false), (Place::Toasts, true));
+        assert_eq!(
+            popup(Some(lobby), text, false, true),
+            (Place::Toasts, false)
+        );
+        // With the chat open it is the conversation in front, and a text
+        // channel always is.
+        assert_eq!(viewed_conversation(Some(lobby), None), Some(lobby));
+        assert_eq!(popup(None, lobby, true, false), (Place::Toasts, true));
+        assert_eq!(viewed_conversation(Some(text), Some(lobby)), Some(text));
+        assert_eq!(viewed_conversation(None, None), None);
+    }
+
+    #[test]
+    fn a_voice_chats_message_says_where_it_landed() {
+        assert_eq!(channel_label("allgemein", false), "#allgemein");
+        assert_eq!(channel_label("Lounge", true), "Chat in Lounge");
     }
 
     #[test]
@@ -696,6 +801,7 @@ mod tests {
                     channel: SOFA,
                     server: SERVER,
                     dm: false,
+                    voice_chat: false,
                     label: "Wohnzimmer".into(),
                     author: "Jonas".into(),
                     avatar: None,

@@ -166,7 +166,15 @@ fn header(
     );
     // Kino, then the view switch, right to left before the members.
     let ctx = ui.ctx().clone();
-    let mut end = toggle.left();
+    // The chat's button before the members' (GEL-211), where the server
+    // has a chat for the room.
+    let chat_end = toggle.left() - 10.0;
+    let has_chat = super::chat::offered(&ctx, channel);
+    let mut end = if has_chat {
+        chat_end - 32.0
+    } else {
+        toggle.left()
+    };
     if can_kino {
         let (r, pressed) = chips::kino_button(ui, end - 10.0, mid);
         if pressed {
@@ -210,6 +218,9 @@ fn header(
         hint::pill(ui, app, server, after, mid, end - 20.0);
     }
 
+    if has_chat {
+        super::chat::button(ui, app, channel, chat_end, mid);
+    }
     let on = layout::members_visible(ui.ctx());
     let label = if on {
         texts::members_hide()

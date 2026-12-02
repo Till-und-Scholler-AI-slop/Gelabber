@@ -1,0 +1,407 @@
+//! The chat of a voice channel in the running app (GEL-211), against the
+//! stand-in API: the column beside the stage and its edge, the panel on a
+//! narrow page, what is unread on the button and in the channel list, the
+//! preview over the stage, and a server without such chats.
+
+use egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use serde_json::{Value, json};
+
+use crate::app::testkit::{
+    EPOCH, FakeApi, HOME, Reply, click, click_node, focused_label, id_of, launcher, wait_for,
+    wait_for_label, wait_until_idle, workspace,
+};
+use crate::platform::paths::testing::TempConfig;
+use crate::screens::layout::{self, CHAT_MIN, STAGE_MIN};
+use crate::screens::settings::prefs;
+use crate::setup::Launcher;
+
+/// The voice channel "Wohnzimmer" of the stand-in's server.
+const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
+const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
+
+type H = Harness<'static, Launcher>;
+
+/// The read state of the voice channel's chat, as a v0.16 server lists it.
+fn chat_row(unread: u64, mentions: u64) -> Value {
+    json!({
+        "channel_id": LOUNGE, "server_id": HOME, "read_message_id": null,
+        "read_at": null, "read_order": null,
+        "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+        "unread_count": unread, "mention_count": mentions
+    })
+}
+
+/// What the stand-in answers `GET /messages/unread` with: the app asks
+/// again after a message event, as it counts nothing itself.
+type Unread = std::sync::Arc<parking_lot::Mutex<Value>>;
+
+fn unread(rows: Value) -> Unread {
+    std::sync::Arc::new(parking_lot::Mutex::new(rows))
+}
+
+/// The stand-in with its gateway: Lena may write, the unread list is
+/// `rows`, the chat holds one message of Jonas, and reading it empties
+/// the list's counts.
+fn api(rows: &Unread) -> FakeApi {
+    let rows = rows.clone();
+    FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+        ("GET", "/messages/unread") => Some(Reply::json(rows.lock().clone())),
+        ("GET", p) if p == format!("/channels/{LOUNGE}/messages") => Some(Reply::json(json!({
+            "messages": [{
+                "id": "00000000-0000-4000-8000-0000000002e1",
+                "channel_id": LOUNGE,
+                "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
+                "content": "Wer kommt heute?",
+                "created_at": "2026-11-05T16:21:00Z", "edited_at": null,
+                "revision": 0, "created_order": 5,
+            }],
+            "has_more": false
+        }))),
+        ("PUT", p) if p == format!("/channels/{LOUNGE}/read") => {
+            *rows.lock() = json!([chat_row(0, 0)]);
+            Some(Reply::json(chat_row(0, 0)))
+        }
+        _ => {
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply
+                .body
+                .get_mut("permissions")
+                .and_then(|p| p.as_array_mut())
+            {
+                list.push(json!("send_messages"));
+            }
+            Some(reply)
+        }
+    })
+}
+
+/// The voice channel's page, with the stage's header drawn.
+fn open(api: &FakeApi) -> H {
+    let mut harness = launcher(api, &format!("/s/{HOME}/c/{LOUNGE}"));
+    wait_for_label(&mut harness, "Mitgliederliste ausblenden");
+    wait_until_idle(&mut harness);
+    harness
+}
+
+/// The stage header's Chat button.
+fn button<'a>(harness: &'a Harness<'_, Launcher>) -> Option<egui_kittest::Node<'a>> {
+    harness.query_by_role_and_label(Role::Button, "Chat")
+}
+
+/// What the button says is unread in the closed chat: its description.
+fn button_unread(harness: &Harness<'_, Launcher>) -> Option<String> {
+    button(harness).and_then(|n| n.accesskit_node().description())
+}
+
+fn press_button(harness: &mut H) {
+    click_node(harness, "the Chat button", |h| button(h).map(id_of));
+}
+
+/// The chat is on the page: its composer is.
+fn chat_open(harness: &Harness<'_, Launcher>) -> bool {
+    harness.query_by_label("Nachricht an Wohnzimmer").is_some()
+}
+
+fn edge(harness: &Harness<'_, Launcher>) -> Option<egui::Rect> {
+    harness
+        .query_by_role_and_label(Role::Splitter, "Breite des Chats")
+        .map(|n| n.rect())
+}
+
+/// A message of Jonas in the voice channel's chat, as the gateway sends it.
+fn message_event(n: u64, content: &str, mentions: &[&str]) -> Value {
+    let message = json!({
+        "id": format!("00000000-0000-4000-8000-0000000003{n:02}"),
+        "channel_id": LOUNGE,
+        "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
+        "content": content, "created_at": chrono::Utc::now(), "edited_at": null,
+        "revision": 1, "created_order": 5 + n, "mentions": mentions,
+    });
+    json!({"op": "e", "t": "c", "s": HOME, "c": LOUNGE, "n": n, "ep": EPOCH,
+           "i": message["id"], "d": message, "r": 1})
+}
+
+#[test]
+fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
+    let _config = TempConfig::new("voice-chat-column");
+    let rows = unread(json!([chat_row(2, 0)]));
+    let api = api(&rows);
+    let mut harness = open(&api);
+    // Closed: the stage alone, what is unread on its button, nothing read.
+    let read = format!("PUT /channels/{LOUNGE}/read");
+    assert_eq!(
+        button_unread(&harness).as_deref(),
+        Some("Ungelesene Nachrichten")
+    );
+    assert!(!chat_open(&harness));
+    assert!(harness.query_by_label("Wer kommt heute?").is_none());
+    assert!(!api.saw(&read));
+
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    // The window is 1280 wide with both sidebars at their defaults: a
+    // page of 744, the stage at its minimum and the chat beside it.
+    let split = edge(&harness).expect("the chat's edge").center().x;
+    let members = harness
+        .query_by_label("Mitgliederliste ausblenden")
+        .expect("the stage's members button")
+        .rect();
+    let toggle = button(&harness).expect("the Chat button").rect();
+    assert!(toggle.right() < members.left() && members.right() < split);
+    let page_left = 1280.0 - 248.0 - 744.0;
+    assert_eq!(split - page_left, STAGE_MIN);
+    let composer = harness
+        .query_by_label("Nachricht an Wohnzimmer")
+        .expect("the composer")
+        .rect();
+    assert!(composer.left() > split && composer.right() <= 1280.0 - 248.0);
+    assert!(composer.width() >= CHAT_MIN - 2.0 * 16.0 - 80.0);
+    // Its history shows and is read, and the choice is the device's.
+    wait_for_label(&mut harness, "Wer kommt heute?");
+    wait_for(&mut harness, "the read mark", |_| api.saw(&read));
+    assert!(layout::sidebars(&harness.ctx).chat_open);
+
+    // The stage's button closes the column again; nothing is unread now.
+    press_button(&mut harness);
+    wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
+    assert!(edge(&harness).is_none());
+    assert!(!layout::sidebars(&harness.ctx).chat_open);
+    wait_for(&mut harness, "the read chat's button", |h| {
+        button(h).is_some() && button_unread(h).is_none()
+    });
+}
+
+#[test]
+fn the_chats_edge_sets_its_width_and_enter_closes_it() {
+    let _config = TempConfig::new("voice-chat-edge");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = open(&api);
+    harness.set_size(egui::vec2(1600.0, 800.0));
+    harness.run_steps(2);
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    // A page of 1064: the chat at its default width.
+    let right = 1600.0 - 248.0;
+    assert_eq!(edge(&harness).expect("edge").center().x, right - 340.0);
+    harness
+        .get_by_role_and_label(Role::Splitter, "Breite des Chats")
+        .focus();
+    harness.run_steps(2);
+    // The edge is the chat's left one: Left widens it.
+    harness.key_press(egui::Key::ArrowLeft);
+    harness.run_steps(2);
+    assert_eq!(layout::sidebars(&harness.ctx).chat, Some(356.0));
+    assert_eq!(edge(&harness).expect("edge").center().x, right - 356.0);
+    harness.key_press(egui::Key::Home);
+    harness.run_steps(2);
+    assert_eq!(edge(&harness).expect("edge").center().x, right - CHAT_MIN);
+    // Enter closes the chat and hands the focus to its button.
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
+    harness.run_steps(2);
+    assert_eq!(focused_label(&harness).as_deref(), Some("Chat"));
+    // The width stays for the next time.
+    assert_eq!(layout::sidebars(&harness.ctx).chat, Some(CHAT_MIN));
+    assert!(!layout::sidebars(&harness.ctx).chat_open);
+}
+
+#[test]
+fn on_a_narrow_page_the_chat_takes_the_stages_place() {
+    let _config = TempConfig::new("voice-chat-panel");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = open(&api);
+    // 1000 wide leaves a page of 464: no room for stage and chat.
+    harness.set_size(egui::vec2(1000.0, 800.0));
+    harness.run_steps(2);
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    // The stage's header went with the stage; the chat has a button of
+    // its own to close it, and its composer the focus.
+    assert!(button(&harness).is_none());
+    assert!(edge(&harness).is_none());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Chat schließen")
+            .is_some()
+    );
+    assert_eq!(
+        focused_label(&harness).as_deref(),
+        Some("Nachricht an Wohnzimmer")
+    );
+    let composer = harness
+        .query_by_label("Nachricht an Wohnzimmer")
+        .expect("the composer")
+        .rect();
+    assert!(composer.width() > 464.0 - 2.0 * 24.0 - 80.0);
+    // Not the device's choice: a narrow window opens a voice channel on
+    // its stage.
+    assert!(!layout::sidebars(&harness.ctx).chat_open);
+
+    click(&mut harness, "Chat schließen");
+    wait_for(&mut harness, "the stage", |h| button(h).is_some());
+    harness.run_steps(2);
+    assert!(!chat_open(&harness));
+    assert_eq!(focused_label(&harness).as_deref(), Some("Chat"));
+}
+
+#[test]
+fn a_new_message_shows_over_the_stage_and_opens_the_chat() {
+    let _config = TempConfig::new("voice-chat-preview");
+    let rows = unread(json!([chat_row(0, 0)]));
+    let api = api(&rows);
+    let mut harness = open(&api);
+    wait_for(&mut harness, "the chat's topic", |_| {
+        api.gateway.subscribed(HOME, Some(LOUNGE))
+    });
+    wait_until_idle(&mut harness);
+    *rows.lock() = json!([chat_row(1, 0)]);
+    api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
+    wait_for_label(&mut harness, "Chat öffnen: Jonas: Kommt noch wer?");
+    // Over the stage's top left corner, under its header: clear of the
+    // toasts at the window's top right. No toast beside it.
+    let card = harness
+        .get_by_label("Chat öffnen: Jonas: Kommt noch wer?")
+        .rect();
+    let page_left = 1280.0 - 248.0 - 744.0;
+    assert_eq!(
+        (card.left(), card.top()),
+        (page_left + 12.0, layout::HEADER_HEIGHT + 12.0)
+    );
+    assert!(
+        harness
+            .query_by_label_contains("Chat in Wohnzimmer")
+            .is_none()
+    );
+    // The message counts on the button and on the channel's row.
+    wait_for(&mut harness, "the unread chat", |h| {
+        button_unread(h).as_deref() == Some("Ungelesene Nachrichten")
+    });
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Link, "Wohnzimmer, Ungelesene Nachrichten")
+            .is_some()
+    );
+
+    click(&mut harness, "Chat öffnen: Jonas: Kommt noch wer?");
+    wait_for(&mut harness, "the chat", chat_open);
+    assert!(
+        harness
+            .query_by_label_contains("Chat öffnen: Jonas")
+            .is_none()
+    );
+    // Open, the chat is the conversation in front: a message is drawn in
+    // it and announced nowhere.
+    api.gateway.push(message_event(2, "Bin gleich da", &[]));
+    wait_for_label(&mut harness, "Bin gleich da");
+    harness.run_steps(4);
+    assert!(
+        harness
+            .query_by_label_contains("Chat öffnen: Jonas")
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_label_contains("Chat in Wohnzimmer")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_mention_counts_on_the_button_and_the_preview_can_be_turned_off() {
+    let _config = TempConfig::new("voice-chat-preview-off");
+    let rows = unread(json!([chat_row(0, 0)]));
+    let api = api(&rows);
+    let mut harness = open(&api);
+    prefs::update(&harness.ctx, |p| p.voice_chat_preview = false);
+    wait_for(&mut harness, "the chat's topic", |_| {
+        api.gateway.subscribed(HOME, Some(LOUNGE))
+    });
+    wait_until_idle(&mut harness);
+    *rows.lock() = json!([chat_row(1, 1)]);
+    api.gateway
+        .push(message_event(1, "Schau mal", &[crate::app::testkit::LENA]));
+    // The badge comes with the message; the preview stays away, and no
+    // toast takes its place.
+    wait_for(&mut harness, "the mention on the button", |h| {
+        button_unread(h).as_deref() == Some("1 ungelesene Benachrichtigung")
+    });
+    harness.run_steps(4);
+    assert!(harness.query_by_label_contains("Chat öffnen").is_none());
+    assert!(
+        harness
+            .query_by_label_contains("Chat in Wohnzimmer")
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Link, "Wohnzimmer, 1 ungelesene Benachrichtigung")
+            .is_some()
+    );
+}
+
+/// A message of the voice chat while another channel is open is a toast
+/// that says where it landed; opening it opens the chat, not only the
+/// stage.
+#[test]
+fn a_toast_of_the_voice_chat_opens_that_chat() {
+    use crate::app::testkit::ALLGEMEIN;
+    let _config = TempConfig::new("voice-chat-toast");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for(&mut harness, "the chat's topic", |_| {
+        api.gateway.subscribed(HOME, Some(LOUNGE))
+    });
+    wait_until_idle(&mut harness);
+    api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
+    let toast = "Öffnen: Chat in Wohnzimmer, Jonas: Kommt noch wer?";
+    wait_for(&mut harness, "the toast", |h| {
+        h.query_by_label_contains("Chat in Wohnzimmer").is_some()
+    });
+    let label = harness
+        .get_by_label_contains("Chat in Wohnzimmer")
+        .accesskit_node()
+        .label()
+        .unwrap_or_default();
+    assert_eq!(label, toast);
+    click(&mut harness, toast);
+    wait_for(&mut harness, "the voice channel's chat", chat_open);
+    assert!(layout::sidebars(&harness.ctx).chat_open);
+}
+
+/// A v0.15 server lists no read state for a voice channel and refuses its
+/// messages: the app offers no chat there. Remove in v0.17.
+#[test]
+fn a_server_without_voice_chats_shows_the_stage_alone() {
+    let _config = TempConfig::new("voice-chat-old-server");
+    let api = api(&unread(json!([])));
+    let mut harness = open(&api);
+    // The device has the column open from a newer server.
+    layout::set_chat_shown(
+        &harness.ctx,
+        LOUNGE.parse().expect("uuid"),
+        layout::ChatLayout::Column {
+            chat: 340.0,
+            max: 560.0,
+        },
+        true,
+    );
+    harness.run_steps(4);
+    wait_until_idle(&mut harness);
+    assert!(button(&harness).is_none());
+    assert!(!chat_open(&harness));
+    assert!(edge(&harness).is_none());
+    assert!(harness.query_by_label("Wer kommt heute?").is_none());
+    // The row keeps its name alone, and the stage the whole page.
+    assert!(
+        harness
+            .query_all_by_role_and_label(Role::Link, "Wohnzimmer")
+            .any(|n| n.rect().left() >= layout::RAIL_WIDTH)
+    );
+    let members = harness.get_by_label("Mitgliederliste ausblenden").rect();
+    assert_eq!(members.right(), 1280.0 - 248.0 - 12.0);
+}

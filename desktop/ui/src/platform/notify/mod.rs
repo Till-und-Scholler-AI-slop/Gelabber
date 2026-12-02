@@ -464,7 +464,12 @@ impl Notifier {
             &preview,
         );
         let tag = rules::tag_of(me, Some(channel));
-        let path = rules::conversation_path(dm, event.s, channel);
+        let path = if !dm && voice_channel(state, event.s, channel).is_some() {
+            // The voice channel's page, with its chat open (GEL-211).
+            crate::screens::voice::chat::path(event.s, channel)
+        } else {
+            rules::conversation_path(dm, event.s, channel)
+        };
         Notice::new(tag, title, body).map(|n| (n, path))
     }
 
@@ -486,12 +491,25 @@ fn label(state: &State, server: Uuid, channel: Uuid, dm: bool) -> String {
     if dm {
         return gelabber_i18n::app::notify_direct_message().into();
     }
+    if let Some(voice) = voice_channel(state, server, channel) {
+        return gelabber_i18n::chat::toast_voice_chat(&voice.name);
+    }
     state
         .server_details
         .get(&server)
         .and_then(|d| d.channels.iter().find(|c| c.id == channel))
         .map(|c| format!("#{}", c.name))
         .unwrap_or_else(|| gelabber_i18n::app::notify_channel().into())
+}
+
+/// The voice channel whose chat `channel` is (GEL-211), if it is one.
+fn voice_channel(state: &State, server: Uuid, channel: Uuid) -> Option<&gelabber_client::Channel> {
+    state
+        .server_details
+        .get(&server)?
+        .channels
+        .iter()
+        .find(|c| c.id == channel && c.kind == gelabber_client::ChannelKind::Voice)
 }
 
 /// `conversationMembers`: names for the mention tokens of a preview.
@@ -664,6 +682,45 @@ mod tests {
         assert_eq!(
             notifier.targets.get(&tag).map(|(_, p)| p.clone()),
             Some(format!("/s/{server}/c/{lounge}"))
+        );
+    }
+
+    /// GEL-211: a message of a voice channel's chat names the chat, and
+    /// its click opens the chat, not only the stage.
+    #[test]
+    fn a_voice_chats_message_names_the_chat_and_a_click_opens_it() {
+        let fake = Arc::new(Fake::default());
+        let backend: Arc<dyn Backend> = fake.clone();
+        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (me, anna, server, lounge) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let detail = serde_json::from_value(json!({
+            "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": [], "blocked": false, "member_permissions": [],
+            "roles": [], "categories": [],
+            "channels": [{
+                "id": lounge, "server_id": server, "limited": false, "role_ids": [], "category_id": null, "name": "Lounge",
+                "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
+            }],
+            "members": [],
+        }))
+        .unwrap();
+        st.server_details.insert(server, detail);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, lounge, anna, "kommt wer?", &[]));
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].title, "Anna · Chat in Lounge");
+        assert_eq!(
+            notifier.targets.get(&shown[0].tag).map(|(_, p)| p.clone()),
+            Some(format!("/s/{server}/c/{lounge}#chat"))
         );
     }
 

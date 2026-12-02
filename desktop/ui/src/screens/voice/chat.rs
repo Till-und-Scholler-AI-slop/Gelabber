@@ -1,0 +1,433 @@
+//! The chat of a voice channel beside its stage (GEL-211,
+//! components/VoiceChat.tsx, useVoiceChat.ts, voiceChatState.ts): how one
+//! pass lays it out, the header's button with what is unread, and the short
+//! preview of a new message over the stage while the chat is closed. The
+//! shell draws the column itself (screens/shell.rs), the conversation is
+//! screens/chat's.
+
+use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use gelabber_i18n::chat as chat_texts;
+use gelabber_i18n::voice as texts;
+use uuid::Uuid;
+
+use crate::app::AppCtx;
+use crate::icons::{self, Icon};
+use crate::screens::layout::{self, ChatLayout};
+use crate::screens::shell::common::{self, line};
+use crate::text::{self, TextStyle};
+use crate::theme::{Theme, corner, mix};
+use crate::widgets::tooltip::{Side, Tooltip};
+use crate::widgets::{IconButton, count_badge, eased};
+
+/// `TOAST_HOLD_MS`: a preview stays as long as a toast.
+const HOLD: f64 = 6.0;
+
+/// The chat of the voice channel on the page, as one pass lays it out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plan {
+    pub channel: Uuid,
+    pub layout: ChatLayout,
+    /// The server has a chat for the channel (`State::has_voice_chat`).
+    pub offered: bool,
+    pub shown: bool,
+}
+
+fn plan_id() -> Id {
+    Id::unique("gelabber-voice-chat-plan")
+}
+
+fn ask_id() -> Id {
+    Id::unique("gelabber-voice-chat-ask")
+}
+
+fn preview_id() -> Id {
+    Id::unique("gelabber-voice-chat-preview")
+}
+
+pub fn toggle_id() -> Id {
+    Id::unique("gelabber-voice-chat-toggle")
+}
+
+/// Whether the chat shows (`chatShown`): not in Kino, and not where the
+/// server has none.
+fn shown(offered: bool, kino: bool, open: bool) -> bool {
+    offered && !kino && open
+}
+
+/// Lays the chat of `channel` out for a page `page_width` wide and keeps
+/// the result for the header's button and the toasts. A chat that was
+/// asked for (a toast, a notification) opens.
+pub fn plan(ctx: &egui::Context, app: &AppCtx, channel: Uuid, page_width: f32, kino: bool) -> Plan {
+    let chat_layout = layout::chat_layout(page_width, layout::sidebars(ctx).chat);
+    let offered = app.client.with_state(|s| s.has_voice_chat(channel));
+    let asked = ctx.data(|d| d.get_temp::<Uuid>(ask_id())) == Some(channel);
+    if asked && offered {
+        ctx.data_mut(|d| d.remove::<Uuid>(ask_id()));
+        layout::set_chat_shown(ctx, channel, chat_layout, true);
+    }
+    let plan = Plan {
+        channel,
+        layout: chat_layout,
+        offered,
+        shown: shown(offered, kino, layout::chat_shown(ctx, channel, chat_layout)),
+    };
+    ctx.data_mut(|d| d.insert_temp(plan_id(), plan));
+    if plan.shown {
+        dismiss_preview(ctx);
+    }
+    plan
+}
+
+/// The page shows no voice channel: nothing is planned, and a preview
+/// goes with the stage it lay over.
+pub fn clear(ctx: &egui::Context) {
+    if planned(ctx).is_some() {
+        ctx.data_mut(|d| d.remove::<Plan>(plan_id()));
+        dismiss_preview(ctx);
+    }
+}
+
+pub fn planned(ctx: &egui::Context) -> Option<Plan> {
+    ctx.data(|d| d.get_temp(plan_id()))
+}
+
+/// Whether the page has a chat for `channel`: its header gets the button.
+pub fn offered(ctx: &egui::Context, channel: Uuid) -> bool {
+    planned(ctx).is_some_and(|p| p.channel == channel && p.offered)
+}
+
+/// Whether the page showed the chat of `channel` in the last pass: the
+/// conversation in front, with its history and read marks.
+pub fn showing(ctx: &egui::Context, channel: Uuid) -> bool {
+    planned(ctx).is_some_and(|p| p.channel == channel && p.shown)
+}
+
+/// The voice channel on the page whose chat is closed
+/// (`viewedConversation`): its messages are announced like those of any
+/// other channel, over its stage.
+pub fn closed_on_page(ctx: &egui::Context) -> Option<Uuid> {
+    planned(ctx)
+        .filter(|p| p.offered && !p.shown)
+        .map(|p| p.channel)
+}
+
+/// The fragment of a voice channel's path that opens its chat.
+const FRAGMENT: &str = "chat";
+
+/// The voice channel's page with its chat open: where a notification of
+/// the chat's message leads.
+pub fn path(server: Uuid, channel: Uuid) -> String {
+    format!("/s/{server}/c/{channel}#{FRAGMENT}")
+}
+
+/// Whether a location's fragment asks for the chat ([`path`]).
+pub fn asked_by(fragment: &str) -> bool {
+    fragment == FRAGMENT
+}
+
+/// Opens the chat of this voice channel once its page is there
+/// (`askForVoiceChat`).
+pub fn ask(ctx: &egui::Context, channel: Uuid) {
+    ctx.data_mut(|d| d.insert_temp(ask_id(), channel));
+}
+
+/// Opens or closes the chat as this pass laid it out. Opened, its composer
+/// takes the focus as in any conversation; closed where it took the
+/// stage's place, the focus goes back to the header's button, which comes
+/// back with the stage.
+pub fn set_shown(ctx: &egui::Context, plan: Plan, shown: bool) {
+    layout::set_chat_shown(ctx, plan.channel, plan.layout, shown);
+    if plan.layout == ChatLayout::Panel && !shown {
+        ctx.memory_mut(|m| m.request_focus(toggle_id()));
+    }
+}
+
+/// The header's Chat button (`VoiceChatToggle`), ending at `right`: lit
+/// while the chat is open, with the unread badge while it is closed.
+/// Nothing where the server has no chat for the channel.
+pub fn button(ui: &mut Ui, app: &AppCtx, channel: Uuid, right: f32, mid: f32) {
+    let Some(plan) = planned(ui.ctx()).filter(|p| p.channel == channel && p.offered) else {
+        return;
+    };
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let rect = Rect::from_min_size(pos2(right - 32.0, mid - 16.0), Vec2::splat(32.0));
+    let badge = if plan.shown {
+        gelabber_client::Badge::default()
+    } else {
+        let now = chrono::Utc::now();
+        app.client.with_state(|s| s.channel_badge(channel, now))
+    };
+    let label = if plan.shown {
+        texts::chat_hide()
+    } else {
+        texts::chat_show()
+    };
+    let response = ui.interact(rect, toggle_id(), Sense::click());
+    // The name stays "Chat"; what is unread is the button's description,
+    // as the web's `aria-describedby` on its badge.
+    response.widget_info(|| {
+        let mut info =
+            egui::WidgetInfo::labeled(egui::Role::Button, true, chat_texts::voice_chat_title());
+        info.selected = Some(plan.shown);
+        info
+    });
+    common::describe_unread(ui, &response, badge);
+    let lit = plan.shown || response.hovered();
+    let fill = eased(
+        ui.ctx(),
+        toggle_id().with("fill"),
+        lit,
+        Color32::TRANSPARENT,
+        c.hover,
+    );
+    ui.painter().rect_filled(rect, corner(7.0), fill);
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect, 7.0, &theme);
+    }
+    icons::paint_centered(
+        ui.painter(),
+        Icon::Chat,
+        rect,
+        18.0,
+        if lit { c.text } else { c.muted },
+    );
+    // `.voice-chat-toggle-badge`: the count over the top right corner,
+    // ringed in the header's colour; a dot inside it.
+    if badge.count > 0 {
+        count_badge(
+            ui.painter(),
+            ui,
+            pos2(rect.right() + 4.0, rect.top() - 4.0 + 18.0),
+            u32::try_from(badge.count).unwrap_or(u32::MAX),
+            Some(c.bg),
+        );
+    } else if badge.dot {
+        let center = pos2(rect.right() - 2.0 - 4.0, rect.top() + 2.0 + 4.0);
+        ui.painter().circle_filled(center, 4.0 + 2.0, c.bg);
+        ui.painter().circle_filled(center, 4.0, c.accent);
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    Tooltip::new(label).on_hover(&response, Side::Below);
+    if response.clicked() {
+        set_shown(ui.ctx(), plan, !plan.shown);
+    }
+}
+
+/// A new message of the closed chat (`ChatPreview`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview {
+    pub channel: Uuid,
+    pub author: String,
+    pub avatar: Option<String>,
+    pub text: String,
+    pub mentioned: bool,
+}
+
+/// Shows `preview` over the stage until `now + HOLD`; a newer one takes
+/// its place and counts anew.
+pub fn show_preview(ctx: &egui::Context, preview: Preview, now: f64) {
+    ctx.data_mut(|d| d.insert_temp(preview_id(), (preview, now + HOLD)));
+}
+
+pub fn dismiss_preview(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<(Preview, f64)>(preview_id()));
+}
+
+/// The preview on screen at `now` for `channel`, if any.
+pub fn preview_at(ctx: &egui::Context, channel: Uuid, now: f64) -> Option<Preview> {
+    let (preview, until) = ctx.data(|d| d.get_temp::<(Preview, f64)>(preview_id()))?;
+    if until <= now {
+        dismiss_preview(ctx);
+        return None;
+    }
+    (preview.channel == channel).then_some(preview)
+}
+
+const WHO: TextStyle = text::UI.weight(600.0);
+
+/// Draws the preview over the top left corner of `stage`, `top` under its
+/// upper edge (`.voice-chat-preview`): the stage's header, or Kino's bar,
+/// stay clear. A click opens the chat.
+pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) {
+    let ctx = ui.ctx().clone();
+    let Some(plan) = planned(&ctx).filter(|p| p.offered && !p.shown) else {
+        return;
+    };
+    let now = ctx.input(|i| i.time);
+    let Some(preview) = preview_at(&ctx, plan.channel, now) else {
+        return;
+    };
+    let theme = Theme::of(&ctx);
+    let c = theme.c;
+    let width = 320.0_f32.min(stage.width() - 2.0 * left);
+    let height = 2.0 + 24.0 + WHO.line_px() + 2.0 + 21.0;
+    let rect = Rect::from_min_size(
+        pos2(stage.left() + left, stage.top() + top),
+        Vec2::new(width, height),
+    );
+    let card = ui.interact(rect, preview_id().with("card"), Sense::click());
+    card.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            if preview.mentioned {
+                texts::chat_preview_mentioned_label(&preview.author, &preview.text)
+            } else {
+                texts::chat_preview_label(&preview.author, &preview.text)
+            },
+        )
+    });
+    let hover = ui.rect_contains_pointer(rect);
+    if hover {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let fill = if hover {
+        mix(c.elevated, c.text, 0.08)
+    } else {
+        c.elevated
+    };
+    let painter = ui.painter().clone();
+    painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
+    painter.rect(
+        rect,
+        corner(theme.radius.lg),
+        fill,
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
+    );
+    let avatar = Rect::from_min_size(rect.min + Vec2::splat(13.0), Vec2::splat(32.0));
+    common::avatar(
+        ui,
+        app.images,
+        avatar,
+        &preview.author,
+        preview.avatar.as_deref(),
+        12.0,
+        1.0,
+        fill,
+    );
+    let x = avatar.right() + 12.0;
+    let max = rect.right() - 41.0 - x;
+    let mut y = rect.top() + 13.0;
+    let who = line(ui, &preview.author, WHO, c.text, max);
+    who.paint(&painter, pos2(x, y));
+    if preview.mentioned {
+        line(
+            ui,
+            &format!(" {}", texts::chat_preview_mentioned()),
+            text::UI.weight(400.0),
+            c.muted,
+            (max - who.width()).max(0.0),
+        )
+        .paint(&painter, pos2(x + who.width(), y));
+    }
+    y += WHO.line_px() + 2.0;
+    line(ui, &preview.text, text::BODY, c.muted, max).paint(&painter, pos2(x, y));
+    let close = Rect::from_min_size(
+        pos2(rect.right() - 6.0 - 28.0, rect.top() + 6.0),
+        Vec2::splat(28.0),
+    );
+    if ui
+        .add(
+            IconButton::new(Icon::Close, texts::chat_preview_close())
+                .size(28.0)
+                .icon_size(14.0)
+                .at(close),
+        )
+        .clicked()
+    {
+        dismiss_preview(&ctx);
+    } else if card.clicked() {
+        dismiss_preview(&ctx);
+        set_shown(&ctx, plan, true);
+    }
+    // Gone by itself once its time is up.
+    if let Some((_, until)) = ctx.data(|d| d.get_temp::<(Preview, f64)>(preview_id())) {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.0)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn preview(channel: Uuid, text: &str) -> Preview {
+        Preview {
+            channel,
+            author: "Ada".into(),
+            avatar: None,
+            text: text.into(),
+            mentioned: false,
+        }
+    }
+
+    #[test]
+    fn a_chat_shows_only_where_the_server_has_one_and_not_in_kino() {
+        assert!(shown(true, false, true));
+        assert!(!shown(true, false, false));
+        // Kino hides everything but the stage.
+        assert!(!shown(true, true, true));
+        // A v0.15 server has no chat for a voice channel.
+        assert!(!shown(false, false, true));
+    }
+
+    #[test]
+    fn a_preview_stays_as_long_as_a_toast_and_counts_from_the_newest() {
+        let ctx = egui::Context::default();
+        let lobby = Uuid::from_u128(1);
+        show_preview(&ctx, preview(lobby, "Hallo"), 10.0);
+        assert_eq!(
+            preview_at(&ctx, lobby, 10.0 + HOLD - 0.01),
+            Some(preview(lobby, "Hallo"))
+        );
+        show_preview(&ctx, preview(lobby, "Noch da?"), 15.0);
+        assert_eq!(
+            preview_at(&ctx, lobby, 15.0 + HOLD - 0.01).map(|p| p.text),
+            Some("Noch da?".into())
+        );
+        assert_eq!(preview_at(&ctx, lobby, 15.0 + HOLD), None);
+        // Gone for good, not only out of sight.
+        assert_eq!(preview_at(&ctx, lobby, 15.0), None);
+    }
+
+    #[test]
+    fn a_preview_is_for_its_own_channel() {
+        let ctx = egui::Context::default();
+        show_preview(&ctx, preview(Uuid::from_u128(1), "Hallo"), 0.0);
+        assert_eq!(preview_at(&ctx, Uuid::from_u128(2), 1.0), None);
+    }
+
+    #[test]
+    fn a_chat_that_was_asked_for_opens_once_and_the_closed_one_is_not_in_front() {
+        let ctx = egui::Context::default();
+        let lobby = Uuid::from_u128(1);
+        let stored = |shown| {
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    plan_id(),
+                    Plan {
+                        channel: lobby,
+                        layout: ChatLayout::Panel,
+                        offered: true,
+                        shown,
+                    },
+                )
+            })
+        };
+        stored(false);
+        assert_eq!(closed_on_page(&ctx), Some(lobby));
+        assert!(!showing(&ctx, lobby));
+        stored(true);
+        assert_eq!(closed_on_page(&ctx), None);
+        assert!(showing(&ctx, lobby));
+        assert!(!showing(&ctx, Uuid::from_u128(2)));
+        // Leaving the page: nothing is in front, a preview goes.
+        show_preview(&ctx, preview(lobby, "Hallo"), 0.0);
+        clear(&ctx);
+        assert!(!showing(&ctx, lobby));
+        assert_eq!(preview_at(&ctx, lobby, 1.0), None);
+    }
+}
