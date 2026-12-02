@@ -128,6 +128,93 @@ fn listed(snap: &Value, user: &str) -> Option<String> {
         .map(|entry| entry["st"].as_str().unwrap().to_owned())
 }
 
+/// Ada's second server, "Zwei"; with a member, they are invited and join
+/// (GEL-164: presence on a server the member has not opened).
+async fn second_server(owner: &mut Client, member: Option<&mut Client>) -> Uuid {
+    let res = owner
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Zwei" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let server = res.body["id"].as_str().unwrap().parse().unwrap();
+    if let Some(member) = member {
+        invite_and_join(owner, member, server).await;
+    }
+    server
+}
+
+/// `owner` invites `member` to `server`, who joins.
+async fn invite_and_join(owner: &mut Client, member: &mut Client, server: Uuid) {
+    let res = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let code = res.body["code"].as_str().unwrap().to_owned();
+    let res = member
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+/// A `p` frame about `user` on `server` with status `st`.
+fn presence_on<'a>(server: Uuid, user: &'a str, st: &'a str) -> impl Fn(&Value) -> bool + 'a {
+    move |f: &Value| {
+        f["op"] == "p" && f["s"] == server.to_string() && f["u"] == user && f["st"] == st
+    }
+}
+
+/// Whether `user` is in the server's presence set, shown or not.
+async fn in_set(server: Uuid, user: &str) -> bool {
+    redis::cmd("SISMEMBER")
+        .arg(format!("{REDIS_PREFIX}p:s:{server}"))
+        .arg(user)
+        .query_async(&mut redis().await)
+        .await
+        .unwrap()
+}
+
+/// Waits until `user` is in the server's presence set, 5 s at most.
+async fn until_in_set(server: Uuid, user: &str) {
+    let start = std::time::Instant::now();
+    while !in_set(server, user).await {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{user} not in the presence set of {server}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Waits until `user` has no status left: the server let their last
+/// socket go.
+async fn until_gone(user: &str) {
+    let key = format!("{REDIS_PREFIX}p:u:{user}");
+    let mut conn = redis().await;
+    let start = std::time::Instant::now();
+    loop {
+        let exists: i64 = redis::cmd("EXISTS")
+            .arg(&key)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        if exists == 0 {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "socket not dropped"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[sqlx::test]
 async fn others_see_the_mode_and_the_own_sockets_hear_it(pool: PgPool) {
     let World {
@@ -740,4 +827,200 @@ async fn an_invisible_member_is_shown_only_while_named(pool: PgPool) {
     // Named again, Bob is shown again.
     let edited = edit(&mut owner, &id, &named).await;
     assert_eq!(edited["mentions"], json!([bob]));
+}
+
+/// A member whose client shows another server is online on this one too
+/// (GEL-164).
+#[sqlx::test]
+async fn a_member_is_online_on_a_server_they_have_not_opened(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        server,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = member.user_id().to_owned();
+    let b = second_server(&mut owner, Some(&mut member)).await;
+    let addr = serve(pool).await;
+    let mut bob_ws = connect(addr, &member).await;
+    watch(&mut bob_ws, server).await;
+    let mut ada_ws = connect(addr, &owner).await;
+    assert_eq!(
+        listed(&watch(&mut ada_ws, b).await, &bob).as_deref(),
+        Some("o")
+    );
+}
+
+/// A client that subscribes to nothing (the DM page after a restart) is
+/// online on every server of the account (GEL-164).
+#[sqlx::test]
+async fn a_socket_that_subscribes_to_nothing_is_online_on_every_server(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        server,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = member.user_id().to_owned();
+    let b = second_server(&mut owner, Some(&mut member)).await;
+    let addr = serve(pool).await;
+    let mut ada_a = connect(addr, &owner).await;
+    watch(&mut ada_a, server).await;
+    let mut ada_b = connect(addr, &owner).await;
+    watch(&mut ada_b, b).await;
+
+    let _bob_ws = connect(addr, &member).await;
+    until_skipping(&mut ada_a, presence_on(server, &bob, "o")).await;
+    until_skipping(&mut ada_b, presence_on(b, &bob, "o")).await;
+    let mut late = connect(addr, &owner).await;
+    assert_eq!(
+        listed(&watch(&mut late, b).await, &bob).as_deref(),
+        Some("o")
+    );
+}
+
+/// The last socket of a member who opened no server goes offline on every
+/// server they were shown on, and leaves none of the sets behind.
+#[sqlx::test]
+async fn the_last_socket_closing_goes_offline_on_every_server(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        server,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = member.user_id().to_owned();
+    let b = second_server(&mut owner, Some(&mut member)).await;
+    let addr = serve(pool).await;
+    let mut ada_a = connect(addr, &owner).await;
+    watch(&mut ada_a, server).await;
+    let mut ada_b = connect(addr, &owner).await;
+    watch(&mut ada_b, b).await;
+    let mut bob_ws = connect(addr, &member).await;
+    until_skipping(&mut ada_a, presence_on(server, &bob, "o")).await;
+    until_skipping(&mut ada_b, presence_on(b, &bob, "o")).await;
+
+    bob_ws.close(None).await.ok();
+    drop(bob_ws);
+    until_skipping(&mut ada_a, presence_on(server, &bob, "x")).await;
+    until_skipping(&mut ada_b, presence_on(b, &bob, "x")).await;
+    assert!(!in_set(b, &bob).await);
+    assert!(!in_set(server, &bob).await);
+}
+
+/// Idle, Do not disturb and Invisible show on a server the member has not
+/// opened as on one they have (#590, GEL-164).
+#[sqlx::test]
+async fn manual_modes_show_on_servers_the_member_has_not_opened(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = member.user_id().to_owned();
+    let b = second_server(&mut owner, Some(&mut member)).await;
+    let addr = serve(pool).await;
+    let mut ada_ws = connect(addr, &owner).await;
+    watch(&mut ada_ws, b).await;
+    let mut bob_ws = connect(addr, &member).await;
+    until_skipping(&mut ada_ws, presence_on(b, &bob, "o")).await;
+
+    send(&mut bob_ws, json!({ "op": "p", "st": "i" })).await;
+    until_skipping(&mut ada_ws, presence_on(b, &bob, "i")).await;
+    send(&mut bob_ws, json!({ "op": "p" })).await;
+    until_skipping(&mut ada_ws, presence_on(b, &bob, "o")).await;
+    set_mode(&mut member, json!({ "mode": "dnd" })).await;
+    until_skipping(&mut ada_ws, presence_on(b, &bob, "d")).await;
+    set_mode(&mut member, json!({ "mode": "invisible" })).await;
+    until_skipping(&mut ada_ws, presence_on(b, &bob, "x")).await;
+    let mut late = connect(addr, &owner).await;
+    assert_eq!(listed(&watch(&mut late, b).await, &bob), None);
+    set_mode(&mut member, json!({ "mode": "auto" })).await;
+    until_skipping(&mut ada_ws, presence_on(b, &bob, "o")).await;
+}
+
+/// An invisible member is announced on every server, but nobody hears of
+/// it: not when they connect, not in a snapshot, not when they leave.
+#[sqlx::test]
+async fn an_invisible_member_connects_unseen_on_every_server(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = member.user_id().to_owned();
+    let b = second_server(&mut owner, Some(&mut member)).await;
+    set_mode(&mut member, json!({ "mode": "invisible" })).await;
+    let addr = serve(pool).await;
+    let mut ada_ws = connect(addr, &owner).await;
+    watch(&mut ada_ws, b).await;
+    let mut bob_ws = connect(addr, &member).await;
+    // Connected and in the set, shown to nobody.
+    until_in_set(b, &bob).await;
+    // Ada's own change comes after anything Bob's connect sent.
+    set_mode(&mut owner, json!({ "mode": "dnd" })).await;
+    let (_, skipped) = until_skipping(&mut ada_ws, |f| f["op"] == "pm").await;
+    assert!(
+        skipped.iter().all(|f| !presence_of(&bob)(f)),
+        "Bob's connect was announced: {skipped:?}"
+    );
+    let mut late = connect(addr, &owner).await;
+    assert_eq!(listed(&watch(&mut late, b).await, &bob), None);
+
+    bob_ws.close(None).await.ok();
+    drop(bob_ws);
+    until_gone(&bob).await;
+    set_mode(&mut owner, json!({ "mode": "auto" })).await;
+    let (_, skipped) = until_skipping(&mut ada_ws, |f| f["op"] == "pm").await;
+    assert!(
+        skipped.iter().all(|f| !presence_of(&bob)(f)),
+        "Bob's leaving was announced: {skipped:?}"
+    );
+}
+
+/// A leave under way when the member connects: the connect waits for the
+/// membership row, so once the leave cleared the member's presence there,
+/// the connect cannot put it back (GEL-164).
+#[sqlx::test]
+async fn a_removal_under_way_is_not_undone_by_a_connect(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        server,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = member.user_id().to_owned();
+    let bob_id: Uuid = bob.parse().unwrap();
+    let b = second_server(&mut owner, Some(&mut member)).await;
+    let state = ws_state(pool.clone());
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada_ws = connect(addr, &owner).await;
+    watch(&mut ada_ws, server).await;
+    // A leave of `b` under way (`leave_server`): the row is gone, not yet
+    // committed.
+    let mut leave = pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2")
+        .bind(b)
+        .bind(bob_id)
+        .execute(&mut *leave)
+        .await
+        .unwrap();
+
+    let _bob_ws = connect(addr, &member).await;
+    let heard = tokio::spawn({
+        let bob = bob.clone();
+        async move {
+            until_skipping(&mut ada_ws, presence_on(server, &bob, "o")).await;
+        }
+    });
+    // Bob's announce waits for the row.
+    common::lock_waiters(&pool, 1, || heard.is_finished()).await;
+    state
+        .gateway
+        .forget_server_presence(&[bob_id], b)
+        .await
+        .unwrap();
+    leave.commit().await.unwrap();
+    heard.await.unwrap();
+    assert!(!in_set(b, &bob).await);
 }
