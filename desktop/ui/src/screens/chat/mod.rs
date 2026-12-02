@@ -1356,9 +1356,10 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             &ctx,
             ("reaction", id),
             texts::reactions_pick(),
+            me,
             &mut chat.picker,
         ) {
-            Some(Some(emoji)) => {
+            Some(emoji::PickerEvent::Picked { emoji, .. }) => {
                 let pane = chat.panes.entry(channel).or_default();
                 pane.picker = None;
                 let add = !client
@@ -1367,7 +1368,7 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                 client.set_reaction(id, &emoji, add);
                 chat.picker = Default::default();
             }
-            Some(None) => {
+            Some(emoji::PickerEvent::Closed) => {
                 chat.panes.entry(channel).or_default().picker = None;
                 chat.picker = Default::default();
             }
@@ -1381,15 +1382,16 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             &ctx,
             ("composer", channel),
             texts::composer_insert_emoji(),
+            me,
             &mut chat.picker,
         ) {
-            Some(Some(emoji)) => {
+            Some(emoji::PickerEvent::Picked { emoji, .. }) => {
                 let composer = chat.composers.entry(channel).or_default();
                 composer.emoji_open = false;
                 composer.insert(&emoji);
                 chat.picker = Default::default();
             }
-            Some(None) => {
+            Some(emoji::PickerEvent::Closed) => {
                 chat.composers.entry(channel).or_default().emoji_open = false;
                 chat.picker = Default::default();
             }

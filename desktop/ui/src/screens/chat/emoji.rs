@@ -1,14 +1,19 @@
 //! The emoji picker (components/EmojiPicker.tsx in a wide `Modal`):
-//! search, category, the 8-column grid of 80 at a time, "Weitere Emojis
-//! anzeigen". The data is web/src/messages/emoji-data.json; in English the
+//! search, category, "Häufig verwendet" (emoji_usage.rs), the 8-column
+//! grid of 80 at a time, "Weitere Emojis anzeigen". Arrow keys move over
+//! both parts (components/emojiGrid.ts), Enter picks, Shift keeps it open. The data is web/src/messages/emoji-data.json; in English the
 //! names, search words and categories come from emoji-names.en.json
 //! (components/emojiNames.ts), German where it has no entry.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
 use gelabber_i18n::{Locale, emoji as texts};
 use serde_json::Value;
+use uuid::Uuid;
+
+use super::emoji_usage;
 
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
@@ -27,6 +32,8 @@ struct Data {
     cldr: String,
     groups: Vec<String>,
     entries: Vec<Entry>,
+    /// Emoji → position in `entries`.
+    index: HashMap<String, usize>,
 }
 
 /// The picker's data in the interface's language. The entries and groups
@@ -87,12 +94,35 @@ fn load(names: &Value) -> Data {
             group,
         });
     }
+    let index = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.emoji.clone(), i))
+        .collect();
     Data {
+        index,
         version: raw["version"].as_str().unwrap_or_default().to_owned(),
         cldr: raw["cldr"].as_str().unwrap_or_default().to_owned(),
         groups,
         entries,
     }
+}
+
+/// The emoji's name in the interface's language, if the data knows it.
+pub(super) fn label_of(emoji: &str) -> Option<&'static str> {
+    let d = data();
+    d.index.get(emoji).map(|&i| d.entries[i].label.as_str())
+}
+
+/// What the picker asks for after a frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PickerEvent {
+    /// `keep_open`: picked with Shift held, the caller leaves it open.
+    Picked {
+        emoji: String,
+        keep_open: bool,
+    },
+    Closed,
 }
 
 #[derive(Default)]
@@ -104,6 +134,68 @@ pub struct PickerState {
     mounted: bool,
     /// Which entries the fonts here can draw, checked once.
     drawable: Vec<bool>,
+    /// The frequently used emoji, taken once when the picker opens: with
+    /// Shift it stays open, and a section that reordered under the pointer
+    /// would send the next click to another emoji.
+    frequent: Option<Vec<String>>,
+    /// The focused cell, counted across both sections; `None`: the search
+    /// field.
+    active: Option<usize>,
+}
+
+/// Where an arrow key moves the focused cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    To(usize),
+    /// Up out of the first row: back to the search field.
+    Search,
+    Stay,
+}
+
+/// `gridStep` (components/emojiGrid.ts): cells are numbered across
+/// `sections` (cells per section, in order); each section starts a new row
+/// and fills rows of `cols`, its last row may be short. Up or down goes to
+/// the same column of the next row, or to its last cell when that row is
+/// shorter.
+fn grid_step(key: egui::Key, index: usize, sections: &[usize], cols: usize) -> Step {
+    let total: usize = sections.iter().sum();
+    if index >= total || cols == 0 {
+        return Step::Stay;
+    }
+    match key {
+        egui::Key::ArrowLeft if index > 0 => Step::To(index - 1),
+        egui::Key::ArrowRight if index + 1 < total => Step::To(index + 1),
+        egui::Key::ArrowUp | egui::Key::ArrowDown => {
+            // Every row as its first cell and its length; an empty section
+            // has none.
+            let mut rows = Vec::new();
+            let mut start = 0;
+            for &size in sections {
+                for offset in (0..size).step_by(cols) {
+                    rows.push((start + offset, cols.min(size - offset)));
+                }
+                start += size;
+            }
+            let Some(row) = rows
+                .iter()
+                .position(|&(first, len)| (first..first + len).contains(&index))
+            else {
+                return Step::Stay;
+            };
+            let column = index - rows[row].0;
+            let target = if key == egui::Key::ArrowUp {
+                row.checked_sub(1)
+            } else {
+                Some(row + 1)
+            };
+            match target.and_then(|t| rows.get(t)) {
+                Some(&(first, len)) => Step::To(first + column.min(len - 1)),
+                None if key == egui::Key::ArrowUp => Step::Search,
+                None => Step::Stay,
+            }
+        }
+        _ => Step::Stay,
+    }
 }
 
 /// Emoji newer than the system font draws as boxes: those stay out.
@@ -122,19 +214,37 @@ fn drawable(ui: &Ui, emoji: &str) -> bool {
 const LABEL: TextStyle = TextStyle::new(14.0, 500.0, 20.0 / 14.0);
 const INPUT: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
 
-/// Shows the picker; `Some(Some(e))` picked, `Some(None)` closed.
+/// Enter (`Some(false)`) or Shift+Enter (`Some(true)`), consumed.
+fn consume_enter(input: &mut egui::InputState) -> Option<bool> {
+    // Shift first: the plain pattern would match Shift+Enter too.
+    if input.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter) {
+        Some(true)
+    } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Shows the picker for the account `me` (whose frequently used emoji it
+/// shows); the caller counts the use, the picker does not.
 pub fn show(
     ctx: &egui::Context,
     id: impl std::hash::Hash + std::fmt::Debug + Copy,
     title: &str,
+    me: Uuid,
     state: &mut PickerState,
-) -> Option<Option<String>> {
+) -> Option<PickerEvent> {
     let theme = Theme::of(ctx);
     let c = theme.c;
     if state.limit == 0 {
         state.limit = 80;
     }
-    let mut picked = None;
+    let ranked = state
+        .frequent
+        .get_or_insert_with(|| emoji_usage::ranked(ctx, me, None, emoji_usage::FREQUENT_MAX))
+        .clone();
+    let mut picked: Option<(String, bool)> = None;
     let output = Modal::new(("emoji", id), title)
         .width(ModalWidth::Wide)
         .show(
@@ -145,6 +255,40 @@ pub fn show(
                 ui.spacing_mut().item_spacing.y = 12.0;
                 crate::text::label(ui, texts::picker_search(), LABEL, c.text);
                 let input_id = egui::Id::unique(("gelabber-emoji-search", id));
+                // The keys are read before the search field is shown, so it
+                // does not also take them; they act once the cells are known.
+                let focused = ui.memory(|m| m.focused());
+                if focused.is_some() && state.active.is_some() {
+                    // Another control took the keyboard (Tab, a click).
+                    state.active = None;
+                }
+                let (mut search_down, mut search_enter) = (false, None);
+                let (mut grid_keys, mut grid_enter) = (Vec::new(), None);
+                if focused == Some(input_id) {
+                    ui.input_mut(|i| {
+                        search_down = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+                        search_enter = consume_enter(i);
+                    });
+                } else if state.active.is_some() && focused.is_none() {
+                    ui.input_mut(|i| {
+                        for key in [
+                            egui::Key::ArrowLeft,
+                            egui::Key::ArrowRight,
+                            egui::Key::ArrowUp,
+                            egui::Key::ArrowDown,
+                        ] {
+                            if i.consume_key(egui::Modifiers::NONE, key) {
+                                grid_keys.push(key);
+                            }
+                        }
+                        grid_enter = consume_enter(i);
+                    });
+                }
+                if search_down || !grid_keys.is_empty() {
+                    // The arrows are the picker's: egui would also move the
+                    // keyboard to the next widget that way at the frame's end.
+                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                }
                 let (r, _) = ui.allocate_exact_size(vec2(width, 39.0), Sense::hover());
                 let search_focused = ui.memory(|m| m.has_focus(input_id));
                 crate::widgets::field_box(ui.painter(), r, &theme, search_focused, false);
@@ -173,6 +317,7 @@ pub fn show(
                 }
                 if state.query != before {
                     state.limit = 80;
+                    state.active = None;
                 }
                 crate::text::label(ui, texts::picker_group(), LABEL, c.text);
                 let (sel, _) = ui.allocate_exact_size(vec2(width, 37.0), Sense::hover());
@@ -223,6 +368,7 @@ pub fn show(
                         state.group = g;
                         state.limit = 80;
                         state.group_open = false;
+                        state.active = None;
                     }
                 }
                 if state.drawable.len() != d.entries.len() {
@@ -253,48 +399,128 @@ pub fn show(
                 let cols = 8usize;
                 let cell = vec2((width - 7.0 * 4.0) / cols as f32, 44.0);
                 let shown = &matches[..matches.len().min(state.limit)];
-                let rows = shown.len().div_ceil(cols);
-                let grid_h = rows as f32 * 44.0 + rows.saturating_sub(1) as f32 * 4.0;
+                // Only emoji the data knows and this device draws: a history
+                // from older data or another emoji font leaves no empty box.
+                // A search or a category asks for something else.
+                let frequent: Vec<&Entry> =
+                    if state.query.trim().is_empty() && state.group.is_none() {
+                        ranked
+                            .iter()
+                            .filter_map(|e| d.index.get(e))
+                            .filter(|&&i| state.drawable.get(i).copied().unwrap_or(false))
+                            .map(|&i| &d.entries[i])
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                let cells: Vec<&Entry> = frequent.iter().chain(shown).copied().collect();
+                // The keys read above, now that the cells are known.
+                state.active = state.active.filter(|&i| i < cells.len());
+                let mut scroll_to = None;
+                if search_down && !cells.is_empty() {
+                    state.active = Some(0);
+                    scroll_to = Some(0);
+                    ui.memory_mut(|m| m.surrender_focus(input_id));
+                }
+                if let (Some(shift), Some(first)) = (search_enter, cells.first()) {
+                    picked = Some((first.emoji.clone(), shift));
+                }
+                for key in grid_keys {
+                    let Some(at) = state.active else { break };
+                    match grid_step(key, at, &[frequent.len(), shown.len()], cols) {
+                        Step::To(n) => {
+                            state.active = Some(n);
+                            scroll_to = Some(n);
+                        }
+                        Step::Search => {
+                            state.active = None;
+                            ui.memory_mut(|m| m.request_focus(input_id));
+                        }
+                        Step::Stay => {}
+                    }
+                }
+                if let (Some(shift), Some(at)) = (grid_enter, state.active) {
+                    picked = Some((cells[at].emoji.clone(), shift));
+                }
+                let rows_h = |n: usize| {
+                    let rows = n.div_ceil(cols);
+                    rows as f32 * 44.0 + rows.saturating_sub(1) as f32 * 4.0
+                };
                 let max_h = (ctx.content_rect().height() * 0.4).floor();
+                let cell_id = egui::Id::unique(("gelabber-emoji", id));
+                let active = state.active;
                 egui::ScrollArea::vertical()
                     .id_salt(("gelabber-emoji-grid", id))
                     .max_height(max_h)
                     .auto_shrink([false, true])
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
-                        let (grid, _) = ui.allocate_exact_size(vec2(width, grid_h), Sense::hover());
-                        for (i, e) in shown.iter().enumerate() {
-                            let col = (i % cols) as f32;
-                            let row = (i / cols) as f32;
-                            let r = Rect::from_min_size(
-                                pos2(grid.left() + col * (cell.x + 4.0), grid.top() + row * 48.0),
-                                cell,
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let mut section = |ui: &mut Ui, part: &[&Entry], first: usize| {
+                            let (grid, _) = ui.allocate_exact_size(
+                                vec2(width, rows_h(part.len())),
+                                Sense::hover(),
                             );
-                            if !ui.is_rect_visible(r) {
-                                continue;
+                            for (i, e) in part.iter().enumerate() {
+                                let n = first + i;
+                                let col = (i % cols) as f32;
+                                let row = (i / cols) as f32;
+                                let r = Rect::from_min_size(
+                                    pos2(
+                                        grid.left() + col * (cell.x + 4.0),
+                                        grid.top() + row * 48.0,
+                                    ),
+                                    cell,
+                                );
+                                if scroll_to == Some(n) {
+                                    ui.scroll_to_rect(r, None);
+                                }
+                                if !ui.is_rect_visible(r) {
+                                    continue;
+                                }
+                                // An emoji can be in both sections.
+                                let resp = ui.interact(r, cell_id.with(n), Sense::click());
+                                resp.widget_info(|| {
+                                    egui::WidgetInfo::labeled(egui::Role::Button, true, &e.label)
+                                });
+                                if resp.hovered() {
+                                    let fill = if theme.is_dark() { c.surface } else { c.panel };
+                                    ui.painter().rect_filled(r, corner(4.0), fill);
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                let glyph = Block::single(
+                                    ui,
+                                    &e.emoji,
+                                    TextStyle::new(24.0, 400.0, 32.0 / 24.0),
+                                    c.text,
+                                );
+                                glyph.paint(ui.painter(), r.center() - glyph.size() / 2.0);
+                                if active == Some(n) {
+                                    crate::widgets::focus_ring_edge(ui.painter(), r, 4.0, &theme);
+                                }
+                                let resp = resp.on_hover_text(&e.label);
+                                if resp.clicked() {
+                                    picked = Some((e.emoji.clone(), clicked_with_shift(ui)));
+                                }
                             }
-                            let resp = ui.interact(
-                                r,
-                                egui::Id::unique(("gelabber-emoji", id, i)),
-                                Sense::click(),
-                            );
-                            if resp.hovered() {
-                                let fill = if theme.is_dark() { c.surface } else { c.panel };
-                                ui.painter().rect_filled(r, corner(4.0), fill);
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                            }
-                            let glyph = Block::single(
+                        };
+                        if !frequent.is_empty() {
+                            let heading = crate::text::label(
                                 ui,
-                                &e.emoji,
-                                TextStyle::new(24.0, 400.0, 32.0 / 24.0),
-                                c.text,
+                                texts::picker_frequent(),
+                                TextStyle::new(12.0, 500.0, 16.0 / 12.0),
+                                c.muted,
                             );
-                            glyph.paint(ui.painter(), r.center() - glyph.size() / 2.0);
-                            let resp = resp.on_hover_text(&e.label);
-                            if resp.clicked() {
-                                picked = Some(e.emoji.clone());
-                            }
+                            crate::widgets::announce(
+                                &heading,
+                                egui::Role::Heading,
+                                texts::picker_frequent(),
+                            );
+                            ui.add_space(8.0);
+                            section(ui, &frequent, 0);
+                            ui.add_space(8.0);
                         }
+                        section(ui, shown, frequent.len());
                     });
                 if matches.len() > state.limit {
                     let label = Block::single(
@@ -342,20 +568,260 @@ pub fn show(
             },
             None,
         );
-    if let Some(e) = picked {
-        return Some(Some(e));
+    if let Some((emoji, keep_open)) = picked {
+        return Some(PickerEvent::Picked { emoji, keep_open });
     }
     if output.close_requested && !state.group_open {
-        return Some(None);
+        return Some(PickerEvent::Closed);
     }
     None
 }
 
+/// Whether the click that ended in this frame had Shift held: from the
+/// release itself, which carries the modifiers of that moment; the
+/// frame's modifiers may already have moved on.
+fn clicked_with_shift(ui: &Ui) -> bool {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                    ..
+                } => Some(modifiers.shift),
+                _ => None,
+            })
+            .unwrap_or(i.modifiers.shift)
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use egui::{Key, Modifiers};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
     use gelabber_i18n::{Locale, on_this_thread};
+    use uuid::Uuid;
 
-    use super::data;
+    use super::*;
+
+    type Picker = (PickerState, Vec<PickerEvent>);
+
+    /// The picker as the composer opens it, every emoji drawable (CI has
+    /// no colour emoji font, and the real check would hide most cells).
+    fn picker(frequent: &[&str], query: &str) -> Harness<'static, Picker> {
+        let state = PickerState {
+            query: query.to_owned(),
+            drawable: vec![true; data().entries.len()],
+            frequent: Some(frequent.iter().map(|e| (*e).to_owned()).collect()),
+            ..PickerState::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            // Every emoji counts as drawable here, also those this
+            // machine's emoji font lacks.
+            .allow_missing_glyphs()
+            .build_ui_state(
+                |ui, (state, events): &mut Picker| {
+                    crate::fonts::install(ui.ctx());
+                    crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                    let ctx = ui.ctx().clone();
+                    if let Some(event) =
+                        show(&ctx, "test", "Emoji einfügen", Uuid::from_u128(1), state)
+                    {
+                        events.push(event);
+                    }
+                },
+                (state, Vec::new()),
+            );
+        harness.run();
+        harness
+    }
+
+    fn press(harness: &mut Harness<'static, Picker>, keys: &[Key]) {
+        for key in keys {
+            harness.key_press(*key);
+            harness.run();
+        }
+    }
+
+    fn picked(emoji: &str, keep_open: bool) -> PickerEvent {
+        PickerEvent::Picked {
+            emoji: emoji.to_owned(),
+            keep_open,
+        }
+    }
+
+    #[test]
+    fn grid_steps_by_rows_across_both_sections() {
+        use Step::{Search, Stay, To};
+        let table = [
+            (&[3, 20][..], Key::ArrowDown, 1, To(4)),
+            (&[3, 20], Key::ArrowDown, 2, To(5)),
+            (&[3, 20], Key::ArrowUp, 10, To(2)),
+            (&[3, 20], Key::ArrowUp, 3, To(0)),
+            (&[3, 20], Key::ArrowUp, 0, Search),
+            (&[3, 20], Key::ArrowDown, 18, To(22)),
+            (&[3, 20], Key::ArrowDown, 20, Stay),
+            (&[3, 20], Key::ArrowRight, 2, To(3)),
+            (&[3, 20], Key::ArrowRight, 22, Stay),
+            (&[3, 20], Key::ArrowLeft, 3, To(2)),
+            (&[3, 20], Key::ArrowLeft, 0, Stay),
+            (&[0, 20], Key::ArrowUp, 5, Search),
+            (&[0, 20], Key::ArrowDown, 5, To(13)),
+            (&[3, 20], Key::Enter, 1, Stay),
+            (&[0, 0], Key::ArrowDown, 0, Stay),
+        ];
+        for (sections, key, index, step) in table {
+            assert_eq!(
+                grid_step(key, index, sections, 8),
+                step,
+                "{sections:?} {key:?} {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_user_has_no_section() {
+        let _german = on_this_thread(Locale::De);
+        let harness = picker(&[], "");
+        assert!(harness.query_by_label("Häufig verwendet").is_none());
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::Button, "grinsendes Gesicht")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn the_section_comes_first_in_the_order_given() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&["🎉", "👍"], "");
+        assert!(harness.query_by_label("Häufig verwendet").is_some());
+        press(&mut harness, &[Key::ArrowDown, Key::Enter]);
+        assert_eq!(harness.state().1, [picked("🎉", false)]);
+        press(&mut harness, &[Key::ArrowRight, Key::Enter]);
+        assert_eq!(
+            harness.state().1,
+            [picked("🎉", false), picked("👍", false)]
+        );
+    }
+
+    #[test]
+    fn frequent_cells_are_known_and_drawable() {
+        let _german = on_this_thread(Locale::De);
+        let thumbs = data().index["👍"];
+        let mut harness = picker(&["nope", "👍"], "");
+        harness.state_mut().0.drawable[thumbs] = false;
+        harness.run();
+        assert!(harness.query_by_label("Häufig verwendet").is_none());
+        harness.state_mut().0.drawable[thumbs] = true;
+        harness.run();
+        assert!(harness.query_by_label("Häufig verwendet").is_some());
+        press(&mut harness, &[Key::ArrowDown, Key::Enter]);
+        press(&mut harness, &[Key::ArrowRight, Key::Enter]);
+        assert_eq!(
+            harness.state().1,
+            [picked("👍", false), picked("😀", false)]
+        );
+    }
+
+    #[test]
+    fn the_section_hides_while_filtering() {
+        let _german = on_this_thread(Locale::De);
+        let harness = picker(&["👍"], "herz");
+        assert!(harness.query_by_label("Häufig verwendet").is_none());
+    }
+
+    #[test]
+    fn arrow_keys_walk_the_grid_and_enter_picks() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&[], "");
+        press(&mut harness, &[Key::ArrowDown, Key::ArrowRight, Key::Enter]);
+        assert_eq!(harness.state().1, [picked("😃", false)]);
+        press(&mut harness, &[Key::ArrowDown, Key::Enter]);
+        assert_eq!(
+            harness.state().1,
+            [picked("😃", false), picked("🙃", false)]
+        );
+    }
+
+    #[test]
+    fn arrow_up_from_the_first_row_returns_to_the_search_field() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&[], "");
+        press(&mut harness, &[Key::ArrowDown]);
+        assert_eq!(harness.state().0.active, Some(0));
+        press(&mut harness, &[Key::ArrowUp]);
+        assert_eq!(harness.state().0.active, None);
+        let search = egui::Id::unique(("gelabber-emoji-search", "test"));
+        assert_eq!(harness.ctx.memory(|m| m.focused()), Some(search));
+    }
+
+    #[test]
+    fn shift_enter_and_shift_click_keep_the_picker_open() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&[], "");
+        press(&mut harness, &[Key::ArrowDown]);
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+        harness.run();
+        let cell = |h: &Harness<'static, Picker>| {
+            h.get_by_role_and_label(
+                egui::accesskit::Role::Button,
+                "grinsendes Gesicht mit großen Augen",
+            )
+            .click_modifiers(Modifiers::SHIFT)
+        };
+        cell(&harness);
+        harness.run();
+        harness
+            .get_by_role_and_label(
+                egui::accesskit::Role::Button,
+                "grinsendes Gesicht mit großen Augen",
+            )
+            .click();
+        harness.run();
+        assert_eq!(
+            harness.state().1,
+            [picked("😀", true), picked("😃", true), picked("😃", false)]
+        );
+    }
+
+    #[test]
+    fn enter_in_the_search_field_picks_the_first_match() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&[], "daumen hoch");
+        press(&mut harness, &[Key::Enter]);
+        assert_eq!(harness.state().1, [picked("👍", false)]);
+        let mut harness = picker(&["🎉"], "zzzzqq");
+        press(&mut harness, &[Key::Enter]);
+        assert!(harness.state().1.is_empty());
+        // With an empty search the first cell shown is the first frequent one.
+        let mut harness = picker(&["🎉"], "");
+        press(&mut harness, &[Key::Enter]);
+        assert_eq!(harness.state().1, [picked("🎉", false)]);
+    }
+
+    #[test]
+    fn escape_closes() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&[], "");
+        press(&mut harness, &[Key::Escape]);
+        assert_eq!(harness.state().1, [PickerEvent::Closed]);
+        let mut harness = picker(&[], "");
+        press(&mut harness, &[Key::ArrowDown, Key::Escape]);
+        assert_eq!(harness.state().1, [PickerEvent::Closed]);
+    }
+
+    #[test]
+    fn emoji_have_their_names() {
+        let _german = on_this_thread(Locale::De);
+        assert_eq!(label_of("👍"), Some("Daumen hoch"));
+        assert_eq!(label_of("nope"), None);
+    }
 
     /// In English the names, search words and categories come from
     /// emoji-names.en.json, in the same order as the German ones.
