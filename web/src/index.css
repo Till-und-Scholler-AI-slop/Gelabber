@@ -685,13 +685,14 @@ summary {
   position: absolute;
   left: 50%;
   z-index: 1;
-  width: 56px;
+  width: 60px;
   padding: 3px 2px;
   border-radius: 10px;
   background: var(--lr-accent);
   color: var(--lr-accent-ink);
   box-shadow: var(--lr-shadow-1);
-  font: 700 10px / 1.2 var(--lr-font);
+  /* "Erwähnung" fits the 56px between the paddings. */
+  font: 700 9.5px / 1.2 var(--lr-font);
   text-align: center;
   text-wrap: balance;
   translate: -50% 0;

@@ -346,6 +346,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let reveal: Option<usize> = ui.ctx().data_mut(|d| d.remove_temp(reveal_id));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list);
+    // The bar floats over the list: its gutter would cut the tiles' right
+    // edge, their counts and call markers once the list scrolls.
+    child.spacing_mut().scroll.floating_allocated_width = 0.0;
     let scrolled = egui::ScrollArea::vertical()
         .id_salt("rail-scroll")
         .max_height(list_h)
@@ -898,9 +901,9 @@ fn call_marker(painter: &egui::Painter, theme: &Theme, tile: Rect, marker: Marke
 /// centred on as many lines as the rail's width needs. Whether it was
 /// clicked.
 fn mention_pill(ui: &Ui, theme: &Theme, list: Rect, up: bool) -> bool {
-    const WIDTH: f32 = 56.0;
+    const WIDTH: f32 = 60.0;
     let c = theme.c;
-    let style = TextStyle::new(10.0, 700.0, 1.2);
+    let style = TextStyle::new(9.5, 700.0, 1.2);
     let block = |text: &str| Block::single(ui, text, style, c.accent_ink);
     // Greedy word wrap, so each line can be centred by itself.
     let mut lines: Vec<String> = Vec::new();
@@ -1438,7 +1441,7 @@ mod tests {
         let first = tile_rect(&h, "Server 00").expect("first tile");
         let below = pill(&h, BELOW).expect("pill");
         assert_eq!(below.center().x, first.center().x, "centred on the tiles");
-        assert_eq!(below.width(), 56.0);
+        assert_eq!(below.width(), 60.0);
 
         click_node(&mut h, "the lower pill", |h| {
             h.query_by_role_and_label(Role::Button, BELOW).map(id_of)
@@ -1459,6 +1462,17 @@ mod tests {
         assert!(
             reached.bottom() < below.bottom() + 4.0,
             "{reached:?} in the list"
+        );
+        // The list scrolls, and its bar's gutter does not cut the tile's
+        // count: its right end is drawn, 2px inside its 59px.
+        let image = h.render().expect("render");
+        let [r, g, b, _] = image
+            .get_pixel(reached.right() as u32 + 3, reached.bottom() as u32 - 4)
+            .0;
+        assert_eq!(
+            egui::Color32::from_rgb(r, g, b),
+            crate::theme::Theme::dark().c.accent,
+            "the count's right end"
         );
 
         click_node(&mut h, "the upper pill", |h| {
