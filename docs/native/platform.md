@@ -91,6 +91,29 @@ wants its own binding can use `platform::ptt::bind(key, report)`. Linux uses
 the GlobalShortcuts portal (KDE, GNOME 48+, Hyprland:
 `bind = , F13, global, gelabber:push-to-talk`), Windows a low-level hook.
 
+## Screen kept on (`inhibit.rs`)
+
+While a picture received from someone else plays (a camera or a watched
+Live: on the stage, in the large view, on its card of the overview or in
+a window of its own), the screen neither blanks nor locks, as the web
+client's wake lock has it (`web/src/voice/wakeLock.ts`). Talk alone and
+the own camera or Live keep nothing awake.
+
+Each tile that paints such a picture says so
+(`screens::voice::video::received`), and its window paints again within a
+second, also while the picture stands still. One thread holds the system's
+inhibition while the last paint is younger than 5 s and gives it back
+after: when the picture or the call ends, and when the window is no longer
+drawn (minimised, hidden in the tray, on another Wayland workspace).
+
+| System | How |
+|---|---|
+| Linux | `org.freedesktop.portal.Inhibit` with the flag idle (8), as the app `gelabber`; where the portal does not take the call, `org.freedesktop.ScreenSaver.Inhibit`; else nothing |
+| Windows | `SetThreadExecutionState(ES_DISPLAY_REQUIRED \| ES_CONTINUOUS)` on that thread |
+
+On Linux each hold has a session bus connection of its own, so an
+inhibition also ends with the app.
+
 ## Updates (`update.rs`)
 
 15 s after the start and every 6 hours while `autoCheck` holds, the
@@ -149,7 +172,8 @@ the window groups with a pinned shortcut and the toasts belong to the app.
 
 `cargo test -p gelabber-ui platform` covers the rules, the files, the
 cookie round trip, the single instance (socket and loopback), the
-notification service and the portal against fakes on a private
+notification service, the portal and the screen inhibition (portal, screen
+saver, neither) against fakes on a private
 `dbus-daemon` (skipped where it is missing), signatures (throwaway keys:
 wrong key, wrong or missing version, tampered file), the manifest, the
 call lock, the update check and the installer download against a local
@@ -166,8 +190,10 @@ StatusNotifier host, a notification click raising the window (on Wayland
 the compositor may refuse focus without the activation token, which egui
 cannot pass on), close-to-tray and the window coming back, the portal's
 key dialog, the window theme and the restored position (Wayland gives
-none). The Windows paths (toasts, tray-icon, keyboard hook, the
-AppUserModelID, starting the setup) come from the Tauri app's code; they are
+none), and the screen staying on through a Live past its timeout. The
+Windows paths (toasts, tray-icon, keyboard hook, the
+AppUserModelID, starting the setup) come from the Tauri app's code, the
+display request (`inhibit.rs`) is new; they are
 linted for Windows in CI's `core-windows`, and the installer over a Tauri
 install is tested there after merge. An update end to end from a running
 app needs a signed release.

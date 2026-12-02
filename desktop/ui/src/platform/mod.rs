@@ -7,6 +7,7 @@
 pub mod aumid;
 pub mod files;
 pub mod idle;
+pub mod inhibit;
 pub mod instance;
 pub mod notify;
 mod open;
@@ -162,6 +163,8 @@ pub struct Platform {
     title_bar: Option<egui::SystemTheme>,
     /// The last pass showed the setup screen.
     in_setup: bool,
+    /// Keeps the screen on while a received picture plays.
+    screen: Option<inhibit::Screen>,
     /// The unread count on the Linux launcher icon.
     #[cfg(target_os = "linux")]
     badge: Option<(tray::unity::Badge, u32)>,
@@ -195,6 +198,7 @@ impl Platform {
             title: "Gelabber".into(),
             title_bar: None,
             in_setup: false,
+            screen: None,
             #[cfg(target_os = "linux")]
             badge: None,
             wake,
@@ -255,6 +259,11 @@ impl Platform {
         // the test machine's input into every client.
         #[cfg(not(test))]
         idle::start();
+        // ... and leave the test machine's screen to its own timeout.
+        #[cfg(not(test))]
+        {
+            self.screen = inhibit::Screen::start(ctx);
+        }
     }
 
     fn show_window(&mut self, ctx: &Context) {
@@ -548,6 +557,7 @@ impl Platform {
     /// The app ends: what it showed goes, what it remembers is written.
     pub fn on_exit(&mut self) {
         self.notifier.clear();
+        self.screen = None;
         if self.stored != self.saved {
             state::save(&self.stored);
             self.saved = self.stored.clone();

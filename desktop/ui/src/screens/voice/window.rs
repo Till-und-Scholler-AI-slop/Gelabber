@@ -130,6 +130,15 @@ pub fn show(ctx: &egui::Context, call: &Call) {
         ),
         CallStatus::Idle | CallStatus::Failed(_) => Some(HashSet::new()),
     });
+    // The own camera and Live: previews, which keep no screen on.
+    let own: HashSet<VideoKey> = call.with_state(|s| {
+        s.participants
+            .iter()
+            .filter(|p| p.me)
+            .flat_map(|p| [p.camera, p.live])
+            .flatten()
+            .collect()
+    });
     let open: Vec<(VideoKey, String)> = with(ctx, |w| {
         if let Some(shown) = &shown {
             w.open.retain(|k, _| shown.contains(k));
@@ -151,6 +160,7 @@ pub fn show(ctx: &egui::Context, call: &Call) {
     wake(ctx);
     for (key, title) in open {
         let call = call.clone();
+        let received = !own.contains(&key);
         ctx.show_viewport_deferred(
             viewport_id(key),
             ViewportBuilder::default()
@@ -166,35 +176,33 @@ pub fn show(ctx: &egui::Context, call: &Call) {
                 }
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE.fill(Color32::BLACK))
-                    .show(ctx, |ui| {
-                        let rect = ui.max_rect();
-                        ui.allocate_rect(rect, Sense::hover());
-                        if let Some(frame) = call.frame(key) {
-                            with(ui.ctx(), |w| w.drawn.insert(key, frame.serial));
-                            // The core scales to the size asked for: the window's, not the tile's.
-                            video::request_fit(
-                                ui,
-                                &call,
-                                key,
-                                rect,
-                                Some(&frame),
-                                Fit::Contain,
-                                30,
-                            );
-                            video::paint(
-                                ui,
-                                Id::unique(("video-window", key.0)),
-                                rect,
-                                frame,
-                                Fit::Contain,
-                                false,
-                                0.0,
-                            );
-                        }
-                    });
+                    .show(ctx, |ui| picture(ui, &call, key, received));
             },
         );
     }
+}
+
+/// A window's content: the newest picture of `key`, contained. `received`:
+/// someone else's, which keeps the screen on while the window draws it.
+fn picture(ui: &mut egui::Ui, call: &Call, key: VideoKey, received: bool) {
+    let rect = ui.max_rect();
+    ui.allocate_rect(rect, Sense::hover());
+    let Some(frame) = call.frame(key) else { return };
+    with(ui.ctx(), |w| w.drawn.insert(key, frame.serial));
+    // The core scales to the size asked for: the window's, not the tile's.
+    video::request_fit(ui, call, key, rect, Some(&frame), Fit::Contain, 30);
+    if received {
+        video::received(ui, rect);
+    }
+    video::paint(
+        ui,
+        Id::unique(("video-window", key.0)),
+        rect,
+        frame,
+        Fit::Contain,
+        false,
+        0.0,
+    );
 }
 
 #[cfg(test)]
@@ -259,6 +267,69 @@ mod tests {
                 .viewport_output
                 .contains_key(&viewport_id(key))
         );
+    }
+
+    /// GEL-152: someone else's picture in a window of its own keeps the
+    /// screen on while the window draws it. The own camera there is a
+    /// preview, and a window still waiting for its picture shows none.
+    #[test]
+    fn a_window_drawing_a_received_picture_keeps_the_screen_on() {
+        use crate::platform::inhibit;
+        for (me, picture, kept) in [
+            (false, true, true),
+            (true, true, false),
+            (false, false, false),
+        ] {
+            let call = Call::new(Client::new("http://127.0.0.1:9").expect("client"));
+            let key = VideoKey(42);
+            call.set_state(CallState {
+                status: CallStatus::Connected,
+                participants: vec![Participant {
+                    user: uuid::Uuid::from_u128(0x12),
+                    me,
+                    camera: Some(key),
+                    ..Participant::default()
+                }],
+                ..CallState::default()
+            });
+            if picture {
+                call.show_frame(key, video::tests::solid(64, 36, 128, 128, 128, 1));
+            }
+            let mut harness = Harness::new_ui(move |ui| {
+                let ctx = ui.ctx();
+                ctx.set_embed_viewports(false);
+                show(ctx, &call);
+            });
+            toggle(&harness.ctx, key, "Jonas");
+            harness.step();
+            let watching = inhibit::watching(&harness.ctx);
+            assert_eq!(watching.last(), None, "the main window drew no picture");
+            // The window's own pass, as eframe runs it.
+            let draw = harness
+                .output()
+                .viewport_output
+                .get(&viewport_id(key))
+                .and_then(|o| o.viewport_ui_cb.clone())
+                .expect("the window's content");
+            let input = egui::RawInput {
+                viewport_id: viewport_id(key),
+                viewports: [(viewport_id(key), egui::ViewportInfo::default())]
+                    .into_iter()
+                    .collect(),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(960.0, 540.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = harness.ctx.run_ui(input, |ui| draw(ui));
+            out.textures_delta.clear();
+            assert_eq!(
+                watching.last().is_some(),
+                kept,
+                "own: {me}, picture: {picture}"
+            );
+        }
     }
 
     #[test]

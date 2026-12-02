@@ -799,6 +799,12 @@ impl Call {
         media::retry_microphone(&self.inner);
     }
 
+    /// Tests: a picture of `key`, as its sink delivers one.
+    #[cfg(feature = "testing")]
+    pub fn show_frame(&self, key: VideoKey, frame: Frame) {
+        self.inner.frames.lock().insert(key, Arc::new(frame));
+    }
+
     /// Tests: how often [`Self::join`] was called.
     #[cfg(feature = "testing")]
     pub fn join_attempts(&self) -> u64 {
