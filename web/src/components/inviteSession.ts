@@ -1,8 +1,12 @@
-// The links an invite dialog makes. One is made as it opens; changing the
-// terms makes a new one. A link nobody copied or shared is revoked once it is
-// replaced or the dialog closes, so no unseen working invite is left behind.
+// The links an invite dialog shows. As it opens it asks once for the
+// caller's own links that still work and shows one made with the chips'
+// terms; only when there is none is a link made. Changing the terms does the
+// same, "Neuer Link" always makes one. A link this dialog made that nobody
+// copied or shared is revoked once it is replaced or the dialog closes, so no
+// unseen working invite is left behind; a link from before may be in
+// someone's chat already and is never revoked here.
 
-import type { InviteTerms } from "../servers/inviteTerms.ts";
+import { ownLink, type InviteTerms } from "../servers/inviteTerms.ts";
 import type { Invite } from "../servers/types.ts";
 
 /** How long the terms rest before a link is made for them: arrowing through
@@ -10,8 +14,11 @@ import type { Invite } from "../servers/types.ts";
 export const INVITE_TERMS_DELAY_MS = 400;
 
 export type InviteSession = {
-  /** A link with these terms: now, or once the terms rested (`wait`). */
+  /** A link with these terms, an own one from before if there is one: now,
+   * or once the terms rested (`wait`). */
   request: (terms: InviteTerms, wait: boolean) => void;
+  /** "Neuer Link": a new link with these terms, at once. */
+  fresh: (terms: InviteTerms) => void;
   /** A copy or share of the link on screen started: someone may hold it. */
   handOut: () => void;
   /** The dialog closed: an untaken link is revoked, one on its way too. */
@@ -21,23 +28,44 @@ export type InviteSession = {
 };
 
 export function inviteSession({
+  own,
   create,
   revoke,
   shown,
   failed,
 }: {
+  /** The caller's valid links, newest first. Asked once, at the first
+   * request; a rejection counts as none, so the dialog still makes one. */
+  own: () => Promise<Invite[]>;
   create: (terms: InviteTerms) => Promise<Invite>;
   revoke: (code: string) => void;
-  /** A new link is on screen; `replaced` when an earlier one was. */
-  shown: (invite: Invite, terms: InviteTerms, replaced: boolean) => void;
+  /** A link is on screen; `replaced` when an earlier one was, `made` when
+   * this dialog created it (false: one from `own`). */
+  shown: (
+    invite: Invite,
+    terms: InviteTerms,
+    replaced: boolean,
+    made: boolean,
+  ) => void;
   /** The newest request failed; the terms of the link still shown. */
   failed: (shownTerms: InviteTerms | null) => void;
 }): InviteSession {
-  let current: { invite: Invite; terms: InviteTerms } | null = null;
+  let current: { invite: Invite; terms: InviteTerms; made: boolean } | null =
+    null;
   let handedOut = false;
   let closed = false;
   let latest = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let known: readonly Invite[] | null = null;
+  let asking: Promise<readonly Invite[]> | null = null;
+
+  const put = (invite: Invite, terms: InviteTerms, made: boolean) => {
+    const previous = current;
+    current = { invite, terms, made };
+    if (previous?.made && !handedOut) revoke(previous.invite.code);
+    handedOut = false;
+    shown(invite, terms, previous !== null, made);
+  };
 
   const make = (terms: InviteTerms) => {
     const request = ++latest;
@@ -48,16 +76,33 @@ export function inviteSession({
           revoke(created.code);
           return;
         }
-        const previous = current;
-        current = { invite: created, terms };
-        if (previous && !handedOut) revoke(previous.invite.code);
-        handedOut = false;
-        shown(created, terms, previous !== null);
+        put(created, terms, true);
       },
       () => {
         if (!closed && request === latest) failed(current?.terms ?? null);
       },
     );
+  };
+
+  /** An own link with these terms, else a new one. */
+  const want = (terms: InviteTerms) => {
+    if (known) {
+      const before = ownLink(known, terms);
+      if (before) {
+        // A link for other terms still on its way revokes itself.
+        latest++;
+        put(before, terms, false);
+      } else make(terms);
+      return;
+    }
+    const request = ++latest;
+    asking ??= own().then(
+      (list) => (known = list),
+      () => (known = []),
+    );
+    void asking.then(() => {
+      if (!closed && request === latest) want(terms);
+    });
   };
 
   return {
@@ -73,8 +118,12 @@ export function inviteSession({
         latest++;
         return;
       }
-      if (wait) timer = setTimeout(() => make(terms), INVITE_TERMS_DELAY_MS);
-      else make(terms);
+      if (wait) timer = setTimeout(() => want(terms), INVITE_TERMS_DELAY_MS);
+      else want(terms);
+    },
+    fresh(terms) {
+      clearTimeout(timer);
+      make(terms);
     },
     handOut() {
       handedOut = true;
@@ -82,7 +131,7 @@ export function inviteSession({
     close() {
       closed = true;
       clearTimeout(timer);
-      if (current && !handedOut) revoke(current.invite.code);
+      if (current?.made && !handedOut) revoke(current.invite.code);
       current = null;
     },
     open() {

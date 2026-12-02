@@ -10,7 +10,7 @@ import { useUserId } from "../auth/scope.ts";
 import { errorMessage } from "../auth/rules.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
-import { inviteUrl } from "../servers/api.ts";
+import { inviteUrl, listOwnInvites } from "../servers/api.ts";
 import { canShare, copyText, share } from "../servers/clipboard.ts";
 import {
   dismissInvitePrompt,
@@ -24,6 +24,7 @@ import {
   usesOptions,
   type InviteTerms,
 } from "../servers/inviteTerms.ts";
+import { inviteLine } from "../servers/inviteText.ts";
 import { useCreateInvite, useRevokeInvite } from "../servers/queries.ts";
 import type { Invite } from "../servers/types.ts";
 import { ChevronIcon, ShareIcon } from "./Icons.tsx";
@@ -98,23 +99,29 @@ export function InvitePromptHost() {
 }
 
 /**
- * Creates a link as it mounts and shows it ready to copy. Changing the
- * terms makes a new link; the previous one is revoked unless a copy or
- * share of it was started, since someone may be holding it. Closing
- * revokes a link nobody took (inviteSession.ts).
+ * Shows a link ready to copy as it mounts: the caller's own link from
+ * before with the chips' terms, else a new one. Changing the terms does the
+ * same, "Neuer Link" always makes one. A link made here is revoked when it is
+ * replaced or the dialog closes unless a copy or share of it was started,
+ * since someone may be holding it; a link from before is never revoked
+ * (inviteSession.ts).
  */
 export function InviteLinkPanel({ server }: { server: InviteServer }) {
   const t = useT(servers);
   const create = useCreateInvite(server.id);
   const revoke = useRevokeInvite(server.id);
-  // `terms` is what the chips ask for; `current` the link on screen and the
-  // terms it was made with, which differ while a new link is on its way.
+  // `terms` is what the chips ask for; `current` the link on screen, the
+  // terms it was made with, which differ while a new link is on its way, and
+  // whether this dialog made it (false: an own link from before).
   const [terms, setTerms] = useState<InviteTerms>(DEFAULT_INVITE_TERMS);
   const [current, setCurrent] = useState<{
     invite: Invite;
     terms: InviteTerms;
+    made: boolean;
   } | null>(null);
   const invite = current?.invite ?? null;
+  // A link from before says what is left of it, as of the dialog's opening.
+  const [now] = useState(Date.now);
   const started = useRef(false);
   const { status, show } = useInlineStatus();
   const mutations = useRef({
@@ -129,11 +136,12 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
   // One link per opening; the ref also covers StrictMode's second mount.
   useEffect(() => {
     session.current ??= inviteSession({
+      own: () => listOwnInvites(server.id),
       create: (next) => mutations.current.create(inviteInput(next)),
       revoke: (code) => mutations.current.revoke(code),
-      shown: (created, next, replaced) => {
-        setCurrent({ invite: created, terms: next });
-        if (replaced)
+      shown: (link, next, replaced, made) => {
+        setCurrent({ invite: link, terms: next, made });
+        if (replaced && made)
           show({
             tone: "neutral",
             message: translate(servers, "invite.newLink", {
@@ -153,7 +161,7 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
       links.request(DEFAULT_INVITE_TERMS, false);
     }
     return () => links.close();
-  }, [show]);
+  }, [show, server.id]);
 
   const changeTerms = (next: InviteTerms) => {
     setTerms(next);
@@ -161,13 +169,18 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
   };
   // A link for the chips' terms is still to come.
   const making =
+    current === null ||
     create.isPending ||
     (current !== null &&
       (current.terms.expiry !== terms.expiry ||
         current.terms.uses !== terms.uses));
 
   const link = invite ? inviteUrl(invite.code) : "";
-  const summary = termsSummary(current?.terms ?? terms);
+  // A link from before may be nearly spent: it says what is left of it.
+  const summary =
+    current && !current.made
+      ? inviteLine(current.invite, now)
+      : termsSummary(current?.terms ?? terms);
 
   const copy = async (): Promise<boolean> => {
     if (making) {
@@ -231,23 +244,33 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
         <InlineStatus status={status} />
         {status ? null : <span className="invite-panel__terms">{summary}</span>}
       </div>
-      {canShare() ? (
-        <Button
-          icon={<ShareIcon size={16} />}
-          onClick={() => {
-            if (!link || making) return;
-            // Taken as the sheet opens: closing the dialog behind it must
-            // not revoke the link being shared.
-            session.current?.handOut();
-            void share({
-              title: t("invite.shareTitle", { server: server.name }),
-              text: t("invite.shareText", { server: server.name }),
-              url: link,
-            });
-          }}
-        >
-          {t("invite.share")}
-        </Button>
+      {invite ? (
+        <div className="invite-panel__actions">
+          {canShare() ? (
+            <Button
+              icon={<ShareIcon size={16} />}
+              onClick={() => {
+                if (!link || making) return;
+                // Taken as the sheet opens: closing the dialog behind it must
+                // not revoke the link being shared.
+                session.current?.handOut();
+                void share({
+                  title: t("invite.shareTitle", { server: server.name }),
+                  text: t("invite.shareText", { server: server.name }),
+                  url: link,
+                });
+              }}
+            >
+              {t("invite.share")}
+            </Button>
+          ) : null}
+          <Button
+            disabled={making}
+            onClick={() => session.current?.fresh(terms)}
+          >
+            {t("invite.fresh")}
+          </Button>
+        </div>
       ) : null}
       {create.isError && invite ? (
         <p role="alert" className="ui-field-error">
