@@ -2384,6 +2384,89 @@
       "mask": [[312, 72, 944, 530]]
     },
     {
+      "name": "voice-live-floating",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Zuschauen"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "key": "Control+k"
+        },
+        {
+          "type": "allgemein"
+        },
+        {
+          "wait": 500
+        },
+        {
+          "key": "Enter"
+        },
+        {
+          "wait": 2500
+        }
+      ],
+      "mask": [
+        [660, 470, 352, 170],
+        [770, 640, 242, 28]
+      ]
+    },
+    {
+      "name": "voice-live-floating-own",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:watch,mira:muted",
+      "media": true,
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Live gehen"
+        },
+        {
+          "clicktext": "Ton mitsenden"
+        },
+        {
+          "menuitem": "Live gehen"
+        },
+        {
+          "wait": 4000
+        },
+        {
+          "key": "Control+k"
+        },
+        {
+          "type": "allgemein"
+        },
+        {
+          "wait": 500
+        },
+        {
+          "key": "Enter"
+        },
+        {
+          "wait": 2500
+        }
+      ],
+      "mask": [[660, 470, 352, 198]]
+    },
+    {
       "name": "voice-account-popover-in-call",
       "path": "/s/{home}/c/{Sofa}",
       "user": "lena",
