@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type MouseEvent,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -26,6 +27,7 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useHasDraft } from "../messages/drafts.ts";
 import { useVoice } from "../voice/session.ts";
+import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
 import { useSpeaking } from "../voice/speaking.ts";
 import {
   EMPTY_LIVE,
@@ -83,6 +85,7 @@ import {
   LinkIcon,
   MoreIcon,
   PencilIcon,
+  PhoneIcon,
   PlusIcon,
   SpeakerIcon,
   UsersIcon,
@@ -490,6 +493,28 @@ export function ChannelList({
     return <p className="sidebar-empty">{t("channels.empty")}</p>;
   }
 
+  // Who may join gets into a voice channel from its row: a double click,
+  // the row's button and its menu. Not into the call's own channel.
+  const canJoin = canJoinVoice(server);
+  const joinable = (channel: Channel) =>
+    canJoin &&
+    channel.kind === "voice" &&
+    channel.id !== voiceChannelId &&
+    !isPendingId(channel.id);
+  /** Joins `channel` (or moves the call there); `open` its page with it,
+   * as "Beitreten" on the page leaves the user there. */
+  const join = (channel: Channel, open: boolean) => {
+    if (!joinChannel(server, channel)) return;
+    if (open && channel.id !== activeChannelId)
+      void navigate({
+        to: "/s/$serverId/c/$channelId",
+        params: { serverId: server.id, channelId: channel.id },
+      });
+  };
+  const hasJoin = rows.some(
+    (row) => row.kind === "channel" && joinable(row.channel),
+  );
+
   const removeChannel = async (channel: Channel) => {
     if (
       !(await confirmAction({
@@ -525,7 +550,7 @@ export function ChannelList({
     <div ref={scrollRef} className="sidebar-list-scroll">
       <p id={rowHintId} className="sr-only">
         {t(
-          manageChannels || hasText
+          manageChannels || hasText || hasJoin
             ? "channels.keyHintActions"
             : "channels.keyHint",
         )}
@@ -598,6 +623,11 @@ export function ChannelList({
                     menu.channel.id === row.channel.id
                   }
                   onEdit={() => onEditChannel(row.channel)}
+                  onJoin={
+                    joinable(row.channel)
+                      ? (open) => join(row.channel, open)
+                      : undefined
+                  }
                   onMenu={(anchor) =>
                     openMenu(anchor, { kind: "channel", channel: row.channel })
                   }
@@ -638,6 +668,19 @@ export function ChannelList({
           onEditChannel={onEditChannel}
           onDeleteChannel={(channel) => void removeChannel(channel)}
           onNotifications={onChannelNotifications}
+          onJoin={
+            menu.kind === "channel" && joinable(menu.channel)
+              ? (channel) => {
+                  // The row's link takes the focus: its "…" can go with
+                  // the join.
+                  menuAnchor.current
+                    ?.closest("[data-list-row]")
+                    ?.querySelector<HTMLElement>("[data-row-item]")
+                    ?.focus();
+                  join(channel, true);
+                }
+              : undefined
+          }
         />
       ) : null}
     </div>
@@ -646,8 +689,8 @@ export function ChannelList({
 
 /**
  * A row's menu: from its "…" button, a right click, a long press or
- * Umschalt+F10. A text channel's notifications first, then what managers
- * may do; deleting comes last.
+ * Umschalt+F10. A voice channel's "Beitreten" first, a text channel's
+ * notifications, then what managers may do; deleting comes last.
  */
 function SidebarRowMenu({
   menu,
@@ -660,6 +703,7 @@ function SidebarRowMenu({
   onEditChannel,
   onDeleteChannel,
   onNotifications,
+  onJoin,
 }: {
   menu: RowMenu;
   manage: boolean;
@@ -671,6 +715,8 @@ function SidebarRowMenu({
   onEditChannel: (channel: Channel) => void;
   onDeleteChannel: (channel: Channel) => void;
   onNotifications: (channel: Channel) => void;
+  /** Joins the menu's voice channel; absent where that is not offered. */
+  onJoin: ((channel: Channel) => void) | undefined;
 }) {
   const t = useT(shell);
   if (menu.kind === "category") {
@@ -725,6 +771,17 @@ function SidebarRowMenu({
         },
       ]
     : [];
+  const joining: MenuEntry[] = onJoin
+    ? [
+        {
+          kind: "item",
+          label: t("rowMenu.join"),
+          icon: "phone",
+          onSelect: () => onJoin(channel),
+        },
+        ...(manage ? [{ kind: "separator" as const }] : []),
+      ]
+    : [];
   return channel.kind === "text" ? (
     <NotificationRowMenu
       target={{
@@ -744,7 +801,7 @@ function SidebarRowMenu({
       onClose={onClose}
       anchor={anchor}
       label={channel.name}
-      entries={managing}
+      entries={[...joining, ...managing]}
     />
   );
 }
@@ -922,6 +979,7 @@ export function ChannelRow({
   hintId,
   menuOpen = false,
   onEdit,
+  onJoin,
   onMenu,
 }: {
   channel: Channel;
@@ -938,6 +996,9 @@ export function ChannelRow({
   /** Its menu is open: the actions stay in sight for the "…" it hangs on. */
   menuOpen?: boolean;
   onEdit: () => void;
+  /** Joins this voice channel; `open` its page too. Absent where joining
+   * is not offered: a text channel, no permission, the call's own channel. */
+  onJoin?: (open: boolean) => void;
   onMenu: (anchor: HTMLElement) => void;
 }) {
   const t = useT(shell);
@@ -992,12 +1053,29 @@ export function ChannelRow({
   ]
     .filter(Boolean)
     .join(" ");
-  // Its menu: a text channel's notifications for everyone, editing and
-  // deleting for those who manage channels.
-  const actions = (manage || text) && !pending;
+  // Its menu: a text channel's notifications for everyone, joining a voice
+  // channel for those who may, editing and deleting for those who manage
+  // channels.
+  const actions = (manage || text || onJoin !== undefined) && !pending;
   const roving = useRovingRow(actions, stop, true);
   const label = text ? `#${channel.name}` : channel.name;
   const hold = useHoldMenu(actions ? onMenu : undefined);
+  const link = useRef<HTMLAnchorElement>(null);
+  // A double click joins. Its first click opened the page as every click
+  // does, so its second one opens nothing again. With a modifier held the
+  // clicks stay the browser's (a new tab).
+  const plain = (event: MouseEvent) =>
+    !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
+  const doubleClick = onJoin
+    ? {
+        onClick: (event: MouseEvent) => {
+          if (event.detail > 1 && plain(event)) event.preventDefault();
+        },
+        onDoubleClick: (event: MouseEvent) => {
+          if (plain(event)) onJoin(false);
+        },
+      }
+    : {};
 
   return (
     <div
@@ -1018,7 +1096,9 @@ export function ChannelRow({
           }
           tabIndex={roving.tabIndex(0)}
           className="channel-row-link"
+          ref={link}
           {...hold}
+          {...doubleClick}
           {...ROW_ITEM}
         >
           {body}
@@ -1040,12 +1120,26 @@ export function ChannelRow({
         // Out of sight (index.css) they are out of the accessibility tree
         // and the Tab order too: the link is the row's way in.
         <span className={HOVER_ACTIONS}>
+          {onJoin ? (
+            <IconButton
+              label={t("channel.joinLabel", { name: label })}
+              onClick={() => {
+                // The link takes the focus: this button goes with the join.
+                link.current?.focus();
+                onJoin(true);
+              }}
+              small
+              tabIndex={roving.tabIndex(1)}
+            >
+              <PhoneIcon size={14} />
+            </IconButton>
+          ) : null}
           {manage ? (
             <IconButton
               label={t("channel.editLabel", { name: label })}
               onClick={onEdit}
               small
-              tabIndex={roving.tabIndex(1)}
+              tabIndex={roving.tabIndex(onJoin ? 2 : 1)}
             >
               <PencilIcon size={14} />
             </IconButton>
@@ -1055,7 +1149,7 @@ export function ChannelRow({
             onClick={(event) => onMenu(event.currentTarget)}
             small
             expanded={menuOpen}
-            tabIndex={roving.tabIndex(manage ? 2 : 1)}
+            tabIndex={roving.tabIndex((onJoin ? 1 : 0) + (manage ? 1 : 0) + 1)}
           >
             <MoreIcon size={14} />
           </IconButton>
