@@ -41,19 +41,12 @@ pub struct Area {
     pub scope: Option<Scope>,
 }
 
-pub const AREAS: [Area; 11] = [
+pub const AREAS: [Area; 10] = [
     Area {
         id: "profil",
         group: "konto",
         label: texts::area_profil_label,
         description: texts::area_profil_description,
-        scope: Some(Scope::Account),
-    },
-    Area {
-        id: "profilkarte",
-        group: "konto",
-        label: texts::area_profilkarte_label,
-        description: texts::area_profilkarte_description,
         scope: Some(Scope::Account),
     },
     Area {
@@ -193,8 +186,16 @@ fn diagnostics_wanted(ctx: &egui::Context, fragment: &str) -> bool {
     now <= at + 4
 }
 
+/// Old area ids that still reach their page: "Profilkarte" became part of
+/// "Profil" in v0.15 (GEL-101), and links to it stay (`settingsAreaAlias`).
+const AREA_ALIASES: [(&str, &str); 1] = [("profilkarte", "profil")];
+
 fn area_of(id: Option<&str>) -> &'static Area {
     let id = id.unwrap_or(DEFAULT_AREA);
+    let id = AREA_ALIASES
+        .iter()
+        .find(|(old, _)| *old == id)
+        .map_or(id, |(_, new)| new);
     AREAS
         .iter()
         .find(|a| a.id == id)
@@ -208,7 +209,6 @@ fn area_of(id: Option<&str>) -> &'static Area {
 pub(crate) struct PageState {
     area: &'static str,
     user: Option<uuid::Uuid>,
-    pub profile: profile::ProfileState,
     pub security: security::SecurityState,
     pub card: card::CardState,
     pub appearance: appearance::State,
@@ -428,8 +428,8 @@ pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     }
 }
 
-/// Navigates, asking first while the Profilkarte has unsaved changes
-/// (`useBlocker` in ProfileCardForm.tsx).
+/// Navigates, asking first while the profile has unsaved changes
+/// (`useBlocker` in ProfileForm.tsx).
 pub(crate) fn go(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
     let shared = page_state(ctx);
     let mut s = shared.lock();
@@ -438,7 +438,7 @@ pub(crate) fn go(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
 
 /// [`go`] for an area drawn under the page's lock, which it already holds.
 fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
-    if s.area == "profilkarte" && s.card.dirty {
+    if s.area == "profil" && s.card.dirty {
         s.leave_to = Some(href.to_owned());
         controls::ask(
             ctx,
@@ -523,10 +523,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
         let width = ui.available_width().min(1040.0);
         let left = ui.cursor().min.x;
         ui.add_space(32.0);
-        // Rows and forms keep one measure; Profilkarte and Themes give the
+        // Rows and forms keep one measure; Profil and Themes give the
         // rest to their previews (`.settings-area > *`).
         let column = match info.id {
-            "profilkarte" | "themes" => width - 80.0,
+            "profil" | "themes" => width - 80.0,
             _ => (width - 80.0).min(controls::MEASURE),
         };
         let inner = Rect::from_min_size(
@@ -550,8 +550,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
         };
         controls::area_heading(&mut child, (info.label)(), info.scope, description);
         match info.id {
-            "profil" => profile::profile(&mut child, app, &user, &mut st.profile),
-            "profilkarte" => card::area(&mut child, app, &user, &mut st.card, viewport),
+            "profil" => card::area(&mut child, app, &user, &mut st.card, viewport),
             "konto" => security::area(&mut child, app, &user, &mut st.security),
             "blockiert" => crate::screens::shell::blocks::area(&mut child, app),
             "darstellung" => appearance::area(&mut child, app, &mut st.appearance),

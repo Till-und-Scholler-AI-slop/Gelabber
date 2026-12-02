@@ -1,5 +1,5 @@
 //! Personal settings (web/src/i18n/catalogs/settings.ts): the settings
-//! frame and its areas (Profil, Profilkarte, Sicherheit, Darstellung, Audio,
+//! frame and its areas (Profil, Sicherheit, Darstellung, Audio,
 //! Video, App). The Audio and Video areas keep the web's audio and video
 //! settings wording (voiceSettings), as the desktop app words them: its
 //! native core filters, not a browser. The desktop app's own area ("App":
@@ -14,9 +14,8 @@ crate::strings! {
     group_konto = "Konto" | "Account";
     group_app = "App" | "App";
     area_profil_label = "Profil" | "Profile";
-    area_profil_description = "Name und Profilbild." | "Name and profile picture.";
-    area_profilkarte_label = "Profilkarte" | "Profile card";
-    area_profilkarte_description = "So sehen dich andere." | "How others see you.";
+    area_profil_description = "Name, Bild und Profilkarte: so sehen dich andere."
+        | "Name, picture and profile card: how others see you.";
     area_konto_label = "Sicherheit" | "Security";
     area_konto_description = "Anmeldung, Geräte und Kontodaten."
         | "Sign-in, devices and account data.";
@@ -80,11 +79,11 @@ crate::strings! {
     profile_avatar_url_uploaded = "Hochgeladenes Bild" | "Uploaded picture";
     profile_avatar_url_replaces_upload = "Eine URL hier ersetzt das hochgeladene Bild."
         | "A URL here replaces the uploaded picture.";
-    profile_avatar_url_removed_on_save = "Wird beim Speichern entfernt." | "Removed when you save.";
     profile_avatar_url_hint = "Wird bei jedem Aufruf von der fremden Seite geladen."
         | "Loaded from the other site every time it is shown.";
     profile_saving = "Speichern…" | "Saving…";
-    profile_unchanged = "Keine Änderungen." | "No changes.";
+    profile_picture = "Profilbild" | "Profile picture";
+    profile_picture_saved = "Profilbild gespeichert." | "Profile picture saved.";
     /// The avatar URL field's placeholder.
     profile_avatar_url_placeholder = "https://…" | "https://…";
     /// A picked or dropped picture that is too large (web auth avatarImage).
@@ -114,8 +113,8 @@ crate::strings! {
     security_everywhere_confirm_label = "Überall abmelden" | "Sign out everywhere";
 
     card_discard_title = "Ungespeicherte Änderungen verwerfen?" | "Discard unsaved changes?";
-    card_discard_message = "Deine Änderungen an der Profilkarte gehen verloren."
-        | "Your changes to the profile card will be lost.";
+    card_discard_message = "Deine Änderungen am Profil gehen verloren."
+        | "Your changes to the profile will be lost.";
     card_discard = "Verwerfen" | "Discard";
     card_banner = "Banner" | "Banner";
     card_banner_upload = "Bannerbild hochladen" | "Upload banner image";

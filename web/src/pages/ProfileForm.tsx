@@ -12,6 +12,7 @@ import {
 import {
   AvatarImageError,
   avatarImageMessage,
+  prepareAvatar,
   prepareBanner,
 } from "../auth/avatarImage.ts";
 import {
@@ -19,16 +20,20 @@ import {
   BIO_MAX,
   PRONOUNS_MAX,
   STATUS_TEXT_MAX,
-  cardFormOf,
+  avatarFieldAfterRemoval,
   fieldMessage,
-  profileCardPatch,
+  isUploadedAvatar,
+  profileFieldsOf,
+  profilePatch,
   profileTextLength,
-  validateCardForm,
-  type CardForm,
+  validateAvatarUrl,
+  validateProfileFields,
+  type ProfileFields,
 } from "../auth/rules.ts";
 import {
   claimProfileWrite,
   updateProfile,
+  uploadAvatar,
   uploadBanner,
   useProfileWrites,
 } from "../auth/session.ts";
@@ -47,6 +52,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
+import { useDebouncedValue } from "../components/useDebouncedValue.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
@@ -57,22 +63,28 @@ const PICKER_DEFAULT = "#7c6cf2";
 type Upload = { file: File; release: () => void };
 
 /**
- * Profile card editor: banner, colors, avatar decoration, pronouns, status
- * text and "Über mich", next to a live preview of the card others see. The
- * banner image saves at once; everything else waits for the save bar.
+ * The profile editor: name, picture, banner, colors, avatar decoration,
+ * pronouns, status text and "Über mich", next to a live preview of the card
+ * others see. One rule for the images: uploading or removing the picture
+ * (uploaded or a link) or the banner saves at once. Every text field,
+ * the avatar link included, waits for the save bar.
  */
-export function ProfileCardForm({ user }: { user: User }) {
+export function ProfileForm({ user }: { user: User }) {
   const t = useT(settings);
   const tc = useT(common);
-  const [form, setForm] = useState<CardForm>(() => cardFormOf(user));
+  const [form, setForm] = useState<ProfileFields>(() => profileFieldsOf(user));
   const [saved, setSaved] = useState(false);
+  const [avatarSaved, setAvatarSaved] = useState(false);
   const [bannerSaved, setBannerSaved] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const { errors, clear, clearField, setFields, fromError } = useFormErrors();
+  // One profile write at a time, across remounts of this form: a late or
+  // failed answer of one would otherwise put an older user back into the
+  // session store.
   const busy = useProfileWrites((state) => state.pending > 0);
-  const dirty = Object.keys(profileCardPatch(form, user)).length > 0;
+  const dirty = Object.keys(profilePatch(form, user)).length > 0;
   const bioCountId = useId();
-  // Every settings area is its own page now: leaving one with unsaved card
+  // Every settings area is its own page: leaving this one with unsaved
   // changes asks first, like the theme editor.
   useBlocker({
     shouldBlockFn: async () =>
@@ -85,30 +97,103 @@ export function ProfileCardForm({ user }: { user: User }) {
     enableBeforeUnload: dirty,
   });
 
-  const edit = <K extends keyof CardForm>(field: K, value: CardForm[K]) => {
+  const edit = <K extends keyof ProfileFields>(
+    field: K,
+    value: ProfileFields[K],
+  ) => {
     setForm((current) => ({ ...current, [field]: value }));
     setSaved(false);
     clearField(field);
   };
 
+  // Every write below holds the tab-wide profile write slot (claimed by the
+  // handler, released when the write settles, even after an unmount).
   const mutation = useMutation({
     mutationFn: async (release: () => void) => {
       try {
-        return await updateProfile(profileCardPatch(form, user));
+        return await updateProfile(profilePatch(form, user));
       } finally {
         release();
       }
     },
     onSuccess: (updated) => {
-      setForm(cardFormOf(updated));
+      setForm(profileFieldsOf(updated));
       setSaved(true);
     },
     onError: fromError,
   });
 
-  // Banner uploads and removals apply at once, like the avatar's.
-  const picker = useRef<HTMLInputElement>(null);
-  const upload = useMutation({
+  // The picture: uploads and removals apply at once, for an uploaded
+  // picture and a link alike.
+  const avatarPicker = useRef<HTMLInputElement>(null);
+  const avatarUpload = useMutation({
+    mutationFn: async ({ file, release }: Upload) => {
+      try {
+        return await uploadAvatar(await prepareAvatar(file));
+      } finally {
+        release();
+      }
+    },
+    onSuccess: (updated) => {
+      setForm((current) => ({
+        ...current,
+        avatar_url: updated.avatar_url ?? "",
+      }));
+      clearField("avatar_url");
+      setAvatarSaved(true);
+    },
+    onError: (error) => {
+      if (error instanceof AvatarImageError) {
+        setFields({ avatar_url: avatarImageMessage(error) });
+      } else {
+        fromError(error);
+      }
+    },
+  });
+  const avatarRemoval = useMutation({
+    mutationFn: async ({
+      release,
+    }: {
+      release: () => void;
+      removed: string;
+    }) => {
+      try {
+        return await updateProfile({ avatar_url: "" });
+      } finally {
+        release();
+      }
+    },
+    onSuccess: (_updated, { removed }) => {
+      setForm((current) => ({
+        ...current,
+        avatar_url: avatarFieldAfterRemoval(current.avatar_url, removed),
+      }));
+      clearField("avatar_url");
+      setAvatarSaved(true);
+    },
+    onError: fromError,
+  });
+  const onPickAvatar = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const release = claimProfileWrite();
+    if (!release) return;
+    setAvatarSaved(false);
+    avatarUpload.mutate({ file, release });
+  };
+  const onRemoveAvatar = () => {
+    if (!user.avatar_url) return;
+    const release = claimProfileWrite();
+    if (!release) return;
+    setAvatarSaved(false);
+    clearField("avatar_url");
+    avatarRemoval.mutate({ release, removed: user.avatar_url });
+  };
+
+  // The banner, by the same rule.
+  const bannerPicker = useRef<HTMLInputElement>(null);
+  const bannerUpload = useMutation({
     mutationFn: async ({ file, release }: Upload) => {
       try {
         return await uploadBanner(await prepareBanner(file));
@@ -128,7 +213,7 @@ export function ProfileCardForm({ user }: { user: User }) {
       }
     },
   });
-  const removal = useMutation({
+  const bannerRemoval = useMutation({
     mutationFn: async (release: () => void) => {
       try {
         return await updateProfile({ banner_url: "" });
@@ -142,28 +227,27 @@ export function ProfileCardForm({ user }: { user: User }) {
     },
     onError: fromError,
   });
-
-  const onPick = (event: ChangeEvent<HTMLInputElement>) => {
+  const onPickBanner = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     const release = claimProfileWrite();
     if (!release) return;
     setBannerSaved(false);
-    upload.mutate({ file, release });
+    bannerUpload.mutate({ file, release });
   };
   const onRemoveBanner = () => {
     const release = claimProfileWrite();
     if (!release) return;
     setBannerSaved(false);
-    removal.mutate(release);
+    bannerRemoval.mutate(release);
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
     setSaved(false);
-    const codes = validateCardForm(form);
+    const codes = validateProfileFields(form);
     const fields: Record<string, string> = {};
     for (const [field, code] of Object.entries(codes)) {
       if (code) fields[field] = fieldMessage(field, code);
@@ -175,6 +259,16 @@ export function ProfileCardForm({ user }: { user: User }) {
     const release = claimProfileWrite();
     if (release) mutation.mutate(release);
   };
+
+  // The preview trails typing so the browser does not fetch every
+  // half-typed link; an invalid one shows the initials.
+  const settledAvatarUrl = useDebouncedValue(form.avatar_url.trim(), 400);
+  const previewAvatar =
+    validateAvatarUrl(settledAvatarUrl) === null && settledAvatarUrl
+      ? settledAvatarUrl
+      : null;
+  const previewName = form.name.trim() || user.name;
+  const uploaded = isUploadedAvatar(form.avatar_url);
 
   const bioLength = profileTextLength(form.bio);
   // No `maxLength` on the textarea: pasting a longer text and trimming it
@@ -196,8 +290,8 @@ export function ProfileCardForm({ user }: { user: User }) {
           person={{
             ...form,
             avatar_decoration: form.avatar_decoration || null,
-            name: user.name,
-            avatar_url: user.avatar_url,
+            name: previewName,
+            avatar_url: previewAvatar,
             banner_url: user.banner_url ?? null,
           }}
         />
@@ -217,16 +311,89 @@ export function ProfileCardForm({ user }: { user: User }) {
         onSubmit={onSubmit}
         noValidate
         className="settings-form"
-        aria-label={t("card.formLabel")}
+        aria-label={t("profile.formLabel")}
       >
+        <Field
+          id="name"
+          label={t("profile.name")}
+          type="text"
+          autoComplete="nickname"
+          maxLength={64}
+          value={form.name}
+          onChange={(event) => edit("name", event.target.value)}
+          error={errors.fields.name}
+        />
+
+        <div className="ui-form-field">
+          <span className="ui-label">{t("profile.picture")}</span>
+          <div className="settings-avatar-row">
+            <Avatar name={previewName} url={previewAvatar} size="lg" />
+            <div className="settings-actions">
+              <Button
+                size="sm"
+                onClick={() => avatarPicker.current?.click()}
+                disabled={busy}
+                pending={avatarUpload.isPending}
+                pendingLabel={t("profile.uploading")}
+              >
+                {t("profile.upload")}
+              </Button>
+              {user.avatar_url ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={onRemoveAvatar}
+                  disabled={busy}
+                  pending={avatarRemoval.isPending}
+                  pendingLabel={t("profile.removing")}
+                >
+                  {tc("remove")}
+                </Button>
+              ) : null}
+              <InlineStatus
+                status={
+                  avatarSaved
+                    ? { tone: "success", message: t("profile.picture.saved") }
+                    : null
+                }
+              />
+            </div>
+          </div>
+          <input
+            ref={avatarPicker}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            hidden
+            aria-label={t("profile.pickLabel")}
+            onChange={onPickAvatar}
+          />
+        </div>
+        <Field
+          id="avatar_url"
+          label={t("profile.avatarUrl")}
+          type="url"
+          inputMode="url"
+          placeholder={
+            uploaded ? t("profile.avatarUrl.uploaded") : "https://…" // i18n-ok
+          }
+          value={uploaded ? "" : form.avatar_url}
+          onChange={(event) => edit("avatar_url", event.target.value)}
+          error={errors.fields.avatar_url}
+          hint={
+            uploaded
+              ? t("profile.avatarUrl.replacesUpload")
+              : t("profile.avatarUrl.hint")
+          }
+        />
+
         <div className="ui-form-field">
           <span className="ui-label">{t("card.banner")}</span>
           <div className="settings-actions">
             <Button
               size="sm"
-              onClick={() => picker.current?.click()}
+              onClick={() => bannerPicker.current?.click()}
               disabled={busy}
-              pending={upload.isPending}
+              pending={bannerUpload.isPending}
               pendingLabel={t("profile.uploading")}
             >
               {t("card.banner.upload")}
@@ -237,7 +404,7 @@ export function ProfileCardForm({ user }: { user: User }) {
                 variant="ghost"
                 onClick={onRemoveBanner}
                 disabled={busy}
-                pending={removal.isPending}
+                pending={bannerRemoval.isPending}
                 pendingLabel={t("profile.removing")}
               >
                 {t("card.banner.remove")}
@@ -252,12 +419,12 @@ export function ProfileCardForm({ user }: { user: User }) {
             />
           </div>
           <input
-            ref={picker}
+            ref={bannerPicker}
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
             hidden
             aria-label={t("card.banner.pickLabel")}
-            onChange={onPick}
+            onChange={onPickBanner}
           />
           {errors.fields.banner_url ? (
             <p role="alert" className="ui-field-error">
@@ -316,8 +483,8 @@ export function ProfileCardForm({ user }: { user: User }) {
                   accent={form.accent_color || null}
                 >
                   <Avatar
-                    name={user.name}
-                    url={user.avatar_url}
+                    name={previewName}
+                    url={previewAvatar}
                     size="md"
                     decorative
                   />
@@ -399,7 +566,7 @@ export function ProfileCardForm({ user }: { user: User }) {
                 variant="ghost"
                 disabled={mutation.isPending}
                 onClick={() => {
-                  setForm(cardFormOf(user));
+                  setForm(profileFieldsOf(user));
                   clear();
                 }}
               >

@@ -39,6 +39,7 @@ import { SignInNamePage } from "./pages/SignInNamePage.tsx";
 import {
   DEFAULT_SETTINGS_AREA,
   isSettingsArea,
+  settingsAreaAlias,
   settingsListFirst,
 } from "./pages/settingsAreas.ts";
 import {
@@ -319,6 +320,13 @@ const userSettingsAreaRoute = createRoute({
   getParentRoute: () => workspaceLayout,
   path: "/settings/$area",
   beforeLoad: ({ params }) => {
+    const alias = settingsAreaAlias(params.area);
+    if (alias)
+      throw redirect({
+        to: "/settings/$area",
+        params: { area: alias },
+        replace: true,
+      });
     if (!isSettingsArea(params.area)) throw notFound();
     // Only Feedback waits: it exists while the instance takes feedback.
     if (params.area === "feedback") return requireFeedback();

@@ -260,6 +260,22 @@ describe("settings routes", () => {
     });
   });
 
+  it("sends the old Profilkarte area to the merged profile area", () => {
+    const thrown = guard("/workspace/settings/$area", { area: "profilkarte" });
+    expect(isRedirect(thrown)).toBe(true);
+    expect(thrown).toMatchObject({
+      options: {
+        to: "/settings/$area",
+        params: { area: "profil" },
+        replace: true,
+      },
+    });
+    // Names an object's own keys do not count as old areas.
+    expect(
+      isNotFound(guard("/workspace/settings/$area", { area: "constructor" })),
+    ).toBe(true);
+  });
+
   it("opens Darstellung where the sidebar already lists the areas", () => {
     // No window in this test, so it counts as a wide screen.
     const thrown = guard("/workspace/settings");
