@@ -15,12 +15,14 @@ import {
 import { pageZoom } from "../interface/zoom.ts";
 import { notifyError } from "./toasts.ts";
 import {
+  ArrowRightIcon,
   BellIcon,
   BellOffIcon,
   CheckCheckIcon,
   CheckIcon,
   ChevronIcon,
   GearIcon,
+  LinkIcon,
   PencilIcon,
   PhoneIcon,
   PlusIcon,
@@ -48,6 +50,8 @@ const ICONS = {
   phone: PhoneIcon,
   plus: PlusIcon,
   trash: TrashIcon,
+  link: LinkIcon,
+  "arrow-right": ArrowRightIcon,
 } satisfies Record<MenuIcon, unknown>;
 
 function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {

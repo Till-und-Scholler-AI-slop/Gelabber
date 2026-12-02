@@ -747,7 +747,7 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Einladen"
+          "click": "Leute einladen"
         },
         {
           "wait": 500
@@ -761,7 +761,7 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Einladen"
+          "click": "Leute einladen"
         },
         {
           "wait": 500
