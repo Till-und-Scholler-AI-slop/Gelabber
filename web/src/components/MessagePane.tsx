@@ -87,7 +87,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 import { useMessageListKeys } from "./messageListKeys.ts";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
-import { isMac, keyNames } from "./shellShortcuts.ts";
+import { isMac, keyNames, searchKey } from "./shellShortcuts.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
 // The key names follow the language, so they are read at render time.
@@ -214,15 +214,15 @@ export function MessagePane({
   }, [setSearchText]);
   // Strg/⌘+F searches this conversation instead of the page; Strg+K stays
   // the quick switcher (#324). Only a modal dialog blocks it: the desktop
-  // drawers are dialogs that stay open.
+  // drawers are dialogs that stay open. Pressed again in the search field,
+  // it is the browser's page search (GEL-89).
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "f" &&
-        !document.querySelector("dialog:modal")
+        searchKey(event, {
+          modal: document.querySelector("dialog:modal") !== null,
+          inSearch: document.activeElement === searchField.current,
+        })
       ) {
         event.preventDefault();
         searchField.current?.focus();

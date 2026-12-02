@@ -97,12 +97,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         && !dialog_open(ui.ctx())
         && !overlays::is_open(ui.ctx());
     overlays::keys(ui, dialog_open(ui.ctx()) || other_modal);
-    shortcuts(ui, app, &route, other_modal);
+    let kino = matches!(route, Route::Channel(s, c)
+        if is_voice(app, c) && voice::page::kino(ui.ctx(), app, s, c));
+    shortcuts(ui, app, &route, other_modal, kino);
 
     // A running call's bar takes the bottom strip next to the user panel;
     // the page and the member panel end above it.
-    let kino = matches!(route, Route::Channel(s, c)
-        if is_voice(app, c) && voice::page::kino(ui.ctx(), app, s, c));
     // The columns: the member list counts where one is beside the page
     // (next to pictures it starts closed, so the voice page says first).
     if let Route::Channel(s, c) = route {
@@ -533,12 +533,16 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
 
 /// shellShortcuts.ts: Alt+↑/↓ the previous or next channel, with Umschalt
 /// the previous or next unread one, with Strg the previous or next server.
-fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool) {
+/// Strg+Alt+S folds the channel list (GEL-89), except in Kino, which has
+/// none. Alt Gr does not count: egui-winit reports it without Strg and Alt
+/// (`composer`).
+fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: bool) {
     if other_modal || dialog_open(ui.ctx()) || overlays::is_open(ui.ctx()) {
         return;
     }
     let mut step = 0i32;
     let mut kind = 0u8;
+    let mut fold = false;
     ui.ctx().input_mut(|i| {
         i.events.retain(|event| {
             let egui::Event::Key {
@@ -551,6 +555,10 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool) {
             else {
                 return true;
             };
+            if *key == Key::S && modifiers.command && modifiers.alt && !modifiers.shift {
+                fold = true;
+                return false;
+            }
             let dir = match key {
                 Key::ArrowDown => 1,
                 Key::ArrowUp => -1,
@@ -568,6 +576,9 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool) {
             false
         });
     });
+    if fold && !kino {
+        layout::set_collapsed(ui.ctx(), !layout::collapsed(ui.ctx()));
+    }
     if step == 0 {
         return;
     }
@@ -761,6 +772,27 @@ mod tests {
         assert_eq!(route, Route::ServerSettings(HOME.parse().expect("id")));
         use egui_kittest::kittest::Queryable;
         assert!(harness.query_by_label("Wechseln zu").is_none());
+    }
+
+    /// GEL-89: Strg+Alt+S folds the channel list and brings it back, as the
+    /// header button does.
+    #[test]
+    fn ctrl_alt_s_folds_the_channel_list() {
+        use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, launcher, wait_for_label, workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("fold-channel-list");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "allgemein");
+        let ctx = harness.ctx.clone();
+        assert!(!layout::collapsed(&ctx));
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::S);
+        harness.run_steps(2);
+        assert!(layout::collapsed(&ctx));
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::S);
+        harness.run_steps(2);
+        assert!(!layout::collapsed(&ctx));
     }
 
     /// A channel of a server whose detail fails to load: the shell and the

@@ -7,10 +7,13 @@ import { shell } from "../i18n/catalogs/shell.ts";
 export type ShellShortcut =
   | { kind: "switcher" }
   | { kind: "help" }
+  | { kind: "channels" }
   | { kind: "channel" | "unread" | "server"; step: 1 | -1 };
 
 type Keys = {
   key: string;
+  /** The key's place on the keyboard; only ⌘ shortcuts read it. */
+  code?: string;
   altKey: boolean;
   ctrlKey: boolean;
   metaKey: boolean;
@@ -18,9 +21,20 @@ type Keys = {
 };
 
 /**
- * Strg/⌘+K: quick switcher. Strg/⌘+/: this list. Alt+↑/↓: previous or
- * next channel, with Umschalt the previous or next unread one, with
- * Strg/⌘ the previous or next server.
+ * Strg/⌘+K: quick switcher. Strg/⌘+/: this list. Strg+Alt+S (⌘+⌥+S):
+ * fold the channel list. Alt+↑/↓: previous or next channel, with
+ * Umschalt the previous or next unread one, with Strg/⌘ the previous or
+ * next server.
+ *
+ * Taken, so later shortcuts pick others: Strg/⌘+F (conversation
+ * search, MessagePane), Strg/⌘+Umschalt+M and +D (mute and deafen,
+ * voice/pushToTalk.ts callShortcut), Strg+Umschalt+L (Go Live, GEL-234),
+ * Strg+Umschalt+S (the desktop app's instance switch). Strg+Alt+S is in
+ * none of the shortcut lists of Chrome, Edge and Firefox (GEL-89; GNOME's
+ * screen reader key is Super+Alt+S). Alt Gr is Strg+Alt on Windows, so
+ * the key is matched by the letter it writes: an Alt Gr+S that writes ś
+ * (Polish) is not the shortcut. On a Mac ⌥ turns S into ß, so ⌘
+ * shortcuts match the key's place instead.
  */
 export function shellShortcut(event: Keys): ShellShortcut | null {
   const mod = event.ctrlKey || event.metaKey;
@@ -33,12 +47,37 @@ export function shellShortcut(event: Keys): ShellShortcut | null {
     return { kind: "switcher" };
   // "/" needs Umschalt on German keyboards; it is the same key either way.
   if (mod && !event.altKey && event.key === "/") return { kind: "help" };
+  if (
+    mod &&
+    event.altKey &&
+    !event.shiftKey &&
+    (event.key.toLowerCase() === "s" ||
+      (event.metaKey && event.code === "KeyS"))
+  )
+    return { kind: "channels" };
   if (!event.altKey) return null;
   const step =
     event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : null;
   if (step === null) return null;
   if (mod) return event.shiftKey ? null : { kind: "server", step };
   return { kind: event.shiftKey ? "unread" : "channel", step };
+}
+
+/** Whether Strg/⌘+F goes to the conversation search (MessagePane). Not
+ * while a modal dialog is open, and not from the search field itself:
+ * pressed again there it is the browser's page search (GEL-89). */
+export function searchKey(
+  event: Keys,
+  where: { modal: boolean; inSearch: boolean },
+): boolean {
+  return (
+    (event.ctrlKey || event.metaKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === "f" &&
+    !where.modal &&
+    !where.inSearch
+  );
 }
 
 /** Whether a key writes a character, such as a letter, a digit or `@`
@@ -115,6 +154,10 @@ export function shortcutGroups(
       shortcuts: [
         { keys: [mod, "K"], label: translate(shell, "shortcuts.switcher") },
         { keys: [mod, "F"], label: translate(shell, "shortcuts.search") },
+        {
+          keys: [mod, alt, "S"],
+          label: translate(shell, "shortcuts.channelList"),
+        },
         { keys: [alt, "↑ / ↓"], label: translate(shell, "shortcuts.channel") },
         {
           keys: [alt, shift, "↑ / ↓"],

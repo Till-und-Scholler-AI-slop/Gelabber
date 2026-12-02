@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   nextUnread,
+  searchKey,
   shellShortcut,
   shortcutGroups,
   stepIndex,
@@ -64,6 +65,68 @@ describe("shell shortcuts", () => {
     expect(shellShortcut(keys("/", { ctrlKey: true, shiftKey: true }))).toEqual(
       { kind: "help" },
     );
+  });
+
+  it("folds the channel list with Strg+Alt+S or ⌘+⌥+S", () => {
+    const channels = { kind: "channels" };
+    expect(shellShortcut(keys("s", { ctrlKey: true, altKey: true }))).toEqual(
+      channels,
+    );
+    expect(shellShortcut(keys("S", { ctrlKey: true, altKey: true }))).toEqual(
+      channels,
+    );
+    // ⌥ turns S into ß on a Mac; the key's place still counts.
+    expect(
+      shellShortcut({
+        ...keys("ß", { metaKey: true, altKey: true }),
+        code: "KeyS",
+      }),
+    ).toEqual(channels);
+    // Alt Gr+S writes ś on a Polish keyboard: that is typing.
+    expect(
+      shellShortcut({
+        ...keys("ś", { ctrlKey: true, altKey: true }),
+        code: "KeyS",
+      }),
+    ).toBeNull();
+    expect(shellShortcut(keys("s", { altKey: true }))).toBeNull();
+    expect(shellShortcut(keys("s", { ctrlKey: true }))).toBeNull();
+    expect(
+      shellShortcut(keys("S", { ctrlKey: true, altKey: true, shiftKey: true })),
+    ).toBeNull();
+  });
+
+  it("leaves a second Strg+F to the browser's page search", () => {
+    const outside = { modal: false, inSearch: false };
+    expect(searchKey(keys("f", { ctrlKey: true }), outside)).toBe(true);
+    expect(searchKey(keys("F", { metaKey: true }), outside)).toBe(true);
+    expect(
+      searchKey(keys("f", { ctrlKey: true }), { ...outside, inSearch: true }),
+    ).toBe(false);
+    expect(
+      searchKey(keys("f", { ctrlKey: true }), { ...outside, modal: true }),
+    ).toBe(false);
+    expect(searchKey(keys("f"), outside)).toBe(false);
+    expect(
+      searchKey(keys("f", { ctrlKey: true, shiftKey: true }), outside),
+    ).toBe(false);
+  });
+
+  it("lists the channel list's key in the sheet", () => {
+    const general = shortcutGroups(false)[0]?.shortcuts ?? [];
+    const row = general.find(
+      (entry) => entry.label === "Kanalliste ein- oder ausblenden",
+    );
+    expect(row?.keys).toEqual(["Strg", "Alt", "S"]);
+    const [mod, alt, letter] = row?.keys ?? [];
+    expect(
+      shellShortcut(
+        keys(letter!.toLowerCase(), {
+          ctrlKey: mod === "Strg",
+          altKey: alt === "Alt",
+        }),
+      ),
+    ).toEqual({ kind: "channels" });
   });
 
   it("steps through channels, unread channels and servers with Alt", () => {
@@ -160,7 +223,9 @@ describe("shell shortcuts", () => {
 
   it("lists Strg+F for the conversation search, not Strg+K (#377)", () => {
     const search = all(false).find(
-      (entry) => entry.label === "In der Unterhaltung suchen",
+      (entry) =>
+        entry.label ===
+        "In der Unterhaltung suchen, zweimal: Suche des Browsers",
     );
     expect(search?.keys).toEqual(["Strg", "F"]);
     expect(shellShortcut(keys("f", { ctrlKey: true }))).toBeNull();
@@ -175,7 +240,7 @@ describe("shell shortcuts", () => {
       const search = general?.shortcuts.find((row) => row.keys.includes("F"));
       expect(search).toEqual({
         keys: ["Ctrl", "F"],
-        label: "Search the conversation",
+        label: "Search the conversation, twice: the browser's search",
       });
     } finally {
       setLocale("de", { persist: false });
