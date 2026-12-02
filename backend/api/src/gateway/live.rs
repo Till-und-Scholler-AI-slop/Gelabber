@@ -685,10 +685,18 @@ impl Gateway {
         Ok(())
     }
 
-    /// Mark this connection online and add the user to a server's presence
-    /// set. Publishes at most one frame per server: an aggregate change
-    /// already reaches this server, otherwise a first announce publishes the
-    /// current status.
+    /// [`Self::announce_servers`] for one server: a subscribe (a DM's
+    /// presence set is keyed by the DM and only filled here).
+    pub async fn announce_server(&self, id: ConnId, server_id: Uuid) -> Result<(), ApiError> {
+        self.announce_servers(id, &[server_id]).await
+    }
+
+    /// Mark this connection online and add the user to each server's
+    /// presence set, in one round trip whatever their number (GEL-164: a
+    /// socket is announced on every server of its account when it starts).
+    /// Publishes at most one frame per server: an aggregate change already
+    /// reaches every server, otherwise a first announce on a server
+    /// publishes the current status there.
     ///
     /// Order matters. The status is written before the SADD: a concurrent
     /// `presence_snapshot` treats a set member without status as stale and
@@ -696,55 +704,51 @@ impl Gateway {
     /// (A member already in the set with an expired status is covered by
     /// the snapshot itself, which re-checks the status atomically before
     /// removing anyone.)
-    /// Both publishes follow the SADD, so a concurrent snapshot either lists
+    /// The publishes follow the SADD, so a concurrent snapshot either lists
     /// the user or its socket receives the frame.
-    pub async fn announce_server(&self, id: ConnId, server_id: Uuid) -> Result<(), ApiError> {
+    pub async fn announce_servers(&self, id: ConnId, server_ids: &[Uuid]) -> Result<(), ApiError> {
         let Some((user_id, local)) = self.socket_meta(id).await else {
             return Ok(());
         };
+        // Also for no server: the account's status exists from connect on.
         let agg = self
             .write_presence(user_id, id, PresenceStatus::Online)
             .await?;
-        let px = ttl_ms(self.presence_ttl());
-        let added: i64 = self
-            .with_conn(|mut conn| {
-                let sk = server_set_key(server_id);
-                let usk = user_servers_key(user_id);
-                let uid = user_id.to_string();
-                let sid = server_id.to_string();
-                async move {
-                    let added: i64 = redis::cmd("SADD")
-                        .arg(&sk)
-                        .arg(&uid)
-                        .query_async(&mut conn)
-                        .await?;
-                    let _: i64 = redis::cmd("SADD")
-                        .arg(&usk)
-                        .arg(&sid)
-                        .query_async(&mut conn)
-                        .await?;
-                    let _: i64 = redis::cmd("PEXPIRE")
-                        .arg(&sk)
-                        .arg(px)
-                        .query_async(&mut conn)
-                        .await?;
-                    let _: i64 = redis::cmd("PEXPIRE")
-                        .arg(&usk)
-                        .arg(px)
-                        .query_async(&mut conn)
-                        .await?;
-                    Ok(added)
+        let added: Vec<i64> = if server_ids.is_empty() {
+            Vec::new()
+        } else {
+            let px = ttl_ms(self.presence_ttl());
+            let uid = user_id.to_string();
+            let usk = user_servers_key(user_id);
+            let sids: Vec<String> = server_ids.iter().map(Uuid::to_string).collect();
+            self.with_conn(|mut conn| {
+                let mut pipe = redis::pipe();
+                for server_id in server_ids {
+                    let sk = server_set_key(*server_id);
+                    // The one reply kept: whether this user is new there.
+                    pipe.cmd("SADD").arg(&sk).arg(&uid);
+                    pipe.cmd("PEXPIRE").arg(&sk).arg(px).ignore();
                 }
+                pipe.cmd("SADD").arg(&usk).arg(&sids).ignore();
+                pipe.cmd("PEXPIRE").arg(&usk).arg(px).ignore();
+                async move { pipe.query_async::<Vec<i64>>(&mut conn).await }
             })
             .await
-            .map_err(super::hub::redis_err)?;
+            .map_err(super::hub::redis_err)?
+        };
         if agg.prev != agg.now {
             let mut servers = self.presence_targets(user_id, &local).await?;
-            servers.insert(server_id);
+            servers.extend(server_ids.iter().copied());
             self.broadcast_presence(user_id, agg.now, &servers).await?;
-        } else if added == 1 && agg.now != PresenceStatus::Offline {
-            // Invisible: the server's members have nothing to hear.
-            self.publish_presence(server_id, user_id, agg.now).await?;
+        } else if agg.now != PresenceStatus::Offline {
+            // Invisible: the servers' members have nothing to hear.
+            let first: Vec<Uuid> = server_ids
+                .iter()
+                .zip(added)
+                .filter(|(_, added)| *added == 1)
+                .map(|(server_id, _)| *server_id)
+                .collect();
+            self.publish_presence_on(user_id, agg.now, &first).await?;
         }
         Ok(())
     }
@@ -1148,10 +1152,38 @@ impl Gateway {
         status: PresenceStatus,
         servers: &HashSet<Uuid>,
     ) -> Result<(), ApiError> {
-        for server_id in servers {
-            self.publish_presence(*server_id, user_id, status).await?;
+        let servers: Vec<Uuid> = servers.iter().copied().collect();
+        self.publish_presence_on(user_id, status, &servers).await
+    }
+
+    /// One `p` frame per server, all in one round trip.
+    async fn publish_presence_on(
+        &self,
+        user_id: Uuid,
+        status: PresenceStatus,
+        servers: &[Uuid],
+    ) -> Result<(), ApiError> {
+        if servers.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let frames = servers
+            .iter()
+            .map(|server_id| {
+                ServerFrame::presence(*server_id, user_id, status)
+                    .to_json()
+                    .map(|raw| (LiveTopic::Presence(*server_id).redis_channel(), raw))
+                    .map_err(|err| ApiError::Internal(format!("serialize live frame: {err}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.with_conn(|mut conn| {
+            let mut pipe = redis::pipe();
+            for (channel, raw) in &frames {
+                pipe.cmd("PUBLISH").arg(channel).arg(raw).ignore();
+            }
+            async move { pipe.query_async::<()>(&mut conn).await }
+        })
+        .await
+        .map_err(super::hub::redis_err)
     }
 
     async fn publish_presence(
@@ -1195,23 +1227,18 @@ impl Gateway {
     ) -> Result<(), ApiError> {
         let px = ttl_ms(self.presence_ttl());
         self.with_conn(|mut conn| {
-            let usk = user_servers_key(user_id);
-            let servers: Vec<Uuid> = servers.iter().copied().collect();
-            async move {
-                let _: i64 = redis::cmd("PEXPIRE")
-                    .arg(&usk)
+            let mut pipe = redis::pipe();
+            pipe.cmd("PEXPIRE")
+                .arg(user_servers_key(user_id))
+                .arg(px)
+                .ignore();
+            for server_id in servers {
+                pipe.cmd("PEXPIRE")
+                    .arg(server_set_key(*server_id))
                     .arg(px)
-                    .query_async(&mut conn)
-                    .await?;
-                for server_id in servers {
-                    let _: i64 = redis::cmd("PEXPIRE")
-                        .arg(server_set_key(server_id))
-                        .arg(px)
-                        .query_async(&mut conn)
-                        .await?;
-                }
-                Ok(())
+                    .ignore();
             }
+            async move { pipe.query_async::<()>(&mut conn).await }
         })
         .await
         .map_err(super::hub::redis_err)
@@ -1222,21 +1249,17 @@ impl Gateway {
         user_id: Uuid,
         servers: &HashSet<Uuid>,
     ) -> Result<(), ApiError> {
+        let uid = user_id.to_string();
         self.with_conn(|mut conn| {
-            let usk = user_servers_key(user_id);
-            let uid = user_id.to_string();
-            let servers: Vec<Uuid> = servers.iter().copied().collect();
-            async move {
-                for server_id in servers {
-                    let _: i64 = redis::cmd("SREM")
-                        .arg(server_set_key(server_id))
-                        .arg(&uid)
-                        .query_async(&mut conn)
-                        .await?;
-                }
-                let _: i64 = redis::cmd("DEL").arg(usk).query_async(&mut conn).await?;
-                Ok(())
+            let mut pipe = redis::pipe();
+            for server_id in servers {
+                pipe.cmd("SREM")
+                    .arg(server_set_key(*server_id))
+                    .arg(&uid)
+                    .ignore();
             }
+            pipe.cmd("DEL").arg(user_servers_key(user_id)).ignore();
+            async move { pipe.query_async::<()>(&mut conn).await }
         })
         .await
         .map_err(super::hub::redis_err)
