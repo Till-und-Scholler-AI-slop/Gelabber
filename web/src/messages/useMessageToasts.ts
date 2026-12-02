@@ -9,7 +9,7 @@ import { useSession } from "../auth/session.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { ServerDetail } from "../servers/types.ts";
+import type { Channel, ServerDetail } from "../servers/types.ts";
 import { playMessageSound } from "../voice/callSounds.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
 import { useMediaSettings } from "../voice/settings.ts";
@@ -51,6 +51,13 @@ import {
 } from "./notificationSettings.ts";
 import { readKey, type ReadState } from "./readState.ts";
 import { useMessageToasts } from "./toasts.ts";
+import {
+  askForVoiceChat,
+  messagePopup,
+  showChatPreview,
+  useViewedConversation,
+  useVoiceChatState,
+} from "../components/voiceChatState.ts";
 import type { Message } from "./types.ts";
 import { isMessage } from "../api/wire.ts";
 import { asGif } from "./types.ts";
@@ -61,6 +68,18 @@ import { announcedElsewhere } from "../pwa/notifiers.ts";
 function asCreated(delta: unknown): Message | null {
   if (!isMessage(delta)) return null;
   return { ...delta, gif: asGif(delta.gif) };
+}
+
+/** The server channel of an event, from what is cached. */
+function channelOf(
+  client: ReturnType<typeof useQueryClient>,
+  userId: string,
+  generation: number,
+  event: ChatEvent,
+): Channel | undefined {
+  return client
+    .getQueryData<ServerDetail>(serverKeys.detail(userId, generation, event.s))
+    ?.channels.find((row) => row.id === event.c);
 }
 
 /** Where a toast says the message landed. */
@@ -74,11 +93,11 @@ export function channelLabel(
   // A DM's author already names the conversation: the place says what it is.
   if (dm) return translate(chat, "toast.directMessage");
   if (!event.c) return translate(chat, "toast.channel");
-  const server = client.getQueryData<ServerDetail>(
-    serverKeys.detail(userId, generation, event.s),
-  );
-  const channel = server?.channels.find((row) => row.id === event.c);
-  return channel ? `#${channel.name}` : translate(chat, "toast.channel");
+  const channel = channelOf(client, userId, generation, event);
+  if (!channel) return translate(chat, "toast.channel");
+  return channel.kind === "voice"
+    ? translate(chat, "toast.voiceChat", { voice: channel.name })
+    : `#${channel.name}`;
 }
 
 /** Names for the mention tokens of a preview, from what is cached. */
@@ -114,7 +133,11 @@ export function useMessageToastsBridge(): void {
   useBlocks();
   const navigate = useNavigate();
   const me = useSession((s) => s.user?.id);
-  const viewingChannelId = useParams({ strict: false }).channelId;
+  // A voice channel whose chat is closed shows no conversation: its
+  // messages are announced like those of any other channel (GEL-211).
+  const viewingChannelId = useViewedConversation(
+    useParams({ strict: false }).channelId,
+  );
   // An account takes its notifications with it. A window that only just
   // learns who is signed in closes nothing: they belong to all windows.
   useEffect(() => {
@@ -180,8 +203,17 @@ export function useMessageToastsBridge(): void {
           serverNow(),
         );
       if (!wantsNotification(row, { dm, mentioned }, serverNow())) return;
+      // On the page of this voice channel, with its chat closed: the
+      // popup is the preview over the stage, with a switch of its own.
+      const popup = messagePopup(
+        useVoiceChatState.getState().page,
+        event.c,
+        settings,
+      );
+      const voiceChat =
+        !dm && channelOf(client, userId, generation, event)?.kind === "voice";
       const decision = messageNotificationDecision({
-        toastEnabled: settings.messageToasts,
+        toastEnabled: popup.enabled,
         desktopEnabled: settings.desktopNotify,
         hidden,
         focused,
@@ -205,8 +237,17 @@ export function useMessageToastsBridge(): void {
         message.attachments.length > 0,
         Boolean(message.gif),
       );
-      if (decision.toast)
+      if (decision.toast && popup.place === "stage")
+        showChatPreview({
+          channelId: event.c,
+          author: message.author.name,
+          authorAvatar: message.author.avatar_url ?? null,
+          text: preview,
+          mentioned,
+        });
+      else if (decision.toast)
         useMessageToasts.getState().push({
+          voiceChat,
           channelId: event.c,
           serverId: event.s,
           dm,
@@ -246,6 +287,7 @@ export function useMessageToastsBridge(): void {
             if (dm) {
               void navigate({ to: "/d/$channelId", params: { channelId } });
             } else {
+              if (voiceChat) askForVoiceChat(channelId);
               void navigate({
                 to: "/s/$serverId/c/$channelId",
                 params: { serverId: event.s, channelId },

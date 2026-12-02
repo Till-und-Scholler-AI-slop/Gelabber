@@ -250,9 +250,11 @@ describe("channel row", () => {
     expect(html).not.toContain("bearbeiten");
   });
 
-  it("has no actions on a voice channel for members", () => {
+  // Its chat has notifications to set (GEL-211).
+  it("gives members the menu of a voice channel, without edit", () => {
     const html = row({ coarse: false, manage: false, voice: true });
-    expect(html).not.toContain("Aktionen für");
+    expect(html).toContain('aria-label="Aktionen für termine"');
+    expect(html).not.toContain("bearbeiten");
   });
 });
 

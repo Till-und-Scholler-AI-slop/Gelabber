@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 
 import { useMessageToasts, type MessageToast } from "../messages/toasts.ts";
+import { askForVoiceChat } from "./voiceChatState.ts";
 import { useVoice } from "../voice/session.ts";
 import { currentCall, joinToWatch, watchLabel } from "../voice/watchLive.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -88,6 +89,7 @@ export function MessageToasts() {
                   });
                   return;
                 }
+                if (toast.voiceChat) askForVoiceChat(toast.channelId);
                 open();
               }}
             >

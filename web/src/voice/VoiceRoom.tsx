@@ -46,6 +46,7 @@ import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { setMemberPanelVideo } from "../components/memberPanelState.ts";
+import { setVoiceChatKino } from "../components/voiceChatState.ts";
 import { useSession } from "../auth/session.ts";
 import {
   joinVoice,
@@ -327,10 +328,13 @@ export function VoiceRoom({
   }, [canKino]);
   useEffect(() => {
     if (!kino) return;
-    // The shell's rail, sidebar, header and member list make way (room.css).
+    // The shell's rail, sidebar, header and member list make way (room.css),
+    // and the channel's chat with them.
     document.documentElement.dataset.kino = "";
+    setVoiceChatKino(true);
     return () => {
       delete document.documentElement.dataset.kino;
+      setVoiceChatKino(false);
     };
   }, [kino]);
   useEffect(() => {

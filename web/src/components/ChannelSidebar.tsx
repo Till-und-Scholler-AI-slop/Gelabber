@@ -445,14 +445,13 @@ export function ChannelList({
     menuAnchor.current = anchor;
     setMenu(next);
   };
-  // What a held finger opens: the row menu, which for members holds a text
-  // channel's notifications only.
-  const hasText = rows.some(
-    (row) => row.kind === "channel" && row.channel.kind === "text",
-  );
+  // What a held finger opens: the row menu, which for members holds a
+  // channel's notifications only. A voice channel has them too, for its
+  // chat (GEL-211).
+  const hasChannel = rows.some((row) => row.kind === "channel");
   const holdHint = manageChannels
     ? t("channels.holdHintManage")
-    : hasText
+    : hasChannel
       ? t("channels.holdHint")
       : null;
   // The key hint is read once, on the list's first row, not on every Tab
@@ -494,10 +493,7 @@ export function ChannelList({
     if (
       !(await confirmAction({
         title: t("channels.deleteChannel.title", { name: channel.name }),
-        message:
-          channel.kind === "text"
-            ? t("channels.deleteChannel.message")
-            : undefined,
+        message: t("channels.deleteChannel.message"),
         confirmLabel: t("channels.deleteChannel.confirm"),
       }))
     )
@@ -525,7 +521,7 @@ export function ChannelList({
     <div ref={scrollRef} className="sidebar-list-scroll">
       <p id={rowHintId} className="sr-only">
         {t(
-          manageChannels || hasText
+          manageChannels || hasChannel
             ? "channels.keyHintActions"
             : "channels.keyHint",
         )}
@@ -725,26 +721,19 @@ function SidebarRowMenu({
         },
       ]
     : [];
-  return channel.kind === "text" ? (
+  return (
     <NotificationRowMenu
       target={{
         scope: "channel",
         id: channel.id,
-        name: `#${channel.name}`,
+        // A voice channel's notifications are those of its chat.
+        name: channel.kind === "text" ? `#${channel.name}` : channel.name,
         serverId: channel.server_id,
       }}
       anchor={anchor}
       onClose={onClose}
       extra={managing}
       onSettings={() => onNotifications(channel)}
-    />
-  ) : (
-    <RowMenu
-      open
-      onClose={onClose}
-      anchor={anchor}
-      label={channel.name}
-      entries={managing}
     />
   );
 }
@@ -945,10 +934,11 @@ export function ChannelRow({
   const pending = isPendingId(channel.id);
   const muted = useChannelMuted(channel.id);
   const text = channel.kind === "text";
+  // A voice channel's row shows what is unread in its chat (GEL-211).
   const badge = useBadge({ channelId: channel.id });
-  const unread = text && (badge.count > 0 || badge.dot);
+  const unread = badge.count > 0 || badge.dot;
   // The open conversation shows its draft in the composer already.
-  const draft = useHasDraft(useUserId(), channel.id) && text && !active;
+  const draft = useHasDraft(useUserId(), channel.id) && !active;
   const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
   const body = (
     <>
@@ -970,9 +960,7 @@ export function ChannelRow({
           <LockIcon size={14} />
         </span>
       ) : null}
-      {text ? (
-        <UnreadBadge channelId={channel.id} showDot={false} mention />
-      ) : null}
+      <UnreadBadge channelId={channel.id} showDot={false} mention />
       {live.length > 0 ? (
         <span className="channel-row-live" title={liveSentence(live, false)}>
           <span aria-hidden="true">Live{/* i18n-ok */}</span>
@@ -986,15 +974,15 @@ export function ChannelRow({
     active ? "is-active" : "",
     unread ? "is-unread" : "",
     pending ? "opacity-50" : "",
-    muted && text ? "is-muted" : "",
+    muted ? "is-muted" : "",
     inVoice ? "is-in-voice" : "",
     menuOpen ? "is-menu-open" : "",
   ]
     .filter(Boolean)
     .join(" ");
-  // Its menu: a text channel's notifications for everyone, editing and
+  // Its menu: the channel's notifications for everyone, editing and
   // deleting for those who manage channels.
-  const actions = (manage || text) && !pending;
+  const actions = !pending;
   const roving = useRovingRow(actions, stop, true);
   const label = text ? `#${channel.name}` : channel.name;
   const hold = useHoldMenu(actions ? onMenu : undefined);

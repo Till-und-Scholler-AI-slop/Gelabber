@@ -20,6 +20,8 @@ export type MessageToast = {
   authorAvatar?: string | null;
   /** The message mentions the user. */
   mentioned?: boolean;
+  /** From a voice channel's chat: opening it opens the chat there. */
+  voiceChat?: boolean;
   preview: string;
   /** Someone went live (liveNotices.ts): who, in which voice channel. Only
    * Lives in channels I may join get a notice. */

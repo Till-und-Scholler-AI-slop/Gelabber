@@ -4,7 +4,10 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import {
+  MEMBERS_BREAKPOINT,
   MEMBERS_DEFAULT,
+  NAVIGATION_BREAKPOINT,
+  RAIL_WIDTH,
   SIDEBAR_DEFAULT,
   SIDEBAR_DEFAULT_COARSE,
   fitWidths,
@@ -41,6 +44,36 @@ export function useFittedWidths(): Fitted {
     collapsed,
     membersShown,
   });
+}
+
+/** How wide the page between the sidebars is now: the window without the
+ * rail and the columns that stand beside the page at this width. */
+export function usePageWidth(): number {
+  const viewport = useViewportWidth();
+  const fitted = useFittedWidths();
+  const collapsed = useSidebarLayout((state) => state.collapsed);
+  const membersShown = useSidebarLayout((state) => state.membersShown > 0);
+  return pageWidth({ viewport, fitted, collapsed, membersShown });
+}
+
+export function pageWidth({
+  viewport,
+  fitted,
+  collapsed,
+  membersShown,
+}: {
+  viewport: number;
+  fitted: Fitted;
+  collapsed: boolean;
+  membersShown: boolean;
+}): number {
+  const navigation =
+    viewport > NAVIGATION_BREAKPOINT
+      ? RAIL_WIDTH + (collapsed ? 0 : fitted.sidebar)
+      : 0;
+  const members =
+    membersShown && viewport > MEMBERS_BREAKPOINT ? fitted.members : 0;
+  return viewport - navigation - members;
 }
 
 /** Writes the fitted widths where the stylesheets read them: the columns,

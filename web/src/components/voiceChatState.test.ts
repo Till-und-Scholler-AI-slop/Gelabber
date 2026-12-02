@@ -1,0 +1,272 @@
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { TOAST_HOLD_MS } from "../messages/notify.ts";
+import {
+  MEMBERS_DEFAULT,
+  SIDEBAR_DEFAULT,
+  fitWidths,
+} from "./sidebarLayout.ts";
+import { pageWidth } from "./sidebarWidths.ts";
+import {
+  CHAT_DEFAULT,
+  CHAT_MAX,
+  CHAT_MIN,
+  STAGE_MIN,
+  askForVoiceChat,
+  chatDragWidth,
+  chatEdgeKey,
+  chatShown,
+  messagePopup,
+  setVoiceChatKino,
+  setVoiceChatPage,
+  setVoiceChatShown,
+  setVoiceChatWidth,
+  showChatPreview,
+  takeVoiceChatAsk,
+  useVoiceChatState,
+  viewedConversation,
+  voiceChatLayout,
+} from "./voiceChatState.ts";
+
+const items = new Map<string, string>();
+beforeAll(() => {
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => items.set(key, value),
+    removeItem: (key: string) => items.delete(key),
+  });
+});
+beforeEach(() => {
+  items.clear();
+  useVoiceChatState.setState({
+    open: false,
+    width: null,
+    panel: null,
+    kino: false,
+    page: null,
+    asked: null,
+    preview: null,
+  });
+});
+
+/** The page of a window this wide, with both sidebars at their defaults. */
+function pageOf(viewport: number, membersShown = true): number {
+  const fitted = fitWidths({
+    viewport,
+    sidebar: SIDEBAR_DEFAULT,
+    members: MEMBERS_DEFAULT,
+    collapsed: false,
+    membersShown,
+  });
+  return pageWidth({ viewport, fitted, collapsed: false, membersShown });
+}
+
+describe("stage and chat side by side", () => {
+  it("fits both into a window 1280 wide with both sidebars open", () => {
+    const page = pageOf(1280);
+    const layout = voiceChatLayout(page, CHAT_DEFAULT);
+    expect(layout.mode).toBe("column");
+    if (layout.mode !== "column") return;
+    expect(page - layout.chat).toBeGreaterThanOrEqual(STAGE_MIN);
+    expect(layout.chat).toBeGreaterThanOrEqual(CHAT_MIN);
+  });
+
+  it("gives the chat its chosen width where the stage keeps its minimum", () => {
+    expect(voiceChatLayout(1200, 400)).toEqual({
+      mode: "column",
+      chat: 400,
+      max: CHAT_MAX,
+    });
+  });
+
+  it("takes from the chosen width before the stage goes under its minimum", () => {
+    const page = STAGE_MIN + CHAT_MIN + 40;
+    expect(voiceChatLayout(page, 500)).toEqual({
+      mode: "column",
+      chat: CHAT_MIN + 40,
+      max: CHAT_MIN + 40,
+    });
+  });
+
+  it("puts the chat in the stage's place where both do not fit", () => {
+    expect(voiceChatLayout(STAGE_MIN + CHAT_MIN, CHAT_DEFAULT).mode).toBe(
+      "column",
+    );
+    expect(voiceChatLayout(STAGE_MIN + CHAT_MIN - 1, CHAT_DEFAULT)).toEqual({
+      mode: "panel",
+    });
+    expect(voiceChatLayout(pageOf(390), CHAT_DEFAULT)).toEqual({
+      mode: "panel",
+    });
+  });
+});
+
+describe("whether the chat shows", () => {
+  it("remembers the column for every voice channel, per browser", () => {
+    setVoiceChatShown("a", "column", true);
+    expect(chatShown(useVoiceChatState.getState(), "b", "column")).toBe(true);
+    expect(items.get("gelabber.voiceChat.open")).toBe("1");
+    setVoiceChatShown("b", "column", false);
+    expect(chatShown(useVoiceChatState.getState(), "a", "column")).toBe(false);
+    expect(items.has("gelabber.voiceChat.open")).toBe(false);
+  });
+
+  it("covers the stage for one channel only, and forgets it", () => {
+    setVoiceChatShown("a", "panel", true);
+    const state = useVoiceChatState.getState();
+    expect(chatShown(state, "a", "panel")).toBe(true);
+    expect(chatShown(state, "b", "panel")).toBe(false);
+    // A window made wide again does not open the column by that.
+    expect(chatShown(state, "a", "column")).toBe(false);
+    expect(items.size).toBe(0);
+  });
+
+  it("opens a remembered column closed where it would cover the stage", () => {
+    setVoiceChatShown("a", "column", true);
+    expect(chatShown(useVoiceChatState.getState(), "a", "panel")).toBe(false);
+  });
+
+  it("makes way in Kino and comes back after it", () => {
+    setVoiceChatShown("a", "column", true);
+    setVoiceChatKino(true);
+    expect(chatShown(useVoiceChatState.getState(), "a", "column")).toBe(false);
+    setVoiceChatKino(false);
+    expect(chatShown(useVoiceChatState.getState(), "a", "column")).toBe(true);
+  });
+
+  it("starts as the browser remembers it", async () => {
+    items.set("gelabber.voiceChat.open", "1");
+    items.set("gelabber.voiceChat.width", "9999");
+    vi.resetModules();
+    const fresh = await import("./voiceChatState.ts");
+    expect(fresh.useVoiceChatState.getState()).toMatchObject({
+      open: true,
+      width: CHAT_MAX,
+    });
+    items.clear();
+    vi.resetModules();
+    const blank = await import("./voiceChatState.ts");
+    expect(blank.useVoiceChatState.getState()).toMatchObject({
+      open: false,
+      width: null,
+    });
+  });
+});
+
+describe("the chat's width", () => {
+  it("is remembered between its limits; null is the default again", () => {
+    setVoiceChatWidth(100);
+    expect(useVoiceChatState.getState().width).toBe(CHAT_MIN);
+    expect(items.get("gelabber.voiceChat.width")).toBe(String(CHAT_MIN));
+    setVoiceChatWidth(412.4);
+    expect(items.get("gelabber.voiceChat.width")).toBe("412");
+    setVoiceChatWidth(null);
+    expect(useVoiceChatState.getState().width).toBeNull();
+    expect(items.has("gelabber.voiceChat.width")).toBe(false);
+  });
+
+  it("follows the keys of a window splitter on its left edge", () => {
+    expect(chatEdgeKey("ArrowLeft", 340, 500)).toBe(356);
+    expect(chatEdgeKey("ArrowRight", 340, 500)).toBe(324);
+    expect(chatEdgeKey("ArrowLeft", 496, 500)).toBe(500);
+    expect(chatEdgeKey("Home", 340, 500)).toBe(CHAT_MIN);
+    expect(chatEdgeKey("End", 340, 500)).toBe(500);
+    expect(chatEdgeKey("Enter", 340, 500)).toBe("close");
+    expect(chatEdgeKey("a", 340, 500)).toBeNull();
+  });
+
+  it("grows as the edge is dragged left, and closes well under the minimum", () => {
+    expect(chatDragWidth(340, -60, 500)).toBe(400);
+    expect(chatDragWidth(340, -400, 500)).toBe(500);
+    expect(chatDragWidth(340, 100, 500)).toBe(CHAT_MIN);
+    expect(chatDragWidth(340, 340 - CHAT_MIN + 61, 500)).toBe("close");
+  });
+});
+
+describe("which conversation is in front", () => {
+  it("is none on a voice channel whose chat is closed", () => {
+    expect(viewedConversation({ channelId: "v", shown: false }, "v")).toBe(
+      undefined,
+    );
+    expect(viewedConversation({ channelId: "v", shown: true }, "v")).toBe("v");
+    // A text channel has no such page.
+    expect(viewedConversation(null, "t")).toBe("t");
+    expect(viewedConversation({ channelId: "v", shown: false }, "t")).toBe("t");
+  });
+
+  it("pops a message of the closed chat up over the stage, by its own switch", () => {
+    const closed = { channelId: "v", shown: false };
+    const on = { messageToasts: true, voiceChatPreview: true };
+    expect(messagePopup(closed, "v", on)).toEqual({
+      place: "stage",
+      enabled: true,
+    });
+    expect(
+      messagePopup(closed, "v", { ...on, voiceChatPreview: false }),
+    ).toEqual({ place: "stage", enabled: false });
+    // Another conversation's message is a toast, whatever the preview says.
+    expect(
+      messagePopup(closed, "t", { ...on, voiceChatPreview: false }),
+    ).toEqual({ place: "toasts", enabled: true });
+    expect(messagePopup(closed, "t", { ...on, messageToasts: false })).toEqual({
+      place: "toasts",
+      enabled: false,
+    });
+  });
+
+  it("opens the chat that was asked for, once", () => {
+    askForVoiceChat("v");
+    expect(takeVoiceChatAsk("other")).toBe(false);
+    expect(takeVoiceChatAsk("v")).toBe(true);
+    expect(takeVoiceChatAsk("v")).toBe(false);
+  });
+});
+
+describe("the preview over the stage", () => {
+  const preview = {
+    channelId: "v",
+    author: "Ada",
+    authorAvatar: null,
+    text: "Hallo",
+    mentioned: false,
+  };
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("stays as long as a toast and goes by itself", () => {
+    setVoiceChatPage({ channelId: "v", shown: false });
+    showChatPreview(preview);
+    vi.advanceTimersByTime(TOAST_HOLD_MS - 1);
+    expect(useVoiceChatState.getState().preview).toEqual(preview);
+    vi.advanceTimersByTime(1);
+    expect(useVoiceChatState.getState().preview).toBeNull();
+  });
+
+  it("counts from the newest message", () => {
+    setVoiceChatPage({ channelId: "v", shown: false });
+    showChatPreview(preview);
+    vi.advanceTimersByTime(TOAST_HOLD_MS - 1);
+    showChatPreview({ ...preview, text: "Noch da?" });
+    vi.advanceTimersByTime(TOAST_HOLD_MS - 1);
+    expect(useVoiceChatState.getState().preview?.text).toBe("Noch da?");
+  });
+
+  it("goes when the chat opens or the page is left", () => {
+    setVoiceChatPage({ channelId: "v", shown: false });
+    showChatPreview(preview);
+    setVoiceChatPage({ channelId: "v", shown: true });
+    expect(useVoiceChatState.getState().preview).toBeNull();
+    setVoiceChatPage({ channelId: "v", shown: false });
+    showChatPreview(preview);
+    setVoiceChatPage(null);
+    expect(useVoiceChatState.getState().preview).toBeNull();
+  });
+});
