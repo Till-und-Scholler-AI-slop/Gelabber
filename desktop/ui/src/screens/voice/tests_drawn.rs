@@ -1027,6 +1027,44 @@ fn a_tile_drawing_a_received_picture_keeps_the_screen_on() {
     }
 }
 
+/// Closed to the tray, the window still runs its passes and draws the
+/// stage; a Live there is heard, not watched, and the screen may go dark.
+#[test]
+fn a_tile_of_a_window_in_the_tray_leaves_the_screen_alone() {
+    use crate::platform::inhibit;
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+    live.watching = true;
+    show_picture(&call, live.key.expect("a Live's picture"));
+    let jonas = person(JONAS, "Jonas", false);
+    let mut h = harness(client, call, move |ui, app| {
+        tile::picture(
+            ui,
+            app,
+            stage_rect(),
+            &live,
+            Some(&jonas),
+            tile::Place::Grid,
+            false,
+            false,
+            1.0,
+            None,
+        );
+    });
+    let watching = inhibit::watching(&h.ctx);
+    // On screen so far: the harness has drawn it once.
+    let shown = watching.last();
+    assert!(shown.is_some(), "on screen");
+    inhibit::in_tray(&h.ctx, true);
+    h.run_steps(2);
+    assert_eq!(watching.last(), shown, "in the tray");
+    // Opened from the tray again, the same tile counts.
+    inhibit::in_tray(&h.ctx, false);
+    h.run_steps(2);
+    assert_ne!(watching.last(), shown, "shown again");
+}
+
 /// ... and so does the large view, which has the picture to itself.
 #[test]
 fn the_large_view_of_a_received_picture_keeps_the_screen_on() {

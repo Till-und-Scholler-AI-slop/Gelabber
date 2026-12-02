@@ -5,9 +5,15 @@
 //! A tile says so each time it paints such a picture ([`picture_shown`]);
 //! one thread holds the system's inhibition while the last of these is
 //! younger than [`HOLD`] and lets go after. Paints, not a start and an end:
-//! a window the system stops drawing (minimised, hidden in the tray, on
-//! another Wayland workspace) runs no pass that could say its picture went,
-//! and shows nobody a picture either.
+//! a window the system stops drawing (minimised, on another Wayland
+//! workspace) runs no pass that could say its picture went, and shows nobody
+//! a picture either.
+//!
+//! Not every pass shows its window, though, and those do not count
+//! ([`picture_shown`]): the main window hidden in the tray still runs its
+//! passes (eframe takes a window for hidden only when it is minimised or
+//! covered), and so does a minimised or covered main window for a video
+//! window of its own that is on screen.
 //!
 //! How, the first that works:
 //! - Linux: the XDG portal's `org.freedesktop.portal.Inhibit` with the flag
@@ -20,7 +26,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{Context, Id};
+use egui::{Context, Id, ViewportId};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 /// How long after a picture's last paint the screen stays on: longer than
@@ -31,6 +37,11 @@ pub const HOLD: Duration = Duration::from_secs(5);
 /// How soon a window that shows a received picture paints again, also when
 /// the picture stands still: its next paint renews the hold.
 pub const BEAT: Duration = Duration::from_secs(1);
+
+/// How long a system that refused is left alone before it is asked again
+/// for the pictures still playing: a portal that was not up yet at login
+/// takes the next call.
+pub const RETRY: Duration = Duration::from_secs(60);
 
 /// The system's side: keeping the screen on, and letting it go dark again.
 /// May block for a moment; runs on the inhibit thread only.
@@ -44,6 +55,8 @@ pub trait Inhibitor: Send {
 struct Seen {
     /// The last paint of a received picture.
     at: Option<Instant>,
+    /// The thread sleeps without a deadline: the next paint wakes it.
+    asleep: bool,
     /// The app ends: the thread lets go and returns.
     stopped: bool,
 }
@@ -56,15 +69,20 @@ pub struct Watching {
 }
 
 impl Watching {
-    /// A received picture is on screen at `now`.
-    fn mark(&self, now: Instant) {
+    /// A received picture is on screen now.
+    fn mark(&self) {
         let mut seen = self.seen.lock();
-        // The thread sleeps without a deadline while nobody watches.
-        let idle = seen
-            .at
-            .is_none_or(|at| now.saturating_duration_since(at) >= HOLD);
-        seen.at = Some(seen.at.map_or(now, |at| at.max(now)));
-        if idle {
+        // The time is taken under the lock: one taken before could be
+        // older than the thread's last look by the time it gets here.
+        self.mark_at(&mut seen, Instant::now());
+    }
+
+    fn mark_at(&self, seen: &mut Seen, now: Instant) {
+        seen.at = Some(now);
+        // Whether the thread sleeps is its own word, not a guess from the
+        // times: a paint close after the last one must wake it too.
+        if seen.asleep {
+            seen.asleep = false;
             self.changed.notify_all();
         }
     }
@@ -89,40 +107,67 @@ pub fn watching(ctx: &Context) -> Arc<Watching> {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Arc<Watching>>(id()).clone())
 }
 
-/// A tile paints a picture received from someone else in this pass. The
-/// window paints again within [`BEAT`], so a still picture keeps counting
-/// for as long as the system draws the window.
+fn tray_id() -> Id {
+    Id::unique("gelabber-screen-awake-tray")
+}
+
+/// The main window is hidden in the tray, or back: said by the platform
+/// every pass, since the window's own state does not tell.
+pub fn in_tray(ctx: &Context, hidden: bool) {
+    ctx.data_mut(|d| d.insert_temp(tray_id(), hidden));
+}
+
+/// Whether this pass's window is on screen. A pass also runs for the main
+/// window in the tray, and for a minimised or covered one whose video
+/// window is on screen.
+fn window_shown(ctx: &Context) -> bool {
+    let in_tray = ctx.viewport_id() == ViewportId::ROOT
+        && ctx.data(|d| d.get_temp::<bool>(tray_id())).unwrap_or(false);
+    !in_tray && ctx.input(|i| i.viewport().visible()) != Some(false)
+}
+
+/// A tile paints a picture received from someone else in this pass. Where
+/// the window is on screen, it paints again within [`BEAT`], so a still
+/// picture keeps counting for as long as the system draws the window.
 pub fn picture_shown(ctx: &Context) {
-    watching(ctx).mark(Instant::now());
+    if !window_shown(ctx) {
+        return;
+    }
+    watching(ctx).mark();
     ctx.request_repaint_after(BEAT);
 }
 
-/// Holds the inhibition while a picture was painted within [`HOLD`].
+/// Holds the inhibition while a picture was painted within `hold`.
 struct Keeper<I> {
     inhibitor: I,
+    hold: Duration,
     held: bool,
-    /// The system refused for the pictures now showing: it is asked again
-    /// for the next ones, not on every look.
-    refused: bool,
+    /// When the system refused for the pictures now showing: it is asked
+    /// again [`RETRY`] later and for the next pictures, not on every look.
+    refused: Option<Instant>,
 }
 
 impl<I: Inhibitor> Keeper<I> {
-    fn new(inhibitor: I) -> Self {
+    fn new(inhibitor: I, hold: Duration) -> Self {
         Self {
             inhibitor,
+            hold,
             held: false,
-            refused: false,
+            refused: None,
         }
     }
 
     /// One look at the clock: holds or lets go. Returns when the hold runs
     /// out unless a picture is painted before; `None` while nobody watches.
+    /// A picture that plays on brings a look at least once per hold, which
+    /// is often enough to ask a system that refused again.
     fn look(&mut self, seen: Option<Instant>, now: Instant) -> Option<Instant> {
-        let until = seen.map(|at| at + HOLD).filter(|until| *until > now);
+        let until = seen.map(|at| at + self.hold).filter(|until| *until > now);
         if until.is_some() {
-            if !self.held && !self.refused {
+            let ask = self.refused.is_none_or(|at| now >= at + RETRY);
+            if !self.held && ask {
                 self.held = self.inhibitor.inhibit();
-                self.refused = !self.held;
+                self.refused = (!self.held).then_some(now);
             }
         } else {
             self.let_go();
@@ -135,20 +180,20 @@ impl<I: Inhibitor> Keeper<I> {
             self.inhibitor.release();
             self.held = false;
         }
-        self.refused = false;
+        self.refused = None;
     }
 }
 
 /// The thread's loop: sleeps until the hold runs out, or, while nobody
-/// watches, until the next picture.
-fn run(watching: &Watching, inhibitor: impl Inhibitor) {
-    let mut keeper = Keeper::new(inhibitor);
+/// watches, until the next picture. `now` is the clock its looks read.
+fn run(watching: &Watching, inhibitor: impl Inhibitor, hold: Duration, now: fn() -> Instant) {
+    let mut keeper = Keeper::new(inhibitor, hold);
     let mut seen = watching.seen.lock();
     while !seen.stopped {
         let at = seen.at;
         // Unlocked: the system's answer may take a moment, and a tile's
         // paint must not wait for it.
-        let until = MutexGuard::unlocked(&mut seen, || keeper.look(at, Instant::now()));
+        let until = MutexGuard::unlocked(&mut seen, || keeper.look(at, now()));
         if seen.stopped || seen.at != at {
             continue;
         }
@@ -156,7 +201,11 @@ fn run(watching: &Watching, inhibitor: impl Inhibitor) {
             Some(until) => {
                 watching.changed.wait_until(&mut seen, until);
             }
-            None => watching.changed.wait(&mut seen),
+            None => {
+                seen.asleep = true;
+                watching.changed.wait(&mut seen);
+                seen.asleep = false;
+            }
         }
     }
     drop(seen);
@@ -171,14 +220,19 @@ pub struct Screen {
 impl Screen {
     /// Starts the thread for `ctx`'s windows with the system's way.
     pub fn start(ctx: &Context) -> Option<Self> {
-        Self::start_with(watching(ctx), system())
+        Self::start_with(watching(ctx), system(), HOLD, Instant::now)
     }
 
-    fn start_with(watching: Arc<Watching>, inhibitor: impl Inhibitor + 'static) -> Option<Self> {
+    fn start_with(
+        watching: Arc<Watching>,
+        inhibitor: impl Inhibitor + 'static,
+        hold: Duration,
+        now: fn() -> Instant,
+    ) -> Option<Self> {
         let thread = watching.clone();
         let spawned = std::thread::Builder::new()
             .name("gelabber-inhibit".into())
-            .spawn(move || run(&thread, inhibitor));
+            .spawn(move || run(&thread, inhibitor, hold, now));
         match spawned {
             Ok(_) => Some(Self { watching }),
             Err(e) => {
@@ -653,20 +707,22 @@ mod linux {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
 
     use super::*;
+    use crate::app::testkit::eventually;
 
     /// Says what it was asked, and answers `works`.
     struct Fake {
         log: mpsc::Sender<&'static str>,
-        works: bool,
+        works: Arc<AtomicBool>,
     }
 
     impl Inhibitor for Fake {
         fn inhibit(&mut self) -> bool {
             let _ = self.log.send("inhibit");
-            self.works
+            self.works.load(Ordering::Relaxed)
         }
 
         fn release(&mut self) {
@@ -674,18 +730,56 @@ mod tests {
         }
     }
 
-    fn keeper(works: bool) -> (Keeper<Fake>, mpsc::Receiver<&'static str>) {
+    type Logged = mpsc::Receiver<&'static str>;
+
+    fn fake(works: bool) -> (Fake, Logged, Arc<AtomicBool>) {
         let (log, logged) = mpsc::channel();
-        (Keeper::new(Fake { log, works }), logged)
+        let works = Arc::new(AtomicBool::new(works));
+        let fake = Fake {
+            log,
+            works: works.clone(),
+        };
+        (fake, logged, works)
     }
 
-    fn asked(logged: &mpsc::Receiver<&'static str>) -> Vec<&'static str> {
+    fn keeper(works: bool) -> (Keeper<Fake>, Logged, Arc<AtomicBool>) {
+        let (fake, logged, works) = fake(works);
+        (Keeper::new(fake, HOLD), logged, works)
+    }
+
+    fn asked(logged: &Logged) -> Vec<&'static str> {
         logged.try_iter().collect()
+    }
+
+    /// One pass of the window `viewport` with what the system says of each
+    /// window; whether a picture painted in it counted.
+    fn painted_in(
+        ctx: &Context,
+        viewport: ViewportId,
+        windows: &[(ViewportId, egui::ViewportInfo)],
+    ) -> bool {
+        let before = watching(ctx).last();
+        let input = egui::RawInput {
+            viewport_id: viewport,
+            viewports: windows.iter().cloned().collect(),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| picture_shown(ui.ctx()));
+        out.textures_delta.clear();
+        watching(ctx).last() != before
+    }
+
+    fn window(minimized: bool, occluded: bool) -> egui::ViewportInfo {
+        egui::ViewportInfo {
+            minimized: Some(minimized),
+            occluded: Some(occluded),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn the_screen_stays_on_while_a_picture_is_painted_and_no_longer() {
-        let (mut keeper, logged) = keeper(true);
+        let (mut keeper, logged, _) = keeper(true);
         let start = Instant::now();
         let second = Duration::from_secs(1);
         // An audio call: nothing was ever painted.
@@ -712,19 +806,44 @@ mod tests {
         assert_eq!(asked(&logged), ["inhibit"]);
     }
 
+    /// A portal that is not up yet at login refuses the first call of a
+    /// Live that then plays for hours.
     #[test]
-    fn a_system_that_refuses_is_asked_once_per_watching() {
-        let (mut keeper, logged) = keeper(false);
+    fn a_system_that_refuses_is_asked_again_after_a_pause_and_for_the_next_picture() {
+        let (mut keeper, logged, works) = keeper(false);
         let start = Instant::now();
         let second = Duration::from_secs(1);
-        keeper.look(Some(start), start);
-        keeper.look(Some(start + second), start + second);
+        // The picture plays on, a paint and a look every second.
+        let look = |keeper: &mut Keeper<Fake>, at: Instant| keeper.look(Some(at), at);
+        look(&mut keeper, start);
         assert_eq!(asked(&logged), ["inhibit"]);
-        // Nothing was held, so nothing is given back.
-        keeper.look(Some(start + second), start + second + HOLD);
+        look(&mut keeper, start + second);
+        look(&mut keeper, start + RETRY - second);
+        assert_eq!(asked(&logged), [] as [&str; 0], "not on every look");
+        look(&mut keeper, start + RETRY);
+        assert_eq!(asked(&logged), ["inhibit"], "again after the pause");
+        look(&mut keeper, start + RETRY + second);
+        assert_eq!(asked(&logged), [] as [&str; 0], "and a pause from there");
+
+        // The system came up: its next answer holds, and is not asked for
+        // twice.
+        works.store(true, Ordering::Relaxed);
+        look(&mut keeper, start + RETRY * 2);
+        look(&mut keeper, start + RETRY * 3);
+        assert_eq!(asked(&logged), ["inhibit"]);
+        let last = start + RETRY * 3;
+        keeper.look(Some(last), last + HOLD);
+        assert_eq!(asked(&logged), ["release"]);
+
+        // A refusal holds nothing, so nothing is given back, and the next
+        // picture is asked for at once.
+        works.store(false, Ordering::Relaxed);
+        let next = last + second * 30;
+        look(&mut keeper, next);
+        assert_eq!(asked(&logged), ["inhibit"]);
+        keeper.look(Some(next), next + HOLD);
         assert_eq!(asked(&logged), [] as [&str; 0]);
-        let again = start + second * 60;
-        keeper.look(Some(again), again);
+        look(&mut keeper, next + HOLD + second);
         assert_eq!(asked(&logged), ["inhibit"]);
     }
 
@@ -732,9 +851,9 @@ mod tests {
     /// back when the app ends.
     #[test]
     fn the_thread_holds_from_the_first_paint_until_the_app_ends() {
-        let (log, logged) = mpsc::channel();
+        let (fake, logged, _) = fake(true);
         let ctx = Context::default();
-        let screen = Screen::start_with(watching(&ctx), Fake { log, works: true }).expect("thread");
+        let screen = Screen::start_with(watching(&ctx), fake, HOLD, Instant::now).expect("thread");
         picture_shown(&ctx);
         assert_eq!(logged.recv().unwrap(), "inhibit");
         drop(screen);
@@ -743,12 +862,112 @@ mod tests {
         assert_eq!(logged.recv().ok(), None);
     }
 
+    /// The picture ended and the app runs on: the thread gives the screen
+    /// back by itself once the hold is over.
+    #[test]
+    fn the_thread_lets_go_when_the_hold_runs_out() {
+        let (fake, logged, _) = fake(true);
+        let watching = Arc::<Watching>::default();
+        let hold = Duration::from_millis(50);
+        let _screen =
+            Screen::start_with(watching.clone(), fake, hold, Instant::now).expect("thread");
+        // Paints until the thread took one within its hold, however late
+        // it gets to run.
+        let first = loop {
+            watching.mark();
+            if let Ok(said) = logged.try_recv() {
+                break said;
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(first, "inhibit");
+        // No paint any more.
+        assert_eq!(logged.recv().unwrap(), "release");
+    }
+
+    /// A paint whose time is older than the thread's last look, as one
+    /// taken a moment before the hold ran out, still starts a hold: it
+    /// arrives close after the paint before it, with the thread asleep.
+    #[test]
+    fn a_paint_close_after_the_last_one_wakes_the_sleeping_thread() {
+        const LONG: Duration = Duration::from_secs(3600);
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let start = *START.get_or_init(Instant::now);
+        // The thread's clock stands a second past the first paint's hold.
+        fn clock() -> Instant {
+            *START.get().expect("set") + LONG + Duration::from_secs(1)
+        }
+        let (fake, logged, _) = fake(true);
+        let watching = Arc::<Watching>::default();
+        let screen = Screen::start_with(watching.clone(), fake, LONG, clock).expect("thread");
+        watching.mark_at(&mut watching.seen.lock(), start);
+        // Its hold is over on the thread's clock: nothing to hold.
+        eventually("the thread asleep", || {
+            let seen = watching.seen.lock();
+            seen.asleep && seen.at == Some(start)
+        });
+        assert_eq!(asked(&logged), [] as [&str; 0]);
+        // Less than a hold after the first, and its own hold not over.
+        let paint = start + LONG - Duration::from_secs(1);
+        watching.mark_at(&mut watching.seen.lock(), paint);
+        assert_eq!(logged.recv().unwrap(), "inhibit");
+        drop(screen);
+        assert_eq!(logged.recv().unwrap(), "release");
+    }
+
     #[test]
     fn a_thread_that_held_nothing_ends_quietly() {
-        let (log, logged) = mpsc::channel();
+        let (fake, logged, _) = fake(true);
         let ctx = Context::default();
-        let screen = Screen::start_with(watching(&ctx), Fake { log, works: true }).expect("thread");
+        let screen = Screen::start_with(watching(&ctx), fake, HOLD, Instant::now).expect("thread");
         drop(screen);
         assert_eq!(logged.recv().ok(), None);
+    }
+
+    /// Closed to the tray, the main window still runs its passes (eframe
+    /// knows a hidden window only as minimised or covered): the Live on
+    /// its stage is heard there, not watched.
+    #[test]
+    fn the_main_window_in_the_tray_shows_no_picture() {
+        let ctx = Context::default();
+        let root = ViewportId::ROOT;
+        let video = ViewportId::from_hash_of("video window");
+        let windows = [(root, window(false, false)), (video, window(false, false))];
+        assert!(painted_in(&ctx, root, &windows), "on screen");
+        in_tray(&ctx, true);
+        assert!(!painted_in(&ctx, root, &windows), "in the tray");
+        // A video window stays on screen when the main one hides.
+        assert!(painted_in(&ctx, video, &windows));
+        in_tray(&ctx, false);
+        assert!(painted_in(&ctx, root, &windows), "shown again");
+    }
+
+    /// A minimised or covered main window gets a pass all the same while
+    /// a video window of its own is on screen: the stage's pictures do not
+    /// count then, the video window's do.
+    #[test]
+    fn a_window_that_is_not_on_screen_shows_no_picture() {
+        let root = ViewportId::ROOT;
+        let video = ViewportId::from_hash_of("video window");
+        for (what, gone) in [
+            ("minimised", window(true, false)),
+            ("covered", window(false, true)),
+        ] {
+            let ctx = Context::default();
+            let windows = [(root, gone.clone()), (video, window(false, false))];
+            assert!(!painted_in(&ctx, root, &windows), "{what}");
+            assert!(
+                painted_in(&ctx, video, &windows),
+                "{what}: its video window"
+            );
+            // And the other way round.
+            let windows = [(root, window(false, false)), (video, gone)];
+            assert!(!painted_in(&ctx, video, &windows), "{what} video window");
+            assert!(painted_in(&ctx, root, &windows), "{what}: the main window");
+        }
+        // A system that says nothing of its windows (None) shows them.
+        let ctx = Context::default();
+        let unknown = [(root, egui::ViewportInfo::default())];
+        assert!(painted_in(&ctx, root, &unknown));
     }
 }

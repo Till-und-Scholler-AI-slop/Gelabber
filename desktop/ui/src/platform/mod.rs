@@ -268,6 +268,7 @@ impl Platform {
 
     fn show_window(&mut self, ctx: &Context) {
         self.hidden = false;
+        inhibit::in_tray(ctx, false);
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -305,6 +306,9 @@ impl Platform {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             self.hidden = true;
         }
+        // The window's passes go on in the tray: its pictures show nobody
+        // anything there, and must not keep the screen on (GEL-152).
+        inhibit::in_tray(ctx, self.hidden);
         let in_front = focused.unwrap_or(true) && minimized != Some(true) && !self.hidden;
         ctx.data_mut(|d| {
             d.insert_temp(
@@ -819,6 +823,38 @@ mod tests {
         pass(&mut platform, &mut app, true);
         assert!(call.push_to_talk_held(), "the hook holds while hidden");
         assert!(platform.ptt.binding.is_none(), "no real shortcut was bound");
+        drop(config);
+    }
+
+    /// GEL-152: closed to the tray during a call, the window's passes go
+    /// on (eframe hides nothing it does not know as minimised or covered),
+    /// and the stage's Live must not keep the screen on from there.
+    #[test]
+    fn a_window_in_the_tray_does_not_keep_the_screen_on() {
+        let config = paths::testing::TempConfig::new("platform-inhibit-tray");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        // A pass as eframe runs it: the logic, then a tile with a
+        // received picture.
+        let pass = |platform: &mut Platform, app: &mut GelabberApp| {
+            let before = inhibit::watching(&ctx).last();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(app));
+                crate::screens::voice::video::received(ui, ui.max_rect());
+            });
+            out.textures_delta.clear();
+            inhibit::watching(&ctx).last() != before
+        };
+        assert!(pass(&mut platform, &mut app), "on screen: it counts");
+        // As the close button leaves it with a tray.
+        platform.hidden = true;
+        assert!(!pass(&mut platform, &mut app), "in the tray");
+        assert!(!pass(&mut platform, &mut app), "and on its next pass");
+        // The tray's "Öffnen".
+        platform.show_window(&ctx);
+        assert!(pass(&mut platform, &mut app), "shown again");
         drop(config);
     }
 
