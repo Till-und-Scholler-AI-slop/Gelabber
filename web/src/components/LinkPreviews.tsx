@@ -1,10 +1,13 @@
-import { useContext, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { removePreviews } from "../messages/api.ts";
+import { linkFileName } from "../messages/previews.ts";
 import { asPreviewList, type LinkPreview } from "../messages/types.ts";
 import { CloseIcon } from "./Icons.tsx";
+import { imageFit } from "./imageBox.ts";
 import { OpenImage } from "./openImage.ts";
 import { notifyError } from "./toasts.ts";
 
@@ -16,7 +19,8 @@ const LARGE_IMAGE_MIN_WIDTH = 400;
  * Link preview cards under a message (#254). Everything here comes from
  * the API: images from `/api/previews/…`, so the browser contacts no
  * linked site. A YouTube video loads from `youtube-nocookie.com` only once
- * the viewer presses play.
+ * the viewer presses play, and so does a direct video or audio link from
+ * its own host (GEL-159); its card says so before the click.
  */
 export function LinkPreviews({
   messageId,
@@ -56,13 +60,226 @@ function hostOf(url: string): string {
   }
 }
 
-function PreviewCard({
-  preview,
-  onRemove,
-}: {
-  preview: LinkPreview;
-  onRemove: (() => void) | null;
-}) {
+type CardProps = { preview: LinkPreview; onRemove: (() => void) | null };
+
+function PreviewCard({ preview, onRemove }: CardProps) {
+  if (preview.kind === "image")
+    return <PreviewPicture preview={preview} onRemove={onRemove} />;
+  if (preview.kind === "video" || preview.kind === "audio")
+    return <PreviewMedia preview={preview} onRemove={onRemove} />;
+  return <PageCard preview={preview} onRemove={onRemove} />;
+}
+
+function RemoveButton({ onRemove }: { onRemove: (() => void) | null }) {
+  const t = useT(chat);
+  if (!onRemove) return null;
+  return (
+    <button
+      type="button"
+      className="lr-preview-remove"
+      title={t("preview.remove")}
+      aria-label={t("preview.remove")}
+      onClick={onRemove}
+    >
+      <CloseIcon size={12} />
+    </button>
+  );
+}
+
+/**
+ * A direct picture link (GEL-159): the stored picture alone, in the box of
+ * a single attachment. A still picture opens large; an animated one is a
+ * play/pause toggle like a GIF message (WCAG 2.2.2), on its first frame
+ * while motion is reduced, unless hovered or chosen. The first frame is
+ * drawn from the loaded picture onto a canvas, so the server keeps no still.
+ */
+export function PreviewPicture({ preview, onRemove }: CardProps) {
+  const t = useT(chat);
+  const openImage = useContext(OpenImage);
+  const reduced = useReducedMotion();
+  // The stored picture can be gone: the address then stands in its place,
+  // since the message text no longer shows it.
+  const [failed, setFailed] = useState(false);
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const [hover, setHover] = useState(false);
+  const picture = useRef<HTMLImageElement>(null);
+  const still = useRef<HTMLCanvasElement>(null);
+  const image = preview.image;
+  const animated = image?.animated === true;
+  const playing = chosen ?? (!reduced || hover);
+  const paused = animated && !playing;
+  const drawStill = useCallback(() => {
+    const img = picture.current;
+    const canvas = still.current;
+    if (!img || !canvas || !img.complete || img.naturalWidth === 0) return;
+    canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+  }, []);
+  // The canvas mounts when the picture pauses, maybe after it loaded.
+  useEffect(() => {
+    if (paused) drawStill();
+  }, [paused, drawStill]);
+  if (!image) return null;
+  const name = linkFileName(preview.url) ?? hostOf(preview.url);
+  if (failed)
+    return (
+      <div className="lr-preview-picture is-failed">
+        <a
+          className="lr-preview-fallback"
+          href={preview.url}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+        >
+          {preview.url}
+        </a>
+        <RemoveButton onRemove={onRemove} />
+      </div>
+    );
+  const fit = imageFit(image);
+  const control = animated
+    ? {
+        "aria-label": t("gif.animationLabel", { label: name }),
+        "aria-pressed": playing,
+        onClick: () => setChosen(!playing),
+        onPointerEnter: () => setHover(true),
+        onPointerLeave: () => setHover(false),
+      }
+    : {
+        "aria-label": t("preview.enlargeLabel", { name }),
+        title: t("preview.enlarge"),
+        onClick: () =>
+          openImage({
+            id: `preview:${preview.url}`,
+            src: image.url,
+            filename: name,
+          }),
+      };
+  return (
+    <div
+      className="lr-preview-picture"
+      style={{
+        width: `min(100%, ${fit.width}px)`,
+        aspectRatio: `${fit.width} / ${fit.height}`,
+      }}
+    >
+      <button
+        type="button"
+        className={`lr-preview-picture-button${animated ? " is-animated" : ""}`}
+        {...control}
+      >
+        {/* Paused, it stays laid out: a lazy picture without a box would
+            never load, and its first frame is drawn from it. */}
+        <img
+          ref={picture}
+          src={image.url}
+          alt={name}
+          className={paused ? "is-paused" : undefined}
+          loading="lazy"
+          decoding="async"
+          onLoad={drawStill}
+          onError={() => setFailed(true)}
+        />
+        {paused ? (
+          <>
+            <canvas
+              ref={still}
+              className="lr-preview-still"
+              width={image.width}
+              height={image.height}
+              aria-hidden="true"
+            />
+            <span className="lr-message-gif-badge" aria-hidden="true">
+              GIF{/* i18n-ok */}
+            </span>
+          </>
+        ) : null}
+      </button>
+      <RemoveButton onRemove={onRemove} />
+    </div>
+  );
+}
+
+/**
+ * A direct video or audio link (GEL-159): a card with a play button. No
+ * player and no request to the host exist before the click; the card says
+ * where the file will load from. A file that cannot play says so and
+ * keeps its link.
+ */
+export function PreviewMedia({ preview, onRemove }: CardProps) {
+  const t = useT(chat);
+  const [state, setState] = useState<"ready" | "playing" | "failed">("ready");
+  const host = hostOf(preview.url);
+  const name = preview.title ?? host;
+  const video = preview.kind === "video";
+  const title = preview.title;
+  const label = video
+    ? title
+      ? t("preview.playTitledLabel", { title })
+      : t("preview.playLabel")
+    : title
+      ? t("preview.playAudioTitledLabel", { title })
+      : t("preview.playAudioLabel");
+  const failed = () => setState("failed");
+  return (
+    <article
+      className="lr-preview is-large is-media"
+      aria-label={t("preview.label", { name })}
+    >
+      <div className="lr-preview-text">
+        <span className="lr-preview-site">{host}</span>
+        <a
+          href={preview.url}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          className="lr-preview-title"
+          title={name}
+        >
+          {name}
+        </a>
+        <p className="lr-preview-note">{t("preview.loadsFrom", { host })}</p>
+      </div>
+      {state === "ready" ? (
+        <button
+          type="button"
+          className="lr-preview-media-play"
+          aria-label={label}
+          onClick={() => setState("playing")}
+        >
+          <span aria-hidden>▶</span>
+        </button>
+      ) : state === "playing" ? (
+        video ? (
+          <video
+            className="lr-preview-media"
+            src={preview.url}
+            controls
+            autoPlay
+            playsInline
+            preload="metadata"
+            aria-label={name}
+            onError={failed}
+          />
+        ) : (
+          <audio
+            className="lr-preview-media"
+            src={preview.url}
+            controls
+            autoPlay
+            preload="metadata"
+            aria-label={name}
+            onError={failed}
+          />
+        )
+      ) : (
+        <p className="lr-preview-note" role="status">
+          {t("preview.mediaFailed")}
+        </p>
+      )}
+      <RemoveButton onRemove={onRemove} />
+    </article>
+  );
+}
+
+function PageCard({ preview, onRemove }: CardProps) {
   const t = useT(chat);
   const openImage = useContext(OpenImage);
   // The stored picture can be gone (expired, or the store was reset): the
@@ -131,17 +348,7 @@ function PreviewCard({
           />
         </button>
       ) : null}
-      {onRemove ? (
-        <button
-          type="button"
-          className="lr-preview-remove"
-          title={t("preview.remove")}
-          aria-label={t("preview.remove")}
-          onClick={onRemove}
-        >
-          <CloseIcon size={12} />
-        </button>
-      ) : null}
+      <RemoveButton onRemove={onRemove} />
     </article>
   );
 }

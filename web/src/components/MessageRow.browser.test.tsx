@@ -7,6 +7,13 @@ const clipboard = vi.hoisted(() => ({
   copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true),
 }));
 vi.mock("../servers/clipboard.ts", () => clipboard);
+// The picture of a preview loads from `data:` here, which the wire check
+// keeps out (only `/api/previews/…`, proxied to no API in these tests);
+// that check has its own tests (messages/previews.test.ts).
+vi.mock("../messages/types.ts", async (original) => ({
+  ...(await original<typeof import("../messages/types.ts")>()),
+  asPreviewList: (value: unknown) => (Array.isArray(value) ? value : []),
+}));
 
 import { useSession } from "../auth/store.ts";
 import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
@@ -243,5 +250,50 @@ describe("a row that cannot be drawn", () => {
     );
     await expect.element(screen.getByText("Wieder da")).toBeVisible();
     await expect.element(screen.getByText(notice)).not.toBeInTheDocument();
+  });
+});
+
+describe("a message that is only a picture link (GEL-159)", () => {
+  // A 1×1 GIF, red then blue: data, so nothing is fetched.
+  const TWO_FRAMES =
+    "data:image/gif;base64,R0lGODlhAQABAPEAAP8AAAAA/wAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQA6AMAACwAAAAAAQABAAACAkQBACH5BADoAwAALAAAAAABAAEAAAICTAEAOw==";
+  const url = "https://pics.example/katze.gif";
+  const row = (content: string) => (
+    <QueryClientProvider client={new QueryClient()}>
+      <MessageRow
+        message={{
+          ...message,
+          content,
+          previews: [
+            {
+              url,
+              kind: "image",
+              image: { url: TWO_FRAMES, width: 120, height: 80 },
+            },
+          ],
+        }}
+        continued={false}
+        mine
+        canSend
+        canDelete
+        onEdit={() => {}}
+        onDelete={() => {}}
+      />
+    </QueryClientProvider>
+  );
+
+  it("hides the address of a message that is only a picture link", async () => {
+    const screen = await render(row(url));
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Bild vergrößern: katze.gif" }),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: url }))
+      .not.toBeInTheDocument();
+
+    await screen.rerender(row(`schau ${url}`));
+    await expect.element(screen.getByRole("link", { name: url })).toBeVisible();
   });
 });
