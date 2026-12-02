@@ -18,6 +18,7 @@ import {
   type Ref,
 } from "react";
 import { MessageContent } from "../messages/MessageContent.tsx";
+import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import { setEditDraft, useEditDraft } from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
@@ -367,6 +368,30 @@ function MessageRowContent({
 
   const actions = hasMenu ? (
     <span className="lr-message-actions">
+      {canReact
+        ? quickReactionsFor(reaction.userId, message.channel_id).map(
+            (emoji) => {
+              const given = myReactions.includes(emoji);
+              const label = given
+                ? t("menu.removeReaction", { emoji })
+                : t("menu.reactWith", { emoji });
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  className={`lr-message-action lr-message-quick${given ? " is-mine" : ""}`}
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={given}
+                  aria-disabled={reaction.busy || undefined}
+                  onClick={() => reaction.toggle(emoji)}
+                >
+                  <span aria-hidden="true">{emoji}</span>
+                </button>
+              );
+            },
+          )
+        : null}
       <span ref={setReactionSlot} className="lr-message-reaction-slot" />
       {canReply ? (
         <IconButton

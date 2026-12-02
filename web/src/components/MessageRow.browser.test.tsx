@@ -21,9 +21,11 @@ vi.mock("./emojiSupport.ts", async (importOriginal) => ({
 import { useSession } from "../auth/store.ts";
 import {
   bindEmojiUsageAccount,
+  recordEmojiUse,
   resetEmojiUsageForTests,
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
+import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
 import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
 import { resetEditDrafts } from "./editDrafts.ts";
@@ -61,21 +63,31 @@ beforeEach(() => {
   });
 });
 
-async function renderRow(shown: Message = message) {
-  const onDelete = vi.fn();
-  const screen = await render(
+type RowProps = { mine?: boolean; canSend?: boolean; canDelete?: boolean };
+
+function rowElement(
+  shown: Message,
+  onDelete: (skipConfirm: boolean) => void,
+  { mine = true, canSend = true, canDelete = true }: RowProps = {},
+) {
+  return (
     <QueryClientProvider client={new QueryClient()}>
       <MessageRow
         message={shown}
         continued={false}
-        mine
-        canSend
-        canDelete
+        mine={mine}
+        canSend={canSend}
+        canDelete={canDelete}
         onEdit={() => {}}
         onDelete={onDelete}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+async function renderRow(shown: Message = message, props: RowProps = {}) {
+  const onDelete = vi.fn();
+  const screen = await render(rowElement(shown, onDelete, props));
   const more = screen.getByRole("button", { name: "Weitere Aktionen" });
   const menu = page.getByRole("menu", { name: "Nachricht von Ada" });
   return { screen, more, menu, onDelete };
@@ -331,9 +343,84 @@ describe("reactions (GEL-181)", () => {
 describe("emoji in a message", () => {
   it("hovering an emoji loads and shows its name", async () => {
     const { screen } = await renderRow({ ...message, content: "Hallo 👍" });
-    const emoji = screen.getByText("👍", { exact: true });
+    const text = screen.container.querySelector(".lr-message-text")!;
+    const emoji = page.elementLocator(text).getByText("👍", { exact: true });
     await expect.element(emoji).not.toHaveAttribute("title");
     await userEvent.hover(emoji);
     await expect.element(emoji).toHaveAttribute("title", ":daumen_hoch:");
+  });
+});
+
+describe("hover bar", () => {
+  beforeEach(() => {
+    sent.api.mockReset();
+    // A request that stays open.
+    sent.api.mockImplementation(() => new Promise(() => {}));
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u1");
+    resetQuickReactionsForTests();
+  });
+
+  const barButtons = () => [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      ".lr-message-actions button",
+    ),
+  ];
+  const barLabels = () =>
+    barButtons().map((button) => button.getAttribute("aria-label"));
+
+  it("starts with three quick reactions", async () => {
+    const { screen, onDelete } = await renderRow();
+    expect(barLabels()).toEqual([
+      "Mit 👍 reagieren",
+      "Mit ❤️ reagieren",
+      "Mit 😂 reagieren",
+      "Reaktion hinzufügen",
+      "Antworten",
+      "Nachricht bearbeiten",
+      "Weitere Aktionen",
+    ]);
+    await screen.rerender(rowElement(message, onDelete, { canSend: false }));
+    await expect
+      .element(screen.getByRole("button", { name: "Antworten" }))
+      .not.toBeInTheDocument();
+    expect(barLabels().some((label) => label?.startsWith("Mit "))).toBe(false);
+  });
+
+  it("one click gives the reaction at once", async () => {
+    const { screen } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Mit 👍 reagieren" }),
+    );
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][0]).toMatch(/\/reactions\/%F0%9F%91%8D$/);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "PUT" });
+    expect(document.querySelector("[role=menu]")).toBeNull();
+    expect(document.querySelector("dialog[open], [role=dialog]")).toBeNull();
+  });
+
+  it("one click takes my reaction back", async () => {
+    await renderRow({
+      ...message,
+      reactions: [{ emoji: "👍", user_ids: ["u1"] }],
+    });
+    const [first] = barButtons();
+    expect(first.getAttribute("aria-label")).toBe("Reaktion 👍 entfernen");
+    expect(first.getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(first);
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "DELETE" });
+  });
+
+  it("follows the reactions used most on this device", async () => {
+    recordEmojiUse("🎉", "reaction");
+    recordEmojiUse("🎉", "reaction");
+    await renderRow();
+    expect(barLabels().slice(0, 3)).toEqual([
+      "Mit 🎉 reagieren",
+      "Mit 👍 reagieren",
+      "Mit ❤️ reagieren",
+    ]);
   });
 });
