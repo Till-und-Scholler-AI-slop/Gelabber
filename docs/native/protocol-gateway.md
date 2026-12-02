@@ -233,6 +233,8 @@ Subscribing any topic of server S (server or channel topic) also makes the
 socket a member of S's **live** audience: `p` presence frames for S and
 `sig` frames for S (`hub.rs:196-201,659-680`). A DM subscribe registers the DM id
 the same way (so a presence snapshot keyed by the DM id arrives; ignore or store it).
+Presence frames for S still reach only sockets subscribed to S; whose presence S
+holds no longer depends on subscriptions (§6.1).
 
 ### 2.2 Subscribe reply sequence
 
@@ -546,13 +548,19 @@ If the gateway socket dies the seat expires ≤ 5 s later and others see `l`
 
 ### 6.1 Presence
 
-Server: socket status is `o` on connect/subscribe, `i` after 300 s without
+Server: socket status is `o` from the socket's start, `i` after 300 s without
 activity (not while the socket sits in a voice channel undeafened) or on
 `{"op":"p","st":"i"}`; aggregated per user across sockets;
-`x` when the last socket goes (`live.rs:221-240,564-575`). Broadcast as
+`x` when the last socket goes (`live.rs:28-91,519-536,1084-1104`). When it
+starts, a socket is announced on every server its account is a member of,
+whatever the client subscribes to, and on a DM when it subscribes to it
+(GEL-164, `conn.rs:447-479`, `live.rs:707-771`). A join announces an account
+that is connected anywhere on the new server at once (`live.rs:776-799`);
+leaving, a kick or a ban removes it there. After a Redis restart a socket is
+announced again before it gets `resync` (`conn.rs:400-404`). Broadcast as
 `{"op":"p","s","u","st"}` to each server the user is announced in. Snapshot
 per subscribe (§2.2 step 4); entries with missing keys come back as `x`
-(`live.rs:337-360,774`).
+(`live.rs:843-979`).
 
 Manual mode (#590, `backend/api/src/presence.rs`): the account's
 `presence_mode` is applied on top of the sockets' aggregate before anyone
