@@ -19,6 +19,7 @@ pub mod settings;
 pub mod state;
 #[cfg(target_os = "linux")]
 pub mod system_colors;
+pub mod title;
 pub mod tray;
 pub mod update;
 
@@ -36,6 +37,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::app::GelabberApp;
+use crate::route::Route;
 use crate::screens::settings::prefs;
 use crate::screens::voice::call_bar::{PttSource, push_to_talk_from};
 use crate::screens::{chat, shell};
@@ -154,7 +156,7 @@ pub struct Platform {
     restored_for: Option<Uuid>,
     ptt: PttLink,
     updates: update::Updater,
-    /// The window title last sent (`titleWith`).
+    /// The window title last sent (`titleWith`, or a sign-in page's).
     title: String,
     /// The title bar's theme last sent.
     title_bar: Option<egui::SystemTheme>,
@@ -323,7 +325,7 @@ impl Platform {
         self.updates.setup(ctx);
         self.in_setup = app.is_none();
         let Some(app) = app else {
-            self.show_unread(ctx, tray::Unread::default());
+            self.show_unread(ctx, tray::Unread::default(), "Gelabber".into());
             // The call ended with the app: the global key goes with it.
             self.ptt.stop(ctx);
             // "Jetzt installieren" on the setup screen: no call to wait for.
@@ -394,7 +396,8 @@ impl Platform {
         }
         if self.next_tick.is_none_or(|next| now >= next) {
             self.next_tick = Some(now + Duration::from_millis(500));
-            self.tick(ctx, &client, in_front);
+            let route = app.nav().route().clone();
+            self.tick(ctx, &client, &route, in_front);
         }
         // An accepted update: the window closes, main.rs runs the installer.
         if self.updates.tick(&client, now, update::call_busy(&call)) {
@@ -410,8 +413,9 @@ impl Platform {
         }
     }
 
-    /// Twice a second: the sign-in, the tray's dot, what is remembered.
-    fn tick(&mut self, ctx: &Context, client: &Client, in_front: bool) {
+    /// Twice a second: the sign-in, the tray's dot, the window title, what
+    /// is remembered.
+    fn tick(&mut self, ctx: &Context, client: &Client, route: &Route, in_front: bool) {
         if let Some(keeper) = self.keeper.lock().as_mut() {
             keeper.tick(client);
         }
@@ -434,17 +438,18 @@ impl Platform {
         } else {
             tray::Unread::default()
         };
-        self.show_unread(ctx, unread);
+        let host = title::instance_host(client.http().base());
+        let window = title::window_title(route, host.as_deref(), unread);
+        self.show_unread(ctx, unread, window);
         self.remember(ctx, me);
     }
 
     /// The tray's dot, the window title and the launcher's count.
-    fn show_unread(&mut self, ctx: &Context, unread: tray::Unread) {
+    fn show_unread(&mut self, ctx: &Context, unread: tray::Unread, title: String) {
         if let Some(tray) = &mut self.tray {
             tray.set_unread(unread);
             tray.set_locale(gelabber_i18n::get());
         }
-        let title = unread.title();
         if self.title != title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -672,6 +677,27 @@ mod tests {
         let window = stored.window.unwrap();
         assert_eq!((window.width, window.height), (900.0, 700.0));
         drop(config);
+    }
+
+    /// Signed out on the sign-in page, the window title names the page and
+    /// the instance for a password manager's auto-type (GEL-80).
+    #[test]
+    fn the_sign_in_page_names_itself_and_the_instance_in_the_title() {
+        let _config = paths::testing::TempConfig::new("platform-title");
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, Some("/login".into()));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            platform.logic(ui.ctx(), Some(&mut app));
+        });
+        out.textures_delta.clear();
+        assert_eq!(platform.title, "Anmelden – 127.0.0.1:9 – Gelabber");
+        let sent = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+        assert!(sent.contains(&ViewportCommand::Title(
+            "Anmelden – 127.0.0.1:9 – Gelabber".into()
+        )));
     }
 
     /// Pointer input in the window counts for presence (#566): before, the

@@ -559,6 +559,23 @@ struct ConnectDialog {
     flow: Option<Flow>,
 }
 
+/// When a provider was connected, as the web's `formatDate` writes it.
+fn connected_since(at: chrono::DateTime<chrono::Utc>) -> String {
+    use chrono::{Datelike, Timelike};
+    let at = at.with_timezone(&chrono::Local);
+    gelabber_i18n::intl::format_date(
+        &gelabber_i18n::intl::DateTime {
+            year: at.year(),
+            month: at.month(),
+            day: at.day(),
+            weekday: at.weekday().num_days_from_monday(),
+            hour: at.hour(),
+            minute: at.minute(),
+        },
+        gelabber_i18n::intl::DateStyle::Long,
+    )
+}
+
 fn disconnect_key(id: &str) -> String {
     format!("disconnect-provider-{id}")
 }
@@ -632,7 +649,10 @@ fn provider_row(
     }
 
     let hint = match &provider.connected {
-        Some(connection) => texts::security_sign_in_provider_connected(&connection.email),
+        Some(connection) => texts::security_sign_in_provider_connected(
+            &connection.email,
+            &connected_since(connection.since),
+        ),
         None => texts::security_sign_in_provider_not_connected().to_owned(),
     };
     let flow_label = row.flow.as_ref().map(Flow::label);
@@ -647,7 +667,10 @@ fn provider_row(
         Some(
             RowButton::new(texts::security_sign_in_provider_disconnect())
                 .pending(disconnecting.then_some(texts::security_sign_in_provider_disconnecting()))
-                .disabled(!has_password),
+                .disabled_because(
+                    (!has_password)
+                        .then(texts::security_sign_in_provider_disconnect_needs_password),
+                ),
         )
     } else if row.flow.is_some() {
         // The browser has the provider's page: the row can give up.

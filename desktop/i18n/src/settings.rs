@@ -301,6 +301,8 @@ crate::strings! {
     security_sign_in_provider_not_connected = "Nicht verbunden." | "Not connected.";
     security_sign_in_provider_connect = "Verbinden" | "Connect";
     security_sign_in_provider_disconnect = "Trennen" | "Disconnect";
+    security_sign_in_provider_disconnect_needs_password =
+        "Erst ein Passwort festlegen" | "Set a password first";
     security_sign_in_provider_disconnecting = "Trennen…" | "Disconnecting…";
     security_sign_in_provider_disconnected = "Getrennt." | "Disconnected.";
     security_sign_in_disconnect_confirm_label = "Trennen" | "Disconnect";
@@ -322,15 +324,15 @@ pub fn security_sign_in_reauth(provider: &str) -> String {
     }
 }
 
-/// `security.signIn.provider.connected`.
-pub fn security_sign_in_provider_connected(email: &str) -> String {
+/// `security.signIn.provider.connected`, `date` as `formatDate` writes it.
+pub fn security_sign_in_provider_connected(email: &str, date: &str) -> String {
     match get() {
-        Locale::De => {
-            format!("Verbunden mit {email}. Trennen geht nur, solange ein Passwort gesetzt ist.")
-        }
-        Locale::En => {
-            format!("Connected to {email}. You can only disconnect while a password is set.")
-        }
+        Locale::De => format!(
+            "Verbunden mit {email} seit {date}. Trennen geht nur, solange ein Passwort gesetzt ist."
+        ),
+        Locale::En => format!(
+            "Connected to {email} since {date}. You can only disconnect while a password is set."
+        ),
     }
 }
 

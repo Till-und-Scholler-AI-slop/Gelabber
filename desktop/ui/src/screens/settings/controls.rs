@@ -1159,6 +1159,8 @@ pub struct RowButton<'a> {
     pub pending: Option<&'a str>,
     pub disabled: bool,
     pub variant: crate::widgets::ButtonVariant,
+    /// Why the button is off, shown over it on hover (GEL-80).
+    pub disabled_reason: Option<&'a str>,
 }
 
 impl<'a> RowButton<'a> {
@@ -1168,7 +1170,15 @@ impl<'a> RowButton<'a> {
             pending: None,
             disabled: false,
             variant: crate::widgets::ButtonVariant::Secondary,
+            disabled_reason: None,
         }
+    }
+
+    /// Off, with a tooltip that says why.
+    pub fn disabled_because(mut self, reason: Option<&'a str>) -> Self {
+        self.disabled = reason.is_some();
+        self.disabled_reason = reason;
+        self
     }
 
     pub fn variant(mut self, variant: crate::widgets::ButtonVariant) -> Self {
@@ -1294,20 +1304,22 @@ pub fn action_row_badged(
         pos2(rect.right() - button_w, middle - 16.0),
         vec2(button_w, 32.0),
     );
-    let clicked = ui
-        .put(
-            at,
-            crate::widgets::Button::new(button.label)
-                .small()
-                .variant(button.variant)
-                .width(button_w)
-                .disabled(button.disabled)
-                .pending(button.pending),
-        )
-        .clicked();
+    let response = ui.put(
+        at,
+        crate::widgets::Button::new(button.label)
+            .small()
+            .variant(button.variant)
+            .width(button_w)
+            .disabled(button.disabled)
+            .pending(button.pending),
+    );
+    if let Some(reason) = button.disabled_reason.filter(|_| button.disabled) {
+        crate::widgets::Tooltip::new(reason)
+            .on_hover_or_focus(&response, crate::widgets::tooltip::Side::Above);
+    }
     // `put` leaves the cursor under what it placed: back under the row.
     ui.advance_cursor_after_rect(rect);
-    clicked
+    response.clicked()
 }
 
 #[cfg(test)]

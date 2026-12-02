@@ -53,13 +53,14 @@ import {
 import {
   DELETE_ACCOUNT_RETURN,
   reopensDeletion,
-  SECURITY_PATH,
   oidcErrorRows,
   signInFeedback,
   signInMethodsKey,
   disconnectConfirm,
   signInProvider,
+  needsFreshSignIn,
   needsReauth,
+  SET_PASSWORD_RETURN,
   useSignInMethods,
   withPassword,
   withoutFeedback,
@@ -80,12 +81,14 @@ import { Badge } from "../components/ui/Badge.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
+import { useTooltip } from "../components/ui/Tooltip.tsx";
 import {
   useInlineStatus,
   type InlineStatusValue,
 } from "../components/ui/useInlineStatus.ts";
 import { T, translate, useT } from "../i18n/catalog.ts";
 import { account } from "../i18n/catalogs/account.ts";
+import { formatDate } from "../i18n/format.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
@@ -159,7 +162,10 @@ function useSignInFeedback(): SignInFeedback {
   const navigate = useNavigate();
   const [feedback] = useState(() => signInFeedback(search));
   const reported =
-    "connected" in search || "oidc_error" in search || "delete" in search;
+    "connected" in search ||
+    "oidc_error" in search ||
+    "delete" in search ||
+    "set_password" in search;
   useEffect(() => {
     if (!reported) return;
     void navigate({
@@ -185,7 +191,11 @@ export function SignInRows({
   const errorRows = feedback.oidcError ? oidcErrorRows(methods) : [];
   return (
     <ul className="settings-action-list">
-      <PasswordRow userId={userId} methods={methods} />
+      <PasswordRow
+        userId={userId}
+        methods={methods}
+        reopen={feedback.setPassword === true}
+      />
       {methods.providers.map((provider) => (
         <ProviderRow
           key={provider.id}
@@ -216,13 +226,19 @@ export function SignInRows({
 function PasswordRow({
   userId,
   methods,
+  reopen,
 }: {
   userId: string;
   methods: SignInMethods;
+  /** Back from the fresh sign-in Festlegen asked for: open it again. */
+  reopen: boolean;
 }) {
   const t = useT(settings);
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const sessions = useSessions(userId).data;
+  const [open, setOpen] = useState(() => reopen && !methods.password);
+  // Decided as the dialog opens, so it does not change while typing.
+  const [confirmFirst, setConfirmFirst] = useState(false);
   const { status, show } = useInlineStatus();
   const provider = signInProvider(methods);
   // A new password ends every other session, so the device list is stale.
@@ -244,6 +260,9 @@ function PasswordRow({
           aria-describedby={describedBy}
           onClick={() => {
             show(null);
+            setConfirmFirst(
+              !methods.password && needsFreshSignIn(sessions, Date.now()),
+            );
             setOpen(true);
           }}
         >
@@ -267,6 +286,7 @@ function PasswordRow({
           userId={userId}
           provider={provider}
           open={open}
+          confirmFirst={confirmFirst}
           onClose={() => setOpen(false)}
           onSet={() => {
             refreshDevices();
@@ -377,8 +397,10 @@ export function ChangePasswordDialog({
 
 /**
  * "Festlegen": the first password of an account that signs in through a
- * provider. The API wants a recent sign-in for it; when it says so, the
- * dialog offers to sign in again through that provider.
+ * provider. The API wants a recent sign-in for it. When this device's
+ * sign-in is already too old, the dialog asks for a fresh one through the
+ * provider first and opens again on the way back, so the password is typed
+ * once (GEL-80); when the API says so after a submit, it asks the same.
  */
 export function SetPasswordDialog({
   userId,
@@ -386,6 +408,7 @@ export function SetPasswordDialog({
   open,
   onClose,
   onSet,
+  confirmFirst = false,
   initialReauth = false,
 }: {
   userId: string;
@@ -393,7 +416,9 @@ export function SetPasswordDialog({
   open: boolean;
   onClose: () => void;
   onSet: () => void;
-  /** Opens on the "confirm it is you" step (for tests and previews). */
+  /** The sign-in is too old: ask for a fresh one before the password. */
+  confirmFirst?: boolean;
+  /** Opens as after `reauth_required` (for tests and previews). */
   initialReauth?: boolean;
 }) {
   const t = useT(settings);
@@ -432,12 +457,14 @@ export function SetPasswordDialog({
 
   const confirm = useMutation({
     mutationFn: (id: string) =>
-      startOidc(id, { purpose: "sign_in", redirect: SECURITY_PATH }),
+      startOidc(id, { purpose: "sign_in", redirect: SET_PASSWORD_RETURN }),
     onError: fromError,
   });
+  const confirming = reauth || confirmFirst;
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (confirming) return;
     const code = validatePassword(password);
     if (code) {
       setFields({ password: fieldMessage("password", code) });
@@ -454,25 +481,25 @@ export function SetPasswordDialog({
       dirty={password !== ""}
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
-        <PasswordField
-          id="new_password"
-          label={t("security.newPassword")}
-          autoComplete="new-password"
-          value={password}
-          onChange={(event) => {
-            setNewPassword(event.target.value);
-            clearField("password");
-          }}
-          error={errors.fields.password}
-          hint={t("security.newPasswordHint")}
-        />
-        {reauth ? (
-          <div role="alert" className="settings-row-note">
-            <p>{errorMessage("reauth_required")}</p>
+        {confirming ? (
+          // The password field waits until after the fresh sign-in: what
+          // was typed here would be lost on the way to the provider.
+          <div
+            role={reauth ? "alert" : undefined}
+            className="settings-row-note"
+          >
+            <p>
+              {provider
+                ? t("security.signIn.password.reauthLead", {
+                    provider: provider.name,
+                  })
+                : errorMessage("reauth_required")}
+            </p>
             {provider ? (
               <Button
                 size="sm"
                 className="settings-signin-reauth"
+                initialFocus
                 pending={confirm.isPending}
                 pendingLabel={ta("oidc.redirecting", {
                   provider: provider.name,
@@ -483,16 +510,31 @@ export function SetPasswordDialog({
               </Button>
             ) : null}
           </div>
-        ) : null}
+        ) : (
+          <PasswordField
+            id="new_password"
+            label={t("security.newPassword")}
+            autoComplete="new-password"
+            value={password}
+            onChange={(event) => {
+              setNewPassword(event.target.value);
+              clearField("password");
+            }}
+            error={errors.fields.password}
+            hint={t("security.newPasswordHint")}
+          />
+        )}
         <FormError message={errors.form} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
-          <SubmitButton
-            pending={mutation.isPending}
-            pendingLabel={t("security.signIn.password.setting")}
-          >
-            {t("security.signIn.password.setSubmit")}
-          </SubmitButton>
+          {confirming ? null : (
+            <SubmitButton
+              pending={mutation.isPending}
+              pendingLabel={t("security.signIn.password.setting")}
+            >
+              {t("security.signIn.password.setSubmit")}
+            </SubmitButton>
+          )}
         </div>
       </form>
     </Modal>
@@ -525,6 +567,12 @@ function ProviderRow({
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState(false);
   const [acted, setActed] = useState(false);
+  // Trennen stays focusable while it is off, so its tooltip can say why.
+  const locked = !hasPassword;
+  const lockedTip = useTooltip({
+    label: t("security.signIn.provider.disconnectNeedsPassword"),
+    disabled: !locked,
+  });
   const { status, show } = useInlineStatus();
   const report = (next: InlineStatusValue) => {
     setActed(true);
@@ -575,22 +623,29 @@ function ProviderRow({
         provider.connected
           ? t("security.signIn.provider.connected", {
               email: provider.connected.email,
+              date: formatDate(provider.connected.since),
             })
           : t("security.signIn.provider.notConnected")
       }
       status={acted ? status : feedback}
       action={(describedBy) =>
         provider.connected ? (
-          <Button
-            size="sm"
-            aria-describedby={describedBy}
-            disabled={!hasPassword}
-            pending={disconnect.isPending}
-            pendingLabel={t("security.signIn.provider.disconnecting")}
-            onClick={() => void onDisconnect()}
-          >
-            {t("security.signIn.provider.disconnect")}
-          </Button>
+          <>
+            <Button
+              {...(locked ? lockedTip.trigger : {})}
+              size="sm"
+              aria-describedby={describedBy}
+              aria-disabled={locked ? "true" : undefined}
+              pending={disconnect.isPending}
+              pendingLabel={t("security.signIn.provider.disconnecting")}
+              onClick={() => {
+                if (!locked) void onDisconnect();
+              }}
+            >
+              {t("security.signIn.provider.disconnect")}
+            </Button>
+            {lockedTip.tooltip}
+          </>
         ) : provider.configured ? (
           <Button
             size="sm"
@@ -947,9 +1002,13 @@ function ExportRow({ userId }: { userId: string }) {
 function DeleteAccountRow({ userId }: { userId: string }) {
   const t = useT(account);
   const search = useSearch({ strict: false });
+  const methods = useSignInMethods(userId).data;
+  const sessions = useSessions(userId).data;
   // Back from "Mit … bestätigen": the dialog is open again. The sign-in
   // section's feedback hook takes `delete` out of the address.
   const [open, setOpen] = useState(() => reopensDeletion(search));
+  // Decided as the dialog opens, so it does not change while typing.
+  const [confirmFirst, setConfirmFirst] = useState(false);
   return (
     <ActionRow
       title={t("delete.title")}
@@ -960,7 +1019,14 @@ function DeleteAccountRow({ userId }: { userId: string }) {
           size="sm"
           variant="danger-outline"
           aria-describedby={describedBy}
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            // Only an account without a password confirms with a sign-in.
+            setConfirmFirst(
+              methods?.password === false &&
+                needsFreshSignIn(sessions, Date.now()),
+            );
+            setOpen(true);
+          }}
         >
           {t("delete.title")}
         </Button>
@@ -969,6 +1035,7 @@ function DeleteAccountRow({ userId }: { userId: string }) {
       <DeleteAccountDialog
         userId={userId}
         open={open}
+        confirmFirst={confirmFirst}
         onClose={() => setOpen(false)}
       />
     </ActionRow>
@@ -980,18 +1047,22 @@ function DeleteAccountRow({ userId }: { userId: string }) {
  * by the API's `409 owns_servers`, which outranks it) the dialog lists them
  * with a way to their settings. Otherwise it asks for the password, or for
  * the address of an account without one; that path may first want a fresh
- * sign-in through the provider.
+ * sign-in through the provider, asked for before anything is typed when
+ * this device's sign-in is already too old (GEL-80).
  */
 export function DeleteAccountDialog({
   userId,
   open,
   onClose,
+  confirmFirst = false,
   initialOwned = null,
   initialReauth = false,
 }: {
   userId: string;
   open: boolean;
   onClose: () => void;
+  /** The sign-in is too old: ask for a fresh one before the address. */
+  confirmFirst?: boolean;
   /** Opens with these servers in the way (for tests and previews). */
   initialOwned?: OwnedServer[] | null;
   /** Opens on the "confirm it is you" step (for tests and previews). */
@@ -1020,6 +1091,7 @@ export function DeleteAccountDialog({
       open={open}
       onClose={close}
       onOwned={setRefused}
+      confirmFirst={confirmFirst && !hasPassword}
       initialReauth={initialReauth}
     />
   );
@@ -1097,6 +1169,7 @@ function ConfirmDeleteDialog({
   open,
   onClose,
   onOwned,
+  confirmFirst,
   initialReauth,
 }: {
   hasPassword: boolean;
@@ -1104,6 +1177,7 @@ function ConfirmDeleteDialog({
   open: boolean;
   onClose: () => void;
   onOwned: (servers: OwnedServer[]) => void;
+  confirmFirst: boolean;
   initialReauth: boolean;
 }) {
   const t = useT(account);
@@ -1118,6 +1192,7 @@ function ConfirmDeleteDialog({
   const { errors, clear, clearField, setFields, fromError } =
     useFormErrors(form);
   const field = hasPassword ? "password" : "email";
+  const confirming = reauth || confirmFirst;
 
   const close = () => {
     setValue("");
@@ -1152,6 +1227,7 @@ function ConfirmDeleteDialog({
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (confirming) return;
     submitDeletion(value, hasPassword, {
       pending: remove.isPending,
       required: () => setFields({ [field]: fieldMessage(field, "required") }),
@@ -1177,7 +1253,33 @@ function ConfirmDeleteDialog({
           {t("delete.confirm.lead")}
         </p>
         <p className="settings-hint">{t("delete.confirm.exportHint")}</p>
-        {hasPassword ? (
+        {confirming ? (
+          // The address waits until after the fresh sign-in.
+          <div
+            role={reauth ? "alert" : undefined}
+            className="settings-row-note"
+          >
+            <p>
+              {provider
+                ? t("delete.reauthLead", { provider: provider.name })
+                : errorMessage("reauth_required")}
+            </p>
+            {provider ? (
+              <Button
+                size="sm"
+                className="settings-signin-reauth"
+                initialFocus
+                pending={confirm.isPending}
+                pendingLabel={ta("oidc.redirecting", {
+                  provider: provider.name,
+                })}
+                onClick={() => confirm.mutate(provider.id)}
+              >
+                {ts("security.signIn.reauth", { provider: provider.name })}
+              </Button>
+            ) : null}
+          </div>
+        ) : hasPassword ? (
           <PasswordField
             id="delete_password"
             label={t("delete.password")}
@@ -1199,35 +1301,19 @@ function ConfirmDeleteDialog({
             hint={t("delete.emailHint")}
           />
         )}
-        {reauth ? (
-          <div role="alert" className="settings-row-note">
-            <p>{errorMessage("reauth_required")}</p>
-            {provider ? (
-              <Button
-                size="sm"
-                className="settings-signin-reauth"
-                pending={confirm.isPending}
-                pendingLabel={ta("oidc.redirecting", {
-                  provider: provider.name,
-                })}
-                onClick={() => confirm.mutate(provider.id)}
-              >
-                {ts("security.signIn.reauth", { provider: provider.name })}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
         <FormError message={errors.form} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
-          <Button
-            type="submit"
-            variant="danger"
-            pending={remove.isPending}
-            pendingLabel={t("delete.deleting")}
-          >
-            {t("delete.title")}
-          </Button>
+          {confirming ? null : (
+            <Button
+              type="submit"
+              variant="danger"
+              pending={remove.isPending}
+              pendingLabel={t("delete.deleting")}
+            >
+              {t("delete.title")}
+            </Button>
+          )}
         </div>
       </form>
     </Modal>

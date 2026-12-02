@@ -310,7 +310,7 @@ fn anmeldung_lists_the_password_and_a_connected_provider() {
         assert!(h.query_by_label("Google").is_some());
         assert!(
             h.query_by_label(
-                "Verbunden mit lena@example.test. Trennen geht nur, solange ein Passwort gesetzt ist."
+                "Verbunden mit lena@example.test seit 10. November 2026. Trennen geht nur, solange ein Passwort gesetzt ist."
             )
             .is_some()
         );
@@ -357,8 +357,24 @@ fn connecting_with_a_password_asks_for_it() {
     });
 }
 
+/// Whether the last frame painted a text that contains `text` (tooltips
+/// are painted, not in the accessibility tree).
+fn painted(h: &H, text: &str) -> bool {
+    fn walk(shape: &egui::Shape, text: &str) -> bool {
+        match shape {
+            egui::Shape::Text(t) => t.galley.text().contains(text),
+            egui::Shape::Vec(shapes) => shapes.iter().any(|s| walk(s, text)),
+            _ => false,
+        }
+    }
+    h.output()
+        .shapes
+        .iter()
+        .any(|clipped| walk(&clipped.shape, text))
+}
+
 /// Google only: "Festlegen" names the provider, and "Trennen" is off
-/// until a password is set.
+/// until a password is set; its tooltip says so (GEL-80).
 #[test]
 fn without_a_password_trennen_waits_for_festlegen() {
     with_config("sign-in-google-only", || {
@@ -368,6 +384,12 @@ fn without_a_password_trennen_waits_for_festlegen() {
                 .is_some()
         );
         assert!(is_disabled(&h, "Trennen"));
+        assert!(!painted(&h, "Erst ein Passwort festlegen"));
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Trennen")
+            .hover();
+        // The tooltip waits 200ms of hovering, on the harness's clock.
+        h.run_steps(30);
+        assert!(painted(&h, "Erst ein Passwort festlegen"));
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Festlegen")
             .click();
         h.run_steps(4);

@@ -62,6 +62,8 @@ export const account = defineCatalog(
     "delete.emailHint":
       "Dein Konto hat kein Passwort. Gib zur Bestätigung seine E-Mail-Adresse ein.",
     "delete.emailWrong": "Das ist nicht die Adresse deines Kontos.",
+    "delete.reauthLead":
+      "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
     "delete.deleting": "Löschen…",
   },
   {
@@ -119,6 +121,8 @@ export const account = defineCatalog(
     "delete.emailHint":
       "Your account has no password. Enter its email address to confirm.",
     "delete.emailWrong": "That is not your account’s address.",
+    "delete.reauthLead":
+      "First confirm with {provider} that it’s you. This dialog then opens again.",
     "delete.deleting": "Deleting…",
   },
 );

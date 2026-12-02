@@ -4,6 +4,7 @@ import { ApiError } from "../api/client.ts";
 import type { ConfirmRequest } from "../components/confirm.ts";
 import { translate } from "../i18n/catalog.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
+import type { DeviceSession } from "./devices.ts";
 import { isOidcError, type OidcError } from "./rules.ts";
 import { signInMethods } from "./session.ts";
 import type { AuthProvider, SignInMethods } from "./types.ts";
@@ -25,12 +26,15 @@ export function useSignInMethods(userId: string) {
 }
 
 /**
- * What a provider's link flow reported when it came back to
- * `/settings/konto`: `?connected={provider}` or `?oidc_error={code}`.
+ * What a provider flow reported when it came back to `/settings/konto`:
+ * `?connected={provider}` or `?oidc_error={code}` from a link, and
+ * `?set_password=1` from the fresh sign-in "Passwort festlegen" asked for.
  */
 export type SignInFeedback = {
   connected?: string;
   oidcError?: OidcError;
+  /** Open "Passwort festlegen" again (GEL-80). */
+  setPassword?: true;
 };
 
 export function signInFeedback(search: unknown): SignInFeedback {
@@ -40,8 +44,16 @@ export function signInFeedback(search: unknown): SignInFeedback {
   if (typeof connected === "string" && /^[a-z0-9_-]{1,32}$/.test(connected))
     out.connected = connected;
   if (isOidcError(oidc_error)) out.oidcError = oidc_error;
+  if (backTo(search, "set_password")) out.setPassword = true;
   return out;
 }
+
+/**
+ * Where "Mit … bestätigen" in Passwort festlegen comes back to, so the
+ * dialog opens again once the person has signed in afresh (GEL-80). Only
+ * the marker travels; the password is typed after the return.
+ */
+export const SET_PASSWORD_RETURN = `${SECURITY_PATH}?set_password=1`;
 
 /**
  * Where "Mit … bestätigen" in the Konto löschen dialog comes back to, so
@@ -51,8 +63,13 @@ export const DELETE_ACCOUNT_RETURN = `${SECURITY_PATH}?delete=1`;
 
 /** Back from that sign-in, and it worked: open Konto löschen again. */
 export function reopensDeletion(search: unknown): boolean {
+  return backTo(search, "delete");
+}
+
+/** Back from a fresh sign-in that worked, with the marker `key=1`. */
+function backTo(search: unknown, key: "delete" | "set_password"): boolean {
   if (typeof search !== "object" || search === null) return false;
-  const { delete: reopen, oidc_error } = search as Record<string, unknown>;
+  const { [key]: reopen, oidc_error } = search as Record<string, unknown>;
   return (reopen === 1 || reopen === "1") && oidc_error === undefined;
 }
 
@@ -65,7 +82,34 @@ export function withoutFeedback<T extends object>(search: T): T {
   delete rest.connected;
   delete rest.oidc_error;
   delete rest.delete;
+  delete rest.set_password;
   return rest as T;
+}
+
+/**
+ * How long a sign-in counts as fresh for the API: setting a first password
+ * and deleting an account without one want a sign-in younger than this
+ * (`REAUTH_WINDOW` in backend/api/src/auth/mod.rs).
+ */
+export const REAUTH_WINDOW_MS = 10 * 60_000;
+
+/** Time left for typing before the API would refuse the sign-in as old. */
+const TYPING_MS = 60_000;
+
+/**
+ * Whether this device's sign-in is too old for a step that wants a fresh
+ * one, so the dialog asks for it before anything is typed (GEL-80). The
+ * age is the current session's, from the device list; until that list is
+ * known the answer is no, and the API's `reauth_required` still catches it.
+ */
+export function needsFreshSignIn(
+  sessions: readonly DeviceSession[] | undefined,
+  now: number,
+): boolean {
+  const current = sessions?.find((session) => session.current);
+  if (!current) return false;
+  const age = now - Date.parse(current.created_at);
+  return Number.isFinite(age) && age >= REAUTH_WINDOW_MS - TYPING_MS;
 }
 
 /**
