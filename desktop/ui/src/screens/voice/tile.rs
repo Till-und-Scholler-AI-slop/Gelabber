@@ -316,19 +316,32 @@ pub fn card(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
     }
 }
 
-/// A free seat (`.voice-room-seat`): a dashed 64px circle and "Platz frei".
+/// A free seat (`.voice-room-seat`): a dashed 64px circle and "Beitreten".
 /// Circle and label sit centred between a top padding of 14 and a bottom
-/// one of 12.
-pub fn seat(ui: &Ui, rect: Rect) {
+/// one of 12. The whole seat is a way in for the pointer and lights up
+/// under it; returns whether it was clicked. It takes no focus and has no
+/// name: the keyboard and screen readers keep the one "Beitreten" button,
+/// which up to four of the same name would only repeat.
+pub fn seat(ui: &Ui, rect: Rect, id: Id) -> bool {
     let (diameter, top, bottom) = (64.0, 14.0, 12.0);
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let label = Block::single(ui, texts::room_free_seat(), text::META, c.subtle);
+    let response = ui.interact(rect, id, Sense::CLICK);
+    let hovered = response.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let (ink, ring) = if hovered {
+        (c.text, c.accent)
+    } else {
+        (c.subtle, c.border_strong)
+    };
+    let label = Block::single(ui, texts::room_join(), text::META, ink);
     let content = diameter + 6.0 + 2.0 + label.height();
     let y = rect.top() + top + (rect.height() - top - bottom - content) / 2.0;
     let r = diameter / 2.0;
     let center = pos2(rect.center().x, y + r);
-    look::dashed_circle(ui.painter(), center, r, 1.5, c.border_strong);
+    look::dashed_circle(ui.painter(), center, r, 1.5, ring);
     label.paint(
         ui.painter(),
         pos2(
@@ -336,6 +349,7 @@ pub fn seat(ui: &Ui, rect: Rect) {
             y + diameter + 6.0 + 2.0,
         ),
     );
+    response.clicked()
 }
 
 /// The width of a chip in the row of people without a camera.

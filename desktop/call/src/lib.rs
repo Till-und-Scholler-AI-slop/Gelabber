@@ -430,6 +430,8 @@ pub(crate) struct Inner {
     #[cfg(feature = "testing")]
     last_join: Mutex<Option<(Uuid, Uuid, bool)>>,
     #[cfg(feature = "testing")]
+    joins_counted_only: AtomicBool,
+    #[cfg(feature = "testing")]
     refreshes: std::sync::atomic::AtomicU64,
     runtime: OnceLock<tokio::runtime::Runtime>,
     #[cfg(feature = "media")]
@@ -668,6 +670,8 @@ impl Call {
                 #[cfg(feature = "testing")]
                 last_join: Mutex::new(None),
                 #[cfg(feature = "testing")]
+                joins_counted_only: AtomicBool::new(false),
+                #[cfg(feature = "testing")]
                 refreshes: std::sync::atomic::AtomicU64::new(0),
                 runtime: OnceLock::new(),
                 #[cfg(feature = "media")]
@@ -753,6 +757,9 @@ impl Call {
         {
             self.inner.joins.fetch_add(1, Ordering::AcqRel);
             *self.inner.last_join.lock() = Some((server, channel, mute));
+            if self.inner.joins_counted_only.load(Ordering::Acquire) {
+                return;
+            }
         }
         #[cfg(feature = "media")]
         {
@@ -797,6 +804,17 @@ impl Call {
         self.inner.retries.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
         media::retry_microphone(&self.inner);
+    }
+
+    /// Tests: from here on a join is counted ([`Self::join_attempts`],
+    /// [`Self::last_join`]) and starts nothing: no seat, no media. For
+    /// interface tests of a signed-in app. There a join starts the media
+    /// engine in a build with `media`, and the engine ends the process on
+    /// a machine without an audio device (GEL-167). A call whose client is
+    /// signed out starts none either way.
+    #[cfg(feature = "testing")]
+    pub fn count_joins_only(&self) {
+        self.inner.joins_counted_only.store(true, Ordering::Release);
     }
 
     /// Tests: how often [`Self::join`] was called.

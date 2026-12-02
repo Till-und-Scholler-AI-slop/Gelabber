@@ -283,6 +283,18 @@ export function HangUpIcon(props: IconProps) {
   );
 }
 
+/** A receiver picked up, for joining a call: `HangUpIcon`'s, turned. */
+export function PhoneIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path
+        d="M3 14.5c5.5-5 12.5-5 18 0l-2.5 2.5-3.5-1.5v-2.5c-2-.7-4-.7-6 0v2.5L5.5 17Z"
+        transform="translate(0 -2) rotate(-135 12 14)"
+      />
+    </svg>
+  );
+}
+
 export function SignalIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
