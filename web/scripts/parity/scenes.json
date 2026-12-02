@@ -295,6 +295,29 @@
       ]
     },
     {
+      "name": "message-toast-voice-chat",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas Sofa Kommt noch wer ins Sofa?"
+        },
+        {
+          "wait": 1500
+        }
+      ]
+    },
+    {
+      "name": "row-menu-voice-channel",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "rightclick": "/^Sofa/"
+        }
+      ]
+    },
+    {
       "name": "quick-switcher",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
