@@ -15,6 +15,7 @@ import { useDirectoryBridge } from "../discover/queries.ts";
 import { useBlocksBridge } from "../blocks/queries.ts";
 import { useFriendsBridge } from "../friends/queries.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
+import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
 import { useLiveNotices } from "../voice/useLiveNotices.ts";
 import { useCallWakeLock } from "../voice/wakeLock.ts";
@@ -137,6 +138,7 @@ export function AppShell() {
       ) : null}
       {user ? <InvitePromptHost /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
+      {user ? <FloatingLiveHost shownChannel={shownChannel} /> : null}
       {user ? <VoiceSessionControls /> : null}
     </div>
   );

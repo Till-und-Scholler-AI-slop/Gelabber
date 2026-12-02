@@ -51,6 +51,9 @@ import "./viewer.css";
 type VoiceTileProps = {
   stream: MediaStream | null;
   label: string;
+  /** The viewer's own camera or Live: a preview, which does not keep the
+   * screen on as a received picture does (GEL-152). */
+  own?: boolean;
   mirror?: boolean;
   screen?: boolean;
   /** The camera's owner is speaking. */

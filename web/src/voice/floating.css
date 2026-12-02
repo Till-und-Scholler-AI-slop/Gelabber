@@ -1,0 +1,146 @@
+/* The floating view (GEL-147, FloatingLive.tsx).
+
+   Its room is a box the view never leaves: under the page's header, above
+   the composer (or the call bar where a page has none) and between the
+   sidebar and the member list. The view sits in one corner of that box and
+   shrinks with it, so in no corner does it cover the composer. The box
+   itself takes no presses. */
+.live-float-area {
+  --live-float-floor: max(var(--lr-media-space), var(--lr-safe-bottom));
+  position: fixed;
+  /* Under the call bar and the toasts, over the page. */
+  z-index: 39;
+  top: calc(var(--lr-safe-top) + var(--lr-header-height) + 12px);
+  right: calc(16px + var(--lr-safe-right));
+  /* One composer line, for browsers without anchor positioning. */
+  bottom: calc(74px + var(--live-float-floor));
+  left: calc(16px + var(--lr-safe-left));
+  display: flex;
+  pointer-events: none;
+}
+.app-shell:not(.app-shell-workspace) .live-float-area {
+  bottom: calc(12px + var(--live-float-floor));
+}
+@media (min-width: 801px) {
+  /* Where the channel list ends, as the call bar starts there. */
+  .app-shell-workspace .live-float-area {
+    left: calc(16px + var(--lr-nav-edge, var(--lr-navigation-width)));
+  }
+}
+@supports (anchor-name: --lr-composer) {
+  .app-shell-workspace .live-float-area {
+    right: calc(
+      16px +
+        anchor(--lr-members left, anchor(--lr-main right, var(--lr-safe-right)))
+    );
+    bottom: calc(12px + anchor(--lr-composer top, var(--live-float-floor)));
+    left: calc(16px + anchor(--lr-main left, var(--lr-safe-left)));
+  }
+}
+@media (min-width: 1131px) {
+  /* Beside the page, the member list is not the view's room. Narrower, it
+     is a drawer over everything. */
+  .member-panel-drawer {
+    anchor-name: --lr-members;
+  }
+}
+.live-float-area[data-corner^="top"] {
+  align-items: flex-start;
+}
+.live-float-area[data-corner^="bottom"] {
+  align-items: flex-end;
+}
+.live-float-area[data-corner$="left"] {
+  justify-content: flex-start;
+}
+.live-float-area[data-corner$="right"] {
+  justify-content: flex-end;
+}
+
+.live-float {
+  display: flex;
+  flex-direction: column;
+  /* A third of the window, between a phone's and a desktop's size: at
+     240px the bar still has room for "Zurück zum Anruf". */
+  width: clamp(240px, calc(var(--lr-100vw) * 0.3), 360px);
+  max-width: 100%;
+  max-height: 100%;
+  gap: 3px;
+  overflow: hidden;
+  padding: 3px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-lg);
+  background: var(--lr-elevated);
+  color: var(--lr-text);
+  box-shadow: var(--lr-shadow-2);
+  pointer-events: auto;
+}
+.live-float[data-dragging] {
+  cursor: grabbing;
+  opacity: 0.92;
+}
+.live-float-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  cursor: grab;
+  /* A finger on the bar moves the view, not the page. */
+  touch-action: none;
+  user-select: none;
+}
+.live-float[data-dragging] .live-float-bar {
+  cursor: grabbing;
+}
+.live-float-back {
+  /* In a box narrower than its words the end of the label goes, not the
+     icon. */
+  justify-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.live-float-grip {
+  flex: 1;
+  min-width: 12px;
+  align-self: stretch;
+}
+/* The picture gives way when the box is short; the bar keeps its height. */
+.live-float > .voice-video-tile {
+  flex: 0 1 auto;
+  min-height: 0;
+  border-radius: var(--lr-radius);
+}
+/* The caption and the actions of a small picture in the stage's row
+   (room.css `.is-strip`): the Live tag and the name in a corner. */
+.live-float .voice-video-caption {
+  inset: auto auto 6px 6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% - 12px);
+  padding: 1px 6px;
+  border-radius: var(--lr-radius-xs);
+  background: rgb(10 12 13 / 0.62);
+  color: #fff;
+  font: var(--lr-type-caps);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.live-float .voice-video-actions {
+  top: 4px;
+  right: 4px;
+}
+.live-float .voice-video-tile .voice-video-action {
+  border-radius: var(--lr-radius-sm);
+  background: rgb(10 12 13 / 0.62);
+}
+.live-float .voice-video-tile .voice-video-action:hover:not(:disabled),
+.live-float .voice-video-tile .voice-video-action[aria-pressed="true"] {
+  background: rgb(10 12 13 / 0.82);
+}
+.live-float .voice-video-scrim {
+  display: none;
+}
