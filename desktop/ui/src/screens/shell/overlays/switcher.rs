@@ -12,7 +12,7 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::initials::{tile_initials, tile_tone};
 use crate::route::Route;
-use crate::screens::shell::{channel_sidebar, state};
+use crate::screens::shell::{channel_sidebar, common, state};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Modal, hairline_h};
@@ -46,68 +46,81 @@ struct Entry {
     target: Target,
     badge: Badge,
     avatar: Option<String>,
+    /// A DM's other person: the presence the DM list shows (GEL-164).
+    presence: Option<gelabber_client::PresenceStatus>,
 }
 
 /// `switchEntries`: DMs, then per server its channels and the server; the
 /// conversation open now is left out.
 fn entries(app: &AppCtx, current: Option<Uuid>) -> (Vec<Entry>, Vec<Uuid>) {
     let now = chrono::Utc::now();
-    app.client.with_state(|s| {
-        let mut out = Vec::new();
-        for dm in &s.dms {
-            if Some(dm.id) == current {
-                continue;
-            }
-            out.push(Entry {
-                kind: Kind::Dm,
-                label: dm.peer.name.clone(),
-                detail: shell::switcher_dm_detail().into(),
-                target: Target::Dm(dm.id),
-                badge: s.channel_badge(dm.id, now),
-                avatar: dm.peer.avatar_url.clone(),
-            });
+    app.client.with_state(|s| entries_of(s, current, now))
+}
+
+/// [`entries`] from the client's state; also the servers whose details
+/// are missing.
+fn entries_of(
+    s: &gelabber_client::State,
+    current: Option<Uuid>,
+    now: gelabber_client::Timestamp,
+) -> (Vec<Entry>, Vec<Uuid>) {
+    let mut out = Vec::new();
+    for dm in &s.dms {
+        if Some(dm.id) == current {
+            continue;
         }
-        let mut missing = Vec::new();
-        for server in &s.servers {
-            let mut total = Badge::default();
-            match s.detail(server.id) {
-                Some(detail) => {
-                    for id in channel_sidebar::channel_order(detail) {
-                        let Some(ch) = detail.channels.iter().find(|c| c.id == id) else {
-                            continue;
-                        };
-                        let badge = s.channel_badge(id, now);
-                        total = total + badge;
-                        if Some(id) == current {
-                            continue;
-                        }
-                        out.push(Entry {
-                            kind: if ch.kind == ChannelKind::Voice {
-                                Kind::Voice
-                            } else {
-                                Kind::Text
-                            },
-                            label: ch.name.clone(),
-                            detail: server.name.clone(),
-                            target: Target::Channel(server.id, id),
-                            badge,
-                            avatar: None,
-                        });
+        out.push(Entry {
+            kind: Kind::Dm,
+            label: dm.peer.name.clone(),
+            detail: shell::switcher_dm_detail().into(),
+            target: Target::Dm(dm.id),
+            badge: s.channel_badge(dm.id, now),
+            avatar: dm.peer.avatar_url.clone(),
+            presence: Some(s.presence_of(dm.id, dm.peer.id)),
+        });
+    }
+    let mut missing = Vec::new();
+    for server in &s.servers {
+        let mut total = Badge::default();
+        match s.detail(server.id) {
+            Some(detail) => {
+                for id in channel_sidebar::channel_order(detail) {
+                    let Some(ch) = detail.channels.iter().find(|c| c.id == id) else {
+                        continue;
+                    };
+                    let badge = s.channel_badge(id, now);
+                    total = total + badge;
+                    if Some(id) == current {
+                        continue;
                     }
+                    out.push(Entry {
+                        kind: if ch.kind == ChannelKind::Voice {
+                            Kind::Voice
+                        } else {
+                            Kind::Text
+                        },
+                        label: ch.name.clone(),
+                        detail: server.name.clone(),
+                        target: Target::Channel(server.id, id),
+                        badge,
+                        avatar: None,
+                        presence: None,
+                    });
                 }
-                None => missing.push(server.id),
             }
-            out.push(Entry {
-                kind: Kind::Server,
-                label: server.name.clone(),
-                detail: shell::switcher_server_detail().into(),
-                target: Target::Server(server.id),
-                badge: total,
-                avatar: server.icon_url.clone(),
-            });
+            None => missing.push(server.id),
         }
-        (out, missing)
-    })
+        out.push(Entry {
+            kind: Kind::Server,
+            label: server.name.clone(),
+            detail: shell::switcher_server_detail().into(),
+            target: Target::Server(server.id),
+            badge: total,
+            avatar: server.icon_url.clone(),
+            presence: None,
+        });
+    }
+    (out, missing)
 }
 
 fn unread_rank(b: Badge) -> u8 {
@@ -136,6 +149,38 @@ fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
     scored.into_iter().take(50).map(|(_, _, e)| e).collect()
 }
 
+/// One entry's row: a person's picture carries their presence (GEL-164).
+fn row(theme: &Theme, e: &Entry) -> Row {
+    Row {
+        label: if e.kind == Kind::Text {
+            format!("#{}", e.label)
+        } else {
+            e.label.clone()
+        },
+        detail: Some(e.detail.clone()),
+        icon: match (e.kind, e.target) {
+            (Kind::Dm, _) => RowIcon::Avatar {
+                name: e.label.clone(),
+                url: e.avatar.clone(),
+                presence: e.presence.map(common::presence),
+            },
+            (Kind::Server, Target::Server(id)) => RowIcon::Tile {
+                initials: tile_initials(&e.label),
+                tint: theme.tile(tile_tone(&id.to_string())),
+                url: e.avatar.clone(),
+            },
+            (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
+            _ => RowIcon::Glyph(Icon::Hash),
+        },
+        // Voice rooms carry no unread mark.
+        badge: if e.kind == Kind::Voice {
+            Badge::default()
+        } else {
+            e.badge
+        },
+    }
+}
+
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     let ctx = ui.ctx().clone();
     let current = match app.nav.route() {
@@ -151,36 +196,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     }
     let ranked = rank(all, &s.picker.query);
     let theme = Theme::of(&ctx);
-    let rows: Vec<Row> = ranked
-        .iter()
-        .map(|e| Row {
-            label: if e.kind == Kind::Text {
-                format!("#{}", e.label)
-            } else {
-                e.label.clone()
-            },
-            detail: Some(e.detail.clone()),
-            icon: match (e.kind, e.target) {
-                (Kind::Dm, _) => RowIcon::Avatar {
-                    name: e.label.clone(),
-                    url: e.avatar.clone(),
-                },
-                (Kind::Server, Target::Server(id)) => RowIcon::Tile {
-                    initials: tile_initials(&e.label),
-                    tint: theme.tile(tile_tone(&id.to_string())),
-                    url: e.avatar.clone(),
-                },
-                (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
-                _ => RowIcon::Glyph(Icon::Hash),
-            },
-            // Voice rooms carry no unread mark.
-            badge: if e.kind == Kind::Voice {
-                Badge::default()
-            } else {
-                e.badge
-            },
-        })
-        .collect();
+    let rows: Vec<Row> = ranked.iter().map(|e| row(&theme, e)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
     let mut picked = None;
     let output = Modal::new("quick-switcher", shell::switcher_title()).show(
@@ -395,7 +411,47 @@ mod tests {
             target: Target::Dm(Uuid::nil()),
             badge: Badge { count, dot },
             avatar: None,
+            presence: None,
         }
+    }
+
+    /// A person's row carries the presence their DM shows (GEL-164); channels
+    /// carry none.
+    #[test]
+    fn a_person_carries_their_presence_into_the_row() {
+        use crate::widgets::Presence;
+        use gelabber_client::PresenceStatus;
+        let dm: Uuid = "00000000-0000-4000-8000-0000000000d1".parse().unwrap();
+        let peer: Uuid = "00000000-0000-4000-8000-00000000007c".parse().unwrap();
+        let mut s = gelabber_client::State::default();
+        s.dms.push(
+            serde_json::from_value(serde_json::json!({
+                "id": dm, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "peer": {"id": peer, "name": "Jonas", "avatar_url": null}
+            }))
+            .unwrap(),
+        );
+        let now = chrono::Utc::now();
+        let theme = Theme::dark();
+        let shown = |s: &gelabber_client::State| {
+            let (entries, _) = entries_of(s, None, now);
+            assert_eq!(entries.len(), 1);
+            match row(&theme, &entries[0]).icon {
+                RowIcon::Avatar { presence, .. } => presence,
+                _ => panic!("a person's row shows their picture"),
+            }
+        };
+        assert_eq!(shown(&s), Some(Presence::Offline));
+        s.apply_presence(dm, Some(peer), Some(PresenceStatus::Idle), None);
+        assert_eq!(shown(&s), Some(Presence::Away));
+        s.apply_presence(dm, Some(peer), Some(PresenceStatus::Dnd), None);
+        assert_eq!(shown(&s), Some(Presence::Dnd));
+        // The open conversation is left out.
+        assert!(entries_of(&s, Some(dm), now).0.is_empty());
+        assert!(matches!(
+            row(&theme, &entry("allgemein", 0, false)).icon,
+            RowIcon::Glyph(_)
+        ));
     }
 
     /// The sheet lists what the keys do: the call's in their own group,
