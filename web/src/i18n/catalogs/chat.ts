@@ -307,7 +307,7 @@ export const chat = defineCatalog(
     "list.empty": "No messages yet. Write the first one.",
     "list.startOfDm": "Start of the conversation.",
     "list.startOfChannel": "Start of the channel.",
-    "list.startOfVoiceChat": "Start of this voice channel's chat.",
+    "list.startOfVoiceChat": "Start of this voice channel’s chat.",
     "day.today": "Today",
     "day.yesterday": "Yesterday",
     "delete.titleOwn": "Delete message?",

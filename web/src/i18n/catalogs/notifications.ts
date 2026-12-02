@@ -86,7 +86,7 @@ export const notifications = defineCatalog(
     "alerts.title": "Messages",
     "alerts.toasts": "Pop-up for new messages in other chats",
     "alerts.voiceChat":
-      "Preview over the stage for new messages in the voice channel's chat",
+      "Preview over the stage for new messages in the voice channel’s chat",
     "alerts.desktop": "Browser notification when the tab is in the background",
     "alerts.sound": "Sound for notifications on a computer",
     "alerts.soundHint":
