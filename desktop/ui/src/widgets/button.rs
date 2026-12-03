@@ -339,6 +339,10 @@ pub struct IconButton<'a> {
     rect: Option<Rect>,
     /// The password toggle keeps a transparent fill on hover and pressed.
     plain: bool,
+    /// The tooltip, where it says more than the name (`title`).
+    title: Option<&'a str>,
+    /// The icon turned clockwise by quarters (`rotate`).
+    turn: u8,
 }
 
 impl<'a> IconButton<'a> {
@@ -354,7 +358,21 @@ impl<'a> IconButton<'a> {
             disabled: false,
             rect: None,
             plain: false,
+            title: None,
+            turn: 0,
         }
+    }
+
+    /// A tooltip other than the name.
+    pub fn title(mut self, title: &'a str) -> Self {
+        self.title = Some(title);
+        self
+    }
+
+    /// The icon turned clockwise by `quarters` × 90°.
+    pub fn turned(mut self, quarters: u8) -> Self {
+        self.turn = quarters;
+        self
     }
 
     /// `xs` 28, `sm` 32, `md` 36.
@@ -413,7 +431,7 @@ impl Widget for IconButton<'_> {
             }
             None => ui.allocate_exact_size(Vec2::splat(self.size), sense),
         };
-        let response = response.on_hover_text(self.label);
+        let response = response.on_hover_text(self.title.unwrap_or(self.label));
         super::popover::focus_first(&response);
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, !self.disabled, self.label)
@@ -478,7 +496,13 @@ impl Widget for IconButton<'_> {
         if ring && self.plain {
             super::focus_ring_edge(painter, shown, theme.radius.sm, &theme);
         }
-        icons::paint_centered(painter, self.icon, rect, self.icon_size * scale, fg);
+        let size = self.icon_size * scale;
+        if self.turn == 0 {
+            icons::paint_centered(painter, self.icon, rect, size, fg);
+        } else {
+            let min = rect.center() - Vec2::splat(size / 2.0);
+            icons::paint_turned(painter, self.icon, min, size, fg, self.turn);
+        }
         if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }

@@ -167,6 +167,8 @@ export type MediaSettings = {
   /** Screen/Live audio, 0–2 like `outputVolume`. */
   sourceAudioVolume: number;
   sourceAudioMuted: boolean;
+  /** A watched Live stays in a small view off the call's page (GEL-147). */
+  liveFloat: boolean;
   quality: AudioQuality;
   processingMode: AudioProcessingMode;
   /** Explicit bandwidth-saving option; false means no application audio/video cap. */
@@ -235,6 +237,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   sourceAudioApp: "",
   sourceAudioVolume: 1,
   sourceAudioMuted: false,
+  liveFloat: true,
   quality: "normal",
   processingMode: "enhanced",
   economyMode: false,
@@ -420,6 +423,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     sourceAudioApp: state.sourceAudioApp,
     sourceAudioVolume: state.sourceAudioVolume,
     sourceAudioMuted: state.sourceAudioMuted,
+    liveFloat: state.liveFloat,
     quality: state.quality,
     processingMode: state.processingMode,
     economyMode: state.economyMode,
@@ -496,6 +500,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
               ? clampPlaybackVolume(partial.sourceAudioVolume)
               : prev.sourceAudioVolume,
           sourceAudioMuted: partial.sourceAudioMuted ?? prev.sourceAudioMuted,
+          liveFloat: partial.liveFloat ?? prev.liveFloat,
           quality:
             partial.quality !== undefined
               ? asQuality(partial.quality)
@@ -641,6 +646,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           outputVolume: clampPlaybackVolume(stored.outputVolume ?? 1),
           sourceAudioVolume: clampPlaybackVolume(stored.sourceAudioVolume ?? 1),
           sourceAudioMuted: stored.sourceAudioMuted === true,
+          liveFloat: flag(stored.liveFloat, current.liveFloat),
           voiceInput: asVoiceInputMode(stored.voiceInput),
           pttKey: typeof stored.pttKey === "string" ? stored.pttKey : "",
           pttKeyLabel: keptKeyLabel(stored.pttKeyLabel),

@@ -442,6 +442,8 @@ pub(crate) struct Inner {
     joins_counted_only: AtomicBool,
     #[cfg(feature = "testing")]
     refreshes: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
+    watch_asks: Mutex<Vec<(Uuid, bool)>>,
     runtime: OnceLock<tokio::runtime::Runtime>,
     #[cfg(feature = "media")]
     media: media::Media,
@@ -695,6 +697,8 @@ impl Call {
                 joins_counted_only: AtomicBool::new(false),
                 #[cfg(feature = "testing")]
                 refreshes: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
+                watch_asks: Mutex::new(Vec::new()),
                 runtime: OnceLock::new(),
                 #[cfg(feature = "media")]
                 media: media::Media::default(),
@@ -867,6 +871,12 @@ impl Call {
         *self.inner.last_join.lock()
     }
 
+    /// Tests: what [`Self::watch`] was asked, in order.
+    #[cfg(feature = "testing")]
+    pub fn watch_asks(&self) -> Vec<(Uuid, bool)> {
+        self.inner.watch_asks.lock().clone()
+    }
+
     /// Tests: how often [`Self::refresh_devices`] was called.
     #[cfg(feature = "testing")]
     pub fn device_refreshes(&self) -> u64 {
@@ -988,6 +998,8 @@ impl Call {
 
     /// Watches someone's Live in this call (`w`), or stops.
     pub fn watch(&self, user: Uuid, on: bool) {
+        #[cfg(feature = "testing")]
+        self.inner.watch_asks.lock().push((user, on));
         #[cfg(feature = "media")]
         media::watch(&self.inner, user, on);
         #[cfg(not(feature = "media"))]
