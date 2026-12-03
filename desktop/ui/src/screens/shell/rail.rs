@@ -397,12 +397,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     if !loaded {
         bands = Bands::default();
     }
+    // On a rail too short for a row beside them, the bands stand aside and
+    // the list keeps what room there is: they would squeeze it to nothing,
+    // go with what it showed, and come back, frame after frame.
+    let fits = |b: &Bands| full.height() >= b.above.height() + b.below.height() + ROW;
+    let shown = if fits(&bands) {
+        bands
+    } else {
+        Bands::default()
+    };
     let list = Rect::from_min_max(
-        pos2(full.left(), full.top() + bands.above.height()),
-        pos2(
-            full.right(),
-            (full.bottom() - bands.below.height()).max(full.top() + bands.above.height()),
-        ),
+        pos2(full.left(), full.top() + shown.above.height()),
+        pos2(full.right(), full.bottom() - shown.below.height()),
     );
     // The offset the list had under last frame's upper band: a band that
     // came or went moves the list's top, and it scrolls by as much, so its
@@ -435,7 +441,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let jumped_above = loaded
         .then(|| {
             let area = Rect::from_min_max(full.min, pos2(full.right(), list.top()));
-            band_buttons(ui, &theme, bands.above, true, area)
+            band_buttons(ui, &theme, shown.above, true, area)
         })
         .flatten();
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
@@ -636,7 +642,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let jumped_below = loaded
         .then(|| {
             let area = Rect::from_min_max(pos2(full.left(), list.bottom()), full.max);
-            band_buttons(ui, &theme, bands.below, false, area)
+            band_buttons(ui, &theme, shown.below, false, area)
         })
         .flatten();
     // What the bands show next frame, from what the list showed in this
@@ -669,7 +675,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             revealing = Some(index);
             ui.ctx().request_repaint();
         }
-        let change = next.above.height() - bands.above.height();
+        let above_h = |b: &Bands| if fits(b) { b.above.height() } else { 0.0 };
+        let change = above_h(&next) - above_h(&bands);
         if change != 0.0 {
             if revealing.is_some() {
                 revealing = None;
@@ -1865,6 +1872,42 @@ mod tests {
         wait_for(&mut h, "the Live in view", |h| {
             pill(h, LIVE_BELOW).is_none()
         });
+    }
+
+    /// On a rail too short for a row beside a band, the band stands aside
+    /// and the list keeps the room: steady, frame after frame, and back once
+    /// the window grows.
+    #[test]
+    fn a_band_stands_aside_on_a_rail_too_short_for_it() {
+        use crate::app::testkit::wait_until_idle;
+        let _config = TempConfig::new("rail-band-short");
+        let api = sixteen_servers();
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the pill at the lower edge", |h| {
+            pill(h, BELOW).is_some()
+        });
+        wait_until_idle(&mut h);
+        // The foot's height under the list, which ends 18px over "+".
+        let add = |h: &Harness<'_>| {
+            h.query_by_role_and_label(Role::Button, "Server hinzufügen")
+                .expect("the foot")
+                .rect()
+        };
+        let foot = 800.0 - (add(&h).top() - 18.0);
+        // Room for 40px of list: less than a band and a row.
+        h.set_size(egui::vec2(1280.0, 52.0 + 40.0 + foot));
+        h.run_steps(2);
+        let shown: Vec<bool> = (0..12)
+            .map(|_| {
+                h.step();
+                pill(&h, BELOW).is_some()
+            })
+            .collect();
+        assert_eq!(shown, [false; 12], "{shown:?}");
+        assert_eq!(add(&h).top() - 18.0 - 52.0, 40.0, "the list keeps its room");
+
+        h.set_size(egui::vec2(1280.0, 800.0));
+        wait_for(&mut h, "the pill again", |h| pill(h, BELOW).is_some());
     }
 
     /// The upper band takes its room from the list's top: when it comes as
