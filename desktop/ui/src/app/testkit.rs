@@ -946,6 +946,25 @@ pub fn click_now(
     harness.step();
 }
 
+/// Presses and lets go of the primary button at `pos`, as a mouse does:
+/// for what reads the pointer itself, a double click (two of these in a
+/// row; the harness' clock moves a frame per step) or a target without a
+/// node. The pointer goes there a frame before, since egui gives a press to
+/// what its hit test found then.
+pub fn press_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2) {
+    harness.hover_at(pos);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+}
+
 /// The accesskit id of `node`, for a [`click_node`] pick.
 pub fn id_of(node: egui_kittest::Node<'_>) -> egui::accesskit::NodeId {
     node.accesskit_node().locate().0

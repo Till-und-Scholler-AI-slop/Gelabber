@@ -342,7 +342,7 @@ Person card (`Participant.tsx`, `room.css:541-664`):
 | Marks | absolute top 8 left 8, gap 4, muted: volume chip, locally muted icon, `VoiceStateIcons` (slot 1: `MicOffIcon 14` if muted/deafened else `SpeakerIcon 14` in `--lr-online`; slot 2: `HeadsetOffIcon 14` if deafened; slots 14x14, gap 2) (`components/VoiceStateIcons.tsx`) |
 | "…" | xs 28x28 ghost IconButton, top 6 right 6, opacity 0 → 1 on hover/focus/open; muted, hover bg hover + text |
 
-Free seat (`VoiceRoom.tsx:648-653`, `room.css:730-737`): same box as a card but no border/background; circle 64px with `1.5px dashed --lr-border-strong`, margin-bottom 6; text `Platz frei` 400 12px subtle.
+Free seat (`VoiceRoom.tsx:648-653`, `room.css:730-737`): same box as a card but no border/background; circle 64px with `1.5px dashed --lr-border-strong`, margin-bottom 6; text `Beitreten` 400 12px subtle. A way in for the pointer (GEL-167): a click anywhere on the seat joins as `Beitreten` in the actions row does (the label is a button stretched over the seat; native: the seat senses the click); under the pointer the text is `--lr-text`, the circle's dashes `--lr-accent`, cursor pointer. Out of the accessibility tree and the Tab order: the keyboard and screen readers keep the one `Beitreten` button.
 
 Switch note (`VoiceRoom.tsx:656-660`): when in another call: `Du verlässt dabei {voice.channelName ?? "deinen Sprachkanal"}.` 400 12px muted, margin-top 16.
 
