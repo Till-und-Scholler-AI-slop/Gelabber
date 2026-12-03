@@ -260,6 +260,10 @@ describe("a new message", () => {
     expect(dnd.sound).not.toHaveBeenCalled();
     expect(dnd.toast).not.toHaveBeenCalled();
     expect(dnd.addressed).not.toHaveBeenCalled();
+    // Nor the conversation being read, with its sound switched on.
+    const reading = world({ doNotDisturb: true, openConversationSound: true });
+    await reading.hear(created("srv", "lesen"));
+    expect(reading.sound).not.toHaveBeenCalled();
   });
 
   it("still plays the cue with a system notification this window showed", async () => {

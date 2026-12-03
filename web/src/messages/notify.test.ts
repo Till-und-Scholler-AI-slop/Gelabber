@@ -279,6 +279,14 @@ describe("the cue without a system notification", () => {
     );
   });
 
+  // #590: do not disturb silences the cue wherever it would play.
+  it("does not play in do not disturb, not for the open conversation either", () => {
+    expect(messageSoundInFront({ ...dm, doNotDisturb: true })).toBe(false);
+    const open = { ...dm, viewingChannelId: "c1", openConversationSound: true };
+    expect(messageSoundInFront(open)).toBe(true);
+    expect(messageSoundInFront({ ...open, doNotDisturb: true })).toBe(false);
+  });
+
   it("does not play for a replay, an edit or a delete", () => {
     expect(messageSoundInFront({ ...dm, ageMs: 29_000 })).toBe(true);
     expect(messageSoundInFront({ ...dm, ageMs: 30_000 })).toBe(false);
