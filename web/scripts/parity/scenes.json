@@ -2521,10 +2521,11 @@
         { "click": "Position und Größe" },
         { "clicktext": "Unten rechts" },
         { "wait": 500 },
-        { "click": "Kopieren" },
+        { "clicktext": "Wer ist heute Abend dabei?" },
         { "wait": 800 }
       ],
-      "mask": [[660, 442, 352, 198]]
+      "mask": [[660, 442, 352, 198]],
+      "webOnly": true
     },
     {
       "name": "voice-live-floating-toast",
