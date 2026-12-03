@@ -270,9 +270,17 @@ crate::strings! {
         | "Level the others hear";
     quick_noise_filter = "Rauschfilter"
         | "Noise filter";
+    quick_filter_hint_enhanced = "Filtert Rauschen auf diesem Gerät (RNNoise)."
+        | "Filters noise on this device (RNNoise).";
+    quick_filter_hint_strong = "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung."
+        | "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.";
+    quick_filter_hint_original = "Kein Filter: Stereo, für Musik."
+        | "No filter: stereo, for music.";
 
     // The desktop app's own.
     devices_system_default = "Systemstandard" | "System default";
+    quick_filter_hint_browser = "Der Rauschfilter von WebRTC im nativen Kern."
+        | "WebRTC's own noise filter in the native core.";
     mic_test_local_only = "Der Test läuft lokal, ohne Aufnahme oder Übertragung."
         | "The test runs locally, without recording or sending.";
     mic_test_starting = "Mikrofon wird gestartet." | "Starting the microphone.";

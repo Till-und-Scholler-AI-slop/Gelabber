@@ -1,7 +1,8 @@
 // The capture's level in dB (../src/signal_level.h), which the app holds
 // against -80 dBFS to tell a microphone that sends no sound (GEL-169): a
-// sine reads its RMS, a quiet room stays above the floor, zeros and a
-// constant offset read as silence. No libwebrtc, no sound card.
+// sine reads its RMS, a faint signal stays above the floor, zeros and a
+// constant offset read as silence. What a real microphone delivers in a
+// quiet room is not measured here. No libwebrtc, no sound card.
 //
 // desktop/core/tests/voice.rs builds and runs this with the host's C++
 // compiler. By hand, in desktop/native:
@@ -57,10 +58,10 @@ int main()
 {
 	// A full-scale sine has an RMS of -3.01 dBFS.
 	Expect(std::fabs(Level(Sine(1.0)) + 3.01f) < 0.05f, "a full-scale sine reads -3 dBFS");
-	// A quiet room, far below the 0..100 meter's first step (-57 dBFS).
-	const float room = Level(Sine(0.0005));
-	Expect(std::fabs(room + 69.03f) < 0.05f, "a sine at -66 dBFS peak reads -69 dBFS");
-	Expect(room > -80.0f, "a quiet room stays above the floor of -80 dBFS");
+	// A faint signal, far below the 0..100 meter's first step (-57 dBFS).
+	const float faint = Level(Sine(0.0005));
+	Expect(std::fabs(faint + 69.03f) < 0.05f, "a sine at -66 dBFS peak reads -69 dBFS");
+	Expect(faint > -80.0f, "a signal at -69 dBFS stays above the floor of -80 dBFS");
 	// What a device that is switched off delivers.
 	Expect(Level(std::vector<float>(kWindow, 0.0f)) == gelabber::kSignalSilenceDb, "zeros read as silence");
 	Expect(Level(std::vector<float>(kWindow, 655.0f)) < -80.0f, "a constant offset is no signal");

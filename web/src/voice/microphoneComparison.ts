@@ -141,7 +141,8 @@ export function createMicrophoneComparison(
             before: levels[0]!,
             after: levels[1]!,
             clipping,
-            // The capture itself, before filter and gate.
+            // The capture itself, before Gelabber's filter and gate (what
+            // the browser does to a capture is in it, silentMic.ts).
             silent: silentTest(signalLevel(values[0]!), time),
           });
           last = time;

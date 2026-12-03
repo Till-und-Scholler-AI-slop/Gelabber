@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import {
+  noteAudioProcessing,
+  useAudioProcessing,
+} from "../voice/audioProcessing.ts";
 import { openCallSettings } from "../voice/callBar.ts";
 import { useVoice } from "../voice/session.ts";
 import { useMediaSettings } from "../voice/settings.ts";
@@ -38,6 +42,7 @@ describe("the call settings from the call bar", () => {
   });
   afterEach(() => {
     openCallSettings(null);
+    noteAudioProcessing(null);
     useSilentMic.setState({ silent: false });
     useVoice.setState({ ...IDLE_VOICE });
     useMediaSettings.getState().patch({ processingMode: "enhanced" });
@@ -86,6 +91,52 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(arrow("Eingabe-Einstellungen"))
       .toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("say under the noise filter what runs", async () => {
+    const fellBack = "Starker Filter auf Standard umgestellt: Gerät zu langsam";
+    useMediaSettings.getState().patch({ processingMode: "strong" });
+    useAudioProcessing.setState({
+      requested: "strong",
+      actual: "strong",
+      message: "Starke Rauschunterdrückung aktiv (DeepFilterNet3)",
+    });
+    await render(<Bar />);
+    await userEvent.click(arrow("Eingabe-Einstellungen"));
+    const filter = settings().getByRole("combobox", { name: "Rauschfilter" });
+    // The line the select is described by, a status of its own.
+    const status = () => {
+      const id = filter.element().getAttribute("aria-describedby");
+      const line = id ? document.getElementById(id) : null;
+      return line?.getAttribute("role") === "status" ? line.textContent : null;
+    };
+    await expect.element(filter).toHaveValue("strong");
+    // The chosen filter runs: what it costs.
+    await expect
+      .poll(status)
+      .toBe(
+        "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.",
+      );
+
+    // Strong fell back: the select still says Strong, the line why not.
+    useAudioProcessing.setState({ actual: "enhanced", message: fellBack });
+    await expect.poll(status).toBe(fellBack);
+    await expect.element(filter).toHaveValue("strong");
+
+    // Another choice: the capture is made again, which takes a moment.
+    await userEvent.selectOptions(filter, "Browserfilter");
+    await expect.poll(status).toBe("Wird geladen…");
+    useAudioProcessing.setState({
+      requested: "browser",
+      actual: "browser",
+      message: "Browserfilter aktiv",
+    });
+    await expect.poll(status).toBe("Der Rauschfilter deines Browsers.");
+
+    // Without a capture there is nothing to say.
+    noteAudioProcessing(null);
+    await expect.poll(status).toBeNull();
+    await expect.element(filter).toBeVisible();
   });
 
   it("open from the headset's arrow, on the output", async () => {

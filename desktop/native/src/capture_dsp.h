@@ -47,8 +47,10 @@ namespace gelabber
 		int raw{ 0 };
 		int processed{ 0 };
 		// The same window before RNNoise and gain, in dB of full scale
-		// around its mean (signal_level.h): tells a quiet room from a
+		// around its mean (signal_level.h): tells a faint signal from a
 		// device that delivers nothing, which `raw` rounds to 0 alike.
+		// libwebrtc's own processing (echo cancellation, AGC, in the mode
+		// "browser" its noise suppression) ran before this block.
 		float rawDb{ kSignalSilenceDb };
 		bool clipping{ false };
 		// RNNoise ran on the last block (needs 48 kHz, 10 ms blocks).

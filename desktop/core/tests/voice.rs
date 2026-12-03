@@ -899,11 +899,11 @@ fn the_input_gate_sends_silence_below_its_threshold() {
 }
 
 /// The capture's level in dB (GEL-169): desktop/native/tests/
-/// signal_level_test.cc holds a sine, a quiet room, zeros, an offset and a
+/// signal_level_test.cc holds a sine, a faint signal, zeros, an offset and a
 /// converter's last bit against the floor of a microphone that sends no
 /// sound, on every platform.
 #[test]
-fn the_capture_level_tells_a_quiet_room_from_no_signal() {
+fn the_capture_level_tells_a_faint_signal_from_no_signal() {
     run_host_test("signal_level_test", "the capture's level in dB");
 }
 

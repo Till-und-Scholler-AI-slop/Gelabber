@@ -621,7 +621,8 @@ function diagnosticAudioSources(): Record<string, AudioSource> {
 
 /** The seat's microphones for the speaking indicator: the own sender and
  * every received microphone, never screen or Live sound. `capture` is the
- * own microphone before the noise filter and the input gate. */
+ * own microphone before Gelabber's noise filter and input gate (the
+ * browser's own processing is in it). */
 export function voiceMicrophones(): {
   self: string | null;
   sender: MediaSender | undefined;

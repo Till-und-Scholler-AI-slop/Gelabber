@@ -1640,6 +1640,10 @@ a.voice-session-link:hover > span {
   color: var(--lr-muted);
   font: var(--lr-type-meta);
 }
+/* Under a field's select the field's own gap is the distance. */
+.voice-quick-field > .voice-quick-note {
+  margin-top: 0;
+}
 .voice-quick-more {
   justify-content: flex-start;
   width: 100%;

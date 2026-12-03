@@ -766,22 +766,45 @@ pub const SILENT_MIC: Duration = Duration::from_secs(8);
 /// Below this the capture carries no signal (`SILENT_MIC_LEVEL`, as dB of
 /// full scale): a device that is switched off delivers zeros, at most its
 /// converter's last bit or an echo canceller's comfort noise (-90 dBFS and
-/// below); a microphone in a quiet room stays well above.
+/// below); a microphone in a quiet room is expected above it. Not measured
+/// on real devices: how far libwebrtc's noise suppression ("WebRTC-Filter")
+/// or a headset's own gate push a quiet room down.
 pub const SILENT_MIC_FLOOR_DB: f64 = -80.0;
 /// Two samples further apart than this say nothing about the time between
 /// them.
 const SILENT_MIC_MAX_STEP: Duration = Duration::from_secs(1);
+/// How often a call whose notice came asks the system which microphone is
+/// its default ([`SilentMic::asks_default`]).
+const SILENT_MIC_DEFAULT_PERIOD: Duration = Duration::from_secs(5);
 
-/// The capture's level in dB of full scale before filter and gate
-/// (`inputDb` of `gm_audio_levels`), if the core reports it.
-pub fn input_db(levels: &Value) -> Option<f64> {
-    levels.get("inputDb")?.as_f64()
+/// The system's default microphone by name in the core's device listing
+/// (`gm_audio_devices`), where the listing knows it: PulseAudio lists the
+/// default first, with the id "" and the name "default: <its source>".
+/// Windows lists "Default" there whatever the endpoint is, which tells
+/// nothing.
+pub fn default_input(devices: &Value) -> Option<&str> {
+    devices["inputs"]
+        .as_array()?
+        .iter()
+        .find(|device| device["id"] == "")?["name"]
+        .as_str()
+        .filter(|name| name.starts_with("default: "))
+}
+
+/// The capture's level in dB of full scale (`inputDb` of
+/// `gm_audio_levels`), if the core reports it: before Gelabber's own noise
+/// filter, gain and gate, and after libwebrtc's processing (echo
+/// cancellation and auto gain as configured, in the mode "browser" its
+/// noise suppression). `moved`: the capture delivered a block since the
+/// last look; one that stands still says nothing about its device.
+pub fn input_db(levels: &Value, moved: bool) -> Option<f64> {
+    levels.get("inputDb")?.as_f64().filter(|_| moved)
 }
 
 /// One look at the own microphone and the call around it.
 #[derive(Clone, Copy, Debug)]
 pub struct SilentMicSample<'a> {
-    /// The capture's level before filter and gate; `None` where it cannot
+    /// The capture's level ([`input_db`]); `None` where it cannot
     /// be measured right now.
     pub level_db: Option<f64>,
     /// The device the capture comes from; `None` while there is none to
@@ -827,6 +850,10 @@ pub struct SilentMic {
     raised: bool,
     /// The notice came and went on this device: it stays away.
     done: bool,
+    /// The system's default microphone by name, once it was asked for.
+    default: Option<String>,
+    /// When the system was last asked for it.
+    asked: Option<Instant>,
 }
 
 impl SilentMic {
@@ -881,6 +908,39 @@ impl SilentMic {
             self.raised = false;
             self.done = true;
         }
+    }
+
+    /// Whether to ask the system now which microphone is its default
+    /// ([`default_input`], then [`Self::default_is`]). A capture from the
+    /// system default (device "") keeps its name when the system's choice
+    /// changes, so only the listing tells. Asked once the notice came, and
+    /// from then every [`SILENT_MIC_DEFAULT_PERIOD`]: before that a new
+    /// default changes nothing, and the listing runs on libwebrtc's worker
+    /// thread, which a call otherwise leaves alone.
+    pub fn asks_default(&mut self, now: Instant) -> bool {
+        let due = self.device.as_deref() == Some("")
+            && (self.raised || self.done)
+            && self
+                .asked
+                .is_none_or(|at| now.saturating_duration_since(at) >= SILENT_MIC_DEFAULT_PERIOD);
+        if due {
+            self.asked = Some(now);
+        }
+        due
+    }
+
+    /// The system's default microphone by name. Another one than the last
+    /// time is another device: the count starts over and the notice may
+    /// come again (the web sees it as the capture's new `groupId`).
+    pub fn default_is(&mut self, name: &str) {
+        if self.default.as_deref().is_some_and(|known| known != name) {
+            *self = Self {
+                device: self.device.take(),
+                asked: self.asked,
+                ..Self::default()
+            };
+        }
+        self.default = Some(name.to_owned());
     }
 }
 
@@ -1729,14 +1789,92 @@ mod tests {
         assert!(s.run(SILENT_MIC + SILENT_STEP));
     }
 
+    /// GEL-169: the capture from the system default keeps its name ("")
+    /// when the system's choice changes; its name in the listing tells.
+    #[test]
+    fn a_new_system_default_brings_the_notice_back() {
+        let mut s = Silence::new();
+        s.sample.device = Some("");
+        assert!(s.run(SILENT_MIC + SILENT_STEP));
+        s.mic.default_is("default: headset");
+        assert!(s.run(SILENT_STEP), "the first name is no change");
+        // The user makes a working microphone the default.
+        s.mic.default_is("default: webcam");
+        assert!(!s.run(SILENT_STEP), "another device: the count starts over");
+        s.sample.level_db = ROOM;
+        assert!(!s.run(SILENT_MIC));
+        // Then one that is dead too.
+        s.sample.level_db = DEAD;
+        s.mic.default_is("default: dock");
+        assert!(!s.run(SILENT_MIC - SILENT_STEP), "not before 8 s");
+        assert!(s.run(2 * SILENT_STEP), "the new default is silent as well");
+        // A notice that went away comes back with the next default.
+        s.sample.level_db = ROOM;
+        assert!(!s.run(SILENT_STEP));
+        s.sample.level_db = DEAD;
+        assert!(!s.run(2 * SILENT_MIC), "the same default again");
+        s.mic.default_is("default: dock");
+        assert!(!s.run(2 * SILENT_MIC), "asked again, still the same");
+        s.mic.default_is("default: headset");
+        assert!(s.run(SILENT_MIC + SILENT_STEP));
+    }
+
+    /// The listing runs on libwebrtc's worker thread: it is asked only
+    /// where its answer can change something, and not with every sample.
+    #[test]
+    fn the_system_default_is_asked_only_once_its_notice_came() {
+        let mut s = Silence::new();
+        s.sample.device = Some("");
+        s.run(SILENT_MIC - SILENT_STEP);
+        assert!(!s.mic.asks_default(s.now), "still counting");
+        assert!(s.run(2 * SILENT_STEP));
+        assert!(s.mic.asks_default(s.now), "the notice came");
+        assert!(!s.mic.asks_default(s.now), "asked just now");
+        s.now += Duration::from_secs(5) - SILENT_STEP;
+        assert!(!s.mic.asks_default(s.now), "not before 5 s");
+        s.now += SILENT_STEP;
+        assert!(s.mic.asks_default(s.now), "5 s later");
+        // Put away or gone with a signal, the next default still counts.
+        s.mic.dismiss();
+        s.now += Duration::from_secs(5);
+        assert!(s.mic.asks_default(s.now));
+
+        // A chosen device has its own name: a new one is seen without.
+        let mut chosen = Silence::new();
+        assert!(chosen.run(SILENT_MIC + SILENT_STEP));
+        assert!(!chosen.mic.asks_default(chosen.now));
+    }
+
+    #[test]
+    fn the_listing_names_the_system_default_where_it_knows_it() {
+        // PulseAudio (libwebrtc's device 0).
+        let pulse = json!({ "inputs": [
+            { "id": "", "name": "default: alsa_input.usb-headset" },
+            { "id": "alsa_input.usb-headset", "name": "Headset" },
+        ], "outputs": [{ "id": "", "name": "default: alsa_output.pci" }] });
+        assert_eq!(
+            default_input(&pulse),
+            Some("default: alsa_input.usb-headset")
+        );
+        // Windows: the default is a role, the listing has only the word.
+        let windows = json!({ "inputs": [
+            { "id": "", "name": "Default" },
+            { "id": "{0.0.1}", "name": "Headset" },
+        ] });
+        assert_eq!(default_input(&windows), None);
+        // Dummy audio lists nothing.
+        assert_eq!(default_input(&json!({ "inputs": [] })), None);
+        assert_eq!(default_input(&Value::Null), None);
+    }
+
     #[test]
     fn the_capture_level_is_read_where_the_core_reports_it() {
-        assert_eq!(
-            input_db(&json!({"input": 0, "inputDb": -72.5})),
-            Some(-72.5)
-        );
+        let levels = json!({"input": 0, "inputDb": -72.5});
+        assert_eq!(input_db(&levels, true), Some(-72.5));
         // No such level: nothing to hold against the floor.
-        assert_eq!(input_db(&json!({"input": 0})), None);
+        assert_eq!(input_db(&json!({"input": 0}), true), None);
+        // The window of a capture that stands still is an old one.
+        assert_eq!(input_db(&levels, false), None);
     }
 
     #[test]

@@ -244,6 +244,17 @@ fn content(ui: &mut Ui, app: &mut AppCtx) -> bool {
                 .map(|(mode, name, _)| ((*mode).to_owned(), name().to_owned()))
                 .collect();
             controls::select(ui, "quick-filter", &filters, &mut p.processing_mode);
+            // What runs (`noiseFilterStatus`): the chosen filter's short
+            // hint, else the line of Settings → Audio, which says why
+            // another one runs (Strong loads or fell back to Standard).
+            let state = app.call.state();
+            if let Some(s) = filter_status(&state, &p.processing_mode, &p.audio_input_id) {
+                ui.add_space(6.0);
+                let b = Block::wrapped(ui, &s, text::META, c.muted, width);
+                let (r, response) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &s));
+                b.paint(ui.painter(), r.min);
+            }
         }
         ui.add_space(14.0);
         label(ui, texts::output_speaker());
@@ -326,6 +337,29 @@ fn content(ui: &mut Ui, app: &mut AppCtx) -> bool {
         crate::screens::settings::open_media(&ctx, crate::screens::settings::MediaTarget::Audio);
     }
     more
+}
+
+/// The line under the noise filter (web `noiseFilterStatus`): the chosen
+/// filter's short hint while it runs, else what Settings → Audio says about
+/// the one that runs. Nothing without a live microphone.
+pub fn filter_status(
+    state: &gelabber_call::CallState,
+    chosen: &str,
+    input: &str,
+) -> Option<String> {
+    if state.mic != MicStatus::Live {
+        return None;
+    }
+    if super::diagnostics::effective_mode(chosen, state.noise_filter) != chosen {
+        return Some(super::diagnostics::processing_message(state, chosen, input));
+    }
+    let hint = match chosen {
+        "strong" => texts::quick_filter_hint_strong(),
+        "browser" => texts::quick_filter_hint_browser(),
+        "original" => texts::quick_filter_hint_original(),
+        _ => texts::quick_filter_hint_enhanced(),
+    };
+    Some(hint.to_owned())
 }
 
 /// A volume row: label and `{pct} %` (`end` px from the right), the

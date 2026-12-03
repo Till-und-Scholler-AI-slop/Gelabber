@@ -23,7 +23,9 @@ import { Popover } from "../components/ui/Popover.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { useT } from "../i18n/catalog.ts";
+import { common } from "../i18n/catalogs/common.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
+import { useAudioProcessing, type ProcessingInfo } from "./audioProcessing.ts";
 import type { CallSettingsTarget } from "./callBar.ts";
 import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
 import { useOpenMediaSettings } from "./mediaSettingsLink.ts";
@@ -225,28 +227,7 @@ export function QuickCallSettings({
       </div>
       {/* In a call only, as the level: before one the popover hangs under
           its gear, where one more field would not fit a small window. */}
-      {joined ? (
-        <div className="voice-quick-field">
-          <label htmlFor={`${ids}-filter`}>{t("quick.noiseFilter")}</label>
-          <Select
-            id={`${ids}-filter`}
-            value={settings.processingMode}
-            onChange={(event) =>
-              settings.patch({
-                processingMode: asProcessingMode(event.target.value),
-              })
-            }
-          >
-            {(Object.keys(AUDIO_PROCESSING) as AudioProcessingMode[]).map(
-              (mode) => (
-                <option key={mode} value={mode}>
-                  {t(AUDIO_PROCESSING[mode].label)}
-                </option>
-              ),
-            )}
-          </Select>
-        </div>
-      ) : null}
+      {joined ? <NoiseFilterField id={`${ids}-filter`} /> : null}
       {chooseSpeaker ? (
         <div className="voice-quick-field">
           <label htmlFor={`${ids}-speaker`}>{t("output.speaker")}</label>
@@ -332,6 +313,67 @@ export function QuickCallSettings({
       >
         {t("quick.allSettings")}
       </Button>
+    </div>
+  );
+}
+
+type VoiceSettingsKey = keyof typeof voiceSettings.de;
+
+/** What runs under the noise filter's select: the chosen filter's short
+ * hint while it runs; otherwise the line of the settings page, which says
+ * why another one runs (Strong fell back to Standard). While a new choice
+ * takes over, that it loads. Nothing without a capture. */
+function noiseFilterStatus(
+  chosen: AudioProcessingMode,
+  processing: Pick<ProcessingInfo, "requested" | "actual" | "message">,
+  t: (key: VoiceSettingsKey) => string,
+  loading: string,
+): string | null {
+  if (processing.actual === null) return null;
+  if (processing.requested !== chosen) return loading;
+  if (processing.actual !== chosen) return processing.message;
+  return t(FILTER_HINTS[chosen]);
+}
+
+const FILTER_HINTS = {
+  enhanced: "quick.filterHint.enhanced",
+  strong: "quick.filterHint.strong",
+  browser: "quick.filterHint.browser",
+  original: "quick.filterHint.original",
+} as const satisfies Record<AudioProcessingMode, VoiceSettingsKey>;
+
+/** The noise filter in a call, with its status line (noiseFilterStatus). */
+function NoiseFilterField({ id }: { id: string }) {
+  const t = useT(voiceSettings);
+  const tc = useT(common);
+  const chosen = useMediaSettings((s) => s.processingMode);
+  const patch = useMediaSettings((s) => s.patch);
+  const processing = useAudioProcessing();
+  const status = noiseFilterStatus(chosen, processing, t, tc("loading"));
+  return (
+    <div className="voice-quick-field">
+      <label htmlFor={id}>{t("quick.noiseFilter")}</label>
+      <Select
+        id={id}
+        value={chosen}
+        aria-describedby={status ? `${id}-status` : undefined}
+        onChange={(event) =>
+          patch({ processingMode: asProcessingMode(event.target.value) })
+        }
+      >
+        {(Object.keys(AUDIO_PROCESSING) as AudioProcessingMode[]).map(
+          (mode) => (
+            <option key={mode} value={mode}>
+              {t(AUDIO_PROCESSING[mode].label)}
+            </option>
+          ),
+        )}
+      </Select>
+      {status ? (
+        <p id={`${id}-status`} role="status" className="voice-quick-note">
+          {status}
+        </p>
+      ) : null}
     </div>
   );
 }

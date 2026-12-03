@@ -1161,6 +1161,59 @@ fn the_call_settings_choose_the_noise_filter() {
     h.get_by_label("Rauschfilter");
 }
 
+/// GEL-169: under the noise filter a line says what runs: the chosen
+/// filter's cost while it runs, and why another one runs when Strong fell
+/// back (DeepFilterNet3 too slow, RNNoise in its place), with the select
+/// still on the chosen one.
+#[test]
+fn the_call_settings_say_under_the_noise_filter_what_runs() {
+    use gelabber_call::NoiseFilterLevels;
+    use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
+    let filter = |used, strong| {
+        Some(NoiseFilterLevels {
+            used,
+            strong,
+            ms_per_block: 6.0,
+            max_ms: 7.0,
+        })
+    };
+    let cost =
+        "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.";
+    let slow = "Desktop-App: DeepFilterNet3 zu langsam für dieses Gerät, RNNoise als Ersatz";
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.noise_filter = filter(NoiseFilterUsed::Strong, StrongFilterState::Active);
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), bar);
+    prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
+    h.run_steps(4);
+    h.get_by_label("Eingabe-Einstellungen").click();
+    h.run_steps(4);
+    let select = h.get_by_label("Rauschfilter").rect();
+    let line = h.get_by_label(cost).rect();
+    assert_eq!(line.top() - select.bottom(), 6.0 + 37.0 + 6.0);
+    assert_eq!(line.left(), select.left());
+    assert!(h.query_by_label(slow).is_none());
+
+    state.noise_filter = filter(NoiseFilterUsed::Standard, StrongFilterState::Slow);
+    call.set_state(state.clone());
+    h.run_steps(4);
+    h.get_by_label(slow);
+    assert!(h.query_by_label(cost).is_none());
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "strong");
+    // Still above the arrow that opened them.
+    let speaker = h.get_by_label("Lautsprecher").rect();
+    let arrow = h.get_by_label("Eingabe-Einstellungen").rect();
+    assert!(speaker.bottom() < arrow.top(), "{speaker:?} {arrow:?}");
+
+    // Without a microphone there is no capture to filter.
+    state.mic = MicStatus::Unavailable;
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label(slow).is_none());
+    assert!(h.query_by_label(cost).is_none());
+}
+
 /// GEL-169: before a call the settings keep to what fits under their gear
 /// in a small window; the noise filter comes with the call, as the level.
 #[test]

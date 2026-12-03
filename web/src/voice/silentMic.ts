@@ -1,7 +1,9 @@
 // An open microphone that delivers nothing (the wrong device, a headset's
 // mute switch): after 8 seconds of it the call bar says so, once per call
-// and device. It reads the capture before the noise filter and the input
-// gate, so a closed gate or a quiet room is no silence here.
+// and device. It reads the capture before Gelabber's own noise filter and
+// input gate, so a closed gate is no silence here. What the browser does
+// to a capture comes before it: echo cancellation and automatic gain as
+// configured, and in the mode "Browserfilter" its noise suppression.
 
 import { create } from "zustand";
 
@@ -11,8 +13,9 @@ export const SILENT_MIC_MS = 8_000;
 /** RMS share of full scale below which a capture carries no signal:
  * -80 dBFS. A device that is switched off delivers zeros, at most its
  * converter's last bit or an echo canceller's comfort noise (-90 dBFS and
- * below); a microphone in a quiet room stays well above, also behind a
- * browser's noise suppression. */
+ * below); a microphone in a quiet room is expected above it. Not measured
+ * on real devices: how far a browser's noise suppression ("Browserfilter")
+ * or a headset's own gate push a quiet room down. */
 export const SILENT_MIC_LEVEL = 1e-4;
 /** Two samples further apart than this say nothing about the time between
  * them: a hidden tab is not polled. */
@@ -21,8 +24,8 @@ const MAX_STEP_MS = 1_000;
 export type SilentMicSample = {
   /** Milliseconds on any clock that only moves forward. */
   now: number;
-  /** The capture's level as RMS share of full scale, before filter and
-   * gate; null where it cannot be measured right now. */
+  /** The capture's level as RMS share of full scale, before Gelabber's
+   * filter and gate; null where it cannot be measured right now. */
   level: number | null;
   /** The device the capture comes from; null while there is no capture
    * to ask, which changes nothing. */

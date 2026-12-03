@@ -9,7 +9,7 @@
 // GELABBER_PARITY_LOG_INVOKE=1 prints the app commands `update` scenes call.
 /* global process, console, document, window, URL, Buffer, setTimeout, structuredClone */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
@@ -132,7 +132,10 @@ async function silentFile() {
   wav.writeUInt16LE(16, 34);
   wav.write("data", 36);
   wav.writeUInt32LE(samples * 2, 40);
-  const file = join(await mkdtemp(join(tmpdir(), "gelabber-parity-")), "silence.wav");
+  const directory = await mkdtemp(join(tmpdir(), "gelabber-parity-"));
+  // It goes with the run, however the run ends.
+  process.on("exit", () => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, "silence.wav");
   await writeFile(file, wav);
   return file;
 }

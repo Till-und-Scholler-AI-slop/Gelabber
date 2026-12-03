@@ -213,6 +213,11 @@ export const voiceSettings = defineCatalog(
     "quick.allSettings": "Alle Audio-Einstellungen →",
     "quick.sendLevel": "Pegel, den die anderen hören",
     "quick.noiseFilter": "Rauschfilter",
+    "quick.filterHint.enhanced": "Filtert Rauschen auf diesem Gerät (RNNoise).",
+    "quick.filterHint.strong":
+      "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.",
+    "quick.filterHint.browser": "Der Rauschfilter deines Browsers.",
+    "quick.filterHint.original": "Kein Filter: Stereo, für Musik.",
   },
   {
     "diagnostics.title": "Diagnostics",
@@ -420,5 +425,10 @@ export const voiceSettings = defineCatalog(
     "quick.allSettings": "All audio settings →",
     "quick.sendLevel": "Level the others hear",
     "quick.noiseFilter": "Noise filter",
+    "quick.filterHint.enhanced": "Filters noise on this device (RNNoise).",
+    "quick.filterHint.strong":
+      "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.",
+    "quick.filterHint.browser": "Your browser's own noise filter.",
+    "quick.filterHint.original": "No filter: stereo, for music.",
   },
 );

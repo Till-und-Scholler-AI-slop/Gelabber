@@ -193,8 +193,8 @@ class MeterContext {
 }
 
 /** RMS of a track of the own microphone: the send track where the browser
- * reports no level (Firefox), and the capture before filter and gate for
- * the silent microphone's notice. */
+ * reports no level (Firefox), and the capture before Gelabber's filter and
+ * gate for the silent microphone's notice (silentMic.ts). */
 class TrackMeter {
   private node: MediaStreamAudioSourceNode | null = null;
   private analyser: AnalyserNode | null = null;
@@ -267,7 +267,8 @@ export function watchSpeaking(): () => void {
   const lastLoud = new Map<string, number>();
   const context = new MeterContext();
   const meter = new TrackMeter(context);
-  /** The capture before filter and gate, for the silent microphone. */
+  /** The capture before Gelabber's filter and gate, for the silent
+   * microphone. */
   const captureMeter = new TrackMeter(context, true);
   /** The send track the browser was last asked about, and how many polls
    * in a row it reported no level for it. */
