@@ -8,6 +8,8 @@ export const notifications = defineCatalog(
   {
     "alerts.title": "Nachrichten",
     "alerts.toasts": "Popup bei neuen Nachrichten in anderen Chats",
+    "alerts.voiceChat":
+      "Vorschau über der Bühne bei neuen Nachrichten im Chat des Sprachkanals",
     "alerts.desktop":
       "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist",
     "alerts.sound": "Ton bei Benachrichtigungen am Computer",
@@ -83,6 +85,8 @@ export const notifications = defineCatalog(
   {
     "alerts.title": "Messages",
     "alerts.toasts": "Pop-up for new messages in other chats",
+    "alerts.voiceChat":
+      "Preview over the stage for new messages in the voice channel’s chat",
     "alerts.desktop": "Browser notification when the tab is in the background",
     "alerts.sound": "Sound for notifications on a computer",
     "alerts.soundHint":

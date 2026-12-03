@@ -250,6 +250,74 @@
       ]
     },
     {
+      "name": "voice-chat-closed",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas Sofa {lena} kommst du gleich dazu?"
+        },
+        {
+          "wait": 7000
+        }
+      ]
+    },
+    {
+      "name": "voice-chat-preview",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas Sofa Kommt noch wer ins Sofa?"
+        },
+        {
+          "wait": 1500
+        }
+      ]
+    },
+    {
+      "name": "voice-chat-open",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas Sofa Kommt noch wer ins Sofa?"
+        },
+        {
+          "say": "mira Sofa Bin in fünf Minuten da."
+        },
+        {
+          "click": "Chat"
+        },
+        {
+          "wait": 1500
+        }
+      ]
+    },
+    {
+      "name": "message-toast-voice-chat",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas Sofa Kommt noch wer ins Sofa?"
+        },
+        {
+          "wait": 1500
+        }
+      ]
+    },
+    {
+      "name": "row-menu-voice-channel",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "rightclick": "/^Sofa/"
+        }
+      ]
+    },
+    {
       "name": "quick-switcher",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",

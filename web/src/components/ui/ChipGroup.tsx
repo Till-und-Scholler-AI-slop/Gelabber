@@ -6,6 +6,8 @@ import "./ui.css";
 export type ChipOption<T extends string> = {
   value: T;
   label: ReactNode;
+  /** A tooltip, where the label shows only an icon. */
+  title?: string;
   disabled?: boolean;
 };
 
@@ -49,6 +51,7 @@ export function ChipGroup<T extends string>({
           tabIndex={index === tabStop ? 0 : -1}
           disabled={option.disabled}
           className="ui-chip"
+          title={option.title}
           onClick={() => onChange(option.value)}
           onKeyDown={(event) => {
             const next = nextChipIndex(

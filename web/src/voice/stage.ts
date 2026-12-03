@@ -251,6 +251,29 @@ export function kinoRects(
   };
 }
 
+/** A dialog has the keys; the workspace's drawers are dialogs too, but
+ * open beside the page, not over it. */
+export function modalOpen(): boolean {
+  try {
+    return document.querySelector("dialog:modal") !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** A key typed into a field is text, not a shortcut. */
+export function typingIn(target: EventTarget | null): boolean {
+  if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement))
+    return false;
+  return (
+    target.isContentEditable ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLInputElement &&
+      !["checkbox", "radio", "range", "button", "submit"].includes(target.type))
+  );
+}
+
 /** What a key does to Kino: K turns it on and off, Esc leaves it. Keys
  * with Strg, Alt or ⌘ stay the shell's (Strg+K is the quick switcher),
  * and so does a key push-to-talk holds. Text fields and open dialogs are

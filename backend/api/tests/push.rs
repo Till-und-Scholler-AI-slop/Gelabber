@@ -1851,6 +1851,59 @@ async fn voice(client: &mut Client, server: &str, name: &str) -> String {
     r.body["id"].as_str().unwrap().to_owned()
 }
 
+/// A voice channel's chat (GEL-211) pushes like a text channel: a message
+/// that names nobody at "all", a mention unless the channel is muted, and a
+/// tap leads to the voice channel's page.
+#[sqlx::test]
+async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let lounge = voice(&mut a, &server, "Lounge").await;
+
+    post(&mut a, &lounge, "wer kommt dazu?").await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "normal");
+    let payload = browser.open(&hit);
+    assert_eq!(payload["body"], "wer kommt dazu?");
+    assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}"));
+    assert_eq!(payload["channel"], lounge);
+
+    // The voice channel's own level: at "mentions" only who is named.
+    let second = voice(&mut a, &server, "Zwei").await;
+    level(&mut b, "channels", &second, json!("mentions")).await;
+    post(&mut a, &second, "ohne Namen").await;
+    settled(&state).await;
+    post(&mut a, &second, &format!("<@{bob}> schau mal")).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "high");
+    assert_eq!(browser.open(&hit)["body"], "@Bob schau mal");
+
+    // Muted: not even a mention. The DM after it is the next to arrive.
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{second}/notification-settings"),
+            Some(json!({"muted": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    post(&mut a, &second, &format!("<@{bob}> stumm")).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+}
+
 /// Sends a voice frame and waits until the socket hears it back: the server
 /// has handled it then.
 async fn sig(ws: &mut Ws, server: &str, channel: &str, t: &str, k: Option<&str>) {

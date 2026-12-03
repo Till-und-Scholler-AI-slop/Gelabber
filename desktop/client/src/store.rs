@@ -750,6 +750,14 @@ impl State {
             .find(|c| c.id == id)
     }
 
+    /// Whether the voice channel `id` has a chat on its server (GEL-211):
+    /// the server sent a read-state row for it. A v0.15 server sends none
+    /// and takes no messages there, so the app offers no chat. For v0.15
+    /// servers, remove in v0.17: then every voice channel has one.
+    pub fn has_voice_chat(&self, id: Uuid) -> bool {
+        self.read.contains_key(&id)
+    }
+
     /// The user blocks `user` (#565); false until the list is read.
     pub fn blocks_user(&self, user: Uuid) -> bool {
         self.blocks
@@ -1533,8 +1541,9 @@ impl State {
     // ------------------------------------------------------------- topics
 
     /// The gateway topics the web subscribes (`useGateway.ts`): the open
-    /// server and channel, every text channel of the open (or last) server,
-    /// every DM, the voice room while in a call, and every listed server.
+    /// server and channel, every channel of the open (or last) server (a
+    /// voice channel has a chat too, GEL-211), every DM, the voice room
+    /// while in a call, and every listed server.
     pub fn desired_topics(&self) -> Vec<Topic> {
         let mut topics = Vec::new();
         if let Some(server) = self.view.server {
@@ -1548,11 +1557,7 @@ impl State {
         if let Some(server) = self.view.server.or(self.last_server) {
             topics.push(Topic::server(server));
             if let Some(detail) = self.server_details.get(&server) {
-                for channel in detail
-                    .channels
-                    .iter()
-                    .filter(|c| c.kind == ChannelKind::Text)
-                {
+                for channel in &detail.channels {
                     topics.push(Topic::channel(server, channel.id));
                 }
             }
@@ -2195,6 +2200,34 @@ mod tests {
         let epoch = s.epoch;
         s.reset_account();
         assert_eq!(s.epoch, epoch + 1);
+    }
+
+    /// A voice channel has a chat (GEL-211): its events come like a text
+    /// channel's, whether or not the user sits in the room.
+    #[test]
+    fn every_channel_of_the_server_is_subscribed() {
+        let mut s = State::default();
+        let channel = |n: u128, kind: &str| {
+            serde_json::json!({"id": id(n), "server_id": id(1), "limited": false,
+                "role_ids": [], "category_id": null, "name": "kanal", "kind": kind,
+                "created_at": "2026-10-01T00:00:00Z"})
+        };
+        let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+            "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": [], "blocked": false, "member_permissions": [],
+            "roles": [], "categories": [], "members": [],
+            "channels": [channel(100, "text"), channel(200, "voice")],
+        }))
+        .unwrap();
+        s.server_details.insert(id(1), detail);
+        s.view = View {
+            server: Some(id(1)),
+            channel: None,
+        };
+        let keys: Vec<String> = s.desired_topics().iter().map(Topic::key).collect();
+        assert!(keys.contains(&Topic::channel(id(1), id(100)).key()));
+        assert!(keys.contains(&Topic::channel(id(1), id(200)).key()));
     }
 
     /// A blocked server stays listed, marked, without anything else of it;

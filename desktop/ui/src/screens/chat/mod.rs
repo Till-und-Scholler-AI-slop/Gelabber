@@ -263,21 +263,53 @@ struct Conversation {
     request: Option<gelabber_client::DirectMessage>,
     /// A DM the user blocks (#565): its bar instead of the composer.
     closed: Option<gelabber_client::DirectMessage>,
+    /// The chat of a voice channel (GEL-211), and whether it stands beside
+    /// the stage (`true`) or in its place.
+    voice_chat: Option<bool>,
 }
 
 /// A server text channel: header and body, drawn into `ui.max_rect()`.
 pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) {
+    server_conversation(ui, app, server, channel, None);
+}
+
+/// The chat of a voice channel (GEL-211, components/VoiceChat.tsx), drawn
+/// into `ui.max_rect()`: beside the stage (`column`) or in its place.
+/// Whether its close button was pressed.
+pub fn voice_chat(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    server: Uuid,
+    channel: Uuid,
+    column: bool,
+) -> bool {
+    server_conversation(ui, app, server, channel, Some(column))
+}
+
+fn server_conversation(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    server: Uuid,
+    channel: Uuid,
+    voice_chat: Option<bool>,
+) -> bool {
     let chat = chat_state(ui.ctx());
     ensure_workspace(app.client, &mut chat.lock());
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
-    // None: the server is not loaded yet; Some(None): no such text channel.
+    let kind = if voice_chat.is_some() {
+        ChannelKind::Voice
+    } else {
+        ChannelKind::Text
+    };
+    // None: the server is not loaded yet; Some(None): no such channel of
+    // that kind.
     let conversation = app.client.with_state(|s| {
         let detail = s.detail(server)?;
         let ch = detail
             .channels
             .iter()
-            .find(|c| c.id == channel && c.kind == ChannelKind::Text);
+            .find(|c| c.id == channel && c.kind == kind);
         let can = |p| detail.server.can(p);
         Some(ch.map(|ch| {
             Conversation {
@@ -285,7 +317,11 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
                 server: Some(server),
                 title: ch.name.clone(),
                 mention: '#',
-                start: Start::Channel(ch.name.clone()),
+                start: if voice_chat.is_some() {
+                    Start::VoiceChat(ch.name.clone())
+                } else {
+                    Start::Channel(ch.name.clone())
+                },
                 can_send: can(Permission::SendMessages),
                 can_send_files: can(Permission::SendFiles),
                 can_moderate: can(Permission::ManageMessages),
@@ -310,6 +346,7 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
                 limited: ch.limited,
                 request: None,
                 closed: None,
+                voice_chat,
             }
         }))
     });
@@ -338,8 +375,9 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
                 app.nav.replace(&format!("/s/{server}"));
             }
         }
-        Some(Some(c)) => show_conversation(ui, app, c),
+        Some(Some(c)) => return show_conversation(ui, app, c),
     }
+    false
 }
 
 /// A DM conversation: header and body, drawn into `ui.max_rect()`.
@@ -381,6 +419,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             limited: false,
             request: dm.request.is_some().then(|| dm.clone()),
             closed: dm.blocked.then(|| dm.clone()),
+            voice_chat: None,
         })
     });
     // Each opening fetches the conversation itself (`useDm`), also one the
@@ -445,7 +484,8 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
     }
 }
 
-fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
+/// Whether the close button of a voice channel's chat was pressed.
+fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let page = ui.max_rect();
@@ -512,10 +552,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             avatar: avatar.as_deref(),
             presence: *presence,
         },
-        None => header::Title::Channel {
-            name: &conv.title,
-            voice: false,
-            limited: conv.limited,
+        None => match conv.voice_chat {
+            Some(column) => header::Title::VoiceChat {
+                name: &conv.title,
+                column,
+            },
+            None => header::Title::Channel {
+                name: &conv.title,
+                voice: false,
+                limited: conv.limited,
+            },
         },
     };
     let head = header::show(
@@ -523,7 +569,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         page,
         channel,
         title,
-        conv.server.is_some(),
+        // Beside a voice channel's chat the stage's header has the toggle.
+        conv.server.is_some() && conv.voice_chat.is_none(),
         conv.muted,
         &mut search_state.text,
         app.images,
@@ -535,7 +582,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         chat.requests.push(ChatRequest::Notifications {
             channel,
             server: conv.server,
-            name: if conv.server.is_some() {
+            // A voice channel's notifications are those of its chat.
+            name: if conv.server.is_some() && conv.voice_chat.is_none() {
                 format!("#{}", conv.title)
             } else {
                 conv.title.clone()
@@ -551,7 +599,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
     // Who is live on the server: a pill in the header, on a narrow window
     // a strip under it (ChannelPage.tsx `LiveHint`).
     let mut top = page.top() + header::HEIGHT;
-    if let Some(server) = conv.server {
+    // The stage's header has the pill of a voice channel.
+    if let Some(server) = conv.server.filter(|_| conv.voice_chat.is_none()) {
         let narrow = crate::screens::voice::hint::narrow(ui.ctx());
         if !narrow {
             crate::screens::voice::hint::pill_right(
@@ -585,7 +634,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
     // Composer height first: the list gives way to it.
     let composer_input = ComposerInput {
         channel,
-        placeholder: format!("{}{}", conv.mention, conv.title),
+        // "Nachricht an Lounge": a voice channel has no `#`.
+        placeholder: if conv.voice_chat.is_some() {
+            conv.title.clone()
+        } else {
+            format!("{}{}", conv.mention, conv.title)
+        },
         can_send: conv.can_send,
         can_send_files: conv.can_send_files,
         gifs,
@@ -876,6 +930,31 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         // call bar's), as Popover.tsx stops the key on the web.
         || crate::widgets::popover::any_open(ui.ctx());
     overlays(ui, app, &conv, chat, me);
+    // Esc in a voice channel's empty composer goes back to the stage
+    // (design review F8): covering it, the chat closes; beside it, the
+    // focus goes to the stage's Chat button. A draft, a file or a reply
+    // keep Esc for the composer.
+    let mut leave = false;
+    if let Some(column) = conv.voice_chat
+        && !overlay_open
+    {
+        let edit_id = egui::Id::unique(("gelabber-composer", channel));
+        let was_in = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
+        let empty = chat.composers.get(&channel).is_none_or(|c| {
+            c.draft.is_empty() && c.files.is_empty() && c.reply.is_none() && c.file_error.is_none()
+        });
+        if was_in
+            && empty
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            if column {
+                let toggle = crate::screens::voice::chat::toggle_id();
+                ui.memory_mut(|m| m.request_focus(toggle));
+            } else {
+                leave = true;
+            }
+        }
+    }
     // Esc nobody else used marks the conversation read; Shift+Esc the server.
     // Not while the search hits are shown, as on the web.
     if !overlay_open && !searching {
@@ -899,6 +978,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             }
         }
     }
+    head.close_clicked || leave
 }
 
 /// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
