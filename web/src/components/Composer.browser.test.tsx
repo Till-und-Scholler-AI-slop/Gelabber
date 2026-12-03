@@ -13,6 +13,7 @@ vi.mock("../gifs/queries.ts", () => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { altTextOf } from "../messages/altText.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
@@ -381,5 +382,61 @@ describe("composer height (GEL-143)", () => {
     const element = field.element() as HTMLTextAreaElement;
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}Zeile".repeat(20));
     expect(height(element)).toBe(160);
+  });
+});
+
+describe("composer alt text (GEL-185)", () => {
+  it("saves a picture's alt text and keeps the draft and its files", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Schau");
+    field.element().dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: carrying([picture("foto.png")]),
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    const dialog = screen.getByRole("dialog", { name: "Bild beschreiben" });
+    // A form inside the composer's form: Chromium ends its submit event
+    // there, React never sees it, and the page loads anew. That would also
+    // take the test page away.
+    let reloads = 0;
+    const onNavigate = (event: Event) => {
+      reloads += 1;
+      event.preventDefault();
+    };
+    window.navigation.addEventListener("navigate", onNavigate);
+    try {
+      await userEvent.click(
+        screen.getByRole("button", { name: "Alt-Text hinzufügen: foto.png" }),
+      );
+      await userEvent.fill(
+        dialog.getByRole("textbox", { name: "Alt-Text für foto.png" }),
+        "Ein Hund am Strand",
+      );
+      await userEvent.click(dialog.getByRole("button", { name: "Speichern" }));
+      await vi.waitUntil(() => reloads > 0 || dialog.query() === null);
+    } finally {
+      window.navigation.removeEventListener("navigate", onNavigate);
+    }
+    expect(reloads).toBe(0);
+    expect(sent.mutate).not.toHaveBeenCalled();
+    await expect.element(list.getByText("foto.png")).toBeVisible();
+    await expect.element(field).toHaveValue("Schau");
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Alt-Text bearbeiten: foto.png" }),
+      )
+      .toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Senden" }));
+    expect(sentFiles()).toEqual(["foto.png"]);
+    const [input] = sent.mutate.mock.calls[0]! as [
+      { content: string; files: File[] },
+    ];
+    expect(input.content).toBe("Schau");
+    expect(altTextOf(input.files[0]!)).toBe("Ein Hund am Strand");
   });
 });

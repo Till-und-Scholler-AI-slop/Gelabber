@@ -487,20 +487,6 @@ export function Composer({
               })}
             </ul>
           ) : null}
-          {describing ? (
-            <AltTextDialog
-              key={`${describing.name}:${describing.lastModified}`}
-              open
-              name={describing.name}
-              preview={previews.get(describing)}
-              initial={altTextOf(describing) ?? ""}
-              onSave={(text) => {
-                setAltText(describing, text);
-                setDescribing(null);
-              }}
-              onClose={() => setDescribing(null)}
-            />
-          ) : null}
           {suggestions.list}
           <div className="lr-composer-row">
             {canSendFiles ? (
@@ -643,6 +629,20 @@ export function Composer({
         >
           {gifOpen ? <GifPicker onSelect={sendGif} /> : null}
         </Modal>
+      ) : null}
+      {describing ? (
+        <AltTextDialog
+          key={`${describing.name}:${describing.lastModified}`}
+          open
+          name={describing.name}
+          preview={previews.get(describing)}
+          initial={altTextOf(describing) ?? ""}
+          onSave={(text) => {
+            setAltText(describing, text);
+            setDescribing(null);
+          }}
+          onClose={() => setDescribing(null)}
+        />
       ) : null}
     </>
   );
