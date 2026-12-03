@@ -14,6 +14,7 @@ use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
 use super::list_keys::{self, Drawn, Keys, Scroll};
+use super::mentions::{Member, Suggestion};
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
 use super::time;
@@ -98,11 +99,14 @@ pub struct PaneState {
     away_from: Option<Uuid>,
     pub highlight: Option<(Uuid, f64)>,
     pub editing: Option<(Uuid, String)>,
+    pub edit_ui: row::EditUi,
     /// Why the edit cannot be saved as it is (`validateContent`).
     pub edit_error: Option<String>,
     /// An edit on its way: the message, what was typed, what was sent,
     /// and the `edit:<id>` failure count when it was sent.
     pub saving: Option<(Uuid, String, String, u64)>,
+    /// Who was picked for its names (`EditUi::picked`).
+    pub saving_picked: HashMap<String, Uuid>,
     pub menu: Option<(Uuid, Rect)>,
     pub picker: Option<Uuid>,
     pub confirm_delete: Option<Uuid>,
@@ -139,6 +143,7 @@ pub struct PaneState {
 impl PaneState {
     pub fn start_edit(&mut self, id: Uuid, draft: String) {
         self.editing = Some((id, draft));
+        self.edit_ui = row::EditUi::default();
         self.edit_autofocus = true;
         // From the menu or the composer: back to the message afterwards.
         self.keys.forget_edit_opener();
@@ -160,6 +165,9 @@ pub struct ListInput<'a> {
     /// Fold runs of messages by people the user blocks (server channels,
     /// #565).
     pub fold: bool,
+    /// Who the editor's `@…` suggestions offer, as the composer's.
+    pub mentionable: &'a [Member],
+    pub keywords: bool,
 }
 
 /// What the list asks for once the state lock is released.
@@ -332,6 +340,7 @@ struct Snap {
     revealed: HashMap<Uuid, HashSet<usize>>,
     editing: Option<(Uuid, String)>,
     edit_error: Option<String>,
+    edit_suggestions: Vec<Suggestion>,
     copied: Option<(Uuid, usize, bool, f64)>,
     highlight: Option<(Uuid, f64)>,
     empty: HashSet<usize>,
@@ -341,6 +350,7 @@ struct Snap {
 fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> RowCx<'a> {
     let m: &Message = &item.msg;
     let mine = m.author.id == input.me;
+    let edited = snap.editing.as_ref().filter(|(id, _)| *id == m.id);
     let intent = snap
         .intents
         .iter()
@@ -364,15 +374,9 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             .map(|(_, i, ok, _)| (i, ok)),
         images: input.images,
         reactions: reactions::displayed(&m.reactions, input.me, intent),
-        edit: snap
-            .editing
-            .as_ref()
-            .filter(|(id, _)| *id == m.id)
-            .map(|(_, d)| d.as_str()),
-        edit_error: snap
-            .edit_error
-            .as_deref()
-            .filter(|_| snap.editing.as_ref().is_some_and(|(id, _)| *id == m.id)),
+        edit: edited.map(|(_, d)| d.as_str()),
+        edit_error: snap.edit_error.as_deref().filter(|_| edited.is_some()),
+        edit_suggestions: edited.map_or(&[], |_| &snap.edit_suggestions),
         highlight: snap
             .highlight
             .filter(|(id, _)| *id == m.id)
@@ -415,6 +419,7 @@ fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
     // The editor wraps: its height follows the whole draft.
     cx.edit.hash(&mut h);
     cx.edit_error.is_some().hash(&mut h);
+    cx.edit_suggestions.len().hash(&mut h);
     cx.revealed.len().hash(&mut h);
     h.finish()
 }
@@ -531,6 +536,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         revealed: pane.revealed.clone(),
         editing: pane.editing.clone(),
         edit_error: pane.edit_error.clone(),
+        edit_suggestions: pane.editing.as_ref().map_or_else(Vec::new, |(_, draft)| {
+            pane.edit_ui
+                .suggestions(draft, input.mentionable, input.me, input.keywords)
+        }),
         copied: pane.copied,
         highlight: pane.highlight,
         empty: HashSet::new(),
@@ -877,9 +886,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             &layout,
             row_rect,
             row::Look { hovered, menu_open },
-            draft
-                .as_mut()
-                .map(|draft| row::Editing { draft, autofocus }),
+            draft.as_mut().map(|draft| row::Editing {
+                draft,
+                autofocus,
+                ui: &mut pane.edit_ui,
+            }),
         );
         if let (Some(d), Some((_, current))) = (draft, pane.editing.as_mut()) {
             *current = d;
@@ -1343,6 +1354,7 @@ pub fn context_rows(
         revealed: revealed.clone(),
         editing: None,
         edit_error: None,
+        edit_suggestions: Vec::new(),
         copied: None,
         highlight: None,
         empty: HashSet::new(),

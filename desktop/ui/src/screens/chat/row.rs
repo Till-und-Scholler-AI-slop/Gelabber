@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions};
+use super::mentions::{self, Member, Suggestion};
 use super::reactions::{self, Chips, Shown};
 use super::time;
 use crate::icons::{self, Icon};
@@ -129,6 +130,8 @@ pub struct RowCx<'a> {
     pub edit: Option<&'a str>,
     /// Why that draft cannot be saved.
     pub edit_error: Option<&'a str>,
+    /// The editor's `@…` suggestions; empty unless this row is edited.
+    pub edit_suggestions: &'a [Suggestion],
     /// 0..1: the jump highlight fading out.
     pub highlight: f32,
     /// The GIF's picture through the server's media proxy.
@@ -409,9 +412,11 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         } else {
             0.0
         };
-        let h = editor + 6.0 + error + 26.0;
+        // The `@…` suggestions above the field, with the same gap.
+        let list = list_space(cx.edit_suggestions.len());
+        let h = list + editor + 6.0 + error + 26.0;
         let top = stack.add(4.0, h, 0.0);
-        out.edit = Some((top, editor));
+        out.edit = Some((top + list, editor));
     } else if !msg.content.is_empty() || msg.gif.is_none() {
         let laid = content::layout(
             ui,
@@ -691,6 +696,46 @@ pub struct Editing<'a> {
     pub draft: &'a mut String,
     /// The editor takes the keyboard this frame.
     pub autofocus: bool,
+    pub ui: &'a mut EditUi,
+}
+
+/// The open editor's state beside its draft.
+#[derive(Default)]
+pub struct EditUi {
+    /// The caret while the field has focus and nothing is selected.
+    last_caret: Option<usize>,
+    /// Put the caret here and give the field the keyboard (after an insert).
+    caret: Option<usize>,
+    active: usize,
+    dismissed: Option<(usize, String)>,
+    /// Who was picked for a name (`to_wire`).
+    pub picked: HashMap<String, Uuid>,
+}
+
+impl EditUi {
+    fn mention(&self, draft: &str) -> Option<(usize, String)> {
+        let at = mentions::mention_at(draft, self.last_caret?)?;
+        (self.dismissed.as_ref() != Some(&at)).then_some(at)
+    }
+
+    /// The `@…` suggestions for the caret in `draft`; none after Esc closed
+    /// them for this `@…`.
+    pub fn suggestions(
+        &self,
+        draft: &str,
+        mentionable: &[Member],
+        me: Uuid,
+        keywords: bool,
+    ) -> Vec<Suggestion> {
+        self.mention(draft).map_or_else(Vec::new, |(_, query)| {
+            mentions::suggestions(&query, mentionable, Some(me), keywords)
+        })
+    }
+}
+
+/// The room the editor's `@…` list takes above the field, with its gap.
+fn list_space(n: usize) -> f32 {
+    mentions::list_height(n) + if n > 0 { 6.0 } else { 0.0 }
 }
 
 pub struct Painted {
@@ -951,7 +996,7 @@ pub fn paint(
     }
     if let (Some((y, editor_h)), Some(edit)) = (layout.edit, edit) {
         let rect = Rect::from_min_size(pos2(x, top + y), vec2(column, editor_h));
-        paint_editor(ui, msg.id, rect, edit, cx.edit_error, &mut actions);
+        paint_editor(ui, cx, rect, edit, &mut actions);
     }
     // The hover bar sits over the row's top edge, above the previous row.
     if (hovered || menu_open)
@@ -1047,18 +1092,43 @@ fn editor_id(message: Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-edit", message))
 }
 
-fn paint_editor(
-    ui: &mut Ui,
-    id: Uuid,
-    rect: Rect,
-    edit: Editing,
-    error: Option<&str>,
-    actions: &mut Vec<RowAction>,
-) {
+/// The editor with its field at `rect`, its `@…` list above it and its
+/// actions below.
+fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mut Vec<RowAction>) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let Editing { draft, autofocus } = edit;
+    let (id, error) = (cx.msg.id, cx.edit_error);
+    let Editing {
+        draft,
+        autofocus,
+        ui: state,
+    } = edit;
     let edit_id = editor_id(id);
+    // The list's keys before the editor's own.
+    let list = cx.edit_suggestions;
+    if !list.is_empty() {
+        let had_focus = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
+        let list_rect = Rect::from_min_size(
+            pos2(rect.left(), rect.top() - list_space(list.len())),
+            vec2(rect.width(), mentions::list_height(list.len())),
+        );
+        let took = mentions::show_list(ui, list_rect, edit_id, list, &mut state.active, had_focus);
+        if took.dismissed {
+            state.dismissed = state.mention(draft);
+            ui.memory_mut(|m| m.request_focus(edit_id));
+        }
+        if let Some(pick) = took.pick
+            && let Some((start, query)) = state.mention(draft)
+        {
+            let (text, caret) = mentions::insert_mention(draft, start, &query, &pick);
+            if let Suggestion::User(m) = pick {
+                state.picked.insert(m.name, m.id);
+            }
+            *draft = text;
+            state.caret = Some(caret);
+            state.active = 0;
+        }
+    }
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // `.ui-field` (#561), the danger frame while the edit is not valid.
     crate::widgets::field_box(ui.painter(), rect, &theme, focused, error.is_some());
@@ -1103,14 +1173,25 @@ fn paint_editor(
                 .inner
         })
         .inner;
-    if autofocus {
+    if let Some(range) = output.cursor_range {
+        let caret = (range.primary.index == range.secondary.index).then_some(range.primary.index.0);
+        if caret != state.last_caret {
+            state.active = 0;
+        }
+        state.last_caret = caret;
+    } else if !output.response.has_focus() {
+        state.last_caret = None;
+    }
+    let end = autofocus.then(|| draft.chars().count());
+    if let Some(caret) = state.caret.take().or(end) {
         output.response.request_focus();
-        let mut state = output.state.clone();
-        let end = egui::text::CCursor::new(draft.chars().count());
-        state
+        let mut field = output.state.clone();
+        let at = egui::text::CCursor::new(caret);
+        field
             .cursor
-            .set_char_range(Some(egui::text::CCursorRange::one(end)));
-        state.store(ui.ctx(), edit_id);
+            .set_char_range(Some(egui::text::CCursorRange::one(at)));
+        field.store(ui.ctx(), edit_id);
+        state.last_caret = Some(caret);
     }
     // "Esc bricht ab · Enter speichert" · Abbrechen · Speichern: the
     // actions line starts 6 below the field; its text sits 4 below that.
@@ -1221,6 +1302,7 @@ mod tests {
             reactions: Vec::new(),
             edit: None,
             edit_error: None,
+            edit_suggestions: &[],
             highlight: 0.0,
             gif_url: None,
             uploads: None,
@@ -1283,6 +1365,7 @@ mod tests {
                     reactions: Vec::new(),
                     edit: Some(draft),
                     edit_error: error,
+                    edit_suggestions: &[],
                     highlight: 0.0,
                     gif_url: None,
                     uploads: None,
@@ -1297,6 +1380,171 @@ mod tests {
         // 400 characters in a column about 500 wide: several lines.
         assert!(long.1 > short.1 + 2.0 * EDIT.line_px(), "{long:?}");
         assert_eq!(with_error.1, short.1);
+    }
+
+    const ME: Uuid = Uuid::from_u128(1);
+
+    struct EditorState {
+        draft: String,
+        ui: EditUi,
+        actions: Vec<RowAction>,
+        height: f32,
+        autofocus: bool,
+        members: Vec<Member>,
+    }
+
+    impl EditorState {
+        fn suggestions(&self) -> Vec<Suggestion> {
+            self.ui.suggestions(&self.draft, &self.members, ME, false)
+        }
+
+        fn saves(&self) -> usize {
+            let save = |a: &&RowAction| matches!(a, RowAction::SaveEdit(_));
+            self.actions.iter().filter(save).count()
+        }
+
+        fn cancels(&self) -> usize {
+            let cancel = |a: &&RowAction| matches!(a, RowAction::CancelEdit);
+            self.actions.iter().filter(cancel).count()
+        }
+    }
+
+    /// My message "Hallo" with its editor open on "Hallo ", which has the
+    /// keyboard, among Tom and Atom.
+    fn editor() -> egui_kittest::Harness<'static, EditorState> {
+        let msg: Message = serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(9),
+            "channel_id": Uuid::nil(),
+            "author": {"id": ME, "name": "Lena", "avatar_url": null},
+            "content": "Hallo",
+            "created_at": "2026-11-05T16:21:00Z",
+            "edited_at": null,
+            "revision": 0,
+            "created_order": 1,
+        }))
+        .expect("message");
+        let images =
+            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(700.0, 400.0))
+            // The editor's field has no accessible name.
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, state: &mut EditorState| {
+                    crate::fonts::install(ui.ctx());
+                    crate::theme::ensure(ui.ctx());
+                    let (names, revealed) = Default::default();
+                    let suggestions = state.suggestions();
+                    let mut draft = state.draft.clone();
+                    let cx = RowCx {
+                        msg: &msg,
+                        continued: false,
+                        mine: true,
+                        mentioned: false,
+                        send: None,
+                        can_send: true,
+                        can_delete: true,
+                        me: ME,
+                        names: &names,
+                        now: chrono::Utc::now(),
+                        revealed: &revealed,
+                        copied: None,
+                        images: &images,
+                        reactions: Vec::new(),
+                        edit: Some(&state.draft),
+                        edit_error: None,
+                        edit_suggestions: &suggestions,
+                        highlight: 0.0,
+                        gif_url: None,
+                        uploads: None,
+                        actions: true,
+                    };
+                    let laid = layout(ui, &cx, 600.0);
+                    let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, laid.height));
+                    let editing = Editing {
+                        draft: &mut draft,
+                        autofocus: std::mem::take(&mut state.autofocus),
+                        ui: &mut state.ui,
+                    };
+                    let painted = paint(ui, &cx, &laid, rect, Look::default(), Some(editing));
+                    state.height = laid.height;
+                    state.draft = draft;
+                    state.actions.extend(painted.actions);
+                },
+                EditorState {
+                    draft: "Hallo ".into(),
+                    ui: EditUi::default(),
+                    actions: Vec::new(),
+                    height: 0.0,
+                    autofocus: true,
+                    members: [(2, "Tom"), (3, "Atom")]
+                        .map(|(id, name)| Member {
+                            id: Uuid::from_u128(id),
+                            name: name.into(),
+                        })
+                        .into(),
+                },
+            );
+        harness.run_steps(3);
+        harness
+    }
+
+    fn type_text(harness: &mut egui_kittest::Harness<'_, EditorState>, text: &str) {
+        harness.event(egui::Event::Text(text.into()));
+        harness.run_steps(3);
+    }
+
+    fn press(harness: &mut egui_kittest::Harness<'_, EditorState>, key: egui::Key) {
+        harness.key_press(key);
+        harness.run_steps(3);
+    }
+
+    #[test]
+    fn the_editor_grows_by_its_mention_list() {
+        let mut harness = editor();
+        let before = harness.state().height;
+        type_text(&mut harness, "@to");
+        assert_eq!(harness.state().suggestions().len(), 2);
+        assert_eq!(harness.state().height, before + 75.0 + 6.0);
+    }
+
+    #[test]
+    fn the_editor_picks_a_mention_before_it_saves() {
+        let mut harness = editor();
+        let before = harness.state().height;
+        type_text(&mut harness, "@to");
+        press(&mut harness, egui::Key::Enter);
+        let state = harness.state();
+        assert_eq!(state.draft, "Hallo @Tom ");
+        assert_eq!(state.ui.picked.get("Tom"), Some(&Uuid::from_u128(2)));
+        assert_eq!(state.saves(), 0);
+        assert_eq!(state.height, before);
+        press(&mut harness, egui::Key::Enter);
+        assert_eq!(harness.state().saves(), 1);
+    }
+
+    /// Tab picks too, and the keyboard stays in the field behind the name.
+    #[test]
+    fn the_editor_keeps_the_keyboard_after_tab_picked_a_mention() {
+        let mut harness = editor();
+        type_text(&mut harness, "@to");
+        press(&mut harness, egui::Key::ArrowDown);
+        press(&mut harness, egui::Key::Tab);
+        assert_eq!(harness.state().draft, "Hallo @Atom ");
+        type_text(&mut harness, "und");
+        assert_eq!(harness.state().draft, "Hallo @Atom und");
+    }
+
+    #[test]
+    fn escape_closes_the_list_before_the_edit() {
+        let mut harness = editor();
+        type_text(&mut harness, "@to");
+        press(&mut harness, egui::Key::Escape);
+        assert_eq!(harness.state().cancels(), 0);
+        assert!(harness.state().suggestions().is_empty());
+        assert_eq!(harness.state().draft, "Hallo @to");
+        press(&mut harness, egui::Key::Escape);
+        assert_eq!(harness.state().cancels(), 1);
     }
 
     #[test]

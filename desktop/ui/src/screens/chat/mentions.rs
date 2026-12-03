@@ -297,22 +297,26 @@ pub fn show_list(
     }
     crate::widgets::rule_h(ui.painter(), c.border, rect.x_range(), rect.bottom() - 1.0);
     if keys {
-        let (down, up, enter, esc) = ui.input_mut(|i| {
+        let (down, up, enter, tab, esc) = ui.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
                 i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                super::consume_plain(i, egui::Key::Enter)
-                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
+                super::consume_plain(i, egui::Key::Enter),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
                 i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
             )
         });
+        if tab {
+            // egui read the Tab before the pass: the field keeps the keyboard.
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
         if down {
             *active = (current + 1) % list.len();
         }
         if up {
             *active = (current + list.len() - 1) % list.len();
         }
-        if enter {
+        if enter || tab {
             out.pick = Some(list[current].clone());
         }
         out.dismissed = esc;

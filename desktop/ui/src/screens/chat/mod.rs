@@ -677,6 +677,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             images: app.images,
             http: client.http(),
             fold: conv.server.is_some(),
+            mentionable: &conv.mentionable,
+            keywords: conv.server.is_some() && conv.can_everyone,
         };
         let view = chat.contexts.get_mut(&channel).expect("context state");
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
@@ -720,6 +722,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             images: app.images,
             http: client.http(),
             fold: conv.server.is_some(),
+            mentionable: &conv.mentionable,
+            keywords: conv.server.is_some() && conv.can_everyone,
         };
         list_actions = pane::show(ui, list_rect, &input, pane_state);
     }
@@ -903,7 +907,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
 
 /// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
 /// emptied text is fine while the message keeps files.
-fn edit_error(client: &Client, conv: &Conversation, id: Uuid, draft: &str) -> Option<String> {
+fn edit_error(
+    client: &Client,
+    conv: &Conversation,
+    id: Uuid,
+    draft: &str,
+    picked: &HashMap<String, Uuid>,
+) -> Option<String> {
     let files = client.with_state(|s| {
         s.find_message(id)
             .is_some_and(|m| !m.attachments.is_empty())
@@ -911,7 +921,7 @@ fn edit_error(client: &Client, conv: &Conversation, id: Uuid, draft: &str) -> Op
     if draft.is_empty() && files {
         return None;
     }
-    let wire = mentions::to_wire(draft, &conv.members, &HashMap::new());
+    let wire = mentions::to_wire(draft, &conv.members, picked);
     composer::validate_content(&wire).map(|code| crate::rules::field_message("content", code))
 }
 
@@ -929,6 +939,7 @@ fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversation) {
             pane.saving = None;
             if pane.editing.is_none() {
                 pane.start_edit(id, typed);
+                pane.edit_ui.picked = std::mem::take(&mut pane.saving_picked);
             }
         } else if saved {
             pane.saving = None;
@@ -937,7 +948,7 @@ fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversation) {
     pane.edit_error = pane
         .editing
         .as_ref()
-        .and_then(|(id, draft)| edit_error(client, conv, *id, draft));
+        .and_then(|(id, draft)| edit_error(client, conv, *id, draft, &pane.edit_ui.picked));
 }
 
 /// `jumpTo`: the search closes; a loaded message is scrolled to, one that
@@ -1064,17 +1075,17 @@ fn row_action(
             }
         }
         RowAction::SaveEdit(id) => {
-            let valid = pane
-                .editing
-                .as_ref()
-                .is_some_and(|(_, draft)| edit_error(client, conv, id, draft).is_none());
+            let valid = pane.editing.as_ref().is_some_and(|(_, draft)| {
+                edit_error(client, conv, id, draft, &pane.edit_ui.picked).is_none()
+            });
             if valid && let Some((_, draft)) = pane.editing.take() {
                 pane.keys.edit_closed(id);
-                let wire = mentions::to_wire(&draft, &conv.members, &HashMap::new());
+                let wire = mentions::to_wire(&draft, &conv.members, &pane.edit_ui.picked);
                 let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
                 // Kept until the server has it: turned down, the editor
                 // opens again with what was typed.
                 pane.saving = Some((id, draft, wire.clone(), failures));
+                pane.saving_picked = std::mem::take(&mut pane.edit_ui.picked);
                 client.edit_message(id, &wire);
             }
         }
@@ -2237,6 +2248,81 @@ mod page_tests {
             api.saw(&format!("PATCH /messages/{id}")) && editing(h).is_some()
         });
         assert_eq!(editing(&harness).as_deref(), Some("Kommt ihr heute? Ja!"));
+    }
+
+    /// Two members share a name: the edit mentions the one picked from the
+    /// `@…` list, also when the server refused it once.
+    #[test]
+    fn an_edit_mentions_the_member_that_was_picked() {
+        use crate::app::testkit::{ALLGEMEIN, HOME, LENA};
+        let _config = TempConfig::new("edit-mention");
+        let id = "00000000-0000-4000-8000-0000000000e1";
+        let toms = ["71", "72"].map(|n| format!("00000000-0000-4000-8000-0000000000{n}"));
+        let members = toms.clone();
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let bodies = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if method == "PATCH" && path == format!("/messages/{id}") {
+                bodies.lock().push(body.to_owned());
+                return Some(Reply::error(503, "internal"));
+            }
+            if method == "GET" && path == format!("/channels/{ALLGEMEIN}/messages") {
+                let mut mine = history_message(1, "Hallo");
+                mine["id"] = json!(id);
+                mine["author"] = json!({"id": LENA, "name": "Lena", "avatar_url": null});
+                return Some(Reply::json(json!({"messages": [mine], "has_more": false})));
+            }
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply
+                .body
+                .get_mut("permissions")
+                .and_then(|p| p.as_array_mut())
+            {
+                list.push(json!("send_messages"));
+            }
+            if let Some(list) = reply.body.get_mut("members").and_then(|m| m.as_array_mut()) {
+                for tom in &members {
+                    let mut member = list[0].clone();
+                    member["user_id"] = json!(tom);
+                    member["name"] = json!("Tom");
+                    member["role"] = json!("member");
+                    list.push(member);
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Hallo");
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(4);
+        click(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::ArrowUp);
+        wait_for_label(&mut harness, "Speichern");
+        harness.run_steps(3);
+        harness.event(egui::Event::Text(" @to".into()));
+        harness.run_steps(3);
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        let editing = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            let chat = super::chat_state(&h.ctx);
+            let chat = chat.lock();
+            chat.panes.values().any(|p| p.editing.is_some())
+        };
+        for tries in 1..=2 {
+            assert_eq!(sent.lock().len(), tries - 1);
+            click(&mut harness, "Speichern");
+            // Refused, the editor opens again.
+            wait_for(&mut harness, "the refused edit", |h| {
+                sent.lock().len() == tries && editing(h)
+            });
+            harness.run_steps(3);
+        }
+        for body in sent.lock().iter() {
+            assert!(body.contains(&format!("Hallo <@{}>", toms[1])), "{body}");
+        }
     }
 
     /// A first page shorter than the list: older history loads at once.
