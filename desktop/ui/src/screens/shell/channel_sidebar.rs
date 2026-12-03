@@ -1698,7 +1698,7 @@ mod tests {
             // The menu is there for the notifications of the channel's chat
             // (GEL-211), without the join.
             click(&mut h, MORE);
-            wait_for_label(&mut h, "Stummschalten");
+            wait_for_label(&mut h, "Chat stummschalten");
             assert!(h.query_by_label("Beitreten").is_none());
             h.key_press(egui::Key::Escape);
             h.run_steps(3);
