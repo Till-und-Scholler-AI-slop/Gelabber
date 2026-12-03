@@ -16,8 +16,8 @@
 //! [`SMALL_SERVER`] members only those who chose "all" themselves.
 //!
 //! Someone going live in a voice channel pushes like a message that names
-//! nobody (`voice`): a voice channel has no setting, so its server's level
-//! decides.
+//! nobody (`voice`), by its server's level: the voice channel's own setting
+//! is its chat's (GEL-211), whose messages push like a text channel's.
 //!
 //! An account in Do not disturb (#590) gets no push at all while it lasts.
 //!

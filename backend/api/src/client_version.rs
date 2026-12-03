@@ -69,6 +69,24 @@ pub fn outdated(headers: &HeaderMap, server: Minor) -> bool {
         .is_some_and(|app| app < oldest)
 }
 
+/// Whether the client behind `headers` shows the chats of voice channels
+/// (GEL-211) and so takes their unread rows (`GET /api/messages/unread`)
+/// and, on `/ws`, their messages and typing. A desktop app says so itself
+/// (`asked`: `?voice=1` there, `vc` in `?caps=` here); a v0.15 app does
+/// not and gets none: it would count them on the server's badge and
+/// announce them with no place to read them. The version in the
+/// `User-Agent` cannot tell: an app built from the development line names
+/// the last release's until the release bumps it. Browsers run this
+/// server's own web client, and other tools are answered in full.
+/// For v0.15 apps, remove in v0.17: then every client gets them.
+pub fn knows_voice_chat(headers: &HeaderMap, asked: bool) -> bool {
+    let desktop = headers
+        .get(USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|agent| agent.starts_with(DESKTOP_PREFIX));
+    !desktop || asked
+}
+
 /// The layer in front of `/api` and `/ws`.
 pub async fn refuse_outdated(request: Request, next: Next) -> Response {
     let server = minor_of(SERVER_VERSION).expect("the workspace version is semver");
@@ -150,6 +168,21 @@ mod tests {
             "Gelabber-Desktop/custom (linux)",
         ] {
             assert!(!outdated(&agent(other), server), "{other}");
+        }
+    }
+
+    // For v0.15 apps, remove in v0.17 with `knows_voice_chat`.
+    #[test]
+    fn only_a_desktop_app_that_does_not_ask_is_spared_voice_chats() {
+        let v015 = agent("Gelabber-Desktop/0.15.0 (linux)");
+        assert!(!knows_voice_chat(&v015, false));
+        assert!(knows_voice_chat(&v015, true));
+        for other in [
+            HeaderMap::new(),
+            agent("Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"),
+            agent("curl/8.11.0"),
+        ] {
+            assert!(knows_voice_chat(&other, false));
         }
     }
 

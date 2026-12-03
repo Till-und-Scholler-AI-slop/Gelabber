@@ -87,7 +87,10 @@ export function notificationEntries(
     actions.muted
       ? {
           kind: "item",
-          label: translate(shell, "rowMenu.unmute"),
+          label: translate(
+            shell,
+            target.voiceChat ? "rowMenu.unmuteChat" : "rowMenu.unmute",
+          ),
           hint: mutedLine(actions.own.muted_until),
           // Where "Stummschalten" was, with its icon: the levels keep the
           // bell.
@@ -96,7 +99,10 @@ export function notificationEntries(
         }
       : {
           kind: "submenu",
-          label: translate(shell, "rowMenu.mute"),
+          label: translate(
+            shell,
+            target.voiceChat ? "rowMenu.muteChat" : "rowMenu.mute",
+          ),
           icon: "bell-off",
           entries: MUTES.map((mute) => ({
             kind: "item",
@@ -109,7 +115,12 @@ export function notificationEntries(
   if (!target.dm)
     entries.push({
       kind: "submenu",
-      label: translate(shell, "rowMenu.notifications"),
+      label: translate(
+        shell,
+        target.voiceChat
+          ? "rowMenu.chatNotifications"
+          : "rowMenu.notifications",
+      ),
       icon: "bell",
       entries: [
         ...(target.serverId

@@ -206,6 +206,11 @@ pub struct Context {
     pub toasts: bool,
     /// The `openConversationSound` switch.
     pub open_sound: bool,
+    /// The voice channel on the page whose chat is closed (GEL-211): it
+    /// puts no conversation in front, and its messages pop up over its
+    /// stage, under the switch `voiceChatPreview` (`stage_preview`).
+    pub stage: Option<Uuid>,
+    pub stage_preview: bool,
     pub now_ms: i64,
     pub server_now: DateTime<Utc>,
     /// The voice channel this device's call is in, `(server, channel)`.
@@ -418,7 +423,7 @@ impl Notifier {
         }
         self.hid_content = hide;
         // The conversation being read takes its notification down.
-        let reading = state.view.channel.filter(|_| cx.in_front);
+        let reading = viewed(state, cx);
         if reading != self.silenced {
             if let (Some(channel), Some(backend)) = (reading, &self.backend) {
                 backend.close(&rules::tag_of(me, Some(channel)), false);
@@ -677,10 +682,17 @@ impl Notifier {
         if cx.in_front {
             // In front no system notification shows: the cue goes with the
             // popup, or with the conversation being read (GEL-201).
+            // The popup is the preview over the stage on the page of
+            // this voice channel with its chat closed (GEL-211).
+            let popup = if cx.stage == Some(channel) {
+                cx.stage_preview
+            } else {
+                cx.toasts
+            };
             let wanted = rules::sound_in_front(
-                state.view.channel == Some(channel),
+                viewed(state, cx) == Some(channel),
                 cx.open_sound,
-                cx.toasts,
+                popup,
                 dm || mentioned,
                 elsewhere,
             );
@@ -721,7 +733,12 @@ impl Notifier {
             &label,
             &preview,
         );
-        let path = rules::conversation_path(dm, event.s, channel);
+        let path = if !dm && voice_channel(state, event.s, channel).is_some() {
+            // The voice channel's page, with its chat open (GEL-211).
+            crate::screens::voice::chat::path(event.s, channel)
+        } else {
+            rules::conversation_path(dm, event.s, channel)
+        };
         Notice::new(tag, text.title, text.body).map(|mut notice| Decided {
             notice: {
                 notice.title_many = text.title_many;
@@ -779,15 +796,41 @@ fn label(state: &State, server: Uuid, channel: Uuid, dm: bool) -> String {
         .get(&server)
         .and_then(|d| {
             let channel = d.channels.iter().find(|c| c.id == channel)?;
+            let place = if channel.kind == gelabber_client::ChannelKind::Voice {
+                // A voice channel's chat (GEL-211).
+                gelabber_i18n::chat::toast_voice_chat(&channel.name)
+            } else {
+                format!("#{}", channel.name)
+            };
             // Each part cut on its own: the server, added last, still shows
             // where the system clips a long title.
             Some(format!(
                 "{} · {}",
-                rules::title_part(&format!("#{}", channel.name)),
+                rules::title_part(&place),
                 rules::title_part(&d.server.name)
             ))
         })
         .unwrap_or_else(|| gelabber_i18n::app::notify_channel().into())
+}
+
+/// The conversation in front of the user (`viewedConversation`): the one
+/// on the page while the window is in front, but none for a voice channel
+/// whose chat is closed (GEL-211).
+fn viewed(state: &State, cx: Context) -> Option<Uuid> {
+    state
+        .view
+        .channel
+        .filter(|c| cx.in_front && cx.stage != Some(*c))
+}
+
+/// The voice channel whose chat `channel` is (GEL-211), if it is one.
+fn voice_channel(state: &State, server: Uuid, channel: Uuid) -> Option<&gelabber_client::Channel> {
+    state
+        .server_details
+        .get(&server)?
+        .channels
+        .iter()
+        .find(|c| c.id == channel && c.kind == gelabber_client::ChannelKind::Voice)
 }
 
 /// `conversationMembers`: names for the mention tokens of a preview.
@@ -946,6 +989,8 @@ mod tests {
             desktop_enabled: true,
             toasts: true,
             open_sound: false,
+            stage: None,
+            stage_preview: true,
             now_ms: 0,
             server_now: Utc::now(),
             joined: None,
@@ -1025,6 +1070,45 @@ mod tests {
         assert_eq!(
             notifier.targets.get(&tag).map(|(_, p)| p.clone()),
             Some(format!("/s/{server}/c/{lounge}"))
+        );
+    }
+
+    /// GEL-211: a message of a voice channel's chat names the chat, and
+    /// its click opens the chat, not only the stage.
+    #[test]
+    fn a_voice_chats_message_names_the_chat_and_a_click_opens_it() {
+        let fake = Arc::new(Fake::default());
+        let backend: Arc<dyn Backend> = fake.clone();
+        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (me, anna, server, lounge) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let detail = serde_json::from_value(json!({
+            "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": [], "blocked": false, "member_permissions": [],
+            "roles": [], "categories": [],
+            "channels": [{
+                "id": lounge, "server_id": server, "limited": false, "role_ids": [], "category_id": null, "name": "Lounge",
+                "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
+            }],
+            "members": [],
+        }))
+        .unwrap();
+        st.server_details.insert(server, detail);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, lounge, anna, "kommt wer?", &[]));
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].title, "Anna · Chat in Lounge · Runde");
+        assert_eq!(
+            notifier.targets.get(&shown[0].tag).map(|(_, p)| p.clone()),
+            Some(format!("/s/{server}/c/{lounge}#chat"))
         );
     }
 
@@ -1360,6 +1444,49 @@ mod tests {
         // Another conversation keeps its own rule: no cue for a plain message.
         tap(&created(server, Uuid::new_v4(), anna, "nebenan", &[]));
         assert!(!notifier.pass(&st, asked(18_000)).sound);
+        assert!(fake.shown.lock().is_empty());
+    }
+
+    /// GEL-211 with GEL-201: a voice channel on the page whose chat is
+    /// closed is not being read. A mention there pops up over the stage,
+    /// and the cue goes with that preview under its own switch; with the
+    /// chat open it is the conversation being read.
+    #[test]
+    fn a_voice_channel_with_its_chat_closed_sounds_with_the_stage_preview() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, lounge) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.view.channel = Some(lounge);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let closed = |now_ms, stage_preview| Context {
+            stage: Some(lounge),
+            stage_preview,
+            toasts: false,
+            now_ms,
+            ..cx(true)
+        };
+        tap(&created(server, lounge, anna, "du", &[me]));
+        assert!(notifier.pass(&st, closed(0, true)).sound);
+        tap(&created(server, lounge, anna, "du", &[me]));
+        assert!(!notifier.pass(&st, closed(6_000, false)).sound);
+        // The chat open: read there, silent without "openConversationSound".
+        tap(&created(server, lounge, anna, "du", &[me]));
+        assert!(
+            !notifier
+                .pass(
+                    &st,
+                    Context {
+                        now_ms: 12_000,
+                        ..cx(true)
+                    }
+                )
+                .sound
+        );
         assert!(fake.shown.lock().is_empty());
     }
 

@@ -531,20 +531,10 @@ async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgP
 }
 
 #[sqlx::test]
-async fn foreign_or_voice_channel_is_not_found(pool: PgPool) {
+async fn foreign_channel_is_not_found(pool: PgPool) {
     let (mut owner, mut stranger) = two_users(pool).await;
     let server = create_server(&mut owner, "Secret").await;
     let text_id = text_channel_id(&server);
-
-    let voice = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{}/channels", server["id"].as_str().unwrap()),
-            Some(json!({ "name": "Lounge", "kind": "voice" })),
-        )
-        .await;
-    assert_eq!(voice.status, StatusCode::CREATED, "{}", voice.body);
-    let voice_id = voice.body["id"].as_str().unwrap();
 
     let res = stranger
         .send(
@@ -555,24 +545,6 @@ async fn foreign_or_voice_channel_is_not_found(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
     assert_eq!(res.body["error"], "not_found");
-
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/channels/{voice_id}/messages"),
-            Some(json!({ "content": "nein" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::NOT_FOUND);
-
-    let res = owner
-        .send(
-            Method::GET,
-            &format!("/api/channels/{voice_id}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test]

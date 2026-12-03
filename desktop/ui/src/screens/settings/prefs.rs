@@ -88,6 +88,9 @@ pub struct Prefs {
     pub call_sound_volume: f64,
     pub other_mute_sounds: bool,
     pub message_toasts: bool,
+    /// A new message of a voice channel's closed chat shows over the stage
+    /// for a moment (GEL-211).
+    pub voice_chat_preview: bool,
     pub desktop_notify: bool,
     pub message_sound: bool,
     /// The cue also for the conversation being read (GEL-201).
@@ -140,6 +143,7 @@ impl Default for Prefs {
             call_sound_volume: 0.35,
             other_mute_sounds: true,
             message_toasts: true,
+            voice_chat_preview: true,
             // The desktop app announces messages from the start, as chat
             // apps do (`desktopNotify: isDesktopApp()`).
             desktop_notify: true,
@@ -209,6 +213,7 @@ impl Prefs {
             call_sound_volume: n("callSoundVolume", d.call_sound_volume).clamp(0.0, 1.0),
             other_mute_sounds: b("otherMuteSounds", d.other_mute_sounds),
             message_toasts: b("messageToasts", d.message_toasts),
+            voice_chat_preview: b("voiceChatPreview", d.voice_chat_preview),
             desktop_notify: b("desktopNotify", d.desktop_notify),
             message_sound: b("messageSound", d.message_sound),
             open_conversation_sound: b("openConversationSound", d.open_conversation_sound),
@@ -269,6 +274,7 @@ impl Prefs {
         put("callSoundVolume", json!(self.call_sound_volume));
         put("otherMuteSounds", json!(self.other_mute_sounds));
         put("messageToasts", json!(self.message_toasts));
+        put("voiceChatPreview", json!(self.voice_chat_preview));
         put("desktopNotify", json!(self.desktop_notify));
         put("messageSound", json!(self.message_sound));
         put("openConversationSound", json!(self.open_conversation_sound));
@@ -430,6 +436,7 @@ mod tests {
             join_muted: true,
             join_deafened: true,
             open_conversation_sound: true,
+            voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             ..Prefs::default()
         };
@@ -442,6 +449,7 @@ mod tests {
         assert!(partial.message_toasts);
         // Off until someone asks for it (GEL-201).
         assert!(!partial.open_conversation_sound);
+        assert!(partial.voice_chat_preview);
     }
 
     /// GEL-492: a device whose name the media core of v0.14 cut inside a

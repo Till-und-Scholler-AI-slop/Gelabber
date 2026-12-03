@@ -31,6 +31,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         &mut p.message_toasts,
         false,
     );
+    controls::switch_row(
+        ui,
+        "voice-chat-preview",
+        texts::alerts_voice_chat(),
+        None,
+        &mut p.voice_chat_preview,
+        false,
+    );
     // The desktop app's notifications come from its window, not a tab.
     // The permission note under its switch (NotificationPermission.tsx).
     // The system shows the desktop app's notifications: there is no

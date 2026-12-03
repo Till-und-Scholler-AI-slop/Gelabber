@@ -2,7 +2,6 @@ import {
   CatchBoundary,
   Link,
   Outlet,
-  useParams,
   useRouterState,
 } from "@tanstack/react-router";
 
@@ -22,7 +21,7 @@ import {
   useAuthenticatedSubscriptions,
   useGatewaySession,
 } from "../ws/useGateway.ts";
-import { useFocusReport, useIdlePresence } from "../ws/useLive.ts";
+import { useIdlePresence } from "../ws/useLive.ts";
 import { usePushSubscription } from "../pwa/push.ts";
 import { useNotifiersBridge } from "../pwa/notifiers.ts";
 import { usePresenceModeBridge } from "../presence/mode.ts";
@@ -38,6 +37,7 @@ import { isChromeLongPress } from "./longPress.ts";
 import { MessageToasts } from "./MessageToasts.tsx";
 import { NotificationSettingsHost } from "./NotificationSettingsDialog.tsx";
 import { Toasts } from "./Toasts.tsx";
+import { usePageFocusReport } from "./usePageFocusReport.ts";
 import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
 import { useT } from "../i18n/catalog.ts";
@@ -77,8 +77,7 @@ export function AppShell() {
   useGatewaySession(user?.id ?? null);
   useIdlePresence(user?.id ?? null);
   // The conversation on screen, said with the focus (GEL-125).
-  const shownChannel = useParams({ strict: false }).channelId ?? null;
-  useFocusReport(user?.id ?? null, shownChannel);
+  usePageFocusReport(user?.id ?? null);
   useNotifiersBridge(user?.id ?? null);
   usePresenceModeBridge(user?.id ?? null);
   usePushSubscription(user?.id ?? null);

@@ -46,6 +46,16 @@ describe("channelLabel", () => {
       "Kanal",
     );
   });
+
+  it("names the chat of a voice channel without the #", () => {
+    const client = new QueryClient();
+    client.setQueryData(serverKeys.detail("me", 0, "srv"), {
+      channels: [{ id: "vc", name: "Lobby", kind: "voice" }],
+    } as unknown as ServerDetail);
+    expect(channelLabel(client, "me", 0, event("srv", "vc"), false)).toBe(
+      "Chat in Lobby",
+    );
+  });
 });
 
 describe("blocksAuthor", () => {
@@ -103,6 +113,8 @@ describe("a new message", () => {
   /** In front, reading #lesen of the server, with the default switches. */
   const IN_FRONT: MessageDevice = {
     toasts: true,
+    voiceChatPreview: true,
+    voiceChatPage: null,
     desktop: false,
     openConversationSound: false,
     hidden: false,
@@ -124,6 +136,7 @@ describe("a new message", () => {
       channels: [
         { id: "spiele", name: "spiele" },
         { id: "lesen", name: "lesen" },
+        { id: "lobby", name: "Lobby", kind: "voice" },
       ],
       members: [],
     } as unknown as ServerDetail);
@@ -169,6 +182,7 @@ describe("a new message", () => {
       toast,
       sound,
       addressed,
+      open,
       notified,
       /** Hands the event in and waits for a notification's answer. */
       async hear(heard: ChatEvent) {
@@ -354,6 +368,51 @@ describe("a new message", () => {
     // A direct message has no server: its title is as before.
     await w.hear(created("dm1", "dm1"));
     expect(w.notified[2].title).toBe("Ada · Direktnachricht");
+  });
+
+  // GEL-211 with GEL-201: a voice channel's chat announces as GEL-211 says
+  // (over its stage while the chat is closed, under its own switch), and
+  // its notification takes the title parts, the count and the one cue.
+  it("announces a voice channel's chat over its stage, and notifies with the server in the title", async () => {
+    const stage = world({
+      viewingChannelId: undefined,
+      voiceChatPage: { channelId: "lobby", shown: false },
+      toasts: false,
+    });
+    await stage.hear(created("srv", "lobby", { mentions: ["me"] }));
+    expect(stage.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: true, voiceChat: true }),
+    );
+    expect(stage.sound).toHaveBeenCalledOnce();
+    // Its switch off: no preview, so no cue with it either.
+    const off = world({
+      viewingChannelId: undefined,
+      voiceChatPage: { channelId: "lobby", shown: false },
+      voiceChatPreview: false,
+    });
+    await off.hear(created("srv", "lobby", { mentions: ["me"] }));
+    expect(off.toast).not.toHaveBeenCalled();
+    expect(off.sound).not.toHaveBeenCalled();
+    // The chat open: it is the conversation being read.
+    const open = world({
+      viewingChannelId: "lobby",
+      voiceChatPage: { channelId: "lobby", shown: true },
+    });
+    await open.hear(created("srv", "lobby", { mentions: ["me"] }));
+    expect(open.toast).not.toHaveBeenCalled();
+    expect(open.sound).not.toHaveBeenCalled();
+    // Away: a notification, titled and counted as any channel's.
+    const away = world({ desktop: true, hidden: true, focused: false });
+    await away.hear(created("srv", "lobby"));
+    away.state.now += 1_000;
+    await away.hear(created("srv", "lobby"));
+    away.state.now += 4_000;
+    await away.hear(created("srv", "lobby"));
+    expect(away.notified.map((n) => [n.title, n.missed])).toEqual([
+      ["Ada · Chat in Lobby · Runde", 0],
+      ["Ada · Chat in Lobby · Runde", 1],
+    ]);
+    expect(away.sound).toHaveBeenCalledTimes(2);
   });
 
   // GEL-201 design pass: where the system shows the title on one line, a

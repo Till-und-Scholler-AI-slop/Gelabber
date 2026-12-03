@@ -364,6 +364,8 @@ impl Platform {
                 desktop_enabled: p.desktop_notify,
                 toasts: p.message_toasts,
                 open_sound: p.open_conversation_sound,
+                stage: crate::screens::voice::chat::closed_on_page(ctx),
+                stage_preview: p.voice_chat_preview,
                 now_ms: state::now_ms(),
                 server_now: client.http().server_now(),
                 joined,
