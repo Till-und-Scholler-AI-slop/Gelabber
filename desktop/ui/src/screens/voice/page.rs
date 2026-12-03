@@ -489,7 +489,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         .secondary()
         .icon_size(17.0),
     );
-    quick::button(ui, app, response, gear);
+    quick::button(ui, app, response, gear, quick::Panel::Call);
     top + 44.0
 }
 

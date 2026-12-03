@@ -169,6 +169,9 @@ pub struct MicTest {
     pub input: f64,
     pub processed: f64,
     pub clipping: bool,
+    /// The capture has delivered no signal for 8 seconds
+    /// ([`logic::SilentTestMic`]).
+    pub silent: bool,
     /// The input sensitivity gate, as the test hears it.
     pub input_gate: Option<GateLevels>,
     /// The noise filter the test hears.
@@ -232,6 +235,12 @@ pub struct CallState {
     pub input_gate: Option<GateLevels>,
     /// The noise filter of the call's microphone, while it sends.
     pub noise_filter: Option<NoiseFilterLevels>,
+    /// The open microphone has delivered no signal for 8 seconds
+    /// ([`logic::SilentMic`]): the call bar marks it until one arrives.
+    pub mic_silent: bool,
+    /// The notice of it was put away ("Hinweis schließen"): the words go,
+    /// the mark stays.
+    pub mic_silent_dismissed: bool,
     /// The call whose connection was lost, to offer joining it again.
     pub lost_call: Option<(Uuid, Uuid)>,
 }
@@ -629,6 +638,19 @@ pub fn fake_media() -> bool {
     std::env::var("GELABBER_FAKE_MEDIA").is_ok_and(|v| v == "1" || v == "true")
 }
 
+static FAKE_SILENT_MIC: AtomicBool = AtomicBool::new(false);
+
+/// Switches fake media's microphone off for the calls joined from now on:
+/// it delivers no signal instead of its beep, as Chromium's fake capture
+/// does with a silent file (the parity scenes with `silentMic`).
+pub fn set_fake_silent_mic(silent: bool) {
+    FAKE_SILENT_MIC.store(silent, Ordering::Release);
+}
+
+pub(crate) fn fake_silent_mic() -> bool {
+    fake_media() && FAKE_SILENT_MIC.load(Ordering::Acquire)
+}
+
 /// Whether fake media also replaces the screen picker with a test pattern;
 /// `GELABBER_FAKE_SCREEN=0` keeps the real picker (to test its failures).
 pub fn fake_screen() -> bool {
@@ -804,6 +826,15 @@ impl Call {
         self.inner.retries.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
         media::retry_microphone(&self.inner);
+    }
+
+    /// Puts away the notice of a microphone that sends no sound; its words
+    /// stay away for this call unless the device changes, the mark on the
+    /// microphone until a signal comes.
+    pub fn dismiss_silent_mic(&self) {
+        #[cfg(feature = "media")]
+        media::dismiss_silent_mic(&self.inner);
+        self.inner.write(|s| s.mic_silent_dismissed = s.mic_silent);
     }
 
     /// Tests: a picture of `key`, as its sink delivers one.

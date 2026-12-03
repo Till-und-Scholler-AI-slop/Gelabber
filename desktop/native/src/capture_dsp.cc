@@ -62,10 +62,10 @@ namespace gelabber
 			rnnoise_destroy(state);
 		states.clear();
 		states.resize(static_cast<size_t>(std::max(numChannels, 1)), nullptr);
-		rawSum = processedSum = 0;
-		samples               = 0;
-		windowFrames          = 0;
-		windowTarget          = std::max(1, sampleRateHz * kWindowMs / 1000);
+		rawSum = rawOffset = processedSum = 0;
+		samples                           = 0;
+		windowFrames                      = 0;
+		windowTarget                      = std::max(1, sampleRateHz * kWindowMs / 1000);
 		windowClipping        = false;
 		previousSpeech        = 0.0f;
 		gate.Reset(sampleRateHz);
@@ -81,7 +81,10 @@ namespace gelabber
 
 		for (int c = 0; c < numChannels; ++c)
 			for (int i = 0; i < numFrames; ++i)
+			{
 				rawSum += static_cast<double>(channels[c][i]) * channels[c][i];
+				rawOffset += channels[c][i];
+			}
 
 		// RNNoise takes 480-sample frames at 48 kHz, which is exactly one
 		// APM block; other rates pass through (the APM resamples mics to
@@ -151,10 +154,11 @@ namespace gelabber
 	void CaptureDsp::Publish()
 	{
 		rawLevel.store(MeterLevel(rawSum, samples));
+		rawDb.store(SignalDb(rawOffset, rawSum, samples, kFullScale));
 		processedLevel.store(MeterLevel(processedSum, samples));
 		clipping.store(windowClipping);
-		rawSum = processedSum = 0;
-		samples               = 0;
+		rawSum = rawOffset = processedSum = 0;
+		samples                           = 0;
 		windowFrames          = 0;
 		windowClipping        = false;
 	}
@@ -163,6 +167,7 @@ namespace gelabber
 	{
 		CaptureLevels levels;
 		levels.raw         = rawLevel.load();
+		levels.rawDb       = rawDb.load();
 		levels.processed   = processedLevel.load();
 		levels.clipping    = clipping.load();
 		levels.denoised    = denoised.load();
