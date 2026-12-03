@@ -21,9 +21,71 @@ use crate::widgets::{Button, IconButton};
 
 /// `TOAST_HOLD_MS`, `TOAST_STACK_MS`, `TOAST_MAX`, `RELEASE_MIN_MS`.
 pub(crate) const HOLD: f64 = 6.0;
-const STACK: f64 = 1.6;
+pub(crate) const STACK: f64 = 1.6;
 const MAX: usize = 4;
-const RELEASE_MIN: f64 = 1.5;
+pub(crate) const RELEASE_MIN: f64 = 1.5;
+
+/// How long a toast stays and how many messages of a burst it counts
+/// (messages/toasts.ts): held while someone reads it, with a moment left
+/// once let go. The preview over a voice channel's stage counts and holds
+/// the same (voice/chat.rs, design review F3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Countdown {
+    pub count: u32,
+    /// When the last message of the burst came.
+    at: f64,
+    /// Running: when it goes. Held: the time it has left.
+    until: f64,
+    held: Option<f64>,
+}
+
+impl Countdown {
+    pub fn new(now: f64) -> Self {
+        Self {
+            count: 1,
+            at: now,
+            until: now + HOLD,
+            held: None,
+        }
+    }
+
+    /// Whether a message at `now` belongs to this burst.
+    pub fn stacks(&self, now: f64) -> bool {
+        now - self.at <= STACK
+    }
+
+    /// One more message of the burst: counted, and the full time again.
+    pub fn bump(&mut self, now: f64) {
+        self.count += 1;
+        self.at = now;
+        match self.held.as_mut() {
+            Some(left) => *left = left.max(HOLD),
+            None => self.until = now + HOLD,
+        }
+    }
+
+    /// Held while `held`; back from it there is always a moment left.
+    pub fn hold(&mut self, held: bool, now: f64) {
+        match (held, self.held) {
+            (true, None) => self.held = Some(self.until - now),
+            (false, Some(left)) => {
+                self.until = now + left.max(RELEASE_MIN);
+                self.held = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Still on screen at `now`.
+    pub fn alive(&self, now: f64) -> bool {
+        self.held.is_some() || self.until > now
+    }
+
+    /// When it goes by itself, unless held.
+    pub fn ends(&self) -> Option<f64> {
+        self.held.is_none().then_some(self.until)
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Toast {
@@ -39,12 +101,7 @@ struct Toast {
     mentioned: bool,
     preview: String,
     live: Option<LiveToast>,
-    count: u32,
-    /// When the last message of the burst came.
-    at: f64,
-    /// Running: when it goes. Held (hover): the time it has left.
-    until: f64,
-    held: Option<f64>,
+    countdown: Countdown,
 }
 
 #[derive(Default)]
@@ -82,10 +139,9 @@ impl MessageToasts {
         if let Some(t) = self
             .items
             .iter_mut()
-            .find(|t| t.channel == input.channel && now - t.at <= STACK)
+            .find(|t| t.channel == input.channel && t.countdown.stacks(now))
         {
-            t.count += 1;
-            t.at = now;
+            t.countdown.bump(now);
             t.voice_chat = input.voice_chat;
             t.label = input.label;
             t.author = input.author;
@@ -93,10 +149,6 @@ impl MessageToasts {
             t.mentioned = input.mentioned;
             t.preview = input.preview;
             t.live = input.live;
-            match t.held.as_mut() {
-                Some(left) => *left = left.max(HOLD),
-                None => t.until = now + HOLD,
-            }
             return;
         }
         // A new burst replaces the channel's old card.
@@ -114,10 +166,7 @@ impl MessageToasts {
             mentioned: input.mentioned,
             preview: input.preview,
             live: input.live,
-            count: 1,
-            at: now,
-            until: now + HOLD,
-            held: None,
+            countdown: Countdown::new(now),
         });
         let over = self.items.len().saturating_sub(MAX);
         self.items.drain(..over);
@@ -481,7 +530,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     }
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
-    toasts.items.retain(|t| t.held.is_some() || t.until > now);
+    toasts.items.retain(|t| t.countdown.alive(now));
     let theme = Theme::of(&ctx);
     let c = theme.c;
     let screen = ctx.content_rect();
@@ -506,8 +555,8 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     Id::unique(("message-toast", toast.id)),
                     Sense::click(),
                 );
-                let where_ = if toast.count > 1 {
-                    chat::toast_new_count(&toast.label, u64::from(toast.count))
+                let where_ = if toast.countdown.count > 1 {
+                    chat::toast_new_count(&toast.label, u64::from(toast.countdown.count))
                 } else {
                     toast.label.clone()
                 };
@@ -633,15 +682,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
         });
     // Hover holds a toast; back from it there is always a moment left.
     for t in &mut toasts.items {
-        let held = hovered_ids.contains(&t.id);
-        match (held, t.held) {
-            (true, None) => t.held = Some(t.until - now),
-            (false, Some(left)) => {
-                t.until = now + left.max(RELEASE_MIN);
-                t.held = None;
-            }
-            _ => {}
-        }
+        t.countdown.hold(hovered_ids.contains(&t.id), now);
     }
     if let Some(id) = closed {
         toasts.items.retain(|t| t.id != id);
@@ -669,8 +710,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if let Some(next) = toasts
         .items
         .iter()
-        .filter(|t| t.held.is_none())
-        .map(|t| t.until)
+        .filter_map(|t| t.countdown.ends())
         .reduce(f64::min)
     {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((next - now).max(0.0)));
@@ -703,11 +743,11 @@ mod tests {
         t.push(incoming(a), 0.0);
         t.push(incoming(a), 1.0);
         assert_eq!(t.items.len(), 1);
-        assert_eq!(t.items[0].count, 2);
+        assert_eq!(t.items[0].countdown.count, 2);
         // After the window a new burst replaces the card.
         t.push(incoming(a), 5.0);
         assert_eq!(t.items.len(), 1);
-        assert_eq!(t.items[0].count, 1);
+        assert_eq!(t.items[0].countdown.count, 1);
         for n in 2..=6 {
             t.push(incoming(Uuid::from_u128(n)), 6.0);
         }

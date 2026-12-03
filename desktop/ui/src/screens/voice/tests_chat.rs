@@ -575,6 +575,34 @@ fn a_new_message_shows_over_the_stage_and_opens_the_chat() {
     );
 }
 
+/// Design review F3: the preview counts a burst and stays while the
+/// pointer is on it, as a toast does.
+#[test]
+fn the_preview_counts_a_burst_and_stays_under_the_pointer() {
+    let _config = TempConfig::new("voice-chat-preview-hold");
+    let rows = unread(json!([chat_row(0, 0)]));
+    let api = api(&rows);
+    let mut harness = open(&api);
+    wait_for(&mut harness, "the chat's topic", |_| {
+        api.gateway.subscribed(HOME, Some(LOUNGE))
+    });
+    wait_until_idle(&mut harness);
+    api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
+    api.gateway.push(message_event(2, "Ich bin gleich da", &[]));
+    let label = "Chat öffnen: Jonas · 2 neu: Ich bin gleich da";
+    wait_for_label(&mut harness, label);
+    let at = harness.get_by_label(label).rect().center();
+    harness.event(egui::Event::PointerMoved(at));
+    // Longer than a toast stays (6 s at 60 frames a second).
+    harness.run_steps(420);
+    assert!(harness.query_by_label(label).is_some());
+    // Let go, it goes after a moment.
+    harness.event(egui::Event::PointerMoved(egui::pos2(640.0, 700.0)));
+    wait_for(&mut harness, "the preview gone", |h| {
+        h.query_by_label(label).is_none()
+    });
+}
+
 #[test]
 fn a_mention_counts_on_the_button_and_the_preview_can_be_turned_off() {
     let _config = TempConfig::new("voice-chat-preview-off");

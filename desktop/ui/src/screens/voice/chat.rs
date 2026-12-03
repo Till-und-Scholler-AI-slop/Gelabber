@@ -14,8 +14,8 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout::{self, ChatLayout};
 use crate::screens::shell::common::{self, line};
-// `TOAST_HOLD_MS`: a preview stays as long as a toast.
-use crate::screens::shell::overlays::message_toasts::HOLD;
+// A preview counts and holds as a toast does (design review F3).
+use crate::screens::shell::overlays::message_toasts::Countdown;
 use crate::text::{self, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -267,24 +267,44 @@ pub struct Preview {
     pub mentioned: bool,
 }
 
-/// Shows `preview` over the stage until `now + HOLD`; a newer one takes
-/// its place and counts anew.
+/// Shows `preview` over the stage for as long as a toast. A message of
+/// the same burst counts on it (`toasts.ts` `push`); a later one takes its
+/// place and counts anew.
 pub fn show_preview(ctx: &egui::Context, preview: Preview, now: f64) {
-    ctx.data_mut(|d| d.insert_temp(preview_id(), (preview, now + HOLD)));
+    let shown = ctx.data(|d| d.get_temp::<(Preview, Countdown)>(preview_id()));
+    let countdown = match shown {
+        Some((old, mut countdown)) if old.channel == preview.channel && countdown.stacks(now) => {
+            countdown.bump(now);
+            countdown
+        }
+        _ => Countdown::new(now),
+    };
+    ctx.data_mut(|d| d.insert_temp(preview_id(), (preview, countdown)));
 }
 
 pub fn dismiss_preview(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<(Preview, f64)>(preview_id()));
+    ctx.data_mut(|d| d.remove::<(Preview, Countdown)>(preview_id()));
 }
 
-/// The preview on screen at `now` for `channel`, if any.
-pub fn preview_at(ctx: &egui::Context, channel: Uuid, now: f64) -> Option<Preview> {
-    let (preview, until) = ctx.data(|d| d.get_temp::<(Preview, f64)>(preview_id()))?;
-    if until <= now {
+/// The preview on screen at `now` for `channel`, if any, with how many
+/// messages it counts.
+pub fn preview_at(ctx: &egui::Context, channel: Uuid, now: f64) -> Option<(Preview, u32)> {
+    let (preview, countdown) = ctx.data(|d| d.get_temp::<(Preview, Countdown)>(preview_id()))?;
+    if !countdown.alive(now) {
         dismiss_preview(ctx);
         return None;
     }
-    (preview.channel == channel).then_some(preview)
+    (preview.channel == channel).then_some((preview, countdown.count))
+}
+
+/// Holds the preview while the pointer or the focus is on it, as a toast.
+fn hold_preview(ctx: &egui::Context, held: bool, now: f64) {
+    if let Some((preview, mut countdown)) =
+        ctx.data(|d| d.get_temp::<(Preview, Countdown)>(preview_id()))
+    {
+        countdown.hold(held, now);
+        ctx.data_mut(|d| d.insert_temp(preview_id(), (preview, countdown)));
+    }
 }
 
 const WHO: TextStyle = text::UI.weight(600.0);
@@ -298,8 +318,14 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
         return;
     };
     let now = ctx.input(|i| i.time);
-    let Some(preview) = preview_at(&ctx, plan.channel, now) else {
+    let Some((preview, count)) = preview_at(&ctx, plan.channel, now) else {
         return;
+    };
+    // "Jonas · 2 neu" for a burst, as a toast counts it.
+    let who_text = if count > 1 {
+        chat_texts::toast_new_count(&preview.author, u64::from(count))
+    } else {
+        preview.author.clone()
     };
     let theme = Theme::of(&ctx);
     let c = theme.c;
@@ -315,9 +341,9 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
             egui::Role::Button,
             true,
             if preview.mentioned {
-                texts::chat_preview_mentioned_label(&preview.author, &preview.text)
+                texts::chat_preview_mentioned_label(&who_text, &preview.text)
             } else {
-                texts::chat_preview_label(&preview.author, &preview.text)
+                texts::chat_preview_label(&who_text, &preview.text)
             },
         )
     });
@@ -325,6 +351,8 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
     if hover {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    // Read or used, it stays.
+    hold_preview(&ctx, hover || card.has_focus(), now);
     let fill = if hover {
         mix(c.elevated, c.text, 0.08)
     } else {
@@ -353,7 +381,7 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
     let x = avatar.right() + 12.0;
     let max = rect.right() - 41.0 - x;
     let mut y = rect.top() + 13.0;
-    let who = line(ui, &preview.author, WHO, c.text, max);
+    let who = line(ui, &who_text, WHO, c.text, max);
     who.paint(&painter, pos2(x, y));
     if preview.mentioned {
         line(
@@ -386,7 +414,10 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
         set_shown(&ctx, plan, true);
     }
     // Gone by itself once its time is up.
-    if let Some((_, until)) = ctx.data(|d| d.get_temp::<(Preview, f64)>(preview_id())) {
+    if let Some(until) = ctx
+        .data(|d| d.get_temp::<(Preview, Countdown)>(preview_id()))
+        .and_then(|(_, countdown)| countdown.ends())
+    {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.0)));
     }
 }
@@ -394,6 +425,7 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::shell::overlays::message_toasts::{HOLD, RELEASE_MIN, STACK};
 
     fn preview(channel: Uuid, text: &str) -> Preview {
         Preview {
@@ -421,17 +453,46 @@ mod tests {
         let lobby = Uuid::from_u128(1);
         show_preview(&ctx, preview(lobby, "Hallo"), 10.0);
         assert_eq!(
-            preview_at(&ctx, lobby, 10.0 + HOLD - 0.01),
+            preview_at(&ctx, lobby, 10.0 + HOLD - 0.01).map(|(p, _)| p),
             Some(preview(lobby, "Hallo"))
         );
         show_preview(&ctx, preview(lobby, "Noch da?"), 15.0);
         assert_eq!(
-            preview_at(&ctx, lobby, 15.0 + HOLD - 0.01).map(|p| p.text),
+            preview_at(&ctx, lobby, 15.0 + HOLD - 0.01).map(|(p, _)| p.text),
             Some("Noch da?".into())
         );
         assert_eq!(preview_at(&ctx, lobby, 15.0 + HOLD), None);
         // Gone for good, not only out of sight.
         assert_eq!(preview_at(&ctx, lobby, 15.0), None);
+    }
+
+    /// Design review F3: a burst counts on the preview, as on a toast.
+    #[test]
+    fn a_burst_counts_on_the_preview() {
+        let ctx = egui::Context::default();
+        let lobby = Uuid::from_u128(1);
+        show_preview(&ctx, preview(lobby, "Hallo"), 10.0);
+        show_preview(&ctx, preview(lobby, "Noch da?"), 10.0 + STACK / 2.0);
+        assert_eq!(
+            preview_at(&ctx, lobby, 11.0),
+            Some((preview(lobby, "Noch da?"), 2))
+        );
+        // After the burst a message counts anew.
+        show_preview(&ctx, preview(lobby, "Und jetzt?"), 20.0);
+        assert_eq!(preview_at(&ctx, lobby, 20.0).map(|(_, n)| n), Some(1));
+    }
+
+    /// Design review F3: read, the preview stays; let go, a moment is left.
+    #[test]
+    fn a_held_preview_stays() {
+        let ctx = egui::Context::default();
+        let lobby = Uuid::from_u128(1);
+        show_preview(&ctx, preview(lobby, "Hallo"), 0.0);
+        hold_preview(&ctx, true, HOLD - 0.5);
+        assert!(preview_at(&ctx, lobby, HOLD * 3.0).is_some());
+        hold_preview(&ctx, false, HOLD * 3.0);
+        assert!(preview_at(&ctx, lobby, HOLD * 3.0 + RELEASE_MIN - 0.01).is_some());
+        assert!(preview_at(&ctx, lobby, HOLD * 3.0 + RELEASE_MIN).is_none());
     }
 
     #[test]
