@@ -999,12 +999,13 @@ fn row_action(
                 pane.keys.edit_opened(ui.ctx(), id);
             }
         }
-        RowAction::Menu(id, anchor) => {
+        RowAction::Menu(id, anchor, target) => {
             pane.menu = if pane.menu.is_some_and(|(m, _)| m == id) {
                 None
             } else {
                 Some((id, anchor))
             };
+            pane.menu_target = target;
         }
         // Taken by `jump_to` before the rows' actions get here.
         RowAction::JumpTo(_) => {}
@@ -1166,7 +1167,11 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
     let now_t = ui.input(|i| i.time);
     let pane = chat.panes.entry(channel).or_default();
 
-    // Message menu: quick reactions, reply, edit, copy, delete.
+    // Message menu: quick reactions, what was clicked, reply, edit, copy,
+    // delete.
+    if pane.menu.is_none() {
+        pane.menu_target = Default::default();
+    }
     if let Some((id, anchor)) = pane.menu {
         let message = client.with_state(|s| s.messages(channel).and_then(|h| h.get(id).cloned()));
         let Some(message) = message else {
@@ -1184,6 +1189,14 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             .filter(|r| r.user_ids.contains(&me))
             .map(|r| r.emoji.clone())
             .collect();
+        let target = pane.menu_target.clone();
+        let entries = menu_entries(
+            &target,
+            conv.can_send,
+            can_edit,
+            !message.content.is_empty(),
+            can_delete,
+        );
         let mut chosen: Option<MenuChoice> = None;
         let open = crate::widgets::Popover::new(("message-menu", id), anchor)
             .align_end()
@@ -1263,29 +1276,21 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                     );
                     ui.add_space(4.0);
                 }
-                let item = |ui: &mut Ui, icon, label: &str, danger: bool| -> bool {
-                    menu_row(ui, icon, label, danger)
-                };
-                if conv.can_send && item(ui, crate::icons::Icon::Reply, texts::row_reply(), false) {
-                    chosen = Some(MenuChoice::Reply);
-                }
-                if can_edit && item(ui, crate::icons::Icon::Pencil, texts::row_edit(), false) {
-                    chosen = Some(MenuChoice::Edit);
-                }
-                if !message.content.is_empty()
-                    && item(ui, crate::icons::Icon::Copy, texts::menu_copy_text(), false)
-                {
-                    chosen = Some(MenuChoice::Copy);
-                }
-                if can_delete {
-                    ui.add_space(4.0);
-                    let (line, _) = ui
-                        .allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
-                    crate::widgets::rule_h(ui.painter(), c.border, line.x_range(), line.top());
-                    ui.add_space(4.0);
-                    if item(ui, crate::icons::Icon::Trash, common::delete(), true) {
-                        let shift = ui.input(|i| i.modifiers.shift);
-                        chosen = Some(MenuChoice::Delete(shift));
+                let mut after_target = false;
+                for entry in entries {
+                    if entry == MenuEntry::Delete || (after_target && !entry.of_target()) {
+                        ui.add_space(4.0);
+                        let (line, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), 1.0),
+                            egui::Sense::hover(),
+                        );
+                        crate::widgets::rule_h(ui.painter(), c.border, line.x_range(), line.top());
+                        ui.add_space(4.0);
+                    }
+                    after_target = entry.of_target();
+                    let (icon, label) = entry.look();
+                    if menu_row(ui, icon, label, entry == MenuEntry::Delete) {
+                        chosen = Some(MenuChoice::Entry(entry));
                     }
                 }
             });
@@ -1300,20 +1305,35 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                     client.set_reaction(id, &emoji, add);
                 }
                 MenuChoice::Picker => pane.picker = Some(id),
-                MenuChoice::Reply => {
+                MenuChoice::Entry(MenuEntry::CopySelection) => {
+                    if let Some(text) = &target.selection {
+                        clipboard::copy_message(&ctx, text, app.toasts);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::CopyLink) => {
+                    if let Some(link) = &target.link {
+                        clipboard::copy_message(&ctx, link, app.toasts);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::OpenLink) => {
+                    if let Some(link) = &target.link {
+                        crate::platform::open_url_logged(link);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::Reply) => {
                     let composer = chat.composers.entry(channel).or_default();
                     composer.reply = Some((id, message.author.name.clone()));
                     composer.focus = true;
                 }
-                MenuChoice::Edit => {
+                MenuChoice::Entry(MenuEntry::Edit) => {
                     pane.start_edit(id, mentions::from_wire(&message.content, &conv.members));
                 }
-                MenuChoice::Copy => {
+                MenuChoice::Entry(MenuEntry::CopyText) => {
                     let text = mentions::from_wire(&message.content, &conv.members);
                     clipboard::copy_message(&ctx, &text, app.toasts);
                 }
-                MenuChoice::Delete(skip) => {
-                    if skip {
+                MenuChoice::Entry(MenuEntry::Delete) => {
+                    if ctx.input(|i| i.modifiers.shift) {
                         client.delete_message(id);
                     } else {
                         pane.confirm_delete = Some(id);
@@ -1561,10 +1581,60 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
 enum MenuChoice {
     React(String, bool),
     Picker,
+    Entry(MenuEntry),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuEntry {
+    CopySelection,
+    CopyLink,
+    OpenLink,
     Reply,
     Edit,
-    Copy,
-    Delete(bool),
+    CopyText,
+    Delete,
+}
+
+impl MenuEntry {
+    /// Whether it is about what was clicked, not the whole message.
+    fn of_target(self) -> bool {
+        matches!(self, Self::CopySelection | Self::CopyLink | Self::OpenLink)
+    }
+
+    fn look(self) -> (crate::icons::Icon, &'static str) {
+        use crate::icons::Icon;
+        match self {
+            Self::CopySelection => (Icon::Copy, common::copy()),
+            Self::CopyLink => (Icon::Copy, texts::menu_copy_link()),
+            Self::OpenLink => (Icon::Link, texts::menu_open_link()),
+            Self::Reply => (Icon::Reply, texts::row_reply()),
+            Self::Edit => (Icon::Pencil, texts::row_edit()),
+            Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
+            Self::Delete => (Icon::Trash, common::delete()),
+        }
+    }
+}
+
+/// The menu's rows below the quick reactions, in order.
+fn menu_entries(
+    target: &row::MenuTarget,
+    can_reply: bool,
+    can_edit: bool,
+    has_text: bool,
+    can_delete: bool,
+) -> Vec<MenuEntry> {
+    [
+        (target.selection.is_some(), MenuEntry::CopySelection),
+        (target.link.is_some(), MenuEntry::CopyLink),
+        (target.link.is_some(), MenuEntry::OpenLink),
+        (can_reply, MenuEntry::Reply),
+        (can_edit, MenuEntry::Edit),
+        (has_text, MenuEntry::CopyText),
+        (can_delete, MenuEntry::Delete),
+    ]
+    .into_iter()
+    .filter_map(|(shown, entry)| shown.then_some(entry))
+    .collect()
 }
 
 /// `.lr-message-menu-item`: gap 10, min-height 32, padding 0 10, icon 18.
@@ -2338,6 +2408,149 @@ mod page_tests {
         crate::app::testkit::wait_until_idle(&mut harness);
         harness.get_by_label("Speichern");
         assert_eq!(reads(), before);
+    }
+
+    #[test]
+    fn menu_entries_follow_what_was_clicked() {
+        use super::{MenuEntry::*, menu_entries, row};
+        let on = |link: Option<&str>, selection: Option<&str>| row::MenuTarget {
+            link: link.map(str::to_owned),
+            selection: selection.map(str::to_owned),
+        };
+        assert_eq!(
+            menu_entries(
+                &on(Some("https://example.org"), Some("Plan")),
+                true,
+                true,
+                true,
+                true
+            ),
+            [
+                CopySelection,
+                CopyLink,
+                OpenLink,
+                Reply,
+                Edit,
+                CopyText,
+                Delete
+            ]
+        );
+        assert_eq!(
+            menu_entries(&on(None, None), true, false, true, false),
+            [Reply, CopyText]
+        );
+        assert_eq!(
+            menu_entries(&on(None, Some("Plan")), false, false, true, false),
+            [CopySelection, CopyText]
+        );
+    }
+
+    /// Keeps what was copied for [`copied`] instead of the system clipboard.
+    fn record_copies(ctx: &egui::Context) {
+        super::clipboard::set_copier(ctx, |ctx, text| {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("copied"), text.to_owned()));
+            true
+        });
+    }
+
+    fn copied(ctx: &egui::Context) -> Option<String> {
+        ctx.data(|d| d.get_temp(egui::Id::unique("copied")))
+    }
+
+    #[test]
+    fn a_right_click_on_a_link_offers_its_address() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("link-menu");
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                Some(Reply::json(json!({
+                    "messages": [history_message(1, "Plan: https://example.org/plan")],
+                    "has_more": false
+                })))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "https://example.org/plan");
+        harness.run_steps(4);
+        record_copies(&harness.ctx);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Link, "https://example.org/plan")
+            .click_secondary();
+        wait_for_label(&mut harness, "Link kopieren");
+        assert!(harness.query_by_label("Kopieren").is_none());
+        let top = |label: &str| harness.get_by_label(label).rect().top();
+        assert!(top("Link kopieren") < top("Link öffnen"));
+        assert!(top("Link öffnen") < top("Text kopieren"));
+        click(&mut harness, "Link kopieren");
+        wait_for_label(&mut harness, "Text kopiert.");
+        assert_eq!(
+            copied(&harness.ctx).as_deref(),
+            Some("https://example.org/plan")
+        );
+        wait_for(&mut harness, "the menu to close", |h| {
+            h.query_by_label("Link kopieren").is_none()
+        });
+    }
+
+    /// The right click's press ends the selection; the menu still copies it.
+    #[test]
+    fn a_right_click_on_selected_text_offers_copy() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("selection-menu");
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                let mut second = history_message(2, "Erst Film, dann **Spiel**.");
+                second["author"] = json!({
+                    "id": "00000000-0000-4000-8000-00000000007d", "name": "Mira", "avatar_url": null
+                });
+                Some(Reply::json(json!({
+                    "messages": [history_message(1, "Film oder Spiel heute?"), second],
+                    "has_more": false
+                })))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Film oder Spiel heute?");
+        harness.run_steps(4);
+        record_copies(&harness.ctx);
+        let first = harness.get_by_label("Film oder Spiel heute?").rect();
+        let second = harness.get_by_label("Erst Film, dann Spiel.").rect();
+        harness.hover_at(first.left_center() + egui::vec2(1.0, 0.0));
+        harness.drag_at(first.left_center() + egui::vec2(1.0, 0.0));
+        harness.hover_at(first.center());
+        harness.hover_at(second.center());
+        harness.hover_at(second.right_center());
+        harness.event(egui::Event::PointerButton {
+            pos: second.right_center(),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+
+        harness
+            .get_by_label("Erst Film, dann Spiel.")
+            .click_secondary();
+        wait_for_label(&mut harness, "Kopieren");
+        let top = |label: &str| harness.get_by_label(label).rect().top();
+        assert!(top("Kopieren") < top("Text kopieren"));
+        click(&mut harness, "Kopieren");
+        wait_for_label(&mut harness, "Text kopiert.");
+        assert_eq!(
+            copied(&harness.ctx).as_deref(),
+            Some("Film oder Spiel heute?\n\nErst Film, dann Spiel.")
+        );
+
+        // A plain click selects nothing.
+        click(&mut harness, "Film oder Spiel heute?");
+        harness.run_steps(2);
+        harness
+            .get_by_label("Film oder Spiel heute?")
+            .click_secondary();
+        wait_for_label(&mut harness, "Text kopieren");
+        assert!(harness.query_by_label("Kopieren").is_none());
     }
 
     /// Two members share a name: the edit mentions the one picked from the

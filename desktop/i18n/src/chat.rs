@@ -59,6 +59,8 @@ crate::strings! {
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     menu_copy_text = "Text kopieren" | "Copy text";
+    menu_copy_link = "Link kopieren" | "Copy link";
+    menu_open_link = "Link öffnen" | "Open link";
     menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
 
     // Composer.

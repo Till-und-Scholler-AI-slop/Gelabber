@@ -157,13 +157,22 @@ impl RowCx<'_> {
     }
 }
 
+/// What a right click that opened the menu was on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MenuTarget {
+    /// The address of the link under the pointer.
+    pub link: Option<String>,
+    /// The text that was selected.
+    pub selection: Option<String>,
+}
+
 /// What a row asks for after a frame.
 pub enum RowAction {
     React(Uuid, String, bool),
     Picker(Uuid),
     Reply(Uuid),
     StartEdit(Uuid),
-    Menu(Uuid, Rect),
+    Menu(Uuid, Rect, MenuTarget),
     JumpTo(Uuid),
     Content(Uuid, ContentAction),
     Media(MediaAction),
@@ -761,6 +770,8 @@ pub struct Painted {
     /// A right click on the row's selectable text, which lies over the
     /// row: it asks for the row's menu like a right click beside it.
     pub text_menu: bool,
+    /// The address of a link in the text that was right-clicked.
+    pub link_menu: Option<String>,
 }
 
 /// Paints the row into `rect` (its full width). `edit` is the editor's
@@ -910,6 +921,7 @@ pub fn paint(
             f(ui);
         }
     };
+    let mut link_menu = None;
     if let Some((y, laid)) = &layout.content {
         let origin = pos2(x, top + y);
         fade(ui, &mut |ui| {
@@ -920,6 +932,7 @@ pub fn paint(
             if let Some(response) = painted.text {
                 crate::text::join(&mut text, response);
             }
+            link_menu = painted.link_menu;
         });
     }
     if let Some((y, size)) = &layout.gif
@@ -1025,6 +1038,7 @@ pub fn paint(
     Painted {
         actions,
         text_menu: text.is_some_and(|r| r.secondary_clicked()),
+        link_menu,
     }
 }
 
@@ -1099,7 +1113,7 @@ fn paint_bar(
                 Icon::Smile => RowAction::Picker(cx.msg.id),
                 Icon::Reply => RowAction::Reply(cx.msg.id),
                 Icon::Pencil => RowAction::StartEdit(cx.msg.id),
-                _ => RowAction::Menu(cx.msg.id, r),
+                _ => RowAction::Menu(cx.msg.id, r, MenuTarget::default()),
             });
         }
         x += 32.0;

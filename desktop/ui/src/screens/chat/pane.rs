@@ -108,6 +108,8 @@ pub struct PaneState {
     /// Who was picked for its names (`EditUi::picked`).
     pub saving_picked: HashMap<String, Uuid>,
     pub menu: Option<(Uuid, Rect)>,
+    /// What the right click that opened the menu was on.
+    pub menu_target: row::MenuTarget,
     pub picker: Option<Uuid>,
     pub confirm_delete: Option<Uuid>,
     pub revealed: HashMap<Uuid, HashSet<usize>>,
@@ -912,11 +914,20 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         if hovered || menu_open {
             new_bar = row::bar_rect(&cx, row_rect).map(|b| (item.msg.id, b));
         }
-        // The text lies over the row: a right click on it opens the menu too.
-        if (row_resp.secondary_clicked() || painted.text_menu)
+        // The text lies over the row, and links over the text: a right click
+        // on them opens the menu too.
+        if (row_resp.secondary_clicked() || painted.text_menu || painted.link_menu.is_some())
             && let Some(anchor) = row::more_rect(&cx, row_rect)
         {
-            actions.push(ListAction::Row(RowAction::Menu(item.msg.id, anchor)));
+            let target = row::MenuTarget {
+                link: painted.link_menu,
+                selection: crate::selection::at_press(ui.ctx()),
+            };
+            actions.push(ListAction::Row(RowAction::Menu(
+                item.msg.id,
+                anchor,
+                target,
+            )));
         }
         actions.extend(painted.actions.into_iter().map(ListAction::Row));
     }
