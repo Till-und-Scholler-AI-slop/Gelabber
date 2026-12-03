@@ -724,6 +724,9 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     assert_eq!(payload["body"], "");
     assert_eq!(payload["icon"], picture);
     assert_eq!(payload["more"], "{count} neue Nachrichten");
+    // GEL-201 design pass: the title from the second message on, which the
+    // worker shows with the count.
+    assert_eq!(payload["many"], "Neue Nachrichten von Ada");
 
     // A picture linked from another host is not handed on: a notification
     // contacts no foreign host. No picture, no icon.
@@ -1288,6 +1291,7 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     assert_eq!(payload["title"], "New message from Ada");
     assert_eq!(payload["body"], "");
     assert_eq!(payload["more"], "{count} new messages");
+    assert_eq!(payload["many"], "New messages from Ada");
     receipts_are(&pool, id, 1).await;
     let r = a
         .send(Method::DELETE, &format!("/api/messages/{id}"), None)

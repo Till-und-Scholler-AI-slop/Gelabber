@@ -182,27 +182,59 @@ pub fn readable_mentions(text: &str, names: &HashMap<String, String>) -> String 
     out
 }
 
+/// `TITLE_PART_MAX`: how many characters one part of a notification title
+/// keeps before the ellipsis.
+pub const TITLE_PART_MAX: usize = 20;
+
+/// `titlePart`: one part of a notification title (who wrote, the channel,
+/// the server), cut after [`TITLE_PART_MAX`] characters with an ellipsis,
+/// so that a long name does not push the parts after it out where the
+/// system shows the title on one line (GEL-201).
+pub fn title_part(text: &str) -> String {
+    match text.char_indices().nth(TITLE_PART_MAX) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()), // i18n-ok
+        None => text.to_owned(),
+    }
+}
+
+/// What a message's notification says.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotificationText {
+    pub title: String,
+    pub body: String,
+    /// The title once it stands for several messages, where `title` names a
+    /// single one (with the content hidden, "Neue Nachrichten von Anna").
+    pub title_many: Option<String>,
+}
+
 /// `messageNotificationText` / `notificationText`: only who wrote when the
-/// account hides the message (#268).
+/// account hides the message (#268). `label`'s parts are cut already
+/// ([`title_part`]).
 pub fn notification_text(
     hide: bool,
     author: &str,
     mentioned: bool,
     label: &str,
     preview: &str,
-) -> (String, String) {
+) -> NotificationText {
+    let author = title_part(author);
     if hide {
-        return (
-            gelabber_i18n::app::notify_new_message_from(author),
-            String::new(),
-        );
+        return NotificationText {
+            title: gelabber_i18n::app::notify_new_message_from(&author),
+            body: String::new(),
+            title_many: Some(gelabber_i18n::app::notify_new_messages_from(&author)),
+        };
     }
     let title = if mentioned {
-        gelabber_i18n::app::notify_mentioned_title(author, label)
+        gelabber_i18n::app::notify_mentioned_title(&author, label)
     } else {
         format!("{author} · {label}")
     };
-    (title, preview.to_owned())
+    NotificationText {
+        title,
+        body: preview.to_owned(),
+        title_many: None,
+    }
 }
 
 /// `createNotificationDedupe`: each message once per account.
@@ -632,11 +664,32 @@ mod tests {
         assert!(cut.ends_with('…'));
         assert_eq!(
             notification_text(false, "Anna", true, "#allgemein", "hi"),
-            ("Anna hat dich erwähnt · #allgemein".into(), "hi".into())
+            NotificationText {
+                title: "Anna hat dich erwähnt · #allgemein".into(),
+                body: "hi".into(),
+                title_many: None,
+            }
         );
         assert_eq!(
             notification_text(true, "Anna", true, "#allgemein", "hi"),
-            ("Neue Nachricht von Anna".into(), String::new())
+            NotificationText {
+                title: "Neue Nachricht von Anna".into(),
+                body: String::new(),
+                // GEL-201 design pass: once it stands for several messages.
+                title_many: Some("Neue Nachrichten von Anna".into()),
+            }
+        );
+        // GEL-201 design pass: a long name is cut, the others stay.
+        assert_eq!(
+            notification_text(
+                false,
+                "Maximilian Alexander Müller",
+                true,
+                "#allgemein",
+                "hi"
+            )
+            .title,
+            "Maximilian Alexander… hat dich erwähnt · #allgemein"
         );
         let (s, c) = (Uuid::nil(), Uuid::max());
         assert_eq!(conversation_path(true, c, c), format!("/d/{c}"));

@@ -32,6 +32,10 @@ pub struct Notice {
     pub tag: String,
     pub title: String,
     pub body: String,
+    /// The title once the notice stands for several messages, where `title`
+    /// names a single one ([`rules::NotificationText::title_many`]); the
+    /// services never see it.
+    pub title_many: Option<String>,
     /// The sender's avatar, where the service shows one (GEL-201).
     pub picture: Option<Arc<Picture>>,
 }
@@ -49,6 +53,7 @@ impl Notice {
             tag,
             title: cut(title),
             body: cut(body),
+            title_many: None,
             picture: None,
         })
     }
@@ -523,6 +528,9 @@ impl Notifier {
             None => 1,
         };
         if count > 1 {
+            if let Some(many) = notice.title_many.take() {
+                notice.title = many;
+            }
             let more = gelabber_i18n::app::notify_new_count(count);
             notice.body = if notice.body.is_empty() {
                 more
@@ -706,7 +714,7 @@ impl Notifier {
             !message.attachments.is_empty(),
             message.gif.is_some(),
         );
-        let (title, body) = rules::notification_text(
+        let text = rules::notification_text(
             hides_content(state),
             &message.author.name,
             mentioned,
@@ -714,8 +722,11 @@ impl Notifier {
             &preview,
         );
         let path = rules::conversation_path(dm, event.s, channel);
-        Notice::new(tag, title, body).map(|notice| Decided {
-            notice,
+        Notice::new(tag, text.title, text.body).map(|mut notice| Decided {
+            notice: {
+                notice.title_many = text.title_many;
+                notice
+            },
             path,
             avatar: message.author.avatar_url.clone(),
             addressed: dm || mentioned,
@@ -768,7 +779,13 @@ fn label(state: &State, server: Uuid, channel: Uuid, dm: bool) -> String {
         .get(&server)
         .and_then(|d| {
             let channel = d.channels.iter().find(|c| c.id == channel)?;
-            Some(format!("#{} · {}", channel.name, d.server.name))
+            // Each part cut on its own: the server, added last, still shows
+            // where the system clips a long title.
+            Some(format!(
+                "{} · {}",
+                rules::title_part(&format!("#{}", channel.name)),
+                rules::title_part(&d.server.name)
+            ))
         })
         .unwrap_or_else(|| gelabber_i18n::app::notify_channel().into())
 }
@@ -1216,6 +1233,27 @@ mod tests {
             fake.shown.lock().last().unwrap().title,
             "Neue Nachricht von Anna"
         );
+        // GEL-201 design pass: each part is cut on its own, so a long name
+        // does not push the server out of a title shown on one line.
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: false,
+        });
+        let mut long = detail(server, channel);
+        long.server.name = "Die Wohnzimmer-Runde am Sonntag".into();
+        long.channels[0].name = "ankündigungen-und-termine".into();
+        st.server_details.insert(server, long);
+        tap(&created(server, channel, anna, "lang", &[me]));
+        notifier.pass(
+            &st,
+            Context {
+                now_ms: 18_000,
+                ..cx(false)
+            },
+        );
+        assert_eq!(
+            fake.shown.lock().last().unwrap().title,
+            "Anna hat dich erwähnt · #ankündigungen-und-t… · Die Wohnzimmer-Runde…"
+        );
     }
 
     /// In front no system notification shows; the cue goes with the popup
@@ -1401,6 +1439,19 @@ mod tests {
         assert_eq!(
             body(&mut notifier, &st, channel, "neun"),
             "2 neue Nachrichten"
+        );
+        // GEL-201 design pass: and the title names several messages.
+        let titles: Vec<String> = fake
+            .shown
+            .lock()
+            .iter()
+            .rev()
+            .take(2)
+            .map(|n| n.title.clone())
+            .collect();
+        assert_eq!(
+            titles,
+            ["Neue Nachrichten von Anna", "Neue Nachricht von Anna"]
         );
     }
 

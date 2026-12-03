@@ -230,7 +230,11 @@ async function showPushed(data) {
       at: data.at,
     };
     if (count) told.count = count;
-    await self.registration.showNotification(data.title, {
+    // With the content hidden the title names one message: from the
+    // second on the push's plural one (`data.many`).
+    const title =
+      count >= 2 && typeof data.many === "string" ? data.many : data.title;
+    await self.registration.showNotification(title, {
       body: counted(data.body, count, data.more),
       tag,
       renotify: true,

@@ -13,6 +13,15 @@ pub fn new_message_from(locale: Locale, author: &str) -> String {
     }
 }
 
+/// That title once the notification stands for several messages: what the
+/// worker shows from the second on (`data.many`).
+pub fn new_messages_from(locale: Locale, author: &str) -> String {
+    match locale {
+        Locale::De => format!("Neue Nachrichten von {author}"),
+        Locale::En => format!("New messages from {author}"),
+    }
+}
+
 /// A message request (#563): who, never what.
 pub fn message_request_from(locale: Locale, sender: &str) -> String {
     match locale {

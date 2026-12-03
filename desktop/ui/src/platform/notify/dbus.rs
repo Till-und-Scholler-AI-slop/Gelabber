@@ -535,6 +535,7 @@ mod tests {
             tag: "gelabber:u1:c1".into(),
             title: title.into(),
             body: body.into(),
+            title_many: None,
             picture: None,
         }
     }

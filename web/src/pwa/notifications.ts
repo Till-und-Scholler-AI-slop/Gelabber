@@ -18,6 +18,9 @@ export const NOTIFICATION_OPEN = "gelabber:open-conversation";
 export type MessageNotification = {
   title: string;
   body: string;
+  /** The title once it stands for several messages, where `title` names a
+   * single one (with the content hidden, "Neue Nachrichten von Ada"). */
+  titleMany?: string;
   /** Conversation it is about. A newer one replaces the older. */
   channelId: string;
   /** The message itself. Every window hears it; only one may announce it. */
@@ -142,6 +145,11 @@ export function countedBody(body: string, count: number): string {
   if (count < 2) return body;
   const head = translate(chat, "notify.newCount", { count });
   return body ? `${head}\n${body}` : head;
+}
+
+/** The title of a notification that stands for `count` messages. */
+function titleFor(message: MessageNotification, count: number): string {
+  return count >= 2 && message.titleMany ? message.titleMany : message.title;
 }
 
 // Every window of the app hears the same messages, and each decides from its
@@ -326,7 +334,7 @@ export async function showMessageNotification(
       before = there.count;
       const count = message.counted ? countOn(before, message.missed) : 0;
       try {
-        await registration.showNotification(message.title, {
+        await registration.showNotification(titleFor(message, count), {
           ...options,
           body: countedBody(message.body, count),
           icon: (await picture) ?? APP_ICON,
@@ -350,7 +358,7 @@ export async function showMessageNotification(
         ? countOn(Math.max(before, earlier?.count ?? 0), message.missed)
         : 0;
       const icon = await picture;
-      const notification = new api(message.title, {
+      const notification = new api(titleFor(message, count), {
         ...options,
         body: countedBody(message.body, count),
         ...(icon ? { icon } : {}),

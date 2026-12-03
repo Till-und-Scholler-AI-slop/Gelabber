@@ -432,6 +432,39 @@ describe("what a message's notification says and shows", () => {
     expect(created[1].options.body).toBe("4 neue Nachrichten\nVier");
   });
 
+  // GEL-201 design pass: "Neue Nachricht von Ada" over "2 neue Nachrichten"
+  // named one message and counted two.
+  it("names several messages in the title once it counts them, with the content hidden", async () => {
+    const created = pageApi();
+    const titles: string[] = [];
+    const { active } = screen();
+    const shown = active.showNotification.getMockImplementation()!;
+    active.showNotification.mockImplementation(async (title, options) => {
+      titles.push(title);
+      return shown(title, options);
+    });
+    const hidden = (n: number) => ({
+      ...nth(n, ""),
+      title: "Neue Nachricht von Ada",
+      titleMany: "Neue Nachrichten von Ada",
+    });
+    await showMessageNotification(hidden(1), vi.fn());
+    await showMessageNotification(hidden(2), vi.fn());
+    expect(titles).toEqual([
+      "Neue Nachricht von Ada",
+      "Neue Nachrichten von Ada",
+    ]);
+    // The same where the page shows the notifications itself.
+    await closeMessageNotifications({ user: "user-1", channelId: "chan" });
+    registration.mockResolvedValue(undefined);
+    await showMessageNotification(hidden(3), vi.fn());
+    await showMessageNotification(hidden(4), vi.fn());
+    expect(created.map((one) => one.title)).toEqual([
+      "Neue Nachricht von Ada",
+      "Neue Nachrichten von Ada",
+    ]);
+  });
+
   it("counts on from what the worker showed for a push, also with the content hidden", async () => {
     pageApi();
     // public/sw.js writes the same `count`.

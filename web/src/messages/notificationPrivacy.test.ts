@@ -10,6 +10,7 @@ import {
   messageNotificationText,
   notificationText,
   privacyKey,
+  titlePart,
   refreshNotificationPrivacy,
   type NotificationPrivacy,
 } from "./notificationPrivacy.ts";
@@ -36,7 +37,29 @@ describe("notificationText", () => {
     expect(notificationText(true, shown)).toEqual({
       title: "Neue Nachricht von Ada",
       body: "",
+      // GEL-201 design pass: once it stands for several messages.
+      titleMany: "Neue Nachrichten von Ada",
     });
+  });
+});
+
+// GEL-201 design pass: one long name does not push the others out of a
+// title the system shows on one line.
+describe("titlePart", () => {
+  it("keeps up to 20 characters and cuts the rest with an ellipsis", () => {
+    expect(titlePart("#allgemein")).toBe("#allgemein");
+    expect(titlePart("x".repeat(20))).toBe("x".repeat(20));
+    expect(titlePart("Die Wohnzimmer-Runde am Sonntag")).toBe(
+      "Die Wohnzimmer-Runde…",
+    );
+    // No space before the ellipsis, and a character is not split.
+    expect(titlePart("Maximilian Alexander Müller")).toBe(
+      "Maximilian Alexander…",
+    );
+    expect(titlePart("Wohnzimmer Runde 🎮🎮🎮🎮🎮")).toBe(
+      "Wohnzimmer Runde 🎮🎮🎮…",
+    );
+    expect(titlePart("Die Runde am Montag zu")).toBe("Die Runde am Montag…");
   });
 });
 
@@ -158,7 +181,11 @@ describe("messageNotificationText", () => {
     label: "#allgemein",
     preview: "@Bob das Passwort ist hunter2",
   };
-  const hidden = { title: "Neue Nachricht von Ada", body: "" };
+  const hidden = {
+    title: "Neue Nachricht von Ada",
+    body: "",
+    titleMany: "Neue Nachrichten von Ada",
+  };
 
   it("hides the message while the switch is not loaded yet", () => {
     expect(messageNotificationText(new QueryClient(), stamp, message)).toEqual(
@@ -183,6 +210,17 @@ describe("messageNotificationText", () => {
       hide_content: true,
     });
     expect(messageNotificationText(client, stamp, message)).toEqual(hidden);
+  });
+
+  it("cuts a long author's name", () => {
+    const client = new QueryClient();
+    client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
+      hide_content: false,
+    });
+    const long = { ...message, author: "Maximilian Alexander Müller" };
+    expect(messageNotificationText(client, stamp, long).title).toBe(
+      "Maximilian Alexander… hat dich erwähnt · #allgemein",
+    );
   });
 
   it("reads the switch of the account the notification is for", () => {

@@ -46,6 +46,7 @@ import { plainText } from "./markdown.ts";
 import { wantsNotification } from "./notifyLevel.ts";
 import {
   messageNotificationText,
+  titlePart,
   useNotificationPrivacy,
 } from "./notificationPrivacy.ts";
 import {
@@ -317,7 +318,11 @@ export function createMessageNotices(
             {
               author: message.author.name,
               mentioned,
-              label: server ? `${label} · ${server}` : label,
+              // Each part cut on its own: the server, added last, still
+              // shows where the system clips a long title (GEL-201).
+              label: server
+                ? `${titlePart(label)} · ${titlePart(server)}`
+                : titlePart(label),
               preview,
             },
           ),

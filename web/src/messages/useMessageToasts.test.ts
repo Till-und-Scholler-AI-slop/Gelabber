@@ -356,6 +356,21 @@ describe("a new message", () => {
     expect(w.notified[2].title).toBe("Ada · Direktnachricht");
   });
 
+  // GEL-201 design pass: where the system shows the title on one line, a
+  // long name does not push the server out.
+  it("cuts each part of the title on its own", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    w.client.setQueryData(serverKeys.detail("me", 0, "srv"), {
+      name: "Die Wohnzimmer-Runde am Sonntag",
+      channels: [{ id: "spiele", name: "ankündigungen-und-termine" }],
+      members: [],
+    } as unknown as ServerDetail);
+    await w.hear(created("srv", "spiele", { mentions: ["me"] }));
+    expect(w.notified[0].title).toBe(
+      "Ada hat dich erwähnt · #ankündigungen-und-t… · Die Wohnzimmer-Runde…",
+    );
+  });
+
   it("names no place, the server included, where notifications hide the content", async () => {
     const w = world({ desktop: true, hidden: true, focused: false });
     w.client.setQueryData(privacyKey({ userId: "me", generation: 0 }), {
@@ -365,6 +380,7 @@ describe("a new message", () => {
     expect(w.notified[0]).toMatchObject({
       title: "Neue Nachricht von Ada",
       body: "",
+      titleMany: "Neue Nachrichten von Ada",
     });
   });
 
