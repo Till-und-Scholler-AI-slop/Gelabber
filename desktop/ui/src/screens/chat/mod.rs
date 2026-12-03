@@ -678,6 +678,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             images: app.images,
             http: client.http(),
             fold: conv.server.is_some(),
+            // A context's rows have no bar.
+            quick: &[],
+            shift: false,
         };
         let view = chat.contexts.get_mut(&channel).expect("context state");
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
@@ -708,6 +711,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             None => {}
         }
     } else {
+        let quick = pane_quick(ui.ctx(), me, pane_state);
+        // As on the web, not while a message's menu is open.
+        let shift = ui.input(|i| i.modifiers.shift) && pane_state.menu.is_none();
         let state = client.state();
         let input = ListInput {
             channel,
@@ -721,6 +727,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             images: app.images,
             http: client.http(),
             fold: conv.server.is_some(),
+            quick: &quick,
+            shift,
         };
         list_actions = pane::show(ui, list_rect, &input, pane_state);
     }
@@ -997,6 +1005,14 @@ fn row_action(
                 Some((id, anchor))
             };
         }
+        // The bar's "Löschen" (Shift on my own message), as the menu's.
+        RowAction::Delete(id, skip) => {
+            if skip {
+                client.delete_message(id);
+            } else {
+                pane.confirm_delete = Some(id);
+            }
+        }
         // Taken by `jump_to` before the rows' actions get here.
         RowAction::JumpTo(_) => {}
         RowAction::Content(id, content) => match content {
@@ -1150,6 +1166,21 @@ fn note_reaction(ctx: &egui::Context, me: Uuid, emoji: &str, add: bool) {
     if add {
         emoji_usage::record(ctx, me, emoji, emoji_usage::Use::Reaction);
     }
+}
+
+/// The bar's three quick reactions for this pane: the most used reactions
+/// when the conversation opened, filled up from 👍 ❤️ 😂 (GEL-177).
+fn pane_quick(ctx: &egui::Context, me: Uuid, pane: &mut PaneState) -> Vec<String> {
+    pane.quick
+        .get_or_insert_with(|| {
+            row::quick_reactions(emoji_usage::ranked(
+                ctx,
+                me,
+                Some(emoji_usage::Use::Reaction),
+                3,
+            ))
+        })
+        .clone()
 }
 
 /// The one way the chat sets a reaction (chip, menu, picker): the
@@ -1631,6 +1662,26 @@ mod tests {
         super::note_reaction(&ctx, me, "🎉", false);
         assert_eq!(ranked(&ctx, me, Some(Use::Reaction), 3), ["👍"]);
         assert!(ranked(&ctx, me, Some(Use::Insert), 3).is_empty());
+    }
+
+    /// The bar's three quick reactions are taken when the conversation
+    /// opens: a click raises its own count, and a bar that reordered under
+    /// the pointer would send the next click to another emoji (GEL-177).
+    #[test]
+    fn the_three_are_taken_once_per_opened_conversation() {
+        use super::emoji_usage::{Use, record};
+        let _config = crate::platform::paths::testing::TempConfig::new("quick-reactions");
+        let ctx = egui::Context::default();
+        let me = Uuid::from_u128(1);
+        let mut open = PaneState::default();
+        assert_eq!(pane_quick(&ctx, me, &mut open), ["👍", "❤️", "😂"]);
+        for _ in 0..3 {
+            record(&ctx, me, "🎉", Use::Reaction);
+        }
+        assert_eq!(pane_quick(&ctx, me, &mut open), ["👍", "❤️", "😂"]);
+        // Opened again: a new pane.
+        let mut reopened = PaneState::default();
+        assert_eq!(pane_quick(&ctx, me, &mut reopened), ["🎉", "👍", "❤️"]);
     }
 
     #[test]
