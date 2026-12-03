@@ -1,7 +1,7 @@
 // The chat of the voice channel on the page (GEL-211): how it is laid out
 // and whether it shows (voiceChatState.ts), for VoiceChat.tsx.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import {
   resetMemberPanelOverChat,
@@ -21,6 +21,9 @@ import {
   voiceChatLayout,
   type VoiceChatLayout,
 } from "./voiceChatState.ts";
+
+/** Which mount of a covering chat holds the history entry. */
+let covers = 0;
 
 export type VoiceChatView = {
   layout: VoiceChatLayout;
@@ -88,6 +91,38 @@ export function useVoiceChat(
       )
       ?.focus({ preventScroll: true });
   }, [shown, mode]);
+  // Covering the stage, the chat is a step back: the back button (a
+  // phone's, the browser's) closes it rather than leave the channel
+  // (design review F15). An entry of our own with the router's state, so
+  // the router sees no move, as ImageLightbox.tsx does.
+  const covering = shown && mode === "panel";
+  const uncover = useEffectEvent(() =>
+    setVoiceChatShown(channelId, "panel", false),
+  );
+  useEffect(() => {
+    if (!covering) return;
+    const mount = ++covers;
+    let popped = false;
+    const onPop = () => {
+      popped = true;
+      uncover();
+    };
+    if (!window.history.state?.voiceChat)
+      window.history.pushState(
+        { ...window.history.state, voiceChat: true },
+        "",
+      );
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      // Later, and only if no new mount took the entry over meanwhile.
+      if (!popped)
+        window.setTimeout(() => {
+          if (covers === mount && window.history.state?.voiceChat)
+            window.history.back();
+        }, 0);
+    };
+  }, [covering]);
   return {
     layout,
     shown,

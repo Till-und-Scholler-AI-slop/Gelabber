@@ -490,6 +490,30 @@ describe("the chat of a voice channel (GEL-211)", () => {
     await expect.element(toggle()).toHaveFocus();
   });
 
+  // Design review F15: a phone's back button closes the covering chat.
+  it("closes with the back button where it covers the stage", async () => {
+    await page.viewport(600, 800);
+    await render(<Workspace narrow />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await expect.poll(() => window.history.state?.voiceChat).toBe(true);
+    window.history.back();
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(toggle()).toHaveFocus();
+    expect(window.history.state?.voiceChat).toBeUndefined();
+  });
+
+  it("takes its step back with it when closed by its button", async () => {
+    await page.viewport(600, 800);
+    await render(<Workspace narrow />);
+    await userEvent.click(toggle());
+    await expect.poll(() => window.history.state?.voiceChat).toBe(true);
+    await userEvent.click(page.getByRole("button", { name: "Chat schließen" }));
+    await expect.element(chat()).not.toBeInTheDocument();
+    // The next back leaves the page, not a closed chat.
+    await expect.poll(() => window.history.state?.voiceChat).toBeUndefined();
+  });
+
   it("makes way in Kino", async () => {
     await render(<Workspace />);
     await userEvent.click(toggle());
