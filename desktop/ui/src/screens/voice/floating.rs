@@ -159,6 +159,20 @@ pub fn room_rect(page: Rect, floor: f32) -> Rect {
     Rect::from_min_max(min, max.max(min))
 }
 
+/// The room of a view in `corner`: in a top corner it starts under the
+/// new-message toasts at the top right while they show (`bottom`), as the
+/// web's does under `--lr-message-toasts`.
+pub fn under_message_toasts(room: Rect, corner: Corner, bottom: Option<f32>) -> Rect {
+    match bottom {
+        Some(bottom) if corner.top() => {
+            let mut room = room;
+            room.min.y = room.min.y.max((bottom + INSET_Y).ceil()).min(room.max.y);
+            room
+        }
+        _ => room,
+    }
+}
+
 /// Where the room ends this pass: above the typing line the page published
 /// ([`set_floor`]); else above the composer or the bottom of the page, and
 /// above the toasts there.
@@ -403,7 +417,11 @@ pub(super) fn draw(
     };
     let at = Corner::parse(&settings.live_float_corner);
     let size = Size::parse(&settings.live_float_size);
-    let bounds = room_rect(page, floor(&ctx, page));
+    let bounds = under_message_toasts(
+        room_rect(page, floor(&ctx, page)),
+        at,
+        crate::screens::shell::overlays::message_toasts::bottom(&ctx),
+    );
     let rect = place(bounds, at, size, ctx.content_rect().width())
         .translate(float.drag.unwrap_or_default());
     let index = shown.iter().position(|p| p.id == pic.id).unwrap_or(0);
@@ -703,6 +721,24 @@ mod tests {
     fn page() -> Rect {
         // Beside a 288px sidebar, above a 56px call bar.
         Rect::from_min_max(pos2(288.0, 0.0), pos2(1280.0, 744.0))
+    }
+
+    /// New messages' toasts push a view in a top corner down, never one in
+    /// a bottom corner, and never out of its room.
+    #[test]
+    fn message_toasts_move_only_a_view_in_a_top_corner() {
+        let room = room_rect(page(), 680.0);
+        for corner in Corner::ALL {
+            let moved = under_message_toasts(room, corner, Some(160.0));
+            if corner.top() {
+                assert_eq!(moved.top(), 172.0, "{corner:?}");
+            } else {
+                assert_eq!(moved, room, "{corner:?}");
+            }
+            assert_eq!(under_message_toasts(room, corner, None), room);
+            let full = under_message_toasts(room, corner, Some(900.0));
+            assert!(room.contains_rect(full), "{corner:?}: {full:?}");
+        }
     }
 
     /// The view lies inside its room in every corner and size, and the

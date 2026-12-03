@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use egui::{Rect, pos2, vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{By, Queryable};
 use gelabber_call::{Call, CallState, VideoKey};
 use gelabber_client::State;
 use uuid::Uuid;
@@ -14,6 +14,7 @@ use super::drawn::{H, harness, offline};
 use super::{JONAS, LENA, MIRA, SERVER, SOFA};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::prefs;
+use crate::screens::shell::overlays::message_toasts::{self, MessageToasts};
 use crate::screens::voice::floating::{self, Corner};
 use crate::screens::voice::session::{self, Room};
 use crate::screens::voice::stage::{Kind, PicId};
@@ -56,6 +57,8 @@ struct Scene {
     reached: bool,
     /// A toast over the call bar.
     toast: bool,
+    /// A new message's toast at the top right.
+    message_toast: bool,
 }
 
 /// Width, height and rate a key was asked for, as `Call::video_request`
@@ -130,11 +133,13 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         stage_tile: None,
         reached: true,
         toast: false,
+        message_toast: false,
     }));
     let went = Arc::new(Mutex::new(None));
     let heard = Arc::new(Mutex::new(Vec::new()));
     let (drawn, sent, asked) = (scene.clone(), went.clone(), heard.clone());
     let mut toasts = Toasts::default();
+    let mut message_toasts = MessageToasts::default();
     let mut draft = String::new();
     let mut h = harness(client, call.clone(), move |ui, app| {
         let scene = drawn.lock().unwrap().clone();
@@ -181,6 +186,11 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         }
         crate::toasts::set_floor(ui.ctx(), page().bottom());
         toasts.show(ui, false);
+        // New messages' toasts, in every pass as the shell's overlays.
+        if scene.message_toast {
+            message_toasts.push_direct_message(ui.input(|i| i.time));
+        }
+        message_toasts::show(ui, app, &mut message_toasts);
         // The harness starts each pass at "/".
         let path = app.nav.location().path.clone();
         if path != "/" {
@@ -646,6 +656,30 @@ fn the_view_ends_above_the_typing_line_and_the_toasts() {
         "{view:?} over {toast:?}"
     );
     assert!(!view.intersects(toast));
+}
+
+/// A new message's toast at the top right: a view in a top corner starts
+/// under it (F6).
+#[test]
+fn the_view_starts_under_a_new_messages_toast() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-message-toast", call, &s);
+    let alone = stage.view();
+    stage.set(|scene| scene.message_toast = true);
+    let toast = stage
+        .h
+        .query_all(
+            By::new().predicate(|n| n.label().is_some_and(|l| l.contains("Hast du kurz Zeit?"))),
+        )
+        .map(|n| n.rect())
+        .next()
+        .expect("the toast");
+    let view = stage.view();
+    assert!(!view.intersects(toast), "{view:?} under {toast:?}");
+    // 12px under it, on a whole pixel.
+    let gap = view.top() - toast.bottom();
+    assert!((12.0..13.0).contains(&gap), "{gap}");
+    assert_eq!(view.right(), alone.right());
 }
 
 /// "Zur neuesten Nachricht" centres in the width beside a view in a

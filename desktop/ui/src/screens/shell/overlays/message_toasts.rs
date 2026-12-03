@@ -74,6 +74,26 @@ struct Incoming {
 }
 
 impl MessageToasts {
+    /// Jonas's direct message, as `collect` makes its toast, for the
+    /// floating view's tests (GEL-147).
+    #[cfg(test)]
+    pub(crate) fn push_direct_message(&mut self, now: f64) {
+        self.push(
+            Incoming {
+                channel: Uuid::from_u128(0x5d),
+                server: Uuid::nil(),
+                dm: true,
+                label: "Direktnachricht".into(),
+                author: "Jonas".into(),
+                avatar: None,
+                mentioned: false,
+                preview: "Hast du kurz Zeit?".into(),
+                live: None,
+            },
+            now,
+        );
+    }
+
     fn push(&mut self, input: Incoming, now: f64) {
         // Same channel within the stack window: bump the count.
         if let Some(t) = self
@@ -406,9 +426,31 @@ const WHO: TextStyle = text::UI.weight(600.0);
 /// `.ui-message-toast__live > b`: the on-air tag.
 const LIVE_TAG: TextStyle = TextStyle::new(10.0, 600.0, 1.3).tracking(0.04);
 
+fn bottom_id() -> Id {
+    Id::unique("gelabber-message-toasts-bottom")
+}
+
+/// The bottom of the stack last frame; `None` without one. The floating
+/// view starts under it in a top corner (GEL-147), as the web's room
+/// starts under `--lr-message-toasts`.
+pub fn bottom(ctx: &egui::Context) -> Option<f32> {
+    ctx.data(|d| d.get_temp::<Option<f32>>(bottom_id()))
+        .flatten()
+}
+
+/// Publishes the stack's bottom; a change draws the next frame, so what
+/// keeps clear of it moves at once.
+pub(crate) fn set_bottom(ctx: &egui::Context, bottom: Option<f32>) {
+    if bottom != self::bottom(ctx) {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(bottom_id(), bottom));
+}
+
 /// Paints the stack: top 64, right 16, 352 wide, newest at the bottom.
 pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if toasts.items.is_empty() {
+        set_bottom(ui.ctx(), None);
         return;
     }
     let ctx = ui.ctx().clone();
@@ -424,6 +466,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     let mut watched = None;
     let mut hovered_ids = Vec::new();
     let joined = app.call.with_state(session::joined);
+    let mut stack_bottom = None;
     egui::Area::new(Id::unique("gelabber-message-toasts"))
         .order(Order::Foreground)
         .fixed_pos(screen.min)
@@ -433,6 +476,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 let height = 2.0 + 24.0 + 16.8 + 2.0 + 17.55 + 2.0 + 21.0;
                 let rect = Rect::from_min_size(pos2(right - width, y), Vec2::new(width, height));
                 y = rect.bottom() + 8.0;
+                stack_bottom = Some(rect.bottom());
                 let card = ui.interact(
                     rect,
                     Id::unique(("message-toast", toast.id)),
@@ -563,6 +607,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 }
             }
         });
+    set_bottom(&ctx, stack_bottom);
     // Hover holds a toast; back from it there is always a moment left.
     for t in &mut toasts.items {
         let held = hovered_ids.contains(&t.id);
