@@ -167,6 +167,7 @@ No breakpoint in this spec changes between 1280 and 1600; all `max-width: 800/64
 `chat.css:4-28,45-93,1931-1939`, `MessagePane.tsx:394-426`, `index.css:344-362`.
 - `.lr-channel-header`: flex row, align center, gap 10, height 52, padding `0 12 0 20`, border-bottom 1px `--lr-border`, bg `--lr-bg`, colour `--lr-text`.
 - Server title: `.lr-channel-title-name` flex gap 10: `HashIcon` 18px (`SpeakerIcon` for voice) colour `--lr-muted`, then `h1` 15px / 650 / letter-spacing -0.1px, single line, ellipsis. (Server name line is hidden ≥801px.)
+- Chat of a voice channel (v0.16, GEL-211): beside the stage the pane has the title `ChatIcon` 18 + "Chat", no Live pill and no member toggle, and a compact search; in place of the stage the title `SpeakerIcon` 18 + the channel's name + "Chat", a close button and the member toggle; see ui-voice §2.1.
 - DM title: `.dm-peer-button` inline-flex gap 10, margin-left -6, padding 4 6, radius 7, hover bg `--lr-hover` (button height 40); tooltip "Profil von {peer}"; PresenceAvatar + `h1` (`pages/DmChannelPage.tsx:97-110`, `chat.css:29-42`).
   - PresenceAvatar (`components/PresenceAvatar.tsx:12-41`, `index.css:1308-1331`): Avatar `sm` 32px circle (initials 12px/600 on person tint) + dot absolute right 0 bottom 0, **10x10** (23% of 32 = 7.4, clamped by min 10), border 2px `--lr-bg` (border-box, so 6px fill), circle. Fill: online `o` → `--lr-online` (`#85d69b`/`#287a45`), away `i` → `--lr-warning` (`#d8a657`/`#a27e44`), offline `x` → `--lr-muted`. Tooltip "Online" / "Abwesend" / "Offline".
 - Live pill (server text channels only, when someone in the server is live; part of the title fragment, `pages/ChannelPage.tsx:55-65`, `voice/LiveHint.tsx:72-89`, `chat.css:2004-2045,1689-1703`): `.lr-live-pill` inline-flex, align center, gap 8, height 30, **margin-left auto** (the search after it then gets margin-left 0), padding 0 4 0 6, border 1px mix(live 45%, border) = `#8b5245` / `#dc9f80`, radius 15, bg mix(live 10%, bg) = `#2e2321` / `#f5e6dc`, 12px, nowrap. Children:
@@ -202,6 +203,7 @@ No breakpoint in this spec changes between 1280 and 1600; all `max-width: 800/64
 - Server channel: `h2` flex gap 6, font 600 20px / 1.25, colour text: `HashIcon` 20px muted + channel name. `p` "Anfang des Kanals." font 13px / 1.35 weight 400, muted.
 - DM: Avatar size `lg` = 64px circle, initials 20px/600 (`index.css:1293-1296`), margin-bottom 8 (+ the 4 gap); `h2` peer name (no icon); `p` "Anfang der Unterhaltung."
 - Height (server): 24 + 25 + 4 + 17.55 + 8 ≈ 78.5.
+- Chat of a voice channel: `SpeakerIcon` 20px in place of the hash, `p` "Anfang des Chats dieses Sprachkanals."; padding 24 16 8 in the column.
 
 ### 4.2 Empty channel
 

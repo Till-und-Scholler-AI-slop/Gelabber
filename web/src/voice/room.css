@@ -53,6 +53,16 @@
 .lr-channel-header > .voice-stage-kino {
   flex: none;
 }
+/* A stage as narrow as a phone's beside the chat: the view and Kino by
+   their icons, so the channel keeps its name (VoiceRoom.tsx). */
+.lr-channel-header.is-compact .voice-stage-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .voice-stage {
   position: relative;
   flex: 1 1 0;

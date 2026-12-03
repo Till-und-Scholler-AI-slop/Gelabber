@@ -45,6 +45,10 @@ import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { setMemberPanelVideo } from "../components/memberPanelState.ts";
+import {
+  setVoiceChatKino,
+  useVoiceChatKinoLeave,
+} from "../components/voiceChatState.ts";
 import { useSession } from "../auth/session.ts";
 import {
   toggleDeafen,
@@ -70,6 +74,8 @@ import {
   focusOf,
   focusRects,
   kinoKey,
+  modalOpen,
+  typingIn,
   kinoRects,
   peopleStageFits,
   personTile,
@@ -280,6 +286,14 @@ export function VoiceRoom({
     return () => setMemberPanelVideo(false);
   }, [staged]);
   const [stageRef, stageSize] = useBoxSize<HTMLUListElement>(staged);
+  // Beside the chat the stage can be as narrow as a phone's while the
+  // window is not (design review F16): its header measures itself and,
+  // as narrow, shows the view and Kino by their icons, and the facts
+  // under it.
+  const [headerRef, headerSize] = useBoxSize<HTMLElement>(staged);
+  const shrunk =
+    !narrow && headerSize !== null && headerSize.width <= COMPACT_HEADER;
+  const compact = narrow || shrunk;
   // Kino: the stage takes the window but for the call bar. A desktop's,
   // and only while pictures run here.
   const roomy = !useMediaQuery("(max-width: 800px)");
@@ -306,6 +320,12 @@ export function VoiceRoom({
       Boolean(stageRef.current?.closest(".voice-room")?.contains(active));
     setKino(false);
   };
+  // The chat opened in Kino (its preview, C): the stage comes back, and
+  // the focus stays with the chat.
+  useVoiceChatKinoLeave(() => {
+    refocus.current = false;
+    setKino(false);
+  });
   const onKinoKey = useEffectEvent((event: KeyboardEvent) => {
     const settings = useMediaSettings.getState();
     const action = kinoKey(
@@ -326,10 +346,13 @@ export function VoiceRoom({
   }, [canKino]);
   useEffect(() => {
     if (!kino) return;
-    // The shell's rail, sidebar, header and member list make way (room.css).
+    // The shell's rail, sidebar, header and member list make way (room.css),
+    // and the channel's chat with them.
     document.documentElement.dataset.kino = "";
+    setVoiceChatKino(true);
     return () => {
       delete document.documentElement.dataset.kino;
+      setVoiceChatKino(false);
     };
   }, [kino]);
   useEffect(() => {
@@ -503,7 +526,7 @@ export function VoiceRoom({
       onFocus={kino ? wake : undefined}
     >
       {kino ? null : here ? (
-        narrow ? (
+        compact ? (
           <p className="voice-room-summary">{facts}</p>
         ) : null
       ) : (
@@ -722,10 +745,13 @@ export function VoiceRoom({
   );
   return (
     <>
-      <header className="lr-channel-header">
+      <header
+        ref={headerRef}
+        className={`lr-channel-header${shrunk ? " is-compact" : ""}`}
+      >
         {title}
         {here ? null : hint}
-        {facts && !narrow ? (
+        {facts && !compact ? (
           <p className="voice-header-facts">{facts}</p>
         ) : null}
         <span className="lr-channel-header-spacer" />
@@ -738,19 +764,25 @@ export function VoiceRoom({
             options={[
               {
                 value: "raster",
+                title: compact ? t("room.viewGrid") : undefined,
                 label: (
                   <>
                     <GridIcon size={15} />
-                    {t("room.viewGrid")}
+                    <span className="voice-stage-label">
+                      {t("room.viewGrid")}
+                    </span>
                   </>
                 ),
               },
               {
                 value: "fokus",
+                title: compact ? t("room.viewFocus") : undefined,
                 label: (
                   <>
                     <FocusIcon size={15} />
-                    {t("room.viewFocus")}
+                    <span className="voice-stage-label">
+                      {t("room.viewFocus")}
+                    </span>
                   </>
                 ),
               },
@@ -767,7 +799,7 @@ export function VoiceRoom({
             onClick={() => enterKino(true)}
           >
             <TheaterIcon size={15} />
-            {t("room.cinema")}
+            <span className="voice-stage-label">{t("room.cinema")}</span>
           </button>
         ) : null}
         {actions}
@@ -776,6 +808,11 @@ export function VoiceRoom({
     </>
   );
 }
+
+/** A stage header this wide or narrower shows its view and Kino by their
+ * icons, and the facts under it: the phone's breakpoint, for a stage that
+ * the chat beside it makes as narrow. */
+const COMPACT_HEADER = 640;
 
 /** The element's size in CSS pixels while `active`, followed as it
  * changes; null before the first measure. */
@@ -841,27 +878,4 @@ function useBoxSize<T extends HTMLElement>(
     return () => observer.disconnect();
   }, [active]);
   return [ref, active ? size : null];
-}
-
-/** A dialog has the keys; the workspace's drawers are dialogs too, but
- * open beside the page, not over it. */
-function modalOpen(): boolean {
-  try {
-    return document.querySelector("dialog:modal") !== null;
-  } catch {
-    return false;
-  }
-}
-
-/** A key typed into a field is text, not a shortcut. */
-function typingIn(target: EventTarget | null): boolean {
-  if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement))
-    return false;
-  return (
-    target.isContentEditable ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement ||
-    (target instanceof HTMLInputElement &&
-      !["checkbox", "radio", "range", "button", "submit"].includes(target.type))
-  );
 }
