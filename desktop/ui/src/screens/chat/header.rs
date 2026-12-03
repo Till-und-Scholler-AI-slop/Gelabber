@@ -115,6 +115,23 @@ pub fn show(
     let id = search_id(channel);
     let focused = ui.memory(|m| m.has_focus(id));
     let wide = focused || !search.is_empty();
+    // Over the stage beside the member list the page can be too narrow
+    // for the name, "Chat" and the field: the search is the column's
+    // button then, as the web's at that width (`chat.css`, max-width 800).
+    let narrow = column
+        || match title {
+            Title::VoiceChat {
+                name,
+                column: false,
+            } => {
+                let need = Block::single(ui, name, TITLE, c.text).width()
+                    + 8.0
+                    + Block::single(ui, texts::voice_chat_title(), crate::text::UI, c.muted)
+                        .width();
+                rect.left() + lead + 20.0 + 26.0 + need + 10.0 > right - 200.0
+            }
+            _ => false,
+        };
     // NotificationBell's aria-label: "#allgemein", the voice channel or
     // the person.
     let bell_name = match &title {
@@ -208,6 +225,18 @@ pub fn show(
             Tooltip::new(&texts::header_profile_of(name)).on_hover(&response, Side::Below);
             out.peer_clicked = response.clicked();
         }
+        // Narrow, the open search covers the name, as in the column.
+        Title::VoiceChat { column: false, .. } if narrow && wide => {
+            let x = rect.left() + lead + 20.0;
+            icons::paint(
+                ui.painter(),
+                Icon::Speaker,
+                pos2(x, mid - 9.0),
+                18.0,
+                c.muted,
+            );
+            out.title_right = x + 18.0;
+        }
         // In the stage's place it names the channel as the stage's header
         // did, with "Chat" after it (`.voice-chat-title.is-named`).
         Title::VoiceChat {
@@ -223,11 +252,17 @@ pub fn show(
                 c.muted,
             );
             let chat = Block::single(ui, texts::voice_chat_title(), crate::text::UI, c.muted);
+            // Beside the field, or beside its button where that is narrow.
+            let room = if narrow {
+                right - 34.0 - 10.0 - x - 26.0
+            } else {
+                max_title
+            };
             let mut job = crate::text::job(
                 name,
                 TITLE,
                 c.text,
-                Some((max_title - 8.0 - chat.width()).max(40.0)),
+                Some((room - 8.0 - chat.width()).max(40.0)),
             );
             job.wrap.max_rows = 1;
             job.wrap.break_anywhere = true;
@@ -269,9 +304,9 @@ pub fn show(
         }
     }
 
-    // The search field: 200 wide, 260 while focused or filled. In the
-    // narrow column 34, and up to the title's icon while in use.
-    let width = if column {
+    // The search field: 200 wide, 260 while focused or filled. Where it is
+    // narrow 34, and up to the title's icon while in use.
+    let width = if narrow {
         if wide {
             right - (rect.left() + lead + 20.0 + 18.0 + gap)
         } else {
@@ -281,7 +316,7 @@ pub fn show(
         ui.ctx()
             .animate_value_with_time(id.with("width"), if wide { 260.0 } else { 200.0 }, 0.1)
     };
-    let closed = column && !wide;
+    let closed = narrow && !wide;
     let field = Rect::from_min_size(pos2(right - width, mid - 15.0), vec2(width, 30.0));
     out.search_left = field.left();
     // Clicking the frame focuses the input; Tab reaches only the input.
@@ -300,7 +335,7 @@ pub fn show(
     if focused {
         crate::widgets::field_focus_ring(ui.painter(), field, f.radius, border);
     }
-    let pad = if column { 8.0 } else { 11.0 };
+    let pad = if narrow { 8.0 } else { 11.0 };
     icons::paint(
         ui.painter(),
         Icon::Search,
@@ -324,7 +359,7 @@ pub fn show(
     // surface (#561).
     let filled = focused && !search.is_empty();
     let clear = Rect::from_center_size(pos2(field.right() - 18.5, mid - 0.5), vec2(14.0, 14.0));
-    let input_right = if search.is_empty() && !column {
+    let input_right = if search.is_empty() && !narrow {
         kbd_rect.left()
     } else if filled {
         clear.left() - 4.0
@@ -433,8 +468,8 @@ pub fn show(
         let hint = Block::single(ui, texts::pane_search_placeholder(), SEARCH, c.subtle);
         hint.paint(ui.painter(), pos2(input_left, mid - SEARCH.line_px() / 2.0));
     }
-    // The key hint has no room in the narrow column (`> kbd`).
-    if search.is_empty() && !column {
+    // The key hint has no room in the narrow field (`> kbd`).
+    if search.is_empty() && !narrow {
         ui.painter().rect(
             kbd_rect,
             corner(5.0),

@@ -353,11 +353,37 @@ fn the_chat_over_the_stage_names_the_channel_and_keeps_the_member_list_button() 
     let _config = TempConfig::new("voice-chat-panel-members");
     let api = api(&unread(json!([chat_row(0, 0)])));
     let mut harness = narrow_with_the_chat_open(&api);
+    let title = harness
+        .get_by_role_and_label(Role::Heading, "Wohnzimmer Chat")
+        .rect();
+    // The search makes room for the title, as the web's icon-wide field
+    // at this width (`chat.css`, max-width 800). As a field, its input
+    // starts 35 into it (padding 11, the icon 16, gap 8).
+    let search = harness.get_by_label("Suchen");
+    let field_left = match search.accesskit_node().role() {
+        Role::Button => search.rect().left(),
+        _ => search.rect().left() - 35.0,
+    };
+    assert!(
+        title.right() <= field_left,
+        "the title {title:?} runs under the search from {field_left}"
+    );
+    // Open, the field takes the name's room, as in the column.
+    click_role(&mut harness, Role::Button, "Suchen");
+    wait_for(&mut harness, "the search field", |h| {
+        h.query_by_role_and_label(Role::TextInput, "Suchen")
+            .is_some()
+    });
     assert!(
         harness
             .query_by_role_and_label(Role::Heading, "Wohnzimmer Chat")
-            .is_some()
+            .is_none()
     );
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "the search's button", |h| {
+        h.query_by_role_and_label(Role::Button, "Suchen").is_some()
+    });
+    assert!(chat_open(&harness));
     let close = harness.get_by_label("Chat schließen").rect();
     let members = harness.get_by_label("Mitgliederliste ausblenden").rect();
     assert!(close.right() < members.left());
