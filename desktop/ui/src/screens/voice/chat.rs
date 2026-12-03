@@ -175,6 +175,13 @@ pub fn ask(ctx: &egui::Context, channel: Uuid) {
 /// stage's place, the focus goes back to the header's button, which comes
 /// back with the stage.
 pub fn set_shown(ctx: &egui::Context, plan: Plan, shown: bool) {
+    // In Kino the chat opens once Kino has made way (design review F4):
+    // the page then lays it out as it is without Kino.
+    if shown && super::stage::kino(ctx) {
+        super::stage::set_kino(ctx, false);
+        ask(ctx, plan.channel);
+        return;
+    }
     layout::reset_members_over_chat(ctx);
     let how = if shown { plan.opening } else { plan.layout };
     layout::set_chat_shown(ctx, plan.channel, how, shown);
@@ -493,6 +500,25 @@ mod tests {
         hold_preview(&ctx, false, HOLD * 3.0);
         assert!(preview_at(&ctx, lobby, HOLD * 3.0 + RELEASE_MIN - 0.01).is_some());
         assert!(preview_at(&ctx, lobby, HOLD * 3.0 + RELEASE_MIN).is_none());
+    }
+
+    /// Design review F4: opening the chat in Kino (its preview, C) leaves
+    /// Kino, and the chat opens as the page lays it out without Kino.
+    #[test]
+    fn opening_the_chat_in_kino_leaves_kino() {
+        let ctx = egui::Context::default();
+        let lobby = Uuid::from_u128(1);
+        crate::screens::voice::stage::set_kino(&ctx, true);
+        let plan = Plan {
+            channel: lobby,
+            layout: ChatLayout::Panel,
+            opening: ChatLayout::Panel,
+            offered: true,
+            shown: false,
+        };
+        set_shown(&ctx, plan, true);
+        assert!(!crate::screens::voice::stage::kino(&ctx));
+        assert_eq!(ctx.data(|d| d.get_temp::<Uuid>(ask_id())), Some(lobby));
     }
 
     #[test]
