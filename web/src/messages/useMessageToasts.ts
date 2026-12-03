@@ -161,7 +161,7 @@ export type MessageNoticeDeps = {
   turn: (play: () => void) => void;
   open: (dm: boolean, serverId: string, channelId: string) => void;
   /** A direct message or a mention that is wanted arrived: the moment to
-   * offer notifications once (pwa/notificationOffer.ts). */
+   * offer notifications (pwa/notificationOffer.ts). */
   addressed: () => void;
 };
 

@@ -1,6 +1,6 @@
 // What the browser allows for notifications, for everything that shows or
 // asks for it: the switch and its note in the settings
-// (components/MessageAlertSettings.tsx) and the one-time offer
+// (components/MessageAlertSettings.tsx) and the offer to turn them on
 // (notificationOffer.ts). One store, so an answer given in one place shows in
 // the other at once.
 import { useEffect } from "react";
