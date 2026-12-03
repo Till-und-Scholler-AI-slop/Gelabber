@@ -964,6 +964,9 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                 if let Some(key) = pic.key {
                     video::request_fit(ui, app.call, key, screen, Some(&frame), Fit::Contain, 60);
                 }
+                if !pic.own {
+                    video::received(ui, screen);
+                }
                 video::paint(
                     ui,
                     Id::unique(("fullscreen", pic.id.user, pic.id.kind == Kind::Live)),

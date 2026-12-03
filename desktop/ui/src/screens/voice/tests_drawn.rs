@@ -960,6 +960,164 @@ fn the_large_view_has_the_video_to_itself() {
     assert_eq!(call.video_request(key), None);
 }
 
+/// A grey picture of `key`, as the call delivers one.
+fn show_picture(call: &Call, key: VideoKey) {
+    call.show_frame(
+        key,
+        crate::screens::voice::video::tests::solid(64, 36, 128, 128, 128, 1),
+    );
+}
+
+/// GEL-152: a tile that draws a picture received from someone keeps the
+/// screen on. The own camera is a preview, a tile still waiting shows no
+/// picture, and a Live nobody chose to watch does not play.
+#[test]
+fn a_tile_drawing_a_received_picture_keeps_the_screen_on() {
+    use crate::platform::inhibit;
+    let jonas_live = |watching: bool| {
+        let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+        live.watching = watching;
+        live
+    };
+    for (what, pic, arrived, kept) in [
+        (
+            "a received camera",
+            picture(JONAS, Kind::Camera, "Jonas", false),
+            true,
+            true,
+        ),
+        ("a watched Live", jonas_live(true), true, true),
+        (
+            "the own camera",
+            picture(LENA, Kind::Camera, "Lena (du)", true),
+            true,
+            false,
+        ),
+        ("the own Live", own_live(), true, false),
+        (
+            "a camera without a picture yet",
+            picture(JONAS, Kind::Camera, "Jonas", false),
+            false,
+            false,
+        ),
+        ("a Live not watched", jonas_live(false), true, false),
+    ] {
+        let (client, call) = offline();
+        call.set_state(in_sofa(MicStatus::Live));
+        if arrived && let Some(key) = pic.key {
+            show_picture(&call, key);
+        }
+        let owner = person(pic.id.user, "Jonas", pic.own);
+        let mut h = harness(client, call, move |ui, app| {
+            tile::picture(
+                ui,
+                app,
+                stage_rect(),
+                &pic,
+                Some(&owner),
+                tile::Place::Grid,
+                false,
+                false,
+                1.0,
+                None,
+            );
+        });
+        h.run_steps(2);
+        assert_eq!(inhibit::watching(&h.ctx).last().is_some(), kept, "{what}");
+    }
+}
+
+/// Closed to the tray, the window still runs its passes and draws the
+/// stage; a Live there is heard, not watched, and the screen may go dark.
+#[test]
+fn a_tile_of_a_window_in_the_tray_leaves_the_screen_alone() {
+    use crate::platform::inhibit;
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+    live.watching = true;
+    show_picture(&call, live.key.expect("a Live's picture"));
+    let jonas = person(JONAS, "Jonas", false);
+    let mut h = harness(client, call, move |ui, app| {
+        tile::picture(
+            ui,
+            app,
+            stage_rect(),
+            &live,
+            Some(&jonas),
+            tile::Place::Grid,
+            false,
+            false,
+            1.0,
+            None,
+        );
+    });
+    let watching = inhibit::watching(&h.ctx);
+    // On screen so far: the harness has drawn it once.
+    let shown = watching.last();
+    assert!(shown.is_some(), "on screen");
+    inhibit::in_tray(&h.ctx, true);
+    h.run_steps(2);
+    assert_eq!(watching.last(), shown, "in the tray");
+    // Opened from the tray again, the same tile counts.
+    inhibit::in_tray(&h.ctx, false);
+    h.run_steps(2);
+    assert_ne!(watching.last(), shown, "shown again");
+}
+
+/// ... and so does the large view, which has the picture to itself.
+#[test]
+fn the_large_view_of_a_received_picture_keeps_the_screen_on() {
+    use crate::platform::inhibit;
+    use crate::screens::voice::{page as room_page, session};
+    for (own, kept) in [(false, true), (true, false)] {
+        let mut state = super::joined();
+        let key = VideoKey(7);
+        let user = if own {
+            state.camera = true;
+            state.participants[0].camera = Some(key);
+            LENA
+        } else {
+            state.participants[1].camera = Some(key);
+            JONAS
+        };
+        let room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
+        let (client, call) = offline();
+        call.set_state(state);
+        show_picture(&call, key);
+        let mut h = harness(client, call, move |ui, app| {
+            let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(744.0, 744.0));
+            room_page::draw(ui, app, &room, rect);
+        });
+        room_page::open_fullscreen(
+            &h.ctx,
+            PicId {
+                user,
+                kind: Kind::Camera,
+            },
+        );
+        h.run_steps(2);
+        assert_eq!(
+            inhibit::watching(&h.ctx).last().is_some(),
+            kept,
+            "own: {own}"
+        );
+    }
+}
+
+/// An audio call: people on the stage, no picture, and the screen is the
+/// system's to blank.
+#[test]
+fn a_call_without_a_picture_leaves_the_screen_alone() {
+    use crate::platform::inhibit;
+    use crate::screens::voice::session;
+    let state = super::joined();
+    let room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
+    let h = page(state, room);
+    h.get_by_label("Profil von Jonas");
+    assert_eq!(inhibit::watching(&h.ctx).last(), None);
+}
+
 /// A picture that never came: a watched Live offers "Neu laden" (watch it
 /// again); a camera does not, as nothing would ask for it anew.
 #[test]
