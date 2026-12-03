@@ -388,6 +388,52 @@ Shown only when the mention/DM count > 0 (plain unread shows only the pill, no d
 | Text | count, `"99+"` when > 99 |
 | Appear animation | scale .5→1 + opacity 0→1, 180ms ease-enter, only when it appears while visible (`index.css:894-902`) |
 
+### 4.6a Call marker (GEL-173, `ServerRail.tsx` `useTileInfo`, `index.css` `.server-tile-call`)
+
+Someone sits in one of the server's voice channels (`railMarker`, `voice/railCalls.ts`;
+native `rail_marker` in `screens/shell/rail.rs`). It takes the tile's upper corner; the
+count keeps the lower one.
+
+| Property | Value |
+|---|---|
+| Position | absolute, right −5px, top −5px of the 44px tile |
+| Size | 18×18 circle, the count's size; Live 22×18, radius `--lr-radius-small` (the LIVE tag's shape) |
+| Ring | `box-shadow: 0 0 0 2px --lr-rail`, as the count's |
+| Glyph | 13px; speaker, or the on-air sign for a Live |
+| Others' call | bg `--lr-muted`, glyph `--lr-rail` |
+| Own call (this device sits there) | bg `--lr-online`, glyph `--lr-rail`; the channel list marks the own call in the same green |
+| Live (wins over the own call) | bg `--lr-live`, glyph `--lr-on-live` |
+| Muted server | faded with the tile (opacity 0.6) |
+| Blocked server | none |
+| Ink contrast over the built-in themes | muted vs rail ≥ 4.5:1, online vs rail ≥ 3.7:1, on-live vs live ≥ 4.7:1 |
+
+The keyboard focus ring is drawn under the marker and the count: their rail-coloured rings
+cut it, not the other way round.
+
+### 4.6b Edge bands (GEL-173, `ServerRail.tsx` `ServerList`, `index.css` `.server-rail-edge`, `.server-rail-jump`)
+
+A server with a mention or a Live that scrolled out of view (`outOfView`,
+`components/railEdges.ts`: a tile is out of view once its middle is) gets a button in a band
+at that edge of the list: under the DM line above it, over the foot's line below it. The
+band takes its room from the list, so it lies on no tile; when the upper band comes or goes,
+the list scrolls by its height and the tiles stay put, except during a scroll a band's button
+started.
+
+| Property | Value |
+|---|---|
+| Band | flex column, centred, gap 4px, padding 4px 0: 26px for one button, 48px for two |
+| Order | a Live first, then the mention (the call comes first, as in the tooltip) |
+| Button face | height 18, min-width 32, max-width 44 (a tile), padding 0 6px, radius full, `--lr-shadow-1` |
+| Content | a 12px down arrow (turned 180° above), 1px gap, then `@` in `700 11px / 1` or the 13px on-air sign |
+| Mention | bg `--lr-accent`, ink `--lr-accent-ink` (the count's colours) |
+| Live | bg `--lr-live`, ink `--lr-on-live` |
+| Hover | `filter: brightness(1.08)` |
+| Focus | `0 0 0 2px --lr-rail, 0 0 0 4px --lr-focus` around the face |
+| Enter | opacity 0→1 and 4px towards its edge → 0, `--lr-dur` `--lr-ease-enter` |
+| Coarse pointer | the button grows to 44×44 around the face; the band's gap and padding go |
+| Click | scrolls the nearest such server to the middle (at once under reduced motion); a keyboard press moves the focus to that tile |
+| Accessible name | "3 Erwähnungen weiter unten", "Mehr als 99 Erwähnungen weiter oben" (the counts on that side summed), "Live weiter oben / unten" |
+
 ### 4.7 Tooltip beside a tile (`ServerRail.tsx:258-353`, `index.css:575-609`, `components/tooltipTiming.ts:6-11`)
 
 | Property | Value |
@@ -395,7 +441,10 @@ Shown only when the mention/DM count > 0 (plain unread shows only the pill, no d
 | Anchor | left = tile right edge + 12px, vertical centre = tile centre |
 | Box | max-width 260, padding 7px 10px, flex column gap 2px, border 1px `--lr-border`, radius `--lr-radius-sm` 5px, bg `--lr-elevated`, shadow `--lr-shadow-1`, z above everything |
 | Line 1 | server name, `--lr-type-ui` with weight 600, colour `--lr-text`, wraps anywhere |
-| Line 2 (optional) | `--lr-type-meta`, `--lr-muted`; text: `"<n> Erwähnung"` (n=1) / `"<n> Erwähnungen"` / `"Mehr als 99 Erwähnungen"`; else `"Ungelesene Nachrichten"`; else `"Stummgeschaltet"`; else none (`ServerRail.tsx:390-397`) |
+| Call lines (GEL-173, optional) | one per occupied voice channel, at most two: `--lr-type-meta` in `--lr-text`, flex with a 6px gap after a 13px speaker in `--lr-muted`, or after the LIVE tag (`.channel-row-live`) for a channel with a Live. Text `"Sofa: Jonas, Mira +2"` (up to three names, sorted as the sidebar); with a Live who is live first: `"Jonas ist live in Sofa, mit Mira +2"`, `"Du bist live in Sofa"` |
+| More calls (optional) | `"+1 weiterer Sprachkanal"`, muted |
+| Unread line (optional) | `--lr-type-meta`, `--lr-muted`; text: `"<n> Erwähnung"` (n=1) / `"<n> Erwähnungen"` / `"Mehr als 99 Erwähnungen"`; else `"Ungelesene Nachrichten"`; else `"Stummgeschaltet"`; else none |
+| Target line (last) | where a click leads, the quietest line: `--lr-type-meta` in `--lr-subtle`; `"Öffnet die Übersicht"`, `"Öffnet #allgemein"`, `"Öffnet den Sprachkanal Kino"`, `"Öffnet den zuletzt geöffneten Kanal"` |
 | Timing | first hover waits 200ms; leaving keeps it 80ms; next tile within 400ms shows at once and the tip just moves |
 | Enter animation | opacity 0→1, translateX 8→12px, 120ms ease-enter |
 | Home button | no custom tooltip, only native title "Direktnachrichten" |
@@ -798,7 +847,8 @@ The file has 49 icons (`Icons.tsx:21-460`); the rest belong to other areas.
 |---|---|
 | Skip link (`AppShell.tsx:77`) | Zum Inhalt springen |
 | Rail | Server (nav label), Direktnachrichten, Server hinzufügen, Entdecken (v0.10, §4.10) |
-| Rail tooltip | `<n> Erwähnung`, `<n> Erwähnungen`, Mehr als 99 Erwähnungen, Ungelesene Nachrichten, Stummgeschaltet |
+| Rail tooltip | `<n> Erwähnung`, `<n> Erwähnungen`, Mehr als 99 Erwähnungen, Ungelesene Nachrichten, Stummgeschaltet, `<Kanal>: <Namen>`, `<Namen> +<n>`, 1 Person, `<n> Personen`, `<Name> ist live in <Kanal>, mit <Namen>`, `+<n> weiterer Sprachkanal` / `weitere Sprachkanäle`, Öffnet die Übersicht, `Öffnet #<Kanal>`, `Öffnet den Sprachkanal <Kanal>`, Öffnet den zuletzt geöffneten Kanal |
+| Rail marker and bands (a11y) | Sprachkanal belegt, Du bist hier im Sprachkanal, Live im Sprachkanal, `<n> Erwähnung(en) weiter oben / unten`, Mehr als 99 Erwähnungen weiter oben / unten, Live weiter oben / unten |
 | Unread a11y | `<n> Benachrichtigungen`, Mehr als 99 Benachrichtigungen, Ungelesene Nachrichten |
 | Sidebar header | `Menü für <Server>`, Stummgeschaltet, (stummgeschaltet), Einladen |
 | Server menu | Einladen, Benachrichtigungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder |

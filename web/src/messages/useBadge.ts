@@ -53,8 +53,9 @@ export function useBadges(): ReadonlyMap<string, Badge> {
   );
 }
 
-/** The servers where a mention waits (notifyLevel.ts `mentionedServers`). */
-export function useMentionedServers(): ReadonlySet<string> {
+/** The servers where a mention waits, with their count (notifyLevel.ts
+ * `mentionedServers`). */
+export function useMentionedServers(): ReadonlyMap<string, number> {
   const reading = useReadingChannel();
   const now = useMuteClock();
   const { data } = useReadState();

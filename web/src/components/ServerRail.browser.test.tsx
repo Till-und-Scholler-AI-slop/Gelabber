@@ -64,6 +64,7 @@ import { scopeGeneration } from "../auth/scope.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceSnap, resetVoiceRoster } from "../voice/roster.ts";
+import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { ServerList, UnreadDms } from "./ServerRail.tsx";
 
 const created_at = "2026-11-23T00:00:00Z";
@@ -123,9 +124,8 @@ const LAYOUT = `
   .server-tile { position: relative; display: inline-flex; width: 44px; height: 44px; }
   .relative { position: relative; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .server-rail-mention { position: absolute; left: 0; }
-  .server-rail-mention.is-above { top: 4px; }
-  .server-rail-mention.is-below { bottom: 4px; }
+  .server-rail-edge { display: flex; flex-direction: column; flex-shrink: 0; align-items: center; gap: 4px; padding-block: 4px; }
+  .server-rail-jump-face { display: inline-flex; height: 18px; }
 `;
 
 let client: QueryClient;
@@ -147,10 +147,14 @@ const tile = (name: string) =>
   document.querySelector<HTMLElement>(`a[aria-label="${name}"]`);
 const marker = (name: string) =>
   tile(name)?.querySelector("[data-call]")?.getAttribute("data-call") ?? null;
-/** The tooltip's lines, top to bottom; none while it is not shown. */
+/** The tooltip's lines, top to bottom; none while it is not shown. A
+ * call's line says what leads it: "[Live]" or "[Sprecher]". */
 const tipLines = () =>
   [...(document.querySelector(".server-tile-tip")?.children ?? [])].map(
-    (line) => line.textContent,
+    (line) =>
+      line.classList.contains("server-tile-tip-call")
+        ? `${line.querySelector(".server-tile-tip-live") ? "[Live]" : line.querySelector("svg") ? "[Sprecher]" : "[?]"} ${line.lastElementChild?.textContent}`
+        : line.textContent,
   );
 /** What a screen reader is told about a tile beyond its name. */
 const described = (name: string) =>
@@ -168,6 +172,7 @@ beforeEach(() => {
   fixture.details = {};
   fixture.asked = [];
   resetVoiceRoster();
+  useVoice.setState({ ...IDLE_VOICE });
   useLastChannel.setState({ byUser: {} });
 });
 afterEach(() => vi.useRealTimers());
@@ -193,6 +198,32 @@ describe("a server tile on the rail", () => {
     await expect.poll(() => marker("Wohnzimmer")).toBeNull();
   });
 
+  it("marks the own call apart from others' calls, and a Live above both", async () => {
+    cache(detail(wohnzimmer, [["sofa", "Sofa", "voice"]]));
+    applyVoiceSnap(wohnzimmer.id, [
+      { u: "me", c: "sofa" },
+      { u: "ada", c: "sofa" },
+    ]);
+    applyVoiceSnap(spieleabend.id, [{ u: "bo", c: "kino" }]);
+    useVoice.setState({
+      status: "joined",
+      serverId: wohnzimmer.id,
+      channelId: "sofa",
+    });
+    await mount(
+      <ServerList servers={[wohnzimmer, spieleabend]} activeId={undefined} />,
+    );
+    await expect.poll(() => marker("Wohnzimmer")).toBe("own");
+    expect(marker("Spieleabend")).toBe("voice");
+    expect(described("Wohnzimmer")).toMatch(/^Du bist hier im Sprachkanal\. /);
+    // Someone there goes live: the Live outranks the own call.
+    applyVoiceSnap(wohnzimmer.id, [
+      { u: "me", c: "sofa" },
+      { u: "ada", c: "sofa", s: true, ls: 1 },
+    ]);
+    await expect.poll(() => marker("Wohnzimmer")).toBe("live");
+  });
+
   it("names the channel with up to three people in its tooltip, and where the click leads", async () => {
     cache(
       detail(wohnzimmer, [
@@ -206,7 +237,10 @@ describe("a server tile on the rail", () => {
       wohnzimmer.id,
       PEOPLE.map((name) => ({ u: name.toLowerCase(), c: "sofa" })),
     );
-    applyVoiceSnap(spieleabend.id, [{ u: "ada", c: "kino", s: true, ls: 1 }]);
+    applyVoiceSnap(spieleabend.id, [
+      { u: "bo", c: "kino" },
+      { u: "ada", c: "kino", s: true, ls: 1 },
+    ]);
     const last = useLastChannel.getState().remember;
     // Remembered, but someone is in voice there: the overview shows who.
     last("me", wohnzimmer.id, "allgemein");
@@ -224,22 +258,28 @@ describe("a server tile on the rail", () => {
     expect(document.activeElement).toBe(tile("Wohnzimmer"));
     expect(tipLines()).toEqual([
       "Wohnzimmer",
-      "Sofa: Ada, Bo, Cy +2",
+      "[Sprecher] Sofa: Ada, Bo, Cy +2",
       "Öffnet die Übersicht",
     ]);
+    // The call in the text colour, where the click leads the quietest
+    // (index.css; the rail's tests run without it).
+    expect(
+      document.querySelector(".server-tile-tip")?.lastElementChild?.className,
+    ).toBe("server-tile-tip-target");
     expect(tile("Wohnzimmer")?.dataset.to).toBe("/s/$serverId");
     expect(described("Wohnzimmer")).toBe(
       "Sprachkanal belegt. Sofa: Ada, Bo, Cy +2. Öffnet die Übersicht",
     );
 
     await userEvent.keyboard("{ArrowDown}");
+    // Who is live comes first.
     expect(tipLines()).toEqual([
       "Spieleabend",
-      "Live · Kino: Ada",
+      "[Live] Ada ist live in Kino, mit Bo",
       "Öffnet die Übersicht",
     ]);
     expect(described("Spieleabend")).toBe(
-      "Live im Sprachkanal. Live · Kino: Ada. Öffnet die Übersicht",
+      "Live im Sprachkanal. Ada ist live in Kino, mit Bo. Öffnet die Übersicht",
     );
 
     await userEvent.keyboard("{ArrowDown}");
@@ -307,26 +347,31 @@ describe("a server tile on the rail", () => {
   });
 });
 
-describe("a mention on a server outside the visible part of the rail", () => {
+describe("a mention or a Live on a server outside the visible part of the rail", () => {
   const many = Array.from({ length: 12 }, (_, index) =>
     server(`s-${index}`, `Server ${index}`),
   );
-  const mention = (serverId: string): ReadState =>
+  const mention = (serverId: string, count = 1): ReadState =>
     ({
       channel_id: `c-${serverId}`,
       server_id: serverId,
-      unread_count: 1,
-      mention_count: 1,
+      unread_count: count,
+      mention_count: count,
     }) as ReadState;
+  /** The edge's button for mentions, by its direction. */
   const pill = (edge: "oben" | "unten") =>
     document.querySelector<HTMLElement>(
-      `button[aria-label="Neue Erwähnung weiter ${edge}"]`,
+      `.server-rail-jump.is-mention[data-edge="${edge === "oben" ? "above" : "below"}"]`,
     );
+  const livePill = (edge: "oben" | "unten") =>
+    document.querySelector<HTMLElement>(
+      `button[aria-label="Live weiter ${edge}"]`,
+    );
+  const scroller = () =>
+    document.querySelector<HTMLElement>(".server-rail-scroll")!;
   const inView = (name: string) => {
     const box = tile(name)?.getBoundingClientRect();
-    const frame = document
-      .querySelector(".server-rail-scroll")
-      ?.getBoundingClientRect();
+    const frame = scroller().getBoundingClientRect();
     return Boolean(
       box && frame && box.top >= frame.top && box.bottom <= frame.bottom,
     );
@@ -353,22 +398,75 @@ describe("a mention on a server outside the visible part of the rail", () => {
   });
 
   it("shows a pill at the bottom edge, and a click scrolls to the server", async () => {
-    fixture.rows = [mention("s-1"), mention("s-10")];
+    fixture.rows = [mention("s-1"), mention("s-10", 2), mention("s-11")];
     await mount(<ServerList servers={many} activeId={undefined} />, 240);
-    // Server 1 is in view: only the one below is pointed at.
-    await expect.poll(() => pill("unten")?.textContent).toBe("Neue Erwähnung");
+    // Server 1 is in view: only those below are pointed at, by an arrow
+    // and "@"; the name says how many and where.
+    await expect.poll(() => pill("unten")?.textContent).toBe("@");
+    expect(pill("unten")?.getAttribute("aria-label")).toBe(
+      "3 Erwähnungen weiter unten",
+    );
+    expect(pill("unten")?.querySelector("svg")).not.toBeNull();
     expect(pill("oben")).toBeNull();
     expect(inView("Server 10")).toBe(false);
 
     await userEvent.click(pill("unten")!);
     await expect.poll(() => inView("Server 10")).toBe(true);
-    await expect.poll(() => pill("unten")).toBeNull();
     // Server 1 scrolled away meanwhile: it is the one above now.
-    await expect.poll(() => pill("oben")?.textContent).toBe("Neue Erwähnung");
+    await expect
+      .poll(() => pill("oben")?.getAttribute("aria-label"))
+      .toBe("1 Erwähnung weiter oben");
 
     await userEvent.click(pill("oben")!);
     await expect.poll(() => inView("Server 1")).toBe(true);
     await expect.poll(() => pill("oben")).toBeNull();
+  });
+
+  it("puts the pills in a band of their own, on no tile", async () => {
+    fixture.rows = [mention("s-0"), mention("s-11")];
+    applyVoiceSnap("s-10", [{ u: "ada", c: "sofa", s: true, ls: 1 }]);
+    await mount(<ServerList servers={many} activeId={undefined} />, 240);
+    await expect.poll(() => livePill("unten")).not.toBeNull();
+    const below = document.querySelector(".server-rail-edge.is-below")!;
+    // A Live first, then the mention.
+    expect(
+      [...below.querySelectorAll("button")].map((button) =>
+        button.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Live weiter unten", "1 Erwähnung weiter unten"]);
+    expect(below.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      scroller().getBoundingClientRect().bottom,
+    );
+
+    // Scrolled on: Server 0 leaves at the top, and its band comes there.
+    const list = scroller();
+    list.scrollTop = 90;
+    await expect.poll(() => pill("oben")).not.toBeNull();
+    const above = document.querySelector<HTMLElement>(
+      ".server-rail-edge.is-above",
+    )!;
+    expect(above.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      list.getBoundingClientRect().top,
+    );
+    // The band took its room from the list's top, and the list scrolled
+    // by as much: the tiles stayed where they were.
+    expect(list.scrollTop).toBe(90 + above.offsetHeight);
+  });
+
+  it("points at a Live out of view in the Live colour, and leads there", async () => {
+    applyVoiceSnap("s-11", [{ u: "ada", c: "sofa", s: true, ls: 1 }]);
+    await mount(<ServerList servers={many} activeId={undefined} />, 240);
+    await expect.poll(() => livePill("unten")).not.toBeNull();
+    expect(pill("unten")).toBeNull();
+    // A call without a Live gets none.
+    applyVoiceSnap("s-11", [{ u: "ada", c: "sofa" }]);
+    await expect.poll(() => livePill("unten")).toBeNull();
+    applyVoiceSnap("s-11", [{ u: "ada", c: "sofa", s: true, ls: 1 }]);
+    await expect.poll(() => livePill("unten")).not.toBeNull();
+
+    await userEvent.click(livePill("unten")!);
+    await expect.poll(() => inView("Server 11")).toBe(true);
+    await expect.poll(() => livePill("unten")).toBeNull();
   });
 
   it("shows none for unread messages without a mention", async () => {

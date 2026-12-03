@@ -62,6 +62,18 @@ describe("a server's calls on its rail tile", () => {
       ),
     ).toBe("voice");
   });
+
+  it("mark the own call apart from others', and a Live above both", () => {
+    const calls = railCalls({ ada: seat("lounge") }, {});
+    expect(railMarker(calls, true)).toBe("own");
+    expect(railMarker([], true)).toBe("own");
+    expect(
+      railMarker(
+        railCalls({ ada: seat("lounge") }, { lounge: { ada: { s: true } } }),
+        true,
+      ),
+    ).toBe("live");
+  });
 });
 
 describe("the tooltip's lines for a server's calls", () => {
@@ -80,6 +92,8 @@ describe("the tooltip's lines for a server's calls", () => {
       lines: [
         {
           channel: "Lounge",
+          liveNames: [],
+          self: false,
           names: ["Ada", "Bo", "Cy"],
           more: 2,
           live: false,
@@ -92,7 +106,14 @@ describe("the tooltip's lines for a server's calls", () => {
   it("have no '+n' while everyone fits", () => {
     const calls = railCalls({ bo: seat("lounge"), ada: seat("lounge") }, {});
     expect(railCallLines(calls, detail).lines).toEqual([
-      { channel: "Lounge", names: ["Ada", "Bo"], more: 0, live: false },
+      {
+        channel: "Lounge",
+        liveNames: [],
+        self: false,
+        names: ["Ada", "Bo"],
+        more: 0,
+        live: false,
+      },
     ]);
   });
 
@@ -117,8 +138,56 @@ describe("the tooltip's lines for a server's calls", () => {
     expect(railCallLines(calls, undefined)).toEqual({ lines: [], more: 0 });
     // The hidden channel has no line; the unknown person is only counted.
     expect(railCallLines(calls, detail)).toEqual({
-      lines: [{ channel: "Lounge", names: ["Ada"], more: 1, live: false }],
+      lines: [
+        {
+          channel: "Lounge",
+          liveNames: [],
+          self: false,
+          names: ["Ada"],
+          more: 1,
+          live: false,
+        },
+      ],
       more: 0,
     });
+  });
+
+  it("name who is live first, before the others", () => {
+    const calls = railCalls(
+      {
+        ada: seat("lounge"),
+        bo: seat("lounge"),
+        eve: seat("lounge"),
+        dee: seat("lounge"),
+      },
+      { lounge: { eve: { s: true } } },
+    );
+    expect(railCallLines(calls, detail).lines).toEqual([
+      {
+        channel: "Lounge",
+        liveNames: ["Eve"],
+        self: false,
+        names: ["Ada", "Bo"],
+        more: 1,
+        live: true,
+      },
+    ]);
+  });
+
+  it("call the viewer 'Du' when they are live themselves", () => {
+    const calls = railCalls(
+      { ada: seat("lounge"), bo: seat("lounge") },
+      { lounge: { bo: { s: true } } },
+    );
+    expect(railCallLines(calls, detail, "bo").lines).toEqual([
+      {
+        channel: "Lounge",
+        liveNames: ["Du"],
+        self: true,
+        names: ["Ada"],
+        more: 0,
+        live: true,
+      },
+    ]);
   });
 });

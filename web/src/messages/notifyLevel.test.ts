@@ -142,7 +142,7 @@ describe("notification levels", () => {
 });
 
 describe("servers where a mention waits", () => {
-  it("are those with a counted mention, not with plain unread messages", () => {
+  it("are those with a counted mention, with their count, not with plain unread messages", () => {
     const rows = [
       channel({ channel_id: "a", server_id: "quiet" }),
       channel({ channel_id: "b", server_id: "asked", mention_count: 1 }),
@@ -150,7 +150,7 @@ describe("servers where a mention waits", () => {
       // A direct message has a number too, but is no server.
       dm(),
     ];
-    expect([...mentionedServers(rows, null, NOW)]).toEqual(["asked"]);
+    expect(mentionedServers(rows, null, NOW)).toEqual(new Map([["asked", 3]]));
   });
 
   it("leave out the channel being read and one set to nothing", () => {
@@ -164,7 +164,7 @@ describe("servers where a mention waits", () => {
       }),
     ];
     expect(mentionedServers(rows, "open", NOW).size).toBe(0);
-    expect([...mentionedServers(rows, null, NOW)]).toEqual(["here"]);
+    expect(mentionedServers(rows, null, NOW)).toEqual(new Map([["here", 1]]));
   });
 });
 
