@@ -2656,6 +2656,122 @@ mod page_tests {
         wait_for_label(&mut harness, "Ältere");
     }
 
+    /// The read position is two pages back: 120 messages, read up to the
+    /// 30th. `page` answers the second request for messages and later ones
+    /// (0 = the newest page, which always comes).
+    fn long_history(
+        page: impl Fn(usize, fn(std::ops::RangeInclusive<i64>) -> Reply) -> Reply
+        + Send
+        + Sync
+        + 'static,
+    ) -> FakeApi {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        fn id(n: i64) -> String {
+            format!("00000000-0000-4000-8000-{n:012}")
+        }
+        fn time(n: i64) -> String {
+            format!("2026-11-05T{:02}:{:02}:00Z", 14 + n / 60, n % 60)
+        }
+        fn rows(range: std::ops::RangeInclusive<i64>) -> Reply {
+            let has_more = *range.start() > 1;
+            let page: Vec<_> = range
+                .map(|n| {
+                    let mut message = history_message(0, &format!("Nachricht {n}"));
+                    message["id"] = json!(id(n));
+                    message["created_at"] = json!(time(n));
+                    message["created_order"] = json!(n);
+                    message
+                })
+                .collect();
+            Reply::json(json!({"messages": page, "has_more": has_more}))
+        }
+        let pages = std::sync::atomic::AtomicUsize::new(0);
+        FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                match pages.fetch_add(1, std::sync::atomic::Ordering::AcqRel) {
+                    0 => Some(rows(71..=120)),
+                    n => Some(page(n, rows)),
+                }
+            }
+            ("GET", "/messages/unread") => Some(Reply::json(json!([{
+                "channel_id": ALLGEMEIN, "server_id": HOME,
+                "read_message_id": id(30), "read_at": time(30), "read_order": 30,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 120,
+                "unread_count": 90, "mention_count": 0,
+            }]))),
+            _ => workspace(method, path),
+        })
+    }
+
+    /// How often the API was asked for messages.
+    fn message_pages(api: &FakeApi) -> usize {
+        let get = format!("GET /channels/{}/messages", crate::app::testkit::ALLGEMEIN);
+        api.seen.lock().iter().filter(|s| **s == get).count()
+    }
+
+    #[test]
+    fn the_new_divider_waits_for_the_read_position() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("unread-seek");
+        let api = long_history(|n, rows| if n == 1 { rows(21..=70) } else { rows(1..=20) });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Neue Nachrichten");
+        harness.run_steps(4);
+        let rect = |label: &str| harness.get_by_label(label).rect();
+        let divider = rect("Neue Nachrichten");
+        assert!(divider.top() >= rect("Nachricht 30").bottom());
+        assert!(divider.bottom() <= rect("Nachricht 31").top());
+        harness.get_by_label("Springen");
+        assert!(harness.query_by_label("Nachricht 120").is_none());
+        let read = format!("PUT /channels/{ALLGEMEIN}/read");
+        assert!(!api.seen.lock().contains(&read));
+        assert!(message_pages(&api) >= 2);
+    }
+
+    #[test]
+    fn the_search_for_the_read_position_ends_with_a_failed_page() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("unread-seek-failed");
+        let api = long_history(|_, _| Reply::error(503, "internal"));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut harness, "the older page", |_| message_pages(&api) >= 2);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        harness.run_steps(4);
+        assert!(harness.query_by_label("Neue Nachrichten").is_none());
+        harness.get_by_label("Nachricht 120");
+    }
+
+    /// Whoever sends a message while older pages load stays at the end.
+    #[test]
+    fn going_to_the_latest_messages_ends_the_search_for_the_read_position() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("unread-seek-latest");
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = parking_lot::Mutex::new(held);
+        let api = long_history(move |n, rows| {
+            if n == 1 {
+                // Until the test lets go.
+                let _ = held.lock().recv();
+                rows(21..=70)
+            } else {
+                rows(1..=20)
+            }
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut harness, "the older page", |_| message_pages(&api) >= 2);
+        super::chat_state(&harness.ctx)
+            .lock()
+            .panes
+            .get_mut(&ALLGEMEIN.parse().expect("id"))
+            .expect("the pane")
+            .to_latest = true;
+        harness.run_steps(2);
+        drop(release);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        harness.get_by_label("Nachricht 120");
+        assert!(harness.query_by_label("Neue Nachrichten").is_none());
+    }
+
     /// A failed older page says so above the first row, not over its day.
     #[test]
     fn a_failed_older_page_leaves_room_for_the_first_row() {
