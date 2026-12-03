@@ -19,6 +19,8 @@ use crate::setup::Launcher;
 
 /// The voice channel "Wohnzimmer" of the stand-in's server.
 const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
+/// A second voice channel, "Werkstatt", where a test adds it.
+const WORKSHOP: &str = "00000000-0000-4000-8000-0000000000c5";
 const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
 
 type H = Harness<'static, Launcher>;
@@ -45,8 +47,12 @@ fn unread(rows: Value) -> Unread {
 /// `rows`, the chat holds one message of Jonas, and reading it empties
 /// the list's counts.
 fn api(rows: &Unread) -> FakeApi {
+    FakeApi::with_gateway(true, replies(rows))
+}
+
+fn replies(rows: &Unread) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
     let rows = rows.clone();
-    FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+    move |method, path, _| match (method, path) {
         ("GET", "/messages/unread") => Some(Reply::json(rows.lock().clone())),
         ("GET", p) if p == format!("/channels/{LOUNGE}/messages") => Some(Reply::json(json!({
             "messages": [{
@@ -74,7 +80,7 @@ fn api(rows: &Unread) -> FakeApi {
             }
             Some(reply)
         }
-    })
+    }
 }
 
 /// The voice channel's page, with the stage's header drawn.
@@ -285,6 +291,94 @@ fn on_a_narrow_page_the_chat_takes_the_stages_place() {
     harness.run_steps(2);
     assert!(!chat_open(&harness));
     assert_eq!(focused_label(&harness).as_deref(), Some("Chat"));
+}
+
+/// The page's own path, as the app has it.
+fn path(harness: &mut H) -> String {
+    harness
+        .state_mut()
+        .app()
+        .expect("the app")
+        .nav()
+        .route()
+        .path()
+}
+
+/// The narrow window (a page of 464) with the chat over the stage of
+/// "Wohnzimmer".
+fn narrow_with_the_chat_open(api: &FakeApi) -> H {
+    let mut harness = open(api);
+    harness.set_size(egui::vec2(1000.0, 800.0));
+    harness.run_steps(2);
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    assert!(button(&harness).is_none(), "the chat covers the stage");
+    harness
+}
+
+#[test]
+fn the_chat_over_the_stage_closes_when_the_page_is_left() {
+    let _config = TempConfig::new("voice-chat-panel-left");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = narrow_with_the_chat_open(&api);
+    let lounge = path(&mut harness);
+
+    click(&mut harness, "musik");
+    wait_for_label(&mut harness, "Nachricht an #musik");
+    assert!(harness.state_mut().app().expect("the app").back());
+    wait_for(&mut harness, "the voice channel's page", |h| {
+        h.query_by_label("Mitgliederliste ausblenden").is_some()
+            || h.query_by_label("Mitgliederliste einblenden").is_some()
+    });
+    wait_until_idle(&mut harness);
+    assert_eq!(path(&mut harness), lounge);
+    // Back on its stage, with the button that opens the chat.
+    assert!(button(&harness).is_some());
+    assert!(!chat_open(&harness));
+}
+
+#[test]
+fn the_chat_over_the_stage_closes_when_another_voice_channel_is_opened() {
+    let _config = TempConfig::new("voice-chat-panel-other");
+    let mut workshop_row = chat_row(0, 0);
+    workshop_row["channel_id"] = WORKSHOP.into();
+    let inner = replies(&unread(json!([chat_row(0, 0), workshop_row])));
+    let api = FakeApi::with_gateway(true, move |method, path, body| {
+        let mut reply = inner(method, path, body)?;
+        if method == "GET" && path == format!("/servers/{HOME}") {
+            let channels = reply.body["channels"].as_array_mut().expect("channels");
+            let mut workshop = channels
+                .iter()
+                .find(|c| c["id"] == LOUNGE)
+                .expect("the voice channel")
+                .clone();
+            workshop["id"] = WORKSHOP.into();
+            workshop["name"] = "Werkstatt".into();
+            channels.push(workshop);
+        }
+        Some(reply)
+    });
+    let mut harness = narrow_with_the_chat_open(&api);
+    let lounge = path(&mut harness);
+
+    // From one stage to the next the page never shows anything else.
+    let workshop = format!("/s/{HOME}/c/{WORKSHOP}");
+    let app = harness.state_mut().app().expect("the app");
+    app.navigate(&workshop);
+    wait_for(&mut harness, "the other voice channel's stage", |h| {
+        button(h).is_some()
+    });
+    wait_until_idle(&mut harness);
+    assert_eq!(path(&mut harness), workshop);
+    assert!(harness.query_by_label("Nachricht an Werkstatt").is_none());
+
+    assert!(harness.state_mut().app().expect("the app").back());
+    wait_until_idle(&mut harness);
+    harness.run_steps(4);
+    assert_eq!(path(&mut harness), lounge);
+    assert!(button(&harness).is_some());
+    assert!(!chat_open(&harness));
 }
 
 #[test]

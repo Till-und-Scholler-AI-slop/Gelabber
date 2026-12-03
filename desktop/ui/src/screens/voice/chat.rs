@@ -57,6 +57,7 @@ fn shown(offered: bool, kino: bool, open: bool) -> bool {
 /// the result for the header's button and the toasts. A chat that was
 /// asked for (a toast, a notification) opens.
 pub fn plan(ctx: &egui::Context, app: &AppCtx, channel: Uuid, page_width: f32, kino: bool) -> Plan {
+    leave(ctx, Some(channel));
     let chat_layout = layout::chat_layout(page_width, layout::sidebars(ctx).chat);
     let offered = app.client.with_state(|s| s.has_voice_chat(channel));
     let asked = ctx.data(|d| d.get_temp::<Uuid>(ask_id())) == Some(channel);
@@ -81,8 +82,18 @@ pub fn plan(ctx: &egui::Context, app: &AppCtx, channel: Uuid, page_width: f32, k
 /// goes with the stage it lay over.
 pub fn clear(ctx: &egui::Context) {
     if planned(ctx).is_some() {
+        leave(ctx, None);
         ctx.data_mut(|d| d.remove::<Plan>(plan_id()));
         dismiss_preview(ctx);
+    }
+}
+
+/// The page goes on to `next`. Leaving a voice channel closes the chat
+/// that covered its stage (`setVoiceChatPage`): it is open only until the
+/// page is left, and the channel shows its stage on the next visit.
+fn leave(ctx: &egui::Context, next: Option<Uuid>) {
+    if planned(ctx).is_some_and(|p| Some(p.channel) != next) {
+        layout::close_chat_panel(ctx);
     }
 }
 

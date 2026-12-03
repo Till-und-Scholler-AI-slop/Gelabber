@@ -167,6 +167,12 @@ pub fn set_chat_shown(ctx: &Context, channel: uuid::Uuid, layout: ChatLayout, sh
     }
 }
 
+/// Closes the chat that covers a stage: the page left that voice channel,
+/// and a narrow window opens a voice channel on its stage.
+pub fn close_chat_panel(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<uuid::Uuid>(chat_panel_id()));
+}
+
 /// Which sidebar an edge belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
