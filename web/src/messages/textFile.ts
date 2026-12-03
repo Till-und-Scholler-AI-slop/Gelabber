@@ -4,9 +4,14 @@ import { validateContent } from "./rules.ts";
 
 export const TEXT_FILE_NAME = "message.txt";
 
+/** `text` with every line break as "\n", as a text field holds it. */
+export function plainLineBreaks(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
 /** `text` as a file to attach: UTF-8, line breaks as "\n", type text/plain. */
 export function textFile(text: string): File {
-  return new File([text.replace(/\r\n?/g, "\n")], TEXT_FILE_NAME, {
+  return new File([plainLineBreaks(text)], TEXT_FILE_NAME, {
     type: "text/plain",
   });
 }

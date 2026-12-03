@@ -117,6 +117,13 @@ async function frames() {
     await new Promise((done) => requestAnimationFrame(done));
 }
 
+/** Opens the next conversation in the same page, as the router does. */
+async function open(screen: Awaited<ReturnType<typeof render>>) {
+  channel += 1;
+  await screen.rerender(<Page channelId={`c${channel}`} />);
+  await frames();
+}
+
 const picture = (name: string) =>
   new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 
@@ -276,13 +283,6 @@ describe("composer sending", () => {
 });
 
 describe("composer focus (GEL-143)", () => {
-  /** Opens the next conversation in the same page, as the router does. */
-  async function open(screen: Awaited<ReturnType<typeof render>>) {
-    channel += 1;
-    await screen.rerender(<Page channelId={`c${channel}`} />);
-    await frames();
-  }
-
   it("takes the keyboard when the page opens on a conversation", async () => {
     const { field } = await renderComposer();
     expect(document.activeElement).toBe(field.element());
@@ -506,6 +506,115 @@ describe("composer long text (GEL-185)", () => {
     await expect
       .element(screen.getByRole("button", asFile))
       .not.toBeInTheDocument();
+  });
+
+  const long = "b".repeat(2001);
+  const offer = "Der eingefügte Text ist zu lang für eine Nachricht.";
+  const anyway = { name: "Trotzdem einfügen" };
+
+  /** Pastes `text` into `field`; true when the composer held it back. */
+  function pasteText(field: Element, text: string): boolean {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    const paste = new ClipboardEvent("paste", {
+      clipboardData: data,
+      bubbles: true,
+      cancelable: true,
+    });
+    field.dispatchEvent(paste);
+    return paste.defaultPrevented;
+  }
+
+  it("holds back a paste over the limit and sends it as a text file", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Kommentar");
+    expect(pasteText(field.element(), long)).toBe(true);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    await expect.element(field).toHaveValue("Kommentar");
+
+    await userEvent.click(screen.getByRole("button", asFile));
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    await expect.element(list.getByText("message.txt")).toBeVisible();
+    await expect.element(field).toHaveValue("Kommentar");
+
+    await userEvent.keyboard("{Enter}");
+    expect(sentFiles()).toEqual(["message.txt"]);
+    const [input] = sent.mutate.mock.calls[0]! as [
+      { content: string; files: File[] },
+    ];
+    expect(input.content).toBe("Kommentar");
+    expect(await input.files[0]!.text()).toBe(long);
+  });
+
+  it("inserts the pasted text at the caret on 'Trotzdem einfügen'", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("AB{ArrowLeft}");
+    pasteText(field.element(), long);
+    await userEvent.click(screen.getByRole("button", anyway));
+    await expect.element(field).toHaveValue(`A${long}B`);
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", asFile)).toBeVisible();
+  });
+
+  it("leaves the caret after a pasted text with Windows line breaks", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("AB{ArrowLeft}");
+    pasteText(field.element(), "b\r\n".repeat(1500));
+    await userEvent.click(screen.getByRole("button", anyway));
+    await expect.element(field).toHaveValue(`A${"b\n".repeat(1500)}B`);
+    await frames();
+    await userEvent.keyboard("x");
+    await expect.element(field).toHaveValue(`A${"b\n".repeat(1500)}xB`);
+  });
+
+  it("leaves a paste that fits to the field", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hallo ");
+    expect(pasteText(field.element(), "a".repeat(1994))).toBe(false);
+    await frames();
+    expect(screen.getByText(offer).query()).toBeNull();
+  });
+
+  it("drops the offer when another conversation opens", async () => {
+    const { screen, field } = await renderComposer();
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    await open(screen);
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+  });
+
+  it("closes the offer when the draft is edited", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    await userEvent.keyboard("x");
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+    await expect.element(field).toHaveValue("x");
+  });
+
+  it("closes the offer when the draft is sent", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hallo");
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    expect(sent.mutate).toHaveBeenCalledOnce();
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+  });
+
+  it("leaves a long paste to the field without the right to send files", async () => {
+    const { screen, field } = await renderComposer(undefined, false);
+    await userEvent.click(field);
+    expect(pasteText(field.element(), long)).toBe(false);
+    await frames();
+    expect(screen.getByText(offer).query()).toBeNull();
   });
 });
 

@@ -58,7 +58,11 @@ import {
 import { useMentions } from "./mentionContext.ts";
 import { useMentionSuggestions } from "./useMentionSuggestions.tsx";
 import { fromWire, toWire } from "../messages/mentions.ts";
-import { textFile } from "../messages/textFile.ts";
+import {
+  pasteTooLong,
+  plainLineBreaks,
+  textFile,
+} from "../messages/textFile.ts";
 import { type ComposerHandle } from "./messagePaneContext.ts";
 import { T, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -258,6 +262,13 @@ export function Composer({
   };
   // The picture whose alt text is being written (#575).
   const [describing, setDescribing] = useState<File | null>(null);
+  // A paste over the limit, held back until the user says what to do with
+  // it. The next edit or send drops it, and so does another conversation.
+  const [pasted, setPasted] = useState<{
+    channelId: string;
+    text: string;
+  } | null>(null);
+  const longPaste = pasted?.channelId === channelId ? pasted.text : null;
 
   // Files dropped anywhere on the conversation attach like the paperclip.
   const [dropping, setDropping] = useState(false);
@@ -320,6 +331,7 @@ export function Composer({
     setReplyTarget(channelId, null);
     updateDraft({ text: "", files: [] });
     fileNote.close();
+    setPasted(null);
     onDraftStop?.();
     if (keepKeyboard.current) composerInput.current?.focus();
     keepKeyboard.current = false;
@@ -353,11 +365,22 @@ export function Composer({
     const next = draft.slice(0, start) + text + draft.slice(end);
     setDraft(next);
     fileNote.close();
+    setPasted(null);
     onDraftChange?.(next);
     requestAnimationFrame(() => {
       input?.focus();
       input?.setSelectionRange(start + text.length, start + text.length);
     });
+  };
+
+  const pasteToFile = () => {
+    if (longPaste === null) return;
+    addFiles([textFile(longPaste)]);
+    setPasted(null);
+    composerInput.current?.focus();
+  };
+  const insertPaste = () => {
+    if (longPaste !== null) insertText(longPaste);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -520,6 +543,7 @@ export function Composer({
                 setDraft(e.target.value);
                 // The note was read; writing on moves past it.
                 fileNote.close();
+                setPasted(null);
                 onDraftChange?.(e.target.value);
                 suggestions.track(e.target);
               }}
@@ -530,10 +554,21 @@ export function Composer({
               onKeyDown={onKeyDown}
               onPaste={(event) => {
                 if (!canSendFiles) return;
-                const pasted = pastedFiles(event.clipboardData);
-                if (pasted.length === 0) return;
+                const incoming = pastedFiles(event.clipboardData);
+                if (incoming.length > 0) {
+                  event.preventDefault();
+                  addFiles(incoming);
+                  return;
+                }
+                // As the field will hold it: the caret goes after it.
+                const text = plainLineBreaks(
+                  event.clipboardData.getData("text/plain"),
+                );
+                const { selectionStart, selectionEnd } = event.currentTarget;
+                if (!pasteTooLong(draft, selectionStart, selectionEnd, text))
+                  return;
                 event.preventDefault();
-                addFiles(pasted);
+                setPasted({ channelId, text });
               }}
               rows={1}
               placeholder={t("composer.messageTo", {
@@ -606,6 +641,17 @@ export function Composer({
             </span>
           ) : null}
         </div>
+        {longPaste !== null ? (
+          <div className="lr-composer-offer">
+            <p role="status">{t("composer.pasteTooLong")}</p>
+            <button type="button" onClick={pasteToFile}>
+              {t("composer.sendAsTextFile")}
+            </button>
+            <button type="button" onClick={insertPaste}>
+              {t("composer.pasteAnyway")}
+            </button>
+          </div>
+        ) : null}
         {fileNote.text !== null ? (
           <div className="lr-composer-file-error" {...fileNote.holdProps}>
             <p role="alert" className="lr-field-error">
