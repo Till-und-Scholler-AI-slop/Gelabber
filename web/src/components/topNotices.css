@@ -4,7 +4,12 @@
    hangs under an empty slot, and nothing below moves when one comes. */
 .gel-top-notices {
   position: fixed;
-  top: calc(var(--lr-header-height) + var(--lr-safe-top));
+  /* Under the floating Live's strip, where a phone docks it under the
+     header (floating.css `.live-float-docked`). */
+  top: calc(
+    var(--lr-header-height) + var(--lr-safe-top) +
+      var(--lr-live-dock-space, 0px)
+  );
   inset-inline: calc(16px + var(--lr-safe-left))
     calc(16px + var(--lr-safe-right));
   z-index: 55;

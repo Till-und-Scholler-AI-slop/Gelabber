@@ -898,6 +898,15 @@ fn the_input_gate_sends_silence_below_its_threshold() {
     run_host_test("input_gate_test", "the input gate");
 }
 
+/// The capture's level in dB (GEL-169): desktop/native/tests/
+/// signal_level_test.cc holds a sine, a faint signal, zeros, an offset and a
+/// converter's last bit against the floor of a microphone that sends no
+/// sound, on every platform.
+#[test]
+fn the_capture_level_tells_a_faint_signal_from_no_signal() {
+    run_host_test("signal_level_test", "the capture's level in dB");
+}
+
 /// The strong filter's slot (GEL-28): desktop/native/tests/
 /// strong_filter_test.cc loads, runs, warms up and drops a fake filter and
 /// falls back when it fails or is too slow, on every platform.

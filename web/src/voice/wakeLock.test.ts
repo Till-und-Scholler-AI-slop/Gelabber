@@ -39,7 +39,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve));
 describe("screen wake lock", () => {
   it("holds a screen lock until stopped", async () => {
     const { target, request, sentinels } = browser();
-    const stop = keepScreenAwake(target);
+    const stop = keepScreenAwake(target, "call");
     await settled();
     expect(request).toHaveBeenCalledExactlyOnceWith("screen");
     expect(sentinels[0]?.release).not.toHaveBeenCalled();
@@ -47,18 +47,58 @@ describe("screen wake lock", () => {
     expect(sentinels[0]?.release).toHaveBeenCalledOnce();
   });
 
-  it("stays out of the way without the API or without a touch screen", async () => {
+  it("stays out of the way without the API", () => {
     const missing = browser({ supported: false });
-    expect(() => keepScreenAwake(missing.target)()).not.toThrow();
+    expect(() => keepScreenAwake(missing.target, "call")()).not.toThrow();
+    expect(() => keepScreenAwake(missing.target, "picture")()).not.toThrow();
+  });
+
+  // GEL-152: talk alone lets a desktop computer's screen go dark; a Live or
+  // a camera someone watches does not.
+  it("leaves a desktop computer's screen alone during a call without a picture", async () => {
     const mouse = browser({ coarse: false });
-    keepScreenAwake(mouse.target)();
+    const stop = keepScreenAwake(mouse.target, "call");
     await settled();
     expect(mouse.request).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("keeps a desktop computer's screen on while a picture plays, until it ends", async () => {
+    const { target, request, sentinels } = browser({ coarse: false });
+    const stop = keepScreenAwake(target, "picture");
+    await settled();
+    expect(request).toHaveBeenCalledExactlyOnceWith("screen");
+    expect(sentinels[0]?.release).not.toHaveBeenCalled();
+    stop();
+    expect(sentinels[0]?.release).toHaveBeenCalledOnce();
+  });
+
+  it("keeps one lock for a call and its pictures until the last of them ends", async () => {
+    const { target, request, sentinels } = browser();
+    const call = keepScreenAwake(target, "call");
+    const live = keepScreenAwake(target, "picture");
+    const camera = keepScreenAwake(target, "picture");
+    await settled();
+    expect(request).toHaveBeenCalledOnce();
+    live();
+    // A tile's cleanup that runs twice gives up its own hold only.
+    live();
+    call();
+    expect(sentinels[0]?.release).not.toHaveBeenCalled();
+    camera();
+    expect(sentinels[0]?.release).toHaveBeenCalledOnce();
+
+    // The next picture asks anew.
+    const next = keepScreenAwake(target, "picture");
+    await settled();
+    expect(request).toHaveBeenCalledTimes(2);
+    next();
+    expect(sentinels[1]?.release).toHaveBeenCalledOnce();
   });
 
   it("requests again after the browser dropped the lock in the background", async () => {
     const { target, document, request, sentinels } = browser();
-    const stop = keepScreenAwake(target);
+    const stop = keepScreenAwake(target, "call");
     await settled();
     // A second event while the lock is held must not stack requests.
     document.show(true);
@@ -81,7 +121,7 @@ describe("screen wake lock", () => {
   it("waits for a visible page before asking", async () => {
     const { target, document, request } = browser();
     document.visibilityState = "hidden";
-    const stop = keepScreenAwake(target);
+    const stop = keepScreenAwake(target, "call");
     expect(request).not.toHaveBeenCalled();
     document.show(true);
     expect(request).toHaveBeenCalledOnce();
@@ -93,7 +133,7 @@ describe("screen wake lock", () => {
     request.mockRejectedValueOnce(
       new DOMException("denied", "NotAllowedError"),
     );
-    const stop = keepScreenAwake(target);
+    const stop = keepScreenAwake(target, "call");
     await settled();
     expect(request).toHaveBeenCalledOnce();
     document.show(true);
@@ -104,7 +144,7 @@ describe("screen wake lock", () => {
 
   it("releases a lock that arrives after leaving the call", async () => {
     const { target, sentinels } = browser();
-    keepScreenAwake(target)();
+    keepScreenAwake(target, "call")();
     await settled();
     expect(sentinels[0]?.release).toHaveBeenCalledOnce();
   });

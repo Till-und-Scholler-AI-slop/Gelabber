@@ -24,6 +24,7 @@ client dropped its Tauri code.
 | `native/tests/app_audio_mix_test.cc` | The source-audio mix against simulated sound cards whose clocks are off; plain C++, built and run by `core/tests/voice.rs` with the host's compiler |
 | `native/tests/pipewire_chunk_test.cc` | Application sound on Linux stays inside PipeWire's buffer whatever offset and size a chunk carries; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/playout_limiter_test.cc` | The playout limiter for volumes above 100 % on generated mixes; plain C++, built and run by `core/tests/voice.rs` like the mix test |
+| `native/tests/signal_level_test.cc` | The capture's level in dB of full scale (`native/src/signal_level.h`, `inputDb` of `gm_audio_levels`), which the app holds against -80 dBFS for the notice of a microphone that sends no sound (GEL-169): a signal at -69 dBFS stays above it, zeros, a constant offset and a converter's last bit below; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/strong_filter_test.cc` | The "strong" microphone filter's slot (`native/src/strong_filter.h`) against a fake filter: built off the audio thread, warm-up, restart per stream, fallback to RNNoise when it cannot be built, fails or is too slow; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_switch_test.cc` | Switching the microphone or speakers against a fake device module that refuses devices: restart, and rollback to the previous device; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_list_test.cc` | The audio device list (`native/src/audio_device_list.h`) from a fake module that cuts names as libwebrtc's PulseAudio module does: every name and id is valid UTF-8, a character the cut splits is dropped, and each id finds its device (GEL-492); plain C++, built and run by `core/tests/voice.rs` like the mix test |
@@ -481,6 +482,11 @@ separate decision.
   (camera, screen, test pattern): they adapt before they hand a frame on.
 - Own window: a video in a window of its own, for a second monitor or a
   tiling compositor (`ui/src/screens/voice/window.rs`).
+- Floating view: off the call's page the watched Live, or the own one as
+  a preview, stays in a corner of the main window
+  (`ui/src/screens/voice/floating.rs`). It draws the call's one decoded
+  picture of that video, as the stage's tile does, and asks for it at the
+  view's size.
 - Voice: libwebrtc's audio device module (Linux: PulseAudio API, served by
   pipewire-pulse) with its APM for echo cancellation, noise suppression and
   AGC. The web client's modes carry over: `enhanced` runs RNNoise (same

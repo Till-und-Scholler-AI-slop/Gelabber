@@ -177,7 +177,8 @@
 
 .lr-jump-latest {
   position: absolute;
-  left: 50%;
+  /* Beside the floating Live in a bottom corner (floating.css). */
+  left: calc(50% + var(--lr-live-float-shift, 0px));
   bottom: 10px;
   z-index: 5;
   display: inline-flex;
@@ -2305,7 +2306,9 @@ button.lr-preview-video:focus-visible .lr-preview-play {
   position: absolute;
   left: 0;
   bottom: calc(100% + 8px);
-  z-index: 20;
+  /* Over the floating view (floating.css `.live-float-area`), which may sit
+     in the corner above the composer. */
+  z-index: 40;
   display: flex;
   flex-direction: column;
   min-width: 200px;

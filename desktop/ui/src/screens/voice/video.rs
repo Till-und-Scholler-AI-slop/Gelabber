@@ -537,6 +537,15 @@ pub fn paint(
         .add(egui_wgpu::Callback::new_paint_callback(rect, draw));
 }
 
+/// `tile` shows a picture received from someone else in this pass: the
+/// screen stays on while it does (GEL-152). Not for the own camera or Live,
+/// which are previews, and not for a tile scrolled out of sight.
+pub fn received(ui: &Ui, tile: Rect) {
+    if ui.is_rect_visible(tile) {
+        crate::platform::inhibit::picture_shown(ui.ctx());
+    }
+}
+
 /// The size each key was last asked for, when (`input.time`), and for a
 /// cover tile whether the picture counted as wider than it.
 #[derive(Clone, Default)]
@@ -551,6 +560,84 @@ fn asked_id() -> egui::Id {
 
 /// A key no tile asked for this long has no tile any more.
 const GONE_AFTER: f64 = 0.5;
+
+fn tile_px(ui: &Ui, tile: Rect) -> (u32, u32) {
+    let ppp = ui.ctx().pixels_per_point();
+    (
+        (tile.width() * ppp).round().max(1.0) as u32,
+        (tile.height() * ppp).round().max(1.0) as u32,
+    )
+}
+
+/// What a tile wants of a key: its size in physical pixels, the size of
+/// the picture it shows, how that fills it, and the rate.
+#[derive(Clone, Copy)]
+struct Wish {
+    tile: (u32, u32),
+    shown: Option<(f32, f32)>,
+    fit: Fit,
+    fps: u32,
+}
+
+/// The key the floating view has to itself ([`prefer`]), the main
+/// window's pass it last said so in, and what a tile that gave way in the
+/// pass after wanted.
+#[derive(Clone, Copy)]
+struct Preferred {
+    key: gelabber_call::VideoKey,
+    pass: u64,
+    waiting: Option<Wish>,
+}
+
+fn preferred_id() -> egui::Id {
+    egui::Id::unique("gelabber-video-preferred")
+}
+
+/// The main window's pass: the video windows count their own.
+fn pass(ctx: &egui::Context) -> u64 {
+    ctx.cumulative_pass_nr_for(egui::ViewportId::ROOT)
+}
+
+/// The floating view shows `key` (GEL-147), said each pass right before
+/// its own tile. The page can show the same Live, as the overview's card
+/// does, and a key has one request (the last ask wins): the two would ask
+/// anew every pass. So in the pass after this one the page's tiles of
+/// `key`, drawn before the view, ask for nothing ([`request_fit`]); the
+/// view's tile, drawn after this, asks. The view ends it with
+/// [`unprefer`]. A view that is no longer drawn at all holds a tile back
+/// for one pass.
+pub fn prefer(ctx: &egui::Context, key: gelabber_call::VideoKey) {
+    let said = Preferred {
+        key,
+        pass: pass(ctx),
+        waiting: None,
+    };
+    ctx.data_mut(|d| d.insert_temp(preferred_id(), said));
+}
+
+/// The view shows no video this pass: a tile that gave way to it in this
+/// pass has its size asked for now, not a pass later that may not come.
+pub fn unprefer(ctx: &egui::Context, call: &gelabber_call::Call) {
+    let Some(said) = ctx.data(|d| d.get_temp::<Preferred>(preferred_id())) else {
+        return;
+    };
+    ctx.data_mut(|d| d.remove::<Preferred>(preferred_id()));
+    if let Some(wish) = said.waiting.filter(|_| said.pass + 1 == pass(ctx)) {
+        place(ctx, call, said.key, wish);
+    }
+}
+
+/// Whether the view has `key` to itself in this pass; if so, keeps `wish`
+/// for [`unprefer`].
+fn gives_way(ctx: &egui::Context, key: gelabber_call::VideoKey, wish: Wish) -> bool {
+    let said = ctx.data(|d| d.get_temp::<Preferred>(preferred_id()));
+    let Some(mut said) = said.filter(|p| p.key == key && p.pass + 1 == pass(ctx)) else {
+        return false;
+    };
+    said.waiting = Some(wish);
+    ctx.data_mut(|d| d.insert_temp(preferred_id(), said));
+    true
+}
 
 /// How far a picture's shape may stray from the tile's before a cover tile
 /// switches the side it fills by: more than the core's rounding moves it.
@@ -599,24 +686,37 @@ pub fn request_fit(
     fit: Fit,
     fps: u32,
 ) {
-    let ppp = ui.ctx().pixels_per_point();
-    let tile_px = (
-        (tile.width() * ppp).round().max(1.0) as u32,
-        (tile.height() * ppp).round().max(1.0) as u32,
-    );
-    let now = ui.ctx().input(|i| i.time);
-    let before = ui.ctx().data(|d| {
+    let wish = Wish {
+        tile: tile_px(ui, tile),
+        shown: frame.map(shown_size),
+        fit,
+        fps,
+    };
+    if !gives_way(ui.ctx(), key, wish) {
+        place(ui.ctx(), call, key, wish);
+    }
+}
+
+/// Asks the call for `wish`, if that is not what `key` was last asked for.
+fn place(
+    ctx: &egui::Context,
+    call: &gelabber_call::Call,
+    key: gelabber_call::VideoKey,
+    wish: Wish,
+) {
+    let now = ctx.input(|i| i.time);
+    let before = ctx.data(|d| {
         d.get_temp::<Asked>(asked_id())
             .and_then(|a| a.0.get(&key).copied())
     });
     let (wh, wide) = ask(
-        tile_px,
-        frame.map(shown_size),
-        fit,
+        wish.tile,
+        wish.shown,
+        wish.fit,
         before.and_then(|(_, _, wide)| wide),
     );
-    let size = (wh.0, wh.1, fps);
-    ui.ctx().data_mut(|d| {
+    let size = (wh.0, wh.1, wish.fps);
+    ctx.data_mut(|d| {
         d.get_temp_mut_or_default::<Asked>(asked_id())
             .0
             .insert(key, (size, now, wide))
@@ -684,7 +784,7 @@ pub fn drawn_rect(tile: Rect, frame: &Frame, fit: Fit) -> Rect {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use egui::pos2;
 

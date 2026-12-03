@@ -6,6 +6,7 @@ import {
   type ProcessingInfo,
 } from "./audioProcessing.ts";
 import { type MediaSettings } from "./settings.ts";
+import { createSilentTestDetector, signalLevel } from "./silentMic.ts";
 
 export type ComparisonState = {
   phase: "idle" | "pending" | "active" | "error";
@@ -16,6 +17,8 @@ export type MicrophoneLevels = {
   before: number;
   after: number;
   clipping: boolean;
+  /** The microphone has delivered no signal for 8 seconds (silentMic.ts). */
+  silent: boolean;
 };
 export type ComparisonClips = { before: string; after: string };
 
@@ -116,6 +119,7 @@ export function createMicrophoneComparison(
         (analyser) => new Float32Array(analyser.fftSize),
       );
       let last = 0;
+      const silentTest = createSilentTestDetector();
       function measure(time: number) {
         if (stopped) return;
         if (time - last >= 80) {
@@ -133,7 +137,14 @@ export function createMicrophoneComparison(
               Math.round(Math.sqrt(energy / data.length) * 350),
             );
           });
-          callbacks.levels({ before: levels[0]!, after: levels[1]!, clipping });
+          callbacks.levels({
+            before: levels[0]!,
+            after: levels[1]!,
+            clipping,
+            // The capture itself, before Gelabber's filter and gate (what
+            // the browser does to a capture is in it, silentMic.ts).
+            silent: silentTest(signalLevel(values[0]!), time),
+          });
           last = time;
         }
         frame = requestAnimationFrame(measure);

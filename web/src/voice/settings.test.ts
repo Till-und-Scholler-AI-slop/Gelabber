@@ -553,6 +553,7 @@ describe("every setting on its own", () => {
     sourceAudioApp: "player",
     sourceAudioVolume: 0.5,
     sourceAudioMuted: true,
+    liveFloat: false,
     quality: "high",
     processingMode: "browser",
     economyMode: true,

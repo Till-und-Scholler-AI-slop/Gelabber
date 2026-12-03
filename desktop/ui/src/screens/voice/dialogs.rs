@@ -220,6 +220,8 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                 MicTestPhase::Idle if stopped => texts::mic_test_stopped().to_owned(),
                 MicTestPhase::Idle => texts::mic_test_intro().into(),
                 MicTestPhase::Pending => texts::mic_test_starting().into(),
+                // A microphone that delivers nothing says so, as in a call.
+                MicTestPhase::Active if test.silent => texts::mic_test_silent().to_owned(),
                 MicTestPhase::Active => super::diagnostics::processing_text(
                     &p.processing_mode,
                     test.noise_filter,
