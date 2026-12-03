@@ -1476,3 +1476,49 @@ fn only_a_watched_live_of_someone_else_has_picture_quality() {
         assert!(h.query_by_label("Bildqualität").is_none());
     }
 }
+
+/// GEL-167: a free seat is a way in for the pointer and joins as
+/// "Beitreten" does. The keyboard and screen readers keep that one button.
+#[test]
+fn a_free_seat_joins_as_the_button_does() {
+    use crate::app::testkit::press_at;
+    use crate::screens::voice::{page, session};
+    let kino = super::KINO;
+    let room = session::build(&super::state(), &CallState::default(), SERVER, kino).expect("room");
+    let (client, call) = offline();
+    let mut h = harness(client, call.clone(), move |ui, app| {
+        page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
+    });
+    h.run_steps(4);
+    // Nobody in the Kino: three seats, and one node named "Beitreten".
+    let seat = |h: &H, n| h.ctx.read_response(page::seat_id(kino, n)).map(|r| r.rect);
+    assert!(seat(&h, 2).is_some() && seat(&h, 3).is_none());
+    assert_eq!(h.query_all_by_label("Beitreten").count(), 1);
+    assert_eq!(call.join_attempts(), 0);
+
+    let at = seat(&h, 1).expect("the second seat");
+    // On its dashed circle, above the label.
+    press_at(&mut h, egui::pos2(at.center().x, at.center().y - 12.0));
+    assert_eq!(call.join_attempts(), 1);
+    assert_eq!(call.last_join(), Some((SERVER, kino, false)));
+    // No seat takes the focus: Tab passes them.
+    assert!(h.ctx.memory(|m| m.focused()).is_none());
+}
+
+/// Who may not join sees no seats.
+#[test]
+fn without_the_permission_the_room_has_no_seats() {
+    use crate::screens::voice::{page, session};
+    let kino = super::KINO;
+    let mut room =
+        session::build(&super::state(), &CallState::default(), SERVER, kino).expect("room");
+    assert!(room.allowed);
+    room.allowed = false;
+    let (client, call) = offline();
+    let mut h = harness(client, call, move |ui, app| {
+        page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
+    });
+    h.run_steps(4);
+    assert!(h.ctx.read_response(page::seat_id(kino, 0)).is_none());
+    assert!(h.query_by_label("Beitreten").is_none());
+}

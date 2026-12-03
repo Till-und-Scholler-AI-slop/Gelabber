@@ -479,6 +479,16 @@
       ]
     },
     {
+      "name": "voice-row-hover",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "hover": "/^Kino/"
+        }
+      ]
+    },
+    {
       "name": "row-menu-channel",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
