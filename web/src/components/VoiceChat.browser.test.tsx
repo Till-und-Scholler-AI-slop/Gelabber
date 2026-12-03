@@ -17,6 +17,8 @@ vi.mock("../messages/useBadge.ts", () => ({
     fixture.badges[channelId ?? ""] ?? { count: 0, dot: false },
 }));
 
+import { TOAST_HOLD_MS } from "../messages/notify.ts";
+import { clearMessageToasts, useMessageToasts } from "../messages/toasts.ts";
 import { MemberPanelToggle } from "./MemberPanel.tsx";
 import {
   setMemberPanelChatRoom,
@@ -36,7 +38,6 @@ import {
   STAGE_MIN,
   askForVoiceChat,
   setVoiceChatKino,
-  showChatPreview,
   useVoiceChatState,
 } from "./voiceChatState.ts";
 
@@ -115,6 +116,21 @@ const memberList = () =>
   page.getByRole("complementary", { name: "Mitglieder" });
 const memberToggle = () =>
   page.getByRole("button", { name: "Mitgliederliste", exact: true });
+/** A new message of the closed chat of `channelId`, over its stage. */
+const showPreview = (text: string, channelId = "lobby") =>
+  useMessageToasts.getState().push({
+    stage: true,
+    voiceChat: true,
+    channelId,
+    serverId: "s1",
+    dm: false,
+    channelLabel: "Lobby",
+    author: "Ada",
+    authorAvatar: null,
+    mentioned: false,
+    preview: text,
+  });
+
 /** The chat's heading as a screen reader reads it. */
 const heading = () =>
   [...chat().element().querySelectorAll("h2 > span")]
@@ -130,6 +146,7 @@ beforeEach(async () => {
   setSidebarWidth("channels", null);
   setMemberPanelHidden(false);
   setMemberPanelChatRoom(false);
+  clearMessageToasts();
   useVoiceChatState.setState({
     open: false,
     width: null,
@@ -137,7 +154,6 @@ beforeEach(async () => {
     kino: false,
     page: null,
     asked: null,
-    preview: null,
   });
 });
 afterEach(() => localStorage.clear());
@@ -319,13 +335,7 @@ describe("the chat of a voice channel (GEL-211)", () => {
   it("shows a new message over the stage and opens the chat from it", async () => {
     await render(<Workspace />);
     await expect.element(toggle()).toBeVisible();
-    showChatPreview({
-      channelId: "lobby",
-      author: "Ada",
-      authorAvatar: null,
-      text: "Wer kommt mit?",
-      mentioned: false,
-    });
+    showPreview("Wer kommt mit?");
     const preview = page.getByRole("button", {
       name: "Chat öffnen: Ada: Wer kommt mit?",
     });
@@ -335,16 +345,58 @@ describe("the chat of a voice channel (GEL-211)", () => {
     await expect.element(preview).not.toBeInTheDocument();
   });
 
+  // Design review F3: the preview holds, counts and leaves as a toast does.
+  it("holds the preview while the pointer is on it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      await render(<Workspace />);
+      await expect.element(toggle()).toBeVisible();
+      showPreview("Wer kommt mit?");
+      const preview = page.getByRole("button", {
+        name: "Chat öffnen: Ada: Wer kommt mit?",
+      });
+      await expect.element(preview).toBeVisible();
+      await userEvent.hover(preview);
+      vi.advanceTimersByTime(TOAST_HOLD_MS * 2);
+      // Still there, not on its way out: a card leaving stays visible
+      // through its exit.
+      expect(useMessageToasts.getState().toasts).toHaveLength(1);
+      await expect.element(preview).toBeVisible();
+      await userEvent.unhover(preview);
+      vi.advanceTimersByTime(TOAST_HOLD_MS);
+      await expect.element(preview).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts the messages of a burst on the preview", async () => {
+    await render(<Workspace />);
+    await expect.element(toggle()).toBeVisible();
+    showPreview("Wer kommt mit?");
+    showPreview("Und wann?");
+    showPreview("Ich bin dabei");
+    await expect
+      .element(
+        page.getByRole("button", {
+          name: "Chat öffnen: Ada · 3 neu: Ich bin dabei",
+        }),
+      )
+      .toBeVisible();
+    expect(
+      document.querySelector(".voice-chat-preview .ui-message-toast__who")
+        ?.textContent,
+    ).toBe("Ada · 3 neu");
+    // One card, not three, and none with the other toasts.
+    expect(
+      document.querySelectorAll(".voice-chat-preview .ui-message-toast"),
+    ).toHaveLength(1);
+  });
+
   it("shows no preview of another channel's chat", async () => {
     await render(<Workspace />);
     await expect.element(toggle()).toBeVisible();
-    showChatPreview({
-      channelId: "other",
-      author: "Ada",
-      authorAvatar: null,
-      text: "Wer kommt mit?",
-      mentioned: false,
-    });
+    showPreview("Wer kommt mit?", "other");
     await expect.element(toggle()).toBeVisible();
     expect(document.querySelector(".voice-chat-preview")).toBeNull();
   });

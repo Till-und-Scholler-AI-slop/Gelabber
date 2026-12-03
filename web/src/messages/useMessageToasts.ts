@@ -54,7 +54,6 @@ import { useMessageToasts } from "./toasts.ts";
 import {
   askForVoiceChat,
   messagePopup,
-  showChatPreview,
   useViewedConversation,
   useVoiceChatState,
 } from "../components/voiceChatState.ts";
@@ -237,16 +236,10 @@ export function useMessageToastsBridge(): void {
         message.attachments.length > 0,
         Boolean(message.gif),
       );
-      if (decision.toast && popup.place === "stage")
-        showChatPreview({
-          channelId: event.c,
-          author: message.author.name,
-          authorAvatar: message.author.avatar_url ?? null,
-          text: preview,
-          mentioned,
-        });
-      else if (decision.toast)
+      if (decision.toast)
         useMessageToasts.getState().push({
+          // On its stage, with the chat closed: the preview there.
+          stage: popup.place === "stage",
           voiceChat,
           channelId: event.c,
           serverId: event.s,

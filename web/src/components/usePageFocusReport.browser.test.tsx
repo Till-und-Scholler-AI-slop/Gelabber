@@ -38,7 +38,6 @@ beforeEach(async () => {
     kino: false,
     page: null,
     asked: null,
-    preview: null,
   });
 });
 

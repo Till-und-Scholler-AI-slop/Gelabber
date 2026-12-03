@@ -1,11 +1,12 @@
 // The chat of a voice channel, beside its stage (GEL-211): whether the
 // column is open and how wide, remembered per browser like the sidebars
-// (sidebarLayout.ts), what the page has room for, and the short preview of
-// a new message over the stage while the chat is closed.
+// (sidebarLayout.ts), and what the page has room for. The short preview of
+// a new message over the stage while the chat is closed is a toast
+// (messages/toasts.ts `stage`).
 
 import { create } from "zustand";
 
-import { TOAST_HOLD_MS } from "../messages/notify.ts";
+import { dismissStageToasts } from "../messages/toasts.ts";
 import { KEY_STEP } from "./sidebarLayout.ts";
 
 export const CHAT_MIN = 272;
@@ -23,14 +24,6 @@ const CLOSE_BELOW = CHAT_MIN - 60;
 const OPEN_KEY = "gelabber.voiceChat.open";
 const WIDTH_KEY = "gelabber.voiceChat.width";
 
-export type ChatPreview = {
-  channelId: string;
-  author: string;
-  authorAvatar: string | null;
-  text: string;
-  mentioned: boolean;
-};
-
 type ChatState = {
   /** The column beside the stage is open, on every voice channel. */
   open: boolean;
@@ -47,7 +40,6 @@ type ChatState = {
   /** A voice channel whose chat was asked for before its page was there
    * (a toast, a notification). */
   asked: string | null;
-  preview: ChatPreview | null;
 };
 
 function load(key: string): string | null {
@@ -85,7 +77,6 @@ export const useVoiceChatState = create<ChatState>(() => ({
   kino: false,
   page: null,
   asked: null,
-  preview: null,
 }));
 
 export type VoiceChatLayout =
@@ -150,14 +141,10 @@ export function setVoiceChatPage(page: ChatState["page"]): void {
   if (now?.channelId === page?.channelId && now?.shown === page?.shown) return;
   useVoiceChatState.setState((state) => ({
     page,
-    // A preview is for the chat that is closed on the page.
-    preview:
-      page && !page.shown && state.preview?.channelId === page.channelId
-        ? state.preview
-        : null,
     panel: page && state.panel === page.channelId ? state.panel : null,
   }));
-  if (useVoiceChatState.getState().preview === null) clearPreviewTimer();
+  // A preview is for the chat that is closed on the page.
+  dismissStageToasts(page && !page.shown ? page.channelId : null);
 }
 
 /**
@@ -207,26 +194,6 @@ export function takeVoiceChatAsk(channelId: string): boolean {
   if (useVoiceChatState.getState().asked !== channelId) return false;
   useVoiceChatState.setState({ asked: null });
   return true;
-}
-
-let previewTimer: ReturnType<typeof setTimeout> | null = null;
-
-function clearPreviewTimer(): void {
-  if (previewTimer) clearTimeout(previewTimer);
-  previewTimer = null;
-}
-
-/** A new message over the stage, for as long as a toast stays. */
-export function showChatPreview(preview: ChatPreview): void {
-  clearPreviewTimer();
-  useVoiceChatState.setState({ preview });
-  previewTimer = setTimeout(dismissChatPreview, TOAST_HOLD_MS);
-}
-
-export function dismissChatPreview(): void {
-  clearPreviewTimer();
-  if (useVoiceChatState.getState().preview)
-    useVoiceChatState.setState({ preview: null });
 }
 
 /** What a key does on the chat's edge (the WAI-ARIA window splitter): the

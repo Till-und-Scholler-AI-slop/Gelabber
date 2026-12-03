@@ -9,6 +9,7 @@ import {
 } from "vitest";
 
 import { TOAST_HOLD_MS } from "../messages/notify.ts";
+import { clearMessageToasts, useMessageToasts } from "../messages/toasts.ts";
 import {
   MEMBERS_DEFAULT,
   SIDEBAR_DEFAULT,
@@ -29,7 +30,6 @@ import {
   setVoiceChatPage,
   setVoiceChatShown,
   setVoiceChatWidth,
-  showChatPreview,
   takeVoiceChatAsk,
   useVoiceChatState,
   viewedConversation,
@@ -53,7 +53,6 @@ beforeEach(() => {
     kino: false,
     page: null,
     asked: null,
-    preview: null,
   });
 });
 
@@ -231,42 +230,55 @@ describe("which conversation is in front", () => {
 });
 
 describe("the preview over the stage", () => {
+  // A toast of its own place (messages/toasts.ts `stage`).
   const preview = {
+    stage: true,
+    voiceChat: true,
     channelId: "v",
+    serverId: "s",
+    dm: false,
+    channelLabel: "Sofa",
     author: "Ada",
     authorAvatar: null,
-    text: "Hallo",
     mentioned: false,
+    preview: "Hallo",
   };
-  beforeEach(() => vi.useFakeTimers());
+  const show = (over: Partial<typeof preview> = {}) =>
+    useMessageToasts.getState().push({ ...preview, ...over });
+  const shown = () =>
+    useMessageToasts.getState().toasts.filter((toast) => toast.stage);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    clearMessageToasts();
+  });
   afterEach(() => vi.useRealTimers());
 
   it("stays as long as a toast and goes by itself", () => {
     setVoiceChatPage({ channelId: "v", shown: false });
-    showChatPreview(preview);
+    show();
     vi.advanceTimersByTime(TOAST_HOLD_MS - 1);
-    expect(useVoiceChatState.getState().preview).toEqual(preview);
+    expect(shown()).toMatchObject([{ preview: "Hallo" }]);
     vi.advanceTimersByTime(1);
-    expect(useVoiceChatState.getState().preview).toBeNull();
+    expect(shown()).toEqual([]);
   });
 
   it("counts from the newest message", () => {
     setVoiceChatPage({ channelId: "v", shown: false });
-    showChatPreview(preview);
+    show();
     vi.advanceTimersByTime(TOAST_HOLD_MS - 1);
-    showChatPreview({ ...preview, text: "Noch da?" });
+    show({ preview: "Noch da?" });
     vi.advanceTimersByTime(TOAST_HOLD_MS - 1);
-    expect(useVoiceChatState.getState().preview?.text).toBe("Noch da?");
+    expect(shown()).toMatchObject([{ preview: "Noch da?" }]);
   });
 
   it("goes when the chat opens or the page is left", () => {
     setVoiceChatPage({ channelId: "v", shown: false });
-    showChatPreview(preview);
+    show();
     setVoiceChatPage({ channelId: "v", shown: true });
-    expect(useVoiceChatState.getState().preview).toBeNull();
+    expect(shown()).toEqual([]);
     setVoiceChatPage({ channelId: "v", shown: false });
-    showChatPreview(preview);
+    show();
     setVoiceChatPage(null);
-    expect(useVoiceChatState.getState().preview).toBeNull();
+    expect(shown()).toEqual([]);
   });
 });

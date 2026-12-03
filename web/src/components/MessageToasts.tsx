@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { useShallow } from "zustand/react/shallow";
 
 import { useMessageToasts, type MessageToast } from "../messages/toasts.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
@@ -19,7 +20,10 @@ const toastKey = (toast: MessageToast) => toast.id;
 export function MessageToasts() {
   const t = useT(chat);
   const tc = useT(common);
-  const toasts = useMessageToasts((state) => state.toasts);
+  // A voice chat's preview shows over its stage instead (VoiceChat.tsx).
+  const toasts = useMessageToasts(
+    useShallow((state) => state.toasts.filter((toast) => !toast.stage)),
+  );
   const dismiss = useMessageToasts((state) => state.dismiss);
   const hold = useMessageToasts((state) => state.hold);
   const release = useMessageToasts((state) => state.release);

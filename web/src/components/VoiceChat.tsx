@@ -8,7 +8,11 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
+import { chat as chatTexts } from "../i18n/catalogs/chat.ts";
+import { useMessageToasts, type MessageToast } from "../messages/toasts.ts";
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
+import { useShallow } from "zustand/react/shallow";
+import { usePresenceList } from "./ui/usePresence.ts";
 import { Avatar } from "./Avatar.tsx";
 import { ChatIcon, CloseIcon, SpeakerIcon } from "./Icons.tsx";
 import { MemberPanelToggle } from "./MemberPanel.tsx";
@@ -19,9 +23,7 @@ import {
   CHAT_MIN,
   chatDragWidth,
   chatEdgeKey,
-  dismissChatPreview,
   setVoiceChatWidth,
-  useVoiceChatState,
 } from "./voiceChatState.ts";
 
 /**
@@ -258,8 +260,14 @@ function ChatEdge({
   );
 }
 
-/** A new message of the closed chat, over the stage for a moment
- * (useMessageToasts.ts decides which). A click opens the chat. */
+const toastKey = (toast: MessageToast) => toast.id;
+/** One list for "none": the presence list compares by identity. */
+const NO_PREVIEWS: MessageToast[] = [];
+
+/** A new message of the closed chat, over the stage for a moment: a toast
+ * of its own place (useMessageToasts.ts decides which), held while the
+ * pointer or the focus is on it, counting a burst and sliding away as
+ * the toasts do. A click opens the chat. */
 function StageChatPreview({
   channelId,
   view,
@@ -268,44 +276,86 @@ function StageChatPreview({
   view: VoiceChatView;
 }) {
   const t = useT(voice);
-  const preview = useVoiceChatState((state) =>
-    state.preview?.channelId === channelId ? state.preview : null,
+  const tc = useT(chatTexts);
+  const previews = useMessageToasts(
+    useShallow((state) =>
+      state.toasts.filter(
+        (toast) => toast.stage && toast.channelId === channelId,
+      ),
+    ),
   );
-  if (!preview || view.shown) return null;
+  const dismiss = useMessageToasts((state) => state.dismiss);
+  const hold = useMessageToasts((state) => state.hold);
+  const release = useMessageToasts((state) => state.release);
+  const { entries, ref } = usePresenceList(
+    view.shown ? NO_PREVIEWS : previews,
+    toastKey,
+  );
+  if (entries.length === 0) return null;
   return (
     <div className="voice-chat-preview" aria-live="polite">
-      <div className="ui-message-toast">
-        <Avatar name={preview.author} url={preview.authorAvatar} decorative />
-        <button
-          type="button"
-          className="ui-message-toast__open"
-          aria-label={t(
-            preview.mentioned
-              ? "chat.previewMentionedLabel"
-              : "chat.previewLabel",
-            { author: preview.author, preview: preview.text },
-          )}
-          onClick={() => {
-            dismissChatPreview();
-            view.setShown(true);
-          }}
-        >
-          <span className="ui-message-toast__who">
-            {preview.author}
-            {preview.mentioned ? (
-              <small> {t("chat.previewMentioned")}</small>
-            ) : null}
-          </span>
-          <span className="ui-message-toast__preview">{preview.text}</span>
-        </button>
-        <IconButton
-          size="xs"
-          label={t("chat.previewClose")}
-          className="ui-message-toast__close"
-          icon={<CloseIcon size={14} />}
-          onClick={dismissChatPreview}
-        />
-      </div>
+      {entries.map(({ key, item: preview, state }) => {
+        const who =
+          preview.count > 1
+            ? tc("toast.newCount", {
+                where: preview.author,
+                count: preview.count,
+              })
+            : preview.author;
+        return (
+          <div
+            key={key}
+            ref={ref(key)}
+            data-state={state}
+            inert={state === "closed"}
+            className="ui-message-toast"
+            onPointerEnter={() => hold(preview.id, "hover")}
+            onPointerLeave={() => release(preview.id, "hover")}
+            onFocus={() => hold(preview.id, "focus")}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget))
+                release(preview.id, "focus");
+            }}
+          >
+            <Avatar
+              name={preview.author}
+              url={preview.authorAvatar ?? null}
+              decorative
+            />
+            <button
+              type="button"
+              className="ui-message-toast__open"
+              aria-label={t(
+                preview.mentioned
+                  ? "chat.previewMentionedLabel"
+                  : "chat.previewLabel",
+                { author: who, preview: preview.preview },
+              )}
+              onClick={() => {
+                dismiss(preview.id);
+                view.setShown(true);
+              }}
+            >
+              <span className="ui-message-toast__who">
+                {who}
+                {preview.mentioned ? (
+                  <small> {t("chat.previewMentioned")}</small>
+                ) : null}
+              </span>
+              <span className="ui-message-toast__preview">
+                {preview.preview}
+              </span>
+            </button>
+            <IconButton
+              size="xs"
+              label={t("chat.previewClose")}
+              className="ui-message-toast__close"
+              icon={<CloseIcon size={14} />}
+              onClick={() => dismiss(preview.id)}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }

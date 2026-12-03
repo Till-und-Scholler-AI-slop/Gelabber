@@ -22,6 +22,10 @@ export type MessageToast = {
   mentioned?: boolean;
   /** From a voice channel's chat: opening it opens the chat there. */
   voiceChat?: boolean;
+  /** Shown over the stage of its voice channel, whose page is open with
+   * the chat closed (VoiceChat.tsx), not with the other toasts. It holds,
+   * counts and leaves as they do. */
+  stage?: boolean;
   preview: string;
   /** Someone went live (liveNotices.ts): who, in which voice channel. Only
    * Lives in channels I may join get a notice. */
@@ -49,7 +53,10 @@ export const RELEASE_MIN_MS = 1500;
 let nextId = 1;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 const deadlines = new Map<number, number>();
-const holds = new Map<number, { reasons: Set<MessageToastHold>; left: number }>();
+const holds = new Map<
+  number,
+  { reasons: Set<MessageToastHold>; left: number }
+>();
 
 function clearTimer(id: number): void {
   const timer = timers.get(id);
@@ -142,6 +149,14 @@ export const useMessageToasts = create<MessageToastState>((set, get) => ({
     schedule(id, Math.max(held.left, RELEASE_MIN_MS));
   },
 }));
+
+/** The previews over a stage go, but for the one of `keep`: the voice
+ * channel on the page whose chat is closed. */
+export function dismissStageToasts(keep: string | null): void {
+  for (const row of useMessageToasts.getState().toasts)
+    if (row.stage && row.channelId !== keep)
+      useMessageToasts.getState().dismiss(row.id);
+}
 
 export function clearMessageToasts(): void {
   for (const id of timers.keys()) clearTimer(id);
