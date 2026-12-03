@@ -35,6 +35,10 @@ export type MessageNotification = {
    * conversation, its text starts with how many came. A Live notice counts
    * nothing. */
   counted?: boolean;
+  /** Messages of the conversation that came since its last notification
+   * and were not shown, as too close to it
+   * (`createNotificationPacing`): they count too. */
+  missed?: number;
 };
 
 type PageNotification = {
@@ -121,6 +125,14 @@ export async function notificationIcon(
     // Signed out, offline or too slow: the notification matters more.
     return undefined;
   }
+}
+
+/** How many messages a notification stands for that replaces one standing
+ * for `standing`: those, the ones that came too fast after it to be shown
+ * (`missed`), and its own. With nothing standing (read, or dismissed) the
+ * count starts again. */
+function countOn(standing: number, missed = 0): number {
+  return standing > 0 ? standing + missed + 1 : 1;
 }
 
 /** The text of a notification that stands for `count` messages: from the
@@ -312,7 +324,7 @@ export async function showMessageNotification(
       // Showing it a second time would sound a second time.
       if (there.announced) return "none";
       before = there.count;
-      const count = message.counted ? before + 1 : 0;
+      const count = message.counted ? countOn(before, message.missed) : 0;
       try {
         await registration.showNotification(message.title, {
           ...options,
@@ -335,7 +347,7 @@ export async function showMessageNotification(
       const earlier = shownByPage.get(tag);
       earlier?.notification.close();
       const count = message.counted
-        ? Math.max(before, earlier?.count ?? 0) + 1
+        ? countOn(Math.max(before, earlier?.count ?? 0), message.missed)
         : 0;
       const icon = await picture;
       const notification = new api(message.title, {

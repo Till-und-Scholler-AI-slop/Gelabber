@@ -60,7 +60,8 @@ opens `/s/…/c/…` or `/d/…`. A direct message while the window is away asks
 for attention (taskbar flash, urgent hint).
 
 A notification that replaces an older one of its conversation starts with
-`3 neue Nachrichten` (GEL-201). The count starts again once the conversation
+`3 neue Nachrichten` (GEL-201), counting also the messages that came within
+5 s of the last one and got none of their own. The count starts again once the conversation
 is read, the notification is clicked or dismissed (`Report::Closed`), or the
 service dropped it: a service that keeps no expired notification (mako)
 counts only what arrives while one still shows.

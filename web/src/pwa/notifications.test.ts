@@ -406,6 +406,32 @@ describe("what a message's notification says and shows", () => {
     expect(onScreen.at(-1)?.body).toBe("Neu");
   });
 
+  // Messages that came too fast after a notification to get their own
+  // (useMessageToasts.ts `missed`) count with the next one.
+  it("counts the messages that were not shown since the standing notification", async () => {
+    pageApi();
+    const { onScreen } = screen();
+    await showMessageNotification(nth(1, "Hallo"), vi.fn());
+    await showMessageNotification(
+      { ...nth(4, "Bist du da?"), missed: 2 },
+      vi.fn(),
+    );
+    expect(onScreen[0].body).toBe("4 neue Nachrichten\nBist du da?");
+    expect(onScreen[0].data).toMatchObject({ count: 4 });
+    // Read or dismissed meanwhile, nothing stands: the count starts again.
+    await closeMessageNotifications({ user: "user-1", channelId: "chan" });
+    onScreen.splice(0, 1);
+    await showMessageNotification({ ...nth(7, "Neu"), missed: 2 }, vi.fn());
+    expect(onScreen[0].body).toBe("Neu");
+    // The same where the page shows the notifications itself.
+    await closeMessageNotifications({ user: "user-1", channelId: "chan" });
+    const created = pageApi();
+    registration.mockResolvedValue(undefined);
+    await showMessageNotification(nth(8, "Eins"), vi.fn());
+    await showMessageNotification({ ...nth(9, "Vier"), missed: 2 }, vi.fn());
+    expect(created[1].options.body).toBe("4 neue Nachrichten\nVier");
+  });
+
   it("counts on from what the worker showed for a push, also with the content hidden", async () => {
     pageApi();
     // public/sw.js writes the same `count`.

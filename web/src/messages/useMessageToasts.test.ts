@@ -312,6 +312,30 @@ describe("a new message", () => {
     }
   });
 
+  // GEL-201: "3 neue Nachrichten" counts messages, also those that came too
+  // fast after a notification to get one of their own.
+  it("hands on how many messages came too fast to be shown", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    await w.hear(created("dm1", "dm1"));
+    w.state.now += 2_000;
+    await w.hear(created("dm1", "dm1"));
+    w.state.now += 2_000;
+    await w.hear(created("dm1", "dm1"));
+    // Another conversation counts for itself.
+    await w.hear(created("dm2", "dm2"));
+    expect(w.notified.map((one) => [one.channelId, one.missed])).toEqual([
+      ["dm1", 0],
+      ["dm2", 0],
+    ]);
+    w.state.now += 1_000;
+    await w.hear(created("dm1", "dm1"));
+    expect(w.notified[2]).toMatchObject({ channelId: "dm1", missed: 2 });
+    // Counted once: the next one starts from none again.
+    w.state.now += 5_000;
+    await w.hear(created("dm1", "dm1"));
+    expect(w.notified[3]).toMatchObject({ channelId: "dm1", missed: 0 });
+  });
+
   // GEL-201: two servers may each have a #spiele.
   it("titles a channel's notification with its server and hands on the author's picture", async () => {
     const w = world({ desktop: true, hidden: true, focused: false });

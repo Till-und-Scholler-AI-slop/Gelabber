@@ -170,6 +170,9 @@ export type MessageNoticeMemory = {
   pacing: ReturnType<typeof createNotificationPacing>;
   /** One sound for a burst across conversations. */
   sound: ReturnType<typeof createNotificationPacing>;
+  /** Per conversation, the messages `pacing` kept from being shown since
+   * the last notification: the next one counts them. */
+  missed: Map<string, number>;
 };
 
 export function createMessageNoticeMemory(): MessageNoticeMemory {
@@ -177,6 +180,7 @@ export function createMessageNoticeMemory(): MessageNoticeMemory {
     first: createNotificationDedupe(),
     pacing: createNotificationPacing(),
     sound: createNotificationPacing(),
+    missed: new Map(),
   };
 }
 
@@ -287,8 +291,16 @@ export function createMessageNotices(
     const now = deps.now();
     const pacing = memory.pacing;
     // Shown in front by another client, or the desktop app announces it.
-    if (!decision.desktop || elsewhere || !pacing.take(event.c, now)) return;
+    if (!decision.desktop || elsewhere) return;
     const channelId = event.c;
+    if (!pacing.take(channelId, now)) {
+      // Too close to the conversation's last notification to show: the
+      // next one says that it came.
+      memory.missed.set(channelId, (memory.missed.get(channelId) ?? 0) + 1);
+      return;
+    }
+    const missed = memory.missed.get(channelId) ?? 0;
+    memory.missed.delete(channelId);
     // Two servers may each have an #allgemein: the notification, read away
     // from the app, says which one (GEL-201). A DM's author names it.
     const server = dm
@@ -316,6 +328,7 @@ export function createMessageNotices(
           user: userId,
           icon: message.author.avatar_url ?? null,
           counted: true,
+          missed,
         },
         () => {
           if (deps.holds()) deps.open(dm, event.s, channelId);
