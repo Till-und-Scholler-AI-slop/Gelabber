@@ -114,6 +114,19 @@ describe("message menu", () => {
     expect(document.activeElement).toBe(editor.element());
   });
 
+  it("opens the editor with the caret at the end, so typing adds to the text", async () => {
+    const { screen } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveFocus();
+    const field = editor.element() as HTMLTextAreaElement;
+    expect([field.selectionStart, field.selectionEnd]).toEqual([24, 24]);
+    await userEvent.keyboard(" Ja");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht? Ja");
+  });
+
   it("Esc in the editor hands focus back to „Nachricht bearbeiten“", async () => {
     const { screen } = await renderRow();
     const edit = screen.getByRole("button", { name: "Nachricht bearbeiten" });

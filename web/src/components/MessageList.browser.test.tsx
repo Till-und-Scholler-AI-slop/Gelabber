@@ -11,7 +11,7 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 
 import { useSession } from "../auth/store.ts";
 import type { Message } from "../messages/types.ts";
-import { resetEditDrafts } from "./editDrafts.ts";
+import { openEdit, resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { MessageList } from "./MessagePane.tsx";
 import "./chat.css";
@@ -75,7 +75,9 @@ const messages: Message[] = Array.from({ length: 30 }, (_, i) =>
   ),
 );
 
-function tree(items: Message[]) {
+type FocusRequest = { id: string; n: number };
+
+function tree(items: Message[], focusRequest: FocusRequest | null = null) {
   return (
     <QueryClientProvider client={queryClient}>
       <MentionContext.Provider
@@ -99,7 +101,7 @@ function tree(items: Message[]) {
             onRetry={() => {}}
             onAtLatest={() => {}}
             latestRequest={0}
-            focusRequest={null}
+            focusRequest={focusRequest}
             unreadJump={0}
             onOpened={() => {}}
             attempts={new Map()}
@@ -132,7 +134,8 @@ async function renderList(items = messages) {
     log
       .getByRole("article")
       .filter({ hasText: new RegExp(`Nachricht ${n}(?!\\d)`) });
-  const rerender = (next: Message[]) => screen.rerender(tree(next));
+  const rerender = (next: Message[], focusRequest?: FocusRequest) =>
+    screen.rerender(tree(next, focusRequest));
   return { screen, before, after, log, message, rerender };
 }
 
@@ -408,5 +411,42 @@ describe("message list keys (GEL-438)", () => {
     } finally {
       window.removeEventListener("keydown", onKey);
     }
+  });
+});
+
+// What ↑ in the empty composer does, once it opened the edit in the store.
+describe("an edit opened from outside the list (GEL-188)", () => {
+  const editor = () => page.getByRole("combobox");
+  const field = () => editor().element() as HTMLTextAreaElement;
+
+  async function renderEdit() {
+    const list = await renderList();
+    expect(list.message(2).query()).toBeNull();
+    openEdit("c1", "m2", "Nachricht 2");
+    await list.rerender(messages, { id: "m2", n: 1 });
+    await expect.element(editor()).toHaveValue("Nachricht 2");
+    await expect.element(editor()).toHaveFocus();
+    return list;
+  }
+
+  it("draws the editor of a row out of view with the keyboard in it", async () => {
+    await renderEdit();
+    expect(field().selectionStart).toBe(11);
+  });
+
+  it("puts the focus on the row when that edit closes", async () => {
+    const { message: row } = await renderEdit();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(editor()).not.toBeInTheDocument();
+    expect(active()).toBe(row(2).element());
+  });
+
+  it("gives the keyboard back to an editor that is already drawn", async () => {
+    const { before } = await renderEdit();
+    await userEvent.keyboard(" neu");
+    before.element().focus();
+    openEdit("c1", "m2", "Nachricht 2");
+    await expect.element(editor()).toHaveFocus();
+    await expect.element(editor()).toHaveValue("Nachricht 2 neu");
   });
 });

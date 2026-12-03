@@ -19,7 +19,12 @@ import {
 } from "react";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { setReplyTarget } from "../messages/replyTarget.ts";
-import { setEditDraft, useEditDraft } from "./editDrafts.ts";
+import {
+  setEditDraft,
+  takeEditFocus,
+  useEditDraft,
+  useEditDrafts,
+} from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
@@ -165,6 +170,8 @@ function MessageRowContent({
   /** Whether the editor takes focus when it opens: not when the row comes
    *  back into view with its edit still open. */
   const [editFocus, setEditFocus] = useState(false);
+  /** The same, asked for from outside the row (↑ in the composer). */
+  const focusAsked = useEditDrafts((state) => state.focus === message.id);
   const editInput = useRef<HTMLTextAreaElement>(null);
   const editSuggestions = useMentionSuggestions(draft, (text, caret) => {
     setDraft(text);
@@ -207,6 +214,16 @@ function MessageRowContent({
       target?.focus({ preventScroll: true });
     }
   }, [editing]);
+  useLayoutEffect(() => {
+    if (editing && editFocus) focusAtEnd(editInput.current);
+  }, [editing, editFocus]);
+  useLayoutEffect(() => {
+    if (!editing || !focusAsked || !takeEditFocus(message.id)) return;
+    // The focus goes to the row afterwards.
+    openedFromEditButton.current = false;
+    editOpener.current = null;
+    focusAtEnd(editInput.current);
+  }, [editing, focusAsked, message.id]);
   const finishEditing = () => {
     restoreEditFocus.current = true;
     setDraft(null);
@@ -553,7 +570,6 @@ function MessageRowContent({
               }}
               rows={2}
               aria-label={t("row.editLabel")}
-              autoFocus={editFocus}
             />
             {error ? (
               <p className="lr-field-error">{fieldMessage("content", error)}</p>
@@ -609,6 +625,11 @@ function MessageRowContent({
       {sheet}
     </div>
   );
+}
+
+function focusAtEnd(input: HTMLTextAreaElement | null) {
+  input?.focus();
+  input?.setSelectionRange(input.value.length, input.value.length);
 }
 
 /** In place of the time while a message is on its way or did not arrive. */
