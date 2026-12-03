@@ -172,6 +172,7 @@ pub fn show(
             muted,
             can_manage,
             can_settings,
+            detail.server.role == gelabber_client::Role::Owner,
         );
     }
 
@@ -1054,7 +1055,10 @@ fn server_menu(
     muted: bool,
     can_manage: bool,
     can_settings: bool,
+    owner: bool,
 ) {
+    /// The one red row.
+    const LEAVE: u8 = 5;
     let mut items: Vec<(Icon, &str, u8)> = vec![
         (Icon::Link, shell::server_menu_invite(), 0),
         (
@@ -1072,6 +1076,9 @@ fn server_menu(
     } else {
         items.push((Icon::Users, shell::server_menu_members(), 4));
     }
+    if !owner {
+        items.push((Icon::ArrowRight, shell::server_menu_leave(), LEAVE));
+    }
     let width = anchor.width().max(208.0);
     let picked = Popover::new(("server-menu", server), anchor)
         .min_width(width)
@@ -1079,7 +1086,7 @@ fn server_menu(
             let mut picked = None;
             ui.spacing_mut().item_spacing.y = 2.0;
             for (icon, label, action) in &items {
-                if menu_row(ui, *icon, label, width - 18.0).clicked() {
+                if menu_row(ui, *icon, label, width - 18.0, *action == LEAVE).clicked() {
                     picked = Some(*action);
                 }
             }
@@ -1108,6 +1115,9 @@ fn server_menu(
                 ),
                 2 => super::dialogs::open_channel(ui.ctx(), server, None, None),
                 3 => super::dialogs::open_category(ui.ctx(), server, None),
+                LEAVE => {
+                    super::overlays::ask(ui.ctx(), super::overlays::Question::leave(server, name))
+                }
                 _ => app.nav.navigate(&format!("/s/{server}/settings")),
             }
         }
@@ -1115,9 +1125,14 @@ fn server_menu(
 }
 
 /// `.shell-menu-item` of the server menu: min-height 36, padding 0 10,
-/// gap 10, radius 5, 16px icons.
-fn menu_row(ui: &mut Ui, icon: Icon, label: &str, width: f32) -> egui::Response {
+/// gap 10, radius 5, 16px icons; `danger` in red.
+fn menu_row(ui: &mut Ui, icon: Icon, label: &str, width: f32, danger: bool) -> egui::Response {
     let theme = Theme::of(ui.ctx());
+    let (icon_color, color) = if danger {
+        (theme.c.danger, theme.c.danger)
+    } else {
+        (theme.c.muted, theme.c.text)
+    };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if response.hovered() {
@@ -1129,9 +1144,9 @@ fn menu_row(ui: &mut Ui, icon: Icon, label: &str, width: f32) -> egui::Response 
         icon,
         pos2(rect.left() + 10.0, rect.center().y - 8.0),
         16.0,
-        theme.c.muted,
+        icon_color,
     );
-    let block = Block::single(ui, label, text::UI, theme.c.text);
+    let block = Block::single(ui, label, text::UI, color);
     paint_mid(ui.painter(), &block, rect.left() + 36.0, rect.center().y);
     response
 }
@@ -1431,6 +1446,56 @@ mod tests {
         click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
         harness.run_steps(4);
         assert!(harness.query_by_label("Servereinstellungen").is_none());
+    }
+
+    /// A member's server menu invites and ends with "Server verlassen",
+    /// which asks first, then leaves for "/" (web ChannelSidebar, GEL-193).
+    #[test]
+    fn the_server_menu_ends_with_leave_for_a_member() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{
+            FakeApi, HOME, click, launcher, member_workspace, wait_for, wait_for_label,
+            wait_for_path,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("server-menu-leave");
+        let api = FakeApi::start(true, |method, path, _| member_workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "allgemein");
+        click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+        wait_for_label(&mut harness, "Server verlassen");
+        // The header's button and the menu's first row.
+        assert_eq!(harness.query_all_by_label("Leute einladen").count(), 2);
+        click(&mut harness, "Server verlassen");
+        wait_for_label(&mut harness, "Server „Wohnzimmer“ verlassen?");
+        assert!(!api.saw(&format!("POST /servers/{HOME}/leave")));
+        click(&mut harness, "Verlassen");
+        let leave = format!("POST /servers/{HOME}/leave");
+        wait_for(&mut harness, "the leave", |_| api.saw(&leave));
+        wait_for_path(&mut harness, "/");
+    }
+
+    /// The owner cannot leave their server, so their menu has no
+    /// "Server verlassen".
+    #[test]
+    fn the_owner_has_no_leave_in_the_server_menu() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("server-menu-owner");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "allgemein");
+        click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+        wait_for_label(&mut harness, "Servereinstellungen");
+        assert!(harness.query_by_label("Server verlassen").is_none());
+        assert_eq!(harness.query_all_by_label("Leute einladen").count(), 2);
     }
 
     /// A channel limited to roles shows a lock in its row and in the

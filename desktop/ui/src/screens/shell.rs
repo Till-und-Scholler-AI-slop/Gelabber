@@ -835,7 +835,7 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut harness, "Overview");
-        for label in ["Direct messages", "Add server", "Invite", "Settings"] {
+        for label in ["Direct messages", "Add server", "Invite people", "Settings"] {
             assert!(
                 harness.query_all_by_label(label).next().is_some(),
                 "{label}"
