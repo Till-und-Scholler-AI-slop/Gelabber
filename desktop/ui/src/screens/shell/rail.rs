@@ -431,6 +431,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     // A click on a "Neue Erwähnung" pill: the row to scroll to.
     let reveal_id = Id::unique("rail-reveal");
     let reveal: Option<usize> = ui.ctx().data_mut(|d| d.remove_temp(reveal_id));
+    // The upper band, before the list in Tab order; a click scrolls there.
+    let jumped_above = loaded
+        .then(|| {
+            let area = Rect::from_min_max(full.min, pos2(full.right(), list.top()));
+            band_buttons(ui, &theme, bands.above, true, area)
+        })
+        .flatten();
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list);
     // The bar floats over the list: its gutter would cut the tiles' right
@@ -625,9 +632,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 }
             }
         });
-    // The bands' buttons, from what the list showed this frame: a Live
-    // first, as everywhere the call comes first, then the mentions; each
-    // leads to the nearest server, and a click scrolls there.
+    // The lower band, after the list in Tab order.
+    let jumped_below = loaded
+        .then(|| {
+            let area = Rect::from_min_max(pos2(full.left(), list.bottom()), full.max);
+            band_buttons(ui, &theme, bands.below, false, area)
+        })
+        .flatten();
+    // What the bands show next frame, from what the list showed in this
+    // one: a Live first, as everywhere the call comes first, then the
+    // mentions; each leads to the nearest server.
     if loaded {
         let top = scrolled.state.clamped_offset().y;
         let height = scrolled.inner_rect.height();
@@ -649,44 +663,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             revealing: bands.revealing,
             top,
         };
-        let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
         let mut revealing = bands.revealing;
-        for (edge, up, area) in [
-            (
-                bands.above,
-                true,
-                Rect::from_min_max(full.min, pos2(full.right(), list.top())),
-            ),
-            (
-                bands.below,
-                false,
-                Rect::from_min_max(pos2(full.left(), list.bottom()), full.max),
-            ),
-        ] {
-            let mut y = area.top() + 4.0;
-            let slots = [
-                (Jump::Live, edge.live),
-                (
-                    Jump::Mentions(edge.mention.map_or(0, |(_, count)| count)),
-                    edge.mention.map(|(index, _)| index),
-                ),
-            ];
-            for (kind, index) in slots {
-                // `@starting-style`: it rises in as it comes.
-                let shown = ui.ctx().animate_bool_with_time(
-                    Id::unique(("rail-jump-shown", up, kind == Jump::Live)),
-                    index.is_some(),
-                    if reduced { 0.0 } else { motion::STANDARD },
-                );
-                let Some(index) = index else { continue };
-                let face = Rect::from_min_size(pos2(area.left(), y), Vec2::new(area.width(), 18.0));
-                if edge_button(ui, &theme, face, kind, up, shown) {
-                    ui.ctx().data_mut(|d| d.insert_temp(reveal_id, index));
-                    revealing = Some(index);
-                    ui.ctx().request_repaint();
-                }
-                y += 22.0;
-            }
+        if let Some(index) = jumped_above.or(jumped_below) {
+            ui.ctx().data_mut(|d| d.insert_temp(reveal_id, index));
+            revealing = Some(index);
+            ui.ctx().request_repaint();
         }
         let change = next.above.height() - bands.above.height();
         if change != 0.0 {
@@ -1078,6 +1059,36 @@ fn call_marker(painter: &egui::Painter, theme: &Theme, tile: Rect, marker: Marke
     painter.rect_filled(face.expand(2.0), corner(radius + 2.0), c.rail);
     painter.rect_filled(face, corner(radius), fade(fill));
     icons::paint_centered(painter, icon, face, 13.0, fade(ink));
+}
+
+/// One edge band's buttons in `area`, a Live's first: the row of the one
+/// clicked.
+fn band_buttons(ui: &Ui, theme: &Theme, band: Band, up: bool, area: Rect) -> Option<usize> {
+    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+    let mut y = area.top() + 4.0;
+    let mut clicked = None;
+    let slots = [
+        (Jump::Live, band.live),
+        (
+            Jump::Mentions(band.mention.map_or(0, |(_, count)| count)),
+            band.mention.map(|(index, _)| index),
+        ),
+    ];
+    for (kind, index) in slots {
+        // `@starting-style`: it rises in as it comes.
+        let shown = ui.ctx().animate_bool_with_time(
+            Id::unique(("rail-jump-shown", up, kind == Jump::Live)),
+            index.is_some(),
+            if reduced { 0.0 } else { motion::STANDARD },
+        );
+        let Some(index) = index else { continue };
+        let face = Rect::from_min_size(pos2(area.left(), y), Vec2::new(area.width(), 18.0));
+        if edge_button(ui, theme, face, kind, up, shown) {
+            clicked = Some(index);
+        }
+        y += 22.0;
+    }
+    clicked
 }
 
 /// What an edge band's button leads to.
@@ -1973,6 +1984,11 @@ mod tests {
         });
         wait_until_idle(&mut h);
         assert_eq!(focused_label(&h).as_deref(), Some("Server 14"));
+        // The upper band comes before the list in Tab order.
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        wait_for(&mut h, "the focus on the upper band", |h| {
+            focused_label(h).as_deref() == Some(ABOVE)
+        });
     }
 
     /// Clicks the pill `label` and says each place the list was at from
