@@ -93,6 +93,8 @@ pub struct Prefs {
     pub voice_chat_preview: bool,
     pub desktop_notify: bool,
     pub message_sound: bool,
+    /// The cue also for the conversation being read (GEL-201).
+    pub open_conversation_sound: bool,
     /// `activity` or `ptt`.
     pub voice_input: String,
     pub ptt_key: String,
@@ -155,6 +157,7 @@ impl Default for Prefs {
             // apps do (`desktopNotify: isDesktopApp()`).
             desktop_notify: true,
             message_sound: true,
+            open_conversation_sound: false,
             voice_input: "activity".into(),
             ptt_key: String::new(),
             ptt_key_label: String::new(),
@@ -225,6 +228,7 @@ impl Prefs {
             voice_chat_preview: b("voiceChatPreview", d.voice_chat_preview),
             desktop_notify: b("desktopNotify", d.desktop_notify),
             message_sound: b("messageSound", d.message_sound),
+            open_conversation_sound: b("openConversationSound", d.open_conversation_sound),
             voice_input: if s("voiceInput", "activity") == "ptt" {
                 "ptt".into()
             } else {
@@ -288,6 +292,7 @@ impl Prefs {
         put("voiceChatPreview", json!(self.voice_chat_preview));
         put("desktopNotify", json!(self.desktop_notify));
         put("messageSound", json!(self.message_sound));
+        put("openConversationSound", json!(self.open_conversation_sound));
         put("voiceInput", json!(self.voice_input));
         put("pttKey", json!(self.ptt_key));
         put("pttKeyLabel", json!(self.ptt_key_label));
@@ -448,6 +453,7 @@ mod tests {
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
+            open_conversation_sound: true,
             live_float_corner: "top-left".into(),
             live_float_size: "large".into(),
             live_float: false,
@@ -465,6 +471,8 @@ mod tests {
         assert_eq!(partial.input_gain, 2.0);
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
+        // Off until someone asks for it (GEL-201).
+        assert!(!partial.open_conversation_sound);
         // The floating view floats top right, small, until chosen otherwise.
         assert!(partial.live_float);
         assert_eq!(partial.live_float_corner, "top-right");

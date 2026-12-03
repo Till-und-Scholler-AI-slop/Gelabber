@@ -11,12 +11,15 @@ export const SOUND_NOTICE_MS = 24 * 60 * 60 * 1000;
 type Listening = Pick<EventTarget, "addEventListener" | "removeEventListener">;
 
 /** What `offer` uses: `unlock` plays from the gesture, `say` shows the
- * notice and returns its id, `dismiss` takes it away. */
+ * notice and returns its id, `dismiss` takes it away. `quiet` holds the
+ * notice back while something else on screen asks for a click anyway (the
+ * offer to turn notifications on, GEL-201): that click unlocks too. */
 export type SoundUnlockDeps = {
   unlock: () => void;
   say: (text: string) => number | null;
   dismiss: (id: number) => void;
   target: Listening | null;
+  quiet?: () => boolean;
 };
 
 /** Returns `offer`: call it when a sound was blocked. Only its first call
@@ -27,7 +30,9 @@ export function soundUnlockOffer(deps: SoundUnlockDeps): () => void {
     if (offered || !deps.target) return;
     offered = true;
     const target = deps.target;
-    const id = deps.say(translate(notifications, "alerts.soundBlocked"));
+    const id = deps.quiet?.()
+      ? null
+      : deps.say(translate(notifications, "alerts.soundBlocked"));
     const gesture = () => {
       target.removeEventListener("pointerdown", gesture, true);
       target.removeEventListener("keydown", gesture, true);

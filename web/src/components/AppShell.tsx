@@ -31,7 +31,9 @@ import { useMessageToastsBridge } from "../messages/useMessageToasts.ts";
 import { RouteErrorPage } from "../pages/RouteErrorPage.tsx";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { ConnectionNotice } from "./ConnectionNotice.tsx";
+import { NotificationOffer } from "./NotificationOffer.tsx";
 import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
+import "./topNotices.css";
 import { InvitePromptHost } from "./InviteDialog.tsx";
 import { isChromeLongPress } from "./longPress.ts";
 import { MessageToasts } from "./MessageToasts.tsx";
@@ -116,6 +118,13 @@ export function AppShell() {
           </div>
         </header>
       ) : null}
+      {/* Before the page in the tab order: what they offer is reached
+          first, not after the whole workspace. */}
+      <div className="gel-top-notices">
+        {user ? <ConnectionNotice /> : null}
+        <VersionNotice />
+        {user ? <NotificationOffer userId={user.id} /> : null}
+      </div>
       <div id="app-content" tabIndex={workspace ? undefined : -1}>
         {/* A page that throws leaves the call controls and toasts in place. */}
         <CatchBoundary
@@ -130,8 +139,6 @@ export function AppShell() {
         </CatchBoundary>
       </div>
       {user ? <AuthenticatedRealtime key={user.id} /> : null}
-      {user ? <ConnectionNotice /> : null}
-      <VersionNotice />
       <Toasts />
       <MessageToasts />
       <ConfirmHost />

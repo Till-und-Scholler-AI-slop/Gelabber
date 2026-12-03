@@ -191,8 +191,11 @@ export type MediaSettings = {
    * for a moment (GEL-211). */
   voiceChatPreview: boolean;
   desktopNotify: boolean;
-  /** A short cue with a message notification on a desktop (issue #247). */
+  /** A short cue with a message notification on a desktop (issue #247),
+   * and with the popup of a direct message or a mention (GEL-201). */
   messageSound: boolean;
+  /** The cue also for the conversation being read (GEL-201). */
+  openConversationSound: boolean;
   /** Voice activity, or push-to-talk (pushToTalk.ts). */
   voiceInput: VoiceInputMode;
   /** The push-to-talk key: a `KeyboardEvent.code`, or `Mouse4`/`Mouse5`. */
@@ -252,6 +255,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   voiceChatPreview: true,
   desktopNotify: false,
   messageSound: true,
+  openConversationSound: false,
   voiceInput: "activity",
   pttKey: "",
   pttKeyLabel: "",
@@ -438,6 +442,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     voiceChatPreview: state.voiceChatPreview,
     desktopNotify: state.desktopNotify,
     messageSound: state.messageSound,
+    openConversationSound: state.openConversationSound,
     voiceInput: state.voiceInput,
     pttKey: state.pttKey,
     pttKeyLabel: state.pttKeyLabel,
@@ -542,6 +547,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
               ? partial.desktopNotify
               : prev.desktopNotify,
           messageSound: partial.messageSound ?? prev.messageSound,
+          openConversationSound:
+            partial.openConversationSound ?? prev.openConversationSound,
           voiceInput:
             partial.voiceInput !== undefined
               ? asVoiceInputMode(partial.voiceInput)
@@ -626,6 +633,10 @@ export const useMediaSettings = create<MediaSettingsState>()(
             typeof stored.messageSound === "boolean"
               ? stored.messageSound
               : current.messageSound,
+          openConversationSound: flag(
+            stored.openConversationSound,
+            current.openConversationSound,
+          ),
           cameraProfile: asStreamProfile(
             "cameraProfile" in stored
               ? stored.cameraProfile

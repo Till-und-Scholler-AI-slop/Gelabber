@@ -40,6 +40,9 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { NotificationOfferView } from "../components/NotificationOffer.tsx";
+import "../components/topNotices.css";
+import "../components/ui/ui.css";
 // The shell's lengths, the page column's anchor (`--lr-main`) and the
 // composer's (`--lr-composer`) are the app's own rules.
 import "../index.css";
@@ -90,6 +93,7 @@ function Shell({
   toasts = 0,
   messageToast = false,
   attachMenu = false,
+  notices = null,
 }: {
   shownChannel: string | null;
   composer?: number | null;
@@ -101,10 +105,13 @@ function Shell({
   messageToast?: boolean;
   /** The paperclip's menu open above the composer, as on a touch screen. */
   attachMenu?: boolean;
+  /** The notices under the top bar (AppShell.tsx), before the page. */
+  notices?: ReactNode;
 }) {
   shown.set(shownChannel);
   return (
     <div className="app-shell app-shell-workspace has-active-media">
+      {notices ? <div className="gel-top-notices">{notices}</div> : null}
       <div id="app-content">
         <div className="workspace">
           <nav className="workspace-navigation" />
@@ -817,5 +824,51 @@ describe("the floating view and the screen", () => {
     await render(<Shell shownChannel="plaudern" />);
     await expect.element(view()).toBeVisible();
     await expect.poll(() => request.mock.calls).toEqual([["screen"]]);
+  });
+});
+
+// GEL-201 with GEL-147: the offer to turn notifications on hangs under the
+// top bar, a new message's pop-up comes in at the top right, and the view
+// floats there too. None covers another.
+describe("the floating view and the notices under the top bar", () => {
+  const apart = (a: DOMRect, b: DOMRect) =>
+    a.right <= b.left ||
+    b.right <= a.left ||
+    a.bottom <= b.top ||
+    b.bottom <= a.top;
+  const nothing = () => {};
+  const offer = (
+    <NotificationOfferView show onAccept={nothing} onDismiss={nothing} />
+  );
+  const card = () =>
+    page
+      .getByRole("region", { name: "Benachrichtigungen" })
+      .element()
+      .getBoundingClientRect();
+
+  it("starts under the offer where it would reach under it", async () => {
+    watchingJonas();
+    useFloatingLive.setState({ size: "large" });
+    await render(
+      <Shell shownChannel="plaudern" messageToast notices={offer} />,
+    );
+    await expect.element(view()).toBeVisible();
+    // Large, it reaches from the right edge past the window's middle.
+    expect(viewBox().left).toBeLessThan(card().right);
+    await expect.poll(() => apart(viewBox(), card())).toBe(true);
+    expect(apart(viewBox(), box("message-toast"))).toBe(true);
+    expect(apart(card(), box("message-toast"))).toBe(true);
+  });
+
+  it("leaves the offer under the strip a phone docks under the header", async () => {
+    await page.viewport(390, 844);
+    dockHeight(118);
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" notices={offer} />);
+    await expect.element(view()).toBeVisible();
+    expect(viewBox().top).toBe(box("header").bottom);
+    await expect
+      .poll(() => card().top)
+      .toBeGreaterThanOrEqual(viewBox().bottom);
   });
 });

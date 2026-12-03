@@ -160,6 +160,59 @@ async fn a_request_slides_the_expiry(pool: PgPool) {
     assert_near(expires_at, Utc::now() + chrono::Duration::hours(1));
 }
 
+/// A push's notification shows its sender's avatar, which the service
+/// worker fetches with the session while the app is closed (GEL-201). That
+/// is no use of the session: its end, its "last active" and the cookie
+/// stay as they are, or messages alone would keep an idle device signed in.
+#[sqlx::test]
+async fn fetching_an_avatar_is_no_use_of_the_session(pool: PgPool) {
+    // A 64×64 PNG header (signature + IHDR): enough for the size check.
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
+    let mut client = signed_in(idle_only_state(pool.clone(), "1")).await;
+    let (status, body) = client
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let avatar = body["avatar_url"].as_str().unwrap().to_owned();
+    // Due for renewal, and last used ten minutes ago.
+    set_row(&pool, 600, 300).await;
+    sqlx::query("UPDATE sessions SET last_used_at = now() - interval '10 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let used = || async {
+        sqlx::query_as::<_, (DateTime<Utc>, DateTime<Utc>)>(
+            "SELECT expires_at, last_used_at FROM sessions",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let before = used().await;
+
+    let (status, headers, bytes) = client.send_raw(Method::GET, &avatar, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, PNG);
+    assert!(
+        headers.get(axum::http::header::SET_COOKIE).is_none(),
+        "no cookie for a session that was not renewed: {headers:?}"
+    );
+    assert_eq!(used().await, before);
+
+    // Without a session there is still no avatar.
+    let token = client.jar.remove(SESSION).expect("signed in");
+    let (status, _, _) = client.send_raw(Method::GET, &avatar, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    client.jar.insert(SESSION.to_owned(), token);
+
+    // Any other request is a use, as before.
+    let me = client.send(Method::GET, "/api/me", None).await;
+    assert_eq!(me.status, StatusCode::OK);
+    let (expires_at, last_used_at) = used().await;
+    assert_near(expires_at, Utc::now() + chrono::Duration::hours(1));
+    assert_near(last_used_at, Utc::now());
+}
+
 /// Mutations renew too, not only reads (they may resolve the session in the
 /// rate-limit gate before the handler's extractor runs).
 #[sqlx::test]
