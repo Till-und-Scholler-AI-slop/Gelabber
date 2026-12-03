@@ -151,5 +151,6 @@ describe("emoji in message content (GEL-177)", () => {
     expect(html("||👍||")).toContain(
       'inert=""><span class="lr-emoji">👍</span></span>',
     );
+    expect(html("||👍||")).not.toContain("title=");
   });
 });

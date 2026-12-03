@@ -134,6 +134,10 @@ impl Laid {
                 continue;
             };
             let top = origin.y + part.y;
+            // Only the part under the pointer is measured.
+            if t.emoji.is_empty() || pos.y < top || pos.y >= top + part.height {
+                continue;
+            }
             let left = origin.x + t.inset;
             for (range, title) in &t.emoji {
                 for (r, lo, hi) in extents(&t.block, *range) {
@@ -1087,17 +1091,22 @@ impl Laid {
         }
         // The emoji under the pointer names itself (GEL-177). Sensing hover
         // only, it takes no click or drag from the text, links or row.
-        if interactive
-            && let Some(pos) = ui.ctx().pointer_hover_pos()
-            && ui.clip_rect().contains(pos)
-            && let Some((rect, title)) = self.emoji_at(origin, pos)
-        {
-            let response = ui.interact(
-                rect,
-                id.with(("emoji", rect.min.x as i32, rect.min.y as i32)),
-                Sense::hover(),
-            );
-            Tooltip::new(title).on_hover(&response, Side::Above);
+        if interactive {
+            // One id for the whole text: the tooltip's wait starts when the
+            // pointer comes onto an emoji and is forgotten when it leaves.
+            let tip = id.with("emoji");
+            let hovered = ui
+                .ctx()
+                .pointer_hover_pos()
+                .filter(|pos| ui.clip_rect().contains(*pos))
+                .and_then(|pos| self.emoji_at(origin, pos));
+            match hovered {
+                Some((rect, title)) => {
+                    let response = ui.interact(rect, tip, Sense::hover());
+                    Tooltip::new(title).on_hover(&response, Side::Above);
+                }
+                None => Tooltip::forget(ui.ctx(), tip),
+            }
         }
         Painted { action, text }
     }
@@ -1375,9 +1384,9 @@ mod tests {
     #[test]
     fn a_message_of_only_emoji_is_drawn_large() {
         let height = |content: &str| with_laid(content, false, &[], false, |l| l.height);
-        assert_eq!(JUMBO.line_px(), 36.25);
-        assert_eq!(BODY.line_px(), 21.75);
-        assert_eq!(height("👍 🎉"), JUMBO.line_px());
+        // 29px and 14.5px at their line heights of 1.25 and 1.5.
+        assert_eq!(height("👍 🎉"), 36.25);
+        assert_eq!(height("👍"), 36.25);
         assert_eq!(height("👍 ok"), BODY.line_px());
         assert_eq!(height(&"👍".repeat(27)), JUMBO.line_px());
         assert_eq!(height(&"👍".repeat(28)), BODY.line_px());

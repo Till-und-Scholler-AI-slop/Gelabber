@@ -732,7 +732,7 @@ mod tests {
         press(&mut h, egui::Key::ArrowRight);
         assert_eq!(on(&h), "Link https://example.com/a");
         press(&mut h, egui::Key::ArrowRight);
-        assert_eq!(on(&h), "Button Reaktion hinzufügen");
+        assert_eq!(on(&h), "Button Mit 👍 reagieren");
         press(&mut h, egui::Key::ArrowLeft);
         assert_eq!(on(&h), "Link https://example.com/a");
         press(&mut h, egui::Key::ArrowLeft);
@@ -806,7 +806,7 @@ mod tests {
         let (_config, _api, mut h) = open("list-edit-esc", vec![mine]);
         into_list(&mut h);
         assert_eq!(on(&h), "Kommt ihr heute?");
-        for _ in 0..3 {
+        for _ in 0..6 {
             press(&mut h, egui::Key::ArrowRight);
         }
         assert_eq!(on(&h), "Button Nachricht bearbeiten");
@@ -1009,7 +1009,7 @@ mod tests {
             into_list(&mut h);
             press(&mut h, egui::Key::Home);
             assert_eq!(on(&h), "Kommt ihr heute?");
-            for _ in 0..3 {
+            for _ in 0..6 {
                 press(&mut h, egui::Key::ArrowRight);
             }
             assert_eq!(on(&h), "Button Nachricht bearbeiten");

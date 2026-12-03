@@ -1682,6 +1682,11 @@ mod tests {
         // Opened again: a new pane.
         let mut reopened = PaneState::default();
         assert_eq!(pane_quick(&ctx, me, &mut reopened), ["🎉", "👍", "❤️"]);
+        // The counts are written by a thread; it is done before the
+        // directory goes.
+        assert!(crate::platform::paths::flush(
+            std::time::Duration::from_secs(5)
+        ));
     }
 
     #[test]
