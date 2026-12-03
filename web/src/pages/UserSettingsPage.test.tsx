@@ -30,6 +30,10 @@ vi.mock("./ProfilePage.tsx", () => ({
 vi.mock("./SecurityArea.tsx", () => ({ SecurityArea: () => null }));
 vi.mock("../components/UserPanel.tsx", () => ({ UserPanel: () => null }));
 vi.mock("../feedback/FeedbackArea.tsx", () => ({ FeedbackArea: () => null }));
+vi.mock("../public/pages.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../public/pages.ts")>();
+  return { ...actual, usePublicPages: () => actual.NO_PUBLIC_PAGES };
+});
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: fixture.feedback }),
 }));
@@ -140,6 +144,19 @@ describe("user settings page", () => {
     expect(html).not.toContain(">Profilkarte<");
     expect(html.indexOf(">Sicherheit<")).toBeLessThan(html.indexOf(">App<"));
     expect(html.indexOf(">App<")).toBeLessThan(html.indexOf(">Darstellung<"));
+  });
+
+  it("lists About last under App", () => {
+    const html = renderToStaticMarkup(<SettingsSidebar />);
+    const areas = [...html.matchAll(/<span>([^<]*)<\/span>/g)].map(
+      (match) => match[1],
+    );
+    expect(areas.slice(-2)).toEqual(["App", "Über"]);
+
+    fixture.params = { area: "about" };
+    const about = page();
+    expect(about).toContain('tabindex="-1">Über</h2>');
+    expect(about).toContain("<p>Version, Instanz und rechtliche Seiten.</p>");
   });
 
   it("lists Feedback under Konto only while the instance takes it", () => {

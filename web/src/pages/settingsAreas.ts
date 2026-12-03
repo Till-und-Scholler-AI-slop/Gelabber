@@ -56,9 +56,13 @@ export const SETTINGS_AREAS = [
     id: "benachrichtigungen",
     group: "app",
   },
-  // Last: installing is done once, the rest is what people come back for.
+  // Last: installing is done once; About is reference.
   {
     id: "app",
+    group: "app",
+  },
+  {
+    id: "about",
     group: "app",
   },
 ] as const satisfies readonly {

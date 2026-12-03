@@ -40,6 +40,8 @@ export const settings = defineCatalog(
       "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
     "area.app.label": "App",
     "area.app.description": "Desktop-App und Web-App installieren.",
+    "area.about.label": "Über",
+    "area.about.description": "Version, Instanz und rechtliche Seiten.",
 
     "appearance.colorScheme": "Farbschema",
     "appearance.mode.light": "Hell",
@@ -157,6 +159,25 @@ export const settings = defineCatalog(
       "Browser sehen keine Eingaben in anderen Programmen. Du giltst deshalb erst nach 15 Minuten ohne Eingabe in einem Gelabber-Tab als abwesend. In einem Sprachkanal bleibst du online.",
     "presence.denied":
       "Der Browser hat die Erlaubnis nicht gegeben. Erlaube sie in den Website-Einstellungen des Browsers und schalte es dann erneut ein.",
+
+    "about.app.title": "Diese App",
+    "about.app.version": "Version",
+    "about.app.platform": "Plattform",
+    "about.app.web": "Web",
+    "about.app.copy": "Version kopieren",
+    "about.app.copyFailed": "Kopieren nicht möglich.",
+    "about.app.releaseNotes": "Versionshinweise",
+    "about.instance.title": "Instanz",
+    "about.instance.address": "Adresse",
+    "about.legal.label": "Rechtliches",
+    "about.legal.imprint": "Impressum",
+    "about.legal.privacy": "Datenschutz",
+    "about.legal.terms": "Nutzungsbedingungen",
+    "about.legal.none":
+      "Diese Instanz hat kein Impressum, keine Datenschutzerklärung und keine Nutzungsbedingungen veröffentlicht.",
+    "about.licences.title": "Lizenzen Dritter",
+    "about.licences.hint":
+      "Lizenztexte der mitgelieferten Schriften, Emoji-Daten und Audiofilter.",
   },
   {
     title: "Settings",
@@ -192,6 +213,8 @@ export const settings = defineCatalog(
       "Alerts for new messages and when you count as away.",
     "area.app.label": "App",
     "area.app.description": "Install the desktop app and the web app.",
+    "area.about.label": "About",
+    "area.about.description": "Version, instance and legal pages.",
 
     "appearance.colorScheme": "Colour scheme",
     "appearance.mode.light": "Light",
@@ -306,5 +329,24 @@ export const settings = defineCatalog(
       "Browsers cannot see input in other programs. So you count as away only after 15 minutes without input in any Gelabber tab. In a voice channel you stay online.",
     "presence.denied":
       "The browser did not give permission. Allow it in the browser’s site settings, then turn this on again.",
+
+    "about.app.title": "This app",
+    "about.app.version": "Version",
+    "about.app.platform": "Platform",
+    "about.app.web": "Web",
+    "about.app.copy": "Copy version",
+    "about.app.copyFailed": "Could not copy.",
+    "about.app.releaseNotes": "Release notes",
+    "about.instance.title": "Instance",
+    "about.instance.address": "Address",
+    "about.legal.label": "Legal",
+    "about.legal.imprint": "Imprint",
+    "about.legal.privacy": "Privacy",
+    "about.legal.terms": "Terms",
+    "about.legal.none":
+      "This instance has published no imprint, privacy policy or terms.",
+    "about.licences.title": "Third-party licences",
+    "about.licences.hint":
+      "Licence texts of the bundled fonts, emoji data and audio filters.",
   },
 );
