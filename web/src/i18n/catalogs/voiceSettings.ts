@@ -29,6 +29,9 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus.",
     "output.muteLiveSound": "Live-Ton stummschalten",
+    "output.liveFloat": "Live auf anderen Seiten",
+    "output.liveFloatHint":
+      "Ein Live, dem du zuschaust, bleibt in einer Ecke sichtbar, während du woanders liest und schreibst.",
     "output.callSounds": "Signaltöne",
     "output.callSoundsHint":
       "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live.",
@@ -235,6 +238,9 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Live audio has its own volume. Deafen turns it off too.",
     "output.muteLiveSound": "Mute Live audio",
+    "output.liveFloat": "Live on other pages",
+    "output.liveFloatHint":
+      "A Live you watch stays in view in a corner while you read and write elsewhere.",
     "output.callSounds": "Call sounds",
     "output.callSoundsHint":
       "Sounds for join, leave, mute, deafen, camera and Live.",

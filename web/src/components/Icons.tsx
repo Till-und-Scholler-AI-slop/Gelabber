@@ -395,6 +395,25 @@ export function LayoutIcon(props: IconProps) {
 }
 
 /** Installing the app. */
+/** Four arrows: the floating view's place and size (GEL-147). */
+export function MoveIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 2v20M2 12h20" />
+      <path d="m9 5 3-3 3 3M15 19l-3 3-3-3M5 9l-3 3 3 3M19 9l3 3-3 3" />
+    </svg>
+  );
+}
+
+/** A line, as a window's minimise: the floating view's "Ausblenden". */
+export function MinimizeIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 18h14" />
+    </svg>
+  );
+}
+
 export function DownloadIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

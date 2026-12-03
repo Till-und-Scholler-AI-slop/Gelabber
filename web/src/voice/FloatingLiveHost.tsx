@@ -1,24 +1,44 @@
 // Whether the floating view shows (GEL-147), decided in the shell: in a
-// call, with a Live that plays here or the own Live, on any page but the
-// call's. The view itself loads with the voice room's tiles.
+// call, with a Live of someone else that plays here, on any page but the
+// call's, unless the viewer hid it for that Live or turned it off in the
+// voice settings. The view itself loads with the voice room's tiles.
 
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { useSession } from "../auth/session.ts";
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { useServer } from "../servers/queries.ts";
 import {
+  chooseFloatingLive,
   floatingLiveOf,
   floatingLives,
-  reopenFloatingLive,
+  showFloatingLive,
+  steppedLive,
   useFloatingLive,
 } from "./floatingLive.ts";
 import { FloatingLivePart } from "./floatingLivePart.ts";
 import { EMPTY_LIVE_PEOPLE, useVoiceRoster } from "./roster.ts";
+import { useMediaSettings } from "./settings.ts";
 import { choicesFor, useStageChoices } from "./stageView.ts";
 import { useVoice } from "./voiceStore.ts";
+
+/** The narrow layout (index.css): the view docks under the header. */
+const NARROW = "(max-width: 800px)";
+
+function subscribeNarrow(change: () => void): () => void {
+  const query = window.matchMedia(NARROW);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
+
+function useNarrow(): boolean {
+  return useSyncExternalStore(
+    subscribeNarrow,
+    () => window.matchMedia(NARROW).matches,
+  );
+}
 
 export function FloatingLiveHost({
   shownChannel,
@@ -44,33 +64,45 @@ export function FloatingLiveHost({
       ? choicesFor(state, `${call.serverId}/${call.channelId}`).pinned
       : null,
   );
-  const closed = useFloatingLive((state) => state.closed);
+  const hidden = useFloatingLive((state) => state.hidden);
+  const chosen = useFloatingLive((state) => state.chosen);
+  const enabled = useMediaSettings((state) => state.liveFloat);
+  const narrow = useNarrow();
   const { data: server } = useServer(call?.serverId);
 
   const onCallPage = call !== null && shownChannel === call.channelId;
   const lives = floatingLives(voice, user?.id, Object.keys(livePeople));
-  const live = floatingLiveOf(lives, pinned);
-  // "Schließen" lasts until that Live ends or the call's page was shown.
-  const closedOver =
-    closed !== null &&
-    (onCallPage || !lives.some((candidate) => candidate.owner === closed));
+  const live = floatingLiveOf(lives, pinned, chosen);
+  // "Ausblenden" lasts until that Live ends; a choice made in the view
+  // until the chosen Live ends. Both go with the call.
+  const hiddenOver =
+    hidden !== null && !lives.some((candidate) => candidate.owner === hidden);
+  const chosenOver =
+    chosen !== null && !lives.some((candidate) => candidate.owner === chosen);
   useEffect(() => {
-    if (closedOver) reopenFloatingLive();
-  }, [closedOver]);
+    if (hiddenOver) showFloatingLive();
+  }, [hiddenOver]);
+  useEffect(() => {
+    if (chosenOver) chooseFloatingLive(null);
+  }, [chosenOver]);
 
-  if (!call || !live || onCallPage || live.owner === closed) return null;
+  if (!call || !live || onCallPage || !enabled || hidden !== null) return null;
   const member = server?.members.find(
     (candidate) => candidate.user_id === live.owner,
   );
-  const name = live.own
-    ? t("people.you", {
-        name: member?.name ?? user?.name ?? t("names.you"),
-      })
-    : (member?.name ?? t("people.member"));
+  const name = member?.name ?? t("people.member");
+  const step = (by: 1 | -1) =>
+    chooseFloatingLive(steppedLive(lives, live.owner, by));
   return (
     <FloatingLivePart.Component
       live={live}
       name={name}
+      position={{
+        index: lives.indexOf(live) + 1,
+        total: lives.length,
+      }}
+      docked={narrow}
+      onStep={step}
       onBack={() =>
         void navigate({ to: "/s/$serverId/c/$channelId", params: call })
       }

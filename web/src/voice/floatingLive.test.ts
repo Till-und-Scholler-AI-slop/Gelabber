@@ -4,7 +4,7 @@ import {
   floatingLiveOf,
   floatingLives,
   nearestCorner,
-  nextCorner,
+  steppedLive,
 } from "./floatingLive.ts";
 import { IDLE_VOICE, type VoiceState } from "./voiceStore.ts";
 
@@ -28,7 +28,7 @@ describe("the Live in the floating view", () => {
       ["mira", "jonas"],
     );
     // Mira is live too, but not watched: her picture does not arrive.
-    expect(lives).toEqual([{ owner: "jonas", own: false, stream: jonas }]);
+    expect(lives).toEqual([{ owner: "jonas", stream: jonas }]);
     expect(floatingLiveOf(lives, null)?.owner).toBe("jonas");
   });
 
@@ -38,20 +38,25 @@ describe("the Live in the floating view", () => {
       ME,
       ["jonas"],
     );
-    expect(lives).toEqual([{ owner: "jonas", own: false, stream: null }]);
+    expect(lives).toEqual([{ owner: "jonas", stream: null }]);
   });
 
-  it("is the own Live as a preview when no other is watched", () => {
-    const screen = stream("screen");
+  it("is never the own Live: the call bar says it runs", () => {
     const lives = floatingLives(
-      call({ sharing: true, localScreen: screen }),
+      call({
+        sharing: true,
+        localScreen: stream("screen"),
+        // The own Live, as the server lists it among the call's sources.
+        sourceSubscriptions: { [ME]: { s: true } },
+        remote: { [ME]: { s: stream("screen") } },
+      }),
       ME,
       [ME],
     );
-    expect(lives).toEqual([{ owner: ME, own: true, stream: screen }]);
+    expect(lives).toEqual([]);
   });
 
-  it("puts whoever went live first in front, and the own Live last", () => {
+  it("puts whoever went live first in front", () => {
     const lives = floatingLives(
       call({
         sharing: true,
@@ -62,13 +67,16 @@ describe("the Live in the floating view", () => {
       ME,
       [ME, "mira", "jonas"],
     );
-    expect(lives.map((live) => live.owner)).toEqual(["mira", "jonas", ME]);
+    expect(lives.map((live) => live.owner)).toEqual(["mira", "jonas"]);
     expect(floatingLiveOf(lives, null)?.owner).toBe("mira");
     // The picture pinned on the stage stays the one in view.
     expect(floatingLiveOf(lives, "jonas-s")?.owner).toBe("jonas");
-    expect(floatingLiveOf(lives, `${ME}-s`)?.own).toBe(true);
     // A pinned camera is no Live: the first one stays.
     expect(floatingLiveOf(lives, "jonas-v")?.owner).toBe("mira");
+    // The one the viewer stepped to in the view comes before the pin.
+    expect(floatingLiveOf(lives, "jonas-s", "mira")?.owner).toBe("mira");
+    // A step to a Live that ended falls back to the pin.
+    expect(floatingLiveOf(lives, "jonas-s", "tom")?.owner).toBe("jonas");
   });
 
   it("is none outside a call or without a Live", () => {
@@ -94,11 +102,22 @@ describe("the floating view's corner", () => {
     // Left of the box's middle (700), although right of the window's.
     expect(nearestCorner(690, 600, bounds)).toBe("bottom-left");
   });
+});
 
-  it("goes round clockwise with the button", () => {
-    expect(nextCorner("bottom-right")).toBe("bottom-left");
-    expect(nextCorner("bottom-left")).toBe("top-left");
-    expect(nextCorner("top-left")).toBe("top-right");
-    expect(nextCorner("top-right")).toBe("bottom-right");
+describe("the step between watched Lives", () => {
+  const lives = ["mira", "jonas", "tom"].map((owner) => ({
+    owner,
+    stream: null,
+  }));
+
+  it("goes to the next or the previous one, round the end", () => {
+    expect(steppedLive(lives, "mira", 1)).toBe("jonas");
+    expect(steppedLive(lives, "tom", 1)).toBe("mira");
+    expect(steppedLive(lives, "mira", -1)).toBe("tom");
+    expect(steppedLive(lives, "jonas", -1)).toBe("mira");
+  });
+
+  it("has nowhere to go without a Live", () => {
+    expect(steppedLive([], "mira", 1)).toBeNull();
   });
 });

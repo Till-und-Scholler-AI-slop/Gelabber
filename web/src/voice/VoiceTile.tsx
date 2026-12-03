@@ -51,9 +51,6 @@ import "./viewer.css";
 type VoiceTileProps = {
   stream: MediaStream | null;
   label: string;
-  /** The viewer's own camera or Live: a preview, which does not keep the
-   * screen on as a received picture does (GEL-152). */
-  own?: boolean;
   mirror?: boolean;
   screen?: boolean;
   /** The camera's owner is speaking. */
@@ -65,6 +62,9 @@ type VoiceTileProps = {
   onTogglePin?: () => void;
   /** A press on the picture: Fokus's row brings it to the front. */
   onSelect?: () => void;
+  /** False where a press on the picture leaves it (the floating view goes
+   * back to the call): a double click would start in a view that is gone. */
+  fullscreenOnDoubleClick?: boolean;
   /** False where the name is written next to the tile already. */
   caption?: boolean;
   /** Someone else's Live in the call: whether it plays here, and its
@@ -124,6 +124,7 @@ export function StreamViewer(props: VoiceTileProps & { onClose: () => void }) {
         onExit={props.onClose}
         onTogglePin={undefined}
         onSelect={undefined}
+        fullscreenOnDoubleClick
       />
     </dialog>
   );
@@ -179,6 +180,7 @@ function VideoSurface({
   pinned = false,
   onTogglePin,
   onSelect,
+  fullscreenOnDoubleClick = true,
   caption = true,
   sourceWatch,
   sourceAudioNotice,
@@ -418,8 +420,10 @@ function VideoSurface({
         muted
         onLoadedData={() => setFramed(stream)}
         onPlaying={() => setFramed(stream)}
-        onDoubleClick={() =>
-          immersive ? exitFullscreen() : void enterFullscreen()
+        onDoubleClick={
+          fullscreenOnDoubleClick
+            ? () => (immersive ? exitFullscreen() : void enterFullscreen())
+            : undefined
         }
         className={[
           "size-full",
