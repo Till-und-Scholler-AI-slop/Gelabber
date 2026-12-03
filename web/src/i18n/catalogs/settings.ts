@@ -10,6 +10,7 @@ export const settings = defineCatalog(
     "nav.label": "Einstellungsbereiche",
     "sidebar.label": "Navigation",
     backLabel: "Alle Einstellungen",
+    closeLabel: "Einstellungen schließen",
     "areaPart.failed": "Dieser Bereich konnte nicht geladen werden.",
 
     "group.konto": "Konto",
@@ -162,6 +163,7 @@ export const settings = defineCatalog(
     "nav.label": "Settings areas",
     "sidebar.label": "Navigation",
     backLabel: "All settings",
+    closeLabel: "Close settings",
     "areaPart.failed": "This area could not be loaded.",
 
     "group.konto": "Account",

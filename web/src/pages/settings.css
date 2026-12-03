@@ -82,6 +82,10 @@
 .settings-back svg {
   rotate: 90deg;
 }
+.settings-close {
+  flex-shrink: 0;
+  margin-left: auto;
+}
 /* An area screen on a phone has its own way back to the list; the drawer
    button would only sit next to it. */
 .workspace-main:has(.settings-back) > .workspace-mobile-topbar {
