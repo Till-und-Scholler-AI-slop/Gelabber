@@ -385,6 +385,53 @@ describe("composer height (GEL-143)", () => {
   });
 });
 
+describe("composer on a touch device (GEL-185)", () => {
+  /** Runs `act` with a touch screen as the main pointer. */
+  async function onTouch(act: () => unknown) {
+    const real = window.matchMedia.bind(window);
+    const touch = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query) =>
+        query === "(pointer: coarse)"
+          ? ({ ...real(query), matches: true } as MediaQueryList)
+          : real(query),
+      );
+    try {
+      await act();
+    } finally {
+      touch.mockRestore();
+    }
+  }
+
+  it("keeps Enter from the on-screen keyboard as a line break and sends with the button", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hallo");
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "",
+      bubbles: true,
+      cancelable: true,
+    });
+    await onTouch(() => field.element().dispatchEvent(enter));
+    expect(enter.defaultPrevented).toBe(false);
+    expect(sent.mutate).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Senden" }));
+    expect(sent.mutate).toHaveBeenCalledOnce();
+    expect(sent.mutate.mock.calls[0]![0]).toMatchObject({ content: "Hallo" });
+  });
+
+  it("sends on a hardware keyboard's Enter on a touch device", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hallo");
+    await onTouch(() => userEvent.keyboard("{Enter}"));
+    expect(sent.mutate).toHaveBeenCalledOnce();
+    expect(sent.mutate.mock.calls[0]![0]).toMatchObject({ content: "Hallo" });
+  });
+});
+
 describe("composer alt text (GEL-185)", () => {
   it("saves a picture's alt text and keeps the draft and its files", async () => {
     const { screen, field } = await renderComposer();

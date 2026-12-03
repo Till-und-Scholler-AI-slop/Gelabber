@@ -368,6 +368,8 @@ export function Composer({
         {
           shiftKey: event.shiftKey,
           isComposing: event.nativeEvent.isComposing,
+          code: event.nativeEvent.code,
+          coarsePointer: window.matchMedia("(pointer: coarse)").matches,
         },
         event.currentTarget.value,
         event.currentTarget.selectionStart,
