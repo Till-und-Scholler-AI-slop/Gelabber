@@ -58,6 +58,7 @@ import {
 import { useMentions } from "./mentionContext.ts";
 import { useMentionSuggestions } from "./useMentionSuggestions.tsx";
 import { fromWire, toWire } from "../messages/mentions.ts";
+import { textFile } from "../messages/textFile.ts";
 import { type ComposerHandle } from "./messagePaneContext.ts";
 import { T, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -211,8 +212,8 @@ export function Composer({
 
   /** Add files to `base` (the composer's files): invalid ones are left
    *  out, and so is whatever would go over the message's limits. One note
-   *  names every file left out. */
-  const addFiles = (next: File[], base: File[] = files) => {
+   *  names every file left out. Returns the files the draft holds now. */
+  const addFiles = (next: File[], base: File[] = files): File[] => {
     fileNote.close();
     let kept = [...base];
     const notes: string[] = [];
@@ -240,10 +241,20 @@ export function Composer({
       );
     if (notes.length > 0) fileNote.show(notes.join(" "));
     setFiles(kept);
+    return kept;
   };
   const removeFile = (index: number) => {
     fileNote.close();
     setFiles(files.filter((_, i) => i !== index));
+  };
+  /** The draft over the limit becomes message.txt and leaves the field to a
+   *  short comment. A file that does not fit leaves the draft as it is. */
+  const draftToFile = () => {
+    const file = textFile(draft);
+    if (!addFiles([file]).includes(file)) return;
+    setDraft("");
+    onDraftStop?.();
+    composerInput.current?.focus();
   };
   // The picture whose alt text is being written (#575).
   const [describing, setDescribing] = useState<File | null>(null);
@@ -569,6 +580,15 @@ export function Composer({
           </div>
         </FieldShell>
         <div className="lr-composer-status" role="status">
+          {error === "too_long" && canSendFiles ? (
+            <button
+              type="button"
+              className="lr-composer-as-file"
+              onClick={draftToFile}
+            >
+              {t("composer.sendAsTextFile")}
+            </button>
+          ) : null}
           {remaining < 200 ? (
             <span
               className={remaining < 0 ? "lr-field-error" : undefined}

@@ -51,10 +51,12 @@ function Page({
   channelId,
   onSent = () => {},
   height,
+  canSendFiles = true,
 }: {
   channelId: string;
   onSent?: () => void;
   height?: number;
+  canSendFiles?: boolean;
 }) {
   return (
     <QueryClientProvider client={client}>
@@ -77,7 +79,7 @@ function Page({
           channelId={channelId}
           channelName="allgemein"
           canSend
-          canSendFiles
+          canSendFiles={canSendFiles}
           mention="#"
           author={{ id: "u1", name: "Ada", avatar_url: null }}
           attempts={[]}
@@ -90,11 +92,16 @@ function Page({
 }
 let client = new QueryClient();
 
-async function renderComposer(height?: number) {
+async function renderComposer(height?: number, canSendFiles?: boolean) {
   const onSent = vi.fn();
   client = new QueryClient();
   const screen = await render(
-    <Page channelId={`c${channel}`} onSent={onSent} height={height} />,
+    <Page
+      channelId={`c${channel}`}
+      onSent={onSent}
+      height={height}
+      canSendFiles={canSendFiles}
+    />,
   );
   const field = screen.getByRole("combobox", {
     name: "Nachricht an #allgemein",
@@ -429,6 +436,76 @@ describe("composer on a touch device (GEL-185)", () => {
     await onTouch(() => userEvent.keyboard("{Enter}"));
     expect(sent.mutate).toHaveBeenCalledOnce();
     expect(sent.mutate.mock.calls[0]![0]).toMatchObject({ content: "Hallo" });
+  });
+});
+
+describe("composer long text (GEL-185)", () => {
+  const asFile = { name: "Als Textdatei senden" };
+
+  it("offers to send a draft over the limit as a text file", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.fill(field, "a".repeat(2000));
+    const button = screen.getByRole("button", asFile);
+    await expect.element(screen.getByText("0 Zeichen übrig")).toBeVisible();
+    await expect.element(button).not.toBeInTheDocument();
+    await userEvent.fill(field, "a".repeat(2001));
+    await expect.element(button).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Senden" }))
+      .toBeDisabled();
+
+    await userEvent.click(button);
+    await expect.element(field).toHaveValue("");
+    expect(document.activeElement).toBe(field.element());
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    await expect.element(list.getByText("message.txt")).toBeVisible();
+    await expect.element(button).not.toBeInTheDocument();
+    expect(sent.mutate).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("Siehe Datei{Enter}");
+    expect(sentFiles()).toEqual(["message.txt"]);
+    const [input] = sent.mutate.mock.calls[0]! as [
+      { content: string; files: File[] },
+    ];
+    expect(input.content).toBe("Siehe Datei");
+    expect(input.files[0]!.type).toBe("text/plain");
+    expect(await input.files[0]!.text()).toBe("a".repeat(2001));
+  });
+
+  it("keeps the draft when the text file does not fit", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    field.element().dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: carrying(
+          Array.from({ length: 10 }, (_, i) => picture(`${i + 1}.png`)),
+        ),
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    const files = screen
+      .getByRole("list", { name: "Anhänge" })
+      .getByRole("listitem");
+    await expect.element(files).toHaveLength(10);
+    await userEvent.fill(field, "a".repeat(2001));
+    await userEvent.click(screen.getByRole("button", asFile));
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "Nicht angehängt: message.txt. Höchstens 10 Dateien pro Nachricht.",
+      );
+    await expect.element(field).toHaveValue("a".repeat(2001));
+    await expect.element(files).toHaveLength(10);
+  });
+
+  it("offers nothing without the right to send files", async () => {
+    const { screen, field } = await renderComposer(undefined, false);
+    await userEvent.fill(field, "a".repeat(2001));
+    await expect.element(screen.getByText("1 Zeichen zu viel")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", asFile))
+      .not.toBeInTheDocument();
   });
 });
 

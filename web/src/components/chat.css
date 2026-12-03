@@ -1752,6 +1752,18 @@ button.lr-preview-video:focus-visible .lr-preview-play {
 .lr-composer-status:empty {
   padding: 0;
 }
+/* A text over the limit as message.txt (GEL-185). */
+.lr-composer-as-file {
+  font-weight: 600;
+  color: var(--lr-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .lr-composer-as-file {
+    min-height: 40px;
+  }
+}
 /* The files left out, with a × like the reply bar's (GEL-8). */
 .lr-composer-file-error {
   display: flex;
