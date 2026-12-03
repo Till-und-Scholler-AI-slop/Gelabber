@@ -786,6 +786,7 @@ function SidebarRowMenu({
         // A voice channel's notifications are those of its chat.
         name: channel.kind === "text" ? `#${channel.name}` : channel.name,
         serverId: channel.server_id,
+        voiceChat: channel.kind === "voice",
       }}
       anchor={anchor}
       onClose={onClose}
@@ -1036,7 +1037,9 @@ export function ChannelRow({
     active ? "is-active" : "",
     unread ? "is-unread" : "",
     pending ? "opacity-50" : "",
-    muted ? "is-muted" : "",
+    // A voice channel's mute is its chat's (GEL-211): the room is as
+    // reachable as before, so it is not dimmed.
+    muted && text ? "is-muted" : "",
     inVoice ? "is-in-voice" : "",
     menuOpen ? "is-menu-open" : "",
   ]
