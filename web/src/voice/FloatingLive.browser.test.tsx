@@ -769,3 +769,53 @@ describe("the floating view's place", () => {
     await expect.element(view()).toBeVisible();
   });
 });
+
+// GEL-152: a received picture keeps the screen on while it plays; the
+// floating view shows one the viewer watches, on a page or as the phone's
+// strip, and keeps nothing on once hidden.
+describe("the floating view and the screen", () => {
+  const released = vi.fn();
+  const request = vi.fn(async (type: string) => {
+    void type;
+    const sentinel = new EventTarget() as EventTarget & {
+      release: () => Promise<void>;
+    };
+    sentinel.release = async () => {
+      released();
+      sentinel.dispatchEvent(new Event("release"));
+    };
+    return sentinel;
+  });
+  beforeEach(() => {
+    Object.defineProperty(navigator, "wakeLock", {
+      configurable: true,
+      value: { request },
+    });
+  });
+  afterEach(() => {
+    delete (navigator as { wakeLock?: unknown }).wakeLock;
+    request.mockClear();
+    released.mockClear();
+  });
+
+  it("keeps the screen on while its picture plays, until it is hidden", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await expect.element(view()).toBeVisible();
+    await expect.poll(() => request.mock.calls).toEqual([["screen"]]);
+    expect(released).not.toHaveBeenCalled();
+
+    await userEvent.click(view().getByRole("button", { name: "Ausblenden" }));
+    await expect.element(view()).not.toBeInTheDocument();
+    await expect.poll(() => released.mock.calls.length).toBe(1);
+  });
+
+  it("keeps the screen on from the phone's strip too", async () => {
+    await page.viewport(390, 844);
+    dockHeight(118);
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await expect.element(view()).toBeVisible();
+    await expect.poll(() => request.mock.calls).toEqual([["screen"]]);
+  });
+});

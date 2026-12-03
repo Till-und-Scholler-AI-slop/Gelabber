@@ -489,7 +489,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         .secondary()
         .icon_size(17.0),
     );
-    quick::button(ui, app, response, gear);
+    quick::button(ui, app, response, gear, quick::Panel::Call);
     top + 44.0
 }
 
@@ -963,6 +963,9 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
             if let Some(frame) = pic.key.and_then(|k| app.call.frame(k)) {
                 if let Some(key) = pic.key {
                     video::request_fit(ui, app.call, key, screen, Some(&frame), Fit::Contain, 60);
+                }
+                if !pic.own {
+                    video::received(ui, screen);
                 }
                 video::paint(
                     ui,

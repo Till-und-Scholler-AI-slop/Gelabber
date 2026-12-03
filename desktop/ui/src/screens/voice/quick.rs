@@ -1,23 +1,54 @@
-//! The voice room gear's quick settings (voice/QuickCallSettings.tsx,
-//! room.css `.voice-quick`): microphone, speaker and camera, the two
-//! volumes, voice activation or push-to-talk, and the way to Settings →
-//! Audio. Width 312.
+//! The quick call settings (voice/QuickCallSettings.tsx, room.css
+//! `.voice-quick`), width 312. Before a call they open from the voice
+//! room's gear: microphone, speaker and camera, the two volumes, voice
+//! activation or push-to-talk, and the way to Settings → Audio. In a call
+//! each arrow of the call bar opens its own ([`Panel`]).
 
 use egui::{Id, Rect, Response, Sense, Ui, UiBuilder, vec2};
-use gelabber_call::{CallStatus, Device, MicStatus, logic};
+use gelabber_call::{CallStatus, Device, Devices, MicStatus, logic};
 use gelabber_i18n::voice_settings as texts;
 
 use crate::app::AppCtx;
+use crate::icons::{self, Icon};
+use crate::screens::settings::prefs::Prefs;
 use crate::screens::settings::{controls, prefs};
 use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::Popover;
 
+/// What a popover of the quick settings holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    /// The voice room's gear before a call (`QuickCallSettings`).
+    Call,
+    /// The call bar microphone's arrow (`MicrophoneSettings`): device,
+    /// level, gain, how it opens, noise filter and its test.
+    Input,
+    /// The call bar headset's arrow (`OutputSettings`): speaker and the
+    /// call's volumes.
+    Output,
+}
+
 /// The device choices: the system default, then what the call lists. The
-/// desktop app names the default "Systemstandard" (`deviceChoices`).
+/// desktop app names the default "Systemstandard" (`deviceChoices`), with
+/// its device where the listing names it (PulseAudio lists it first, with
+/// the id "" and the name "default: <its device>").
 pub fn device_options(list: &[Device]) -> Vec<(String, String)> {
-    std::iter::once((String::new(), texts::devices_system_default().to_owned()))
-        .chain(list.iter().map(|d| (d.id.clone(), d.label.clone())))
+    let named = list
+        .iter()
+        .find(|d| d.id.is_empty())
+        .and_then(|d| d.label.strip_prefix("default: "))
+        .filter(|name| !name.is_empty());
+    let standard = named.map_or_else(
+        || texts::devices_system_default().to_owned(),
+        texts::devices_system_default_named,
+    );
+    std::iter::once((String::new(), standard))
+        .chain(
+            list.iter()
+                .filter(|d| !d.id.is_empty())
+                .map(|d| (d.id.clone(), d.label.clone())),
+        )
         .collect()
 }
 
@@ -25,8 +56,15 @@ fn open_id() -> Id {
     Id::unique("gelabber-voice-quick-open")
 }
 
-/// Opens and closes the popover from the gear `response` at `anchor`.
-pub fn button(ui: &mut Ui, app: &mut AppCtx, response: Response, anchor: Rect) {
+/// Opens the popover at `anchor`, the rect of a control that calls
+/// [`button`] (the call bar's "Mikrofon wählen" at the microphone's arrow).
+pub fn open_at(ctx: &egui::Context, anchor: Rect) {
+    ctx.data_mut(|d| d.insert_temp(open_id(), Some(anchor)));
+}
+
+/// Opens and closes the popover with `panel` from the gear or arrow
+/// `response` at `anchor`.
+pub fn button(ui: &mut Ui, app: &mut AppCtx, response: Response, anchor: Rect, panel: Panel) {
     let ctx = ui.ctx().clone();
     let open: Option<Rect> = ctx.data(|d| d.get_temp(open_id())).flatten();
     let same = open.is_some_and(|r| (r.center() - anchor.center()).length() < 1.0);
@@ -41,7 +79,7 @@ pub fn button(ui: &mut Ui, app: &mut AppCtx, response: Response, anchor: Rect) {
     let shown = Popover::new("voice-quick", anchor)
         .min_width(312.0)
         .align_end()
-        .show(&ctx, |ui| content(ui, app));
+        .show(&ctx, |ui| content(ui, app, panel));
     match shown {
         Some(false) => {}
         Some(true) | None => {
@@ -173,7 +211,10 @@ pub fn call_sound(ui: &mut Ui, rect: Rect, deafened: bool) -> Rect {
         if deafened {
             ui.add_space(14.0 - 6.0);
             let b = Block::single(ui, texts::quick_deafened(), text::META, c.muted);
-            let (r, _) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
+            let (r, response) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Label, true, texts::quick_deafened())
+            });
             b.paint(ui.painter(), r.min);
         }
         ui.min_rect()
@@ -184,8 +225,18 @@ pub fn call_sound(ui: &mut Ui, rect: Rect, deafened: bool) -> Rect {
     used
 }
 
-/// The fields; returns true once "Alle Audio-Einstellungen →" was pressed.
-fn content(ui: &mut Ui, app: &mut AppCtx) -> bool {
+/// A way out of the popover at its end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Link {
+    /// "Mikrofon testen und vergleichen": its dialog.
+    Test,
+    /// "Alle Audio-Einstellungen →": Settings → Audio.
+    All,
+}
+
+/// The fields of `panel`; returns true once one of its links was pressed,
+/// which closes the popover.
+fn content(ui: &mut Ui, app: &mut AppCtx, panel: Panel) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let ctx = ui.ctx().clone();
@@ -199,113 +250,34 @@ fn content(ui: &mut Ui, app: &mut AppCtx) -> bool {
     }
     let devices = app.call.with_state(|s| s.devices.clone());
     let rect = Rect::from_min_size(ui.cursor().min + vec2(6.0, 6.0), vec2(width, 800.0));
-    let mut more = false;
+    let mut link = None;
     let used = controls::place(ui, UiBuilder::new().max_rect(rect), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let label = |ui: &mut Ui, s: &str| {
-            let b = Block::single(ui, s, text::META.weight(600.0), c.muted);
-            let (r, _) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
-            b.paint(ui.painter(), r.min);
-            ui.add_space(6.0);
+        let links: &[(&str, Link)] = match panel {
+            Panel::Call => {
+                call_fields(ui, app, &mut p, &devices, width);
+                &[(texts::quick_all_settings(), Link::All)]
+            }
+            Panel::Input => {
+                input_fields(ui, app, &mut p, &devices, width);
+                &[
+                    (texts::input_test_microphone(), Link::Test),
+                    (texts::quick_all_settings(), Link::All),
+                ]
+            }
+            Panel::Output => {
+                output_fields(ui, app, &mut p, &devices, width);
+                &[(texts::quick_all_settings(), Link::All)]
+            }
         };
-        label(ui, texts::input_microphone());
-        if controls::select(
-            ui,
-            "quick-mic",
-            &device_options(&devices.inputs),
-            &mut p.audio_input_id,
-        ) {
-            app.call
-                .set_input(Some(p.audio_input_id.clone()).filter(|s| !s.is_empty()));
-        }
-        // `SendLevel`: what the call sends, while joined with the mic live.
-        let (joined, live) = app.call.with_state(|s| {
-            (
-                s.status == CallStatus::Connected,
-                !s.muted && s.mic == MicStatus::Live,
-            )
-        });
-        if joined && live {
-            ui.add_space(6.0);
-            let me = app.client.with_state(|s| s.me().map(|m| m.id));
-            let level = me
-                .and_then(|id| app.call.levels().get(&id).copied())
-                .unwrap_or(0.0);
-            let value = (f64::from(level) * logic::NATIVE_METER_SCALE)
-                .round()
-                .min(100.0);
-            super::dialogs::meter(ui, value, width).widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Meter, true, texts::quick_send_level())
-            });
-            ctx.request_repaint_after(logic::SPEAKING_POLL);
-        }
-        ui.add_space(14.0);
-        label(ui, texts::output_speaker());
-        if controls::select(
-            ui,
-            "quick-speaker",
-            &device_options(&devices.outputs),
-            &mut p.audio_output_id,
-        ) {
-            app.call
-                .set_output(Some(p.audio_output_id.clone()).filter(|s| !s.is_empty()));
-        }
-        ui.add_space(14.0);
-        label(ui, texts::camera_title());
-        if controls::select(
-            ui,
-            "quick-camera",
-            &device_options(&devices.cameras),
-            &mut p.video_input_id,
-        ) {
-            app.call
-                .set_camera_device(Some(p.video_input_id.clone()).filter(|s| !s.is_empty()));
-        }
-        ui.add_space(14.0);
-        volume(
-            ui,
-            "quick-voices",
-            texts::output_calls(),
-            &mut p.output_volume,
-            false,
-            width,
-            0.0,
-        );
-        ui.add_space(14.0);
-        let muted = p.source_audio_muted;
-        volume(
-            ui,
-            "quick-stream",
-            texts::output_live_sound(),
-            &mut p.source_audio_volume,
-            muted,
-            width,
-            0.0,
-        );
-        ui.add_space(14.0);
-        let selected = usize::from(p.voice_input == "ptt");
-        if let Some(i) = controls::chips(
-            ui,
-            "quick-mode",
-            &[texts::ptt_activity(), texts::ptt_ptt()],
-            selected,
-            32.0,
-            None,
-        ) {
-            p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
-        }
-        if p.voice_input == "ptt" && p.ptt_key.is_empty() {
-            ui.add_space(14.0 - 6.0);
-            let b = Block::wrapped(ui, texts::quick_no_key(), text::META, c.muted, width);
-            let (r, _) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
-            b.paint(ui.painter(), r.min);
-        }
         ui.add_space(14.0);
         let top = ui.cursor().min;
+        // Full width under one rule, square, the label at the start.
         crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, top.y);
-        // Full width under a rule, square, the label at the start.
-        if super::chips::ghost_row(ui, texts::quick_all_settings(), top.x, width).clicked() {
-            more = true;
+        for (label, which) in links {
+            if super::chips::ghost_row(ui, label, top.x, width).clicked() {
+                link = Some(*which);
+            }
         }
         ui.min_rect()
     });
@@ -316,10 +288,253 @@ fn content(ui: &mut Ui, app: &mut AppCtx) -> bool {
     if p != before {
         prefs::update(&ctx, |q| *q = p);
     }
-    if more {
-        crate::screens::settings::open_media(&ctx, crate::screens::settings::MediaTarget::Audio);
+    match link {
+        Some(Link::All) => {
+            crate::screens::settings::open_media(&ctx, crate::screens::settings::MediaTarget::Audio)
+        }
+        Some(Link::Test) => super::dialogs::open_mic_test(&ctx),
+        None => {}
     }
-    more
+    link.is_some()
+}
+
+/// A field's caption (`.voice-quick-field > label`, `.voice-quick-caption`)
+/// 6px over what it names.
+fn caption(ui: &mut Ui, s: &str, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    let b = Block::single(ui, s, text::META.weight(600.0), c.muted);
+    let (r, response) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, s));
+    b.paint(ui.painter(), r.min);
+    ui.add_space(6.0);
+}
+
+/// A muted line under a field (`.voice-quick-note`).
+fn note(ui: &mut Ui, s: &str, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    let b = Block::wrapped(ui, s, text::META, c.muted, width);
+    let (r, response) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, s));
+    b.paint(ui.painter(), r.min);
+}
+
+/// The microphone's select; another one goes to the call at once.
+fn microphone(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, width: f32) {
+    caption(ui, texts::input_microphone(), width);
+    if controls::select(
+        ui,
+        "quick-mic",
+        &device_options(&devices.inputs),
+        &mut p.audio_input_id,
+    ) {
+        app.call
+            .set_input(Some(p.audio_input_id.clone()).filter(|s| !s.is_empty()));
+    }
+}
+
+/// `SendLevel`: what the call sends, while joined with the mic live.
+fn send_level(ui: &mut Ui, app: &mut AppCtx, width: f32) {
+    let me = app.client.with_state(|s| s.me().map(|m| m.id));
+    let level = me
+        .and_then(|id| app.call.levels().get(&id).copied())
+        .unwrap_or(0.0);
+    let value = (f64::from(level) * logic::NATIVE_METER_SCALE)
+        .round()
+        .min(100.0);
+    super::dialogs::meter(ui, value, width).widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Meter, true, texts::quick_send_level())
+    });
+    ui.ctx().request_repaint_after(logic::SPEAKING_POLL);
+}
+
+/// The noise filter and what runs (`NoiseFilterField`).
+fn noise_filter(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, width: f32) {
+    caption(ui, texts::quick_noise_filter(), width);
+    let filters: Vec<(String, String)> = crate::screens::settings::media::PROCESSING_MODES
+        .iter()
+        .map(|(mode, name, _)| ((*mode).to_owned(), name().to_owned()))
+        .collect();
+    controls::select(ui, "quick-filter", &filters, &mut p.processing_mode);
+    // What runs (`noiseFilterStatus`): the chosen filter's short hint, else
+    // the line of Settings → Audio, which says why another one runs
+    // (Strong loads or fell back to Standard).
+    let state = app.call.state();
+    if let Some(s) = filter_status(&state, &p.processing_mode, &p.audio_input_id) {
+        ui.add_space(6.0);
+        note(ui, &s, width);
+    }
+}
+
+/// Voice activation or push-to-talk, and the word when no key is set.
+fn voice_input(ui: &mut Ui, p: &mut Prefs, width: f32) {
+    let selected = usize::from(p.voice_input == "ptt");
+    if let Some(i) = controls::chips(
+        ui,
+        "quick-mode",
+        &[texts::ptt_activity(), texts::ptt_ptt()],
+        selected,
+        32.0,
+        None,
+    ) {
+        p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
+    }
+    if p.voice_input == "ptt" && p.ptt_key.is_empty() {
+        ui.add_space(14.0 - 6.0);
+        note(ui, texts::quick_no_key(), width);
+    }
+}
+
+/// Before a call: what fits under the room's gear in a small window.
+fn call_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, width: f32) {
+    microphone(ui, app, p, devices, width);
+    ui.add_space(14.0);
+    caption(ui, texts::output_speaker(), width);
+    if controls::select(
+        ui,
+        "quick-speaker",
+        &device_options(&devices.outputs),
+        &mut p.audio_output_id,
+    ) {
+        app.call
+            .set_output(Some(p.audio_output_id.clone()).filter(|s| !s.is_empty()));
+    }
+    ui.add_space(14.0);
+    caption(ui, texts::camera_title(), width);
+    if controls::select(
+        ui,
+        "quick-camera",
+        &device_options(&devices.cameras),
+        &mut p.video_input_id,
+    ) {
+        app.call
+            .set_camera_device(Some(p.video_input_id.clone()).filter(|s| !s.is_empty()));
+    }
+    ui.add_space(14.0);
+    volume(
+        ui,
+        "quick-voices",
+        texts::output_calls(),
+        &mut p.output_volume,
+        false,
+        width,
+        0.0,
+    );
+    ui.add_space(14.0);
+    let muted = p.source_audio_muted;
+    volume(
+        ui,
+        "quick-stream",
+        texts::output_live_sound(),
+        &mut p.source_audio_volume,
+        muted,
+        width,
+        0.0,
+    );
+    ui.add_space(14.0);
+    voice_input(ui, p, width);
+}
+
+/// The microphone's arrow: the device (and whether it sends nothing),
+/// the level the others hear, the gain, how it opens and the noise filter.
+fn input_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    microphone(ui, app, p, devices, width);
+    // Opened from the notice: the device that sends nothing.
+    if app.call.with_state(|s| s.mic_silent) {
+        ui.add_space(6.0);
+        let words = texts::quick_no_signal();
+        let b = Block::wrapped(ui, words, text::META, c.text, width - 14.0 - 6.0);
+        let (r, response) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words));
+        icons::paint(
+            ui.painter(),
+            Icon::Warning,
+            egui::pos2(r.left(), r.center().y - 7.0),
+            14.0,
+            c.warning,
+        );
+        b.paint(ui.painter(), egui::pos2(r.left() + 14.0 + 6.0, r.top()));
+    }
+    let (joined, live) = app.call.with_state(|s| {
+        (
+            s.status == CallStatus::Connected,
+            !s.muted && s.mic == MicStatus::Live,
+        )
+    });
+    if joined && live {
+        ui.add_space(14.0);
+        caption(ui, texts::quick_send_level(), width);
+        send_level(ui, app, width);
+    }
+    ui.add_space(14.0);
+    let mut gain = (p.input_gain * 100.0).round();
+    let shown = texts::percent(&gain.to_string());
+    if slider_row(
+        ui,
+        "quick-gain",
+        texts::input_gain(),
+        &mut gain,
+        &shown,
+        false,
+        width,
+    ) {
+        p.input_gain = gain / 100.0;
+    }
+    ui.add_space(14.0);
+    caption(ui, texts::ptt_mode_label(), width);
+    voice_input(ui, p, width);
+    ui.add_space(14.0);
+    noise_filter(ui, app, p, width);
+}
+
+/// The headset's arrow: the speaker and the call's volumes as the bar's
+/// other popovers show them (`CallSound`: off while deafened, with the
+/// Live sound's mute).
+fn output_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, width: f32) {
+    caption(ui, texts::output_speaker(), width);
+    if controls::select(
+        ui,
+        "quick-speaker",
+        &device_options(&devices.outputs),
+        &mut p.audio_output_id,
+    ) {
+        app.call
+            .set_output(Some(p.audio_output_id.clone()).filter(|s| !s.is_empty()));
+    }
+    ui.add_space(14.0);
+    // `call_sound` reads and writes the preferences itself.
+    if *p != prefs::get(ui.ctx()) {
+        let changed = p.clone();
+        prefs::update(ui.ctx(), |q| *q = changed);
+    }
+    let deafened = app.call.with_state(|s| s.deafened);
+    let area = Rect::from_min_size(ui.cursor().min, vec2(width, 400.0));
+    let used = call_sound(ui, area, deafened);
+    ui.allocate_exact_size(vec2(width, used.height()), Sense::hover());
+    *p = prefs::get(ui.ctx());
+}
+
+/// The line under the noise filter (web `noiseFilterStatus`): the chosen
+/// filter's short hint while it runs, else what Settings → Audio says about
+/// the one that runs. Nothing without a live microphone.
+pub fn filter_status(
+    state: &gelabber_call::CallState,
+    chosen: &str,
+    input: &str,
+) -> Option<String> {
+    if state.mic != MicStatus::Live {
+        return None;
+    }
+    if super::diagnostics::effective_mode(chosen, state.noise_filter) != chosen {
+        return Some(super::diagnostics::processing_message(state, chosen, input));
+    }
+    let hint = match chosen {
+        "strong" => texts::quick_filter_hint_strong(),
+        "browser" => texts::quick_filter_hint_browser(),
+        "original" => texts::quick_filter_hint_original(),
+        _ => texts::quick_filter_hint_enhanced(),
+    };
+    Some(hint.to_owned())
 }
 
 /// A volume row: label and `{pct} %` (`end` px from the right), the
@@ -358,4 +573,33 @@ fn volume(
     if changed {
         *value = super::volume::volume(pos);
     }
+}
+
+/// A row as [`volume`]'s with a plain 0–200 slider (`.voice-quick-volume`
+/// for the gain); true when it moved.
+fn slider_row(
+    ui: &mut Ui,
+    id: &str,
+    label: &str,
+    value: &mut f64,
+    shown: &str,
+    disabled: bool,
+    width: f32,
+) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let (row, response) = ui.allocate_exact_size(vec2(width, 16.8), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+    Block::single(ui, label, text::META.weight(600.0), c.muted).paint(ui.painter(), row.min);
+    let pct = Block::single(ui, shown, text::META, c.text);
+    pct.paint(
+        ui.painter(),
+        egui::pos2(row.right() - pct.width(), row.top()),
+    );
+    ui.add_space(6.0);
+    let r = Rect::from_min_size(ui.cursor().min, vec2(width, 20.0));
+    let changed = controls::place(ui, UiBuilder::new().max_rect(r), |ui| {
+        controls::slider(ui, id.to_owned(), value, 0.0, 200.0, 1.0, disabled)
+    });
+    ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+    changed
 }

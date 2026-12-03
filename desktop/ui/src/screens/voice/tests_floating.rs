@@ -442,6 +442,30 @@ fn a_press_on_the_picture_goes_back_to_the_call() {
     );
 }
 
+/// GEL-152: the view shows a received picture the viewer watches, so the
+/// screen stays on while it draws one; hidden, it keeps nothing on.
+#[test]
+fn the_view_keeps_the_screen_on_until_it_is_hidden() {
+    use crate::platform::inhibit;
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-awake", call, &s);
+    stage.call.show_frame(
+        VideoKey::live(JONAS),
+        crate::screens::voice::video::tests::solid(64, 36, 128, 128, 128, 1),
+    );
+    stage.h.run_steps(2);
+    assert!(stage.shown());
+    let watching = inhibit::watching(&stage.h.ctx);
+    let shown = watching.last();
+    assert!(shown.is_some(), "the view's picture keeps the screen on");
+
+    stage.click(HIDE);
+    assert!(!stage.shown());
+    let hidden = watching.last();
+    stage.h.run_steps(4);
+    assert_eq!(watching.last(), hidden, "a hidden view keeps nothing on");
+}
+
 /// "Ausblenden" takes the picture away and asks the call for nothing: the
 /// Live is watched as before, its sound plays. It lasts for that Live:
 /// other pages and the call's own page keep it hidden; the next Live

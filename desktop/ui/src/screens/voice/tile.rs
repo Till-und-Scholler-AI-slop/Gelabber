@@ -970,6 +970,9 @@ pub fn picture(
                 let fps = if place.strip() { 15 } else { 30 };
                 video::request_fit(ui, app.call, key, rect, Some(frame), fit, fps);
             }
+            if !pic.own {
+                video::received(ui, rect);
+            }
             video::paint(
                 ui,
                 id.with("video"),

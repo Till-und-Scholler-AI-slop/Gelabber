@@ -180,6 +180,15 @@ impl Popover {
             list.retain(|(at, _)| at + 1 >= frame);
             list.push((frame, self.anchor));
         });
+        // The areas of the popovers drawn inside this one's content (a
+        // select's list) come after this mark.
+        let nested_from = ctx.data_mut(|d| {
+            let list = d.get_temp_mut_or_default::<(u64, Vec<Rect>)>(areas_id());
+            if list.0 != frame {
+                *list = (frame, Vec::new());
+            }
+            list.1.len()
+        });
         let mut out = None;
         let area = egui::Area::new(self.id)
             .order(Order::Foreground)
@@ -221,6 +230,14 @@ impl Popover {
                 ui.allocate_rect(frame_rect, Sense::hover());
             });
         ctx.data_mut(|d| d.insert_temp(opening_id(), outer.unwrap_or(Focus::Shown)));
+        // A press on a popover opened from this one's content is inside,
+        // also where that one sticks out (a select's list near the end).
+        let nested: Vec<Rect> = ctx.data_mut(|d| {
+            let list = d.get_temp_mut_or_default::<(u64, Vec<Rect>)>(areas_id());
+            let nested = list.1.get(nested_from..).unwrap_or_default().to_vec();
+            list.1.push(area.response.rect);
+            nested
+        });
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let outside = ctx.input(|i| {
             i.pointer.any_pressed()
@@ -228,6 +245,7 @@ impl Popover {
                     !area.response.rect.contains(p)
                         && !self.anchor.contains(p)
                         && !self.inside.is_some_and(|r| r.contains(p))
+                        && !nested.iter().any(|r| r.contains(p))
                 })
         });
         if escape || outside { None } else { out }
@@ -248,6 +266,12 @@ enum Focus {
 
 fn opening_id() -> Id {
     Id::unique("gelabber-popover-opening")
+}
+
+/// The areas of the popovers drawn in a frame, in the order their drawing
+/// ended (nested ones before the one they open from).
+fn areas_id() -> Id {
+    Id::unique("gelabber-popover-areas")
 }
 
 fn shown_id() -> Id {

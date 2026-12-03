@@ -93,15 +93,21 @@ vi.mock("./VoiceTile.tsx", () => ({
   VoiceTile: ({
     stream,
     label,
+    own,
     speaking,
     liveCaption,
   }: {
     stream: MediaStream | null;
     label: string;
+    own?: boolean;
     speaking?: boolean;
     liveCaption?: { name: string; watchers: ReactNode };
   }) => (
-    <span data-source={stream?.id ?? "none"} data-speaking={speaking}>
+    <span
+      data-source={stream?.id ?? "none"}
+      data-speaking={speaking}
+      data-own={own || undefined}
+    >
       {label}
       {liveCaption ? (
         <i data-caption={liveCaption.name}>{liveCaption.watchers}</i>
@@ -628,6 +634,43 @@ describe("active media UI", () => {
     expect(render("a", "other")).not.toContain('data-source="source-from-a"');
   });
 
+  // GEL-152: a picture received from someone keeps the screen on; the own
+  // camera and the own Live are previews and do not.
+  it("tells the own camera and Live from other people's", () => {
+    fixture.live = {};
+    fixture.roster = {
+      a: {
+        self: { channelId: "stage", muted: false, deafened: false },
+        alice: { channelId: "stage", muted: false, deafened: false },
+      },
+    };
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      camera: true,
+      sharing: true,
+      localCamera: { id: "own-camera" },
+      localScreen: { id: "own-screen" },
+      participants: { alice: { pubs: ["v", "s"] } },
+      remote: {
+        alice: { v: { id: "alice-camera" }, s: { id: "alice-screen" } },
+      },
+    });
+    const html = renderToStaticMarkup(
+      <VoiceRoom server={server} channelId="stage" channelName="Room" />,
+    );
+    const tiles = [...html.matchAll(/<span data-source="([^"]*)"([^>]*)>/g)]
+      .map(([, source, rest]) => [source, rest.includes('data-own="true"')])
+      .sort();
+    expect(tiles).toEqual([
+      ["alice-camera", false],
+      ["alice-screen", false],
+      ["own-camera", true],
+      ["own-screen", true],
+    ]);
+  });
+
   it("respects join rights, and offers no watching from outside", () => {
     const html = renderToStaticMarkup(
       <VoiceRoom
@@ -769,6 +812,40 @@ describe("active media UI", () => {
     expect(words(renderToStaticMarkup(<VoiceAudioToggles />))).toEqual([
       null,
       null,
+    ]);
+  });
+  // GEL-169: the call settings without leaving the stage.
+  it("puts an arrow to the call settings beside the microphone and the headset", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+    });
+    const names = (html: string) =>
+      [...html.matchAll(/<button[^>]*aria-label="([^"]*)"/g)].map(
+        (match) => match[1],
+      );
+    const bar = renderToStaticMarkup(<VoiceControls />);
+    expect(names(bar).slice(0, 4)).toEqual([
+      "Stummschalten",
+      "Eingabe-Einstellungen",
+      "Taubschalten",
+      "Ausgabe-Einstellungen",
+    ]);
+    for (const label of ["Eingabe-Einstellungen", "Ausgabe-Einstellungen"])
+      expect(control(bar, label)).toContain(
+        'aria-haspopup="dialog" aria-expanded="false"',
+      );
+    // Without a microphone the way to another one stays.
+    fixture.voice.mic = "unavailable";
+    expect(names(renderToStaticMarkup(<VoiceControls />)).slice(0, 2)).toEqual([
+      "Kein Mikrofon",
+      "Eingabe-Einstellungen",
+    ]);
+    // The fullscreen strip keeps to mute and deafen.
+    expect(names(renderToStaticMarkup(<VoiceAudioToggles />))).toEqual([
+      "Kein Mikrofon",
+      "Taubschalten",
     ]);
   });
   it("offers going live and its sound in the Live menu", () => {
