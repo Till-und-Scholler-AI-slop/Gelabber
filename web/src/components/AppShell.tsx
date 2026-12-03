@@ -2,6 +2,7 @@ import {
   CatchBoundary,
   Link,
   Outlet,
+  useParams,
   useRouterState,
 } from "@tanstack/react-router";
 
@@ -14,6 +15,7 @@ import { useDirectoryBridge } from "../discover/queries.ts";
 import { useBlocksBridge } from "../blocks/queries.ts";
 import { useFriendsBridge } from "../friends/queries.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
+import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
 import { useLiveNotices } from "../voice/useLiveNotices.ts";
 import { useCallWakeLock } from "../voice/wakeLock.ts";
@@ -76,6 +78,8 @@ export function AppShell() {
   useIdlePresence(user?.id ?? null);
   // The conversation on screen, said with the focus (GEL-125).
   usePageFocusReport(user?.id ?? null);
+  // The channel on the page: the floating view stays off its call's page.
+  const shownChannel = useParams({ strict: false }).channelId ?? null;
   useNotifiersBridge(user?.id ?? null);
   usePresenceModeBridge(user?.id ?? null);
   usePushSubscription(user?.id ?? null);
@@ -136,6 +140,7 @@ export function AppShell() {
       ) : null}
       {user ? <InvitePromptHost /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
+      {user ? <FloatingLiveHost shownChannel={shownChannel} /> : null}
       {user ? <VoiceSessionControls /> : null}
     </div>
   );

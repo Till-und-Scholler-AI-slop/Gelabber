@@ -17,7 +17,7 @@ use crate::screens::voice::stage::{Kind, PicId};
 use crate::screens::voice::{call_bar, quick, tile, window};
 use crate::toasts::Toasts;
 
-fn offline() -> (Client, Call) {
+pub(super) fn offline() -> (Client, Call) {
     let client = Client::new("http://127.0.0.1:9").expect("client");
     let call = Call::new(client.clone());
     (client, call)
@@ -33,10 +33,14 @@ impl eframe::App for Probe {
     }
 }
 
-type H = Harness<'static, Probe>;
+pub(super) type H = Harness<'static, Probe>;
 
 /// `draw` with an `AppCtx` each frame.
-fn harness(client: Client, call: Call, draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static) -> H {
+pub(super) fn harness(
+    client: Client,
+    call: Call,
+    draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static,
+) -> H {
     harness_at(1.0, client, call, draw)
 }
 

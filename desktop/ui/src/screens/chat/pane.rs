@@ -1265,9 +1265,11 @@ fn paint_jump(ui: &mut Ui, rect: Rect, arrived: usize) -> bool {
     let fg = if news { c.accent_ink } else { c.text };
     let block = Block::single(ui, &label, TextStyle::new(13.0, 600.0, 1.5), fg);
     let w = 1.0 + 14.0 + 15.0 + 7.0 + block.width() + 14.0 + 1.0;
+    // Beside a floating Live in a bottom corner (GEL-147).
+    let free = crate::screens::voice::floating::beside(ui.ctx(), rect);
     let pill = Rect::from_min_size(
         pos2(
-            (rect.center().x - w / 2.0).round(),
+            (free.center().x - w / 2.0).round(),
             rect.bottom() - 10.0 - 32.0,
         ),
         vec2(w.round(), 32.0),

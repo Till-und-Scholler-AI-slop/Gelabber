@@ -151,6 +151,9 @@ crate::strings! {
     media_output_live_sound_hint = "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus."
         | "Live audio has its own volume. Deafen turns it off too.";
     media_output_mute_live_sound = "Live-Ton stummschalten" | "Mute Live audio";
+    media_output_live_float = "Live auf anderen Seiten" | "Live on other pages";
+    media_output_live_float_hint = "Ein Live, dem du zuschaust, bleibt in einer Ecke sichtbar, während du woanders liest und schreibst."
+        | "A Live you watch stays in view in a corner while you read and write elsewhere.";
     media_output_call_sounds = "Signaltöne" | "Call sounds";
     media_output_call_sounds_hint = "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live."
         | "Sounds for join, leave, mute, deafen, camera and Live.";

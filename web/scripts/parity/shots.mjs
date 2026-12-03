@@ -2,7 +2,9 @@
 // (desktop/parity): every scene in scenes.json, signed in as its user, at
 // the scene size, device scale 1, reduced motion, no caret. Scenes with
 // `webOnly` (the "Betrieb" pages, which the native app leaves to the
-// browser) are shot here too, as the web reference; desktop/parity skips them.
+// browser, and the phone layout) are shot here too, as the web reference;
+// desktop/parity skips them. A web-only scene's `size` replaces the scenes'
+// size (a phone's 390×844).
 // Run in web/ against a seeded stack (seed.mjs):
 //   node scripts/parity/shots.mjs [out-dir] [scene,…]
 // GELABBER_PARITY_BROWSER names the Chromium binary (default /usr/bin/chromium).
@@ -160,12 +162,13 @@ for (const scene of scenes) {
       `--use-file-for-fake-audio-capture=${await silentFile()}`,
     ]);
   else if (devices && !mediaBrowser) mediaBrowser = await launch(FAKE_DEVICES);
+  const [width, height] = (scene.webOnly && scene.size) || size;
   const context = await (
     scene.silentMic ? silentBrowser : devices ? mediaBrowser : browser
   ).newContext({
     permissions: scene.media ? ["microphone", "camera"] : scene.microphone ? ["microphone"] : [],
     baseURL: fixture.base,
-    viewport: { width: size[0], height: size[1] },
+    viewport: { width, height },
     deviceScaleFactor: 1,
     reducedMotion: "reduce",
     // `locale: "en"`: an English browser, as a signed-out scene needs it.
@@ -381,7 +384,7 @@ for (const scene of scenes) {
     // Let lists settle and late images decode.
     await page.waitForTimeout(800);
     if (!hovered) {
-      await page.mouse.move(size[0] - 1, size[1] - 1);
+      await page.mouse.move(width - 1, height - 1);
       // Long enough for hover fades and a tooltip's grace time to end, as
       // the native render waits too.
       await page.waitForTimeout(300);

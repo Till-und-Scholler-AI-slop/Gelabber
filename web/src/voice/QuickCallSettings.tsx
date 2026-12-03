@@ -18,6 +18,7 @@ import {
 import { dialogInitialFocus } from "../components/dialogFocus.ts";
 import {
   GearIcon,
+  ScreenIcon,
   SpeakerIcon,
   SpeakerOffIcon,
   WarningIcon,
@@ -30,6 +31,7 @@ import { Select } from "../components/ui/Select.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { voice } from "../i18n/catalogs/voice.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { useAudioProcessing, type ProcessingInfo } from "./audioProcessing.ts";
 import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
@@ -39,6 +41,7 @@ import {
   needsDeviceLabels,
   useMediaDevices,
 } from "./devices.ts";
+import { showFloatingLive, useFloatingLive } from "./floatingLive.ts";
 import { createMicrophoneSession, sentLevelMeter } from "./microphone.ts";
 import type { VoiceInputMode } from "./pushToTalk.ts";
 import { useVoice, voiceMicrophones } from "./session.ts";
@@ -127,8 +130,32 @@ export function CallSoundButton({ className }: { className?: string }) {
         className="voice-quick-settings voice-quick-sound"
       >
         <CallSound />
+        <ShowFloatingLive onShow={() => setOpen(false)} />
       </Popover>
     </>
+  );
+}
+
+/** While the viewer hid a watched Live's floating view: the way back,
+ * next to that Live's sound (floatingLive.ts). */
+function ShowFloatingLive({ onShow }: { onShow: () => void }) {
+  const t = useT(voice);
+  const hidden = useFloatingLive((s) => s.hidden);
+  const floats = useMediaSettings((s) => s.liveFloat);
+  if (hidden === null || !floats) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      icon={<ScreenIcon size={16} />}
+      className="voice-quick-more"
+      onClick={() => {
+        onShow();
+        showFloatingLive();
+      }}
+    >
+      {t("float.show")}
+    </Button>
   );
 }
 
