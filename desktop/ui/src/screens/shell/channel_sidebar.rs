@@ -1740,6 +1740,28 @@ mod tests {
             assert!(h.query_by_label("Kanal bearbeiten").is_none());
         }
 
+        /// A v0.15 server has no chat for a voice channel, so a member's
+        /// row has its menu for the join alone, and none without the
+        /// permission (GEL-167). For v0.15 servers, remove in v0.17.
+        #[test]
+        fn on_a_server_without_voice_chats_the_join_is_the_whole_menu() {
+            let _config = TempConfig::new("sidebar-join-old-server");
+            let api = FakeApi::start(true, as_member(&["join_voice"]));
+            let mut h = open(&api);
+            hover_row(&mut h);
+            h.get_by_label(JOIN);
+            click(&mut h, MORE);
+            wait_for_label(&mut h, "Beitreten");
+            assert_eq!(h.query_all_by_role(Role::MenuItem).count(), 1);
+            drop(h);
+
+            let api = FakeApi::start(true, as_member(&["send_messages"]));
+            let mut h = open(&api);
+            hover_row(&mut h);
+            assert!(h.query_by_label(JOIN).is_none());
+            assert!(h.query_by_label(MORE).is_none());
+        }
+
         #[test]
         fn the_calls_own_channel_offers_no_join() {
             let _config = TempConfig::new("sidebar-join-own");
