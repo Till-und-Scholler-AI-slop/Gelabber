@@ -1,7 +1,7 @@
 // An open microphone that delivers nothing (the wrong device, a headset's
-// mute switch): after 8 seconds of it the call bar says so, once per call
-// and device. It reads the capture before Gelabber's own noise filter and
-// input gate, so a closed gate is no silence here. What the browser does
+// mute switch): after 8 seconds of it the call bar says so, until a signal
+// comes, once per call and device. It reads the capture before Gelabber's
+// own noise filter and input gate, so a closed gate is no silence here. What the browser does
 // to a capture comes before it: echo cancellation and automatic gain as
 // configured, and in the mode "Browserfilter" its noise suppression.
 
@@ -30,13 +30,23 @@ export type SilentMicSample = {
   /** The device the capture comes from; null while there is no capture
    * to ask, which changes nothing. */
   device: string | null;
-  /** The microphone is meant to send: unmuted, captured, and not held
-   * closed by push-to-talk. */
+  /** The microphone is meant to send: unmuted and captured. */
   open: boolean;
+  /** Push-to-talk holds it closed right now (its key is up): the count
+   * waits, as it does for the time the key holds it open. */
+  held: boolean;
   /** Its silence would be missed: someone else speaks, or nobody else is
    * in the call. */
   missed: boolean;
 };
+
+/** What the detector says after a sample: `silent` while the microphone
+ * is known to send nothing (the mark on the call bar's microphone),
+ * `notice` while the bar also says so in words (not after "Hinweis
+ * schließen"). */
+export type SilentMicState = { silent: boolean; notice: boolean };
+
+const QUIET: SilentMicState = { silent: false, notice: false };
 
 /** Whether the notice shows, sample by sample. All time comes in with the
  * samples. */
@@ -46,31 +56,40 @@ export function createSilentMicDetector() {
   /** The last silent sample that counted, to measure the next one from. */
   let last: number | null = null;
   let raised = false;
+  /** "Hinweis schließen" on this device: the words stay away. */
+  let dismissed = false;
   /** The notice came and went on this device: it stays away. */
   let done = false;
 
+  function state(): SilentMicState {
+    return raised ? { silent: true, notice: !dismissed } : QUIET;
+  }
+
   function start(next: string | null) {
+    // Another device chosen while the notice shows: it stays until that
+    // one delivers a signal, unless it was put away.
+    raised = raised && !dismissed;
     device = next;
     quietMs = 0;
     last = null;
-    raised = false;
+    dismissed = false;
     done = false;
   }
 
   return {
-    note(sample: SilentMicSample): boolean {
+    note(sample: SilentMicSample): SilentMicState {
       if (sample.device !== null && sample.device !== device)
         start(sample.device);
       if (!sample.open) {
-        // Muted or push-to-talk: nothing to say, and the count starts over.
+        // Muted: nothing to say, and the count starts over.
         quietMs = 0;
         last = null;
         raised = false;
-        return false;
+        return QUIET;
       }
-      if (sample.level === null) {
+      if (sample.level === null || sample.held) {
         last = null;
-        return raised;
+        return state();
       }
       if (sample.level >= SILENT_MIC_LEVEL) {
         quietMs = 0;
@@ -79,44 +98,46 @@ export function createSilentMicDetector() {
           raised = false;
           done = true;
         }
-        return false;
+        return QUIET;
       }
-      if (done || raised) return raised;
+      if (done || raised) return state();
       if (!sample.missed) {
         // Nobody speaks: the count waits.
         last = null;
-        return false;
+        return QUIET;
       }
       if (last !== null)
         quietMs += Math.min(Math.max(sample.now - last, 0), MAX_STEP_MS);
       last = sample.now;
       raised = quietMs >= SILENT_MIC_MS;
-      return raised;
+      return state();
     },
-    /** "Hinweis schließen": gone for this call and device. */
+    /** "Hinweis schließen": the words go for this call and device; the
+     * mark on the microphone stays until a signal comes. */
     dismiss(): void {
-      if (!raised) return;
-      raised = false;
-      done = true;
+      if (raised) dismissed = true;
     },
     /** A new call starts from nothing. */
     reset(): void {
+      raised = false;
       start(null);
     },
   };
 }
 
-/** Whether the joined call's microphone sends no sound (speaking.ts feeds
- * it while a call runs). */
-export const useSilentMic = create<{ silent: boolean }>(() => ({
-  silent: false,
-}));
+/** The joined call's microphone (speaking.ts feeds it while a call runs):
+ * `silent` it sends no sound, `dismissed` the notice of it was put away. */
+export const useSilentMic = create<{ silent: boolean; dismissed: boolean }>(
+  () => ({ silent: false, dismissed: false }),
+);
 
 const detector = createSilentMicDetector();
 
-function publish(silent: boolean): void {
-  if (useSilentMic.getState().silent !== silent)
-    useSilentMic.setState({ silent });
+function publish({ silent, notice }: SilentMicState): void {
+  const dismissed = silent && !notice;
+  const current = useSilentMic.getState();
+  if (current.silent !== silent || current.dismissed !== dismissed)
+    useSilentMic.setState({ silent, dismissed });
 }
 
 export function noteSilentMic(sample: SilentMicSample): void {
@@ -125,12 +146,13 @@ export function noteSilentMic(sample: SilentMicSample): void {
 
 export function dismissSilentMic(): void {
   detector.dismiss();
-  publish(false);
+  const { silent } = useSilentMic.getState();
+  if (silent) useSilentMic.setState({ dismissed: true });
 }
 
 export function resetSilentMic(): void {
   detector.reset();
-  publish(false);
+  publish(QUIET);
 }
 
 /** The microphone test: the same rule on the test's own capture, where
@@ -138,7 +160,14 @@ export function resetSilentMic(): void {
 export function createSilentTestDetector() {
   const inner = createSilentMicDetector();
   return (level: number, now: number): boolean =>
-    inner.note({ now, level, device: "test", open: true, missed: true });
+    inner.note({
+      now,
+      level,
+      device: "test",
+      open: true,
+      held: false,
+      missed: true,
+    }).silent;
 }
 
 /** RMS of `samples` around their mean: a converter's constant offset is no

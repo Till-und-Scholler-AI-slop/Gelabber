@@ -276,6 +276,8 @@ crate::strings! {
         | "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.";
     quick_filter_hint_original = "Kein Filter: Stereo, für Musik."
         | "No filter: stereo, for music.";
+    quick_no_signal = "Kein Signal von diesem Gerät."
+        | "No signal from this device.";
 
     // The desktop app's own.
     devices_system_default = "Systemstandard" | "System default";
@@ -284,6 +286,8 @@ crate::strings! {
     mic_test_local_only = "Der Test läuft lokal, ohne Aufnahme oder Übertragung."
         | "The test runs locally, without recording or sending.";
     mic_test_starting = "Mikrofon wird gestartet." | "Starting the microphone.";
+    mic_test_silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes."
+        | "Your microphone isn’t sending any sound. Check the device or choose another one.";
 }
 
 /// "{percent} %".
@@ -291,6 +295,15 @@ pub fn percent(percent: &str) -> String {
     match get() {
         Locale::De => format!("{percent} %"),
         Locale::En => format!("{percent}%"),
+    }
+}
+
+/// "Systemstandard – {name}": the system default where the system names
+/// it (the desktop app's own).
+pub fn devices_system_default_named(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Systemstandard – {name}"),
+        Locale::En => format!("System default – {name}"),
     }
 }
 

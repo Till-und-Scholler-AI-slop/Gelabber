@@ -24,7 +24,6 @@ import {
 import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
-import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import {
   CameraIcon,
   CameraOffIcon,
@@ -59,9 +58,12 @@ import {
   useCallSettings,
   type CallSettingsTarget,
 } from "../voice/callBar.ts";
+import { MicrophoneTest } from "../voice/MicrophoneTest.tsx";
+import { useSilentMic } from "../voice/silentMic.ts";
 import {
   CallSoundButton,
-  QuickCallSettings,
+  MicrophoneSettings,
+  OutputSettings,
 } from "../voice/QuickCallSettings.tsx";
 import {
   callShortcutKeys,
@@ -103,8 +105,17 @@ export function VoiceAudioToggles({
   const talking = usePushToTalk((s) => s.active && s.open) && !micOff;
   const idle = mic === "ptt-idle" && !micOff;
   const pttKey = usePushToTalkKeyName();
+  // A microphone that sends nothing keeps a mark, also after its notice was
+  // put away (silentMic.ts); the tooltip says why.
+  const silent = useSilentMic((s) => s.silent) && !micOff;
+  const muteCall = callTip("mute", micOff, pushToTalk ? pttKey : null);
   const muteTip = useTooltip(
-    callTip("mute", micOff, pushToTalk ? pttKey : null),
+    silent
+      ? {
+          label: muteCall.label,
+          detail: `${t("controls.micSilent")} · ${muteCall.detail}`,
+        }
+      : muteCall,
   );
   const deafenTip = useTooltip(callTip("deafen", deafened));
   // Closed, each says so in a word beside its icon, as "Kein Mikrofon"
@@ -122,9 +133,13 @@ export function VoiceAudioToggles({
           aria-label={t("controls.mute")}
           aria-keyshortcuts={callShortcutKeys("mute")}
           onClick={() => toggleMute()}
-          className={`${className}${micOff ? " is-off" : ""}${talking ? " is-talking" : ""}${idle ? " is-ptt-idle" : ""}`}
+          aria-description={silent ? t("controls.micSilent") : undefined}
+          className={`${className}${micOff ? " is-off" : ""}${talking ? " is-talking" : ""}${idle ? " is-ptt-idle" : ""}${silent ? " has-dot" : ""}`}
         >
           {micOff ? <MicOffIcon size={17} /> : <MicIcon size={17} />}
+          {silent ? (
+            <span className="voice-control-dot" aria-hidden="true" />
+          ) : null}
           {words && muted && !deafened ? (
             <span className="voice-control-text" aria-hidden="true">
               {t("controls.muted")}
@@ -181,9 +196,10 @@ export function VoiceAudioToggles({
   );
 }
 
-/** The small arrow beside the microphone or the headset: the call settings
- * (devices, noise filter, volumes, how the microphone opens) without
- * leaving the stage, starting on that one's device. */
+/** The small arrow beside the microphone or the headset: that one's
+ * settings without leaving the stage. The microphone's: device, level,
+ * gain, how it opens, noise filter and its test; the headset's: speaker
+ * and the volumes. Both link to the full settings. */
 function CallSettingsArrow({
   target,
   className,
@@ -192,8 +208,8 @@ function CallSettingsArrow({
   className: string;
 }) {
   const t = useT(voice);
-  const ts = useT(voiceSettings);
   const open = useCallSettings((s) => s.open === target);
+  const [testing, setTesting] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const label = t(
     target === "microphone"
@@ -230,12 +246,23 @@ function CallSettingsArrow({
         open={open}
         onClose={close}
         anchor={anchor}
-        label={ts("quick.callSettings")}
+        label={label}
         placement="top-end"
         className="voice-quick-settings"
       >
-        <QuickCallSettings focus={target} onMore={close} />
+        {target === "microphone" ? (
+          <MicrophoneSettings
+            onMore={close}
+            onTest={() => {
+              close();
+              setTesting(true);
+            }}
+          />
+        ) : (
+          <OutputSettings onMore={close} />
+        )}
       </Popover>
+      {testing ? <MicrophoneTest onClose={() => setTesting(false)} /> : null}
     </>
   );
 }

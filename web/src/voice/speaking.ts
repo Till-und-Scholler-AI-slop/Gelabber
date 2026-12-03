@@ -351,18 +351,20 @@ export function watchSpeaking(): () => void {
       else lastLoud.delete(user);
     }
     publish(current, users);
-    // The own microphone, open and without a signal (silentMic.ts).
+    // The own microphone, open and without a signal (silentMic.ts). With
+    // push-to-talk it counts while the key holds it open ("live"), and
+    // waits while the key is up ("ptt-idle").
     const open =
       !after.muted &&
       !after.deafened &&
-      after.mic === "live" &&
-      useMediaSettings.getState().voiceInput !== "ptt";
+      (after.mic === "live" || after.mic === "ptt-idle");
     const live = capture?.readyState === "live" ? capture : null;
     noteSilentMic({
       now,
       level: open && live ? captureMeter.level(live) : null,
       device: live ? captureDevice(live) : null,
       open: open && live !== null,
+      held: after.mic === "ptt-idle",
       missed:
         Object.keys(users).some((user) => user !== self) ||
         Object.keys(after.participants).length <= 1,

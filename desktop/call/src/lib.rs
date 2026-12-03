@@ -169,6 +169,9 @@ pub struct MicTest {
     pub input: f64,
     pub processed: f64,
     pub clipping: bool,
+    /// The capture has delivered no signal for 8 seconds
+    /// ([`logic::SilentTestMic`]).
+    pub silent: bool,
     /// The input sensitivity gate, as the test hears it.
     pub input_gate: Option<GateLevels>,
     /// The noise filter the test hears.
@@ -233,8 +236,11 @@ pub struct CallState {
     /// The noise filter of the call's microphone, while it sends.
     pub noise_filter: Option<NoiseFilterLevels>,
     /// The open microphone has delivered no signal for 8 seconds
-    /// ([`logic::SilentMic`]): the call bar says so until one arrives.
+    /// ([`logic::SilentMic`]): the call bar marks it until one arrives.
     pub mic_silent: bool,
+    /// The notice of it was put away ("Hinweis schließen"): the words go,
+    /// the mark stays.
+    pub mic_silent_dismissed: bool,
     /// The call whose connection was lost, to offer joining it again.
     pub lost_call: Option<(Uuid, Uuid)>,
 }
@@ -822,12 +828,13 @@ impl Call {
         media::retry_microphone(&self.inner);
     }
 
-    /// Puts away the notice of a microphone that sends no sound; it stays
-    /// away for this call unless the device changes.
+    /// Puts away the notice of a microphone that sends no sound; its words
+    /// stay away for this call unless the device changes, the mark on the
+    /// microphone until a signal comes.
     pub fn dismiss_silent_mic(&self) {
         #[cfg(feature = "media")]
         media::dismiss_silent_mic(&self.inner);
-        self.inner.write(|s| s.mic_silent = false);
+        self.inner.write(|s| s.mic_silent_dismissed = s.mic_silent);
     }
 
     /// Tests: from here on a join is counted ([`Self::join_attempts`],

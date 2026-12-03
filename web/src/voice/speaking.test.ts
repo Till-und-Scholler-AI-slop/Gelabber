@@ -399,6 +399,8 @@ describe("watchSpeaking", () => {
       getSettings: () => ({ deviceId, groupId: "g" }),
     });
     const silent = () => useSilentMic.getState().silent;
+    /** The words at the call bar: silent and not put away. */
+    const notice = () => silent() && !useSilentMic.getState().dismissed;
     const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
     beforeEach(() => {
@@ -461,6 +463,23 @@ describe("watchSpeaking", () => {
       expect(silent()).toBe(true);
     });
 
+    // Design review F4: choosing another microphone is no proof that it
+    // works; the notice waits for its first signal.
+    it("stays when another microphone is chosen, until that one sends", async () => {
+      stop = watchSpeaking();
+      join();
+      await pass(SILENT_MIC_MS + 500);
+      expect(notice()).toBe(true);
+      fixture.microphones.capture = microphone("webcam");
+      await poll();
+      expect(notice()).toBe(true);
+      await pass(SILENT_MIC_MS / 2);
+      expect(notice()).toBe(true);
+      captured = SILENT_MIC_LEVEL * 10;
+      await poll();
+      expect(notice()).toBe(false);
+    });
+
     it("waits with others in the call until one of them speaks", async () => {
       let level = 0.001;
       fixture.microphones.received = [remote("u1", () => level)];
@@ -492,12 +511,30 @@ describe("watchSpeaking", () => {
       expect(silent()).toBe(false);
     });
 
-    it("says nothing with push-to-talk, whose key keeps the microphone closed", async () => {
+    // Design review F6: a dead microphone on push-to-talk is noticed too,
+    // from the time its key holds it open.
+    it("counts with push-to-talk only while the key holds the microphone open", async () => {
       useMediaSettings.getState().patch({ voiceInput: "ptt" });
       stop = watchSpeaking();
-      join();
+      join({ mic: "ptt-idle" });
+      // The key is up: the capture is meant to be silent.
       await pass(3 * SILENT_MIC_MS);
       expect(silent()).toBe(false);
+      // Held for 4 s, let go for long, held again: the holds add up.
+      useVoice.setState({ mic: "live" });
+      await pass(SILENT_MIC_MS / 2);
+      useVoice.setState({ mic: "ptt-idle" });
+      await pass(3 * SILENT_MIC_MS);
+      expect(silent()).toBe(false);
+      useVoice.setState({ mic: "live" });
+      await pass(SILENT_MIC_MS / 2 - 500);
+      expect(silent()).toBe(false);
+      await pass(1_000);
+      expect(silent()).toBe(true);
+      // Letting go does not take it away: nothing was said yet.
+      useVoice.setState({ mic: "ptt-idle" });
+      await pass(SILENT_MIC_MS);
+      expect(notice()).toBe(true);
     });
 
     it("says nothing where the level cannot be read", async () => {
@@ -512,10 +549,12 @@ describe("watchSpeaking", () => {
       stop = watchSpeaking();
       join();
       await pass(SILENT_MIC_MS + 500);
-      expect(silent()).toBe(true);
+      expect(notice()).toBe(true);
       dismissSilentMic();
       await pass(3 * SILENT_MIC_MS);
-      expect(silent()).toBe(false);
+      expect(notice()).toBe(false);
+      // The mark on the microphone stays until a signal comes (F3).
+      expect(silent()).toBe(true);
 
       useVoice.setState({ status: "idle" } as never);
       join();

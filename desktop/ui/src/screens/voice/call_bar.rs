@@ -308,9 +308,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     // Closed, the headset says "Taub" and the microphone "Stumm" beside
     // their icons, as "Kein Mikrofon" does (`VoiceAudioToggles`); narrow,
     // only the icons.
-    // Each with the arrow that opens the call settings after it, no gap
-    // between the two (`.voice-control-split`).
-    settings_arrow(ui, app, &mut x, cy, texts::controls_output_settings());
+    // Each with the arrow that opens its settings after it, 2px apart
+    // (`.voice-control-split`).
+    settings_arrow(
+        ui,
+        app,
+        &mut x,
+        cy,
+        texts::controls_output_settings(),
+        quick::Panel::Output,
+    );
     let deafen_tip = call_tip(ui.ctx(), CallKey::Deafen, state.deafened);
     let deafen = control(
         ui,
@@ -335,7 +342,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     if deafen.clicked() {
         app.call.set_deafened(!state.deafened);
     }
-    let mic_arrow = settings_arrow(ui, app, &mut x, cy, texts::controls_input_settings());
+    let mic_arrow = settings_arrow(
+        ui,
+        app,
+        &mut x,
+        cy,
+        texts::controls_input_settings(),
+        quick::Panel::Input,
+    );
     if matches!(state.mic, MicStatus::Unavailable | MicStatus::Denied) {
         // `MicProblem`: the call goes on without one; pressing says why.
         let mic = control(
@@ -350,10 +364,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             texts::mic_none(),
             None,
         );
-        // The warning dot over the icon's corner, ringed in the panel.
-        let dot = pos2(mic.rect.left() + 20.0 + 4.0, mic.rect.top() + 6.0 + 4.0);
-        ui.painter().circle_filled(dot, 4.0, c.panel);
-        ui.painter().circle_filled(dot, 2.5, c.warning);
+        warning_dot(ui, &mic);
         mic_problem(ui, app, &mic, state.mic == MicStatus::Denied);
         // No key is followed meanwhile, so none is held: its release would
         // be missed and the microphone left open once it works again.
@@ -363,7 +374,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         push_to_talk(ui, app, ptt && !muted);
         // The call's gate, whichever source holds it (and its release delay).
         let held = app.call.with_state(|s| s.push_to_talk_open);
-        let (title, detail) = call_tip(ui.ctx(), CallKey::Mute, muted);
+        let (title, mut detail) = call_tip(ui.ctx(), CallKey::Mute, muted);
+        // A microphone that sends nothing keeps a mark, also after its
+        // notice was put away (`logic::SilentMic`); the tooltip says why.
+        let silent = state.mic_silent && !muted;
+        if silent {
+            detail = format!("{} · {detail}", texts::controls_mic_silent());
+        }
         let word = if state.muted && !state.deafened && !narrow {
             Some(texts::controls_muted())
         } else {
@@ -389,6 +406,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             title,
             Some(&detail),
         );
+        if silent {
+            warning_dot(ui, &mic);
+        }
         if mic.clicked() {
             app.call.set_muted(!muted);
         }
@@ -524,7 +544,8 @@ impl Notice {
 
 /// The notice the bar shows for `state`, if any.
 pub fn current_notice(ctx: &egui::Context, state: &CallState) -> Option<Notice> {
-    if state.mic_silent {
+    // The words until put away; the microphone keeps its mark.
+    if state.mic_silent && !state.mic_silent_dismissed {
         return Some(Notice::SilentMic);
     }
     notice_text(ctx, state).map(Notice::Sound)
@@ -576,14 +597,21 @@ fn dismissed_id() -> Id {
 }
 
 /// The notice's words, wrapped beside its icon, its action and the close
-/// button in a bar `width` wide.
+/// button in a bar `width` wide. A notice with something to do about it
+/// (the silent microphone) reads at the bar's own size and colour
+/// (`.voice-session-notice.has-action`).
 fn notice_block(ui: &Ui, shown: &Notice, width: f32) -> Block {
     let c = Theme::of(ui.ctx()).c;
     let action = shown
         .action()
         .map_or(0.0, |label| action_width(ui, label) + 8.0);
     let room = width - 32.0 - 4.0 - 15.0 - 8.0 - 8.0 - NOTICE_ROW - action;
-    Block::wrapped(ui, shown.text(), text::META, c.muted, room.max(40.0))
+    let (style, color) = if shown.action().is_some() {
+        (text::UI, c.text)
+    } else {
+        (text::META, c.muted)
+    };
+    Block::wrapped(ui, shown.text(), style, color, room.max(40.0))
 }
 
 /// What was pressed in the notice's row.
@@ -594,8 +622,9 @@ enum NoticePress {
 }
 
 /// `.voice-session-notice`: a row of the bar under its controls, the
-/// warning icon, the words in the muted colour, the notice's action if it
-/// has one and "Hinweis schließen".
+/// warning icon, the words, the notice's action 12px after them if it has
+/// one, and "Hinweis schließen" at the end. The words are a status: a
+/// screen reader says them when they come.
 fn notice(ui: &mut Ui, shown: &Notice, row: Rect) -> Option<NoticePress> {
     let ctx = ui.ctx().clone();
     let c = Theme::of(&ctx).c;
@@ -615,8 +644,8 @@ fn notice(ui: &mut Ui, shown: &Notice, row: Rect) -> Option<NoticePress> {
         block.size(),
     );
     block.paint(&painter, tr.min);
-    ui.interact(tr, Id::unique("gelabber-call-notice-text"), Sense::hover())
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text_s));
+    let words = ui.interact(tr, Id::unique("gelabber-call-notice-text"), Sense::hover());
+    crate::widgets::announce(&words, egui::Role::Status, text_s);
     let close = Rect::from_min_size(
         pos2(row.right() - NOTICE_ROW, mid - NOTICE_ROW / 2.0),
         Vec2::splat(NOTICE_ROW),
@@ -625,7 +654,7 @@ fn notice(ui: &mut Ui, shown: &Notice, row: Rect) -> Option<NoticePress> {
     if let Some(label) = shown.action() {
         let width = action_width(ui, label);
         let button = Rect::from_min_size(
-            pos2(close.left() - 8.0 - width, mid - NOTICE_ACTION / 2.0),
+            pos2(tr.right() + 12.0, mid - NOTICE_ACTION / 2.0),
             vec2(width, NOTICE_ACTION),
         );
         if ui.put(button, Button::new(label).small()).clicked() {
@@ -904,15 +933,32 @@ pub(super) fn call_tip(ctx: &egui::Context, which: CallKey, off: bool) -> (&'sta
     }
 }
 
+/// The warning dot over the microphone icon's corner (`.voice-control-dot`),
+/// ringed in the panel: no microphone, or one that sends nothing.
+fn warning_dot(ui: &Ui, mic: &egui::Response) {
+    let c = Theme::of(ui.ctx()).c;
+    let dot = pos2(mic.rect.left() + 20.0 + 4.0, mic.rect.top() + 6.0 + 4.0);
+    ui.painter().circle_filled(dot, 4.0, c.panel);
+    ui.painter().circle_filled(dot, 2.5, c.warning);
+}
+
 /// The arrow beside the microphone or the headset (`CallSettingsArrow`,
-/// `.voice-control-more`): 20 wide and as high as the button, ending at
-/// `*x`, which it moves left by its width only, so the button before it
-/// joins it. It opens the call settings (`quick`); returns its rect.
-fn settings_arrow(ui: &mut Ui, app: &mut AppCtx, x: &mut f32, cy: f32, name: &str) -> Rect {
+/// `.voice-control-more`): 24 wide and as high as the button, ending at
+/// `*x`, which it moves left by its width and 2px, so the button before it
+/// pairs with it. It opens that one's settings (`quick::Panel`); returns
+/// its rect.
+fn settings_arrow(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    x: &mut f32,
+    cy: f32,
+    name: &str,
+    panel: quick::Panel,
+) -> Rect {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let rect = Rect::from_min_size(pos2(*x - 20.0, cy - 18.0), vec2(20.0, 36.0));
-    *x -= 20.0;
+    let rect = Rect::from_min_size(pos2(*x - 24.0, cy - 18.0), vec2(24.0, 36.0));
+    *x -= 24.0 + 2.0;
     let response = common::click(ui, rect, Id::unique(("gelabber-call-control", name)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     if !crate::widgets::popover::open_at(ui.ctx(), rect) {
@@ -931,7 +977,7 @@ fn settings_arrow(ui: &mut Ui, app: &mut AppCtx, x: &mut f32, cy: f32, name: &st
         12.0,
         fg.gamma_multiply(0.75),
     );
-    quick::button(ui, app, response, rect);
+    quick::button(ui, app, response, rect, panel);
     rect
 }
 

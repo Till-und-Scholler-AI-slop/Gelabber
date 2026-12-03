@@ -1,9 +1,10 @@
-// The quick call settings: devices, the noise filter, the two volumes and
-// how the microphone opens, one tap away before a call (the voice page's
-// gear) and in it (the arrows beside the call bar's microphone and
-// headset, VoiceControls.tsx). Everything else stays in the full dialog,
-// linked at the bottom. While a Live plays, the call bar adds a speaker
-// with just the volumes.
+// The quick call settings. Before a call the voice page's gear opens
+// devices, the two volumes and how the microphone opens; in a call the
+// arrows beside the call bar's microphone and headset (VoiceControls.tsx)
+// open what belongs to each: the microphone's settings with its level,
+// gain, noise filter and test, and the speaker with the volumes.
+// Everything else stays in the full settings, linked at the bottom. While
+// a Live plays, the call bar adds a speaker with just the volumes.
 
 import {
   useEffect,
@@ -15,7 +16,12 @@ import {
 } from "react";
 
 import { dialogInitialFocus } from "../components/dialogFocus.ts";
-import { GearIcon, SpeakerIcon, SpeakerOffIcon } from "../components/Icons.tsx";
+import {
+  GearIcon,
+  SpeakerIcon,
+  SpeakerOffIcon,
+  WarningIcon,
+} from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -26,7 +32,6 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { useAudioProcessing, type ProcessingInfo } from "./audioProcessing.ts";
-import type { CallSettingsTarget } from "./callBar.ts";
 import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
 import { useOpenMediaSettings } from "./mediaSettingsLink.ts";
 import {
@@ -37,6 +42,7 @@ import {
 import { createMicrophoneSession, sentLevelMeter } from "./microphone.ts";
 import type { VoiceInputMode } from "./pushToTalk.ts";
 import { useVoice, voiceMicrophones } from "./session.ts";
+import { useSilentMic } from "./silentMic.ts";
 import {
   AUDIO_PROCESSING,
   PLAYBACK_SLIDER_MAX,
@@ -126,7 +132,7 @@ export function CallSoundButton({ className }: { className?: string }) {
   );
 }
 
-export function CallSound() {
+export function CallSound({ focus = false }: { focus?: boolean }) {
   const t = useT(voiceSettings);
   const ids = useId();
   const settings = useMediaSettings();
@@ -138,6 +144,7 @@ export function CallSound() {
         id={`${ids}-voices`}
         label={t("output.calls")}
         value={settings.outputVolume}
+        focus={focus && !deafened}
         disabled={deafened}
         onChange={(outputVolume) => settings.patch({ outputVolume })}
       />
@@ -169,15 +176,7 @@ export function CallSound() {
   );
 }
 
-export function QuickCallSettings({
-  onMore,
-  focus = "microphone",
-}: {
-  onMore: () => void;
-  /** Where focus starts: the microphone, or the speaker (the volume of the
-   * calls where the browser chooses the speaker itself). */
-  focus?: CallSettingsTarget;
-}) {
+export function QuickCallSettings({ onMore }: { onMore: () => void }) {
   const t = useT(voiceSettings);
   const ids = useId();
   const settings = useMediaSettings();
@@ -190,14 +189,12 @@ export function QuickCallSettings({
   const speaker = deviceChoices(devices.audiooutput, settings.audioOutputId);
   const camera = deviceChoices(devices.videoinput, settings.videoInputId);
   const [denied, setDenied] = useState(false);
-  const chooseSpeaker = canChooseSpeaker();
   return (
     <div className="voice-quick">
       <div className="voice-quick-field">
         <label htmlFor={`${ids}-mic`}>{t("input.microphone")}</label>
         <Select
           id={`${ids}-mic`}
-          {...dialogInitialFocus(focus === "microphone")}
           value={microphone.value}
           onChange={(event) =>
             settings.patch({ audioInputId: event.target.value })
@@ -225,15 +222,11 @@ export function QuickCallSettings({
           </div>
         ) : null}
       </div>
-      {/* In a call only, as the level: before one the popover hangs under
-          its gear, where one more field would not fit a small window. */}
-      {joined ? <NoiseFilterField id={`${ids}-filter`} /> : null}
-      {chooseSpeaker ? (
+      {canChooseSpeaker() ? (
         <div className="voice-quick-field">
           <label htmlFor={`${ids}-speaker`}>{t("output.speaker")}</label>
           <Select
             id={`${ids}-speaker`}
-            {...dialogInitialFocus(focus === "speaker")}
             value={speaker.value}
             onChange={(event) =>
               settings.patch({ audioOutputId: event.target.value })
@@ -279,7 +272,6 @@ export function QuickCallSettings({
         id={`${ids}-voices`}
         label={t("output.calls")}
         value={settings.outputVolume}
-        focus={focus === "speaker" && !chooseSpeaker}
         onChange={(outputVolume) => settings.patch({ outputVolume })}
       />
       <Volume
@@ -302,6 +294,187 @@ export function QuickCallSettings({
       {settings.voiceInput === "ptt" && !settings.pttKey ? (
         <p className="voice-quick-note">{t("quick.noKey")}</p>
       ) : null}
+      <Button
+        size="sm"
+        variant="ghost"
+        className="voice-quick-more"
+        onClick={() => {
+          onMore();
+          openSettings("audio");
+        }}
+      >
+        {t("quick.allSettings")}
+      </Button>
+    </div>
+  );
+}
+
+/** The microphone's arrow in the call bar: the microphone with what the
+ * others hear of it, its gain, how it opens, the noise filter and its
+ * test, in the order of Settings → Audio. */
+export function MicrophoneSettings({
+  onMore,
+  onTest,
+}: {
+  onMore: () => void;
+  /** "Mikrofon testen": the popover closes for the test's dialog. */
+  onTest: () => void;
+}) {
+  const t = useT(voiceSettings);
+  const ids = useId();
+  const settings = useMediaSettings();
+  const openSettings = useOpenMediaSettings();
+  const micLive = useVoice((s) => s.mic === "live" || s.mic === "ptt-idle");
+  const silent = useSilentMic((s) => s.silent);
+  const { devices, loaded, reveal } = useMediaDevices();
+  const microphone = deviceChoices(devices.audioinput, settings.audioInputId);
+  const [denied, setDenied] = useState(false);
+  const gain = Math.round(settings.inputGain * 100);
+  return (
+    <div className="voice-quick">
+      <div className="voice-quick-field">
+        <label htmlFor={`${ids}-mic`}>{t("input.microphone")}</label>
+        <Select
+          id={`${ids}-mic`}
+          {...dialogInitialFocus(true)}
+          value={microphone.value}
+          aria-describedby={silent ? `${ids}-silent` : undefined}
+          onChange={(event) =>
+            settings.patch({ audioInputId: event.target.value })
+          }
+        >
+          {microphone.options.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
+        {/* Opened from the notice: the device that sends nothing. */}
+        {silent ? (
+          <p id={`${ids}-silent`} className="voice-quick-warning">
+            <WarningIcon size={14} />
+            <span>{t("quick.noSignal")}</span>
+          </p>
+        ) : null}
+        {loaded && needsDeviceLabels(devices.audioinput) ? (
+          <div className="voice-quick-reveal">
+            <span>
+              {denied ? t("quick.micDenied") : t("quick.namesAfterPermission")}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void reveal("audio").then((ok) => setDenied(!ok))}
+            >
+              {t("devices.revealMic")}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+      {micLive ? (
+        <div className="voice-quick-field">
+          <span id={`${ids}-level`} className="voice-quick-caption">
+            {t("quick.sendLevel")}
+          </span>
+          <SendLevel labelledBy={`${ids}-level`} />
+        </div>
+      ) : null}
+      <div className="voice-quick-volume">
+        <label htmlFor={`${ids}-gain`}>{t("input.gain")}</label>
+        <output htmlFor={`${ids}-gain`}>
+          {t("percent", { percent: gain })}
+        </output>
+        <input
+          id={`${ids}-gain`}
+          type="range"
+          min={0}
+          max={200}
+          value={gain}
+          aria-valuetext={t("percent", { percent: gain })}
+          style={{ "--lr-range-value": `${gain / 2}%` } as CSSProperties}
+          onChange={(event) =>
+            settings.patch({ inputGain: Number(event.target.value) / 100 })
+          }
+          className="lr-range"
+        />
+      </div>
+      <div className="voice-quick-field">
+        <span className="voice-quick-caption" aria-hidden="true">
+          {t("ptt.modeLabel")}
+        </span>
+        <ChipGroup<VoiceInputMode>
+          label={t("ptt.modeLabel")}
+          className="voice-quick-mode"
+          options={[
+            { value: "activity", label: t("ptt.activity") },
+            { value: "ptt", label: t("ptt.ptt") },
+          ]}
+          value={settings.voiceInput}
+          onChange={(voiceInput) => settings.patch({ voiceInput })}
+        />
+        {settings.voiceInput === "ptt" && !settings.pttKey ? (
+          <p className="voice-quick-note">{t("quick.noKey")}</p>
+        ) : null}
+      </div>
+      <NoiseFilterField id={`${ids}-filter`} />
+      <div className="voice-quick-links">
+        <Button
+          size="sm"
+          variant="ghost"
+          className="voice-quick-more"
+          onClick={onTest}
+        >
+          {t("input.testMicrophone")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="voice-quick-more"
+          onClick={() => {
+            onMore();
+            openSettings("audio");
+          }}
+        >
+          {t("quick.allSettings")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The headset's arrow in the call bar: the speaker where the browser lets
+ * Gelabber choose it, and the call's volumes as the bar's other popovers
+ * show them (CallSound: off while deafened, with the Live sound's mute). */
+export function OutputSettings({ onMore }: { onMore: () => void }) {
+  const t = useT(voiceSettings);
+  const ids = useId();
+  const settings = useMediaSettings();
+  const openSettings = useOpenMediaSettings();
+  const { devices } = useMediaDevices();
+  const speaker = deviceChoices(devices.audiooutput, settings.audioOutputId);
+  const chooseSpeaker = canChooseSpeaker();
+  return (
+    <div className="voice-quick">
+      {chooseSpeaker ? (
+        <div className="voice-quick-field">
+          <label htmlFor={`${ids}-speaker`}>{t("output.speaker")}</label>
+          <Select
+            id={`${ids}-speaker`}
+            {...dialogInitialFocus(true)}
+            value={speaker.value}
+            onChange={(event) =>
+              settings.patch({ audioOutputId: event.target.value })
+            }
+          >
+            {speaker.options.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+      ) : null}
+      <CallSound focus={!chooseSpeaker} />
       <Button
         size="sm"
         variant="ghost"
@@ -437,7 +610,7 @@ function sendTrack(): MediaStreamTrack | null {
 /** What the call sends right now, from a copy of the microphone track the
  * call holds: no second capture, which a phone would take the first one
  * away for. */
-function SendLevel() {
+function SendLevel({ labelledBy }: { labelledBy?: string }) {
   const t = useT(voiceSettings);
   const [level, setLevel] = useState(0);
   const [track, setTrack] = useState(sendTrack);
@@ -474,7 +647,8 @@ function SendLevel() {
       max={100}
       low={8}
       value={track ? level : 0}
-      aria-label={t("quick.sendLevel")}
+      aria-label={labelledBy ? undefined : t("quick.sendLevel")}
+      aria-labelledby={labelledBy}
     />
   );
 }

@@ -65,7 +65,8 @@ export function VoiceSessionControls() {
   const sourceAudioShare = useMediaSettings((s) => s.sourceAudioShare);
   const capable = useCapabilities();
   const pushToTalk = usePushToTalk((s) => s.active);
-  const silentMic = useSilentMic((s) => s.silent);
+  // The words at the bar: until put away (the microphone keeps its mark).
+  const silentMic = useSilentMic((s) => s.silent && !s.dismissed);
   const touch = useMediaQuery("(pointer: coarse)");
   const visible =
     session.status === "joined" ||
@@ -108,7 +109,12 @@ export function VoiceSessionControls() {
   const current = new Set(notices.map((notice) => notice.key));
   if ([...dismissed].some((key) => !current.has(key)))
     setDismissed(new Set([...dismissed].filter((key) => current.has(key))));
-  const announcement = <CallAnnouncement voice={session} />;
+  const announcement = (
+    <CallAnnouncement
+      voice={session}
+      micSilent={silentMic && session.status === "joined"}
+    />
+  );
   if (!presence.mounted) return announcement;
 
   // Stream sound only matters while someone's Live is playing here.
@@ -207,12 +213,12 @@ export function VoiceSessionControls() {
 
 /** The microphone is open and delivers nothing (silentMic.ts): said before
  * anything about a Live's sound, with the way to another microphone. It
- * goes with the first signal; "Hinweis schließen" puts it away for the
- * call. */
+ * goes with the first signal; "Hinweis schließen" puts the words away for
+ * this microphone, while its button keeps the mark until a signal comes. */
 export function SilentMicNotice() {
   const t = useT(texts);
   return (
-    <div role="status" className="voice-session-notice">
+    <div role="status" className="voice-session-notice has-action">
       <WarningIcon size={15} />
       <span>{t("notice.micSilent")}</span>
       <Button size="sm" onClick={() => openCallSettings("microphone")}>
@@ -229,9 +235,19 @@ export function SilentMicNotice() {
 }
 
 /** What changed about the call, said once to a screen reader: a region
- * that is always there, so the end of a call is heard too. */
-function CallAnnouncement({ voice }: { voice: VoiceState }) {
+ * that is always there, so the end of a call is heard too. The notice of a
+ * silent microphone is said here as well: a status inserted together with
+ * its words is often not read out. */
+export function CallAnnouncement({
+  voice,
+  micSilent,
+}: {
+  voice: VoiceState;
+  micSilent: boolean;
+}) {
+  const t = useT(texts);
   const [seen, setSeen] = useState<CallMoment>(voice);
+  const [silentSeen, setSilentSeen] = useState(micSilent);
   const [message, setMessage] = useState("");
   if (
     seen.status !== voice.status ||
@@ -241,6 +257,10 @@ function CallAnnouncement({ voice }: { voice: VoiceState }) {
     setSeen(voice);
     const next = callAnnouncement(seen, voice);
     if (next) setMessage(next);
+  }
+  if (silentSeen !== micSilent) {
+    setSilentSeen(micSilent);
+    if (micSilent) setMessage(t("notice.micSilent"));
   }
   return (
     <p role="status" className="sr-only">

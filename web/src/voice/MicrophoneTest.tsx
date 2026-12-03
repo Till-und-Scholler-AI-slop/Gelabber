@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { MicIcon } from "../components/Icons.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { Select } from "../components/ui/Select.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
@@ -11,6 +12,7 @@ import {
   type ComparisonClips,
 } from "./microphoneComparison.ts";
 import { retryStrongFilter } from "./deepFilterNet.ts";
+import { deviceChoices, useMediaDevices } from "./devices.ts";
 import {
   AUDIO_PROCESSING,
   useMediaSettings,
@@ -38,6 +40,9 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
   const [clips, setClips] = useState<ComparisonClips | null>(null);
   const [recording, setRecording] = useState(false);
   const processingMode = useMediaSettings((s) => s.processingMode);
+  const inputId = useMediaSettings((s) => s.audioInputId);
+  const { devices } = useMediaDevices();
+  const microphone = deviceChoices(devices.audioinput, inputId);
   const patch = useMediaSettings((s) => s.patch);
   const modes = AUDIO_PROCESSING;
   const running = state.phase === "active" || state.phase === "pending";
@@ -69,6 +74,25 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
       <div className="voice-microphone-test">
         <MicIcon size={36} />
         <p className="voice-room-muted">{t("micTest.local")}</p>
+        {/* "Wähle ein anderes" has its place here: a running test starts
+            over on the new microphone. */}
+        <div className="voice-quick-field voice-microphone-test-device">
+          <label htmlFor={`${id}-device`}>{t("input.microphone")}</label>
+          <Select
+            id={`${id}-device`}
+            value={microphone.value}
+            onChange={(event) => {
+              patch({ audioInputId: event.target.value });
+              if (running) start();
+            }}
+          >
+            {microphone.options.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </div>
         <label htmlFor={`${id}-before`}>{t("micTest.inputLevel")}</label>
         <meter id={`${id}-before`} min={0} max={100} value={levels.before}>
           {levels.before}%

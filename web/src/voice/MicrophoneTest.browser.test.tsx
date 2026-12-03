@@ -13,12 +13,20 @@ type Callbacks = {
 };
 
 // The test's capture is the page's to give: what it measures comes from here.
-const test = vi.hoisted(() => ({ callbacks: null as Callbacks | null }));
+const test = vi.hoisted(() => ({
+  callbacks: null as Callbacks | null,
+  /** The microphone each start captured from. */
+  starts: [] as string[],
+}));
 vi.mock("./microphoneComparison.ts", () => ({
-  createMicrophoneComparison: (_settings: unknown, callbacks: Callbacks) => {
+  createMicrophoneComparison: (
+    settings: { audioInputId: string },
+    callbacks: Callbacks,
+  ) => {
     test.callbacks = callbacks;
     return {
       start: () => {
+        test.starts.push(settings.audioInputId);
         callbacks.state({
           phase: "active",
           message: "Lokale Rauschunterdrückung aktiv",
@@ -34,6 +42,7 @@ vi.mock("./microphoneComparison.ts", () => ({
 }));
 
 const { MicrophoneTest } = await import("./MicrophoneTest.tsx");
+const { useMediaSettings } = await import("./settings.ts");
 
 const SILENT =
   "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
@@ -62,5 +71,38 @@ describe("the microphone test", () => {
       .element(page.getByText("Lokale Rauschunterdrückung aktiv"))
       .toBeVisible();
     expect(page.getByText(SILENT).query()).toBeNull();
+  });
+
+  // Design review F26: "wähle ein anderes" can be done where it is said.
+  it("chooses another microphone in place, and a running test moves to it", async () => {
+    const device = (deviceId: string, label: string) =>
+      ({
+        deviceId,
+        groupId: deviceId,
+        kind: "audioinput",
+        label,
+      }) as MediaDeviceInfo;
+    const list = vi
+      .spyOn(navigator.mediaDevices, "enumerateDevices")
+      .mockResolvedValue([
+        device("headset", "Headset"),
+        device("webcam", "Webcam"),
+      ]);
+    useMediaSettings.getState().patch({ audioInputId: "headset" });
+    test.starts = [];
+    try {
+      await render(<MicrophoneTest onClose={() => {}} />);
+      const select = page.getByRole("combobox", { name: "Mikrofon" });
+      await expect.element(select).toHaveValue("headset");
+      await userEvent.click(page.getByRole("button", { name: "Test starten" }));
+      test.callbacks!.levels(levels(true));
+      await expect.element(page.getByText(SILENT)).toBeVisible();
+      await userEvent.selectOptions(select, "Webcam");
+      expect(useMediaSettings.getState().audioInputId).toBe("webcam");
+      expect(test.starts).toEqual(["headset", "webcam"]);
+    } finally {
+      list.mockRestore();
+      useMediaSettings.getState().patch({ audioInputId: "" });
+    }
   });
 });

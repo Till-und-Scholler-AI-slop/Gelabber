@@ -213,6 +213,7 @@ export const voiceSettings = defineCatalog(
     "quick.allSettings": "Alle Audio-Einstellungen →",
     "quick.sendLevel": "Pegel, den die anderen hören",
     "quick.noiseFilter": "Rauschfilter",
+    "quick.noSignal": "Kein Signal von diesem Gerät.",
     "quick.filterHint.enhanced": "Filtert Rauschen auf diesem Gerät (RNNoise).",
     "quick.filterHint.strong":
       "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.",
@@ -399,7 +400,7 @@ export const voiceSettings = defineCatalog(
       "Please allow local microphone access in your browser.",
     "micTest.speak": "Speak to check the level.",
     "micTest.silent":
-      "Your microphone sends no sound. Check the device or choose another.",
+      "Your microphone isn’t sending any sound. Check the device or choose another one.",
     "micTest.allow": "Please allow local microphone access.",
     "micTest.error.noiseFilter":
       "Noise filter failed. Stop the test and start it again.",
@@ -425,6 +426,7 @@ export const voiceSettings = defineCatalog(
     "quick.allSettings": "All audio settings →",
     "quick.sendLevel": "Level the others hear",
     "quick.noiseFilter": "Noise filter",
+    "quick.noSignal": "No signal from this device.",
     "quick.filterHint.enhanced": "Filters noise on this device (RNNoise).",
     "quick.filterHint.strong":
       "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.",

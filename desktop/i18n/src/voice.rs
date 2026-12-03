@@ -36,6 +36,8 @@ crate::strings! {
         | "Deafened";
     controls_ptt_badge = "PTT"
         | "PTT";
+    controls_mic_silent = "Dein Mikrofon sendet keinen Ton"
+        | "Your microphone isn’t sending any sound";
     controls_input_settings = "Eingabe-Einstellungen"
         | "Input settings";
     controls_output_settings = "Ausgabe-Einstellungen"
@@ -148,8 +150,8 @@ crate::strings! {
         | "The Live audio has ended. The video keeps going.";
     notice_sound_next_live = "Ton ab dem nächsten Live."
         | "Sound from your next Live.";
-    notice_mic_silent = "Dein Mikrofon sendet keinen Ton."
-        | "Your microphone sends no sound.";
+    notice_mic_silent = "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes."
+        | "Nobody can hear you: your microphone isn’t sending any sound. Check your headset’s mute switch or choose another one.";
     notice_choose_mic = "Mikrofon wählen"
         | "Choose microphone";
     announce_lost = "Verbindung verloren"

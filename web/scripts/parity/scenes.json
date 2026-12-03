@@ -255,11 +255,7 @@
       "user": "lena",
       "call": "Sofa jonas,mira:muted",
       "media": true,
-      "mask": [
-        [663, 261, 282, 50],
-        [663, 421, 282, 38],
-        [663, 495, 282, 38]
-      ],
+      "mask": [[657, 356, 282, 38]],
       "actions": [
         {
           "click": "Beitreten"
@@ -269,6 +265,28 @@
         },
         {
           "click": "Eingabe-Einstellungen"
+        },
+        {
+          "wait": 500
+        }
+      ]
+    },
+    {
+      "name": "voice-output-settings",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "media": true,
+      "mask": [[723, 539, 282, 38]],
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Ausgabe-Einstellungen"
         },
         {
           "wait": 500
@@ -287,6 +305,28 @@
         },
         {
           "wait": 9500
+        }
+      ]
+    },
+    {
+      "name": "voice-silent-mic-settings",
+      "path": "/s/{home}/c/{Kino}",
+      "user": "lena",
+      "media": true,
+      "silentMic": true,
+      "mask": [[657, 297, 282, 38]],
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 9500
+        },
+        {
+          "click": "Mikrofon wählen"
+        },
+        {
+          "wait": 500
         }
       ]
     },

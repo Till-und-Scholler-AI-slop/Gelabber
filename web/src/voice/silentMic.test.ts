@@ -13,7 +13,8 @@ const STEP = 120;
 const SIGNAL = SILENT_MIC_LEVEL * 10;
 
 /** A detector on a clock the test moves: `run` feeds one sample every
- * 120 ms for `ms` and returns what the last one said. */
+ * 120 ms for `ms` and returns whether the last one showed the notice;
+ * `state` is what it said in full. */
 function setup() {
   const detector = createSilentMicDetector();
   let now = 1_000;
@@ -22,18 +23,19 @@ function setup() {
     level: 0,
     device: "headset",
     open: true,
+    held: false,
     missed: true,
   };
+  let state = { silent: false, notice: false };
   function run(ms: number, patch: Partial<SilentMicSample> = {}): boolean {
     Object.assign(sample, patch);
-    let raised = false;
     for (let passed = 0; passed < ms; passed += STEP) {
       now += STEP;
-      raised = detector.note({ ...sample, now });
+      state = detector.note({ ...sample, now });
     }
-    return raised;
+    return state.notice;
   }
-  return { detector, run };
+  return { detector, run, state: () => state };
 }
 
 describe("the silent microphone's notice", () => {
@@ -66,6 +68,17 @@ describe("the silent microphone's notice", () => {
     expect(run(2 * STEP)).toBe(true);
   });
 
+  // Design review F4: another device is no proof that it works.
+  it("stays when another device is chosen, until that one sends", () => {
+    const { run } = setup();
+    expect(run(SILENT_MIC_MS + STEP)).toBe(true);
+    expect(run(STEP, { device: "webcam" })).toBe(true);
+    expect(run(3 * SILENT_MIC_MS)).toBe(true);
+    expect(run(STEP, { level: SIGNAL })).toBe(false);
+    // Then it is the device that came and went.
+    expect(run(3 * SILENT_MIC_MS, { level: 0 })).toBe(false);
+  });
+
   it("keeps away after a capture that could not be asked for its device", () => {
     const { run } = setup();
     run(SILENT_MIC_MS + STEP);
@@ -94,7 +107,7 @@ describe("the silent microphone's notice", () => {
     expect(run(4 * STEP)).toBe(true);
   });
 
-  it("says nothing while muted or on push-to-talk, and starts over after", () => {
+  it("says nothing while muted, and starts over after", () => {
     const { run } = setup();
     expect(run(3 * SILENT_MIC_MS, { open: false })).toBe(false);
     expect(run(SILENT_MIC_MS - STEP, { open: true })).toBe(false);
@@ -105,10 +118,30 @@ describe("the silent microphone's notice", () => {
     expect(run(2 * STEP)).toBe(true);
   });
 
+  // Design review F6: push-to-talk counts the time its key holds the
+  // microphone open, across presses.
+  it("counts with push-to-talk while the key is held, and waits between", () => {
+    const { run } = setup();
+    expect(run(3 * SILENT_MIC_MS, { held: true })).toBe(false);
+    expect(run(SILENT_MIC_MS / 2, { held: false })).toBe(false);
+    expect(run(3 * SILENT_MIC_MS, { held: true })).toBe(false);
+    expect(run(SILENT_MIC_MS / 2 - STEP, { held: false })).toBe(false);
+    expect(run(2 * STEP)).toBe(true);
+    // Let go, it stays: nothing came yet.
+    expect(run(SILENT_MIC_MS, { held: true })).toBe(true);
+  });
+
   it("does not count time nobody measured", () => {
     const { detector } = setup();
     const at = (now: number, level: number | null) =>
-      detector.note({ now, level, device: "d", open: true, missed: true });
+      detector.note({
+        now,
+        level,
+        device: "d",
+        open: true,
+        held: false,
+        missed: true,
+      }).notice;
     at(0, 0);
     // A hidden tab: the next sample comes a minute later.
     expect(at(60_000, 0)).toBe(false);
@@ -118,11 +151,18 @@ describe("the silent microphone's notice", () => {
   });
 
   it("stays away once dismissed, until the device changes", () => {
-    const { detector, run } = setup();
+    const { detector, run, state } = setup();
     expect(run(SILENT_MIC_MS + STEP)).toBe(true);
     detector.dismiss();
     expect(run(2 * SILENT_MIC_MS)).toBe(false);
-    expect(run(SILENT_MIC_MS + STEP, { device: "webcam" })).toBe(true);
+    // Design review F3: the microphone stays marked until a signal comes.
+    expect(state()).toEqual({ silent: true, notice: false });
+    // Another device starts over; the words come after its own 8 s.
+    expect(run(SILENT_MIC_MS - STEP, { device: "webcam" })).toBe(false);
+    expect(state().silent).toBe(false);
+    expect(run(2 * STEP)).toBe(true);
+    expect(run(STEP, { level: SIGNAL })).toBe(false);
+    expect(state().silent).toBe(false);
   });
 
   it("starts from nothing in the next call", () => {

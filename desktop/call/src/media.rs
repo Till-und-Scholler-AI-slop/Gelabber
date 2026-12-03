@@ -608,6 +608,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
         drop(inner);
         let mut blocks = None;
         let mut moved = Instant::now();
+        let mut silent = logic::SilentTestMic::default();
         loop {
             tokio::time::sleep(MIC_TEST_POLL).await;
             let Some(inner) = call.upgrade() else { return };
@@ -627,7 +628,9 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
             if count != blocks {
                 blocks = count;
                 moved = now;
+                let quiet = silent.note(logic::input_db(&levels, true), now);
                 inner.set_mic_test(|t| {
+                    t.silent = quiet;
                     t.input = levels["input"].as_f64().unwrap_or(0.0);
                     t.processed = levels["processed"].as_f64().unwrap_or(0.0);
                     t.clipping = levels["clipping"].as_bool().unwrap_or(false);
@@ -2705,21 +2708,22 @@ impl Session {
         if asks && let Some(name) = default() {
             self.st.lock().silent_mic.default_is(&name);
         }
-        let push_to_talk = inner.settings().push_to_talk;
-        let (muted, mic, device, alone) = inner.read(|s| {
+        let (muted, held, mic, device, alone) = inner.read(|s| {
             (
                 s.muted || s.deafened,
+                // Push-to-talk's key is up (its gate is open otherwise).
+                !s.push_to_talk_open,
                 s.mic,
                 s.mic_input.clone(),
                 !s.participants.iter().any(|p| !p.me),
             )
         });
-        let silent = self.st.lock().silent_mic.note(
+        let state = self.st.lock().silent_mic.note(
             logic::SilentMicSample {
                 level_db,
                 device: device.as_deref(),
                 muted,
-                push_to_talk,
+                held,
                 mic,
                 alone,
                 others_speak: speaking.iter().any(|user| *user != self.me),
@@ -2728,7 +2732,10 @@ impl Session {
         );
         // A call that ended meanwhile has put its notice away.
         if self.live() {
-            inner.write(|s| s.mic_silent = silent);
+            inner.write(|s| {
+                s.mic_silent = state.silent;
+                s.mic_silent_dismissed = state.silent && !state.notice;
+            });
         }
     }
 
@@ -4434,7 +4441,9 @@ mod tests {
                     self.now,
                 );
             }
-            self.call.inner.read(|s| s.mic_silent)
+            self.call
+                .inner
+                .read(|s| s.mic_silent && !s.mic_silent_dismissed)
         }
     }
 
@@ -4465,7 +4474,7 @@ mod tests {
     }
 
     /// A microphone that is meant to be closed is not a silent one: muted,
-    /// deafened, push-to-talk, or none captured.
+    /// deafened, push-to-talk with its key up, or none captured.
     #[test]
     fn a_closed_microphone_is_no_silent_one() {
         let closed = |close: &dyn Fn(&Call)| {
@@ -4489,6 +4498,34 @@ mod tests {
             .inner
             .write(|s| s.mic = MicStatus::Unavailable)));
         assert!(!closed(&|call| call.inner.write(|s| s.mic_input = None)));
+    }
+
+    /// Design review F6: on push-to-talk the time its key holds the
+    /// microphone open counts, across presses; the gate tells the session.
+    #[test]
+    fn push_to_talk_counts_while_its_key_holds_the_microphone_open() {
+        let mut call = SilentCall::new("headset", true);
+        let mut settings = call.call.settings();
+        settings.push_to_talk = true;
+        settings.ptt_release_delay_ms = 0;
+        call.call.set_settings(settings);
+        assert!(
+            !call.run(TEN_SECONDS, DEAD, &[], NOT_ASKED),
+            "the key is up"
+        );
+        call.call.push_to_talk(true);
+        assert!(!call.run(Duration::from_secs(4), DEAD, &[], NOT_ASKED));
+        call.call.push_to_talk(false);
+        assert!(!call.run(TEN_SECONDS, DEAD, &[], NOT_ASKED));
+        call.call.push_to_talk(true);
+        assert!(!call.run(Duration::from_secs(3), DEAD, &[], NOT_ASKED));
+        assert!(
+            call.run(Duration::from_secs(2), DEAD, &[], NOT_ASKED),
+            "the holds add up"
+        );
+        // Let go, it stays: nothing came yet.
+        call.call.push_to_talk(false);
+        assert!(call.run(TEN_SECONDS, DEAD, &[], NOT_ASKED));
     }
 
     /// The capture from the system default keeps its name when the user

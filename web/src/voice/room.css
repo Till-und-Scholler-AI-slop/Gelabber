@@ -1432,15 +1432,17 @@ a.voice-session-link:hover > span {
   rotate: 180deg;
   opacity: 0.75;
 }
-/* The microphone and the headset, each with the arrow that opens the call
-   settings: a pair without a gap, the arrow as high and half as wide. */
+/* The microphone and the headset, each with the arrow that opens its
+   settings: a pair 2px apart, so a press meant for one does not land on
+   the other; the arrow as high and two thirds as wide. */
 .voice-control-split {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
 }
 .voice-session-dock .voice-control-compact.voice-control-more {
-  width: 20px;
-  min-width: 20px;
+  width: 24px;
+  min-width: 24px;
   padding: 0;
 }
 .voice-session-dock .voice-control-live,
@@ -1635,6 +1637,36 @@ a.voice-session-link:hover > span {
 .ui-popover.voice-quick-sound {
   width: 264px;
 }
+/* The volumes (CallSound) inside the headset's settings take its rhythm. */
+.voice-quick > .voice-quick {
+  padding: 0;
+}
+/* A field's caption that labels no form control (the level, the chips). */
+.voice-quick-caption {
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  font-weight: 600;
+}
+/* Under the microphone while it sends nothing. */
+.voice-quick-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lr-text);
+  font: var(--lr-type-meta);
+}
+.voice-quick-warning > svg {
+  flex-shrink: 0;
+  color: var(--lr-warning);
+}
+/* "Mikrofon testen" and the way to all settings, one rule above both. */
+.voice-quick-links {
+  display: flex;
+  flex-direction: column;
+}
+.voice-quick-links > .voice-quick-more + .voice-quick-more {
+  border-top: 0;
+}
 .voice-quick-note {
   margin-top: -6px;
   color: var(--lr-muted);
@@ -1812,6 +1844,22 @@ a.voice-session-link:hover > span {
 .voice-session-notice > .ui-button {
   flex-shrink: 0;
 }
+/* A notice with something to do about it (the silent microphone) reads at
+   the bar's own size and colour; its action follows the words 12px after
+   them, and only the close button goes to the end. */
+.voice-session-notice.has-action {
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.voice-session-notice.has-action > span {
+  flex: 0 1 auto;
+}
+.voice-session-notice.has-action > .ui-button {
+  margin-left: 4px;
+}
+.voice-session-notice.has-action > .ui-button + * {
+  margin-left: auto;
+}
 /* Mute and deafen marks next to names in lists and rooms. */
 .voice-state-icons {
   color: var(--lr-muted);
@@ -1936,10 +1984,11 @@ html[data-reduced-motion="true"]
     top: 10px;
     left: 25px;
   }
-  /* The arrow beside the microphone and the headset, wide enough to hit. */
+  /* The arrow beside the microphone and the headset: a whole target under
+     a finger (PRODUCT.md). */
   .voice-session-dock .voice-control-compact.voice-control-more {
-    width: 28px;
-    min-width: 28px;
+    width: 44px;
+    min-width: 44px;
   }
   .voice-session-dock .voice-session-link {
     justify-content: center;
