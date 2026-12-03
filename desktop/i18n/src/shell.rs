@@ -71,6 +71,9 @@ crate::strings! {
     row_menu_unmute = "Stummschaltung aufheben" | "Unmute";
     row_menu_mute = "Stummschalten" | "Mute";
     row_menu_notifications = "Benachrichtigungen" | "Notifications";
+    row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
+    row_menu_mute_chat = "Chat stummschalten" | "Mute chat";
+    row_menu_chat_notifications = "Chat-Benachrichtigungen" | "Chat notifications";
     row_menu_notification_settings = "Benachrichtigungseinstellungen…" | "Notification settings…";
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
     row_menu_rename_category = "Kategorie umbenennen" | "Rename category";

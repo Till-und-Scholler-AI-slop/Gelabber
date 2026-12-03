@@ -63,7 +63,7 @@ impl Owner {
             Owner::Channel(server, ch) => app
                 .client
                 .with_state(|s| s.has_voice_chat(ch.id))
-                .then(|| Target::channel(ch.id, *server, ch.name.clone())),
+                .then(|| Target::channel(ch.id, *server, ch.name.clone()).voice_chat()),
             Owner::Category(..) => None,
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
@@ -242,9 +242,24 @@ fn notification_entries(
     if target.all_dms {
         return entries;
     }
+    // A voice channel's mute and level are its chat's, not the microphone's
+    // (design review F6).
+    let (unmute, mute, levels_label) = if target.voice_chat {
+        (
+            shell::row_menu_unmute_chat(),
+            shell::row_menu_mute_chat(),
+            shell::row_menu_chat_notifications(),
+        )
+    } else {
+        (
+            shell::row_menu_unmute(),
+            shell::row_menu_mute(),
+            shell::row_menu_notifications(),
+        )
+    };
     entries.push(if own.is_muted(now) {
         Entry::Leaf(Leaf::Item {
-            label: shell::row_menu_unmute().into(),
+            label: unmute.into(),
             // Where "Stummschalten" was, with its icon: the levels keep
             // the bell.
             icon: Some(Icon::BellOff),
@@ -255,7 +270,7 @@ fn notification_entries(
         })
     } else {
         Entry::Sub {
-            label: shell::row_menu_mute(),
+            label: mute,
             icon: Icon::BellOff,
             entries: notify::MUTES
                 .iter()
@@ -294,7 +309,7 @@ fn notification_entries(
             });
         }
         entries.push(Entry::Sub {
-            label: shell::row_menu_notifications(),
+            label: levels_label,
             icon: Icon::Bell,
             entries: levels,
         });
@@ -1038,6 +1053,38 @@ mod tests {
                 ),
             })
             .collect()
+    }
+
+    /// Design review F6: a voice channel's mute and level are its chat's,
+    /// as the web's rowMenuEntries.test.ts says.
+    #[test]
+    fn a_voice_channels_mute_and_level_are_its_chats() {
+        let now = chrono::Utc::now();
+        let sofa =
+            Target::channel(Uuid::from_u128(2), Uuid::from_u128(1), "Sofa".into()).voice_chat();
+        let entries = outline(&notification_entries(
+            &sofa,
+            notify::Setting::default(),
+            Some(notify::Setting::default()),
+            true,
+            now,
+        ));
+        assert!(
+            entries[1].starts_with("Chat stummschalten ▸ "),
+            "{entries:?}"
+        );
+        assert!(
+            entries[2].starts_with("Chat-Benachrichtigungen ▸ "),
+            "{entries:?}"
+        );
+        let muted = notify::Setting {
+            muted: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            outline(&notification_entries(&sofa, muted, None, true, now))[1],
+            "Chat-Stummschaltung aufheben"
+        );
     }
 
     /// The same entries as the web's rowMenuEntries.test.ts.

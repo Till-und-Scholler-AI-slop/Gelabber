@@ -717,7 +717,7 @@ fn channel_row(
     } else {
         fill
     };
-    let name_color = if muted && chat {
+    let name_color = if name_dimmed(muted, chat, voice) {
         mix(under, color, 0.5)
     } else {
         color
@@ -1275,10 +1275,26 @@ pub fn brand_named(ui: &Ui, rect: Rect, name: &str) {
     );
 }
 
+/// A muted channel's name is dimmed (`.is-muted`), but not a voice
+/// channel's: its mute is its chat's, and the room is no less there
+/// (design review F6).
+fn name_dimmed(muted: bool, chat: bool, voice: bool) -> bool {
+    muted && chat && !voice
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::testkit::click_role;
+
+    /// Design review F6: a muted text channel is dimmed, a muted voice
+    /// channel is not.
+    #[test]
+    fn a_muted_voice_channel_is_not_dimmed() {
+        assert!(name_dimmed(true, true, false));
+        assert!(!name_dimmed(true, true, true));
+        assert!(!name_dimmed(false, true, false));
+    }
 
     /// Wohnzimmer with `categories` as (n, name) and `channels` as
     /// (n, category n or 0 for none, name, kind).
