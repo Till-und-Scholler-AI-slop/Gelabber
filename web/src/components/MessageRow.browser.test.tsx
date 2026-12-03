@@ -7,6 +7,12 @@ const clipboard = vi.hoisted(() => ({
   copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true),
 }));
 vi.mock("../servers/clipboard.ts", () => clipboard);
+// The emoji picker draws every emoji once to see which ones the fonts here
+// lack: seconds in which the page hardly answers on a busy machine.
+vi.mock("./emojiSupport.ts", () => {
+  const none = new Set<string>();
+  return { useMissingEmoji: () => none };
+});
 
 import { useSession } from "../auth/store.ts";
 import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
@@ -48,6 +54,7 @@ beforeEach(() => {
 
 async function renderRow() {
   const onDelete = vi.fn();
+  const onEdit = vi.fn();
   const screen = await render(
     <QueryClientProvider client={new QueryClient()}>
       <MessageRow
@@ -56,14 +63,14 @@ async function renderRow() {
         mine
         canSend
         canDelete
-        onEdit={() => {}}
+        onEdit={onEdit}
         onDelete={onDelete}
       />
     </QueryClientProvider>,
   );
   const more = screen.getByRole("button", { name: "Weitere Aktionen" });
   const menu = page.getByRole("menu", { name: "Nachricht von Ada" });
-  return { screen, more, menu, onDelete };
+  return { screen, more, menu, onDelete, onEdit };
 }
 
 describe("message menu", () => {
@@ -186,6 +193,59 @@ describe("message menu", () => {
     await userEvent.click(menu.getByRole("menuitem", { name: "Löschen" }));
     await userEvent.keyboard("{/Shift}");
     expect(onDelete).toHaveBeenCalledExactlyOnceWith(true);
+  });
+});
+
+describe("the editor's emoji button (GEL-188)", () => {
+  const picker = page.getByRole("dialog", { name: "Emoji einfügen" });
+
+  async function renderEditor() {
+    const row = await renderRow();
+    await userEvent.click(
+      row.screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = row.screen.getByRole("combobox", {
+      name: "Nachricht bearbeiten",
+    });
+    await expect.element(editor).toHaveFocus();
+    const openPicker = () =>
+      userEvent.click(
+        row.screen.getByRole("button", { name: "Emoji einfügen" }),
+      );
+    return { ...row, editor, openPicker };
+  }
+
+  it("inserts the picked emoji at the caret and keeps writing there", async () => {
+    const { editor, openPicker } = await renderEditor();
+    const field = editor.element() as HTMLTextAreaElement;
+    field.setSelectionRange(7, 7);
+    await openPicker();
+    const first = picker
+      .getByLabelText("Emoji-Auswahl")
+      .getByRole("button")
+      .first();
+    await expect.element(first).toBeVisible();
+    const emoji = first.element().textContent;
+    await userEvent.click(first);
+
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect
+      .element(editor)
+      .toHaveValue(`Treffen${emoji} wir uns um acht?`);
+    await expect.element(editor).toHaveFocus();
+    expect(field.selectionStart).toBe(7 + emoji.length);
+  });
+
+  // A dialog inside the editor's form would submit it.
+  it("Enter in the picker's search does not save the edit", async () => {
+    const { editor, openPicker, onEdit } = await renderEditor();
+    await openPicker();
+    const search = picker.getByRole("searchbox", { name: "Emoji suchen" });
+    await userEvent.type(search, "x");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(search).toHaveValue("x");
+    expect(onEdit).not.toHaveBeenCalled();
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
   });
 });
 

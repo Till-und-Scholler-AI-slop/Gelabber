@@ -35,7 +35,7 @@ import { asGif, asReply } from "../messages/types.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { ReactionBar } from "./ReactionBar.tsx";
+import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
 import { useReaction } from "./useReaction.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
 import {
@@ -43,6 +43,7 @@ import {
   PaperclipIcon,
   PencilIcon,
   ReplyIcon,
+  SmileIcon,
   WarningIcon,
 } from "./Icons.tsx";
 import {
@@ -50,6 +51,7 @@ import {
   type MessageActions,
 } from "./MessageActionSheet.tsx";
 import { longPressGesture, swallowNextClick } from "./longPress.ts";
+import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
 import { copyText } from "../servers/clipboard.ts";
@@ -173,6 +175,7 @@ function MessageRowContent({
   /** The same, asked for from outside the row (↑ in the composer). */
   const focusAsked = useEditDrafts((state) => state.focus === message.id);
   const editInput = useRef<HTMLTextAreaElement>(null);
+  const [editEmoji, setEditEmoji] = useState(false);
   const editSuggestions = useMentionSuggestions(draft, (text, caret) => {
     setDraft(text);
     requestAnimationFrame(() =>
@@ -226,7 +229,19 @@ function MessageRowContent({
   }, [editing, focusAsked, message.id]);
   const finishEditing = () => {
     restoreEditFocus.current = true;
+    setEditEmoji(false);
     setDraft(null);
+  };
+  const insertEmoji = (emoji: string) => {
+    setEditEmoji(false);
+    const input = editInput.current;
+    const start = input?.selectionStart ?? draft.length;
+    const end = input?.selectionEnd ?? draft.length;
+    setDraft(draft.slice(0, start) + emoji + draft.slice(end));
+    requestAnimationFrame(() => {
+      input?.focus();
+      input?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
   };
 
   const startEdit = () => {
@@ -576,6 +591,14 @@ function MessageRowContent({
             ) : null}
             <div className="lr-message-edit-actions">
               <span>{t("row.editHint")}</span>
+              <button
+                type="button"
+                title={t("composer.insertEmoji")}
+                aria-label={t("composer.insertEmoji")}
+                onClick={() => setEditEmoji(true)}
+              >
+                <SmileIcon size={16} />
+              </button>
               <button type="button" onClick={cancelEdit}>
                 {tc("cancel")}
               </button>
@@ -592,6 +615,18 @@ function MessageRowContent({
             />
             {edited}
           </div>
+        ) : null}
+        {/* Outside the form: Enter in the picker's search would submit it
+            and save the half-edited message. */}
+        {editing ? (
+          <Modal
+            open={editEmoji}
+            onClose={() => setEditEmoji(false)}
+            title={t("composer.insertEmoji")}
+            wide
+          >
+            {editEmoji ? <EmojiPickerLoader onSelect={insertEmoji} /> : null}
+          </Modal>
         ) : null}
         {!editing && gif ? <GifMessage gif={gif} /> : null}
         {!editing ? (
