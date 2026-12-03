@@ -275,6 +275,29 @@ describe("a server tile on the rail", () => {
       .toEqual(["Werkbank", "Öffnet #werkzeug"]);
   });
 
+  it("shows no call on a blocked server, and does not read its names", async () => {
+    // Blocked while someone was live there: no frame ends that call for
+    // this client, and the server's detail answers `server_blocked`.
+    applyVoiceSnap(wohnzimmer.id, [{ u: "ada", c: "sofa", s: true, ls: 1 }]);
+    applyVoiceSnap(spieleabend.id, [{ u: "bo", c: "kino" }]);
+    fixture.details[spieleabend.id] = detail(spieleabend, [
+      ["kino", "Kino", "voice"],
+    ]);
+    await mount(
+      <ServerList
+        servers={[{ ...wohnzimmer, blocked: true }, spieleabend]}
+        activeId={undefined}
+      />,
+    );
+    // The other server's names are there: the rail has read what it reads.
+    await expect
+      .poll(() => described("Spieleabend"))
+      .toBe("Sprachkanal belegt. Kino: Bo. Öffnet die Übersicht");
+    expect(marker("Wohnzimmer")).toBeNull();
+    expect(described("Wohnzimmer")).toBe("Öffnet die Übersicht");
+    expect(fixture.asked).toEqual([spieleabend.id]);
+  });
+
   it("leads to the overview once the channel it remembered is gone", async () => {
     cache(detail(lesekreis, [["buecher", "bücher", "text"]]));
     useLastChannel.getState().remember("me", lesekreis.id, "geloescht");
@@ -308,6 +331,26 @@ describe("a mention on a server outside the visible part of the rail", () => {
       box && frame && box.top >= frame.top && box.bottom <= frame.bottom,
     );
   };
+
+  it("moves the focus to the server when the pill is activated with the keyboard", async () => {
+    fixture.rows = [mention("s-10")];
+    const screen = await mount(
+      <ServerList servers={many} activeId={undefined} />,
+      240,
+    );
+    await expect.poll(() => pill("unten")).not.toBeNull();
+    // Tab: into the list, then on to the pill behind it.
+    await userEvent.click(screen.getByRole("button", { name: "davor" }));
+    await userEvent.keyboard("{Tab}{Tab}");
+    expect(document.activeElement).toBe(pill("unten"));
+
+    await userEvent.keyboard("{Enter}");
+    // The pill goes once the server is in view; the focus is on its tile.
+    await expect.poll(() => pill("unten")).toBeNull();
+    await expect.poll(() => inView("Server 10")).toBe(true);
+    expect(document.activeElement).toBe(tile("Server 10"));
+    expect(document.activeElement).not.toBeNull();
+  });
 
   it("shows a pill at the bottom edge, and a click scrolls to the server", async () => {
     fixture.rows = [mention("s-1"), mention("s-10")];

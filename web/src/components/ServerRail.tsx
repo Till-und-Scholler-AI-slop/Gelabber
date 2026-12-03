@@ -480,11 +480,36 @@ export function ServerList({
     height: view.height,
     mentioned: (index) => mentioned.has(servers[index]?.id ?? ""),
   });
-  const reveal = (index: number) =>
+  // A pill goes once its server is in view. The focus it had moves to
+  // that server's tile, as soon as the list has it: it would be lost.
+  const focusNext = useRef<string | null>(null);
+  const focusRevealed = () => {
+    if (focusNext.current === null) return;
+    const index = servers.findIndex(
+      (server) => server.id === focusNext.current,
+    );
+    if (index < 0) {
+      focusNext.current = null;
+      return;
+    }
+    const tile = scrollRef.current?.querySelector<HTMLElement>(
+      `[data-index="${index}"] a`,
+    );
+    if (!tile) return;
+    focusNext.current = null;
+    // The list scrolls there itself.
+    tile.focus({ preventScroll: true });
+  };
+  useEffect(focusRevealed);
+  const reveal = (index: number, pill: HTMLElement) => {
+    if (document.activeElement === pill)
+      focusNext.current = servers[index]?.id ?? null;
     virtualizer.scrollToIndex(index, {
       align: "center",
       behavior: reducedMotion ? "auto" : "smooth",
     });
+    focusRevealed();
+  };
   const tipServer = tip
     ? servers.find((server) => server.id === tip.about)
     : undefined;
@@ -551,14 +576,14 @@ export function ServerList({
         <MentionPill
           edge="above"
           label={t("rail.newMentionAboveLabel")}
-          onClick={() => reveal(edges.above ?? 0)}
+          onClick={(pill) => reveal(edges.above ?? 0, pill)}
         />
       ) : null}
       {edges.below !== null ? (
         <MentionPill
           edge="below"
           label={t("rail.newMentionBelowLabel")}
-          onClick={() => reveal(edges.below ?? 0)}
+          onClick={(pill) => reveal(edges.below ?? 0, pill)}
         />
       ) : null}
     </div>
@@ -572,7 +597,7 @@ function MentionPill({
 }: {
   edge: "above" | "below";
   label: string;
-  onClick: () => void;
+  onClick: (pill: HTMLElement) => void;
 }) {
   const t = useT(shell);
   return (
@@ -580,7 +605,7 @@ function MentionPill({
       type="button"
       className={`server-rail-mention is-${edge}`}
       aria-label={label}
-      onClick={onClick}
+      onClick={(event) => onClick(event.currentTarget)}
     >
       {t("rail.newMention")}
     </button>
@@ -600,7 +625,12 @@ function useTileInfo(server: Server) {
   const byUser = useLastChannel((s) => s.byUser);
   const seats = useVoiceRoster((s) => s.byServer[server.id]);
   const live = useVoiceRoster((s) => s.live[server.id]);
-  const calls = useMemo(() => railCalls(seats, live), [seats, live]);
+  // A blocked server sends nothing more: a call the roster still holds is
+  // stale, and its detail answers `server_blocked`.
+  const calls = useMemo(
+    () => (server.blocked ? [] : railCalls(seats, live)),
+    [server.blocked, seats, live],
+  );
   // The names of channels and people: read for a server with a call, else
   // only if something else loaded them (a hover prefetches the server).
   const detail = useServerNames(server.id, calls.length > 0);
