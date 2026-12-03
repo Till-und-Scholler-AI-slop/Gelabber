@@ -122,6 +122,7 @@ crate::strings! {
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
     shortcuts_push_to_talk = "Zum Sprechen gedrückt halten" | "Hold to talk";
     shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
+    shortcuts_voice_chat = "Chat ein- oder ausblenden" | "Show or hide the chat";
     shortcuts_fullscreen_mute_keys = "M / Leertaste" | "M / Space";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";

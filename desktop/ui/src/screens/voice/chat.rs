@@ -190,6 +190,62 @@ pub fn set_shown(ctx: &egui::Context, plan: Plan, shown: bool) {
     }
 }
 
+/// `chatKey`: C shows or hides the chat (design review F8), as K does
+/// Kino; keys with Strg, Alt, ⌘ or Umschalt stay the shell's, and so does
+/// the push-to-talk key.
+pub fn chat_key(
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+    repeat: bool,
+    ptt: Option<egui::Key>,
+) -> bool {
+    !(modifiers.ctrl || modifiers.command || modifiers.mac_cmd || modifiers.alt || modifiers.shift)
+        && !repeat
+        && Some(key) != ptt
+        && key == egui::Key::C
+}
+
+/// Takes C from this frame's keys for the chat of `plan`, on the voice
+/// channel's page and in Kino: not while a field has the keys, a dialog
+/// is open or a picture fills the window.
+pub fn keys(ui: &Ui, plan: Plan) {
+    let ctx = ui.ctx();
+    if !plan.offered
+        || ctx.egui_wants_keyboard_input()
+        || crate::screens::shell::dialog_open(ctx)
+        || super::dialogs::open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
+        || super::page::fullscreen_open(ctx)
+    {
+        return;
+    }
+    let ptt = super::page::window_ptt(ctx);
+    let mut pressed = false;
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            let egui::Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                repeat,
+                modifiers,
+            } = e
+            else {
+                return true;
+            };
+            let ptt = super::page::ptt_of(ptt, *key, *physical_key);
+            if chat_key(*key, *modifiers, *repeat, ptt) {
+                pressed = true;
+                return false;
+            }
+            true
+        });
+    });
+    if pressed {
+        set_shown(ctx, plan, !plan.shown);
+    }
+}
+
 /// The header's Chat button (`VoiceChatToggle`), ending at `right`: lit
 /// while the chat is open, with the unread badge while it is closed.
 /// Nothing where the server has no chat for the channel.
@@ -519,6 +575,19 @@ mod tests {
         set_shown(&ctx, plan, true);
         assert!(!crate::screens::voice::stage::kino(&ctx));
         assert_eq!(ctx.data(|d| d.get_temp::<Uuid>(ask_id())), Some(lobby));
+    }
+
+    /// Design review F8: C alone, as `chatKey`.
+    #[test]
+    fn c_alone_is_the_chats_key() {
+        use egui::{Key, Modifiers};
+        assert!(chat_key(Key::C, Modifiers::NONE, false, None));
+        assert!(!chat_key(Key::C, Modifiers::COMMAND, false, None));
+        assert!(!chat_key(Key::C, Modifiers::SHIFT, false, None));
+        assert!(!chat_key(Key::C, Modifiers::NONE, true, None));
+        // The push-to-talk key stays push-to-talk.
+        assert!(!chat_key(Key::C, Modifiers::NONE, false, Some(Key::C)));
+        assert!(!chat_key(Key::K, Modifiers::NONE, false, None));
     }
 
     #[test]

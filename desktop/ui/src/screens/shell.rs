@@ -155,7 +155,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         voice::show(&mut main, app, s, c);
         // Kino hides the chat; a new message still shows over the stage,
         // under Kino's own bar in that corner.
-        voice::chat::plan(ui.ctx(), app, c, content.width(), true, None);
+        let plan = voice::chat::plan(ui.ctx(), app, c, content.width(), true, None);
+        voice::chat::keys(ui, plan);
         voice::chat::preview(&mut main, app, content, 68.0, 16.0);
         call_bar(ui, app, screen, None);
         dialogs::show(ui, app);
@@ -411,6 +412,7 @@ fn voice_page(
     fold: Option<f32>,
 ) {
     let plan = voice::chat::plan(ui.ctx(), app, channel, page.width(), false, fold);
+    voice::chat::keys(ui, plan);
     if !plan.shown {
         let mut main = ui.new_child(UiBuilder::new().max_rect(page));
         voice::show(&mut main, app, server, channel);

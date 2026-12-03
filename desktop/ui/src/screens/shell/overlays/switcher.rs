@@ -251,6 +251,7 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
         voice.push((vec![key.to_owned()], shell::shortcuts_push_to_talk()));
     }
     voice.push((keys(&["K"]), shell::shortcuts_cinema()));
+    voice.push((keys(&["C"]), shell::shortcuts_voice_chat()));
     voice.push((
         keys(&[shell::shortcuts_fullscreen_mute_keys()]),
         shell::shortcuts_fullscreen_mute(),
@@ -410,7 +411,13 @@ mod tests {
         let voice: Vec<String> = groups[1].1.iter().map(|(k, _)| k.join("+")).collect();
         assert_eq!(
             voice,
-            ["Strg+Umschalt+M", "Strg+Umschalt+D", "K", "M / Leertaste"]
+            [
+                "Strg+Umschalt+M",
+                "Strg+Umschalt+D",
+                "K",
+                "C",
+                "M / Leertaste"
+            ]
         );
         assert!(
             groups[0]

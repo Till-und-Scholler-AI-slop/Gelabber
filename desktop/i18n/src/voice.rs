@@ -340,8 +340,8 @@ crate::strings! {
     members_hide = "Mitgliederliste ausblenden" | "Hide member list";
     // The chat of the voice channel (GEL-211, web `chat.*`; its title
     // and close button are chat's `voice_chat_*`).
-    chat_show = "Chat einblenden" | "Show chat";
-    chat_hide = "Chat ausblenden" | "Hide chat";
+    chat_show = "Chat einblenden (C)" | "Show chat (C)";
+    chat_hide = "Chat ausblenden (C)" | "Hide chat (C)";
     chat_edge_label = "Breite des Chats" | "Chat width";
     chat_preview_mentioned = "hat dich erwähnt" | "mentioned you";
     chat_preview_close = "Vorschau schließen" | "Close preview";

@@ -869,7 +869,9 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
 /// The window's push-to-talk key while push-to-talk is the chosen input:
 /// Kino's K leaves it alone (the composer's typing only while the window
 /// follows it, `call_bar::following`).
-fn window_ptt(ctx: &egui::Context) -> Option<crate::screens::settings::media::WindowKey> {
+pub(super) fn window_ptt(
+    ctx: &egui::Context,
+) -> Option<crate::screens::settings::media::WindowKey> {
     let p = crate::screens::settings::prefs::get(ctx);
     (p.voice_input == "ptt")
         .then(|| crate::screens::settings::media::window_key(&p.ptt_key, &p.ptt_key_label))
@@ -894,7 +896,7 @@ fn fullscreen_id() -> Id {
     Id::unique("gelabber-voice-fullscreen")
 }
 
-fn fullscreen_open(ctx: &egui::Context) -> bool {
+pub(super) fn fullscreen_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Option<PicId>>(fullscreen_id()))
         .flatten()
         .is_some()

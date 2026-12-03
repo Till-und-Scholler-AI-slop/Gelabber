@@ -407,6 +407,77 @@ fn an_unread_voice_row_opens_its_chat_with_the_page() {
     assert!(!chat_open(&harness));
 }
 
+/// Design review F8: C shows and hides the chat, but not while typing.
+#[test]
+fn c_shows_and_hides_the_chat_but_not_while_typing() {
+    let _config = TempConfig::new("voice-chat-key");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = open(&api);
+    harness.key_press(egui::Key::C);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    // The composer has the focus: a "c" is text.
+    assert_eq!(
+        focused_label(&harness).as_deref(),
+        Some("Nachricht an Wohnzimmer")
+    );
+    harness.event(egui::Event::Text("ciao".into()));
+    harness.key_press(egui::Key::C);
+    harness.run_steps(4);
+    assert!(chat_open(&harness));
+    // Away from the composer, C closes it.
+    harness.ctx.memory_mut(|m| m.stop_text_input());
+    harness.run_steps(2);
+    harness.key_press(egui::Key::C);
+    wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
+}
+
+/// Design review F8: Esc in the empty composer goes back to the stage's
+/// Chat button; with a draft it stays the composer's.
+#[test]
+fn esc_in_the_empty_composer_hands_the_focus_to_the_chat_button() {
+    let _config = TempConfig::new("voice-chat-esc-column");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = open(&api);
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    click(&mut harness, "Nachricht an Wohnzimmer");
+    harness.event(egui::Event::Text("Hallo".into()));
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert_ne!(focused_label(&harness).as_deref(), Some("Chat"));
+    // Emptied, Esc goes to the button; beside the stage the chat stays.
+    click(&mut harness, "Nachricht an Wohnzimmer");
+    for _ in 0..5 {
+        harness.key_press(egui::Key::Backspace);
+    }
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert_eq!(focused_label(&harness).as_deref(), Some("Chat"));
+    assert!(chat_open(&harness));
+}
+
+/// Design review F8: covering the stage, Esc in the empty composer closes
+/// the chat.
+#[test]
+fn esc_in_the_empty_composer_closes_the_chat_over_the_stage() {
+    let _config = TempConfig::new("voice-chat-esc-panel");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = narrow_with_the_chat_open(&api);
+    assert_eq!(
+        focused_label(&harness).as_deref(),
+        Some("Nachricht an Wohnzimmer")
+    );
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "the stage", |h| button(h).is_some());
+    harness.run_steps(2);
+    assert!(!chat_open(&harness));
+    assert_eq!(focused_label(&harness).as_deref(), Some("Chat"));
+}
+
 /// The page's own path, as the app has it.
 fn path(harness: &mut H) -> String {
     harness

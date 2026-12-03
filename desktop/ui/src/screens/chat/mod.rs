@@ -930,6 +930,31 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         // call bar's), as Popover.tsx stops the key on the web.
         || crate::widgets::popover::any_open(ui.ctx());
     overlays(ui, app, &conv, chat, me);
+    // Esc in a voice channel's empty composer goes back to the stage
+    // (design review F8): covering it, the chat closes; beside it, the
+    // focus goes to the stage's Chat button. A draft, a file or a reply
+    // keep Esc for the composer.
+    let mut leave = false;
+    if let Some(column) = conv.voice_chat
+        && !overlay_open
+    {
+        let edit_id = egui::Id::unique(("gelabber-composer", channel));
+        let was_in = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
+        let empty = chat.composers.get(&channel).is_none_or(|c| {
+            c.draft.is_empty() && c.files.is_empty() && c.reply.is_none() && c.file_error.is_none()
+        });
+        if was_in
+            && empty
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            if column {
+                let toggle = crate::screens::voice::chat::toggle_id();
+                ui.memory_mut(|m| m.request_focus(toggle));
+            } else {
+                leave = true;
+            }
+        }
+    }
     // Esc nobody else used marks the conversation read; Shift+Esc the server.
     // Not while the search hits are shown, as on the web.
     if !overlay_open && !searching {
@@ -953,7 +978,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         }
     }
-    head.close_clicked
+    head.close_clicked || leave
 }
 
 /// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
