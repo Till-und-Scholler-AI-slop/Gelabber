@@ -556,6 +556,7 @@ export function VoiceRoom({
                   {...sourceProps(tile)}
                   stream={tile.stream}
                   label={tile.name}
+                  own={tile.userId === me}
                   screen
                   liveCaption={{
                     name: nameOf(tile.userId),
