@@ -69,11 +69,6 @@ impl ChannelKind {
             _ => None,
         }
     }
-
-    /// Text and DM share the message REST + WS paths. Voice does not.
-    pub fn is_messaging(self) -> bool {
-        matches!(self, Self::Text | Self::Dm)
-    }
 }
 
 impl From<String> for ChannelKind {

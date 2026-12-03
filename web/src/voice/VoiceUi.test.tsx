@@ -472,10 +472,10 @@ describe("active media UI", () => {
         />,
       );
       expect(html).toMatch(
-        /<button type="button" class="voice-stage-kino" aria-keyshortcuts="K" title="Cinema \(K\)"[^>]*>(?:<svg.*?<\/svg>)?Cinema<\/button>/,
+        /<button type="button" class="voice-stage-kino" aria-keyshortcuts="K" title="Cinema \(K\)"[^>]*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Cinema<\/span><\/button>/,
       );
       expect(html).toMatch(
-        /role="radiogroup" aria-label="View"(?:(?!<\/div>).)*>(?:<svg.*?<\/svg>)?Grid(?:(?!<\/div>).)*>(?:<svg.*?<\/svg>)?Focus/,
+        /role="radiogroup" aria-label="View"(?:(?!<\/div>).)*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Grid(?:(?!<\/div>).)*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Focus/,
       );
       expect(html).toContain("2 in the channel · 1 live");
     } finally {
@@ -523,7 +523,7 @@ describe("active media UI", () => {
     });
     const staged = page();
     expect(header(staged)).toMatch(
-      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/button><i data-members-toggle=""><\/i>$/,
+      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><i data-members-toggle=""><\/i>$/,
     );
     expect(staged).not.toContain("data-live-pill");
     expect(staged).not.toContain("voice-stage-bar");
@@ -618,11 +618,11 @@ describe("active media UI", () => {
     expect(html).not.toContain("Bildschirm");
     // Kino, by its button or K.
     expect(html).toMatch(
-      /<button type="button" class="voice-stage-kino" aria-keyshortcuts="K"[^>]*>(?:<svg.*?<\/svg>)?Kino<\/button>/,
+      /<button type="button" class="voice-stage-kino" aria-keyshortcuts="K"[^>]*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Kino<\/span><\/button>/,
     );
     // The views to switch between, Fokus picked by the Live.
     expect(html).toMatch(
-      /role="radiogroup" aria-label="Ansicht"(?:(?!<\/div>).)*aria-checked="false"[^>]*>(?:<svg.*?<\/svg>)?Raster(?:(?!<\/div>).)*aria-checked="true"[^>]*>(?:<svg.*?<\/svg>)?Fokus/,
+      /role="radiogroup" aria-label="Ansicht"(?:(?!<\/div>).)*aria-checked="false"[^>]*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Raster(?:(?!<\/div>).)*aria-checked="true"[^>]*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Fokus/,
     );
     expect(render("b")).not.toContain('data-source="source-from-a"');
     expect(render("a", "other")).not.toContain('data-source="source-from-a"');

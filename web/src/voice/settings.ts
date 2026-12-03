@@ -185,6 +185,9 @@ export type MediaSettings = {
   /** A cue when someone else in the call mutes or unmutes. */
   otherMuteSounds: boolean;
   messageToasts: boolean;
+  /** A new message of a voice channel's closed chat shows over the stage
+   * for a moment (GEL-211). */
+  voiceChatPreview: boolean;
   desktopNotify: boolean;
   /** A short cue with a message notification on a desktop (issue #247). */
   messageSound: boolean;
@@ -243,6 +246,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   callSoundVolume: 0.35,
   otherMuteSounds: true,
   messageToasts: true,
+  voiceChatPreview: true,
   desktopNotify: false,
   messageSound: true,
   voiceInput: "activity",
@@ -427,6 +431,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     callSoundVolume: state.callSoundVolume,
     otherMuteSounds: state.otherMuteSounds,
     messageToasts: state.messageToasts,
+    voiceChatPreview: state.voiceChatPreview,
     desktopNotify: state.desktopNotify,
     messageSound: state.messageSound,
     voiceInput: state.voiceInput,
@@ -526,6 +531,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
             partial.messageToasts !== undefined
               ? partial.messageToasts
               : prev.messageToasts,
+          voiceChatPreview: partial.voiceChatPreview ?? prev.voiceChatPreview,
           desktopNotify:
             partial.desktopNotify !== undefined
               ? partial.desktopNotify
@@ -587,6 +593,10 @@ export const useMediaSettings = create<MediaSettingsState>()(
               ? clampGain(stored.inputGain)
               : current.inputGain,
           messageToasts: flag(stored.messageToasts, current.messageToasts),
+          voiceChatPreview: flag(
+            stored.voiceChatPreview,
+            current.voiceChatPreview,
+          ),
           desktopNotify: flag(stored.desktopNotify, current.desktopNotify),
           quality: asQuality(stored.quality),
           processingMode:

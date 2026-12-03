@@ -193,6 +193,7 @@ export function shortcutGroups(
             ]
           : []),
         { keys: ["K"], label: translate(shell, "shortcuts.cinema") },
+        { keys: ["C"], label: translate(shell, "shortcuts.voiceChat") },
         {
           keys: [translate(shell, "shortcuts.fullscreenMuteKeys")],
           label: translate(shell, "shortcuts.fullscreenMute"),

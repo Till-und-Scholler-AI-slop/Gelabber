@@ -247,6 +247,18 @@ export const voice = defineCatalog(
     "live.youAreLiveWatchers": "Du bist live · {watchers}",
     "strip.isLive": "Ist live",
     "strip.watching": "Schaut zu",
+
+    "chat.title": "Chat",
+    "chat.show": "Chat einblenden (C)",
+    "chat.hide": "Chat ausblenden (C)",
+    "chat.close": "Chat schließen",
+    "chat.region": "Chat von {channel}",
+    "chat.edgeLabel": "Breite des Chats",
+    "chat.previewLabel": "Chat öffnen: {author}: {preview}",
+    "chat.previewMentionedLabel":
+      "Chat öffnen: {author} hat dich erwähnt: {preview}",
+    "chat.previewMentioned": "hat dich erwähnt",
+    "chat.previewClose": "Vorschau schließen",
   },
   {
     percent: "{percent}%",
@@ -483,5 +495,17 @@ export const voice = defineCatalog(
     "live.youAreLiveWatchers": "You’re live · {watchers}",
     "strip.isLive": "Live now",
     "strip.watching": "Watching",
+
+    "chat.title": "Chat",
+    "chat.show": "Show chat (C)",
+    "chat.hide": "Hide chat (C)",
+    "chat.close": "Close chat",
+    "chat.region": "Chat of {channel}",
+    "chat.edgeLabel": "Chat width",
+    "chat.previewLabel": "Open chat: {author}: {preview}",
+    "chat.previewMentionedLabel":
+      "Open chat: {author} mentioned you: {preview}",
+    "chat.previewMentioned": "mentioned you",
+    "chat.previewClose": "Close preview",
   },
 );

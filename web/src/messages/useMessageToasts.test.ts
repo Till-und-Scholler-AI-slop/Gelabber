@@ -35,6 +35,16 @@ describe("channelLabel", () => {
       "Kanal",
     );
   });
+
+  it("names the chat of a voice channel without the #", () => {
+    const client = new QueryClient();
+    client.setQueryData(serverKeys.detail("me", 0, "srv"), {
+      channels: [{ id: "vc", name: "Lobby", kind: "voice" }],
+    } as unknown as ServerDetail);
+    expect(channelLabel(client, "me", 0, event("srv", "vc"), false)).toBe(
+      "Chat in Lobby",
+    );
+  });
 });
 
 describe("blocksAuthor", () => {

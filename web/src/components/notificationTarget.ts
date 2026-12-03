@@ -13,6 +13,9 @@ export type NotificationTarget = {
   dm?: boolean;
   /** All direct messages (the rail's home tile): only "mark as read". */
   allDms?: boolean;
+  /** A voice channel: its notifications are those of its chat (GEL-211),
+   * and the menu says so, apart from the call's microphone mute. */
+  voiceChat?: boolean;
 };
 
 export const useNotificationTarget = create<{
