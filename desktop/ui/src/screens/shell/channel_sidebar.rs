@@ -857,6 +857,11 @@ fn channel_row(
     // opened the page, and its second one goes to the page already open,
     // which is no navigation (`Nav::navigate`).
     if response.clicked() {
+        // An unread voice row opens its chat with the page, as a toast of
+        // that chat does (design review F5); read, it opens the stage.
+        if voice && unread && !response.double_clicked() {
+            crate::screens::voice::chat::ask(ui.ctx(), ch.id);
+        }
         app.nav.navigate(&format!("/s/{server}/c/{}", ch.id));
     }
     if join && response.double_clicked() {

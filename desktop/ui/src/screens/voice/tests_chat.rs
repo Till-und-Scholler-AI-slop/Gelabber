@@ -9,8 +9,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    EPOCH, FakeApi, HOME, Reply, click, click_node, focused_label, id_of, launcher, wait_for,
-    wait_for_label, wait_until_idle, workspace,
+    EPOCH, FakeApi, HOME, Reply, click, click_node, click_role, focused_label, id_of, launcher,
+    wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::layout::{self, CHAT_MIN, STAGE_MIN};
@@ -368,6 +368,43 @@ fn the_chat_over_the_stage_names_the_channel_and_keeps_the_member_list_button() 
     wait_until_idle(&mut harness);
     // A page of 712 still has no room for both: the chat stays.
     assert!(chat_open(&harness));
+}
+
+/// Design review F5: an unread voice row leads to the message, a read one
+/// to the stage.
+#[test]
+fn an_unread_voice_row_opens_its_chat_with_the_page() {
+    let _config = TempConfig::new("voice-chat-unread-row");
+    let rows = unread(json!([chat_row(2, 0)]));
+    let api = api(&rows);
+    let mut harness = open(&api);
+    click(&mut harness, "musik");
+    wait_for_label(&mut harness, "Nachricht an #musik");
+    wait_until_idle(&mut harness);
+    click_role(
+        &mut harness,
+        Role::Link,
+        "Wohnzimmer, Ungelesene Nachrichten",
+    );
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_for_label(&mut harness, "Wer kommt heute?");
+    wait_until_idle(&mut harness);
+
+    // Read and closed, the row opens the stage alone.
+    press_button(&mut harness);
+    wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
+    click(&mut harness, "musik");
+    wait_for_label(&mut harness, "Nachricht an #musik");
+    wait_until_idle(&mut harness);
+    // The voice channel's row, not the server's tile of the same name.
+    click_node(&mut harness, "the voice channel's row", |h| {
+        h.query_all_by_role_and_label(Role::Link, "Wohnzimmer")
+            .find(|n| n.rect().left() > layout::RAIL_WIDTH)
+            .map(id_of)
+    });
+    wait_for(&mut harness, "the stage", |h| button(h).is_some());
+    wait_until_idle(&mut harness);
+    assert!(!chat_open(&harness));
 }
 
 /// The page's own path, as the app has it.
