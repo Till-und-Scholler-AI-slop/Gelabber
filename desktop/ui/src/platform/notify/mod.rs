@@ -313,6 +313,15 @@ impl Notifier {
         self.backend.as_ref()
     }
 
+    /// Whether the system shows notifications: false once it turned out to
+    /// have no notification service, true while it is still asked. The
+    /// settings show the switch off without one.
+    pub fn shows_notifications(&self) -> bool {
+        self.backend
+            .as_ref()
+            .is_some_and(|backend| backend.known() != Some(false))
+    }
+
     /// For [`Client::set_event_tap`]: chat creates go to the inbox.
     pub fn tap(&self, repaint: Arc<dyn Fn() + Send + Sync>) -> EventTap {
         let inbox = self.inbox.clone();
@@ -810,6 +819,40 @@ mod tests {
             self.closed.lock().push((tag.to_owned(), prefix));
         }
         fn clear(&self) {}
+    }
+
+    /// A notification service that answered `known` so far.
+    struct Service(Option<bool>);
+
+    impl Backend for Service {
+        fn available(&self) -> bool {
+            self.0 == Some(true)
+        }
+        fn known(&self) -> Option<bool> {
+            self.0
+        }
+        fn show(&self, _: Notice) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&self, _: &str, _: bool) {}
+        fn clear(&self) {}
+    }
+
+    /// GEL-201 design pass: the settings show the switch off where the
+    /// system has no notification service, and only there.
+    #[test]
+    fn a_system_without_a_notification_service_shows_none() {
+        let shows = |known: Option<Option<bool>>| {
+            Notifier::new(
+                move |_| known.map(|k| Arc::new(Service(k)) as Arc<dyn Backend>),
+                Arc::new(|| {}),
+            )
+            .shows_notifications()
+        };
+        assert!(!shows(None), "no backend on this platform");
+        assert!(!shows(Some(Some(false))), "no service on the session bus");
+        assert!(shows(Some(Some(true))));
+        assert!(shows(Some(None)), "still asking: not taken away yet");
     }
 
     fn state(me: Uuid) -> State {
