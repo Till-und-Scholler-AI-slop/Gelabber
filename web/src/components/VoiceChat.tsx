@@ -10,7 +10,8 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { ChatIcon, CloseIcon } from "./Icons.tsx";
+import { ChatIcon, CloseIcon, SpeakerIcon } from "./Icons.tsx";
+import { MemberPanelToggle } from "./MemberPanel.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import "./ui/ui.css";
 import { useVoiceChat, type VoiceChatView } from "./useVoiceChat.ts";
@@ -41,8 +42,9 @@ export function VoiceChatFrame({
   wanted?: boolean;
   /** The stage; `toggle` is the chat's button for its header. */
   stage: (toggle: ReactNode) => ReactNode;
-  /** The message pane; `close` goes into its header. */
-  chat: (close: ReactNode) => ReactNode;
+  /** The message pane, with what its header starts with and its buttons
+   * at the end. */
+  chat: (actions: ReactNode, title: ReactNode) => ReactNode;
 }) {
   const view = useVoiceChat(channelId, wanted);
   const panel = view.layout.mode === "panel";
@@ -55,8 +57,18 @@ export function VoiceChatFrame({
       </div>
       {view.shown ? (
         <VoiceChatColumn channelName={channelName} view={view}>
-          {/* Beside the stage, the stage's button closes it. */}
-          {chat(panel ? <VoiceChatClose view={view} /> : null)}
+          {/* Beside the stage, the stage's buttons close it and show the
+              member list. In its place, it names the channel the stage
+              did and has both buttons itself. */}
+          {panel
+            ? chat(
+                <>
+                  <VoiceChatClose view={view} />
+                  <MemberPanelToggle />
+                </>,
+                <VoiceChatTitle channelName={channelName} />,
+              )
+            : chat(null, <VoiceChatTitle />)}
         </VoiceChatColumn>
       ) : null}
     </>
@@ -132,13 +144,23 @@ function VoiceChatColumn({
   );
 }
 
-/** What the chat's header starts with. */
-export function VoiceChatTitle() {
+/** What the chat's header starts with: "Chat" beside the stage; in the
+ * stage's place, the channel's name with "Chat" after it, as the stage's
+ * header named the channel. */
+export function VoiceChatTitle({ channelName }: { channelName?: string }) {
   const t = useT(voice);
+  if (channelName === undefined)
+    return (
+      <h2 className="voice-chat-title">
+        <ChatIcon size={18} />
+        <span>{t("chat.title")}</span>
+      </h2>
+    );
   return (
-    <h2 className="voice-chat-title">
-      <ChatIcon size={18} />
-      <span>{t("chat.title")}</span>
+    <h2 className="voice-chat-title is-named">
+      <SpeakerIcon size={18} />
+      <span className="voice-chat-title-name">{channelName}</span>
+      <span className="voice-chat-title-chat">{t("chat.title")}</span>
     </h2>
   );
 }

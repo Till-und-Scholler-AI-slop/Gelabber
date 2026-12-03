@@ -17,13 +17,19 @@ vi.mock("../messages/useBadge.ts", () => ({
     fixture.badges[channelId ?? ""] ?? { count: 0, dot: false },
 }));
 
+import { MemberPanelToggle } from "./MemberPanel.tsx";
 import {
-  MEMBERS_DEFAULT,
+  setMemberPanelChatRoom,
+  setMemberPanelHidden,
+  useMemberPanelHidden,
+} from "./memberPanelState.ts";
+import {
   RAIL_WIDTH,
-  SIDEBAR_DEFAULT,
   memberListShown,
+  setSidebarWidth,
 } from "./sidebarLayout.ts";
-import { VoiceChatFrame, VoiceChatTitle } from "./VoiceChat.tsx";
+import { useFittedWidths } from "./sidebarWidths.ts";
+import { VoiceChatFrame } from "./VoiceChat.tsx";
 import {
   CHAT_DEFAULT,
   CHAT_MIN,
@@ -44,12 +50,16 @@ function Workspace({
   /** A window whose channel list and member list are drawers. */
   narrow?: boolean;
 }) {
-  useEffect(() => (members ? memberListShown() : undefined), [members]);
+  // As MemberPanel.tsx: beside the page while it is not hidden.
+  const hidden = useMemberPanelHidden();
+  const fitted = useFittedWidths();
+  const beside = members && !narrow && !hidden;
+  useEffect(() => (beside ? memberListShown() : undefined), [beside]);
   return (
     <QueryClientProvider client={new QueryClient()}>
       <div style={{ display: "flex", width: "100vw", height: "100vh" }}>
         {narrow ? null : (
-          <nav style={{ flex: "none", width: RAIL_WIDTH + SIDEBAR_DEFAULT }} />
+          <nav style={{ flex: "none", width: RAIL_WIDTH + fitted.sidebar }} />
         )}
         <main
           style={{ display: "flex", flex: 1, minWidth: 0, overflow: "hidden" }}
@@ -63,6 +73,7 @@ function Workspace({
                   <h1>Lobby</h1>
                   <span className="lr-channel-header-spacer" />
                   {toggle}
+                  <MemberPanelToggle />
                 </header>
                 {/* The room before the call: its free seats (VoiceRoom.tsx). */}
                 <section className="voice-room" data-testid="stage">
@@ -74,19 +85,22 @@ function Workspace({
                 </section>
               </>
             )}
-            chat={(close) => (
+            chat={(actions, title) => (
               <>
                 <header className="lr-channel-header">
-                  <VoiceChatTitle />
+                  {title}
                   <span className="lr-channel-header-spacer" />
-                  {close}
+                  {actions}
                 </header>
                 <p>Nachrichten</p>
               </>
             )}
           />
-          {members && !narrow ? (
-            <aside style={{ flex: "none", width: MEMBERS_DEFAULT }} />
+          {beside ? (
+            <aside
+              aria-label="Mitglieder"
+              style={{ flex: "none", width: fitted.members }}
+            />
           ) : null}
         </main>
       </div>
@@ -97,11 +111,25 @@ function Workspace({
 const toggle = () => page.getByRole("button", { name: "Chat", exact: true });
 const chat = () => page.getByRole("complementary", { name: "Chat von Lobby" });
 const widthOf = (element: Element) => element.getBoundingClientRect().width;
+const memberList = () =>
+  page.getByRole("complementary", { name: "Mitglieder" });
+const memberToggle = () =>
+  page.getByRole("button", { name: "Mitgliederliste", exact: true });
+/** The chat's heading as a screen reader reads it. */
+const heading = () =>
+  [...chat().element().querySelectorAll("h2 > span")]
+    .map((part) => part.textContent)
+    .join(" ");
+const stageOf = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>(".voice-channel-stage")!;
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
   localStorage.clear();
   fixture.badges = {};
+  setSidebarWidth("channels", null);
+  setMemberPanelHidden(false);
+  setMemberPanelChatRoom(false);
   useVoiceChatState.setState({
     open: false,
     width: null,
@@ -135,6 +163,70 @@ describe("the chat of a voice channel (GEL-211)", () => {
     ].map((seat) => seat.getBoundingClientRect());
     expect(second.top).toBe(first.top);
     expect(third.top).toBeGreaterThan(first.top);
+  });
+
+  it("is titled Chat beside the stage", async () => {
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    expect(heading()).toBe("Chat");
+  });
+
+  // Design review F1: the call comes first, so the member list makes way
+  // before the stage does.
+  it("folds the member list where only its room lets the chat beside the stage", async () => {
+    await page.viewport(1200, 800);
+    const screen = await render(<Workspace />);
+    await expect.element(memberList()).toBeInTheDocument();
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await expect.element(memberList()).not.toBeInTheDocument();
+    const stage = stageOf(screen.container);
+    expect(stage.offsetParent).not.toBeNull();
+    expect(widthOf(stage)).toBeGreaterThanOrEqual(STAGE_MIN);
+    expect(widthOf(chat().element())).toBe(CHAT_DEFAULT);
+    // Folded for the chat only: the list's own setting stays.
+    expect(localStorage.getItem("gelabber.members.hidden")).toBeNull();
+    await userEvent.click(toggle());
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(memberList()).toBeInTheDocument();
+  });
+
+  it("shows the member list again from its button, and the chat's button folds it", async () => {
+    await page.viewport(1200, 800);
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(memberList()).not.toBeInTheDocument();
+    await expect
+      .element(memberToggle())
+      .toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(memberToggle());
+    await expect.element(memberList()).toBeInTheDocument();
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(toggle()).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await expect.element(memberList()).not.toBeInTheDocument();
+    expect(localStorage.getItem("gelabber.members.hidden")).toBeNull();
+  });
+
+  // Design review F2 and F7: where the chat takes the stage's place even
+  // without the member list, it names the channel and keeps the list's
+  // button.
+  it("names the channel and keeps the member list's button in the stage's place", async () => {
+    await page.viewport(1150, 800);
+    setSidebarWidth("channels", 360);
+    const screen = await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    expect(stageOf(screen.container).offsetParent).toBeNull();
+    expect(heading()).toBe("Lobby Chat");
+    await expect.element(memberList()).toBeInTheDocument();
+    await userEvent.click(
+      chat().getByRole("button", { name: "Mitgliederliste" }),
+    );
+    await expect.element(memberList()).not.toBeInTheDocument();
+    await expect.element(chat()).toBeVisible();
   });
 
   it("takes its chosen width where the page has room", async () => {

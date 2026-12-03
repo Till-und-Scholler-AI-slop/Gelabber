@@ -12,7 +12,7 @@ import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
 import { TypingBar } from "../components/TypingBar.tsx";
-import { VoiceChatFrame, VoiceChatTitle } from "../components/VoiceChat.tsx";
+import { VoiceChatFrame } from "../components/VoiceChat.tsx";
 import { MainSkeleton, SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
@@ -172,13 +172,13 @@ function VoiceChannel({
           />
         );
       }}
-      chat={(close) => (
+      chat={(actions, title) => (
         <TextChat
           server={server}
           channel={channel}
-          title={<VoiceChatTitle />}
+          title={title}
           notice={null}
-          actions={close}
+          actions={actions}
         />
       )}
     />

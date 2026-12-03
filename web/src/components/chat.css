@@ -2505,6 +2505,19 @@ button.lr-preview-video:focus-visible .lr-preview-play {
   flex-shrink: 0;
   color: var(--lr-muted);
 }
+/* In the stage's place: the channel's name, then "Chat" as the room's
+   facts follow it in the stage's header. */
+.voice-chat-title-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.voice-chat-title-chat {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
 /* The column is as narrow as a phone: its search is the phone's, a button
    that opens over the name. */
 .voice-chat-column.is-column .lr-channel-header {

@@ -3,7 +3,13 @@
 
 import { useEffect, useRef } from "react";
 
-import { usePageWidth } from "./sidebarWidths.ts";
+import {
+  resetMemberPanelOverChat,
+  setMemberPanelChatRoom,
+  useMemberPanelChosen,
+  useMemberPanelKeptOverChat,
+} from "./memberPanelState.ts";
+import { usePageWidth, usePageWidths } from "./sidebarWidths.ts";
 import {
   CHAT_DEFAULT,
   chatShown,
@@ -32,16 +38,38 @@ export function useVoiceChat(
   /** A message to open the chat at waits for its pane. */
   wanted: boolean,
 ): VoiceChatView {
-  const page = usePageWidth();
-  const chosen = useVoiceChatState((state) => state.width);
-  const layout = voiceChatLayout(page, chosen ?? CHAT_DEFAULT);
+  const chosen = useVoiceChatState((state) => state.width) ?? CHAT_DEFAULT;
+  // Where only the member list's room lets the chat stand beside the
+  // stage, the open chat folds the list away (memberPanelState.ts), rather
+  // than take the stage's place; the list's button shows it again.
+  const widths = usePageWidths();
+  const foldable =
+    widths.members &&
+    voiceChatLayout(widths.withMembers, chosen).mode === "panel" &&
+    voiceChatLayout(widths.withoutMembers, chosen).mode === "column";
+  const open = useVoiceChatState((state) => state.open && !state.kino);
+  const chatRoom = foldable && open;
+  const members = useMemberPanelChosen();
+  const kept = useMemberPanelKeptOverChat();
+  useEffect(() => {
+    setMemberPanelChatRoom(chatRoom);
+    return () => setMemberPanelChatRoom(false);
+  }, [chatRoom]);
+  const folded = chatRoom && members && !kept;
+  const current = usePageWidth();
+  const page = folded ? widths.withoutMembers : current;
+  const layout = voiceChatLayout(page, chosen);
   const mode = layout.mode;
+  // How it opens: beside the stage where folding the list makes room.
+  const opening = foldable && members ? "column" : mode;
   const shown = useVoiceChatState((state) => chatShown(state, channelId, mode));
   const asked = useVoiceChatState((state) => state.asked === channelId);
   useEffect(() => {
-    if ((asked && takeVoiceChatAsk(channelId)) || wanted)
-      setVoiceChatShown(channelId, mode, true);
-  }, [asked, wanted, channelId, mode]);
+    if ((asked && takeVoiceChatAsk(channelId)) || wanted) {
+      resetMemberPanelOverChat();
+      setVoiceChatShown(channelId, opening, true);
+    }
+  }, [asked, wanted, channelId, opening]);
   useEffect(() => {
     setVoiceChatPage({ channelId, shown });
   }, [channelId, shown]);
@@ -62,6 +90,9 @@ export function useVoiceChat(
   return {
     layout,
     shown,
-    setShown: (next) => setVoiceChatShown(channelId, mode, next),
+    setShown: (next) => {
+      resetMemberPanelOverChat();
+      setVoiceChatShown(channelId, next ? opening : mode, next);
+    },
   };
 }
