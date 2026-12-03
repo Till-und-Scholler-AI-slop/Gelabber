@@ -117,6 +117,27 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     } else if let Route::Server(_) = route {
         layout::set_members_video(ui.ctx(), false);
     }
+    // A voice channel's open chat folds the member list away where only
+    // the list's room keeps it from standing beside the stage (design
+    // review F1): `fold` is the page's width without the list.
+    let fold = match route {
+        Route::Channel(_, c)
+            if is_voice(app, c) && !kino && blocked_route(app, &route).is_none() =>
+        {
+            let page = |members| {
+                layout::page_rect(screen, layout::columns(ui.ctx(), screen, members), members)
+                    .width()
+            };
+            let without = page(false);
+            voice::chat::foldable(ui.ctx(), page(true), without).then_some(without)
+        }
+        _ => None,
+    };
+    let chat_room = matches!(route, Route::Channel(_, c)
+        if fold.is_some()
+            && layout::sidebars(ui.ctx()).chat_open
+            && app.client.with_state(|s| s.has_voice_chat(c)));
+    layout::set_members_chat_room(ui.ctx(), chat_room);
     let members_shown = match route {
         // The overview's panel opens and closes as on the channel pages.
         Route::Server(_) | Route::Channel(..) => layout::members_visible(ui.ctx()),
@@ -134,7 +155,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         voice::show(&mut main, app, s, c);
         // Kino hides the chat; a new message still shows over the stage,
         // under Kino's own bar in that corner.
-        voice::chat::plan(ui.ctx(), app, c, content.width(), true);
+        voice::chat::plan(ui.ctx(), app, c, content.width(), true, None);
         voice::chat::preview(&mut main, app, content, 68.0, 16.0);
         call_bar(ui, app, screen, None);
         dialogs::show(ui, app);
@@ -249,7 +270,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             let visible = members_shown;
             let page = layout::page_rect(content, cols, visible);
             if voice_room {
-                voice_page(ui, app, page, s, c);
+                // Shown from the user's own choice, the list folds as the
+                // chat opens.
+                let fold = fold.filter(|_| layout::members_chosen(ui.ctx()));
+                voice_page(ui, app, page, s, c, fold);
             } else {
                 let mut main = ui.new_child(UiBuilder::new().max_rect(page));
                 chat::channel_page(&mut main, app, s, c);
@@ -378,8 +402,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
 /// A voice channel's page (`VoiceChatFrame`): its stage, and its chat
 /// beside it. Where the page has no room for both, the open chat takes
 /// the stage's place.
-fn voice_page(ui: &mut Ui, app: &mut AppCtx, page: Rect, server: Uuid, channel: Uuid) {
-    let plan = voice::chat::plan(ui.ctx(), app, channel, page.width(), false);
+fn voice_page(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    page: Rect,
+    server: Uuid,
+    channel: Uuid,
+    fold: Option<f32>,
+) {
+    let plan = voice::chat::plan(ui.ctx(), app, channel, page.width(), false, fold);
     if !plan.shown {
         let mut main = ui.new_child(UiBuilder::new().max_rect(page));
         voice::show(&mut main, app, server, channel);

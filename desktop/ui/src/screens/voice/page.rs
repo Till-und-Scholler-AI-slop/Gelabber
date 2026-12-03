@@ -256,7 +256,7 @@ fn header(
     }
     Tooltip::new(label).on_hover(&response, Side::Below);
     if response.clicked() {
-        layout::set_members_visible(ui.ctx(), !on);
+        layout::toggle_members(ui.ctx());
     }
 }
 

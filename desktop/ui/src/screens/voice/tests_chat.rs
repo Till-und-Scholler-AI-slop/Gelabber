@@ -293,6 +293,83 @@ fn on_a_narrow_page_the_chat_takes_the_stages_place() {
     assert_eq!(focused_label(&harness).as_deref(), Some("Chat"));
 }
 
+/// Design review F1: where only the member list's room keeps the chat
+/// from standing beside the stage, the open chat folds the list away; the
+/// list's button shows it again, and neither is remembered.
+#[test]
+fn the_open_chat_folds_the_member_list_where_only_its_room_is_missing() {
+    let _config = TempConfig::new("voice-chat-fold");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = open(&api);
+    // 1200 wide: a page of 664 beside the list, 912 without it.
+    harness.set_size(egui::vec2(1200.0, 800.0));
+    harness.run_steps(2);
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    // Beside the stage, which keeps its header and the chat's button; the
+    // list is folded, its button still there.
+    let split = edge(&harness)
+        .expect("the chat beside the stage")
+        .center()
+        .x;
+    assert_eq!(split, 1200.0 - 340.0);
+    assert!(button(&harness).is_some());
+    assert!(
+        harness
+            .query_by_label("Mitgliederliste einblenden")
+            .is_some()
+    );
+    assert!(layout::members_chosen(&harness.ctx));
+
+    // The list's button shows it again: the chat steps aside.
+    click(&mut harness, "Mitgliederliste einblenden");
+    wait_for(&mut harness, "the list", |h| {
+        h.query_by_label("Mitgliederliste ausblenden").is_some()
+    });
+    wait_until_idle(&mut harness);
+    assert!(!chat_open(&harness));
+    // The chat's button folds it again.
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    assert!(
+        harness
+            .query_by_label("Mitgliederliste einblenden")
+            .is_some()
+    );
+
+    // Closed, the chat gives the list its room back.
+    press_button(&mut harness);
+    wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
+    wait_for_label(&mut harness, "Mitgliederliste ausblenden");
+}
+
+/// Design review F2 and F7: where the chat takes the stage's place even
+/// without the member list, it names the channel and keeps the list's
+/// button.
+#[test]
+fn the_chat_over_the_stage_names_the_channel_and_keeps_the_member_list_button() {
+    let _config = TempConfig::new("voice-chat-panel-members");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = narrow_with_the_chat_open(&api);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Heading, "Wohnzimmer Chat")
+            .is_some()
+    );
+    let close = harness.get_by_label("Chat schließen").rect();
+    let members = harness.get_by_label("Mitgliederliste ausblenden").rect();
+    assert!(close.right() < members.left());
+    click(&mut harness, "Mitgliederliste ausblenden");
+    wait_for(&mut harness, "the list folded", |h| {
+        h.query_by_label("Mitgliederliste einblenden").is_some()
+    });
+    wait_until_idle(&mut harness);
+    // A page of 712 still has no room for both: the chat stays.
+    assert!(chat_open(&harness));
+}
+
 /// The page's own path, as the app has it.
 fn path(harness: &mut H) -> String {
     harness

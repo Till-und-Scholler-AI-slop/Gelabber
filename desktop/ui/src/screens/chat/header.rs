@@ -93,13 +93,17 @@ pub fn show(
     let column = matches!(title, Title::VoiceChat { column: true, .. });
     let close = matches!(title, Title::VoiceChat { column: false, .. });
     let gap = if column { 6.0 } else { 10.0 };
-    // Right side, from the end: toggle (or close), bell, search.
+    // Right side, from the end: the member toggle, the chat's close
+    // button where it covers the stage (the stage's member toggle goes
+    // with the stage, so the chat has one too), the bell, the search.
     let mut right = rect.right() - 12.0;
-    let toggle_rect = (members_toggle || close).then(|| {
+    let mut take = || {
         let r = Rect::from_min_size(pos2(right - 32.0, mid - 16.0), Vec2::splat(32.0));
         right -= 32.0 + gap;
         r
-    });
+    };
+    let toggle_rect = (members_toggle || close).then(&mut take);
+    let close_rect = close.then(&mut take);
     let bell_rect = Rect::from_min_size(pos2(right - 32.0, mid - 16.0), Vec2::splat(32.0));
     right -= 32.0 + gap;
 
@@ -203,6 +207,55 @@ pub fn show(
             }
             Tooltip::new(&texts::header_profile_of(name)).on_hover(&response, Side::Below);
             out.peer_clicked = response.clicked();
+        }
+        // In the stage's place it names the channel as the stage's header
+        // did, with "Chat" after it (`.voice-chat-title.is-named`).
+        Title::VoiceChat {
+            name,
+            column: false,
+        } => {
+            let x = rect.left() + lead + 20.0;
+            icons::paint(
+                ui.painter(),
+                Icon::Speaker,
+                pos2(x, mid - 9.0),
+                18.0,
+                c.muted,
+            );
+            let chat = Block::single(ui, texts::voice_chat_title(), crate::text::UI, c.muted);
+            let mut job = crate::text::job(
+                name,
+                TITLE,
+                c.text,
+                Some((max_title - 8.0 - chat.width()).max(40.0)),
+            );
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let block = Block::new(ui, job, TITLE);
+            block.paint(ui.painter(), pos2(x + 26.0, mid - TITLE.line_px() / 2.0));
+            let after = x + 26.0 + block.width() + 8.0;
+            chat.paint(
+                ui.painter(),
+                pos2(after, mid - crate::text::UI.line_px() / 2.0),
+            );
+            out.title_right = after + chat.width();
+            // The web's `h2`: the channel's name, then "Chat".
+            let title = Rect::from_min_max(
+                pos2(x, mid - TITLE.line_px() / 2.0),
+                pos2(out.title_right, mid + TITLE.line_px() / 2.0),
+            );
+            ui.interact(
+                title,
+                egui::Id::unique(("gelabber-voice-chat-title", channel)),
+                Sense::hover(),
+            )
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Heading,
+                    true,
+                    format!("{name} {}", texts::voice_chat_title()),
+                )
+            });
         }
         Title::VoiceChat { .. } => {
             let x = rect.left() + lead + 20.0;
@@ -340,7 +393,7 @@ pub fn show(
             id,
             bell_rect,
             toggle_rect,
-            close,
+            close_rect,
             muted,
             &bell_name,
         );
@@ -405,14 +458,14 @@ pub fn show(
         id,
         bell_rect,
         toggle_rect,
-        close,
+        close_rect,
         muted,
         &bell_name,
     )
 }
 
-/// The bell and the button at the end (`.lr-header-icon`): the member
-/// toggle, or the close button of a voice channel's chat.
+/// The bell and the buttons at the end (`.lr-header-icon`): the close
+/// button of a voice channel's chat, and the member toggle.
 #[allow(clippy::too_many_arguments)]
 fn finish(
     ui: &mut Ui,
@@ -420,7 +473,7 @@ fn finish(
     id: egui::Id,
     bell_rect: Rect,
     toggle_rect: Option<Rect>,
-    close: bool,
+    close_rect: Option<Rect>,
     muted: bool,
     bell_name: &str,
 ) -> HeaderOut {
@@ -439,15 +492,14 @@ fn finish(
     );
     bell.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, bell_name));
     out.bell_clicked = bell.clicked();
+    if let Some(r) = close_rect {
+        let label = texts::voice_chat_close();
+        let button = header_icon(ui, r, Icon::Close, 18.0, false, label, close_id());
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        out.close_clicked = button.clicked();
+    }
     if let Some(r) = toggle_rect {
-        if close {
-            let label = texts::voice_chat_close();
-            let button = header_icon(ui, r, Icon::Close, 18.0, false, label, close_id());
-            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-            out.close_clicked = button.clicked();
-        } else {
-            self::members_toggle(ui, r, id.with("members"));
-        }
+        self::members_toggle(ui, r, id.with("members"));
     }
     out
 }
@@ -470,7 +522,7 @@ pub fn members_toggle(ui: &mut Ui, rect: Rect, id: egui::Id) -> egui::Response {
     let toggle = header_icon(ui, rect, Icon::Users, 18.0, on, label, id);
     toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if toggle.clicked() {
-        layout::set_members_visible(ui.ctx(), !on);
+        layout::toggle_members(ui.ctx());
     }
     toggle
 }

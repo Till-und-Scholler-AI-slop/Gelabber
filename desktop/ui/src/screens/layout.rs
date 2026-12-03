@@ -331,9 +331,32 @@ fn video_id() -> Id {
     Id::unique("gelabber-members-video")
 }
 
+/// The open chat of the voice channel on the page needs the member list's
+/// room to stand beside its stage (GEL-211, memberPanelState.ts `chatRoom`).
+fn chat_room_id() -> Id {
+    Id::unique("gelabber-members-chat-room")
+}
+
+/// The user showed the list anyway, while the chat needs its room.
+fn kept_id() -> Id {
+    Id::unique("gelabber-members-kept-over-chat")
+}
+
 /// Whether the member panel is open (the header's members button). Next
-/// to pictures it starts closed until chosen there.
+/// to pictures it starts closed until chosen there. A voice channel's open
+/// chat folds it away where only its room lets the chat stand beside the
+/// stage, until its button shows it again; neither is remembered.
 pub fn members_visible(ctx: &Context) -> bool {
+    let folded = ctx.data(|d| {
+        d.get_temp::<bool>(chat_room_id()).unwrap_or(false)
+            && !d.get_temp::<bool>(kept_id()).unwrap_or(false)
+    });
+    members_chosen(ctx) && !folded
+}
+
+/// Whether the list is shown from the user's own choice, before any chat
+/// folds it (`useMemberPanelChosen`).
+pub fn members_chosen(ctx: &Context) -> bool {
     if ctx
         .data(|d| d.get_temp::<bool>(video_id()))
         .unwrap_or(false)
@@ -353,6 +376,47 @@ pub fn set_members_visible(ctx: &Context, visible: bool) {
         members_id()
     };
     ctx.data_mut(|d| d.insert_temp(id, visible));
+}
+
+/// The member list's button (`toggleMemberPanel`). Over the chat that
+/// folded it, or back to the chat: not remembered. Shown from the user's
+/// own choice, it stays shown over the chat too.
+pub fn toggle_members(ctx: &Context) {
+    let room = ctx.data(|d| d.get_temp::<bool>(chat_room_id()).unwrap_or(false));
+    if room {
+        let kept = ctx.data(|d| d.get_temp::<bool>(kept_id()).unwrap_or(false));
+        if members_visible(ctx) {
+            if kept {
+                ctx.data_mut(|d| d.insert_temp(kept_id(), false));
+                return;
+            }
+        } else {
+            ctx.data_mut(|d| d.insert_temp(kept_id(), true));
+            if members_chosen(ctx) {
+                return;
+            }
+        }
+    }
+    set_members_visible(ctx, !members_chosen(ctx));
+}
+
+/// The voice chat says whether its open column needs the list's room
+/// (`setMemberPanelChatRoom`). A change starts over without the user's
+/// "show it anyway".
+pub fn set_members_chat_room(ctx: &Context, room: bool) {
+    let was = ctx.data(|d| d.get_temp::<bool>(chat_room_id()).unwrap_or(false));
+    if was != room {
+        ctx.data_mut(|d| {
+            d.insert_temp(chat_room_id(), room);
+            d.insert_temp(kept_id(), false);
+        });
+    }
+}
+
+/// The user opened or closed the chat: the list goes back to its fold
+/// (`resetMemberPanelOverChat`).
+pub fn reset_members_over_chat(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(kept_id(), false));
 }
 
 /// The voice page says whether its pictures run (`setMemberPanelVideo`).

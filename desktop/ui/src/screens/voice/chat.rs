@@ -26,6 +26,9 @@ use crate::widgets::{IconButton, count_badge, eased};
 pub struct Plan {
     pub channel: Uuid,
     pub layout: ChatLayout,
+    /// How it opens: beside the stage where folding the member list makes
+    /// room (design review F1), else as `layout`.
+    pub opening: ChatLayout,
     /// The server has a chat for the channel (`State::has_voice_chat`).
     pub offered: bool,
     pub shown: bool,
@@ -53,21 +56,47 @@ fn shown(offered: bool, kino: bool, open: bool) -> bool {
     offered && !kino && open
 }
 
+/// Whether only the member list's room keeps the chat from standing
+/// beside the stage: a page `with` wide beside the list, `without` it
+/// (useVoiceChat.ts `foldable`). The open chat then folds the list away
+/// (layout.rs `set_members_chat_room`) rather than take the stage's place.
+pub fn foldable(ctx: &egui::Context, with: f32, without: f32) -> bool {
+    let chosen = layout::sidebars(ctx).chat;
+    layout::chat_layout(with, chosen) == ChatLayout::Panel
+        && matches!(
+            layout::chat_layout(without, chosen),
+            ChatLayout::Column { .. }
+        )
+}
+
 /// Lays the chat of `channel` out for a page `page_width` wide and keeps
-/// the result for the header's button and the toasts. A chat that was
-/// asked for (a toast, a notification) opens.
-pub fn plan(ctx: &egui::Context, app: &AppCtx, channel: Uuid, page_width: f32, kino: bool) -> Plan {
+/// the result for the header's button and the toasts. `fold` is the
+/// page's width without the member list where folding the list lets the
+/// chat open beside the stage. A chat that was asked for (a toast, a
+/// notification) opens.
+pub fn plan(
+    ctx: &egui::Context,
+    app: &AppCtx,
+    channel: Uuid,
+    page_width: f32,
+    kino: bool,
+    fold: Option<f32>,
+) -> Plan {
     leave(ctx, Some(channel));
-    let chat_layout = layout::chat_layout(page_width, layout::sidebars(ctx).chat);
+    let chosen = layout::sidebars(ctx).chat;
+    let chat_layout = layout::chat_layout(page_width, chosen);
+    let opening = fold.map_or(chat_layout, |w| layout::chat_layout(w, chosen));
     let offered = app.client.with_state(|s| s.has_voice_chat(channel));
     let asked = ctx.data(|d| d.get_temp::<Uuid>(ask_id())) == Some(channel);
     if asked && offered {
         ctx.data_mut(|d| d.remove::<Uuid>(ask_id()));
-        layout::set_chat_shown(ctx, channel, chat_layout, true);
+        layout::reset_members_over_chat(ctx);
+        layout::set_chat_shown(ctx, channel, opening, true);
     }
     let plan = Plan {
         channel,
         layout: chat_layout,
+        opening,
         offered,
         shown: shown(offered, kino, layout::chat_shown(ctx, channel, chat_layout)),
     };
@@ -146,7 +175,9 @@ pub fn ask(ctx: &egui::Context, channel: Uuid) {
 /// stage's place, the focus goes back to the header's button, which comes
 /// back with the stage.
 pub fn set_shown(ctx: &egui::Context, plan: Plan, shown: bool) {
-    layout::set_chat_shown(ctx, plan.channel, plan.layout, shown);
+    layout::reset_members_over_chat(ctx);
+    let how = if shown { plan.opening } else { plan.layout };
+    layout::set_chat_shown(ctx, plan.channel, how, shown);
     if plan.layout == ChatLayout::Panel && !shown {
         ctx.memory_mut(|m| m.request_focus(toggle_id()));
     }
@@ -421,6 +452,7 @@ mod tests {
                     Plan {
                         channel: lobby,
                         layout: ChatLayout::Panel,
+                        opening: ChatLayout::Panel,
                         offered: true,
                         shown,
                     },
