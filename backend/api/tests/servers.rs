@@ -554,6 +554,26 @@ async fn own_invites_list_only_the_callers_valid_links(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn own_invites_are_those_of_the_server_asked_for(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let here = create_invite(&mut member, &id, json!({})).await["code"].clone();
+    // The member's link to a server of their own is not one of this server.
+    let other = id_of(&create_server(&mut member, "Privat").await);
+    let there = create_invite(&mut member, &other, json!({})).await["code"].clone();
+
+    assert_eq!(
+        codes(&own_invites(&mut member, &id).await),
+        [here.as_str().unwrap()]
+    );
+    assert_eq!(
+        codes(&own_invites(&mut member, &other).await),
+        [there.as_str().unwrap()]
+    );
+}
+
+#[sqlx::test]
 async fn invites_name_their_creator_even_after_they_left(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;

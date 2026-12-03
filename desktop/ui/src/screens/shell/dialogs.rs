@@ -558,6 +558,32 @@ fn want(app: &AppCtx, s: &mut InviteState, terms: Terms) -> Option<String> {
     }
 }
 
+/// What a change of the chips asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Retarget {
+    /// The own links are not known yet: nothing is made before they are,
+    /// or a link from before with these terms would be passed over.
+    Wait,
+    /// Back to the terms of the link on screen: it serves.
+    Keep,
+    /// A link with the new terms.
+    Want,
+}
+
+fn retarget(s: &InviteState) -> Retarget {
+    if s.own.is_none() {
+        Retarget::Wait
+    } else if s
+        .invite
+        .as_ref()
+        .is_some_and(|(_, shown)| *shown == s.terms)
+    {
+        Retarget::Keep
+    } else {
+        Retarget::Want
+    }
+}
+
 /// The dialog goes away: revokes what [`InviteState::leave`] names.
 pub fn close_invite(client: &Client, s: &InviteState) {
     if let Some(code) = s.leave() {
@@ -825,8 +851,19 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                     } else {
                         s.terms.uses = i;
                     }
-                    if let Some(code) = want(app, s, s.terms) {
-                        app.client.revoke_invite(&code);
+                    match retarget(s) {
+                        // The lookup's answer takes the terms chosen by then.
+                        Retarget::Wait => {}
+                        // A link on its way for other terms revokes itself.
+                        Retarget::Keep => {
+                            s.latest.fetch_add(1, Ordering::SeqCst);
+                            s.creating = None;
+                        }
+                        Retarget::Want => {
+                            if let Some(code) = want(app, s, s.terms) {
+                                app.client.revoke_invite(&code);
+                            }
+                        }
                     }
                 }
             }
@@ -1505,6 +1542,22 @@ mod tests {
             settle(&mut s, Terms::default(), Ok(invite("cccccccccccc"))),
             None
         );
+    }
+
+    /// Chips changed while the own links are still asked for make no link,
+    /// and chips set back to the link on screen keep it.
+    #[test]
+    fn a_terms_change_waits_for_the_own_links_and_keeps_a_link_that_fits() {
+        let hour = Terms { expiry: 0, uses: 0 };
+        let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
+        s.terms = hour;
+        assert_eq!(retarget(&s), Retarget::Wait);
+        s.own = Some(Vec::new());
+        assert_eq!(retarget(&s), Retarget::Want);
+        s.invite = Some((invite("aaaaaaaaaaaa"), hour));
+        assert_eq!(retarget(&s), Retarget::Keep);
+        s.terms = Terms::default();
+        assert_eq!(retarget(&s), Retarget::Want);
     }
 
     /// A link made for terms that changed again meanwhile is revoked: the

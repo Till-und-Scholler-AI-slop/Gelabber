@@ -28,7 +28,12 @@ import { inviteLine } from "../servers/inviteText.ts";
 import { useCreateInvite, useRevokeInvite } from "../servers/queries.ts";
 import type { Invite } from "../servers/types.ts";
 import { ChevronIcon, ShareIcon } from "./Icons.tsx";
-import { inviteSession, type InviteSession } from "./inviteSession.ts";
+import {
+  inviteSession,
+  type InviteSession,
+  revokesSettled,
+  trackRevoke,
+} from "./inviteSession.ts";
 import { LoadError } from "./LoadError.tsx";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -126,19 +131,25 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
   const { status, show } = useInlineStatus();
   const mutations = useRef({
     create: create.mutateAsync,
-    revoke: revoke.mutate,
+    revoke: revoke.mutateAsync,
   });
   useLayoutEffect(() => {
-    mutations.current = { create: create.mutateAsync, revoke: revoke.mutate };
+    mutations.current = {
+      create: create.mutateAsync,
+      revoke: revoke.mutateAsync,
+    };
   });
   const session = useRef<InviteSession | null>(null);
 
   // One link per opening; the ref also covers StrictMode's second mount.
   useEffect(() => {
     session.current ??= inviteSession({
-      own: () => listOwnInvites(server.id),
+      // After the revokes of a dialog that just closed: its unused link
+      // must not come back as one "from before".
+      own: () =>
+        revokesSettled(server.id).then(() => listOwnInvites(server.id)),
       create: (next) => mutations.current.create(inviteInput(next)),
-      revoke: (code) => mutations.current.revoke(code),
+      revoke: (code) => trackRevoke(server.id, mutations.current.revoke(code)),
       shown: (link, next, replaced, made) => {
         setCurrent({ invite: link, terms: next, made });
         if (replaced && made)
@@ -148,6 +159,8 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
               terms: termsSummary(next),
             }),
           });
+        // A status about the link before would hide this one's terms.
+        else if (replaced) show(null);
       },
       // Shown from `create.error`; the chips go back to the link shown.
       failed: (shownTerms) => {

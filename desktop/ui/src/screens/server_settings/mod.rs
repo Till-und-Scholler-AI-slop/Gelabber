@@ -1112,7 +1112,7 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                 let copy_w_full =
                     Block::single(ui, common::copy(), text::UI, c.text).width() + 26.0 + 24.0;
                 // The hint stops short of the buttons, cut with an ellipsis.
-                let hint_w = rect.right() - revoke_w - 8.0 - copy_w_full - 12.0 - left;
+                let hint_w = (rect.right() - revoke_w - 8.0 - copy_w_full - 12.0 - left).max(0.0);
                 let hb = crate::screens::shell::common::line(
                     ui,
                     &invite_hint(inv, s.opened_at),

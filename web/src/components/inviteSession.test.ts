@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { InviteTerms } from "../servers/inviteTerms.ts";
 import type { Invite } from "../servers/types.ts";
-import { INVITE_TERMS_DELAY_MS, inviteSession } from "./inviteSession.ts";
+import {
+  INVITE_TERMS_DELAY_MS,
+  inviteSession,
+  revokesSettled,
+  trackRevoke,
+} from "./inviteSession.ts";
 
 const WEEK: InviteTerms = { expiry: "7d", uses: "unlimited" };
 const HOUR: InviteTerms = { expiry: "1h", uses: "unlimited" };
@@ -225,7 +230,7 @@ describe("an invite dialog's links from before", () => {
     session.request(WEEK, false);
     session.request(HOUR, false);
     session.request(DAY, false);
-    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(DAY));
     expect(own).toHaveBeenCalledOnce();
   });
 
@@ -236,9 +241,31 @@ describe("an invite dialog's links from before", () => {
     session.request(WEEK, false);
     session.close();
     answerOwn([]);
-    // A task later every handler chained on the lookup has run.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The session's two handlers on the lookup were chained before these
+    // two waits, so both have run behind them.
+    await lookup;
+    await Promise.resolve();
     expect(shown).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe("revokes on their way", () => {
+  it("hold back the next lookup of that server until they are answered", async () => {
+    let answer: () => void = () => {};
+    trackRevoke("s1", new Promise<void>((resolve) => (answer = resolve)));
+    const order: string[] = [];
+    const other = revokesSettled("s2").then(() => order.push("s2"));
+    const same = revokesSettled("s1").then(() => order.push("s1"));
+    await other;
+    expect(order).toEqual(["s2"]);
+    answer();
+    await same;
+    expect(order).toEqual(["s2", "s1"]);
+  });
+
+  it("do not hold it back for good when the revoke fails", async () => {
+    trackRevoke("s1", Promise.reject(new Error("offline")));
+    await expect(revokesSettled("s1")).resolves.toBeUndefined();
   });
 });

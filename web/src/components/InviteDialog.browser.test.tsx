@@ -26,7 +26,7 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
     isError: false,
     error: null,
   }),
-  useRevokeInvite: () => ({ mutate: fixture.revoke }),
+  useRevokeInvite: () => ({ mutateAsync: fixture.revoke }),
 }));
 
 import { InviteDialog } from "./InviteDialog.tsx";

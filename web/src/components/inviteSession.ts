@@ -13,6 +13,35 @@ import type { Invite } from "../servers/types.ts";
  * the chips selects each one on the way. */
 export const INVITE_TERMS_DELAY_MS = 400;
 
+// Revokes a dialog sent that the server has not answered yet, per server.
+const revoking = new Map<string, Set<Promise<unknown>>>();
+
+/** Notes a revoke on its way; `done` settles with the server's answer. */
+export function trackRevoke(serverId: string, done: Promise<unknown>): void {
+  const pending = revoking.get(serverId) ?? new Set();
+  revoking.set(serverId, pending);
+  const settled = done.then(
+    () => undefined,
+    () => undefined,
+  );
+  pending.add(settled);
+  void settled.then(() => {
+    pending.delete(settled);
+    if (pending.size === 0) revoking.delete(serverId);
+  });
+}
+
+/** Resolves once every revoke noted for the server is answered. A dialog
+ * opened right after another closed asks for the own links only then, or it
+ * would show a link that is about to go. */
+export async function revokesSettled(serverId: string): Promise<void> {
+  for (;;) {
+    const pending = revoking.get(serverId);
+    if (!pending || pending.size === 0) return;
+    await Promise.all(pending);
+  }
+}
+
 export type InviteSession = {
   /** A link with these terms, an own one from before if there is one: now,
    * or once the terms rested (`wait`). */
