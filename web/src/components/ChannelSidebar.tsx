@@ -28,6 +28,7 @@ import { useSession } from "../auth/session.ts";
 import { useHasDraft } from "../messages/drafts.ts";
 import { useVoice } from "../voice/session.ts";
 import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
+import { askForVoiceChat } from "./voiceChatState.ts";
 import { useSpeaking } from "../voice/speaking.ts";
 import {
   EMPTY_LIVE,
@@ -1058,16 +1059,24 @@ export function ChannelRow({
   // clicks stay the browser's (a new tab).
   const plain = (event: MouseEvent) =>
     !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
+  // A voice row that is bold for its chat leads to the message: its chat
+  // opens with the page, as from a toast (GEL-211).
+  const opensChat = !text && unread;
   const doubleClick = onJoin
     ? {
-        onClick: (event: MouseEvent) => {
-          if (event.detail > 1 && plain(event)) event.preventDefault();
-        },
         onDoubleClick: (event: MouseEvent) => {
           if (plain(event)) onJoin(false);
         },
       }
     : {};
+  const onClick = (event: MouseEvent) => {
+    if (!plain(event)) return;
+    if (onJoin && event.detail > 1) {
+      event.preventDefault();
+      return;
+    }
+    if (opensChat) askForVoiceChat(channel.id);
+  };
 
   return (
     <div
@@ -1091,6 +1100,7 @@ export function ChannelRow({
           ref={link}
           {...hold}
           {...doubleClick}
+          onClick={onClick}
           {...ROW_ITEM}
         >
           {body}

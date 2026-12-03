@@ -21,6 +21,12 @@ import type { Channel, Permission, ServerDetail } from "../servers/types.ts";
 
 const session = vi.hoisted(() => ({
   joinVoice: vi.fn<(input: { channelId: string }) => void>(),
+  badges: {} as Record<string, { count: number; dot: boolean }>,
+}));
+vi.mock("../messages/useBadge.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../messages/useBadge.ts")>()),
+  useBadge: ({ channelId }: { channelId?: string }) =>
+    session.badges[channelId ?? ""] ?? { count: 0, dot: false },
 }));
 vi.mock("../voice/session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../voice/session.ts")>()),
@@ -28,8 +34,13 @@ vi.mock("../voice/session.ts", async (importOriginal) => ({
 }));
 
 import { ChannelList } from "./ChannelSidebar.tsx";
+import { useVoiceChatState } from "./voiceChatState.ts";
 
-beforeEach(() => session.joinVoice.mockClear());
+beforeEach(() => {
+  session.joinVoice.mockClear();
+  session.badges = {};
+  useVoiceChatState.setState({ asked: null });
+});
 
 const created_at = "2026-09-13T00:00:00Z";
 const channel = (id: string, kind: Channel["kind"]): Channel => ({
@@ -133,6 +144,36 @@ const hidden = (name: string) =>
   expect.element(joinButton(name)).not.toBeInTheDocument();
 const joined = () =>
   session.joinVoice.mock.calls.map(([input]) => input.channelId);
+
+// Design review F5: a voice row bold for its chat leads to the message.
+describe("an unread voice row", () => {
+  // Its name says what is unread after the channel's.
+  const unreadRow = () => page.getByRole("link", { name: /^sofa/ });
+
+  it("opens its chat with the page", async () => {
+    session.badges = { sofa: { count: 1, dot: true } };
+    const { settled } = await mount({ permissions: [] });
+    await userEvent.click(unreadRow());
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(useVoiceChatState.getState().asked).toBe("sofa");
+  });
+
+  it("opens the stage alone once its chat is read", async () => {
+    const { settled } = await mount({ permissions: [] });
+    await userEvent.click(unreadRow());
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(useVoiceChatState.getState().asked).toBeNull();
+  });
+
+  it("still joins from a double click", async () => {
+    session.badges = { sofa: { count: 0, dot: true } };
+    const { settled } = await mount();
+    await userEvent.dblClick(unreadRow());
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(session.joinVoice).toHaveBeenCalledTimes(1);
+    expect(useVoiceChatState.getState().asked).toBe("sofa");
+  });
+});
 
 describe("joining a voice channel from the channel list", () => {
   it("joins on a double click and opens the page once", async () => {
