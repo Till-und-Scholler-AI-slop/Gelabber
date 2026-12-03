@@ -77,6 +77,7 @@ export function Composer({
   attempts,
   onSent,
   onShowAttempt,
+  onEditLast,
   onDraftChange,
   onDraftStop,
 }: {
@@ -92,6 +93,9 @@ export function Composer({
   onSent: () => void;
   /** Scrolls to the row of a send that did not go through. */
   onShowAttempt: (id: string) => void;
+  /** ↑ in the empty field: open my last message's editor; false when there
+   *  is none. */
+  onEditLast?: () => boolean;
   onDraftChange?: (value: string) => void;
   onDraftStop?: () => void;
 }) {
@@ -350,6 +354,19 @@ export function Composer({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (suggestions.onKeyDown(event)) return;
+    if (
+      event.key === "ArrowUp" &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.nativeEvent.isComposing &&
+      draft === "" &&
+      onEditLast?.()
+    ) {
+      event.preventDefault();
+      return;
+    }
     // The note first, the reply with the next Escape.
     if (event.key === "Escape" && fileNote.text !== null) {
       event.preventDefault();
