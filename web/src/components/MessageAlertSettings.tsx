@@ -1,7 +1,7 @@
 import { useT } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { useUserId } from "../auth/scope.ts";
-import { dismissNotificationOffer } from "../pwa/notificationOffer.ts";
+import { endNotificationOffer } from "../pwa/notificationOffer.ts";
 import {
   notificationsShownOn,
   requestNotificationPermission,
@@ -45,9 +45,9 @@ export function MessageAlertSettings() {
           onChange={(event) => {
             const desktopNotify = event.target.checked;
             settings.patch({ desktopNotify });
-            // Set by hand: the one-time offer has nothing left to ask, and
-            // goes if it is up.
-            if (userId) dismissNotificationOffer(userId);
+            // Set by hand: the offer has nothing left to ask, and goes if
+            // it is up.
+            if (userId) endNotificationOffer(userId);
             if (desktopNotify)
               void requestNotificationPermission().catch(() => {
                 // The note below offers to ask again.

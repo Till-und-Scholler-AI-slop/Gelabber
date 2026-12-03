@@ -31,7 +31,7 @@ vi.mock("../pwa/install.ts", () => ({
 }));
 vi.mock("../auth/scope.ts", () => ({ useUserId: () => "me" }));
 vi.mock("../pwa/notificationOffer.ts", () => ({
-  dismissNotificationOffer: () => {},
+  endNotificationOffer: () => {},
 }));
 vi.mock("../pwa/push.ts", () => ({ syncPush: async () => "off" }));
 

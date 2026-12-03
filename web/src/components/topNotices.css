@@ -1,0 +1,15 @@
+/* The notices under the top bar: the connection pill, the version pill and
+   the offer to turn notifications on (AppShell.tsx). One stack over the
+   page: each takes the place of those above it that are not up, so none
+   hangs under an empty slot, and nothing below moves when one comes. */
+.gel-top-notices {
+  position: fixed;
+  top: calc(var(--lr-header-height) + var(--lr-safe-top));
+  inset-inline: calc(16px + var(--lr-safe-left))
+    calc(16px + var(--lr-safe-right));
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}

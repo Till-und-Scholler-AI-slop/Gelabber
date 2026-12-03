@@ -4,11 +4,15 @@ import {
   resetMediaSettingsForTests,
   useMediaSettings,
 } from "../voice/settings.ts";
+import { useVoice } from "../voice/voiceStore.ts";
 import {
   acceptNotificationOffer,
-  dismissNotificationOffer,
+  deferNotificationOffer,
+  endNotificationOffer,
   mayOfferNotifications,
+  notificationOfferShown,
   notificationsAsked,
+  OFFER_CONFIRM_MS,
   offerNotifications,
   resetNotificationOfferForTests,
   useNotificationOffer,
@@ -42,12 +46,17 @@ function storage() {
 }
 
 const offered = () => useNotificationOffer.getState().userId;
+const phase = () => useNotificationOffer.getState().phase;
+/** A later page load: the page forgets, the browser's storage does not. */
+const reload = () => resetNotificationOfferForTests(Date.now() + 1);
 
 beforeEach(() => {
   storage();
   subscribed.mockClear();
 });
 afterEach(() => {
+  vi.useRealTimers();
+  useVoice.setState({ status: "idle" });
   resetNotificationOfferForTests();
   resetMediaSettingsForTests();
   vi.unstubAllGlobals();
@@ -85,7 +94,8 @@ describe("the offer to turn notifications on", () => {
     ).toBe(false);
   });
 
-  it("asks the browser and turns the switch on together", async () => {
+  it("asks the browser and turns the switch on together, and says so for a moment", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const api = browser("default", "granted");
     offerNotifications("ada");
     expect(await acceptNotificationOffer("ada")).toBe("granted");
@@ -93,38 +103,85 @@ describe("the offer to turn notifications on", () => {
     expect(useMediaSettings.getState().desktopNotify).toBe(true);
     // This browser subscribes to Web Push at once, not on the next start.
     expect(subscribed).toHaveBeenCalledOnce();
+    expect(notificationsAsked("ada")).toBe(true);
+    // GEL-201 design pass: the card says that they are on, then goes.
+    expect([offered(), phase()]).toEqual(["ada", "on"]);
+    vi.advanceTimersByTime(OFFER_CONFIRM_MS - 1);
+    expect(offered()).toBe("ada");
+    vi.advanceTimersByTime(1);
     expect(offered()).toBeNull();
   });
 
-  it("leaves the switch off where the browser says no, and does not come back", async () => {
-    for (const answer of ["denied", "default"]) {
-      storage();
-      resetNotificationOfferForTests();
-      browser("default", answer);
-      offerNotifications("ada");
-      expect(await acceptNotificationOffer("ada")).toBe(answer);
-      expect(useMediaSettings.getState().desktopNotify, answer).toBe(false);
-      expect(subscribed).not.toHaveBeenCalled();
-      expect(offered()).toBeNull();
-      browser("default");
-      offerNotifications("ada");
-      expect(offered(), answer).toBeNull();
-    }
-  });
-
-  it("comes once per account in this browser, also after a reload", () => {
+  it("ends where the browser blocks them, and says where to allow them", async () => {
+    browser("default", "denied");
+    offerNotifications("ada");
+    expect(await acceptNotificationOffer("ada")).toBe("denied");
+    expect(useMediaSettings.getState().desktopNotify).toBe(false);
+    expect(subscribed).not.toHaveBeenCalled();
+    expect([offered(), phase()]).toEqual(["ada", "blocked"]);
+    expect(notificationsAsked("ada")).toBe(true);
+    // Not again, not even after a reload.
+    reload();
     browser("default");
     offerNotifications("ada");
-    dismissNotificationOffer("ada");
     expect(offered()).toBeNull();
-    expect(notificationsAsked("ada")).toBe(true);
-    // A reload forgets the page, not the browser's storage.
-    resetNotificationOfferForTests();
+  });
+
+  it("stays up where the browser prompt was only closed, and uses nothing up", async () => {
+    browser("default", "default");
+    offerNotifications("ada");
+    expect(await acceptNotificationOffer("ada")).toBe("default");
+    expect(useMediaSettings.getState().desktopNotify).toBe(false);
+    expect([offered(), phase()]).toEqual(["ada", "offer"]);
+    expect(notificationsAsked("ada")).toBe(false);
+  });
+
+  it("comes once more in a later page load after „Nicht jetzt“, then never", () => {
+    browser("default");
+    offerNotifications("ada");
+    deferNotificationOffer("ada");
+    expect(offered()).toBeNull();
+    // Not again in this page.
+    offerNotifications("ada");
+    expect(offered()).toBeNull();
+    // A tab that was open before it was put off does not offer it either.
+    resetNotificationOfferForTests(Date.now() - 60_000);
+    offerNotifications("ada");
+    expect(offered()).toBeNull();
+    // A later page load offers it once more.
+    reload();
+    offerNotifications("ada");
+    expect(offered()).toBe("ada");
+    deferNotificationOffer("ada");
+    // The second "Nicht jetzt" ends it, also for later page loads.
+    reload();
     offerNotifications("ada");
     expect(offered()).toBeNull();
     // Another account on this browser has not been asked.
     offerNotifications("bob");
     expect(offered()).toBe("bob");
+  });
+
+  it("ends once the switch is set by hand", () => {
+    browser("default");
+    offerNotifications("ada");
+    endNotificationOffer("ada");
+    expect(offered()).toBeNull();
+    reload();
+    offerNotifications("ada");
+    expect(offered()).toBeNull();
+  });
+
+  it("waits while a call is joined", () => {
+    browser("default");
+    offerNotifications("ada");
+    expect(notificationOfferShown()).toBe(true);
+    useVoice.setState({ status: "joined" });
+    expect(notificationOfferShown()).toBe(false);
+    // Held, not dropped: it shows when the call ends.
+    expect(offered()).toBe("ada");
+    useVoice.setState({ status: "idle" });
+    expect(notificationOfferShown()).toBe(true);
   });
 
   it("holds for the page where the browser keeps no storage", () => {
@@ -138,7 +195,7 @@ describe("the offer to turn notifications on", () => {
     });
     browser("default");
     offerNotifications("ada");
-    dismissNotificationOffer("ada");
+    deferNotificationOffer("ada");
     offerNotifications("ada");
     expect(offered()).toBeNull();
   });

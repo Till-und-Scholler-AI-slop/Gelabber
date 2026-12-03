@@ -18,10 +18,17 @@ export const notifications = defineCatalog(
       "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.",
     "alerts.soundBlocked": "Klicke irgendwo, um Töne zu erlauben",
 
+    "offer.region": "Benachrichtigungen",
     "offer.text":
-      "Verpasse keine Nachricht: Gelabber kann dich benachrichtigen, auch wenn es nicht im Vordergrund ist.",
-    "offer.accept": "Benachrichtigungen einschalten",
+      "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist? Dein Browser fragt gleich um Erlaubnis.",
+    "offer.textAllowed":
+      "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist?",
+    "offer.accept": "Einschalten",
     "offer.dismiss": "Nicht jetzt",
+    "offer.on":
+      "Benachrichtigungen sind an. Ändern kannst du das unter Einstellungen → Benachrichtigungen.",
+    "offer.blocked":
+      "Dein Browser blockiert Benachrichtigungen. Wie du sie erlaubst, steht unter Einstellungen → Benachrichtigungen.",
     "offer.failed":
       "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
 
@@ -102,10 +109,17 @@ export const notifications = defineCatalog(
       "Messages in the conversation you are reading play the sound too.",
     "alerts.soundBlocked": "Click anywhere to allow sounds",
 
+    "offer.region": "Notifications",
     "offer.text":
-      "Do not miss a message: Gelabber can notify you, even when it is not in front.",
-    "offer.accept": "Turn on notifications",
+      "Want Gelabber to tell you about messages while this tab is in the background? Your browser will ask for permission next.",
+    "offer.textAllowed":
+      "Want Gelabber to tell you about messages while this tab is in the background?",
+    "offer.accept": "Turn on",
     "offer.dismiss": "Not now",
+    "offer.on":
+      "Notifications are on. You can change this under Settings → Notifications.",
+    "offer.blocked":
+      "Your browser blocks notifications. Settings → Notifications explains how to allow them.",
     "offer.failed": "Could not ask for permission. Try again.",
 
     "permission.pushOn": "Notifications arrive even when Gelabber is closed.",

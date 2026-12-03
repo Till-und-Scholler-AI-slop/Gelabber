@@ -1,20 +1,11 @@
-/* The one-time offer to turn notifications on: a card under the top bar,
-   below where the connection and version pills sit, over the page. */
+/* The offer to turn notifications on: a card in the notices under the top
+   bar (topNotices.css), over the page. */
 .gel-offer {
-  position: fixed;
-  top: calc(148px + var(--lr-safe-top));
-  inset-inline: calc(16px + var(--lr-safe-left))
-    calc(16px + var(--lr-safe-right));
-  z-index: 55;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-}
-.gel-offer__card {
   display: flex;
   max-width: min(100%, 420px);
   flex-direction: column;
   gap: var(--lr-space-3);
+  margin-top: var(--lr-space-2);
   padding: 12px 14px;
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-lg);
@@ -27,7 +18,7 @@
     opacity var(--lr-dur) var(--lr-ease-enter),
     translate var(--lr-dur) var(--lr-ease-enter);
 }
-.gel-offer__card [role="alert"] {
+.gel-offer [role="alert"] {
   color: var(--lr-danger);
 }
 .gel-offer__actions {
@@ -37,13 +28,22 @@
   gap: var(--lr-space-2);
 }
 @starting-style {
-  .gel-offer__card {
+  .gel-offer {
     opacity: 0;
     translate: 0 -6px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gel-offer__card {
+  .gel-offer {
     transition: none;
   }
+}
+/* Says the sentence once to a screen reader, without the buttons. */
+.gel-offer__announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
