@@ -24,7 +24,9 @@ import {
   askForVoiceChat,
   chatDragWidth,
   chatEdgeKey,
+  chatKey,
   chatShown,
+  composerEscape,
   messagePopup,
   setVoiceChatKino,
   setVoiceChatPage,
@@ -280,5 +282,47 @@ describe("the preview over the stage", () => {
     show();
     setVoiceChatPage(null);
     expect(shown()).toEqual([]);
+  });
+});
+
+// Design review F8.
+describe("the chat's keys", () => {
+  const key = (key: string, more: Partial<KeyboardEvent> = {}) => ({
+    key,
+    code: key === "c" ? "KeyC" : key,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    defaultPrevented: false,
+    ...more,
+  });
+
+  it("shows and hides the chat with C alone", () => {
+    expect(chatKey(key("c"), null)).toBe(true);
+    expect(chatKey(key("C"), null)).toBe(true);
+    expect(chatKey(key("c", { ctrlKey: true }), null)).toBe(false);
+    expect(chatKey(key("c", { metaKey: true }), null)).toBe(false);
+    expect(chatKey(key("c", { repeat: true }), null)).toBe(false);
+    expect(chatKey(key("c", { defaultPrevented: true }), null)).toBe(false);
+    // A key push-to-talk holds stays push-to-talk.
+    expect(chatKey(key("c"), "KeyC")).toBe(false);
+    expect(chatKey(key("k"), null)).toBe(false);
+  });
+
+  it("leaves the composer with Esc only while it is empty", () => {
+    expect(composerEscape(key("Escape"), { empty: true })).toBe(true);
+    expect(composerEscape(key("Escape"), { empty: false })).toBe(false);
+    expect(composerEscape(key("Escape"), null)).toBe(false);
+    // The composer closed its reply or note with it first.
+    expect(
+      composerEscape(key("Escape", { defaultPrevented: true }), {
+        empty: true,
+      }),
+    ).toBe(false);
+    expect(
+      composerEscape(key("Escape", { shiftKey: true }), { empty: true }),
+    ).toBe(false);
   });
 });

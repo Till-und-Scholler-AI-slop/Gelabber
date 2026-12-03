@@ -3,7 +3,14 @@
 // of a new message over the stage while it is closed. Where the page has no
 // room for both, the chat takes the stage's place.
 
-import { useId, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -19,10 +26,14 @@ import { MemberPanelToggle } from "./MemberPanel.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import "./ui/ui.css";
 import { useVoiceChat, type VoiceChatView } from "./useVoiceChat.ts";
+import { useMediaSettings } from "../voice/settings.ts";
+import { modalOpen, typingIn } from "../voice/stage.ts";
 import {
   CHAT_MIN,
   chatDragWidth,
   chatEdgeKey,
+  chatKey,
+  composerEscape,
   setVoiceChatWidth,
 } from "./voiceChatState.ts";
 
@@ -50,6 +61,24 @@ export function VoiceChatFrame({
 }) {
   const view = useVoiceChat(channelId, wanted);
   const panel = view.layout.mode === "panel";
+  // C shows and hides the chat, in Kino too (design review F8).
+  const onChatKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    const settings = useMediaSettings.getState();
+    if (
+      !chatKey(event, settings.voiceInput === "ptt" ? settings.pttKey : null) ||
+      typingIn(event.target) ||
+      modalOpen() ||
+      document.fullscreenElement
+    )
+      return;
+    event.preventDefault();
+    view.setShown(!view.shown);
+  });
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => onChatKey(event);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const beside = !view.shown ? "" : panel ? "is-covered" : "is-beside-chat";
   return (
     <>
@@ -95,6 +124,7 @@ function VoiceChatToggle({
       aria-pressed={view.shown}
       aria-label={t("chat.title")}
       aria-describedby={view.shown ? undefined : badgeId}
+      aria-keyshortcuts="C"
       title={view.shown ? t("chat.hide") : t("chat.show")}
       onClick={() => view.setShown(!view.shown)}
     >
@@ -139,6 +169,29 @@ function VoiceChatColumn({
         className={`voice-chat-column is-${layout.mode}`}
         aria-label={t("chat.region", { channel: channelName })}
         style={layout.mode === "column" ? { width: layout.chat } : undefined}
+        onKeyDown={(event) => {
+          // Esc in the empty composer: back to the stage (design review F8).
+          // Covering it, the chat closes; beside it, the focus goes to the
+          // chat's button there.
+          const field = event.target;
+          const composer =
+            field instanceof HTMLTextAreaElement
+              ? field.closest(".lr-composer")
+              : null;
+          const state = composer && {
+            empty:
+              field instanceof HTMLTextAreaElement &&
+              field.value === "" &&
+              composer.querySelector(".lr-composer-attachment") === null,
+          };
+          if (!composerEscape(event.nativeEvent, state)) return;
+          event.preventDefault();
+          if (layout.mode === "panel") view.setShown(false);
+          else
+            document
+              .querySelector<HTMLElement>(".voice-chat-toggle")
+              ?.focus({ preventScroll: true });
+        }}
       >
         {children}
       </aside>

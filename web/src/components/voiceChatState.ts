@@ -221,6 +221,44 @@ export function takeVoiceChatAsk(channelId: string): boolean {
   return true;
 }
 
+type ChatKeyEvent = Pick<
+  KeyboardEvent,
+  | "key"
+  | "code"
+  | "ctrlKey"
+  | "metaKey"
+  | "altKey"
+  | "shiftKey"
+  | "repeat"
+  | "defaultPrevented"
+> & { isComposing?: boolean };
+
+const plainKey = (event: ChatKeyEvent): boolean =>
+  !event.defaultPrevented &&
+  !event.isComposing &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !event.altKey &&
+  !event.shiftKey;
+
+/** C shows or hides the chat on a voice channel's page, as K does Kino
+ * (design review F8). Keys with Strg, Alt or ⌘ stay the shell's, and so
+ * does a key push-to-talk holds. Text fields and open dialogs are the
+ * caller's to check. */
+export function chatKey(event: ChatKeyEvent, pttKey: string | null): boolean {
+  if (!plainKey(event) || event.repeat || event.code === pttKey) return false;
+  return event.key.toLowerCase() === "c";
+}
+
+/** Esc in the chat's empty composer: the way back to the stage. A draft,
+ * a file or a reply the composer closes first keep it. */
+export function composerEscape(
+  event: ChatKeyEvent,
+  composer: { empty: boolean } | null,
+): boolean {
+  return event.key === "Escape" && plainKey(event) && Boolean(composer?.empty);
+}
+
 /** What a key does on the chat's edge (the WAI-ARIA window splitter): the
  * new width, "close", or null for a key it leaves alone. The edge is the
  * chat's left one, so Left widens it. */

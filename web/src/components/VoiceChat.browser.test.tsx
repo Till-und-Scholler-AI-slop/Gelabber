@@ -110,6 +110,10 @@ function Workspace({
                   {actions}
                 </header>
                 <p>Nachrichten</p>
+                {/* As Composer.tsx. */}
+                <form className="lr-composer">
+                  <textarea aria-label="Nachricht an Lobby" />
+                </form>
               </>
             )}
           />
@@ -313,7 +317,7 @@ describe("the chat of a voice channel (GEL-211)", () => {
     // Only the tooltip is left to describe it.
     await expect
       .element(toggle())
-      .toHaveAccessibleDescription("Chat ausblenden");
+      .toHaveAccessibleDescription("Chat ausblenden (C)");
     await expect
       .element(
         page.getByRole("img", { name: "2 ungelesene Benachrichtigungen" }),
@@ -434,6 +438,56 @@ describe("the chat of a voice channel (GEL-211)", () => {
     );
     await expect.element(page.getByText("Kino")).not.toBeInTheDocument();
     await expect.element(chat()).toBeVisible();
+  });
+
+  // Design review F8: a key to the chat and Esc back out of it.
+  it("shows and hides with C, but not while typing", async () => {
+    await render(<Workspace />);
+    await expect.element(toggle()).toHaveAttribute("aria-keyshortcuts", "C");
+    await userEvent.keyboard("c");
+    await expect.element(chat()).toBeVisible();
+    const composer = page.getByRole("textbox", { name: "Nachricht an Lobby" });
+    await userEvent.type(composer, "ciao");
+    await expect.element(composer).toHaveValue("ciao");
+    await expect.element(chat()).toBeVisible();
+    (document.activeElement as HTMLElement).blur();
+    await userEvent.keyboard("c");
+    await expect.element(chat()).not.toBeInTheDocument();
+  });
+
+  it("leaves Kino with C, onto the open chat", async () => {
+    await render(<Workspace kino />);
+    await expect.element(page.getByText("Kino")).toBeVisible();
+    await userEvent.keyboard("c");
+    await expect.element(page.getByText("Kino")).not.toBeInTheDocument();
+    await expect.element(chat()).toBeVisible();
+  });
+
+  it("hands Esc from the empty composer to the chat's button", async () => {
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    const composer = page.getByRole("textbox", { name: "Nachricht an Lobby" });
+    await userEvent.type(composer, "Hallo");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(composer).toHaveFocus();
+    await userEvent.clear(composer);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(toggle()).toHaveFocus();
+    // Beside the stage the chat stays open.
+    await expect.element(chat()).toBeVisible();
+  });
+
+  it("closes from the empty composer with Esc where it covers the stage", async () => {
+    await page.viewport(700, 800);
+    await render(<Workspace narrow />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await userEvent.click(
+      page.getByRole("textbox", { name: "Nachricht an Lobby" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(toggle()).toHaveFocus();
   });
 
   it("makes way in Kino", async () => {

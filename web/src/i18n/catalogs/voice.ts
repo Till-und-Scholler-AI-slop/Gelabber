@@ -243,8 +243,8 @@ export const voice = defineCatalog(
     "strip.watching": "Schaut zu",
 
     "chat.title": "Chat",
-    "chat.show": "Chat einblenden",
-    "chat.hide": "Chat ausblenden",
+    "chat.show": "Chat einblenden (C)",
+    "chat.hide": "Chat ausblenden (C)",
     "chat.close": "Chat schließen",
     "chat.region": "Chat von {channel}",
     "chat.edgeLabel": "Breite des Chats",
@@ -485,8 +485,8 @@ export const voice = defineCatalog(
     "strip.watching": "Watching",
 
     "chat.title": "Chat",
-    "chat.show": "Show chat",
-    "chat.hide": "Hide chat",
+    "chat.show": "Show chat (C)",
+    "chat.hide": "Hide chat (C)",
     "chat.close": "Close chat",
     "chat.region": "Chat of {channel}",
     "chat.edgeLabel": "Chat width",
