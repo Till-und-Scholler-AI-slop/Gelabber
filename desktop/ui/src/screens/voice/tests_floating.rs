@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Rect, pos2};
+use egui::{Rect, pos2, vec2};
 use egui_kittest::kittest::Queryable;
 use gelabber_call::{Call, CallState, VideoKey};
 use gelabber_client::State;
@@ -16,7 +16,8 @@ use crate::screens::settings::prefs;
 use crate::screens::voice::floating::{self, Corner};
 use crate::screens::voice::session::{self, Room};
 use crate::screens::voice::stage::{Kind, PicId};
-use crate::screens::voice::window;
+use crate::screens::voice::video::{self, Fit};
+use crate::screens::voice::{tile, window};
 
 const VIEW: &str = "Live in der schwebenden Ansicht";
 const BACK: &str = "Zurück zum Anruf";
@@ -37,7 +38,17 @@ struct Scene {
     pinned: Option<PicId>,
     /// The page's composer, where it has one.
     composer: Option<Rect>,
+    /// The overview's card of Jonas's Live, where the page has one.
+    card: Option<Rect>,
+    /// The stage's tile of Jonas's Live, on the call's page.
+    stage_tile: Option<Rect>,
+    /// Whether the shell gets as far as the view (Kino returns before it).
+    reached: bool,
 }
+
+/// Width, height and rate a key was asked for, as `Call::video_request`
+/// reports it.
+type Request = Option<(u32, u32, u32)>;
 
 struct Stage {
     h: H,
@@ -45,6 +56,9 @@ struct Stage {
     scene: Arc<Mutex<Scene>>,
     /// Where the view sent the app.
     went: Arc<Mutex<Option<String>>>,
+    /// What the call was asked for Jonas's Live once the page had drawn
+    /// and the view had not yet, pass by pass.
+    heard: Arc<Mutex<Vec<Request>>>,
     _config: TempConfig,
 }
 
@@ -52,6 +66,12 @@ impl Stage {
     fn set(&mut self, change: impl FnOnce(&mut Scene)) {
         change(&mut self.scene.lock().unwrap());
         self.h.run_steps(4);
+    }
+
+    /// One pass after `change`.
+    fn pass(&mut self, change: impl FnOnce(&mut Scene)) {
+        change(&mut self.scene.lock().unwrap());
+        self.h.step();
     }
 
     fn shown(&self) -> bool {
@@ -83,22 +103,41 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         on_call_page: false,
         pinned: None,
         composer: None,
+        card: None,
+        stage_tile: None,
+        reached: true,
     }));
     let went = Arc::new(Mutex::new(None));
-    let (drawn, sent) = (scene.clone(), went.clone());
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (drawn, sent, asked) = (scene.clone(), went.clone(), heard.clone());
     let mut h = harness(client, call.clone(), move |ui, app| {
         let scene = drawn.lock().unwrap().clone();
         if let Some(composer) = scene.composer {
             crate::toasts::set_anchor(ui.ctx(), composer);
         }
-        floating::draw(
-            ui,
-            app,
-            &scene.room,
-            scene.on_call_page,
-            scene.pinned,
-            page(),
-        );
+        // The page draws before the view, as in the shell.
+        let key = VideoKey::live(JONAS);
+        if let Some(card) = scene.card {
+            // The overview's card (`shell/overview.rs`).
+            video::request_fit(ui, app.call, key, card, None, Fit::Cover, 15);
+        }
+        if let Some(rect) = scene.stage_tile {
+            let pic = floating::lives(&scene.room).remove(0);
+            let person = scene.room.person(pic.id.user);
+            let place = tile::Place::Grid;
+            tile::picture(ui, app, rect, &pic, person, place, false, false, 1.0, None);
+        }
+        asked.lock().unwrap().push(app.call.video_request(key));
+        if scene.reached {
+            floating::draw(
+                ui,
+                app,
+                &scene.room,
+                scene.on_call_page,
+                scene.pinned,
+                page(),
+            );
+        }
         // The harness starts each pass at "/".
         let path = app.nav.location().path.clone();
         if path != "/" {
@@ -111,6 +150,7 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         call,
         scene,
         went,
+        heard,
         _config: config,
     }
 }
@@ -135,6 +175,11 @@ fn own_live(call: &mut CallState, s: &mut State) {
         .entry(SOFA)
         .or_default()
         .push(LENA);
+}
+
+/// Where the stage has Jonas's Live on the call's page.
+fn stage_tile() -> Rect {
+    Rect::from_min_size(pos2(304.0, 68.0), vec2(960.0, 540.0))
 }
 
 fn room(call: &CallState, s: &State) -> Room {
@@ -216,6 +261,75 @@ fn the_watched_live_floats_off_the_calls_page() {
     assert!(!stage.shown());
     assert!(stage.h.query_by_label(BACK).is_none());
     assert!(stage.h.query_by_label("Jonas — Live").is_none());
+}
+
+/// The view asks for its Live alone. The overview's card of the same
+/// Live, drawn before the view each pass, would ask too, and a key has
+/// one request: two asks a pass for as long as both show. That holds for
+/// a card as large as the view's picture as well, whose ask differs in
+/// its rate only.
+#[test]
+fn the_view_beside_a_card_of_its_live_keeps_one_request() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-card", call, &s);
+    let key = VideoKey::live(JONAS);
+    for size in [vec2(320.0, 180.0), vec2(352.0, 198.0)] {
+        stage.set(|scene| scene.card = Some(Rect::from_min_size(pos2(320.0, 100.0), size)));
+        stage.heard.lock().unwrap().clear();
+        stage.h.run_steps(3);
+        assert_eq!(
+            *stage.heard.lock().unwrap(),
+            [Some((352, 198, 30)); 3],
+            "what the card of {size} left of the view's request"
+        );
+        assert_eq!(stage.call.video_request(key), Some((352, 198, 30)));
+    }
+    // A draft so tall that the view is its bar alone: the card has the
+    // request in that pass.
+    let tall = Rect::from_min_max(pos2(288.0, 119.0), pos2(1280.0, 744.0));
+    stage.pass(|scene| scene.composer = Some(tall));
+    assert!(stage.shown());
+    assert!(stage.h.query_by_label("Jonas — Live").is_none());
+    assert_eq!(stage.call.video_request(key), Some((352, 198, 15)));
+}
+
+/// Back on the call's page the stage's tile has its own size asked for in
+/// its first pass. The view, drawn after the page, held the request until
+/// then.
+#[test]
+fn the_stage_after_the_view_asks_for_its_own_size_at_once() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-then-stage", call, &s);
+    let key = VideoKey::live(JONAS);
+    assert_eq!(stage.call.video_request(key), Some((352, 198, 30)));
+    stage.pass(|scene| {
+        scene.on_call_page = true;
+        scene.stage_tile = Some(stage_tile());
+    });
+    assert!(!stage.shown());
+    assert_eq!(stage.call.video_request(key), Some((960, 540, 30)));
+}
+
+/// Kino returns before the shell gets to the view. A view that is no
+/// longer drawn holds no request back either: the tile gives way in the
+/// pass after the view's last, and asks in the next.
+#[test]
+fn a_view_the_shell_no_longer_draws_holds_no_request_back() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-then-kino", call, &s);
+    stage.pass(|scene| {
+        scene.reached = false;
+        scene.stage_tile = Some(stage_tile());
+    });
+    stage.h.step();
+    let key = VideoKey::live(JONAS);
+    assert_eq!(stage.call.video_request(key), Some((960, 540, 30)));
+    // Reached again, the view does not bring back what the tile wanted
+    // when it gave way.
+    let small = Rect::from_min_size(pos2(304.0, 68.0), vec2(480.0, 270.0));
+    stage.pass(|scene| scene.stage_tile = Some(small));
+    stage.pass(|scene| (scene.reached, scene.on_call_page) = (true, true));
+    assert_eq!(stage.call.video_request(key), Some((480, 270, 30)));
 }
 
 /// A call without a Live that plays here has no view: a Live nobody

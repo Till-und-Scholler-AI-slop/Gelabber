@@ -233,6 +233,7 @@ pub(super) fn draw(
     let Some(pic) = pic else {
         float.drag = None;
         store(&ctx, float);
+        video::unprefer(&ctx, app.call);
         return;
     };
     let at = Corner::parse(&prefs::get(&ctx).live_float_corner);
@@ -319,15 +320,18 @@ pub(super) fn draw(
                 pos2(inner.left(), bar.bottom() + PAD),
                 inner.max.max(pos2(inner.left(), bar.bottom() + PAD)),
             );
+            let key = pic.key.filter(|_| picture.height() >= 1.0);
+            // The page's tiles of this Live leave its request to the view.
+            match key {
+                Some(key) => video::prefer(ui.ctx(), key),
+                None => video::unprefer(ui.ctx(), app.call),
+            }
             if picture.height() < 1.0 {
                 return;
             }
             // Whose Live it is, for a screen reader (the web's `aria-label`).
             ui.interact(picture, id().with("picture"), Sense::hover())
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &pic.label));
-            if let Some(key) = pic.key {
-                video::prefer(ui, key, picture);
-            }
             let mut tile_ui = ui.new_child(UiBuilder::new().max_rect(picture));
             let out = tile::picture(
                 &mut tile_ui,
