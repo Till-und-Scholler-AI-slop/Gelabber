@@ -2306,7 +2306,9 @@ button.lr-preview-video:focus-visible .lr-preview-play {
   position: absolute;
   left: 0;
   bottom: calc(100% + 8px);
-  z-index: 20;
+  /* Over the floating view (floating.css `.live-float-area`), which may sit
+     in the corner above the composer. */
+  z-index: 40;
   display: flex;
   flex-direction: column;
   min-width: 200px;

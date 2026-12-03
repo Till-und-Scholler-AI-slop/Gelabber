@@ -89,6 +89,7 @@ function Shell({
   jump = false,
   toasts = 0,
   messageToast = false,
+  attachMenu = false,
 }: {
   shownChannel: string | null;
   composer?: number | null;
@@ -98,6 +99,8 @@ function Shell({
   toasts?: number;
   /** A new message's toast at the top. */
   messageToast?: boolean;
+  /** The paperclip's menu open above the composer, as on a touch screen. */
+  attachMenu?: boolean;
 }) {
   shown.set(shownChannel);
   return (
@@ -146,7 +149,23 @@ function Shell({
                     className="lr-composer"
                     data-testid="composer"
                     style={{ height: composer }}
-                  />
+                  >
+                    {attachMenu ? (
+                      <span className="lr-composer-attach">
+                        <div
+                          role="menu"
+                          aria-label="Anhängen"
+                          className="lr-composer-attach-menu"
+                        >
+                          {["Fotos & Videos", "Kamera", "Datei"].map((name) => (
+                            <button key={name} type="button" role="menuitem">
+                              {name}
+                            </button>
+                          ))}
+                        </div>
+                      </span>
+                    ) : null}
+                  </form>
                 </>
               )}
             </main>
@@ -607,6 +626,26 @@ describe("the floating view's place", () => {
       .toBe(box("message-toasts").bottom + 12);
     expect(apart(viewBox(), box("message-toast"))).toBe(true);
     expectInRoom();
+  });
+
+  it("lets the paperclip's menu open over it", async () => {
+    watchingJonas();
+    useFloatingLive.setState({ corner: "bottom-left" });
+    await render(<Shell shownChannel="plaudern" attachMenu />);
+    await expect.element(view()).toBeVisible();
+    const items = page.getByRole("menuitem").elements();
+    expect(items).toHaveLength(3);
+    // The view's corner is where the menu opens: each item it would cover
+    // is pressed, not the view.
+    expect(
+      items.some((item) => !apart(item.getBoundingClientRect(), viewBox())),
+    ).toBe(true);
+    for (const item of items) {
+      const at = item.getBoundingClientRect();
+      expect(
+        document.elementFromPoint(at.left + 12, at.top + at.height / 2),
+      ).toBe(item);
+    }
   });
 
   it("leaves the jump to the newest message the width beside it", async () => {
