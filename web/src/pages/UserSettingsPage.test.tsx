@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({
   params: { area: "darstellung" },
   feedback: undefined as { enabled: boolean; unread: number } | undefined,
+  narrow: false,
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
@@ -14,6 +15,9 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
   useParams: () => fixture.params,
   useRouter: () => ({}),
+}));
+vi.mock("../components/useMediaQuery.ts", () => ({
+  useMediaQuery: () => fixture.narrow,
 }));
 // The areas' own content has its own tests; here only the frame counts.
 vi.mock("../theme/ThemesPanel.tsx", () => ({ ThemesPanel: () => null }));
@@ -36,7 +40,11 @@ vi.mock("../messages/notificationPrivacy.ts", () => ({
 
 import { setLocale } from "../i18n/locale.ts";
 import { SettingsAreaPart } from "./settingsAreaPart.ts";
-import { SettingsSidebar, UserSettingsPage } from "./UserSettingsPage.tsx";
+import {
+  SettingsListPage,
+  SettingsSidebar,
+  UserSettingsPage,
+} from "./UserSettingsPage.tsx";
 
 const page = () => renderToStaticMarkup(<UserSettingsPage />);
 
@@ -46,6 +54,23 @@ describe("user settings page", () => {
   beforeEach(() => {
     fixture.params = { area: "darstellung" };
     fixture.feedback = undefined;
+    fixture.narrow = false;
+  });
+
+  it("offers a way out at the end of the header", () => {
+    const close = /<\/h1>(<button[^>]*>)/.exec(page())?.[1];
+    expect(close).toContain('aria-label="Einstellungen schließen"');
+    expect(close).toContain('aria-keyshortcuts="Escape"');
+  });
+
+  it("the phone's list screen has the same way out", () => {
+    fixture.narrow = true;
+    const list = renderToStaticMarkup(<SettingsListPage />);
+    expect(list).toContain('aria-label="Einstellungen schließen"');
+    expect(list).toContain(">Darstellung<");
+    const area = page();
+    expect(area).toContain('aria-label="Alle Einstellungen"');
+    expect(area).toContain('aria-label="Einstellungen schließen"');
   });
 
   it("titles the area with a heading that takes focus", () => {
@@ -89,6 +114,7 @@ describe("user settings page", () => {
     setLocale("en", { persist: false });
     try {
       const html = page();
+      expect(html).toContain('aria-label="Close settings"');
       expect(html).toContain('tabindex="-1">Appearance</h2>');
       expect(html).toContain(
         "<p>Language, colour scheme, text size and motion.</p>",

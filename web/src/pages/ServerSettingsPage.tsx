@@ -15,6 +15,7 @@ import {
   type RefObject,
 } from "react";
 
+import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { ApiError } from "../api/client.ts";
 import {
@@ -53,7 +54,7 @@ import {
 import { inviteUrl } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { inviteExpiry, inviteUses } from "../servers/inviteText.ts";
-import { useLastChannel } from "../servers/lastChannel.ts";
+import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import {
   useBans,
@@ -78,6 +79,8 @@ import {
   MemberRolePicker,
   RolesEditor,
 } from "./ServerRoles.tsx";
+import { SettingsCloseButton } from "./SettingsClose.tsx";
+import { serverSettingsFallback } from "./settingsClose.ts";
 import {
   dangerRows,
   serverSettingsSections,
@@ -251,6 +254,10 @@ function Settings({ server }: { server: ServerDetail }) {
   const [current, jump] = useCurrentSection(sections, scroller, nav);
   // Only read here: the queue in the section loads it, `jq` keeps it current.
   const { data: requestCount } = useJoinRequestCount(server.id, false);
+  const userId = useUserId();
+  const lastChannel = useLastChannel(
+    (s) => lastChannelsFor(s.byUser, userId)[server.id],
+  );
   return (
     <div className="settings-screen">
       <header className="lr-channel-header settings-header">
@@ -258,6 +265,9 @@ function Settings({ server }: { server: ServerDetail }) {
           {t("title")}
           <span className="settings-header-context"> · {server.name}</span>
         </h1>
+        <SettingsCloseButton
+          fallback={serverSettingsFallback(server.id, lastChannel)}
+        />
       </header>
       <div ref={scroller} className="settings-scroll">
         <nav
