@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -38,16 +38,32 @@ import {
   STAGE_MIN,
   askForVoiceChat,
   setVoiceChatKino,
+  useVoiceChatKinoLeave,
   useVoiceChatState,
 } from "./voiceChatState.ts";
+
+/** A stage in Kino that leaves it when the chat asks, as VoiceRoom.tsx. */
+function KinoStage() {
+  const [kino, setKino] = useState(true);
+  useEffect(() => {
+    if (!kino) return;
+    setVoiceChatKino(true);
+    return () => setVoiceChatKino(false);
+  }, [kino]);
+  useVoiceChatKinoLeave(() => setKino(false));
+  return kino ? <p>Kino</p> : null;
+}
 
 /** The workspace around a voice channel's page: the rail and the channel
  * list, and the member list where it stands beside the page. */
 function Workspace({
   members = true,
   narrow = false,
+  kino = false,
 }: {
   members?: boolean;
+  /** The stage starts in Kino. */
+  kino?: boolean;
   /** A window whose channel list and member list are drawers. */
   narrow?: boolean;
 }) {
@@ -97,6 +113,7 @@ function Workspace({
               </>
             )}
           />
+          {kino ? <KinoStage /> : null}
           {beside ? (
             <aside
               aria-label="Mitglieder"
@@ -404,6 +421,18 @@ describe("the chat of a voice channel (GEL-211)", () => {
   it("opens when a toast or a notification asked for it", async () => {
     askForVoiceChat("lobby");
     await render(<Workspace />);
+    await expect.element(chat()).toBeVisible();
+  });
+
+  // Design review F4: in Kino the preview's click opens the chat too.
+  it("leaves Kino from the preview, onto the open chat", async () => {
+    await render(<Workspace kino />);
+    await expect.element(page.getByText("Kino")).toBeVisible();
+    showPreview("Wer kommt mit?");
+    await userEvent.click(
+      page.getByRole("button", { name: "Chat öffnen: Ada: Wer kommt mit?" }),
+    );
+    await expect.element(page.getByText("Kino")).not.toBeInTheDocument();
     await expect.element(chat()).toBeVisible();
   });
 

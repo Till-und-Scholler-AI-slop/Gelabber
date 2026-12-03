@@ -13,6 +13,7 @@ import { usePageWidth, usePageWidths } from "./sidebarWidths.ts";
 import {
   CHAT_DEFAULT,
   chatShown,
+  leaveVoiceChatKino,
   setVoiceChatPage,
   setVoiceChatShown,
   takeVoiceChatAsk,
@@ -91,6 +92,8 @@ export function useVoiceChat(
     layout,
     shown,
     setShown: (next) => {
+      // In Kino the chat waits for the stage to come back from it.
+      if (next) leaveVoiceChatKino();
       resetMemberPanelOverChat();
       setVoiceChatShown(channelId, next ? opening : mode, next);
     },

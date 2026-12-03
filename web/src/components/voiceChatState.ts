@@ -4,6 +4,7 @@
 // a new message over the stage while the chat is closed is a toast
 // (messages/toasts.ts `stage`).
 
+import { useEffect, useEffectEvent, useRef } from "react";
 import { create } from "zustand";
 
 import { dismissStageToasts } from "../messages/toasts.ts";
@@ -35,6 +36,8 @@ type ChatState = {
   panel: string | null;
   /** Kino hides everything but the stage. */
   kino: boolean;
+  /** How often the chat asked Kino to end: the stage owns Kino. */
+  kinoLeaves: number;
   /** The voice channel on the page, and whether its chat shows. */
   page: { channelId: string; shown: boolean } | null;
   /** A voice channel whose chat was asked for before its page was there
@@ -75,6 +78,7 @@ export const useVoiceChatState = create<ChatState>(() => ({
   width: loadWidth(),
   panel: null,
   kino: false,
+  kinoLeaves: 0,
   page: null,
   asked: null,
 }));
@@ -132,6 +136,27 @@ export function setVoiceChatWidth(width: number | null): void {
 export function setVoiceChatKino(kino: boolean): void {
   if (useVoiceChatState.getState().kino !== kino)
     useVoiceChatState.setState({ kino });
+}
+
+/** Opening the chat in Kino ends Kino (design review F4): the stage that
+ * owns it hears this through `useVoiceChatKinoLeave`. */
+export function leaveVoiceChatKino(): void {
+  if (useVoiceChatState.getState().kino)
+    useVoiceChatState.setState((state) => ({
+      kinoLeaves: state.kinoLeaves + 1,
+    }));
+}
+
+/** The stage leaves Kino when the chat asks it to. */
+export function useVoiceChatKinoLeave(leave: () => void): void {
+  const leaves = useVoiceChatState((state) => state.kinoLeaves);
+  const seen = useRef(leaves);
+  const onLeave = useEffectEvent(leave);
+  useEffect(() => {
+    if (seen.current === leaves) return;
+    seen.current = leaves;
+    onLeave();
+  }, [leaves]);
 }
 
 /** The voice channel's page says it is there and whether its chat shows;

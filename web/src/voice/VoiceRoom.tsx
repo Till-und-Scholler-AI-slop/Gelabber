@@ -45,7 +45,10 @@ import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { setMemberPanelVideo } from "../components/memberPanelState.ts";
-import { setVoiceChatKino } from "../components/voiceChatState.ts";
+import {
+  setVoiceChatKino,
+  useVoiceChatKinoLeave,
+} from "../components/voiceChatState.ts";
 import { useSession } from "../auth/session.ts";
 import {
   toggleDeafen,
@@ -307,6 +310,12 @@ export function VoiceRoom({
       Boolean(stageRef.current?.closest(".voice-room")?.contains(active));
     setKino(false);
   };
+  // The chat opened in Kino (its preview, C): the stage comes back, and
+  // the focus stays with the chat.
+  useVoiceChatKinoLeave(() => {
+    refocus.current = false;
+    setKino(false);
+  });
   const onKinoKey = useEffectEvent((event: KeyboardEvent) => {
     const settings = useMediaSettings.getState();
     const action = kinoKey(
