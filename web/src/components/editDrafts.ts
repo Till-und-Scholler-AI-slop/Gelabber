@@ -5,12 +5,19 @@
 import { create } from "zustand";
 
 import { scopeGeneration } from "../auth/scope.ts";
+import { fromWire, type MentionMember } from "../messages/mentions.ts";
+import { asGif, type Message } from "../messages/types.ts";
 
 type EditDraftState = {
   byMessage: Record<string, { channelId: string; text: string }>;
+  /** The message whose editor takes the keyboard when it is next drawn. */
+  focus: string | null;
 };
 
-export const useEditDrafts = create<EditDraftState>(() => ({ byMessage: {} }));
+export const useEditDrafts = create<EditDraftState>(() => ({
+  byMessage: {},
+  focus: null,
+}));
 
 /** The text of the message's open edit; undefined while it is not edited. */
 export function useEditDraft(messageId: string): string | undefined {
@@ -27,8 +34,57 @@ export function setEditDraft(
     const byMessage = { ...state.byMessage };
     if (text === null) delete byMessage[messageId];
     else byMessage[messageId] = { channelId, text };
-    return { byMessage };
+    const closed = text === null && state.focus === messageId;
+    return { byMessage, focus: closed ? null : state.focus };
   });
+}
+
+/** The newest message `meId` may edit: own, sent, not a GIF. */
+export function lastEditable(
+  items: readonly Message[],
+  meId: string | undefined,
+): Message | undefined {
+  return items.findLast(
+    (message) =>
+      message.author.id === meId &&
+      !message.id.startsWith("tmp:") &&
+      !asGif(message.gif),
+  );
+}
+
+/** Opens the message's edit from outside its row and gives it the keyboard.
+ *  An edit that is already open keeps its text. */
+export function openEdit(
+  channelId: string,
+  messageId: string,
+  text: string,
+): void {
+  useEditDrafts.setState((state) => ({
+    byMessage: { [messageId]: { channelId, text }, ...state.byMessage },
+    focus: messageId,
+  }));
+}
+
+/** True once after `openEdit(…, messageId, …)`: the row's editor takes the
+ *  keyboard. */
+export function takeEditFocus(messageId: string): boolean {
+  if (useEditDrafts.getState().focus !== messageId) return false;
+  useEditDrafts.setState({ focus: null });
+  return true;
+}
+
+/** Opens the edit of the last message `meId` may edit, its mentions readable;
+ *  returns its id, or null when there is none. */
+export function editLast(
+  channelId: string,
+  items: readonly Message[],
+  meId: string | undefined,
+  members: readonly MentionMember[],
+): string | null {
+  const message = lastEditable(items, meId);
+  if (!message) return null;
+  openEdit(channelId, message.id, fromWire(message.content, members));
+  return message.id;
 }
 
 /** The conversation was left: its open edits close. */
@@ -39,12 +95,16 @@ export function clearEditDrafts(channelId: string): void {
         ([, draft]) => draft.channelId !== channelId,
       ),
     ),
+    focus:
+      state.focus && state.byMessage[state.focus]?.channelId === channelId
+        ? null
+        : state.focus,
   }));
 }
 
 /** Account switch: an open edit must not follow into another account. */
 export function resetEditDrafts(): void {
-  useEditDrafts.setState({ byMessage: {} });
+  useEditDrafts.setState({ byMessage: {}, focus: null });
 }
 
 type EditMutation = {
