@@ -136,6 +136,34 @@ fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
     scored.into_iter().take(50).map(|(_, _, e)| e).collect()
 }
 
+/// An entry's row in the picker.
+fn row_of(e: &Entry, theme: &Theme) -> Row {
+    Row {
+        label: if e.kind == Kind::Text {
+            format!("#{}", e.label)
+        } else {
+            e.label.clone()
+        },
+        detail: Some(e.detail.clone()),
+        icon: match (e.kind, e.target) {
+            (Kind::Dm, _) => RowIcon::Avatar {
+                name: e.label.clone(),
+                url: e.avatar.clone(),
+            },
+            (Kind::Server, Target::Server(id)) => RowIcon::Tile {
+                initials: tile_initials(&e.label),
+                tint: theme.tile(tile_tone(&id.to_string())),
+                url: e.avatar.clone(),
+            },
+            (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
+            _ => RowIcon::Glyph(Icon::Hash),
+        },
+        // A voice channel's badge is that of its chat (GEL-211), as its
+        // row in the channel list shows it.
+        badge: e.badge,
+    }
+}
+
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     let ctx = ui.ctx().clone();
     let current = match app.nav.route() {
@@ -151,36 +179,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     }
     let ranked = rank(all, &s.picker.query);
     let theme = Theme::of(&ctx);
-    let rows: Vec<Row> = ranked
-        .iter()
-        .map(|e| Row {
-            label: if e.kind == Kind::Text {
-                format!("#{}", e.label)
-            } else {
-                e.label.clone()
-            },
-            detail: Some(e.detail.clone()),
-            icon: match (e.kind, e.target) {
-                (Kind::Dm, _) => RowIcon::Avatar {
-                    name: e.label.clone(),
-                    url: e.avatar.clone(),
-                },
-                (Kind::Server, Target::Server(id)) => RowIcon::Tile {
-                    initials: tile_initials(&e.label),
-                    tint: theme.tile(tile_tone(&id.to_string())),
-                    url: e.avatar.clone(),
-                },
-                (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
-                _ => RowIcon::Glyph(Icon::Hash),
-            },
-            // Voice rooms carry no unread mark.
-            badge: if e.kind == Kind::Voice {
-                Badge::default()
-            } else {
-                e.badge
-            },
-        })
-        .collect();
+    let rows: Vec<Row> = ranked.iter().map(|e| row_of(e, &theme)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
     let mut picked = None;
     let output = Modal::new("quick-switcher", shell::switcher_title()).show(
@@ -492,5 +491,29 @@ mod tests {
             "s",
         );
         assert_eq!(ranked[0].label, "spiele");
+    }
+
+    /// A voice channel's entry shows what is unread in its chat (GEL-211),
+    /// as its row in the channel list does.
+    #[test]
+    fn a_voice_channel_shows_its_chats_unread() {
+        let theme = Theme::dark();
+        for badge in [
+            Badge {
+                count: 0,
+                dot: true,
+            },
+            Badge {
+                count: 2,
+                dot: true,
+            },
+        ] {
+            let voice = Entry {
+                kind: Kind::Voice,
+                ..entry("wohnzimmer", badge.count, badge.dot)
+            };
+            let row = row_of(&voice, &theme);
+            assert_eq!((row.badge.count, row.badge.dot), (badge.count, badge.dot));
+        }
     }
 }
