@@ -1036,6 +1036,9 @@ fn streams_block(
                 painter.rect_filled(pic, corner(radius), Color32::BLACK);
                 let fit = voice::video::Fit::Cover;
                 voice::video::request_fit(ui, app.call, key, pic, Some(&frame), fit, 15);
+                if !st.own {
+                    voice::video::received(ui, pic);
+                }
                 voice::video::paint(ui, id.with("video"), pic, frame, fit, false, radius);
             }
             None => {
@@ -2249,6 +2252,68 @@ fn skeleton(ui: &Ui, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GEL-152: a Live watched in the call plays on its card too and keeps
+    /// the screen on there. The own screen is a preview, and the card of a
+    /// Live in another call shows the avatar.
+    #[test]
+    fn a_card_drawing_a_watched_live_keeps_the_screen_on() {
+        use crate::app::{Nav, Session};
+        use crate::platform::inhibit;
+        let owner = Uuid::from_u128(0x7c);
+        let key = VideoKey::live(owner);
+        for (what, own, here, kept) in [
+            ("someone's Live watched in this call", false, true, true),
+            ("the own screen", true, true, false),
+            ("a Live in another call", false, false, false),
+        ] {
+            let client = gelabber_client::Client::new("http://127.0.0.1:9").expect("client");
+            let call = gelabber_call::Call::new(client.clone());
+            call.show_frame(key, voice::video::tests::solid(64, 36, 128, 128, 128, 1));
+            let images = crate::images::Images::new(client.clone());
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            crate::theme::set(&ctx, Theme::dark());
+            let stream = Stream {
+                owner,
+                channel: Uuid::from_u128(0x20),
+                channel_name: "Sofa".into(),
+                name: "Jonas".into(),
+                avatar: None,
+                own,
+                here,
+                allowed: true,
+                viewers: 1,
+                key: Some(key),
+            };
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut nav = Nav::new("/");
+                let mut session = Session::new();
+                let mut toasts = crate::toasts::Toasts::default();
+                let mut app = AppCtx {
+                    client: &client,
+                    call: &call,
+                    images: &images,
+                    nav: &mut nav,
+                    session: &mut session,
+                    account_mail: None,
+                    toasts: &mut toasts,
+                    public_pages: None,
+                };
+                let theme = Theme::of(ui.ctx());
+                streams_block(
+                    ui,
+                    &mut app,
+                    &theme,
+                    Uuid::from_u128(0x10),
+                    (24.0, 24.0, 600.0),
+                    std::slice::from_ref(&stream),
+                );
+            });
+            out.textures_delta.clear();
+            assert_eq!(inhibit::watching(&ctx).last().is_some(), kept, "{what}");
+        }
+    }
 
     #[test]
     fn calls_put_the_own_first_then_the_fullest_then_the_sidebar() {

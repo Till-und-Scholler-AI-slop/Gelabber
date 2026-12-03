@@ -334,6 +334,10 @@ crate::strings! {
     tile_close_window = "Fenster schließen" | "Close window";
     tile_own_window = "Eigenes Fenster" | "Own window";
     tile_more_actions = "Weitere Aktionen" | "More actions";
+    // What the desktop says keeps the screen on (KDE's battery applet,
+    // `gnome-session-inhibit --list`).
+    screen_awake_reason = "Ein Live oder eine Kamera wird angesehen."
+        | "A Live or a camera is being watched.";
     notice_sound_failed = "Der Live-Ton konnte nicht aufgenommen werden. Das Video läuft weiter."
         | "The Live audio could not be captured. The video keeps going.";
     notice_sound_all_apps = "Dein Stream sendet den Ton aller Anwendungen außer Gelabber."

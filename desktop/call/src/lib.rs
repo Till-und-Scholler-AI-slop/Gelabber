@@ -837,6 +837,12 @@ impl Call {
         self.inner.write(|s| s.mic_silent_dismissed = s.mic_silent);
     }
 
+    /// Tests: a picture of `key`, as its sink delivers one.
+    #[cfg(feature = "testing")]
+    pub fn show_frame(&self, key: VideoKey, frame: Frame) {
+        self.inner.frames.lock().insert(key, Arc::new(frame));
+    }
+
     /// Tests: from here on a join is counted ([`Self::join_attempts`],
     /// [`Self::last_join`]) and starts nothing: no seat, no media. For
     /// interface tests of a signed-in app. There a join starts the media

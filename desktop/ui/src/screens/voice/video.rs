@@ -537,6 +537,15 @@ pub fn paint(
         .add(egui_wgpu::Callback::new_paint_callback(rect, draw));
 }
 
+/// `tile` shows a picture received from someone else in this pass: the
+/// screen stays on while it does (GEL-152). Not for the own camera or Live,
+/// which are previews, and not for a tile scrolled out of sight.
+pub fn received(ui: &Ui, tile: Rect) {
+    if ui.is_rect_visible(tile) {
+        crate::platform::inhibit::picture_shown(ui.ctx());
+    }
+}
+
 /// The size each key was last asked for, when (`input.time`), and for a
 /// cover tile whether the picture counted as wider than it.
 #[derive(Clone, Default)]
@@ -684,7 +693,7 @@ pub fn drawn_rect(tile: Rect, frame: &Frame, fit: Fit) -> Rect {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use egui::pos2;
 
