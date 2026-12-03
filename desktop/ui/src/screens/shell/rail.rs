@@ -394,11 +394,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     pos2(area.left() + 10.0, area.top() + LIST_PAD + ROW * i as f32),
                     Vec2::splat(TILE),
                 );
+                let item = Id::unique(("rail-server", *id));
                 if reveal == Some(i) {
-                    ui.scroll_to_rect(tile, Some(egui::Align::Center));
+                    // With reduced motion the list is there at once (the
+                    // web's `behavior: "auto"`); egui glides by default.
+                    let glide = if crate::screens::settings::prefs::get(ui.ctx()).reduced_motion {
+                        egui::style::ScrollAnimation::none()
+                    } else {
+                        ui.style().scroll_animation
+                    };
+                    ui.scroll_to_rect_animation(tile, Some(egui::Align::Center), glide);
+                    // The pill goes once this tile is in view, and the
+                    // focus it had would go with it: it comes here.
+                    ui.memory_mut(|m| m.request_focus(item));
                 }
                 let is_active = active == Some(*id);
-                let item = Id::unique(("rail-server", *id));
                 let stop = roved.is_stop(i, 0) || ui.memory(|m| m.has_focus(item));
                 let response = common::click_stop(ui, tile, item, stop);
                 if roved.has_focus_within(i)
@@ -410,9 +420,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 }
                 // The names of channels and people: read for a server with
                 // a call, else when the tile is pointed at or focused, as
-                // the web's tile prefetches its server.
-                if server.marker.is_some() || response.hovered() || response.has_focus() {
-                    app.client.load_server_names(*id);
+                // the web's tile prefetches its server; pointed at, names
+                // that have grown old are read again.
+                let pointed = response.hovered() || response.has_focus();
+                if server.marker.is_some() || pointed {
+                    app.client.load_server_names(*id, pointed);
                 }
                 let summary = if badge.count > 0 {
                     Some(if badge.count > 99 {
@@ -1348,6 +1360,63 @@ mod tests {
         wait_for_path(&mut h, &format!("/s/{EVENING}"));
     }
 
+    /// The app hears every listed server's Lives, for the marker. A notice
+    /// stays where it was before the rail followed them all: a Live on a
+    /// server that is neither open nor the call's marks its tile and raises
+    /// no toast; the open server's still does. (The system notification and
+    /// the cue come from the same queue: the client's test
+    /// `a_live_is_queued_only_on_the_open_or_last_server_and_the_calls`.)
+    #[test]
+    fn a_live_on_another_server_marks_its_tile_and_is_not_announced() {
+        use egui_kittest::kittest::By;
+        const HOME_VOICE: &str = "00000000-0000-4000-8000-0000000000c2";
+        let _config = TempConfig::new("rail-live-quiet");
+        let api = FakeApi::with_gateway(true, |method, path, _| two_servers(method, path));
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut h, "the other server's topic", |_| {
+            api.gateway.subscribed(EVENING, None)
+        });
+        // A call there: the app reads the server's names, and so knows all
+        // a notice of it would need.
+        api.gateway.push(roster(json!([
+            {"u": MIRA, "c": KINO}, {"u": JONAS, "c": KINO}
+        ])));
+        wait_for(&mut h, "the call on the tile", |h| {
+            about(h, "Spieleabend").as_deref()
+                == Some("Sprachkanal belegt. Kino: Jonas, Mira. Öffnet die Übersicht")
+        });
+        let goes_live = |server: &str, channel: &str| json!({"op": "sig", "t": "p", "s": server, "c": channel, "u": JONAS, "k": "s"});
+        // A toast says which server it is from: "Öffnen: Spieleabend, …".
+        let toast = |h: &Harness<'_>, server: &str| {
+            let from = format!("Öffnen: {server}, ");
+            h.query_all(
+                By::new()
+                    .predicate(move |n| n.label().is_some_and(|label| label.starts_with(&from))),
+            )
+            .next()
+            .map(|n| n.accesskit_node().label().unwrap_or_default())
+        };
+
+        api.gateway.push(goes_live(EVENING, KINO));
+        wait_for(&mut h, "the Live on the tile", |h| {
+            about(h, "Spieleabend").as_deref()
+                == Some("Live im Sprachkanal. Live · Kino: Jonas, Mira. Öffnet die Übersicht")
+        });
+        crate::app::testkit::wait_until_idle(&mut h);
+        assert_eq!(toast(&h, "Spieleabend"), None);
+
+        // The open server's Live is announced as before.
+        api.gateway.push(goes_live(HOME, HOME_VOICE));
+        wait_for(&mut h, "the open server's toast", |h| {
+            toast(h, "Wohnzimmer").is_some()
+        });
+        assert_eq!(
+            toast(&h, "Wohnzimmer").as_deref(),
+            Some("Öffnen: Wohnzimmer, Jemand ist live in Wohnzimmer.")
+        );
+        assert_eq!(toast(&h, "Spieleabend"), None);
+    }
+
     /// The tooltip has one line per call above the line that says where the
     /// tile leads: it grows by one line with each occupied channel.
     #[test]
@@ -1394,14 +1463,14 @@ mod tests {
         );
     }
 
-    /// A mention on a server that scrolled out of view shows as "Neue
-    /// Erwähnung" at that edge of the list, and a click scrolls there
-    /// (GEL-173).
-    #[test]
-    fn a_mention_out_of_view_shows_a_pill_that_scrolls_there() {
-        let _config = TempConfig::new("rail-mention-pill");
+    const BELOW: &str = "Neue Erwähnung weiter unten";
+    const ABOVE: &str = "Neue Erwähnung weiter oben";
+
+    /// "Server 00" to "Server 15", more than the rail shows at once, with a
+    /// mention on the first and on the last but one.
+    fn sixteen_servers() -> FakeApi {
         let id = |n: usize| format!("00000000-0000-4000-8000-0000000001{n:02}");
-        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+        FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/servers") => Some(Reply::json(json!(
                 (0..16)
                     .map(|n| server(&id(n), &format!("Server {n:02}")))
@@ -1428,10 +1497,17 @@ mod tests {
                     .to_vec()
             ))),
             _ => workspace(method, path),
-        });
+        })
+    }
+
+    /// A mention on a server that scrolled out of view shows as "Neue
+    /// Erwähnung" at that edge of the list, and a click scrolls there
+    /// (GEL-173).
+    #[test]
+    fn a_mention_out_of_view_shows_a_pill_that_scrolls_there() {
+        let _config = TempConfig::new("rail-mention-pill");
+        let api = sixteen_servers();
         let mut h = launcher(&api, "/d");
-        const BELOW: &str = "Neue Erwähnung weiter unten";
-        const ABOVE: &str = "Neue Erwähnung weiter oben";
         wait_for(&mut h, "the pill at the lower edge", |h| {
             pill(h, BELOW).is_some()
         });
@@ -1481,5 +1557,87 @@ mod tests {
         wait_for(&mut h, "the pill at the lower edge again", |h| {
             pill(h, BELOW).is_some() && pill(h, ABOVE).is_none()
         });
+    }
+
+    /// A pill used with the keyboard hands its focus to the server it
+    /// scrolls to: the pill goes once that tile is in view, and the focus
+    /// would go with it.
+    #[test]
+    fn the_focus_goes_from_the_pill_to_the_server_it_reveals() {
+        use crate::app::testkit::{focused_label, wait_until_idle};
+        let _config = TempConfig::new("rail-pill-focus");
+        let api = sixteen_servers();
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the pill at the lower edge", |h| {
+            pill(h, BELOW).is_some()
+        });
+        wait_until_idle(&mut h);
+        h.get_by_role_and_label(Role::Button, BELOW).focus();
+        wait_for(&mut h, "the focus on the pill", |h| {
+            focused_label(h).as_deref() == Some(BELOW)
+        });
+        h.key_press(egui::Key::Enter);
+        wait_for(&mut h, "the pill at the upper edge", |h| {
+            pill(h, ABOVE).is_some() && pill(h, BELOW).is_none()
+        });
+        wait_until_idle(&mut h);
+        assert_eq!(focused_label(&h).as_deref(), Some("Server 14"));
+    }
+
+    /// Clicks the pill `label` and says each place the list was at from
+    /// then until the pill at the other edge (`other`) shows and the app is
+    /// still: the top of a tile that is in the list before and after.
+    fn places_after_click(
+        h: &mut Harness<'static>,
+        label: &'static str,
+        other: &'static str,
+    ) -> Vec<f32> {
+        use crate::app::testkit::{click_now, wait_until, wait_until_idle};
+        fn place(h: &Harness<'_>) -> f32 {
+            tile_rect(h, "Server 08").expect("tile").top()
+        }
+        wait_until_idle(h);
+        let mut seen = vec![place(h)];
+        click_now(h, "the pill", |h| {
+            h.query_by_role_and_label(Role::Button, label).map(id_of)
+        });
+        wait_until(h, "the pill at the other edge", |h| {
+            let at = place(h);
+            if seen.last() != Some(&at) {
+                seen.push(at);
+            }
+            pill(h, other).is_some() && pill(h, label).is_none()
+        });
+        wait_until_idle(h);
+        let at = place(h);
+        if seen.last() != Some(&at) {
+            seen.push(at);
+        }
+        seen
+    }
+
+    /// The pill's scroll glides; with reduced motion the list is at its
+    /// place in one step. The harness moves the app's clock a 60th of a
+    /// second per frame, so a glide (0.1 to 0.3 s) shows as places in
+    /// between.
+    #[test]
+    fn the_pills_scroll_is_one_jump_under_reduced_motion() {
+        let _config = TempConfig::new("rail-pill-reduced-motion");
+        let api = sixteen_servers();
+        let mut h = launcher(&api, "/d");
+        // egui_kittest switches the scroll animation off for every harness;
+        // the app runs with egui's own, which it does not change.
+        h.ctx
+            .all_styles_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::default());
+        wait_for(&mut h, "the pill at the lower edge", |h| {
+            pill(h, BELOW).is_some()
+        });
+        let glide = places_after_click(&mut h, BELOW, ABOVE);
+        assert!(glide.len() > 2, "a glide passes places between: {glide:?}");
+        let (top, end) = (glide[0], glide[glide.len() - 1]);
+
+        crate::screens::settings::prefs::update(&h.ctx, |p| p.reduced_motion = true);
+        let jump = places_after_click(&mut h, ABOVE, BELOW);
+        assert_eq!(jump, [end, top], "there in one step");
     }
 }

@@ -557,13 +557,13 @@ mod tests {
         let detail: ServerDetail = serde_json::from_str(body).unwrap();
         let id = detail.server.id;
         // Not listed: there is no tile to name anything on.
-        client.load_server_names(id);
+        client.load_server_names(id, false);
         assert!(client.with_state(|s| s.server_names_asked.is_empty()));
         client.write(|s| s.servers = vec![detail.server.clone()]);
-        client.load_server_names(id);
+        client.load_server_names(id, false);
         let asked = client.with_state(|s| s.server_names_asked[&id]);
         for _ in 0..5 {
-            client.load_server_names(id);
+            client.load_server_names(id, false);
         }
         // The later frames asked for nothing.
         assert_eq!(client.with_state(|s| s.server_names_asked[&id]), asked);
@@ -582,7 +582,7 @@ mod tests {
             .count();
         assert_eq!(loads, 1);
         // Loaded: nothing more to ask.
-        client.load_server_names(id);
+        client.load_server_names(id, false);
         assert_eq!(client.with_state(|s| s.server_names_asked[&id]), asked);
     }
 
@@ -613,19 +613,68 @@ mod tests {
             }
         };
         client.write(|s| s.servers = vec![detail.server.clone()]);
-        client.load_server_names(id);
+        client.load_server_names(id, false);
         wait_for_loads(1);
         assert!(client.with_state(|s| !s.server_details.contains_key(&id)));
         let asked = client.with_state(|s| s.server_names_asked[&id]);
-        client.load_server_names(id);
+        client.load_server_names(id, false);
         assert_eq!(client.with_state(|s| s.server_names_asked[&id]), asked);
         let old = Instant::now()
             .checked_sub(std::time::Duration::from_secs(61))
             .expect("a monotonic clock older than 61 s: run it again in a minute");
         client.write(|s| s.server_names_asked.insert(id, old));
-        client.load_server_names(id);
+        client.load_server_names(id, false);
         wait_for_loads(2);
         assert_eq!(loads(), 2);
+    }
+
+    /// The names of a server that is not open grow old: no event tells of
+    /// a new voice channel there. Its tile pointed at reads them again once
+    /// they are a minute old; a call's marker alone, which asks on every
+    /// frame of a call, does not.
+    #[test]
+    fn a_servers_old_names_are_read_again_while_its_tile_is_pointed_at() {
+        let body = include_str!("../tests/fixtures/server_detail.json");
+        let (url, seen) = recording_server(body);
+        let client = Client::new(&url).unwrap();
+        let detail: ServerDetail = serde_json::from_str(body).unwrap();
+        let id = detail.server.id;
+        let loads = || {
+            seen.lock()
+                .iter()
+                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
+                .count()
+        };
+        let old = Instant::now()
+            .checked_sub(std::time::Duration::from_secs(61))
+            .expect("a monotonic clock older than 61 s: run it again in a minute");
+        client.write(|s| {
+            s.servers = vec![detail.server.clone()];
+            s.server_details.insert(id, detail);
+            s.server_fetched.insert(id, old);
+        });
+        for _ in 0..5 {
+            client.load_server_names(id, false);
+        }
+        assert!(client.with_state(|s| s.server_names_asked.is_empty()));
+
+        for _ in 0..5 {
+            client.load_server_names(id, true);
+        }
+        let start = Instant::now();
+        while client.with_state(|s| s.server_fetched[&id]) == old || client.busy() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "the old names were not read again"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(loads(), 1);
+        // New again: pointing at it asks for nothing more, also once the
+        // last ask is forgotten.
+        client.write(|s| s.server_names_asked.clear());
+        client.load_server_names(id, true);
+        assert!(client.with_state(|s| s.server_names_asked.is_empty()));
     }
 
     /// A server shown longer than a minute after its detail came is
