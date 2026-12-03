@@ -208,6 +208,15 @@ pub struct Context {
     pub deafened: bool,
 }
 
+/// How a decided notice shows ([`Notifier::show`]).
+struct Shown {
+    /// Where a click leads.
+    path: String,
+    picture: Lookup,
+    /// [`Decided::missed`].
+    missed: u32,
+}
+
 /// A notice that waits for its sender's picture.
 struct Waiting {
     notice: Notice,
@@ -215,6 +224,25 @@ struct Waiting {
     avatar: String,
     /// It shows without the picture from here on.
     until_ms: i64,
+    /// A direct message or a mention: should the window come in front
+    /// while the notice waits, its cue goes with the popup instead.
+    addressed: bool,
+    /// [`Decided::missed`].
+    missed: u32,
+}
+
+/// What [`Notifier::decide`] found worth a notification.
+struct Decided {
+    notice: Notice,
+    /// Where a click leads.
+    path: String,
+    /// The author's avatar.
+    avatar: Option<String>,
+    addressed: bool,
+    /// Messages of the conversation that came too fast after its last
+    /// notification to be shown (`pacing`): this one counts them too, as
+    /// the web's (`missed` in useMessageToasts.ts).
+    missed: u32,
 }
 
 pub struct Notifier {
@@ -227,6 +255,9 @@ pub struct Notifier {
     /// tag → the messages its standing notification replaced, itself
     /// included: from the second on the text starts with their number.
     counts: HashMap<String, u32>,
+    /// tag → the messages that came too fast after its notification to be
+    /// shown (`pacing`): the next one counts them too.
+    missed: HashMap<String, u32>,
     pictures: Pictures,
     waiting: Vec<Waiting>,
     account: Option<Uuid>,
@@ -263,6 +294,7 @@ impl Notifier {
             repaint,
             targets: HashMap::new(),
             counts: HashMap::new(),
+            missed: HashMap::new(),
             pictures: Pictures::default(),
             waiting: Vec::new(),
             account: None,
@@ -310,27 +342,13 @@ impl Notifier {
     /// it is decoded, for the notice that waits for it.
     fn fetch(&self, client: &Client, url: String) {
         let http = client.http().clone();
-        let (pictures, repaint) = (self.pictures.clone(), self.repaint.clone());
-        client.spawn(async move {
-            let bytes = http
-                .bytes(&url, gelabber_client::Download::Image)
+        let fetch = self.pictures.fetch(url.clone());
+        let bytes = async move {
+            http.bytes(&url, gelabber_client::Download::Image)
                 .await
-                .ok();
-            // Decoding is not for the two runtime workers.
-            let decode = {
-                let (pictures, url) = (pictures.clone(), url.clone());
-                move || {
-                    pictures.settle(&url, bytes.as_deref());
-                    repaint();
-                }
-            };
-            let spawned = std::thread::Builder::new()
-                .name("gelabber-notify-picture".into())
-                .spawn(decode);
-            if spawned.is_err() {
-                pictures.settle(&url, None);
-            }
-        });
+                .ok()
+        };
+        client.spawn(fetched(fetch, bytes, self.repaint.clone()));
     }
 
     fn pass(&mut self, state: &State, cx: Context) -> Outcome {
@@ -345,6 +363,7 @@ impl Notifier {
             }
             self.targets.retain(|_, (user, _)| Some(*user) == me);
             self.counts.clear();
+            self.missed.clear();
             self.waiting.clear();
             self.account = me;
             self.dedupe = Dedupe::default();
@@ -365,7 +384,10 @@ impl Notifier {
                 }
                 Report::Closed { tag } => tag,
             };
+            // Nothing stands for the conversation any more: the count
+            // starts again.
             self.counts.remove(&tag);
+            self.missed.remove(&tag);
         }
         let Some(me) = me else {
             return out;
@@ -377,6 +399,7 @@ impl Notifier {
                 backend.close(&rules::tag_of(me, None), true);
             }
             self.counts.clear();
+            self.missed.clear();
             self.waiting.clear();
         }
         self.hid_content = hide;
@@ -390,6 +413,7 @@ impl Notifier {
             if let Some(channel) = reading {
                 let tag = rules::tag_of(me, Some(channel));
                 self.counts.remove(&tag);
+                self.missed.remove(&tag);
                 self.waiting.retain(|w| w.notice.tag != tag);
             }
             self.silenced = reading;
@@ -404,23 +428,69 @@ impl Notifier {
         // What waited for its picture shows with it, or without once the
         // wait is over.
         for waiting in std::mem::take(&mut self.waiting) {
+            if cx.in_front {
+                // The window came in front meanwhile, on another
+                // conversation (the one being read dropped its notices
+                // above): in front no system notification shows. The popup
+                // is up; its cue goes with it as for a message that arrives
+                // now.
+                let wanted = rules::sound_in_front(
+                    false,
+                    cx.open_sound,
+                    cx.toasts,
+                    waiting.addressed,
+                    false,
+                );
+                if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                    out.sound = true;
+                }
+                continue;
+            }
             match self.pictures.waited(&waiting.avatar) {
                 Lookup::Loading if cx.now_ms < waiting.until_ms => self.waiting.push(waiting),
-                found => self.show(me, waiting.notice, waiting.path, found, cx, &mut out),
+                found => {
+                    if found == Lookup::Loading {
+                        // Later notices of this author do not wait again
+                        // while the same fetch is still on its way.
+                        self.pictures.late(&waiting.avatar);
+                    }
+                    let shown = Shown {
+                        path: waiting.path,
+                        picture: found,
+                        missed: waiting.missed,
+                    };
+                    self.show(me, waiting.notice, shown, cx, &mut out);
+                }
             }
         }
         for event in events {
-            let Some((notice, path, avatar)) = self.decide(state, me, &event, cx, &mut out) else {
+            let Some(decided) = self.decide(state, me, &event, cx, &mut out) else {
                 continue;
             };
+            let Decided {
+                notice,
+                path,
+                avatar,
+                addressed,
+                missed,
+            } = decided;
             match (self.pictures.want(avatar.as_deref()), avatar) {
                 (Lookup::Loading, Some(avatar)) => self.waiting.push(Waiting {
                     notice,
                     path,
                     avatar,
                     until_ms: cx.now_ms + picture::WAIT_MS,
+                    addressed,
+                    missed,
                 }),
-                (found, _) => self.show(me, notice, path, found, cx, &mut out),
+                (picture, _) => {
+                    let shown = Shown {
+                        path,
+                        picture,
+                        missed,
+                    };
+                    self.show(me, notice, shown, cx, &mut out);
+                }
             }
         }
         self.live(state, me, cx, &mut out);
@@ -429,17 +499,20 @@ impl Notifier {
 
     /// Shows a message's notice. One that replaces older ones of its
     /// conversation starts with how many messages it stands for, as the
-    /// web's (pwa/notifications.ts `countedBody`).
-    fn show(
-        &mut self,
-        me: Uuid,
-        mut notice: Notice,
-        path: String,
-        picture: Lookup,
-        cx: Context,
-        out: &mut Outcome,
-    ) {
-        let count = self.counts.get(&notice.tag).copied().unwrap_or(0) + 1;
+    /// web's (pwa/notifications.ts `countOn`, `countedBody`).
+    fn show(&mut self, me: Uuid, mut notice: Notice, shown: Shown, cx: Context, out: &mut Outcome) {
+        let Shown {
+            path,
+            picture,
+            missed,
+        } = shown;
+        // On from what stands, with the messages that came too fast after
+        // it to be shown. With nothing standing (read, clicked or
+        // dismissed) the count starts at one.
+        let count = match self.counts.get(&notice.tag) {
+            Some(standing) => standing + missed + 1,
+            None => 1,
+        };
         if count > 1 {
             let more = gelabber_i18n::app::notify_new_count(count);
             notice.body = if notice.body.is_empty() {
@@ -531,6 +604,7 @@ impl Notifier {
             if shown {
                 // It replaced what stood for this channel.
                 self.counts.remove(&notice.tag);
+                self.missed.remove(&notice.tag);
                 self.targets.insert(notice.tag, (me, path));
                 if !cx.deafened && self.live_sound.take(Uuid::nil(), cx.now_ms) {
                     out.live_sound = true;
@@ -548,7 +622,7 @@ impl Notifier {
         event: &EventFrame,
         cx: Context,
         out: &mut Outcome,
-    ) -> Option<(Notice, String, Option<String>)> {
+    ) -> Option<Decided> {
         let channel = event.c?;
         let message = event.message()?;
         if !self.dedupe.first(channel, message.id) {
@@ -605,9 +679,14 @@ impl Notifier {
         if elsewhere {
             return None;
         }
+        let tag = rules::tag_of(me, Some(channel));
         if !self.pacing.take(channel, cx.now_ms) {
+            // Too close to the conversation's last notification to show:
+            // the next one says that it came.
+            *self.missed.entry(tag).or_default() += 1;
             return None;
         }
+        let missed = self.missed.remove(&tag).unwrap_or(0);
         let label = label(state, event.s, channel, dm);
         let text = rules::readable_mentions(
             &crate::screens::chat::markdown::plain_text(&message.content),
@@ -625,9 +704,14 @@ impl Notifier {
             &label,
             &preview,
         );
-        let tag = rules::tag_of(me, Some(channel));
         let path = rules::conversation_path(dm, event.s, channel);
-        Notice::new(tag, title, body).map(|n| (n, path, message.author.avatar_url.clone()))
+        Notice::new(tag, title, body).map(|notice| Decided {
+            notice,
+            path,
+            avatar: message.author.avatar_url.clone(),
+            addressed: dm || mentioned,
+            missed,
+        })
     }
 
     /// Takes down everything this run showed (the app ends).
@@ -636,6 +720,27 @@ impl Notifier {
             backend.clear();
         }
     }
+}
+
+/// The work of [`Notifier::fetch`]: `bytes`, then the decoding on a thread
+/// of its own. However it ends, the picture settles: a task dropped or a
+/// thread not started before that settles it without one
+/// ([`picture::Fetch`]), so no later notice waits for it.
+async fn fetched(
+    fetch: picture::Fetch,
+    bytes: impl Future<Output = Option<Vec<u8>>>,
+    repaint: Arc<dyn Fn() + Send + Sync>,
+) {
+    let bytes = bytes.await;
+    // Decoding is not for the two runtime workers.
+    let decode = move || {
+        fetch.settle(bytes.as_deref());
+        repaint();
+    };
+    // Not started, the closure goes and `fetch` with it.
+    let _ = std::thread::Builder::new()
+        .name("gelabber-notify-picture".into())
+        .spawn(decode);
 }
 
 /// `hidesContent`: unknown counts as hidden.
@@ -1256,6 +1361,89 @@ mod tests {
         );
     }
 
+    /// "3 neue Nachrichten" counts messages (GEL-201): also those that
+    /// came too fast after a notification to get one of their own.
+    #[test]
+    fn messages_that_came_too_fast_to_show_count_with_the_next_notification() {
+        use picture::tests::{AVATAR, png};
+        let fake = Arc::new(Fake::default());
+        let backend: Arc<dyn Backend> = fake.clone();
+        let reports: Arc<Mutex<Option<Callback>>> = Arc::default();
+        let keep = reports.clone();
+        let mut notifier = Notifier::new(
+            move |report| {
+                *keep.lock() = Some(report);
+                Some(backend)
+            },
+            Arc::new(|| {}),
+        );
+        let (me, anna, dm, other) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        // The bodies shown so far, after `event` arrived at `now_ms`.
+        let bodies = |notifier: &mut Notifier, now_ms: i64, event: EventFrame| {
+            tap(&event);
+            notifier.pass(
+                &st,
+                Context {
+                    now_ms,
+                    ..cx(false)
+                },
+            );
+            let shown = fake.shown.lock();
+            shown.iter().map(|n| n.body.clone()).collect::<Vec<_>>()
+        };
+        let direct = |text: &str| created(dm, dm, anna, text, &[]);
+        // Three within four seconds: one notification. The fourth says four.
+        assert_eq!(bodies(&mut notifier, 0, direct("eins")), ["eins"]);
+        assert_eq!(bodies(&mut notifier, 2_000, direct("zwei")), ["eins"]);
+        assert_eq!(bodies(&mut notifier, 4_000, direct("drei")), ["eins"]);
+        assert_eq!(
+            bodies(&mut notifier, 6_000, direct("vier")).last().unwrap(),
+            "4 neue Nachrichten\nvier"
+        );
+        // Dismissed, nothing stands: what comes too fast after that is not
+        // counted on, and the count starts again.
+        let report = reports.lock().clone().unwrap();
+        report(Report::Closed {
+            tag: format!("gelabber:{me}:{dm}"),
+        });
+        assert_eq!(bodies(&mut notifier, 8_000, direct("fünf")).len(), 2);
+        assert_eq!(
+            bodies(&mut notifier, 12_000, direct("sechs"))
+                .last()
+                .unwrap(),
+            "sechs"
+        );
+        assert_eq!(
+            bodies(&mut notifier, 18_000, direct("sieben"))
+                .last()
+                .unwrap(),
+            "2 neue Nachrichten\nsieben"
+        );
+        // A message that came while the first one still waited for its
+        // sender's picture counts too.
+        let face = |text: &str| pictured(created(other, other, anna, text, &[]), AVATAR);
+        assert_eq!(bodies(&mut notifier, 30_000, face("a")).len(), 4);
+        assert_eq!(bodies(&mut notifier, 31_000, face("b")).len(), 4);
+        notifier.pictures.settle(AVATAR, Some(&png(8, 8)));
+        assert_eq!(
+            bodies(&mut notifier, 31_500, created(dm, dm, me, "meins", &[]))
+                .last()
+                .unwrap(),
+            "a"
+        );
+        assert_eq!(
+            bodies(&mut notifier, 36_000, face("c")).last().unwrap(),
+            "3 neue Nachrichten\nc"
+        );
+    }
+
     /// Someone blocked raises nothing, not even a mention (#565): neither
     /// the cue in front (GEL-201) nor a notification, its cue or the flash.
     #[test]
@@ -1295,6 +1483,95 @@ mod tests {
             ..cx(true)
         };
         assert!(notifier.pass(&st, front).sound);
+    }
+
+    /// A notice that waits for its picture is a system notification for a
+    /// window that is away. Should the window come in front meanwhile, on
+    /// another conversation, none shows: the popup is up, and the cue of a
+    /// direct message or mention goes with it.
+    #[test]
+    fn a_notice_that_waits_for_its_picture_is_dropped_once_the_window_is_in_front() {
+        use picture::tests::{AVATAR, png};
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel, dm) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let at = |in_front, now_ms| Context {
+            now_ms,
+            ..cx(in_front)
+        };
+        tap(&pictured(created(dm, dm, anna, "hallo", &[]), AVATAR));
+        assert!(!notifier.pass(&st, at(false, 0)).sound);
+        let out = notifier.pass(&st, at(true, 500));
+        assert!(out.sound);
+        // The picture comes, the window goes away again: it stays dropped.
+        notifier.pictures.settle(AVATAR, Some(&png(8, 8)));
+        assert!(!notifier.pass(&st, at(false, 1_000)).sound);
+        assert!(!notifier.pass(&st, at(false, picture::WAIT_MS)).sound);
+        assert!(fake.shown.lock().is_empty());
+        // A channel message that names nobody has no cue in front.
+        let other = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/2b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+        tap(&pictured(
+            created(server, channel, anna, "an alle", &[]),
+            other,
+        ));
+        assert!(!notifier.pass(&st, at(false, 10_000)).sound);
+        assert!(!notifier.pass(&st, at(true, 10_500)).sound);
+        notifier.pass(&st, at(false, 10_000 + picture::WAIT_MS));
+        assert!(fake.shown.lock().is_empty());
+    }
+
+    /// A picture that is slow (the fetch may run far longer than a notice
+    /// waits) holds back one notice, not every later one of its author.
+    #[test]
+    fn a_slow_picture_is_waited_for_once() {
+        use picture::tests::{AVATAR, png};
+        let (mut notifier, fake) = notifier();
+        let (me, anna, dm) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let shown = |notifier: &mut Notifier, now_ms: i64, text: Option<&str>| {
+            if let Some(text) = text {
+                tap(&pictured(created(dm, dm, anna, text, &[]), AVATAR));
+            }
+            notifier.pass(
+                &st,
+                Context {
+                    now_ms,
+                    ..cx(false)
+                },
+            );
+            let shown = fake.shown.lock();
+            shown
+                .iter()
+                .map(|n| (n.body.clone(), n.picture.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert!(shown(&mut notifier, 0, Some("eins")).is_empty());
+        assert_eq!(notifier.pictures.take_wanted(), [AVATAR]);
+        assert_eq!(
+            shown(&mut notifier, picture::WAIT_MS, None),
+            [("eins".to_owned(), false)]
+        );
+        // Still on its way: the next notice shows at once, and nothing is
+        // asked for a second time.
+        assert_eq!(
+            shown(&mut notifier, 10_000, Some("zwei")).last().unwrap(),
+            &("2 neue Nachrichten\nzwei".to_owned(), false)
+        );
+        assert!(notifier.pictures.take_wanted().is_empty());
+        // Once it has come, it shows.
+        notifier.pictures.settle(AVATAR, Some(&png(8, 8)));
+        assert_eq!(
+            shown(&mut notifier, 20_000, Some("drei")).last().unwrap(),
+            &("3 neue Nachrichten\ndrei".to_owned(), true)
+        );
     }
 
     /// The sender's uploaded avatar is the notification's picture: the
@@ -1427,6 +1704,27 @@ mod tests {
             found != Lookup::Loading
         });
         assert_eq!(found, Lookup::None);
+    }
+
+    /// A fetch that ends without an answer (its task dropped before the
+    /// bytes came) leaves no avatar loading: later notices of its author do
+    /// not wait for it, and the next one asks for it again.
+    #[test]
+    fn a_fetch_that_ends_early_settles_its_picture() {
+        use picture::tests::AVATAR;
+        let pictures = Pictures::default();
+        assert_eq!(pictures.want(Some(AVATAR)), Lookup::Loading);
+        let work = fetched(
+            pictures.fetch(AVATAR.to_owned()),
+            std::future::pending(),
+            Arc::new(|| {}),
+        );
+        assert_eq!(pictures.waited(AVATAR), Lookup::Loading);
+        drop(work);
+        assert_eq!(pictures.waited(AVATAR), Lookup::None);
+        assert_eq!(pictures.take_wanted(), [AVATAR]);
+        assert_eq!(pictures.want(Some(AVATAR)), Lookup::Loading);
+        assert_eq!(pictures.take_wanted(), [AVATAR]);
     }
 
     #[test]

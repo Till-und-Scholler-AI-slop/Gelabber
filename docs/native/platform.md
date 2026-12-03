@@ -69,6 +69,10 @@ counts only what arrives while one still shows.
 The sender's picture (`notify/picture.rs`): an avatar this server stores
 (`/api/avatars/…`) is fetched through the session, scaled to 96 px and kept;
 the notice waits up to 2 s for it and shows without one after that. A
+picture still on its way then is not waited for again until its fetch
+ends. Should the window come in front during the wait, the notice does not
+show (in front there are none); the popup is up, and a direct message or
+mention plays its cue with it. A
 linked avatar on another host is never fetched for a notification. With the
 content hidden the picture stays: it says no more than the name. Linux
 sends the pixels as the `image-data` hint; a Windows toast takes a file, a
