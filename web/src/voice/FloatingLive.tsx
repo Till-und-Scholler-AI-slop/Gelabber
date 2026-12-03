@@ -124,7 +124,18 @@ export function FloatingLive({
             size="xs"
             label={tc("close")}
             icon={<CloseIcon size={15} />}
-            onClick={() => closeFloatingLive(live.owner)}
+            onClick={() => {
+              closeFloatingLive(live.owner);
+              // The button goes with the view: focus goes to the page
+              // instead of nowhere, as when a Live's list goes.
+              requestAnimationFrame(() => {
+                if (document.activeElement !== document.body) return;
+                (
+                  document.getElementById("workspace-content") ??
+                  document.getElementById("app-content")
+                )?.focus({ preventScroll: true });
+              });
+            }}
           />
         </div>
         <VoiceTile

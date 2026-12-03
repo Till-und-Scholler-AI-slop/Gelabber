@@ -231,6 +231,10 @@ describe("the floating view of a watched Live", () => {
     const screen = await render(<Shell shownChannel="plaudern" />);
     await userEvent.click(view().getByRole("button", { name: "Schließen" }));
     await expect.element(view()).not.toBeInTheDocument();
+    // The button went with the view: the page has the focus.
+    await expect
+      .poll(() => document.activeElement)
+      .toBe(document.getElementById("workspace-content"));
     // The Live still plays here: only its picture is gone.
     expect(useVoice.getState().sourceSubscriptions).toBe(watches);
     expect(watches).toEqual({ jonas: { s: true } });
