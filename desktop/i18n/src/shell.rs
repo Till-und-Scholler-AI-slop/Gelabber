@@ -165,14 +165,20 @@ crate::strings! {
     /// its voice channels, or live there (GEL-173).
     rail_voice_label = "Sprachkanal belegt" | "Voice channel in use";
     rail_live_label = "Live im Sprachkanal" | "Live in a voice channel";
+    /// The own call's marker: this device sits in one of its voice channels.
+    rail_own_label = "Du bist hier im Sprachkanal" | "You are in a voice channel here";
     /// The last line of a server tile's tooltip: where a click leads.
     rail_opens_overview = "Öffnet die Übersicht" | "Opens the overview";
     rail_opens_last = "Öffnet den zuletzt geöffneten Kanal"
         | "Opens the channel you last had open";
-    /// The pill at the rail's edge for a mention that scrolled out of view.
-    rail_new_mention = "Neue Erwähnung" | "New mention";
-    rail_new_mention_above_label = "Neue Erwähnung weiter oben" | "New mention further up";
-    rail_new_mention_below_label = "Neue Erwähnung weiter unten" | "New mention further down";
+    /// The edge bands' buttons (GEL-173): a mention or a Live on a server
+    /// out of view.
+    rail_mentions_above_over99 = "Mehr als 99 Erwähnungen weiter oben"
+        | "More than 99 mentions further up";
+    rail_mentions_below_over99 = "Mehr als 99 Erwähnungen weiter unten"
+        | "More than 99 mentions further down";
+    rail_live_above = "Live weiter oben" | "Live further up";
+    rail_live_below = "Live weiter unten" | "Live further down";
 
     removed_banned = "Du wurdest vom Server gesperrt." | "You were banned from the server.";
     removed_kicked = "Du wurdest vom Server entfernt." | "You were removed from the server.";
@@ -345,6 +351,47 @@ pub fn rail_call(channel: &str, people: &str) -> String {
 /// [`rail_call`] while someone is live there.
 pub fn rail_call_live(channel: &str, people: &str) -> String {
     format!("Live · {channel}: {people}")
+}
+
+/// A call line with a Live: who is live where ([`crate::voice::hint_in`]),
+/// then the others there.
+pub fn rail_call_live_with(live: &str, people: &str) -> String {
+    match get() {
+        Locale::De => format!("{live}, mit {people}"),
+        Locale::En => format!("{live}, with {people}"),
+    }
+}
+
+/// The edge band's button for `count` mentions further up.
+pub fn rail_mentions_above(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Erwähnung weiter oben"),
+            format!("{count} Erwähnungen weiter oben"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} mention further up"),
+            format!("{count} mentions further up"),
+        ),
+    }
+}
+
+/// The edge band's button for `count` mentions further down.
+pub fn rail_mentions_below(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Erwähnung weiter unten"),
+            format!("{count} Erwähnungen weiter unten"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} mention further down"),
+            format!("{count} mentions further down"),
+        ),
+    }
 }
 
 /// The names in [`rail_call`] with the count of the people it leaves out.

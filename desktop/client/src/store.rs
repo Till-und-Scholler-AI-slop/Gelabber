@@ -488,6 +488,8 @@ pub const RAIL_CALLS_MAX: usize = 2;
 pub struct RailCall {
     pub channel: Uuid,
     pub users: Vec<Uuid>,
+    /// Those of `users` who are live.
+    pub live_users: Vec<Uuid>,
     /// Someone there is live.
     pub live: bool,
 }
@@ -497,9 +499,14 @@ pub struct RailCall {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RailCallLine {
     pub channel: String,
-    /// At most [`RAIL_CALL_NAMES_MAX`], sorted like the sidebar.
+    /// Those who are live there, named first, without the viewer.
+    pub live_names: Vec<String>,
+    /// The viewer is live there too: "Du" / "You" goes before `live_names`.
+    pub you_live: bool,
+    /// The others, sorted like the sidebar; with `live_names` and the
+    /// viewer at most [`RAIL_CALL_NAMES_MAX`].
     pub names: Vec<String>,
-    /// People in the channel beyond `names`.
+    /// People in the channel beyond those named.
     pub more: usize,
     pub live: bool,
 }
@@ -1453,11 +1460,16 @@ impl State {
             .into_iter()
             .map(|(channel, mut users)| {
                 users.sort();
-                let live = users.iter().any(|u| self.is_live(server, channel, *u));
+                let live_users: Vec<Uuid> = users
+                    .iter()
+                    .copied()
+                    .filter(|u| self.is_live(server, channel, *u))
+                    .collect();
                 RailCall {
                     channel,
                     users,
-                    live,
+                    live: !live_users.is_empty(),
+                    live_users,
                 }
             })
             .collect();
@@ -1468,26 +1480,39 @@ impl State {
     /// The tooltip's lines for `calls` (`railCallLines`) and how many more
     /// channels there are, named from the server's detail: none until it
     /// is loaded. A channel the detail does not list (one the user may not
-    /// see) has no line; a person it does not list is only counted.
+    /// see) has no line; a person it does not list is only counted. Who is
+    /// live is named first; the signed-in user among them only as
+    /// `you_live`.
     pub fn rail_call_lines(&self, server: Uuid, calls: &[RailCall]) -> (Vec<RailCallLine>, usize) {
         let Some(detail) = self.server_details.get(&server) else {
             return (Vec::new(), 0);
+        };
+        let me = self.me().map(|m| m.id);
+        let known = |users: &mut dyn Iterator<Item = &Uuid>| {
+            let mut names: Vec<&str> = users
+                .filter_map(|u| detail.members.iter().find(|m| m.user_id == *u))
+                .map(|m| m.name.as_str())
+                .collect();
+            names.sort_by_cached_key(|name| collation_key(name));
+            names
         };
         let mut lines: Vec<RailCallLine> = calls
             .iter()
             .filter_map(|call| {
                 let channel = detail.channels.iter().find(|c| c.id == call.channel)?;
-                let mut names: Vec<&str> = call
-                    .users
-                    .iter()
-                    .filter_map(|u| detail.members.iter().find(|m| m.user_id == *u))
-                    .map(|m| m.name.as_str())
-                    .collect();
-                names.sort_by_cached_key(|name| collation_key(name));
-                names.truncate(RAIL_CALL_NAMES_MAX);
+                let you_live = me.is_some_and(|me| call.live_users.contains(&me));
+                let mut room = RAIL_CALL_NAMES_MAX - usize::from(you_live);
+                let mut live_names = known(&mut call.live_users.iter().filter(|u| Some(**u) != me));
+                live_names.truncate(room);
+                room -= live_names.len();
+                let mut names =
+                    known(&mut call.users.iter().filter(|u| !call.live_users.contains(u)));
+                names.truncate(room);
                 Some(RailCallLine {
                     channel: channel.name.clone(),
-                    more: call.users.len() - names.len(),
+                    more: call.users.len() - usize::from(you_live) - live_names.len() - names.len(),
+                    live_names: live_names.into_iter().map(str::to_owned).collect(),
+                    you_live,
                     names: names.into_iter().map(str::to_owned).collect(),
                     live: call.live,
                 })
@@ -2037,12 +2062,64 @@ mod tests {
             lines,
             [RailCallLine {
                 channel: "Lounge".into(),
+                live_names: vec![],
+                you_live: false,
                 names: vec!["Ada".into(), "Bo".into(), "Cy".into()],
                 more: 2,
                 live: false,
             }]
         );
         assert_eq!(more, 0);
+    }
+
+    /// Who is live is named first, before the others (GEL-173); the
+    /// viewer only as `you_live`, which takes one of the three names.
+    #[test]
+    fn a_calls_line_names_who_is_live_first() {
+        let mut s = calls_state();
+        for user in [1, 2, 4, 5] {
+            seat(&mut s, user, 10);
+        }
+        s.live.entry(id(1)).or_default().insert(id(10), vec![id(5)]);
+        let calls = s.rail_calls(id(1));
+        assert_eq!(calls[0].live_users, [id(5)]);
+        let (lines, _) = s.rail_call_lines(id(1), &calls);
+        assert_eq!(
+            lines,
+            [RailCallLine {
+                channel: "Lounge".into(),
+                live_names: vec!["Eve".into()],
+                you_live: false,
+                names: vec!["Ada".into(), "Bo".into()],
+                more: 1,
+                live: true,
+            }]
+        );
+
+        // Bo is the one signed in, and live too.
+        s.session = Session::Authenticated(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "id": id(2), "email": "bo@example.test", "name": "Bo",
+                "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
+                "locale": "de",
+            }))
+            .unwrap(),
+        ));
+        s.live
+            .entry(id(1))
+            .or_default()
+            .insert(id(10), vec![id(2), id(5)]);
+        let calls = s.rail_calls(id(1));
+        let (lines, _) = s.rail_call_lines(id(1), &calls);
+        assert_eq!(
+            (
+                &lines[0].live_names,
+                lines[0].you_live,
+                &lines[0].names,
+                lines[0].more
+            ),
+            (&vec!["Eve".to_owned()], true, &vec!["Ada".to_owned()], 1)
+        );
     }
 
     #[test]
@@ -2074,6 +2151,8 @@ mod tests {
             lines,
             [RailCallLine {
                 channel: "Lounge".into(),
+                live_names: vec![],
+                you_live: false,
                 names: vec!["Ada".into()],
                 more: 1,
                 live: false,
