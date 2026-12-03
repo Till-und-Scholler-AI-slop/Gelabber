@@ -805,8 +805,13 @@ impl Http {
 
     // -------------------------------------------------------- read state
 
+    /// `voice=1`: this app shows the chats of voice channels (GEL-211) and
+    /// takes their rows. A server from v0.17 on sends them to every app;
+    /// remove in v0.17.
     pub async fn unread(&self) -> Result<Vec<ReadState>> {
-        self.get("/messages/unread").await.map(|Lenient(v)| v)
+        self.get("/messages/unread?voice=1")
+            .await
+            .map(|Lenient(v)| v)
     }
 
     /// Up to the newest message (`None`) or to `message`; forward only.

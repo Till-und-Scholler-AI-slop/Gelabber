@@ -155,7 +155,8 @@ async fn next_inbound(
     }
 }
 
-pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
+/// `voice_chat`: [`crate::client_version::knows_voice_chat`].
+pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, voice_chat: bool) {
     let user = &session.user;
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
@@ -295,7 +296,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 match incoming {
                     Inbound::Text(frame) => {
                         last_client = Instant::now();
-                        match handle_text(&state, &mut session_guard, user, conn, frame, &mut reply).await {
+                        match handle_text(&state, &mut session_guard, user, (conn, voice_chat), frame, &mut reply).await {
                             Ok(FrameEffect::Liveness) => {
                                 let _ = state.gateway.touch_presence(conn).await;
                             }
@@ -619,7 +620,7 @@ async fn handle_text(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     user: &User,
-    conn: ConnId,
+    (conn, voice_chat): (ConnId, bool),
     frame: Option<ClientFrame>,
     reply: &mut Reply,
 ) -> Result<FrameEffect, ApiError> {
@@ -643,7 +644,9 @@ async fn handle_text(
         ClientFrame::Subscribe { s, c, n, ep } => {
             // The scope tells the client which subscribe to retry. A database
             // error also fails the frame's commit, which ends the socket.
-            if let Err(err) = subscribe(state, db, user, conn, (s, c), (n, ep), reply).await {
+            if let Err(err) =
+                subscribe(state, db, user, (conn, voice_chat), (s, c), (n, ep), reply).await
+            {
                 state.gateway.unsubscribe(conn, Topic::of(s, c)).await;
                 warn!(error = err.code(), user_id = %user.id, "ws subscribe failed");
                 reply
@@ -683,7 +686,7 @@ async fn subscribe(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     user: &User,
-    conn: ConnId,
+    (conn, voice_chat): (ConnId, bool),
     scope: (Uuid, Option<Uuid>),
     resume: (Option<u64>, Option<Uuid>),
     reply: &mut Reply,
@@ -703,8 +706,8 @@ async fn subscribe(
             Err(err) => return Err(err),
         }
     };
-    match authorize(&mut *db, user.id, server_id, channel_id).await {
-        Ok(()) => {}
+    let kind = match authorize(&mut *db, user.id, server_id, channel_id).await {
+        Ok(kind) => kind,
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             reply
                 .frames
@@ -712,7 +715,12 @@ async fn subscribe(
             return Ok(());
         }
         Err(other) => return Err(other),
-    }
+    };
+    // A v0.15 app subscribes the voice channel of its call; the channel's
+    // chat (GEL-211) is not for it (`client_version::knows_voice_chat`). The
+    // subscribe is answered as before, without the topic's events.
+    // For v0.15 apps, remove in v0.17.
+    let silent = !voice_chat && kind == Some(ChannelKind::Voice);
 
     if _guard.is_some() {
         state
@@ -724,7 +732,9 @@ async fn subscribe(
     }
     let topic = Topic::of(server_id, channel_id);
     state.gateway.watch_topic(conn, server_id, topic).await;
-    state.gateway.begin_catch_up(conn, topic).await;
+    if !silent {
+        state.gateway.begin_catch_up(conn, topic).await;
+    }
 
     let (current, epoch, plan) = state
         .gateway
@@ -733,6 +743,7 @@ async fn subscribe(
         .await?;
     let mut texts = Vec::new();
     match plan {
+        _ if silent => {}
         CatchUp::None => {}
         CatchUp::Replay(events) => {
             for event in events {
@@ -889,7 +900,7 @@ async fn typing(
         }
     };
     match authorize(&mut *db, user.id, server_id, Some(channel_id)).await {
-        Ok(()) => {}
+        Ok(_) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             out.push(ServerFrame::error(
                 err.code(),
@@ -929,16 +940,17 @@ async fn typing(
 /// Membership + (optional) channel belongs to that server and is visible to
 /// the caller — or the caller is a participant of a 1:1 DM. For DMs the
 /// protocol `s` is the channel id. Same 404 semantics as the REST API:
-/// unknown, foreign and hidden are indistinguishable.
+/// unknown, foreign and hidden are indistinguishable. Returns the
+/// channel's kind, `None` for a server scope.
 async fn authorize(
     db: &mut sqlx::PgConnection,
     user_id: Uuid,
     server_id: Uuid,
     channel_id: Option<Uuid>,
-) -> Result<(), ApiError> {
+) -> Result<Option<ChannelKind>, ApiError> {
     let Some(channel_id) = channel_id else {
         membership::load(&mut *db, server_id, user_id).await?;
-        return Ok(());
+        return Ok(None);
     };
     let channel = channel::get(&mut *db, channel_id)
         .await?
@@ -955,7 +967,7 @@ async fn authorize(
         .fetch_one(&mut *db)
         .await?;
         return if participant {
-            Ok(())
+            Ok(Some(channel.kind))
         } else {
             Err(ApiError::NotFound)
         };
@@ -967,7 +979,7 @@ async fn authorize(
     if !member.sees(&channel) {
         return Err(ApiError::NotFound);
     }
-    Ok(())
+    Ok(Some(channel.kind))
 }
 
 /// Frames already queued behind `first` share its dequeue check: one session
@@ -1167,7 +1179,7 @@ async fn scope_allowed(
         }
     }
     match authorize(db, user_id, sid, cid).await {
-        Ok(()) => Ok(true),
+        Ok(_) => Ok(true),
         Err(ApiError::NotFound | ApiError::ServerBlocked) => Ok(false),
         Err(err) => Err(err),
     }

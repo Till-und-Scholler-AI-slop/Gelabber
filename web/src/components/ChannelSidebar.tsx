@@ -28,6 +28,7 @@ import { useSession } from "../auth/session.ts";
 import { useHasDraft } from "../messages/drafts.ts";
 import { useVoice } from "../voice/session.ts";
 import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
+import { askForVoiceChat } from "./voiceChatState.ts";
 import { useSpeaking } from "../voice/speaking.ts";
 import {
   EMPTY_LIVE,
@@ -448,16 +449,10 @@ export function ChannelList({
     menuAnchor.current = anchor;
     setMenu(next);
   };
-  // What a held finger opens: the row menu, which for members holds a text
-  // channel's notifications only.
-  const hasText = rows.some(
-    (row) => row.kind === "channel" && row.channel.kind === "text",
-  );
-  const holdHint = manageChannels
-    ? t("channels.holdHintManage")
-    : hasText
-      ? t("channels.holdHint")
-      : null;
+  // What a held finger opens: the row menu. For members it holds a
+  // channel's notifications (a voice channel has them too, for its chat,
+  // GEL-211), and "Beitreten" first where a voice channel can be joined.
+  const hasChannel = rows.some((row) => row.kind === "channel");
   // The key hint is read once, on the list's first row, not on every Tab
   // stop.
   const hintKey = rows.find((row) => navigable(row, manageChannels))?.key;
@@ -514,15 +509,17 @@ export function ChannelList({
   const hasJoin = rows.some(
     (row) => row.kind === "channel" && joinable(row.channel),
   );
+  const holdHint = manageChannels
+    ? t(hasJoin ? "channels.holdHintManageJoin" : "channels.holdHintManage")
+    : hasChannel
+      ? t(hasJoin ? "channels.holdHintJoin" : "channels.holdHint")
+      : null;
 
   const removeChannel = async (channel: Channel) => {
     if (
       !(await confirmAction({
         title: t("channels.deleteChannel.title", { name: channel.name }),
-        message:
-          channel.kind === "text"
-            ? t("channels.deleteChannel.message")
-            : undefined,
+        message: t("channels.deleteChannel.message"),
         confirmLabel: t("channels.deleteChannel.confirm"),
       }))
     )
@@ -550,7 +547,7 @@ export function ChannelList({
     <div ref={scrollRef} className="sidebar-list-scroll">
       <p id={rowHintId} className="sr-only">
         {t(
-          manageChannels || hasText || hasJoin
+          manageChannels || hasChannel
             ? "channels.keyHintActions"
             : "channels.keyHint",
         )}
@@ -689,8 +686,9 @@ export function ChannelList({
 
 /**
  * A row's menu: from its "…" button, a right click, a long press or
- * Umschalt+F10. A voice channel's "Beitreten" first, a text channel's
- * notifications, then what managers may do; deleting comes last.
+ * Umschalt+F10. A voice channel's "Beitreten" first, the channel's
+ * notifications (a voice channel's are those of its chat), then what
+ * managers may do; deleting comes last.
  */
 function SidebarRowMenu({
   menu,
@@ -779,29 +777,23 @@ function SidebarRowMenu({
           icon: "phone",
           onSelect: () => onJoin(channel),
         },
-        ...(manage ? [{ kind: "separator" as const }] : []),
       ]
     : [];
-  return channel.kind === "text" ? (
+  return (
     <NotificationRowMenu
       target={{
         scope: "channel",
         id: channel.id,
-        name: `#${channel.name}`,
+        // A voice channel's notifications are those of its chat.
+        name: channel.kind === "text" ? `#${channel.name}` : channel.name,
         serverId: channel.server_id,
+        voiceChat: channel.kind === "voice",
       }}
       anchor={anchor}
       onClose={onClose}
+      lead={joining}
       extra={managing}
       onSettings={() => onNotifications(channel)}
-    />
-  ) : (
-    <RowMenu
-      open
-      onClose={onClose}
-      anchor={anchor}
-      label={channel.name}
-      entries={[...joining, ...managing]}
     />
   );
 }
@@ -1006,10 +998,11 @@ export function ChannelRow({
   const pending = isPendingId(channel.id);
   const muted = useChannelMuted(channel.id);
   const text = channel.kind === "text";
+  // A voice channel's row shows what is unread in its chat (GEL-211).
   const badge = useBadge({ channelId: channel.id });
-  const unread = text && (badge.count > 0 || badge.dot);
+  const unread = badge.count > 0 || badge.dot;
   // The open conversation shows its draft in the composer already.
-  const draft = useHasDraft(useUserId(), channel.id) && text && !active;
+  const draft = useHasDraft(useUserId(), channel.id) && !active;
   const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
   const body = (
     <>
@@ -1031,9 +1024,7 @@ export function ChannelRow({
           <LockIcon size={14} />
         </span>
       ) : null}
-      {text ? (
-        <UnreadBadge channelId={channel.id} showDot={false} mention />
-      ) : null}
+      <UnreadBadge channelId={channel.id} showDot={false} mention />
       {live.length > 0 ? (
         <span className="channel-row-live" title={liveSentence(live, false)}>
           <span aria-hidden="true">Live{/* i18n-ok */}</span>
@@ -1047,16 +1038,18 @@ export function ChannelRow({
     active ? "is-active" : "",
     unread ? "is-unread" : "",
     pending ? "opacity-50" : "",
+    // A voice channel's mute is its chat's (GEL-211): the room is as
+    // reachable as before, so it is not dimmed.
     muted && text ? "is-muted" : "",
     inVoice ? "is-in-voice" : "",
     menuOpen ? "is-menu-open" : "",
   ]
     .filter(Boolean)
     .join(" ");
-  // Its menu: a text channel's notifications for everyone, joining a voice
-  // channel for those who may, editing and deleting for those who manage
+  // Its menu: joining a voice channel for those who may, the channel's
+  // notifications for everyone, editing and deleting for those who manage
   // channels.
-  const actions = (manage || text || onJoin !== undefined) && !pending;
+  const actions = !pending;
   const roving = useRovingRow(actions, stop, true);
   const label = text ? `#${channel.name}` : channel.name;
   const hold = useHoldMenu(actions ? onMenu : undefined);
@@ -1066,16 +1059,24 @@ export function ChannelRow({
   // clicks stay the browser's (a new tab).
   const plain = (event: MouseEvent) =>
     !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
+  // A voice row that is bold for its chat leads to the message: its chat
+  // opens with the page, as from a toast (GEL-211).
+  const opensChat = !text && unread;
   const doubleClick = onJoin
     ? {
-        onClick: (event: MouseEvent) => {
-          if (event.detail > 1 && plain(event)) event.preventDefault();
-        },
         onDoubleClick: (event: MouseEvent) => {
           if (plain(event)) onJoin(false);
         },
       }
     : {};
+  const onClick = (event: MouseEvent) => {
+    if (!plain(event)) return;
+    if (onJoin && event.detail > 1) {
+      event.preventDefault();
+      return;
+    }
+    if (opensChat) askForVoiceChat(channel.id);
+  };
 
   return (
     <div
@@ -1099,6 +1100,7 @@ export function ChannelRow({
           ref={link}
           {...hold}
           {...doubleClick}
+          onClick={onClick}
           {...ROW_ITEM}
         >
           {body}

@@ -228,6 +228,16 @@ pub fn show(
     }
     let content_h: f32 = rows.iter().map(Row::slot).sum::<f32>() + 12.0;
     let now = chrono::Utc::now();
+    // The channels with a conversation: the text channels, and the voice
+    // channels whose chat the server has (GEL-211).
+    let chats: std::collections::HashSet<Uuid> = app.client.with_state(|s| {
+        rows.iter()
+            .filter_map(|row| match row {
+                Row::Channel(ch) if has_chat(s, ch) => Some(ch.id),
+                _ => None,
+            })
+            .collect()
+    });
     // Who may join gets into a voice channel from its row (GEL-167).
     let can_join = session::can_join(app, server);
     let own_voice = session::own_seat(app, server).map(|(c, _, _)| c);
@@ -245,7 +255,7 @@ pub fn show(
                 if can_manage {
                     items.push(Id::unique(("edit-channel", ch.id)));
                 }
-                if can_manage || ch.kind == ChannelKind::Text || join {
+                if can_manage || chats.contains(&ch.id) || join {
                     items.push(Id::unique(("channel-more", ch.id)));
                 }
                 items
@@ -266,14 +276,13 @@ pub fn show(
         _ => None,
     });
     let roved = common::rove(ui, Id::unique(("channel-list", server)), &nav, preferred);
-    // Members have a text channel's menu ("…") as its action.
-    let any_text = rows
-        .iter()
-        .any(|row| matches!(row, Row::Channel(ch) if ch.kind == ChannelKind::Text));
+    // Members have the menu ("…") of a channel with a conversation as its
+    // action (its notifications), and that of a voice channel they may
+    // join.
     let any_join = rows
         .iter()
         .any(|row| matches!(row, Row::Channel(ch) if joinable(ch, can_join, own_voice)));
-    let hint = if can_manage || any_text || any_join {
+    let hint = if can_manage || !chats.is_empty() || any_join {
         common::row_hint_text()
     } else {
         common::list_hint_text()
@@ -337,7 +346,7 @@ pub fn show(
                     Row::Channel(ch) => {
                         let row_rect = Rect::from_min_size(slot.min, Vec2::new(slot.width(), 34.0));
                         let draft = drafts.contains(&ch.id)
-                            && ch.kind == ChannelKind::Text
+                            && chats.contains(&ch.id)
                             && channel != Some(ch.id);
                         channel_row(
                             ui,
@@ -547,6 +556,12 @@ fn category_row(
     let _ = (app, theme);
 }
 
+/// Whether the channel has a conversation: a text channel, or a voice
+/// channel whose chat the server has.
+fn has_chat(state: &gelabber_client::State, ch: &Channel) -> bool {
+    ch.kind == ChannelKind::Text || state.has_voice_chat(ch.id)
+}
+
 /// Whether `ch`'s row offers to join it: a voice channel, for who may join
 /// (`can_join`), unless the own call (`own`) runs in it already.
 fn joinable(ch: &Channel, can_join: bool, own: Option<Uuid>) -> bool {
@@ -602,10 +617,12 @@ fn channel_row(
     let stop = keys.stop == Some(0) || ui.memory(|m| m.has_focus(link_id));
     let response = common::click_stop(ui, row, link_id, stop);
     let voice = ch.kind == ChannelKind::Voice;
-    // Its menu: a text channel's notifications for everyone, joining a
-    // voice channel for those who may, editing and deleting for those who
-    // manage channels.
-    let has_menu = can_manage || !voice || join;
+    // A voice channel's row shows what is unread in its chat (GEL-211).
+    let chat = app.client.with_state(|s| has_chat(s, ch));
+    // Its menu: joining a voice channel for those who may, the
+    // notifications of its conversation for everyone, editing and deleting
+    // for those who manage channels.
+    let has_menu = can_manage || chat || join;
     if has_menu && (response.secondary_clicked() || row_menu::menu_key(ui, &response)) {
         row_menu::open(
             ui.ctx(),
@@ -651,12 +668,12 @@ fn channel_row(
     } else {
         color
     };
-    let unread = !voice && (badge.count > 0 || badge.dot);
+    let unread = chat && (badge.count > 0 || badge.dot);
     response.widget_info(|| {
-        let name = if voice {
-            ch.name.clone()
-        } else {
+        let name = if chat {
             common::with_unread(&ch.name, badge)
+        } else {
+            ch.name.clone()
         };
         egui::WidgetInfo::labeled(egui::Role::Link, true, name)
     });
@@ -673,12 +690,9 @@ fn channel_row(
     );
     let name_left = row.left() + 10.0 + 17.0 + 10.0;
     let mut name_right = row.right() - 3.0 - 10.0;
-    // The "@" of an unread mention (a server channel counts nothing else)
-    // or the LIVE chip sit at the end of the link.
-    if badge.count > 0 && !voice {
-        let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
-        name_right = r.left() - 10.0;
-    } else if live && voice {
+    // The LIVE chip sits at the end of the link, the "@" of an unread
+    // mention (a server channel counts nothing else) before it.
+    if live && voice {
         let chip_style = text::TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
         let block = Block::single(ui, "LIVE", chip_style, c.on_live);
         let chip = Rect::from_min_max(
@@ -688,6 +702,10 @@ fn channel_row(
         painter.rect_filled(chip, corner(theme.radius.sm), c.live);
         paint_mid(&painter, &block, chip.left() + 5.0, chip.center().y);
         name_right = chip.left() - 10.0;
+    }
+    if badge.count > 0 && chat {
+        let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
+        name_right = r.left() - 10.0;
     }
     let style = if unread {
         text::BODY.weight(600.0)
@@ -699,7 +717,7 @@ fn channel_row(
     } else {
         fill
     };
-    let name_color = if muted && !voice {
+    let name_color = if name_dimmed(muted, chat, voice) {
         mix(under, color, 0.5)
     } else {
         color
@@ -839,6 +857,11 @@ fn channel_row(
     // opened the page, and its second one goes to the page already open,
     // which is no navigation (`Nav::navigate`).
     if response.clicked() {
+        // An unread voice row opens its chat with the page, as a toast of
+        // that chat does (design review F5); read, it opens the stage.
+        if voice && unread && !response.double_clicked() {
+            crate::screens::voice::chat::ask(ui.ctx(), ch.id);
+        }
         app.nav.navigate(&format!("/s/{server}/c/{}", ch.id));
     }
     if join && response.double_clicked() {
@@ -1257,10 +1280,26 @@ pub fn brand_named(ui: &Ui, rect: Rect, name: &str) {
     );
 }
 
+/// A muted channel's name is dimmed (`.is-muted`), but not a voice
+/// channel's: its mute is its chat's, and the room is no less there
+/// (design review F6).
+fn name_dimmed(muted: bool, chat: bool, voice: bool) -> bool {
+    muted && chat && !voice
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::testkit::click_role;
+
+    /// Design review F6: a muted text channel is dimmed, a muted voice
+    /// channel is not.
+    #[test]
+    fn a_muted_voice_channel_is_not_dimmed() {
+        assert!(name_dimmed(true, true, false));
+        assert!(!name_dimmed(true, true, true));
+        assert!(!name_dimmed(false, true, false));
+    }
 
     /// Wohnzimmer with `categories` as (n, name) and `channels` as
     /// (n, category n or 0 for none, name, kind).
@@ -1543,6 +1582,22 @@ mod tests {
             }
         }
 
+        /// `inner` on a server that has the voice channel's chat (GEL-211):
+        /// its unread list holds a row for it.
+        fn with_chat(
+            inner: impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static,
+        ) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
+            move |method, path, body| match (method, path) {
+                ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                    "channel_id": VOICE, "server_id": HOME, "read_message_id": null,
+                    "read_at": null, "read_order": null,
+                    "membership_at": "2026-01-01T00:00:00Z", "latest_order": 0,
+                    "unread_count": 0, "mention_count": 0
+                }]))),
+                _ => inner(method, path, body),
+            }
+        }
+
         #[test]
         fn a_single_click_only_opens_the_page() {
             let _config = TempConfig::new("sidebar-join-single");
@@ -1641,12 +1696,17 @@ mod tests {
             use crate::screens::voice::session;
 
             let _config = TempConfig::new("sidebar-join-denied");
-            let api = FakeApi::start(true, as_member(&["send_messages"]));
+            let api = FakeApi::start(true, with_chat(as_member(&["send_messages"])));
             let mut h = open(&api);
             hover_row(&mut h);
             assert!(h.query_by_label(JOIN).is_none());
-            // A member's voice channel has no menu either: nothing is in it.
-            assert!(h.query_by_label(MORE).is_none());
+            // The menu is there for the notifications of the channel's chat
+            // (GEL-211), without the join.
+            click(&mut h, MORE);
+            wait_for_label(&mut h, "Chat stummschalten");
+            assert!(h.query_by_label("Beitreten").is_none());
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
             let at = row(&h).center();
             press_at(&mut h, at);
             press_at(&mut h, at);
@@ -1678,18 +1738,49 @@ mod tests {
             assert_eq!(app.nav.location().path, "/");
         }
 
-        /// A member who may join has the button and, for it, the menu.
+        /// A member who may join has the button and the menu, which starts
+        /// with the join; the notifications of the channel's chat follow
+        /// (GEL-211).
         #[test]
         fn a_member_who_may_join_has_the_button_and_the_menu() {
             let _config = TempConfig::new("sidebar-join-member");
-            let api = FakeApi::start(true, as_member(&["join_voice"]));
+            let api = FakeApi::start(true, with_chat(as_member(&["join_voice"])));
             let mut h = open(&api);
             hover_row(&mut h);
             h.get_by_label(JOIN);
             assert!(h.query_by_label("Wohnzimmer bearbeiten").is_none());
             click(&mut h, MORE);
             wait_for_label(&mut h, "Beitreten");
+            let items: Vec<_> = h.query_all_by_role(Role::MenuItem).collect();
+            assert!(items.len() > 1, "the chat's notifications follow");
+            let join = h.get_by_role_and_label(Role::MenuItem, "Beitreten").rect();
+            assert!(
+                items.iter().all(|item| join.top() <= item.rect().top()),
+                "the join comes first"
+            );
+            assert!(h.query_by_label("Kanal bearbeiten").is_none());
+        }
+
+        /// A v0.15 server has no chat for a voice channel, so a member's
+        /// row has its menu for the join alone, and none without the
+        /// permission (GEL-167). For v0.15 servers, remove in v0.17.
+        #[test]
+        fn on_a_server_without_voice_chats_the_join_is_the_whole_menu() {
+            let _config = TempConfig::new("sidebar-join-old-server");
+            let api = FakeApi::start(true, as_member(&["join_voice"]));
+            let mut h = open(&api);
+            hover_row(&mut h);
+            h.get_by_label(JOIN);
+            click(&mut h, MORE);
+            wait_for_label(&mut h, "Beitreten");
             assert_eq!(h.query_all_by_role(Role::MenuItem).count(), 1);
+            drop(h);
+
+            let api = FakeApi::start(true, as_member(&["send_messages"]));
+            let mut h = open(&api);
+            hover_row(&mut h);
+            assert!(h.query_by_label(JOIN).is_none());
+            assert!(h.query_by_label(MORE).is_none());
         }
 
         #[test]

@@ -21,6 +21,12 @@ import type { Channel, Permission, ServerDetail } from "../servers/types.ts";
 
 const session = vi.hoisted(() => ({
   joinVoice: vi.fn<(input: { channelId: string }) => void>(),
+  badges: {} as Record<string, { count: number; dot: boolean }>,
+}));
+vi.mock("../messages/useBadge.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../messages/useBadge.ts")>()),
+  useBadge: ({ channelId }: { channelId?: string }) =>
+    session.badges[channelId ?? ""] ?? { count: 0, dot: false },
 }));
 vi.mock("../voice/session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../voice/session.ts")>()),
@@ -28,8 +34,13 @@ vi.mock("../voice/session.ts", async (importOriginal) => ({
 }));
 
 import { ChannelList } from "./ChannelSidebar.tsx";
+import { useVoiceChatState } from "./voiceChatState.ts";
 
-beforeEach(() => session.joinVoice.mockClear());
+beforeEach(() => {
+  session.joinVoice.mockClear();
+  session.badges = {};
+  useVoiceChatState.setState({ asked: null });
+});
 
 const created_at = "2026-09-13T00:00:00Z";
 const channel = (id: string, kind: Channel["kind"]): Channel => ({
@@ -134,6 +145,36 @@ const hidden = (name: string) =>
 const joined = () =>
   session.joinVoice.mock.calls.map(([input]) => input.channelId);
 
+// Design review F5: a voice row bold for its chat leads to the message.
+describe("an unread voice row", () => {
+  // Its name says what is unread after the channel's.
+  const unreadRow = () => page.getByRole("link", { name: /^sofa/ });
+
+  it("opens its chat with the page", async () => {
+    session.badges = { sofa: { count: 1, dot: true } };
+    const { settled } = await mount({ permissions: [] });
+    await userEvent.click(unreadRow());
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(useVoiceChatState.getState().asked).toBe("sofa");
+  });
+
+  it("opens the stage alone once its chat is read", async () => {
+    const { settled } = await mount({ permissions: [] });
+    await userEvent.click(unreadRow());
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(useVoiceChatState.getState().asked).toBeNull();
+  });
+
+  it("still joins from a double click", async () => {
+    session.badges = { sofa: { count: 0, dot: true } };
+    const { settled } = await mount();
+    await userEvent.dblClick(unreadRow());
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(session.joinVoice).toHaveBeenCalledTimes(1);
+    expect(useVoiceChatState.getState().asked).toBe("sofa");
+  });
+});
+
 describe("joining a voice channel from the channel list", () => {
   it("joins on a double click and opens the page once", async () => {
     const { navigations, settled } = await mount();
@@ -196,6 +237,12 @@ describe("joining a voice channel from the channel list", () => {
     const menu = page.getByRole("menu", { name: "sofa" });
     const items = menu.getByRole("menuitem");
     await expect.element(items.first()).toHaveTextContent("Beitreten");
+    // Set apart from the notifications of the channel's chat (GEL-211).
+    expect(
+      [...menu.element().querySelectorAll("hr, [role=menuitem]")]
+        .slice(0, 3)
+        .map((entry) => (entry.tagName === "HR" ? "separator" : "item")),
+    ).toEqual(["item", "separator", "item"]);
 
     await userEvent.click(menu.getByRole("menuitem", { name: "Beitreten" }));
     expect(joined()).toEqual(["sofa"]);
@@ -203,7 +250,7 @@ describe("joining a voice channel from the channel list", () => {
     await expect.element(menu).not.toBeInTheDocument();
   });
 
-  it("offers nothing without the permission to join", async () => {
+  it("offers no join without the permission", async () => {
     const { navigations, settled } = await mount({ permissions: [] });
     await userEvent.dblClick(row("sofa"));
     expect(await settled()).toBe("/s/s1/c/sofa");
@@ -215,9 +262,59 @@ describe("joining a voice channel from the channel list", () => {
     expect(page.getByRole("button", { name: /beitreten/ }).elements()).toEqual(
       [],
     );
-    // No menu either: a member's voice channel has nothing else in it.
+    // The menu is there for the notifications of the channel's chat
+    // (GEL-211), without the join.
     await userEvent.click(row("sofa"), { button: "right" });
-    expect(page.getByRole("menu").elements()).toEqual([]);
+    const menu = page.getByRole("menu", { name: "sofa" });
+    await expect
+      .element(menu.getByRole("menuitem").first())
+      .toHaveTextContent("Als gelesen markieren");
+    expect(
+      menu.getByRole("menuitem", { name: "Beitreten" }).elements(),
+    ).toEqual([]);
+  });
+
+  // A held finger opens the row's menu; the line under the list says what
+  // is in it.
+  describe("on a touch screen", () => {
+    const hint = () =>
+      [...document.querySelectorAll(".sidebar-hold-hint")].map(
+        (line) => line.textContent,
+      );
+    const onTouch = async (permissions: Permission[]) => {
+      const real = window.matchMedia.bind(window);
+      const touch = vi
+        .spyOn(window, "matchMedia")
+        .mockImplementation((query) =>
+          query === "(pointer: coarse)"
+            ? ({
+                matches: true,
+                media: query,
+                addEventListener: () => {},
+                removeEventListener: () => {},
+              } as unknown as MediaQueryList)
+            : real(query),
+        );
+      try {
+        await mount({ permissions });
+        await expect.element(row("sofa")).toBeVisible();
+        return hint();
+      } finally {
+        touch.mockRestore();
+      }
+    };
+
+    it("names the join in the long-press hint", async () => {
+      expect(await onTouch(["join_voice"])).toEqual([
+        "Gedrückt halten für Beitreten oder Benachrichtigungen.",
+      ]);
+    });
+
+    it("leaves the join out of the hint without the permission", async () => {
+      expect(await onTouch([])).toEqual([
+        "Gedrückt halten für Benachrichtigungen.",
+      ]);
+    });
   });
 
   it("offers nothing on the channel the own call runs in", async () => {

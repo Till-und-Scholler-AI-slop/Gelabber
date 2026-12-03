@@ -76,4 +76,14 @@ describe("message toasts", () => {
     expect(html).not.toContain("Zuschauen");
     expect(html).toContain("Hallo");
   });
+
+  it("leaves a preview over a stage to that stage (GEL-211)", () => {
+    shown.toasts = [
+      { ...base, id: 1, preview: "Hallo" },
+      { ...base, id: 2, channelId: "sofa", stage: true, preview: "Wer kommt?" },
+    ];
+    const html = renderToStaticMarkup(<MessageToasts />);
+    expect(html).toContain("Hallo");
+    expect(html).not.toContain("Wer kommt?");
+  });
 });
