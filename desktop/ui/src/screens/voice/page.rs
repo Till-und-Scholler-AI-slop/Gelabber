@@ -33,6 +33,11 @@ const TITLE: TextStyle = TextStyle::new(15.0, 650.0, 1.5).tracking(-0.1 / 15.0);
 /// `FREE_SEATS_EMPTY`.
 const FREE_SEATS_EMPTY: usize = 3;
 
+/// The free seat number `seat` of `channel`'s page.
+pub(super) fn seat_id(channel: Uuid, seat: usize) -> Id {
+    Id::unique(("voice-seat", channel, seat))
+}
+
 /// Whether the room shows pictures, for the shell's member panel default.
 pub fn staged(app: &AppCtx, server: Uuid, channel: Uuid) -> bool {
     session::room(app, server, channel).is_some_and(|r| r.staged())
@@ -339,7 +344,12 @@ pub(super) fn room_content(
             );
             match room.occupants.get(i) {
                 Some(p) => tile::card(ui, app, rect, room.server, p),
-                None => tile::seat(ui, rect),
+                None => {
+                    let seat = i - room.occupants.len();
+                    if tile::seat(ui, rect, seat_id(room.channel, seat)) {
+                        session::join(app, room.server, room.channel);
+                    }
+                }
             }
         }
         let rows = count.div_ceil(cols);
@@ -433,7 +443,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
             Id::unique(("voice-join", room.channel)),
         );
         if join.clicked() {
-            app.call.join(room.server, room.channel);
+            session::join(app, room.server, room.channel);
         }
         x = join_toggles(ui, app, join.rect.right() + 8.0, row.center().y);
     } else {

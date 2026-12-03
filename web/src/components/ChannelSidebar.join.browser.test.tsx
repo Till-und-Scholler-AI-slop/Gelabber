@@ -1,0 +1,233 @@
+// Joining a voice channel from its row in the channel list (GEL-167), with
+// the real router and the app's stylesheet: a double click, the row's
+// button on hover and focus, and the row's menu.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+  useParams,
+} from "@tanstack/react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import "../index.css";
+import { sidebarRows } from "../servers/rows.ts";
+import type { Channel, Permission, ServerDetail } from "../servers/types.ts";
+
+const session = vi.hoisted(() => ({
+  joinVoice: vi.fn<(input: { channelId: string }) => void>(),
+}));
+vi.mock("../voice/session.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../voice/session.ts")>()),
+  joinVoice: session.joinVoice,
+}));
+
+import { ChannelList } from "./ChannelSidebar.tsx";
+
+beforeEach(() => session.joinVoice.mockClear());
+
+const created_at = "2026-09-13T00:00:00Z";
+const channel = (id: string, kind: Channel["kind"]): Channel => ({
+  id,
+  server_id: "s1",
+  category_id: null,
+  name: id,
+  kind,
+  created_at,
+  limited: false,
+  role_ids: [],
+});
+const serverWith = (permissions: Permission[]): ServerDetail => ({
+  id: "s1",
+  name: "Spieleabend",
+  owner_id: "u1",
+  created_at,
+  role: "member",
+  permissions,
+  member_permissions: [],
+  blocked: false,
+  categories: [],
+  channels: [
+    channel("allgemein", "text"),
+    channel("sofa", "voice"),
+    channel("werkstatt", "voice"),
+  ],
+  members: [],
+  roles: [],
+});
+
+/** The channel list in a router, as the workspace mounts it. `inCall`: the
+ * voice channel the own call runs in. */
+async function mount({
+  permissions = ["join_voice"],
+  inCall = null,
+}: { permissions?: Permission[]; inCall?: string | null } = {}) {
+  const server = serverWith(permissions);
+  const noop = () => {};
+  function Sidebar() {
+    const { channelId } = useParams({ strict: false });
+    return (
+      <>
+        <ChannelList
+          server={server}
+          rows={sidebarRows(server)}
+          activeChannelId={channelId}
+          voiceChannelId={inCall}
+          liveChannels={{}}
+          manageChannels={false}
+          onEditChannel={noop}
+          onCreateChannel={noop}
+          onEditCategory={noop}
+          onOpenProfile={noop}
+          onChannelNotifications={noop}
+        />
+        <Outlet />
+        <p style={{ position: "fixed", right: 0, bottom: 0 }}>abseits</p>
+      </>
+    );
+  }
+  const root = createRootRoute({ component: Sidebar });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/" }),
+      createRoute({
+        getParentRoute: () => root,
+        path: "/s/$serverId/c/$channelId",
+        component: () => <main>Seite</main>,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await router.load();
+  // Every navigation the router starts from here on, also one to the page
+  // already open.
+  const navigations: string[] = [];
+  router.subscribe("onBeforeNavigate", (event) =>
+    navigations.push(event.toLocation.pathname),
+  );
+  const screen = await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  // The pointer rests where the last test left it: off the list with it.
+  await userEvent.hover(screen.getByText("abseits"));
+  /** Once the router has nothing left to do. */
+  const settled = async () => {
+    await expect.poll(() => router.state.status).toBe("idle");
+    return router.state.location.pathname;
+  };
+  return { screen, navigations, settled };
+}
+
+const row = (name: string) => page.getByRole("link", { name, exact: true });
+const joinButton = (name: string) =>
+  page.getByRole("button", { name: `${name} beitreten`, exact: true });
+/** Out of sight a row's button is out of the accessibility tree too. */
+const hidden = (name: string) =>
+  expect.element(joinButton(name)).not.toBeInTheDocument();
+const joined = () =>
+  session.joinVoice.mock.calls.map(([input]) => input.channelId);
+
+describe("joining a voice channel from the channel list", () => {
+  it("joins on a double click and opens the page once", async () => {
+    const { navigations, settled } = await mount();
+    await userEvent.dblClick(row("sofa"));
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    await expect.element(page.getByText("Seite")).toBeVisible();
+    expect(session.joinVoice.mock.calls).toEqual([
+      [{ serverId: "s1", channelId: "sofa", channelName: "sofa" }],
+    ]);
+    // The first click opened the page; the second opened nothing again.
+    expect(navigations).toEqual(["/s/s1/c/sofa"]);
+  });
+
+  it("only opens the page on a single click", async () => {
+    const { navigations, settled } = await mount();
+    await userEvent.click(row("sofa"));
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(navigations).toEqual(["/s/s1/c/sofa"]);
+    expect(joined()).toEqual([]);
+  });
+
+  it("shows the row's button on hover and joins with it", async () => {
+    const { navigations, settled } = await mount();
+    await expect.element(row("sofa")).toBeVisible();
+    await hidden("sofa");
+
+    await userEvent.hover(row("sofa"));
+    await expect.element(joinButton("sofa")).toBeVisible();
+    // The other voice channel's stays out of sight.
+    await hidden("werkstatt");
+
+    await userEvent.click(joinButton("sofa"));
+    expect(joined()).toEqual(["sofa"]);
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(navigations).toEqual(["/s/s1/c/sofa"]);
+  });
+
+  it("shows the row's button while the keyboard is in the row", async () => {
+    const { settled } = await mount();
+    await expect.element(row("sofa")).toBeVisible();
+    await hidden("sofa");
+    // The list is one Tab stop, on its first row; ↓ past the heading.
+    await userEvent.keyboard("{Tab}{ArrowDown}");
+    expect(document.activeElement).toBe(row("sofa").element());
+    await expect.element(joinButton("sofa")).toBeVisible();
+    await hidden("werkstatt");
+
+    await userEvent.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(joinButton("sofa").element());
+    await userEvent.keyboard("{Enter}");
+    expect(joined()).toEqual(["sofa"]);
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    // The button went with the join: the row's link has the focus.
+    expect(document.activeElement).toBe(row("sofa").element());
+  });
+
+  it("offers the join first in the row's menu", async () => {
+    const { settled } = await mount();
+    await userEvent.click(row("sofa"), { button: "right" });
+    const menu = page.getByRole("menu", { name: "sofa" });
+    const items = menu.getByRole("menuitem");
+    await expect.element(items.first()).toHaveTextContent("Beitreten");
+
+    await userEvent.click(menu.getByRole("menuitem", { name: "Beitreten" }));
+    expect(joined()).toEqual(["sofa"]);
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    await expect.element(menu).not.toBeInTheDocument();
+  });
+
+  it("offers nothing without the permission to join", async () => {
+    const { navigations, settled } = await mount({ permissions: [] });
+    await userEvent.dblClick(row("sofa"));
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(joined()).toEqual([]);
+    // Two clicks, as before: nothing took the second one.
+    expect(navigations).toEqual(["/s/s1/c/sofa", "/s/s1/c/sofa"]);
+
+    await userEvent.hover(row("sofa"));
+    expect(page.getByRole("button", { name: /beitreten/ }).elements()).toEqual(
+      [],
+    );
+    // No menu either: a member's voice channel has nothing else in it.
+    await userEvent.click(row("sofa"), { button: "right" });
+    expect(page.getByRole("menu").elements()).toEqual([]);
+  });
+
+  it("offers nothing on the channel the own call runs in", async () => {
+    await mount({ inCall: "sofa" });
+    await userEvent.dblClick(row("sofa"));
+    await userEvent.hover(row("sofa"));
+    expect(joined()).toEqual([]);
+    expect(joinButton("sofa").elements()).toEqual([]);
+    // Another voice channel still offers the move.
+    await userEvent.hover(row("werkstatt"));
+    await expect.element(joinButton("werkstatt")).toBeVisible();
+  });
+});

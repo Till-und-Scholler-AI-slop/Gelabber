@@ -196,8 +196,6 @@ crate::strings! {
         | "Without camera";
     room_participants = "Teilnehmer im Sprachkanal"
         | "People in the voice channel";
-    room_free_seat = "Platz frei"
-        | "Free seat";
     room_switch_note_unnamed = "Du verlässt dabei deinen Sprachkanal."
         | "This leaves your voice channel.";
     room_join = "Beitreten"
