@@ -44,6 +44,7 @@ export function lastEditable(
   items: readonly Message[],
   meId: string | undefined,
 ): Message | undefined {
+  if (!meId) return undefined;
   return items.findLast(
     (message) =>
       message.author.id === meId &&

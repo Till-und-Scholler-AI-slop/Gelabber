@@ -229,6 +229,8 @@ function MessageRowContent({
   }, [editing, focusAsked, message.id]);
   const finishEditing = () => {
     restoreEditFocus.current = true;
+    // The next opening says anew whether it takes the keyboard.
+    setEditFocus(false);
     setEditEmoji(false);
     setDraft(null);
   };
@@ -256,6 +258,7 @@ function MessageRowContent({
         ? active
         : rowRef.current;
     setEditFocus(true);
+    setEditEmoji(false);
     setDraft(fromWire(message.content, members));
   };
   const cancelEdit = finishEditing;
