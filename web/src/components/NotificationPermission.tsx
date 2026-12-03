@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { notificationPermissionText } from "../messages/notify.ts";
 import { useT } from "../i18n/catalog.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { useInstallation } from "../pwa/install.ts";
 import {
@@ -14,6 +15,7 @@ import { Button } from "./ui/Button.tsx";
 /** `id` names the status line, for the switch it describes. */
 export function NotificationPermissionStatus({ id }: { id?: string }) {
   const t = useT(notifications);
+  const tc = useT(chat);
   // Shared with the switch above it, which follows the same answer.
   const state = useNotificationPermission();
   const [pending, setPending] = useState(false);
@@ -48,10 +50,19 @@ export function NotificationPermissionStatus({ id }: { id?: string }) {
   return (
     <div className="settings-row-note">
       <p id={id} role="status">
+        {/* Blocked is the one broken state on the page: it says so first,
+            in the page's text colour, before how to lift it here. */}
+        {state === "denied" && device.secure ? (
+          <span className="settings-row-note__state">
+            <span className="settings-row-note__dot" aria-hidden="true" />
+            {tc("permission.blocked")}
+          </span>
+        ) : null}
         {notificationPermissionText(state, {
           secure: device.secure,
           ios: device.ios,
           standalone: device.standalone,
+          mobile: device.mobile,
         })}
       </p>
       {state === "granted" && push === "on" ? (

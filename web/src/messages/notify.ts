@@ -140,12 +140,22 @@ export type NotificationPermissionState =
  */
 export function notificationPermissionText(
   state: NotificationPermissionState,
-  device: { secure: boolean; ios: boolean; standalone: boolean },
+  device: {
+    secure: boolean;
+    ios: boolean;
+    standalone: boolean;
+    /** A phone or tablet: a blocked state says how to lift it there. */
+    mobile?: boolean;
+  },
 ): string {
   if (state === "granted") return translate(chat, "permission.granted");
   if (state === "default") return translate(chat, "permission.default");
   if (!device.secure) return translate(chat, "permission.insecure");
-  if (state === "denied") return translate(chat, "permission.denied");
+  if (state === "denied")
+    return translate(
+      chat,
+      device.mobile ? "permission.deniedPhone" : "permission.denied",
+    );
   if (device.ios && !device.standalone)
     return translate(chat, "permission.iosBrowser");
   return translate(chat, "permission.unsupported");

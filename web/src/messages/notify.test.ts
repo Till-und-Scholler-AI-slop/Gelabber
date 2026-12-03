@@ -211,9 +211,14 @@ describe("message toast rules", () => {
     expect(notificationPermissionText("default", browser)).toContain(
       "Erlaubnis",
     );
-    expect(notificationPermissionText("denied", browser)).toContain(
-      "blockiert",
+    // Blocked: only the steps of this device (the state line says
+    // "Vom Browser blockiert", NotificationPermission.tsx).
+    expect(notificationPermissionText("denied", browser)).toBe(
+      "Klicke auf das Symbol links neben der Adresse und erlaube Benachrichtigungen. Danach geht der Schalter wieder.",
     );
+    expect(
+      notificationPermissionText("denied", { ...browser, mobile: true }),
+    ).toContain("Website-Einstellungen des Browsers");
     expect(notificationPermissionText("unsupported", browser)).toBe(
       "Dieser Browser unterstützt hier keine Desktop-Benachrichtigungen.",
     );
@@ -235,7 +240,7 @@ describe("message toast rules", () => {
         secure: false,
       });
       expect(text).toContain("HTTPS");
-      expect(text).not.toContain("blockiert");
+      expect(text).not.toContain("Symbol links neben der Adresse");
     }
   });
 

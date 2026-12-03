@@ -275,8 +275,11 @@ export const chat = defineCatalog(
       "Der Browser benötigt noch deine Erlaubnis für Benachrichtigungen.",
     "permission.insecure":
       "Benachrichtigungen gibt es nur, wenn Gelabber über HTTPS geöffnet ist.",
+    "permission.blocked": "Vom Browser blockiert.",
     "permission.denied":
-      "Der Browser blockiert Benachrichtigungen für Gelabber. Erlaube sie in den Website-Einstellungen: über das Symbol links neben der Adresse, auf dem Handy in den Einstellungen des Browsers oder der App. Danach lässt sich der Schalter wieder einschalten.",
+      "Klicke auf das Symbol links neben der Adresse und erlaube Benachrichtigungen. Danach geht der Schalter wieder.",
+    "permission.deniedPhone":
+      "Erlaube Benachrichtigungen in den Website-Einstellungen des Browsers, für die installierte App in ihren App-Einstellungen. Danach geht der Schalter wieder.",
     "permission.iosBrowser":
       "Auf iPhone und iPad gibt es Benachrichtigungen nur in der installierten App. Füge Gelabber über „Teilen“ zum Home-Bildschirm hinzu und öffne es von dort.",
     "permission.unsupported":
@@ -532,8 +535,11 @@ export const chat = defineCatalog(
       "Your browser still needs your permission for notifications.",
     "permission.insecure":
       "Notifications only work when Gelabber is opened over HTTPS.",
+    "permission.blocked": "Blocked by the browser.",
     "permission.denied":
-      "The browser blocks notifications for Gelabber. Allow them in the site settings: through the icon to the left of the address, on a phone in the settings of the browser or the app. Then the switch can be turned on again.",
+      "Click the icon to the left of the address bar and allow notifications. The switch works again after that.",
+    "permission.deniedPhone":
+      "Allow notifications in the browser’s site settings, or for the installed app in its app settings. The switch works again after that.",
     "permission.iosBrowser":
       "On iPhone and iPad, notifications only work in the installed app. Add Gelabber to your Home Screen via “Share” and open it from there.",
     "permission.unsupported":

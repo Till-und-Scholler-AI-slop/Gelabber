@@ -10,9 +10,11 @@ export const notifications = defineCatalog(
     "alerts.toasts": "Popup bei neuen Nachrichten in anderen Chats",
     "alerts.desktop":
       "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist",
-    "alerts.sound": "Ton bei Benachrichtigungen am Computer",
+    "alerts.sound": "Ton bei neuen Nachrichten",
     "alerts.soundHint":
-      "Auch zum Popup einer Direktnachricht oder Erwähnung. Ein Ton für mehrere Nachrichten kurz hintereinander, keiner, während du taubgeschaltet bist. Auf dem Handy gilt die Geräteeinstellung.",
+      "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist.",
+    "alerts.soundHintPhone":
+      "Auf dem Handy klingen Benachrichtigungen so, wie das Gerät eingestellt ist.",
     "alerts.openSound": "Ton für die geöffnete Unterhaltung",
     "alerts.openSoundHint":
       "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.",
@@ -101,9 +103,11 @@ export const notifications = defineCatalog(
     "alerts.title": "Messages",
     "alerts.toasts": "Pop-up for new messages in other chats",
     "alerts.desktop": "Browser notification when the tab is in the background",
-    "alerts.sound": "Sound for notifications on a computer",
+    "alerts.sound": "Sound for new messages",
     "alerts.soundHint":
-      "Also with the pop-up of a direct message or a mention. One sound for several messages in a row, none while you are deafened. On a phone, the device setting applies.",
+      "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.",
+    "alerts.soundHintPhone":
+      "On a phone, notifications sound the way the device is set up.",
     "alerts.openSound": "Sound for the open conversation",
     "alerts.openSoundHint":
       "Messages in the conversation you are reading play the sound too.",

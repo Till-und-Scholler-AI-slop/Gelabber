@@ -1,6 +1,7 @@
 import { useT } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { useUserId } from "../auth/scope.ts";
+import { useInstallation } from "../pwa/install.ts";
 import { endNotificationOffer } from "../pwa/notificationOffer.ts";
 import {
   notificationsShownOn,
@@ -18,6 +19,7 @@ export function MessageAlertSettings() {
   const settings = useMediaSettings();
   const userId = useUserId();
   const permission = useNotificationPermission();
+  const mobile = useInstallation().mobile;
   // Blocked by the browser, or a browser without notifications here: the
   // switch cannot turn them on, and never reads as if it had. The note
   // below says why and how to lift a block.
@@ -60,7 +62,9 @@ export function MessageAlertSettings() {
         id="message-sound"
         className="settings-row"
         label={t("alerts.sound")}
-        description={t("alerts.soundHint")}
+        // A phone plays no cue of its own: its notifications sound as the
+        // device is set (useMessageToasts.ts `cue`).
+        description={t(mobile ? "alerts.soundHintPhone" : "alerts.soundHint")}
         checked={settings.messageSound}
         onChange={(event) =>
           settings.patch({ messageSound: event.target.checked })
