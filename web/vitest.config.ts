@@ -18,6 +18,13 @@ export default defineConfig({
       { extends: true, test: NODE_TESTS },
       {
         extends: true,
+        // Vite finds these two only while the browser tests already run
+        // (main.tsx and the gateway import them, no test file does), bundles
+        // them then and reloads the page; a test file that is starting at
+        // that moment never becomes ready (GEL-506).
+        optimizeDeps: {
+          include: ["react-dom/client", "zustand/react/shallow"],
+        },
         test: {
           name: "browser",
           include: [BROWSER_TESTS],
