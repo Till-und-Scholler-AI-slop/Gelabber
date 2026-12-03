@@ -353,6 +353,13 @@ crate::strings! {
         | "Choose an application for the sound…";
     members_show = "Mitgliederliste einblenden" | "Show member list";
     members_hide = "Mitgliederliste ausblenden" | "Hide member list";
+    // The chat of the voice channel (GEL-211, web `chat.*`; its title
+    // and close button are chat's `voice_chat_*`).
+    chat_show = "Chat einblenden (C)" | "Show chat (C)";
+    chat_hide = "Chat ausblenden (C)" | "Hide chat (C)";
+    chat_edge_label = "Breite des Chats" | "Chat width";
+    chat_preview_mentioned = "hat dich erwähnt" | "mentioned you";
+    chat_preview_close = "Vorschau schließen" | "Close preview";
     watchers_title_none = "Niemand schaut zu"
         | "Nobody’s watching";
     watchers_count_label_none = "Niemand schaut zu – Liste anzeigen"
@@ -777,5 +784,29 @@ pub fn live_you_are_live_watchers(watchers: &str) -> String {
     match get() {
         Locale::De => format!("Du bist live · {watchers}"),
         Locale::En => format!("You’re live · {watchers}"),
+    }
+}
+
+/// "Chat von {channel}": the chat's region beside the stage.
+pub fn chat_region(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Chat von {channel}"),
+        Locale::En => format!("Chat of {channel}"),
+    }
+}
+
+/// "Chat öffnen: {author}: {preview}": the preview over the stage.
+pub fn chat_preview_label(author: &str, preview: &str) -> String {
+    match get() {
+        Locale::De => format!("Chat öffnen: {author}: {preview}"),
+        Locale::En => format!("Open chat: {author}: {preview}"),
+    }
+}
+
+/// "Chat öffnen: {author} hat dich erwähnt: {preview}".
+pub fn chat_preview_mentioned_label(author: &str, preview: &str) -> String {
+    match get() {
+        Locale::De => format!("Chat öffnen: {author} hat dich erwähnt: {preview}"),
+        Locale::En => format!("Open chat: {author} mentioned you: {preview}"),
     }
 }

@@ -82,7 +82,8 @@ export function workspaceTopics(
   return mergeTopics(base, extras);
 }
 
-/** Text channels of the remembered server + every known DM. */
+/** The channels of the remembered server + every known DM. A voice channel
+ * has a chat too (GEL-211). */
 export function notificationTopics(
   server: ServerDetail | undefined,
   dms: DirectMessage[] | undefined,
@@ -91,9 +92,7 @@ export function notificationTopics(
   if (server) {
     topics.push({ s: server.id });
     for (const channel of server.channels) {
-      if (channel.kind === "text") {
-        topics.push({ s: server.id, c: channel.id });
-      }
+      topics.push({ s: server.id, c: channel.id });
     }
   }
   for (const dm of dms ?? []) {

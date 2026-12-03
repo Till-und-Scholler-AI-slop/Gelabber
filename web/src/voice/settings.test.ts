@@ -552,6 +552,7 @@ describe("every setting on its own", () => {
     callSoundVolume: 0.8,
     otherMuteSounds: false,
     messageToasts: false,
+    voiceChatPreview: false,
     desktopNotify: true,
     messageSound: false,
     voiceInput: "ptt",

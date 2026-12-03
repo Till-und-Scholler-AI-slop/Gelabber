@@ -99,6 +99,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     overlays::keys(ui, dialog_open(ui.ctx()) || other_modal);
     let kino = matches!(route, Route::Channel(s, c)
         if is_voice(app, c) && voice::page::kino(ui.ctx(), app, s, c));
+    // The chat beside a stage belongs to a voice channel's page.
+    if !matches!(route, Route::Channel(_, c) if is_voice(app, c))
+        || blocked_route(app, &route).is_some()
+    {
+        voice::chat::clear(ui.ctx());
+    }
     shortcuts(ui, app, &route, other_modal, kino);
 
     // A running call's bar takes the bottom strip next to the user panel;
@@ -111,6 +117,27 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     } else if let Route::Server(_) = route {
         layout::set_members_video(ui.ctx(), false);
     }
+    // A voice channel's open chat folds the member list away where only
+    // the list's room keeps it from standing beside the stage (design
+    // review F1): `fold` is the page's width without the list.
+    let fold = match route {
+        Route::Channel(_, c)
+            if is_voice(app, c) && !kino && blocked_route(app, &route).is_none() =>
+        {
+            let page = |members| {
+                layout::page_rect(screen, layout::columns(ui.ctx(), screen, members), members)
+                    .width()
+            };
+            let without = page(false);
+            voice::chat::foldable(ui.ctx(), page(true), without).then_some(without)
+        }
+        _ => None,
+    };
+    let chat_room = matches!(route, Route::Channel(_, c)
+        if fold.is_some()
+            && layout::sidebars(ui.ctx()).chat_open
+            && app.client.with_state(|s| s.has_voice_chat(c)));
+    layout::set_members_chat_room(ui.ctx(), chat_room);
     let members_shown = match route {
         // The overview's panel opens and closes as on the channel pages.
         Route::Server(_) | Route::Channel(..) => layout::members_visible(ui.ctx()),
@@ -126,6 +153,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         // Kino: the stage takes the window but for the call bar.
         let mut main = ui.new_child(UiBuilder::new().max_rect(content));
         voice::show(&mut main, app, s, c);
+        // Kino hides the chat; a new message still shows over the stage,
+        // under Kino's own bar in that corner.
+        let plan = voice::chat::plan(ui.ctx(), app, c, content.width(), true, None);
+        voice::chat::keys(ui, plan);
+        voice::chat::preview(&mut main, app, content, 68.0, 16.0);
         call_bar(ui, app, screen, None);
         dialogs::show(ui, app);
         crate::screens::feedback::dialog::show(ui.ctx(), app);
@@ -238,10 +270,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             let voice_room = is_voice(app, c);
             let visible = members_shown;
             let page = layout::page_rect(content, cols, visible);
-            let mut main = ui.new_child(UiBuilder::new().max_rect(page));
             if voice_room {
-                voice::show(&mut main, app, s, c);
+                // Shown from the user's own choice, the list folds as the
+                // chat opens.
+                let fold = fold.filter(|_| layout::members_chosen(ui.ctx()));
+                voice_page(ui, app, page, s, c, fold);
             } else {
+                let mut main = ui.new_child(UiBuilder::new().max_rect(page));
                 chat::channel_page(&mut main, app, s, c);
             }
             edges::members(ui, content, cols, visible);
@@ -369,6 +404,51 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     overlays::show(ui, app);
 }
 
+/// A voice channel's page (`VoiceChatFrame`): its stage, and its chat
+/// beside it. Where the page has no room for both, the open chat takes
+/// the stage's place.
+fn voice_page(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    page: Rect,
+    server: Uuid,
+    channel: Uuid,
+    fold: Option<f32>,
+) {
+    let plan = voice::chat::plan(ui.ctx(), app, channel, page.width(), false, fold);
+    voice::chat::keys(ui, plan);
+    if !plan.shown {
+        let mut main = ui.new_child(UiBuilder::new().max_rect(page));
+        voice::show(&mut main, app, server, channel);
+        // Under the stage's header, clear of the toasts at the window's
+        // top right.
+        voice::chat::preview(&mut main, app, page, layout::HEADER_HEIGHT + 12.0, 12.0);
+        return;
+    }
+    match plan.layout {
+        layout::ChatLayout::Column { chat: width, max } => {
+            let split = page.right() - width;
+            let stage = Rect::from_min_max(page.min, pos2(split, page.bottom()));
+            let column = Rect::from_min_max(pos2(split, page.top()), page.max);
+            let mut main = ui.new_child(UiBuilder::new().max_rect(stage));
+            voice::show(&mut main, app, server, channel);
+            edges::chat(ui, split, page.y_range(), width, max, plan);
+            let mut side = ui.new_child(UiBuilder::new().max_rect(column));
+            side.set_clip_rect(column.intersect(ui.clip_rect()));
+            // Beside the stage, the stage's button closes it.
+            chat::voice_chat(&mut side, app, server, channel, true);
+            // `border-left` of the column, over what the chat painted.
+            hairline_v(ui.painter(), &Theme::of(ui.ctx()), split, page.y_range());
+        }
+        layout::ChatLayout::Panel => {
+            let mut main = ui.new_child(UiBuilder::new().max_rect(page));
+            if chat::voice_chat(&mut main, app, server, channel, false) {
+                voice::chat::set_shown(ui.ctx(), plan, false);
+            }
+        }
+    }
+}
+
 /// The server an operator blocked, on a route into it.
 fn blocked_route(app: &AppCtx, route: &Route) -> Option<gelabber_client::Server> {
     match route {
@@ -464,10 +544,17 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
         }
         Route::Channel(s, c) => {
             let kind = app.client.with_state(|st| st.channel(*c).map(|ch| ch.kind));
+            // A notification of a voice chat's message leads to that chat.
+            if first && voice::chat::asked_by(&app.nav.location().fragment) {
+                voice::chat::ask(ui.ctx(), *c);
+            }
             match kind {
-                // A voice room has no history of its own; the server's view
-                // keeps its topics (the call subscribes the room).
-                Some(ChannelKind::Voice) => app.client.open_server(*s),
+                // A voice room's chat is its conversation while it shows
+                // (GEL-211); else the server's view keeps its topics (the
+                // call subscribes the room) and reads nothing.
+                Some(ChannelKind::Voice) if !voice::chat::showing(ui.ctx(), *c) => {
+                    app.client.open_server(*s)
+                }
                 // Unknown yet (the server still loads): the chat page draws
                 // and opens the channel, so the same view here, not a rival.
                 _ => app.client.open_server_channel(*s, *c),

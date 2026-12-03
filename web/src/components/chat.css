@@ -2458,3 +2458,153 @@ button.lr-preview-video:focus-visible .lr-preview-play {
     transition: none;
   }
 }
+
+/* The chat of a voice channel (GEL-211, VoiceChat.tsx): a column beside
+   the stage with a draggable left edge, or in the stage's place where the
+   page has no room for both (voiceChatState.ts `voiceChatLayout`). */
+.voice-channel-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.voice-channel-stage.is-covered {
+  display: none;
+}
+.voice-chat-column {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--lr-border);
+  background: var(--lr-bg);
+}
+.voice-chat-column.is-panel {
+  flex: 1;
+  border-left: 0;
+}
+.sidebar-edge.is-chat {
+  display: block;
+}
+@media (pointer: coarse) {
+  .sidebar-edge.is-chat {
+    display: none;
+  }
+}
+.voice-chat-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.1px;
+  white-space: nowrap;
+}
+.voice-chat-title > svg {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}
+/* In the stage's place: the channel's name, then "Chat" as the room's
+   facts follow it in the stage's header. */
+.voice-chat-title-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.voice-chat-title-chat {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+/* The column is as narrow as a phone: its search is the phone's, a button
+   that opens over the name. */
+.voice-chat-column.is-column .lr-channel-header {
+  gap: 6px;
+  padding-left: 16px;
+}
+.voice-chat-column.is-column .lr-header-search {
+  width: 34px;
+  padding: 0 8px;
+}
+.voice-chat-column.is-column .lr-header-search:focus-within,
+.voice-chat-column.is-column .lr-header-search[data-active] {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.voice-chat-column.is-column .lr-header-search > kbd,
+.voice-chat-column.is-column
+  .lr-channel-header:has(.lr-header-search:is(:focus-within, [data-active]))
+  .voice-chat-title
+  > span {
+  display: none;
+}
+.voice-chat-column.is-column :is(.lr-message-row, .lr-history-start) {
+  padding-inline: 16px;
+}
+.voice-chat-column.is-column .lr-composer {
+  padding: 0 12px 12px;
+}
+.voice-chat-toggle {
+  position: relative;
+}
+.voice-chat-toggle-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--lr-bg);
+}
+.voice-chat-toggle-badge.unread-dot {
+  top: 2px;
+  right: 2px;
+}
+/* A new message of the closed chat, over the stage's top left corner:
+   clear of the toasts at the window's top right. */
+.voice-chat-preview {
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--lr-header-height) + 12px);
+  left: 12px;
+  width: min(calc(100% - 24px), 20rem);
+}
+/* Kino has no header, and its own bar in that corner. */
+html[data-kino] .voice-chat-preview {
+  top: 68px;
+  left: 16px;
+}
+@media (max-width: 1130px) {
+  /* The members drawer button sits fixed at the window's right edge, which
+     is the chat's header now: the stage's header needs no room for it. */
+  .workspace-main
+    .lr-channel-content.is-beside-chat:has(~ .member-drawer-trigger)
+    .lr-channel-header {
+    padding-right: 12px;
+  }
+  .workspace-main
+    .voice-chat-column:has(~ .member-drawer-trigger)
+    .lr-channel-header {
+    padding-right: 156px;
+  }
+  .voice-chat-column.is-column:has(~ .member-drawer-trigger)
+    .voice-chat-title
+    > span {
+    display: none;
+  }
+}
+@media (max-width: 800px) {
+  .workspace-main
+    .voice-chat-column:has(~ .member-drawer-trigger)
+    .lr-channel-header {
+    padding-right: 68px;
+  }
+  /* The menu button is over the stage's header, not over the column's. */
+  .workspace-main .voice-chat-column.is-column .lr-channel-header {
+    padding-left: 16px;
+  }
+}

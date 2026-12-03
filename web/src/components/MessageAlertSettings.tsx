@@ -20,6 +20,15 @@ export function MessageAlertSettings() {
           settings.patch({ messageToasts: event.target.checked })
         }
       />
+      <Switch
+        id="voice-chat-preview"
+        className="settings-row"
+        label={t("alerts.voiceChat")}
+        checked={settings.voiceChatPreview}
+        onChange={(event) =>
+          settings.patch({ voiceChatPreview: event.target.checked })
+        }
+      />
       {/* What the browser allows sits under the switch it decides. */}
       <div className="settings-row-noted">
         <Switch

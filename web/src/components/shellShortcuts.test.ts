@@ -178,6 +178,7 @@ describe("shell shortcuts", () => {
       "Strg+Umschalt+M",
       "Strg+Umschalt+D",
       "K",
+      "C",
       "M / Leertaste",
     ]);
     // The sheet's keys are the ones callShortcut answers to.

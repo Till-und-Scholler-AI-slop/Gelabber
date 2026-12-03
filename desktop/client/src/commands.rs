@@ -1196,12 +1196,9 @@ impl Client {
     }
 
     async fn mark_read_now(&self, channel: Uuid) {
-        let is_text = self.with_state(|s| {
-            s.dm(channel).is_some()
-                || s.channel(channel)
-                    .is_some_and(|c| c.kind == ChannelKind::Text)
-        });
-        if !is_text {
+        // A voice channel has a chat to read too (GEL-211).
+        let known = self.with_state(|s| s.dm(channel).is_some() || s.channel(channel).is_some());
+        if !known {
             return;
         }
         let epoch = self.epoch();
