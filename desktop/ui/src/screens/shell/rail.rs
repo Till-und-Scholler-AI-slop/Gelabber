@@ -190,6 +190,11 @@ struct Bands {
     below: Band,
     revealing: Option<usize>,
     top: f32,
+    /// Frames the list has held still at `top`.
+    still: u8,
+    /// The server a button scrolled to, and how often it was asked again,
+    /// until the list holds still with its tile in view.
+    target: Option<(usize, u8)>,
 }
 
 /// What one server's tile shows and says.
@@ -668,11 +673,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             below: band(&live_below, &mention_below),
             revealing: bands.revealing,
             top,
+            still: if reveal.is_none() && top == bands.top {
+                bands.still.saturating_add(1)
+            } else {
+                0
+            },
+            target: bands.target,
         };
         let mut revealing = bands.revealing;
+        let mut target = next.target;
         if let Some(index) = jumped_above.or(jumped_below) {
             ui.ctx().data_mut(|d| d.insert_temp(reveal_id, index));
             revealing = Some(index);
+            target = Some((index, 0));
             ui.ctx().request_repaint();
         }
         let above_h = |b: &Bands| if fits(b) { b.above.height() } else { 0.0 };
@@ -688,11 +701,35 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         if reveal.is_none() && bands.revealing.is_some() && top == bands.top {
             revealing = None;
         }
-        if change != 0.0 || next.below != bands.below {
+        // Once the list holds still, the server a button scrolled to is in
+        // view, whole: a band that came during the glide may have pushed it
+        // out at the other edge. Then it scrolls there again, twice at most.
+        if let Some((index, tries)) = target
+            && next.still >= 3
+        {
+            let tile_top = LIST_PAD + ROW * index as f32;
+            let whole = tile_top >= top && tile_top + TILE <= top + height;
+            target = if whole || tries >= 2 || height < TILE {
+                None
+            } else {
+                ui.ctx().data_mut(|d| d.insert_temp(reveal_id, index));
+                revealing = Some(index);
+                Some((index, tries + 1))
+            };
+        }
+        if change != 0.0 || next.below != bands.below || target.is_some() {
             ui.ctx().request_repaint();
         }
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(bands_id, Bands { revealing, ..next }));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                bands_id,
+                Bands {
+                    revealing,
+                    target,
+                    ..next
+                },
+            )
+        });
     }
     if let Some((server, channel)) = clicked {
         let still = channel.filter(|c| {
@@ -1910,6 +1947,47 @@ mod tests {
         wait_for(&mut h, "the pill again", |h| pill(h, BELOW).is_some());
     }
 
+    /// A button's scroll ends with its server whole in view, also when the
+    /// upper band comes with two buttons during the glide and takes their
+    /// room from the list's top.
+    #[test]
+    fn a_band_coming_during_the_glide_leaves_the_server_in_view() {
+        use crate::app::testkit::wait_until_idle;
+        const LIVE_ABOVE: &str = "Live weiter oben";
+        let _config = TempConfig::new("rail-band-glide");
+        let api = FakeApi::with_gateway(true, sixteen_routes);
+        let mut h = launcher(&api, "/d");
+        h.ctx
+            .all_styles_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::default());
+        let server = sixteen_id(1);
+        wait_for(&mut h, "the server's topic", |_| {
+            api.gateway.subscribed(&server, None)
+        });
+        api.gateway
+            .push(json!({"op": "sig", "t": "r", "s": server, "snap": [
+                {"u": JONAS, "c": KINO, "s": true, "ls": 1}
+            ]}));
+        wait_for(&mut h, "the pill at the lower edge", |h| {
+            pill(h, BELOW).is_some()
+        });
+        wait_until_idle(&mut h);
+        click_node(&mut h, "the lower pill", |h| {
+            h.query_by_role_and_label(Role::Button, BELOW).map(id_of)
+        });
+        wait_for(&mut h, "both buttons at the upper edge", |h| {
+            pill(h, ABOVE).is_some() && pill(h, LIVE_ABOVE).is_some()
+        });
+        wait_until_idle(&mut h);
+        let add = h
+            .query_by_role_and_label(Role::Button, "Server hinzufügen")
+            .expect("the foot")
+            .rect();
+        let reached = tile_rect(&h, "Server 14").expect("the mentioned tile");
+        assert!(reached.bottom() + 18.0 <= add.top(), "{reached:?} {add:?}");
+        let last = tile_rect(&h, "Server 15").expect("the last tile");
+        assert_eq!(last.bottom() + 16.0 + 18.0, add.top(), "{last:?} {add:?}");
+    }
+
     /// The upper band takes its room from the list's top: when it comes as
     /// a server with a mention scrolls out of view, the list scrolls by as
     /// much, so the tiles stay where the scroll left them.
@@ -1952,6 +2030,9 @@ mod tests {
         let _config = TempConfig::new("rail-mention-pill");
         let api = sixteen_servers();
         let mut h = launcher(&api, "/d");
+        // The app's scroll glides; egui_kittest switches that off.
+        h.ctx
+            .all_styles_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::default());
         wait_for(&mut h, "the pill at the lower edge", |h| {
             pill(h, BELOW).is_some()
         });
@@ -1973,6 +2054,15 @@ mod tests {
             pill(h, ABOVE).is_some() && pill(h, BELOW).is_none()
         });
         crate::app::testkit::wait_until_idle(&mut h);
+        // The upper band that came with it did not push the list's end out
+        // of view: the last tile ends 16px over the list's lower edge, 18px
+        // over "Server hinzufügen".
+        let add = h
+            .query_by_role_and_label(Role::Button, "Server hinzufügen")
+            .expect("the foot")
+            .rect();
+        let last = tile_rect(&h, "Server 15").expect("the last tile");
+        assert_eq!(last.bottom() + 16.0 + 18.0, add.top(), "{last:?} {add:?}");
         let above = pill(&h, ABOVE).expect("pill");
         assert_eq!(above.top(), 52.0 + 4.0, "4px under the list's upper edge");
         let reached = tile_rect(&h, "Server 14").expect("the mentioned tile");
