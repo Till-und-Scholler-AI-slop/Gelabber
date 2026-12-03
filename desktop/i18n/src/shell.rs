@@ -75,6 +75,7 @@ crate::strings! {
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
     row_menu_rename_category = "Kategorie umbenennen" | "Rename category";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
+    row_menu_join = "Beitreten" | "Join";
 
     switcher_dm_detail = "Direktnachricht" | "Direct message";
     switcher_server_detail = "Server" | "Server";
@@ -308,6 +309,14 @@ pub fn channel_edit_label(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} bearbeiten"),
         Locale::En => format!("Edit {name}"),
+    }
+}
+
+/// A voice channel row's button to join it.
+pub fn channel_join_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} beitreten"),
+        Locale::En => format!("Join {name}"),
     }
 }
 
