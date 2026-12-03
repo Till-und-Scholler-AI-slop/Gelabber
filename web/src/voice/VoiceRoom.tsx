@@ -286,6 +286,14 @@ export function VoiceRoom({
     return () => setMemberPanelVideo(false);
   }, [staged]);
   const [stageRef, stageSize] = useBoxSize<HTMLUListElement>(staged);
+  // Beside the chat the stage can be as narrow as a phone's while the
+  // window is not (design review F16): its header measures itself and,
+  // as narrow, shows the view and Kino by their icons, and the facts
+  // under it.
+  const [headerRef, headerSize] = useBoxSize<HTMLElement>(staged);
+  const shrunk =
+    !narrow && headerSize !== null && headerSize.width <= COMPACT_HEADER;
+  const compact = narrow || shrunk;
   // Kino: the stage takes the window but for the call bar. A desktop's,
   // and only while pictures run here.
   const roomy = !useMediaQuery("(max-width: 800px)");
@@ -518,7 +526,7 @@ export function VoiceRoom({
       onFocus={kino ? wake : undefined}
     >
       {kino ? null : here ? (
-        narrow ? (
+        compact ? (
           <p className="voice-room-summary">{facts}</p>
         ) : null
       ) : (
@@ -736,10 +744,13 @@ export function VoiceRoom({
   );
   return (
     <>
-      <header className="lr-channel-header">
+      <header
+        ref={headerRef}
+        className={`lr-channel-header${shrunk ? " is-compact" : ""}`}
+      >
         {title}
         {here ? null : hint}
-        {facts && !narrow ? (
+        {facts && !compact ? (
           <p className="voice-header-facts">{facts}</p>
         ) : null}
         <span className="lr-channel-header-spacer" />
@@ -752,19 +763,25 @@ export function VoiceRoom({
             options={[
               {
                 value: "raster",
+                title: compact ? t("room.viewGrid") : undefined,
                 label: (
                   <>
                     <GridIcon size={15} />
-                    {t("room.viewGrid")}
+                    <span className="voice-stage-label">
+                      {t("room.viewGrid")}
+                    </span>
                   </>
                 ),
               },
               {
                 value: "fokus",
+                title: compact ? t("room.viewFocus") : undefined,
                 label: (
                   <>
                     <FocusIcon size={15} />
-                    {t("room.viewFocus")}
+                    <span className="voice-stage-label">
+                      {t("room.viewFocus")}
+                    </span>
                   </>
                 ),
               },
@@ -781,7 +798,7 @@ export function VoiceRoom({
             onClick={() => enterKino(true)}
           >
             <TheaterIcon size={15} />
-            {t("room.cinema")}
+            <span className="voice-stage-label">{t("room.cinema")}</span>
           </button>
         ) : null}
         {actions}
@@ -790,6 +807,11 @@ export function VoiceRoom({
     </>
   );
 }
+
+/** A stage header this wide or narrower shows its view and Kino by their
+ * icons, and the facts under it: the phone's breakpoint, for a stage that
+ * the chat beside it makes as narrow. */
+const COMPACT_HEADER = 640;
 
 /** The element's size in CSS pixels while `active`, followed as it
  * changes; null before the first measure. */
