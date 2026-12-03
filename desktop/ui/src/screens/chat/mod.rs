@@ -872,6 +872,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         || chat.composers.get(&channel).is_some_and(|c| c.alt.is_some())
         || chat.composers.get(&channel).is_some_and(|c| c.gif_open)
         || pane_state.picker.is_some()
+        || pane_state.edit_ui.emoji_open
         || pane_state.confirm_delete.is_some()
         || chat.composers.get(&channel).is_some_and(|c| c.emoji_open)
         // A dialog over the page (quick switcher, profile…) owns Esc.
@@ -1088,6 +1089,9 @@ fn row_action(
                 pane.saving_picked = std::mem::take(&mut pane.edit_ui.picked);
                 client.edit_message(id, &wire);
             }
+        }
+        RowAction::EditEmoji(id) => {
+            pane.edit_ui.emoji_open = pane.editing.as_ref().is_some_and(|(e, _)| *e == id);
         }
         RowAction::CancelEdit => {
             if let Some((id, _)) = pane.editing.take() {
@@ -1404,6 +1408,29 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                 chat.picker = Default::default();
             }
             None => {}
+        }
+    }
+    // The message editor's emoji picker.
+    let pane = chat.panes.entry(channel).or_default();
+    if pane.edit_ui.emoji_open {
+        let picked = match &pane.editing {
+            Some((id, _)) => emoji::show(
+                &ctx,
+                ("edit", *id),
+                texts::composer_insert_emoji(),
+                &mut chat.picker,
+            ),
+            // The edit closed under it.
+            None => Some(None),
+        };
+        if let Some(picked) = picked {
+            pane.edit_ui.emoji_open = false;
+            chat.picker = Default::default();
+            if let Some(emoji) = picked
+                && let Some((_, draft)) = pane.editing.as_mut()
+            {
+                pane.edit_ui.insert(draft, &emoji);
+            }
         }
     }
     // A picture shown large.
@@ -2248,6 +2275,69 @@ mod page_tests {
             api.saw(&format!("PATCH /messages/{id}")) && editing(h).is_some()
         });
         assert_eq!(editing(&harness).as_deref(), Some("Kommt ihr heute? Ja!"));
+    }
+
+    /// The editor's emoji button opens the picker; its Esc closes only the
+    /// picker, not the edit, and does not mark the conversation read.
+    #[test]
+    fn the_editors_emoji_button_opens_the_picker() {
+        use crate::app::testkit::{ALLGEMEIN, HOME, LENA};
+        let _config = TempConfig::new("edit-emoji");
+        let api = FakeApi::start(true, move |method, path, _| {
+            if method == "GET" && path == format!("/channels/{ALLGEMEIN}/messages") {
+                let mut mine = history_message(1, "Kommt ihr heute?");
+                mine["author"] = json!({"id": LENA, "name": "Lena", "avatar_url": null});
+                return Some(Reply::json(json!({"messages": [mine], "has_more": false})));
+            }
+            if method == "PUT" && path == format!("/channels/{ALLGEMEIN}/read") {
+                return Some(Reply::json(json!({
+                    "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
+                    "read_at": null, "read_order": null,
+                    "membership_at": "2026-11-01T00:00:00Z", "latest_order": null,
+                    "unread_count": 0, "mention_count": 0,
+                })));
+            }
+            // Lena may write.
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply
+                .body
+                .get_mut("permissions")
+                .and_then(|p| p.as_array_mut())
+            {
+                list.push(json!("send_messages"));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Kommt ihr heute?");
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(4);
+        click(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::ArrowUp);
+        wait_for_label(&mut harness, "Speichern");
+        crate::app::testkit::wait_until_idle(&mut harness);
+        let named = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_label("Emoji einfügen").count()
+        };
+        // The composer's and, above it, the editor's.
+        assert_eq!(named(&harness), 2);
+        harness
+            .query_all_by_label("Emoji einfügen")
+            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .expect("the editor's button")
+            .click();
+        // With the dialog's title.
+        wait_for(&mut harness, "the picker", |h| named(h) == 3);
+        harness.run_steps(3);
+        let read = format!("PUT /channels/{ALLGEMEIN}/read");
+        let reads = || api.seen.lock().iter().filter(|s| **s == read).count();
+        let before = reads();
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the picker to close", |h| named(h) == 2);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        harness.get_by_label("Speichern");
+        assert_eq!(reads(), before);
     }
 
     /// Two members share a name: the edit mentions the one picked from the

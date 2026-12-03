@@ -172,6 +172,8 @@ pub enum RowAction {
     TakeBack(Uuid),
     SaveEdit(Uuid),
     CancelEdit,
+    /// The emoji picker for the edit of this message.
+    EditEmoji(Uuid),
 }
 
 struct Head {
@@ -704,12 +706,15 @@ pub struct Editing<'a> {
 pub struct EditUi {
     /// The caret while the field has focus and nothing is selected.
     last_caret: Option<usize>,
+    /// The caret the field last had, kept when it loses focus.
+    caret_seen: Option<usize>,
     /// Put the caret here and give the field the keyboard (after an insert).
     caret: Option<usize>,
     active: usize,
     dismissed: Option<(usize, String)>,
     /// Who was picked for a name (`to_wire`).
     pub picked: HashMap<String, Uuid>,
+    pub emoji_open: bool,
 }
 
 impl EditUi {
@@ -730,6 +735,19 @@ impl EditUi {
         self.mention(draft).map_or_else(Vec::new, |(_, query)| {
             mentions::suggestions(&query, mentionable, Some(me), keywords)
         })
+    }
+
+    /// Inserts `text` into `draft` at the caret the field last had (its end
+    /// if it had none); the caret goes behind it. Nothing is deleted.
+    pub fn insert(&mut self, draft: &mut String, text: &str) {
+        let end = draft.chars().count();
+        let at = self.caret_seen.unwrap_or(end).min(end);
+        let byte = draft
+            .char_indices()
+            .nth(at)
+            .map_or(draft.len(), |(byte, _)| byte);
+        draft.insert_str(byte, text);
+        self.caret = Some(at + text.chars().count());
     }
 }
 
@@ -1179,6 +1197,7 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
             state.active = 0;
         }
         state.last_caret = caret;
+        state.caret_seen = Some(range.primary.index.0);
     } else if !output.response.has_focus() {
         state.last_caret = None;
     }
@@ -1192,6 +1211,7 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
             .set_char_range(Some(egui::text::CCursorRange::one(at)));
         field.store(ui.ctx(), edit_id);
         state.last_caret = Some(caret);
+        state.caret_seen = Some(caret);
     }
     // "Esc bricht ab · Enter speichert" · Abbrechen · Speichern: the
     // actions line starts 6 below the field; its text sits 4 below that.
@@ -1226,6 +1246,28 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
         pos2(save_rect.left() - 6.0 - cancel.width() - 20.0, line),
         vec2(cancel.width() + 20.0, 26.0),
     );
+    // Before "Abbrechen", also in the Tab order.
+    let emoji_rect = Rect::from_min_size(
+        pos2(cancel_rect.left() - 6.0 - 36.0, line),
+        vec2(36.0, 26.0),
+    );
+    let r_emoji = ui.interact(emoji_rect, edit_id.with("emoji"), Sense::click());
+    let emoji = texts::composer_insert_emoji();
+    r_emoji.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, emoji));
+    if r_emoji.hovered() {
+        ui.painter().rect_filled(emoji_rect, corner(5.0), c.hover);
+    }
+    icons::paint_centered(
+        ui.painter(),
+        Icon::Smile,
+        emoji_rect,
+        16.0,
+        if r_emoji.hovered() { c.text } else { c.muted },
+    );
+    Tooltip::new(emoji).on_hover(&r_emoji, Side::Above);
+    if r_emoji.clicked() {
+        actions.push(RowAction::EditEmoji(id));
+    }
     let r_cancel = ui.interact(cancel_rect, edit_id.with("cancel"), Sense::click());
     r_cancel.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, common::cancel()));
     if r_cancel.hovered() {
@@ -1533,6 +1575,43 @@ mod tests {
         assert_eq!(harness.state().draft, "Hallo @Atom ");
         type_text(&mut harness, "und");
         assert_eq!(harness.state().draft, "Hallo @Atom und");
+    }
+
+    /// From the picker, which has the keyboard by then.
+    #[test]
+    fn an_emoji_goes_where_the_caret_was() {
+        let insert = |caret_seen| {
+            let mut ui = EditUi {
+                caret_seen,
+                ..EditUi::default()
+            };
+            let mut draft = "Hallo Welt".to_owned();
+            ui.insert(&mut draft, "👍");
+            (draft, ui.caret)
+        };
+        assert_eq!(insert(Some(5)), ("Hallo👍 Welt".into(), Some(6)));
+        assert_eq!(insert(None), ("Hallo Welt👍".into(), Some(11)));
+        // The draft got shorter since.
+        assert_eq!(insert(Some(99)), ("Hallo Welt👍".into(), Some(11)));
+    }
+
+    /// The caret is still known after the field lost the keyboard.
+    #[test]
+    fn the_editor_remembers_its_caret_for_the_emoji_picker() {
+        let mut harness = editor();
+        press(&mut harness, egui::Key::ArrowLeft);
+        harness
+            .ctx
+            .memory_mut(|m| m.request_focus(egui::Id::unique("elsewhere")));
+        harness.run_steps(3);
+        let state = harness.state_mut();
+        let mut draft = std::mem::take(&mut state.draft);
+        state.ui.insert(&mut draft, "👍");
+        state.draft = draft;
+        harness.run_steps(3);
+        assert_eq!(harness.state().draft, "Hallo👍 ");
+        type_text(&mut harness, "!");
+        assert_eq!(harness.state().draft, "Hallo👍! ");
     }
 
     #[test]

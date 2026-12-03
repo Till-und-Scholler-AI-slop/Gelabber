@@ -1018,6 +1018,8 @@ mod tests {
             h.run_steps(3);
             assert!(on(&h).starts_with("MultilineTextInput"), "{}", on(&h));
             tab(&mut h);
+            assert_eq!(on(&h), "Button Emoji einfügen");
+            tab(&mut h);
             assert_eq!(on(&h), "Button Abbrechen");
             tab(&mut h);
             assert_eq!(on(&h), "Button Speichern");
