@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -20,47 +28,26 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
-// The composer's anchor (`--lr-composer`) is the app's own rule.
+// The shell's lengths, the page column's anchor (`--lr-main`) and the
+// composer's (`--lr-composer`) are the app's own rules.
+import "../index.css";
 import "../components/chat.css";
 import { FloatingLiveHost } from "./FloatingLiveHost.tsx";
 import { useFloatingLive } from "./floatingLive.ts";
+import { FloatingLivePart } from "./floatingLivePart.ts";
 import { IDLE_VOICE, useVoice, type VoiceState } from "./voiceStore.ts";
 
-// What index.css gives the shell: its box model, the lengths the view's
-// room is built from, and the page column's anchor. `--dock` is the call
-// bar's height, which VoiceSessionControls measures into --lr-media-space.
-const shell = document.createElement("style");
-shell.textContent = `
-  *, ::before, ::after { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  :root {
-    --dock: 56px;
-    --lr-header-height: 52px;
-    --lr-media-space: var(--dock);
-    --lr-safe-top: 0px; --lr-safe-right: 0px;
-    --lr-safe-bottom: 0px; --lr-safe-left: 0px;
-    --lr-100vw: 100vw;
-    --lr-navigation-width: 288px;
-  }
-  .workspace { display: flex; height: calc(100vh - var(--dock)); }
-  .workspace-navigation { width: var(--lr-navigation-width); flex: none; }
-  .workspace-main {
-    display: flex; flex: 1; flex-direction: column; min-width: 0;
-    anchor-name: --lr-main;
-  }
-  .test-header { flex: none; height: var(--lr-header-height); }
-  .test-messages { flex: 1; min-height: 0; }
-  .test-dock {
-    position: fixed; right: 0; bottom: 0; left: 0; height: var(--dock);
-  }
-  @media (max-width: 800px) { .workspace-navigation { display: none; } }
-`;
-document.head.append(shell);
+/** The call bar's height, as VoiceSessionControls measures it into
+ * `--lr-media-space`. */
+function dockHeight(px: number): void {
+  document.documentElement.style.setProperty("--lr-media-space", `${px}px`);
+}
 
 const CALL = { serverId: "s1", channelId: "sofa" };
 
-/** The workspace around the view: sidebar, header, messages, a composer
- * `composer` pixels tall (none on a page without one) and the call bar. */
+/** The workspace around the view, in the app's markup: sidebar, header,
+ * messages, a composer `composer` pixels tall (none on a page without one)
+ * and the call bar. */
 function Shell({
   shownChannel,
   composer = 60,
@@ -70,22 +57,39 @@ function Shell({
 }) {
   return (
     <div className="app-shell app-shell-workspace has-active-media">
-      <div className="workspace">
-        <nav className="workspace-navigation" />
-        <main className="workspace-main" data-testid="main">
-          <header className="test-header" data-testid="header" />
-          <div className="test-messages" />
-          {composer === null ? null : (
-            <form
-              className="lr-composer"
-              data-testid="composer"
-              style={{ height: composer }}
-            />
-          )}
-        </main>
+      <div id="app-content">
+        <div className="workspace">
+          <nav className="workspace-navigation" />
+          <div className="workspace-main" data-testid="main">
+            <main
+              id="workspace-content"
+              tabIndex={-1}
+              className="workspace-content"
+            >
+              <header className="lr-channel-header" data-testid="header" />
+              <div style={{ flex: 1, minHeight: 0 }} />
+              {composer === null ? null : (
+                <form
+                  className="lr-composer"
+                  data-testid="composer"
+                  style={{ height: composer }}
+                />
+              )}
+            </main>
+          </div>
+        </div>
       </div>
       <FloatingLiveHost shownChannel={shownChannel} />
-      <section className="test-dock" data-testid="dock" />
+      <section
+        data-testid="dock"
+        style={{
+          position: "fixed",
+          right: 0,
+          bottom: 0,
+          left: 0,
+          height: "var(--lr-media-space)",
+        }}
+      />
     </div>
   );
 }
@@ -145,9 +149,13 @@ const box = (testId: string) =>
 const viewBox = () => view().element().getBoundingClientRect();
 const video = () => view().element().querySelector("video")!;
 
+// The view's chunk is there before any test: a view that is not on screen
+// right after a render is one the host did not show, not one still loading.
+beforeAll(() => FloatingLivePart.preload());
+
 beforeEach(async () => {
   await page.viewport(1280, 800);
-  document.documentElement.style.removeProperty("--dock");
+  dockHeight(56);
   localStorage.clear();
   navigate.mockReset();
   useFloatingLive.setState({ corner: "bottom-right", closed: null });
@@ -165,6 +173,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  document.documentElement.style.removeProperty("--lr-media-space");
   for (const stop of stops.splice(0)) stop();
   useVoice.setState({ ...IDLE_VOICE });
 });
@@ -342,9 +351,9 @@ describe("the floating view's place", () => {
     );
     await expect.element(view()).toBeVisible();
     const before = viewBox();
+    // The bar between its buttons is the handle.
     await userEvent.dragAndDrop(
-      view().getByRole("button", { name: "Zurück zum Anruf" }).element()
-        .parentElement!,
+      view().element().querySelector(".live-float-grip")!,
       page.getByTestId("drop"),
     );
     await expect.poll(() => useFloatingLive.getState().corner).toBe("top-left");
@@ -364,7 +373,7 @@ describe("the floating view's place", () => {
   it("sits above the bottom bar on a phone", async () => {
     await page.viewport(390, 844);
     // The call bar in two rows, as a phone has it.
-    document.documentElement.style.setProperty("--dock", "118px");
+    dockHeight(118);
     watchingJonas();
     const screen = await render(<Shell shownChannel="plaudern" />);
     await expect.element(view()).toBeVisible();

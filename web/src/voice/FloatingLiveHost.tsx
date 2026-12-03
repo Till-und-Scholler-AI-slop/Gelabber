@@ -6,8 +6,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { useSession } from "../auth/session.ts";
-import { lazyPart } from "../components/lazyPart.tsx";
-import { translate, useT } from "../i18n/catalog.ts";
+import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { useServer } from "../servers/queries.ts";
 import {
@@ -16,14 +15,10 @@ import {
   reopenFloatingLive,
   useFloatingLive,
 } from "./floatingLive.ts";
+import { FloatingLivePart } from "./floatingLivePart.ts";
 import { EMPTY_LIVE_PEOPLE, useVoiceRoster } from "./roster.ts";
 import { choicesFor, useStageChoices } from "./stageView.ts";
 import { useVoice } from "./voiceStore.ts";
-
-const FloatingLivePart = lazyPart(
-  () => import("./FloatingLive.tsx").then((module) => module.FloatingLive),
-  () => translate(texts, "error.roomLoadFailed"),
-);
 
 export function FloatingLiveHost({
   shownChannel,
