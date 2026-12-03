@@ -155,6 +155,45 @@ let letGo: Promise<unknown> = Promise.resolve();
 // never answers must not stop every window's notifications for good.
 const CHANGE_HOLD_MS = 5_000;
 
+const cueLock = (user: string) => `gelabber:cue:${user}`;
+/** One message cue per account in this time, whichever window plays it. */
+export const CUE_GAP_MS = 5_000;
+
+/**
+ * Play the message cue, unless a window of the account played it within
+ * [`CUE_GAP_MS`]. Every window hears the same message, and two may want its
+ * cue: one in front with the popup of a direct message, one in the
+ * background that showed the notification (GEL-201). The window that gets
+ * the lock plays and keeps it for the gap; the others find it taken.
+ * Without a lock manager each window plays for itself, as before.
+ * The result says whether this window played, once that is decided.
+ */
+export function oneCue(user: string, play: () => void): Promise<boolean> {
+  const locks = lockManager();
+  if (!locks) {
+    play();
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    let decided = false;
+    const decide = (mine: boolean) => {
+      if (decided) return;
+      decided = true;
+      if (mine) play();
+      resolve(mine);
+    };
+    locks
+      .request(cueLock(user), { ifAvailable: true }, (lock) => {
+        decide(lock !== null);
+        if (!lock) return undefined;
+        return new Promise<void>((over) => setTimeout(over, CUE_GAP_MS));
+      })
+      // The lock manager refused (blocked storage, for one): rather a cue
+      // too many than none.
+      .catch(() => decide(true));
+  });
+}
+
 /** Run `change` while no other window shows or closes this account's notifications. */
 async function alone<T>(user: string, change: () => Promise<T>): Promise<T> {
   const locks = lockManager();

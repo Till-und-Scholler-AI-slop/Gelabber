@@ -70,9 +70,10 @@ export function messageNotificationDecision(input: {
 
 /**
  * Whether the message cue plays at once, with no system notification
- * (GEL-201). Only while the window is in front, so one window of the app
- * plays it and never together with the cue of a notification, which shows
- * only while the window is not in front.
+ * (GEL-201). Only while the window is in front. Another window of the
+ * account, in the background, may show the notification of the same
+ * message and want the cue too: the windows take turns, so one plays it
+ * (`oneCue` in pwa/notifications.ts).
  *  - A direct message or a mention in another conversation sounds with its
  *    popup, unless another client of the account announces it
  *    (`announcedElsewhere` in pwa/notifiers.ts) and plays the cue itself.

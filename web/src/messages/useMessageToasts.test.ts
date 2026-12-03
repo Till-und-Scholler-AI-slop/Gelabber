@@ -2,7 +2,11 @@ import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
 import { blockKeys, blocksAuthor } from "../blocks/queries.ts";
-import type { MessageNotification } from "../pwa/notifications.ts";
+import {
+  CUE_GAP_MS,
+  oneCue,
+  type MessageNotification,
+} from "../pwa/notifications.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
@@ -109,7 +113,11 @@ describe("a new message", () => {
     deafened: false,
   };
 
-  function world(device: Partial<MessageDevice> = {}) {
+  function world(
+    device: Partial<MessageDevice> = {},
+    /** The windows of one browser share the cue; alone, a window plays. */
+    shared: { sound?: () => void; turn?: (play: () => void) => void } = {},
+  ) {
     const client = new QueryClient();
     client.setQueryData(serverKeys.detail("me", 0, "srv"), {
       name: "Runde",
@@ -129,7 +137,7 @@ describe("a new message", () => {
       shown: "page" as "worker" | "page" | "viewed" | "none",
     };
     const toast = vi.fn();
-    const sound = vi.fn();
+    const sound = vi.fn(shared.sound);
     const addressed = vi.fn();
     const open = vi.fn();
     const notified: MessageNotification[] = [];
@@ -151,6 +159,7 @@ describe("a new message", () => {
         return answer;
       },
       sound,
+      turn: shared.turn ?? ((play) => play()),
       open,
       addressed,
     });
@@ -264,6 +273,39 @@ describe("a new message", () => {
     await other.hear(created("srv", "spiele"));
     expect(other.notified).toHaveLength(1);
     expect(other.sound).not.toHaveBeenCalled();
+  });
+
+  // GEL-201: the window in front plays the cue with the popup, the one in
+  // the background with the notification it showed. One message, one cue.
+  it("plays one cue where a window in front and one in the background hear the same direct message", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const played = vi.fn();
+      const turns: Promise<boolean>[] = [];
+      // The windows of one browser, as the hook wires them.
+      const browser = {
+        sound: played,
+        turn: (play: () => void) => void turns.push(oneCue("two", play)),
+      };
+      const front = world({}, browser);
+      const back = world(
+        { desktop: true, hidden: true, focused: false },
+        browser,
+      );
+      const heard = created("dm1", "dm1");
+      await Promise.all([front.hear(heard), back.hear(heard)]);
+      // Both windows want the cue: the one in front with its popup, the
+      // one in the background with the notification it showed.
+      expect(front.toast).toHaveBeenCalledOnce();
+      expect(back.notified).toHaveLength(1);
+      expect(turns).toHaveLength(2);
+      await Promise.all(turns);
+      expect(played).toHaveBeenCalledOnce();
+    } finally {
+      // The window that played lets the cue go.
+      await vi.advanceTimersByTimeAsync(CUE_GAP_MS);
+      vi.useRealTimers();
+    }
   });
 
   // GEL-201: two servers may each have a #spiele.

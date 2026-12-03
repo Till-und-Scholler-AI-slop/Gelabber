@@ -22,6 +22,7 @@ import type { ChatEvent } from "../ws/protocol.ts";
 import { offerNotifications } from "../pwa/notificationOffer.ts";
 import {
   closeMessageNotifications,
+  oneCue,
   showMessageNotification,
   silenceWhileViewing,
   type MessageNotification,
@@ -155,6 +156,9 @@ export type MessageNoticeDeps = {
   ) => Promise<"worker" | "page" | "viewed" | "none">;
   /** callSounds.ts `playMessageSound`; `messageSound` is its switch. */
   sound: () => void;
+  /** Plays the cue unless another window of the account just did
+   * (pwa/notifications.ts `oneCue`). */
+  turn: (play: () => void) => void;
   open: (dm: boolean, serverId: string, channelId: string) => void;
   /** A direct message or a mention that is wanted arrived: the moment to
    * offer notifications once (pwa/notificationOffer.ts). */
@@ -184,11 +188,13 @@ export function createMessageNotices(
 ): (event: ChatEvent) => void {
   const { client, userId, generation } = deps;
   // Once for a burst, never on a phone (its notifications sound as the
-  // device is set) and never into a deafened call.
+  // device is set) and never into a deafened call. And once for all
+  // windows of the account: one in front and one in the background may
+  // both want the cue of one message (`turn`).
   const cue = () => {
     const device = deps.device();
     if (device.mobile || device.deafened || !deps.holds()) return;
-    if (memory.sound.take("", deps.now())) deps.sound();
+    if (memory.sound.take("", deps.now())) deps.turn(deps.sound);
   };
   return (event) => {
     if (!deps.holds()) return;
@@ -401,6 +407,7 @@ export function useMessageToastsBridge(): void {
           toast: (toast) => useMessageToasts.getState().push(toast),
           notify: showMessageNotification,
           sound: playMessageSound,
+          turn: (play) => void oneCue(userId, play),
           open: (dm, serverId, channelId) => {
             window.focus();
             if (dm) {

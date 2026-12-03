@@ -10,8 +10,10 @@ import {
 
 import {
   closeMessageNotifications,
+  CUE_GAP_MS,
   followNotificationTaps,
   NOTIFICATION_OPEN,
+  oneCue,
   showMessageNotification,
   silenceWhileViewing,
 } from "./notifications.ts";
@@ -759,6 +761,46 @@ describe("a conversation on screen", () => {
     await vi.waitFor(() => expect(viewed.close).toHaveBeenCalledOnce());
     expect(await showMessageNotification(message, vi.fn())).toBe("worker");
     expect(active.showNotification).toHaveBeenCalledOnce();
+  });
+});
+
+// GEL-201: a window in front and one in the background may both want the
+// cue of one message.
+describe("the message cue of several windows", () => {
+  it("is played by one of the windows that want it, and again after the gap", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const [first, second, later] = [vi.fn(), vi.fn(), vi.fn()];
+    expect(
+      await Promise.all([oneCue("cue-1", first), oneCue("cue-1", second)]),
+    ).toEqual([true, false]);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    // Another account's windows take their own turn.
+    expect(await oneCue("cue-2", vi.fn())).toBe(true);
+    await vi.advanceTimersByTimeAsync(CUE_GAP_MS - 1);
+    expect(await oneCue("cue-1", second)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    // The lock manager lets go a moment after the window does.
+    await vi.waitFor(async () => {
+      expect(await oneCue("cue-1", later)).toBe(true);
+    });
+    expect(later).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(CUE_GAP_MS);
+  });
+
+  it("is played by every window where the browser has no lock manager, or it refuses", async () => {
+    vi.stubGlobal("navigator", {});
+    const alone = vi.fn();
+    void oneCue("cue-3", alone);
+    // At once: nothing to wait for.
+    expect(alone).toHaveBeenCalledOnce();
+    const refused = () =>
+      Promise.reject(new DOMException("denied", "SecurityError"));
+    vi.stubGlobal("navigator", { locks: { request: refused, query: refused } });
+    const played = vi.fn();
+    expect(await oneCue("cue-3", played)).toBe(true);
+    expect(played).toHaveBeenCalledOnce();
   });
 });
 
