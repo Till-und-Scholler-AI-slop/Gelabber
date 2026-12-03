@@ -4,7 +4,8 @@
 //! markieren", "Stummschalten" (a submenu of lengths, or "Stummschaltung
 //! aufheben"), "Benachrichtigungen" (the levels as radio entries) and
 //! "Benachrichtigungseinstellungen…"; a channel adds edit and delete for
-//! those who manage channels, a category its own entries. ↑/↓/Pos1/Ende
+//! those who manage channels, a category its own entries. A voice channel's
+//! menu starts with "Beitreten" for who may join it. ↑/↓/Pos1/Ende
 //! walk a menu, → and ← open and close a submenu, Esc closes the submenu
 //! first, then the menu, and focus goes back to the row.
 
@@ -151,6 +152,8 @@ enum Act {
     /// `None`: as the server.
     Level(Option<NotificationLevel>),
     Settings,
+    /// A voice channel's "Beitreten".
+    Join,
     EditChannel,
     DeleteChannel,
     AddChannel,
@@ -411,6 +414,15 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             }
         }
         _ => {}
+    }
+    // "Beitreten" leads a voice channel's menu, apart from what follows.
+    if let Owner::Channel(server, ch) = owner
+        && super::channel_sidebar::offers_join(app, *server, ch)
+    {
+        if !out.is_empty() {
+            out.insert(0, Entry::Leaf(Leaf::Separator));
+        }
+        out.insert(0, item(shell::row_menu_join(), Icon::Phone, Act::Join));
     }
     out
 }
@@ -767,6 +779,11 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         }
     }
     match (owner, act) {
+        (Owner::Channel(server, ch), Act::Join) => {
+            // The menu gave the focus back to what opened it.
+            super::channel_sidebar::focus_link_from_actions(ctx, ch.id);
+            crate::screens::voice::session::join_and_open(app, *server, ch.id);
+        }
         (Owner::Channel(server, ch), Act::EditChannel) => {
             super::dialogs::open_channel(ctx, *server, Some(ch), ch.category_id)
         }

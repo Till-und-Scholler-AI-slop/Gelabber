@@ -38,6 +38,37 @@ pub fn own_seat(app: &AppCtx, server: Uuid) -> Option<(Uuid, bool, bool)> {
     }
 }
 
+/// Whether the signed-in user may join `server`'s voice channels; a server
+/// still loading counts as allowed, as its room does.
+pub fn can_join(app: &AppCtx, server: Uuid) -> bool {
+    app.client.with_state(|s| may_join(s, server))
+}
+
+fn may_join(s: &State, server: Uuid) -> bool {
+    s.server(server)
+        .is_none_or(|v| v.can(Permission::JoinVoice))
+}
+
+/// Joins `channel` on `server`, or moves the running call there (web
+/// voice/joinChannel.ts): what "Beitreten" and the free seats on the
+/// channel's page do, and its row in the channel list. Without the
+/// permission it does nothing and returns `false`.
+pub fn join(app: &AppCtx, server: Uuid, channel: Uuid) -> bool {
+    if !can_join(app, server) {
+        return false;
+    }
+    app.call.join(server, channel);
+    true
+}
+
+/// [`join`], and the channel's page opens with it, as "Beitreten" on the
+/// page leaves the user there.
+pub fn join_and_open(app: &mut AppCtx, server: Uuid, channel: Uuid) {
+    if join(app, server, channel) {
+        app.nav.navigate(&format!("/s/{server}/c/{channel}"));
+    }
+}
+
 /// Above the threshold and not silenced (`VoiceRoom.tsx` `speaks`).
 pub fn speaking(call: &CallState, user: Uuid, muted: bool, deafened: bool) -> bool {
     !muted
@@ -235,7 +266,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let elsewhere = current.is_some() && !here;
     let elsewhere_name = current.and_then(|(_, ch)| s.channel(ch).map(|c| c.name.clone()));
     let view = s.server(server);
-    let allowed = view.is_none_or(|v| v.can(Permission::JoinVoice));
+    let allowed = may_join(s, server);
     let can_live = view.is_none_or(|v| v.can(Permission::GoLive));
     let live_order: Vec<Uuid> = s
         .live

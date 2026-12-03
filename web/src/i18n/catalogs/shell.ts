@@ -147,6 +147,10 @@ export const shell = defineCatalog(
     "channels.holdHintManage":
       "Gedrückt halten für Bearbeiten, Benachrichtigungen oder Löschen.",
     "channels.holdHint": "Gedrückt halten für Benachrichtigungen.",
+    "channels.holdHintManageJoin":
+      "Gedrückt halten für Beitreten, Bearbeiten, Benachrichtigungen oder Löschen.",
+    "channels.holdHintJoin":
+      "Gedrückt halten für Beitreten oder Benachrichtigungen.",
     "channels.keyHintActions":
       "Pfeiltasten hoch und runter wechseln zwischen den Einträgen, links und rechts zwischen einem Eintrag und seinen Aktionen. Pos1 und Ende springen an den Anfang und das Ende der Zeile.",
     "channels.keyHint":
@@ -161,6 +165,7 @@ export const shell = defineCatalog(
     "rowMenu.createChannelHere": "Kanal hier erstellen",
     "rowMenu.renameCategory": "Kategorie umbenennen",
     "rowMenu.editChannel": "Kanal bearbeiten",
+    "rowMenu.join": "Beitreten",
     "participant.deafened": "taub",
     "participant.muted": "stumm",
     "participant.ownProfile": "Dein Profil",
@@ -172,6 +177,7 @@ export const shell = defineCatalog(
     "channel.connected": "{name} · verbunden",
     "channel.actionsLabel": "Aktionen für {name}",
     "channel.editLabel": "{name} bearbeiten",
+    "channel.joinLabel": "{name} beitreten",
     "rail.label": "Server",
     "rail.addServer": "Server hinzufügen",
     "rail.dms": "Direktnachrichten",
@@ -368,6 +374,9 @@ export const shell = defineCatalog(
     "channels.holdHintManage":
       "Press and hold to edit, set notifications or delete.",
     "channels.holdHint": "Press and hold for notifications.",
+    "channels.holdHintManageJoin":
+      "Press and hold to join, edit, set notifications or delete.",
+    "channels.holdHintJoin": "Press and hold to join or for notifications.",
     "channels.keyHintActions":
       "The up and down arrow keys move between entries, left and right between an entry and its actions. Home and End jump to the start and end of the row.",
     "channels.keyHint": "The up and down arrow keys move between entries.",
@@ -381,6 +390,7 @@ export const shell = defineCatalog(
     "rowMenu.createChannelHere": "Create channel here",
     "rowMenu.renameCategory": "Rename category",
     "rowMenu.editChannel": "Edit channel",
+    "rowMenu.join": "Join",
     "participant.deafened": "deafened",
     "participant.muted": "muted",
     "participant.ownProfile": "Your profile",
@@ -392,6 +402,7 @@ export const shell = defineCatalog(
     "channel.connected": "{name} · connected",
     "channel.actionsLabel": "Actions for {name}",
     "channel.editLabel": "Edit {name}",
+    "channel.joinLabel": "Join {name}",
     "rail.label": "Servers",
     "rail.addServer": "Add server",
     "rail.dms": "Direct messages",

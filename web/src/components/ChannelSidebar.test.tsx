@@ -106,14 +106,17 @@ function wrap(node: ReactNode) {
   );
 }
 
-function list() {
+function list({
+  of = server,
+  voiceChannelId = null,
+}: { of?: ServerDetail; voiceChannelId?: string | null } = {}) {
   const noop = () => {};
   return wrap(
     <ChannelList
-      server={server}
-      rows={sidebarRows(server)}
+      server={of}
+      rows={sidebarRows(of)}
       activeChannelId="allgemein"
-      voiceChannelId={null}
+      voiceChannelId={voiceChannelId}
       liveChannels={{}}
       manageChannels={false}
       onEditChannel={noop}
@@ -132,6 +135,7 @@ function row({
   live = [],
   inVoice = false,
   limited = false,
+  join = false,
 }: {
   coarse: boolean;
   manage?: boolean;
@@ -139,6 +143,8 @@ function row({
   live?: string[];
   inVoice?: boolean;
   limited?: boolean;
+  /** Whether the row offers to join its voice channel. */
+  join?: boolean;
 }) {
   const noop = () => {};
   return wrap(
@@ -156,6 +162,7 @@ function row({
       stop
       hintId={undefined}
       onEdit={noop}
+      onJoin={join ? noop : undefined}
       onMenu={noop}
     />,
   );
@@ -181,6 +188,27 @@ describe("channel list", () => {
     expect(open).toContain('aria-current="page"');
     expect(open).not.toContain('tabindex="-1"');
     for (const link of others) expect(link).toContain('tabindex="-1"');
+  });
+
+  it("offers to join the voice channels to who may, but not the call's own", () => {
+    const member = (
+      permissions: ServerDetail["permissions"],
+    ): ServerDetail => ({
+      ...server,
+      role: "member",
+      permissions,
+    });
+    const offered = (html: string) =>
+      html.match(/aria-label="[^"]* beitreten"/g) ?? [];
+    expect(offered(list({ of: member(["join_voice"]) }))).toEqual([
+      'aria-label="wohnzimmer beitreten"',
+    ]);
+    expect(offered(list({ of: member([]) }))).toEqual([]);
+    expect(
+      offered(
+        list({ of: member(["join_voice"]), voiceChannelId: "wohnzimmer" }),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -250,11 +278,41 @@ describe("channel row", () => {
     expect(html).not.toContain("bearbeiten");
   });
 
-  // Its chat has notifications to set (GEL-211).
-  it("gives members the menu of a voice channel, without edit", () => {
+  // Its chat has notifications to set (GEL-211), so the menu is there
+  // without the join too.
+  it("gives members who may not join the menu of a voice channel, without join or edit", () => {
     const html = row({ coarse: false, manage: false, voice: true });
+    expect(html.match(/aria-label="[^"]*"/g)).toEqual([
+      'aria-label="Aktionen für termine"',
+    ]);
+    expect(html.match(/<button/g)).toHaveLength(1);
+  });
+
+  it("puts the join before the other actions of a voice channel", () => {
+    const html = row({ coarse: false, voice: true, join: true });
+    expect(html.match(/aria-label="[^"]*"/g)).toEqual([
+      'aria-label="termine beitreten"',
+      'aria-label="termine bearbeiten"',
+      'aria-label="Aktionen für termine"',
+    ]);
+    // The link stays the row's one Tab stop.
+    expect(html.match(/tabindex="0"/g)).toHaveLength(1);
+    expect(html).toMatch(/<a [^>]*tabindex="0"/);
+    // A member who may join has the button and the menu that holds it.
+    expect(
+      row({ coarse: false, manage: false, voice: true, join: true }).match(
+        /aria-label="[^"]*"/g,
+      ),
+    ).toEqual([
+      'aria-label="termine beitreten"',
+      'aria-label="Aktionen für termine"',
+    ]);
+  });
+
+  it("keeps the join in the menu on a touch screen", () => {
+    const html = row({ coarse: true, manage: false, voice: true, join: true });
+    expect(html).not.toContain("beitreten");
     expect(html).toContain('aria-label="Aktionen für termine"');
-    expect(html).not.toContain("bearbeiten");
   });
 });
 

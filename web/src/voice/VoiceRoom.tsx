@@ -25,7 +25,6 @@ import {
 
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
-import { can } from "../servers/permissions.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
@@ -49,7 +48,6 @@ import { setMemberPanelVideo } from "../components/memberPanelState.ts";
 import { setVoiceChatKino } from "../components/voiceChatState.ts";
 import { useSession } from "../auth/session.ts";
 import {
-  joinVoice,
   toggleDeafen,
   toggleMute,
   useVoice,
@@ -61,6 +59,7 @@ import {
   EMPTY_WATCHES,
   useVoiceRoster,
 } from "./roster.ts";
+import { canJoinVoice, joinChannel } from "./joinChannel.ts";
 import { useSpeakingUsers } from "./speaking.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
 import { LiveWatchCount } from "./LiveWatchers.tsx";
@@ -128,7 +127,7 @@ export function VoiceRoom({
   actions?: ReactNode;
 }) {
   const t = useT(texts);
-  const allowed = can(server, "join_voice");
+  const allowed = canJoinVoice(server);
   const voice = useVoice();
   const user = useSession((s) => s.user);
   const me = user?.id;
@@ -178,7 +177,7 @@ export function VoiceRoom({
   const onJoin = () => {
     if (!allowed) return;
     setTestingMicrophone(null);
-    joinVoice({ serverId: server.id, channelId, channelName });
+    joinChannel(server, { id: channelId, name: channelName });
   };
   const openProfile = (memberId: string) =>
     setProfile({ serverId: server.id, memberId });
@@ -476,9 +475,19 @@ export function VoiceRoom({
         <Participant key={id} {...person(id, flags)} camera={null} />
       ))}
       {Array.from({ length: freeSeats }, (_, seat) => (
+        // A free seat is a way in for the pointer: it does what "Beitreten"
+        // does. The keyboard and screen readers keep that one button; the
+        // seats would only repeat its name.
         <li key={`seat-${seat}`} className="voice-room-seat" aria-hidden>
           <span className="voice-room-seat-circle" />
-          <span>{t("room.freeSeat")}</span>
+          <button
+            type="button"
+            tabIndex={-1}
+            className="voice-room-seat-join"
+            onClick={onJoin}
+          >
+            {t("room.join")}
+          </button>
         </li>
       ))}
     </ul>
