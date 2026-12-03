@@ -555,6 +555,12 @@ impl Notifier {
             return None;
         }
         let own = message.author.id == me;
+        // Someone blocked raises nothing, not even a mention (#565): no
+        // notification, no cue, no flash. The popup is held back where it
+        // is made (gelabber-client `commands.rs`).
+        if !own && state.blocks_user(message.author.id) {
+            return None;
+        }
         let dm = event.s == channel;
         let mentioned = !own && (message.mention_everyone || message.mentions.contains(&me));
         let setting = state
@@ -1248,6 +1254,47 @@ mod tests {
             body(&mut notifier, &st, channel, "neun"),
             "2 neue Nachrichten"
         );
+    }
+
+    /// Someone blocked raises nothing, not even a mention (#565): neither
+    /// the cue in front (GEL-201) nor a notification, its cue or the flash.
+    #[test]
+    fn someone_blocked_raises_nothing() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel, dm) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.blocks = Some(vec![
+            serde_json::from_value(json!({
+                "id": anna, "name": "Anna", "avatar_url": null,
+                "created_at": "2026-10-01T00:00:00Z",
+            }))
+            .unwrap(),
+        ]);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, channel, anna, "du", &[me]));
+        assert_eq!(notifier.pass(&st, cx(true)), Outcome::default());
+        tap(&created(server, channel, anna, "du", &[me]));
+        tap(&created(dm, dm, anna, "hallo", &[]));
+        let away = Context {
+            now_ms: 6_000,
+            ..cx(false)
+        };
+        assert_eq!(notifier.pass(&st, away), Outcome::default());
+        assert!(fake.shown.lock().is_empty());
+        // No longer blocked, the same mention is heard in front.
+        st.blocks = Some(Vec::new());
+        tap(&created(server, channel, anna, "du", &[me]));
+        let front = Context {
+            now_ms: 12_000,
+            ..cx(true)
+        };
+        assert!(notifier.pass(&st, front).sound);
     }
 
     /// The sender's uploaded avatar is the notification's picture: the
