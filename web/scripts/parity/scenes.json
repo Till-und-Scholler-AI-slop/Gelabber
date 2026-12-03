@@ -33,6 +33,18 @@
       "user": "lena"
     },
     {
+      "name": "message-hover-bar",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "actions": [{ "hover": "Neue Runde am Freitag?" }]
+    },
+    {
+      "name": "message-emoji-only",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "actions": [{ "say": "tom spiele 🎲 🎉 👍" }, { "wait": 1500 }]
+    },
+    {
       "name": "other-server",
       "path": "/s/{evening}",
       "user": "lena"
