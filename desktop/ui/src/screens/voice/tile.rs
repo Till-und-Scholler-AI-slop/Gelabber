@@ -1176,8 +1176,15 @@ pub fn picture(
         buttons.push((Icon::More, texts::tile_more_actions(), false, 4));
     }
     let mut x = rect.right() - right;
+    // In the floating view along the bottom, away from the bar's
+    // "Ausblenden" (`.live-float .voice-video-actions`).
+    let y = if float {
+        rect.bottom() - top - size
+    } else {
+        rect.top() + top
+    };
     for (icon, label, pressed, action) in buttons.iter().rev() {
-        let r = Rect::from_min_size(pos2(x - size, rect.top() + top), Vec2::splat(size));
+        let r = Rect::from_min_size(pos2(x - size, y), Vec2::splat(size));
         x -= size + gap;
         let response = ui.interact(r, id.with(("action", *action)), Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *label));
@@ -1239,10 +1246,11 @@ pub fn picture(
             out.view_mode = view_menu(ui, pic, r, false).or(out.view_mode);
         }
     }
-    // A press on the floating picture is no choice of the stage's.
+    // A press on the floating picture goes back to the call; no double
+    // click to the large view there, as the first press leaves the view.
     if body.double_clicked() && !float {
         out.fullscreen = true;
-    } else if body.clicked() && !float {
+    } else if body.clicked() {
         out.select = true;
     }
     if place == Place::Strip && hover {

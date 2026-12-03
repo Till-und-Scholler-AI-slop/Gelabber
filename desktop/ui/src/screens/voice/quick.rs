@@ -75,8 +75,22 @@ pub fn sound_button(ui: &mut Ui, response: Response, anchor: Rect, deafened: boo
             );
             let used = call_sound(ui, rect, deafened);
             ui.allocate_exact_size(vec2(264.0 - 18.0, used.height() + 8.0), Sense::hover());
+            // While the viewer hid a watched Live's floating view: the way
+            // back, next to that Live's sound (GEL-147).
+            if super::floating::hidden(ui.ctx()).is_some() {
+                let theme = Theme::of(ui.ctx());
+                let top = ui.cursor().min;
+                let width = 264.0 - 18.0;
+                crate::widgets::rule_h(ui.painter(), theme.c.border, top.x..=top.x + width, top.y);
+                let label = gelabber_i18n::voice::float_show();
+                if super::chips::ghost_row(ui, label, top.x, width).clicked() {
+                    super::floating::show_again(ui.ctx());
+                    return false;
+                }
+            }
+            true
         });
-    if shown.is_none() {
+    if shown != Some(true) {
         ctx.data_mut(|d| d.insert_temp(id, false));
     }
 }

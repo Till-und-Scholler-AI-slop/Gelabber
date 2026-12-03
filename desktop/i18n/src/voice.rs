@@ -327,7 +327,18 @@ crate::strings! {
     // The floating view (GEL-147), as the web's `float.*`.
     float_label = "Live in der schwebenden Ansicht" | "Live in the floating view";
     float_back = "Zurück zum Anruf" | "Back to the call";
-    float_move = "In die nächste Ecke verschieben" | "Move to the next corner";
+    float_hide = "Ausblenden" | "Hide";
+    float_hide_title = "Bild ausblenden, der Ton läuft weiter" | "Hide the picture; the sound keeps playing";
+    float_show = "Bild einblenden" | "Show the picture";
+    float_place = "Position und Größe" | "Position and size";
+    float_corner_top_left = "Oben links" | "Top left";
+    float_corner_top_right = "Oben rechts" | "Top right";
+    float_corner_bottom_left = "Unten links" | "Bottom left";
+    float_corner_bottom_right = "Unten rechts" | "Bottom right";
+    float_size_small = "Klein" | "Small";
+    float_size_large = "Groß" | "Large";
+    float_previous = "Vorheriges Live" | "Previous Live";
+    float_next = "Nächstes Live" | "Next Live";
     notice_sound_failed = "Der Live-Ton konnte nicht aufgenommen werden. Das Video läuft weiter."
         | "The Live audio could not be captured. The video keeps going.";
     notice_sound_all_apps = "Dein Stream sendet den Ton aller Anwendungen außer Gelabber."
@@ -583,6 +594,15 @@ pub fn hint_sentence_in(sentence: &str, channel: &str) -> String {
     match get() {
         Locale::De => format!("{sentence} in <link>{channel}</link>."),
         Locale::En => format!("{sentence} in <link>{channel}</link>."),
+    }
+}
+
+/// "Live {n} von {total}": which of the watched Lives the floating view
+/// shows.
+pub fn float_position(n: usize, total: usize) -> String {
+    match get() {
+        Locale::De => format!("Live {n} von {total}"),
+        Locale::En => format!("Live {n} of {total}"),
     }
 }
 

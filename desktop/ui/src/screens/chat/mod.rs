@@ -37,6 +37,9 @@ use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::{Button, Modal, Presence};
+/// The composer's text field in a channel (the floating view's tests).
+#[cfg(test)]
+pub(crate) use composer::edit_id as composer_field;
 use composer::{ComposerAction, ComposerInput, ComposerState};
 use content::ContentAction;
 use mentions::Member;
@@ -727,6 +730,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
     // Typing bar.
     let typing = client.with_state(|s| s.typing_text(channel, std::time::Instant::now()));
     paint_typing(ui, typing_rect, &typing);
+    // The floating Live ends above it, clear of the toasts under it, and
+    // hands its focus to the composer when it goes (GEL-147).
+    let composer_field =
+        (incoming.is_none() && conv.closed.is_none()).then(|| composer::edit_id(channel));
+    crate::screens::voice::floating::set_floor(ui.ctx(), typing_rect.top(), composer_field);
 
     // Composer.
     let composer_rect = Rect::from_min_max(pos2(page.left(), page.bottom() - composer_h), page.max);
