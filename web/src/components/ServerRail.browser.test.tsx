@@ -394,7 +394,9 @@ describe("an unread direct message on the rail", () => {
   it("shows the person's name at once on keyboard focus", async () => {
     const screen = await mount(<UnreadDms dms={[{ dm, count: 3 }]} />);
     await userEvent.click(screen.getByRole("button", { name: "davor" }));
-    expect(tipLines()).toEqual([]);
+    // The pointer is off the avatar; the tooltip a pointer left there by
+    // the test before may have opened is gone.
+    await expect.poll(() => tipLines()).toEqual([]);
     // No timer runs from here on: a tooltip that waited would not come.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await userEvent.keyboard("{Tab}");
@@ -408,7 +410,10 @@ describe("an unread direct message on the rail", () => {
   });
 
   it("waits a moment before the tooltip on a hover", async () => {
-    await mount(<UnreadDms dms={[{ dm, count: 3 }]} />);
+    const screen = await mount(<UnreadDms dms={[{ dm, count: 3 }]} />);
+    // From off the avatar, as above.
+    await userEvent.hover(screen.getByRole("button", { name: "davor" }));
+    await expect.poll(() => tipLines()).toEqual([]);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await userEvent.hover(
       document.querySelector<HTMLElement>(".server-dm-tile")!,
