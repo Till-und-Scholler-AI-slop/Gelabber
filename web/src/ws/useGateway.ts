@@ -17,6 +17,7 @@ import { useDms } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { useServer, useServers } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
+import { setLiveNoticeServers } from "../voice/liveNoticeServers.ts";
 import { useVoice } from "../voice/session.ts";
 import { getGateway } from "./client.ts";
 import { topicKey, type Topic } from "./protocol.ts";
@@ -128,23 +129,42 @@ export function mediaContextTopics(input: {
   return mergeTopics(topics);
 }
 
-/** Everything a signed-in client subscribes: the view, what notifies, the
- * call and every server on the rail. */
-export function sessionTopics(input: {
+type SessionInput = {
   serverId: string | undefined;
   channelId: string | undefined;
   /** The open or remembered server. */
   server: ServerDetail | undefined;
   dms: DirectMessage[] | undefined;
   voice: Parameters<typeof mediaContextTopics>[0];
-  servers: readonly Server[] | undefined;
-}): Topic[] {
+};
+
+/** The view, what notifies and the call: what a client subscribed before
+ * the rail followed every server. */
+export function viewTopics(input: SessionInput): Topic[] {
   return mergeTopics(
     workspaceTopics(input.serverId, input.channelId),
     notificationTopics(input.server, input.dms),
     mediaContextTopics(input.voice),
-    railTopics(input.servers),
   );
+}
+
+/** Everything a signed-in client subscribes: the view, what notifies, the
+ * call and every server on the rail. */
+export function sessionTopics(
+  input: SessionInput & { servers: readonly Server[] | undefined },
+): Topic[] {
+  return mergeTopics(viewTopics(input), railTopics(input.servers));
+}
+
+/**
+ * The servers whose Lives are announced: those of `viewTopics`. The rail's
+ * subscribes (GEL-173) bring every server's Lives for its markers; a toast,
+ * a system notification or the cue stays where it was before them.
+ */
+export function liveNoticeServers(input: SessionInput): string[] {
+  return viewTopics(input)
+    .filter((topic) => !topic.c)
+    .map((topic) => topic.s);
 }
 
 /**
@@ -204,6 +224,23 @@ export function useAuthenticatedSubscriptions(): void {
     .map((topic) => topicKey(topic))
     .sort()
     .join("|");
+
+  // Every listed server is subscribed; a Live is announced only on these.
+  const noticeServers = useMemo(
+    () =>
+      liveNoticeServers({
+        serverId: routeServerId,
+        channelId: routeChannelId,
+        server,
+        dms,
+        voice,
+      }),
+    [routeServerId, routeChannelId, server, dms, voice],
+  );
+  useEffect(() => {
+    setLiveNoticeServers(noticeServers);
+    return () => setLiveNoticeServers([]);
+  }, [noticeServers, generation]);
 
   useEffect(() => {
     getGateway().setTopics(topics);

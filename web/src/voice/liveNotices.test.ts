@@ -122,6 +122,8 @@ function harness(overrides: Partial<LiveNoticeDeps> = {}) {
     setting: unset,
     shown: "page" as Shown,
     server: server as ServerDetail | undefined,
+    /** The servers whose Lives are announced. */
+    announced: ["srv"],
   };
   const toast = vi.fn<LiveNoticeDeps["toast"]>();
   const notify = vi.fn<LiveNoticeDeps["notify"]>(async () => state.shown);
@@ -134,6 +136,7 @@ function harness(overrides: Partial<LiveNoticeDeps> = {}) {
     server: async () => state.server,
     setting: () => state.setting,
     here: (_serverId, channelId) => state.here === channelId,
+    announces: (serverId) => state.announced.includes(serverId),
     device: () => device,
     holds: () => true,
     toast,
@@ -398,6 +401,26 @@ describe("live notices from voice frames", () => {
     // Elsewhere in the server it is news.
     await h.send(start("ada", "bar"));
     expect(h.toast).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces only on the servers whose Lives are announced, and takes a Live heard elsewhere for known", async () => {
+    const h = harness();
+    // Subscribed for the rail's marker (GEL-173): heard, not announced.
+    h.state.announced = ["other"];
+    await h.send(start());
+    expect(h.toast).not.toHaveBeenCalled();
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.sound).not.toHaveBeenCalled();
+    // Opening that server makes the same Live no news.
+    h.state.announced = ["srv"];
+    h.advance(MINUTE);
+    await h.send(start());
+    expect(h.toast).not.toHaveBeenCalled();
+    // The next one there is.
+    await h.send(start("ada", "bar"));
+    expect(h.toast).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.sound).toHaveBeenCalledTimes(1);
   });
 
   it("stays quiet for a muted server, and for a Live sitting there unseen", async () => {

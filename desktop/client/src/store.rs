@@ -1666,8 +1666,18 @@ pub struct LiveStart {
 }
 
 impl State {
+    /// Whether a Live on `server` is announced (`liveNoticeServers`): on the
+    /// open or last server and on the call's. The app subscribes every
+    /// listed server for the rail's markers (GEL-173) and so hears all
+    /// their Lives; a notice stays where it was before that.
+    pub fn announces_lives(&self, server: Uuid) -> bool {
+        self.view.server.or(self.last_server) == Some(server)
+            || (self.voice_self.server == Some(server) && self.voice_self.channel.is_some())
+    }
+
     /// A gateway voice frame for the Live notices (`createLiveNotices`):
-    /// rosters and ends update what is known, a new start is queued.
+    /// rosters and ends update what is known, a new start on a server whose
+    /// Lives are announced is queued.
     pub fn live_event(&mut self, sig: &SigFrame, now_ms: i64, at: Timestamp) {
         if sig.t == SigKind::R {
             let snap = sig.snap.as_deref().unwrap_or_default();
@@ -1690,6 +1700,10 @@ impl State {
             return;
         }
         if !self.live_starts.start(sig.s, channel, user, now_ms) {
+            return;
+        }
+        // Heard for the rail's marker only: known from here on, and quiet.
+        if !self.announces_lives(sig.s) {
             return;
         }
         let seq = self.live_started.last().map_or(1, |l| l.seq + 1);
@@ -2328,6 +2342,8 @@ mod tests {
             }))
             .unwrap(),
         ));
+        // The open server: its Lives are announced.
+        s.view.server = Some(srv);
         let frame = |t, u: Uuid, c: Uuid, replay| SigFrame {
             t,
             s: srv,
@@ -2374,6 +2390,68 @@ mod tests {
         );
         assert_eq!(s.live_started.len(), 2);
         assert_eq!(s.live_started[1].seq, 2);
+    }
+
+    /// The app hears the Lives of every listed server, for the rail's
+    /// markers (GEL-173). Only those of the open or last server and of the
+    /// call's server reach the queue the toast, the system notification and
+    /// the cue are made from.
+    #[test]
+    fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
+        let (open, last, call, other) = (id(1), id(11), id(12), id(13));
+        let (lounge, ada) = (id(2), id(3));
+        let start = |s: Uuid| SigFrame {
+            t: SigKind::P,
+            s,
+            c: Some(lounge),
+            u: Some(ada),
+            k: Some(TrackKind::S),
+            on: None,
+            m: None,
+            d: None,
+            snap: None,
+            replay: false,
+            w: None,
+        };
+        let stop = |s: Uuid| SigFrame {
+            t: SigKind::U,
+            ..start(s)
+        };
+        let at = chrono::Utc::now();
+        let queued = |s: &State| s.live_started.iter().map(|l| l.server).collect::<Vec<_>>();
+        let mut s = State::default();
+        s.view.server = Some(open);
+        s.last_server = Some(last);
+
+        s.live_event(&start(other), 0, at);
+        // The server last open is not the one that counts while one is open.
+        s.live_event(&start(last), 0, at);
+        assert!(s.live_started.is_empty());
+        s.live_event(&start(open), 0, at);
+        assert_eq!(queued(&s), [open]);
+
+        // In settings no server is open: the last one's Lives are announced.
+        s.view.server = None;
+        s.live_event(&start(other), 0, at);
+        assert_eq!(queued(&s), [open]);
+        s.live_event(&stop(last), MINUTE, at);
+        s.live_event(&start(last), MINUTE + LIVE_NOTICE_COOLDOWN_MS, at);
+        assert_eq!(queued(&s), [open, last]);
+
+        // And those of the server whose call I am in.
+        s.live_event(&start(call), 0, at);
+        assert_eq!(queued(&s), [open, last]);
+        s.voice_self.server = Some(call);
+        s.voice_self.channel = Some(id(5));
+        s.live_event(&stop(call), MINUTE, at);
+        s.live_event(&start(call), MINUTE + LIVE_NOTICE_COOLDOWN_MS, at);
+        assert_eq!(queued(&s), [open, last, call]);
+
+        // A Live heard while its server was quiet is no news once I open
+        // that server: it is known, as one a roster showed.
+        s.view.server = Some(other);
+        s.live_event(&start(other), 2 * MINUTE, at);
+        assert_eq!(queued(&s), [open, last, call]);
     }
 
     #[test]
