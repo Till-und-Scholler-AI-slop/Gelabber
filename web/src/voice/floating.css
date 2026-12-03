@@ -58,13 +58,15 @@
     );
     left: calc(16px + anchor(--lr-main left, var(--lr-safe-left)));
   }
-  /* New messages come in at the top right, over the same band. */
+  /* New messages come in at the top right, over the same band; the
+     notices under the top bar (topNotices.css) hang over its middle. */
   .app-shell .live-float-area[data-corner^="top"] {
     top: calc(
       12px +
         max(
           anchor(--lr-unread bottom, var(--live-float-top)),
-          anchor(--lr-message-toasts bottom, var(--live-float-top))
+          anchor(--lr-message-toasts bottom, var(--live-float-top)),
+          anchor(--lr-top-notices bottom, var(--live-float-top))
         )
     );
   }
@@ -76,6 +78,9 @@
   }
   .gel-message-toasts:has(.ui-message-toast) {
     anchor-name: --lr-message-toasts;
+  }
+  .gel-top-notices:has(.gel-offer, .gel-version__pill, .gel-connection__pill) {
+    anchor-name: --lr-top-notices;
   }
 }
 @media (min-width: 1131px) {

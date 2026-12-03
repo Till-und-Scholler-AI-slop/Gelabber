@@ -7,6 +7,7 @@ import {
   createNotificationDedupe,
   createNotificationPacing,
   messageNotificationDecision,
+  messageSoundInFront,
   notificationPermissionText,
   previewText,
   shouldToastMessage,
@@ -210,9 +211,14 @@ describe("message toast rules", () => {
     expect(notificationPermissionText("default", browser)).toContain(
       "Erlaubnis",
     );
-    expect(notificationPermissionText("denied", browser)).toContain(
-      "blockiert",
+    // Blocked: only the steps of this device (the state line says
+    // "Vom Browser blockiert", NotificationPermission.tsx).
+    expect(notificationPermissionText("denied", browser)).toBe(
+      "Klicke auf das Symbol links neben der Adresse und erlaube Benachrichtigungen. Danach geht der Schalter wieder.",
     );
+    expect(
+      notificationPermissionText("denied", { ...browser, mobile: true }),
+    ).toContain("Website-Einstellungen des Browsers");
     expect(notificationPermissionText("unsupported", browser)).toBe(
       "Dieser Browser unterstützt hier keine Desktop-Benachrichtigungen.",
     );
@@ -234,7 +240,7 @@ describe("message toast rules", () => {
         secure: false,
       });
       expect(text).toContain("HTTPS");
-      expect(text).not.toContain("blockiert");
+      expect(text).not.toContain("Symbol links neben der Adresse");
     }
   });
 
@@ -243,5 +249,53 @@ describe("message toast rules", () => {
     expect(stackOnto(open, "c1", 1_500)?.id).toBe(1);
     expect(stackOnto(open, "c1", 4_000)).toBeNull();
     expect(stackOnto(open, "c2", 1_100)).toBeNull();
+  });
+});
+
+// GEL-201. What the cue does once it plays is in useMessageToasts.test.ts.
+describe("the cue without a system notification", () => {
+  const dm = {
+    toast: true,
+    hidden: false,
+    focused: true,
+    type: "c" as const,
+    own: false,
+    dm: true,
+    mentioned: false,
+    channelId: "c1",
+    viewingChannelId: "c2",
+    openConversationSound: false,
+    announcedElsewhere: false,
+  };
+
+  it("plays only in the window in front, where no notification shows", () => {
+    expect(messageSoundInFront(dm)).toBe(true);
+    // Behind another window or hidden, the notification brings the cue:
+    // twice would be once too often, and so would every window of the app.
+    expect(messageSoundInFront({ ...dm, focused: false })).toBe(false);
+    expect(messageSoundInFront({ ...dm, hidden: true })).toBe(false);
+  });
+
+  it("needs the popup, and a message written to me by name", () => {
+    expect(messageSoundInFront({ ...dm, toast: false })).toBe(false);
+    expect(messageSoundInFront({ ...dm, dm: false })).toBe(false);
+    expect(messageSoundInFront({ ...dm, dm: false, mentioned: true })).toBe(
+      true,
+    );
+  });
+
+  // #590: do not disturb silences the cue wherever it would play.
+  it("does not play in do not disturb, not for the open conversation either", () => {
+    expect(messageSoundInFront({ ...dm, doNotDisturb: true })).toBe(false);
+    const open = { ...dm, viewingChannelId: "c1", openConversationSound: true };
+    expect(messageSoundInFront(open)).toBe(true);
+    expect(messageSoundInFront({ ...open, doNotDisturb: true })).toBe(false);
+  });
+
+  it("does not play for a replay, an edit or a delete", () => {
+    expect(messageSoundInFront({ ...dm, ageMs: 29_000 })).toBe(true);
+    expect(messageSoundInFront({ ...dm, ageMs: 30_000 })).toBe(false);
+    expect(messageSoundInFront({ ...dm, type: "e" })).toBe(false);
+    expect(messageSoundInFront({ ...dm, type: "d" })).toBe(false);
   });
 });

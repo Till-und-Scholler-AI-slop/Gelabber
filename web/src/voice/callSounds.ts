@@ -2,6 +2,7 @@ import { renderCue, type CueName } from "./callSoundSynth.ts";
 import { useMediaSettings, type MediaSettings } from "./settings.ts";
 import { useToasts } from "../components/toasts.ts";
 import { SOUND_NOTICE_MS, soundUnlockOffer } from "./soundUnlock.ts";
+import { notificationOfferShown } from "../pwa/notificationOffer.ts";
 
 /** A call cue: every call event has its own (callSoundSynth.ts). */
 export type CallSound = Exclude<CueName, "message">;
@@ -233,6 +234,8 @@ const offerSoundUnlock = soundUnlockOffer({
     useToasts.getState().push("info", text, { duration: SOUND_NOTICE_MS }),
   dismiss: (id) => useToasts.getState().dismiss(id),
   target: typeof window === "undefined" ? null : window,
+  // The offer's own buttons ask for the click already.
+  quiet: notificationOfferShown,
 });
 useMediaSettings.subscribe((next, prev) => {
   if (

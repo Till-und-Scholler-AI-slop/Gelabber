@@ -42,23 +42,47 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     // The desktop app's notifications come from its window, not a tab.
     // The permission note under its switch (NotificationPermission.tsx).
     // The system shows the desktop app's notifications: there is no
-    // browser permission to ask for.
-    controls::switch_row_noted(
-        ui,
-        "desktop-notify",
-        texts::alerts_desktop_app(),
-        &mut p.desktop_notify,
-        false,
-        texts::alerts_desktop_app_note(),
-    );
-    let off = !p.desktop_notify;
+    // browser permission to ask for. Without a notification service the
+    // switch reads off and cannot be turned on, as the web's does where the
+    // browser blocks them; the stored choice stays.
+    let service = crate::platform::desktop_info(&ctx).is_none_or(|d| d.system_notifications);
+    if service {
+        controls::switch_row_noted(
+            ui,
+            "desktop-notify",
+            texts::alerts_desktop_app(),
+            &mut p.desktop_notify,
+            false,
+            texts::alerts_desktop_app_note(),
+        );
+    } else {
+        controls::switch_row_noted(
+            ui,
+            "desktop-notify",
+            texts::alerts_desktop_app(),
+            &mut false,
+            true,
+            texts::alerts_desktop_app_none(),
+        );
+    }
+    // The cue goes with the popup too (GEL-201), so it does not hang on the
+    // system notifications.
     controls::switch_row(
         ui,
         "message-sound",
         texts::alerts_sound(),
         Some(texts::alerts_sound_hint()),
         &mut p.message_sound,
-        off,
+        false,
+    );
+    let silent = !p.message_sound;
+    controls::switch_row(
+        ui,
+        "open-conversation-sound",
+        texts::alerts_open_sound(),
+        Some(texts::alerts_open_sound_hint()),
+        &mut p.open_conversation_sound,
+        silent,
     );
     if p != before {
         prefs::update(&ctx, |x| *x = p);
@@ -94,5 +118,75 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui.add_space(6.0);
         let w = ui.available_width();
         controls::paragraph(ui, texts::privacy_failed(), text::META, c.danger, w);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::testkit::{FakeApi, launcher, wait_for, workspace};
+    use crate::platform::paths::testing::TempConfig;
+    use crate::platform::{DesktopInfo, show_desktop_info};
+    use crate::setup::Launcher;
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    type Harness = egui_kittest::Harness<'static, Launcher>;
+
+    const SWITCH: &str = "Benachrichtigung, wenn das Gelabber-Fenster nicht im Vordergrund ist";
+    const NONE: &str = "Dein System bietet keinen Benachrichtigungsdienst an. Läuft einer, geht der Schalter nach einem Neustart von Gelabber wieder.";
+
+    /// The switch, whether it is on, whether it can be changed, and its note.
+    fn switch(harness: &Harness) -> (Option<Toggled>, bool, Option<String>) {
+        let node = harness
+            .get_all_by_role_and_label(Role::Switch, SWITCH)
+            .next()
+            .expect(SWITCH);
+        let node = node.accesskit_node();
+        (
+            node.toggled(),
+            node.is_disabled(),
+            node.description().map(|d| d.to_string()),
+        )
+    }
+
+    /// GEL-201 design pass: a system without a notification service shows
+    /// no switch that reads on and promises notifications that never come.
+    #[test]
+    fn the_switch_is_off_where_the_system_shows_no_notifications() {
+        let _config = TempConfig::new("settings-notify-service");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/benachrichtigungen");
+        wait_for(&mut harness, SWITCH, |h| {
+            h.query_all_by_role_and_label(Role::Switch, SWITCH)
+                .next()
+                .is_some()
+        });
+        let info = |service| DesktopInfo {
+            tray: false,
+            close_to_tray: false,
+            system_notifications: service,
+        };
+        show_desktop_info(&harness.ctx, Some(info(true)));
+        harness.run_steps(3);
+        assert_eq!(
+            switch(&harness),
+            (
+                Some(Toggled::True),
+                false,
+                Some(
+                    "Benachrichtigungen laufen über dein System. Sperrbildschirm und „Nicht stören“ stellst du dort ein."
+                        .into()
+                )
+            )
+        );
+
+        show_desktop_info(&harness.ctx, Some(info(false)));
+        harness.run_steps(3);
+        assert_eq!(
+            switch(&harness),
+            (Some(Toggled::False), true, Some(NONE.into()))
+        );
+        // The stored choice stays for a later start with a service.
+        assert!(super::prefs::get(&harness.ctx).desktop_notify);
     }
 }

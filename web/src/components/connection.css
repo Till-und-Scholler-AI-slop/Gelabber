@@ -1,20 +1,16 @@
-/* The connection notice: one calm pill, centred under the top bar, over the
-   page rather than in it, so nothing below moves when it comes and goes. */
+/* The connection notice: one calm pill, first in the notices under the top
+   bar (topNotices.css). */
 .gel-connection {
-  position: fixed;
-  top: calc(60px + var(--lr-safe-top));
-  inset-inline: calc(16px + var(--lr-safe-left))
-    calc(16px + var(--lr-safe-right));
-  z-index: 55;
   display: flex;
+  max-width: 100%;
   justify-content: center;
-  pointer-events: none;
 }
 .gel-connection__pill {
   display: flex;
   max-width: 100%;
   align-items: center;
   gap: var(--lr-space-2);
+  margin-top: var(--lr-space-2);
   padding: 6px 14px 6px 12px;
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-full);

@@ -53,7 +53,9 @@ pub struct DesktopInfo {
     /// A tray is on screen: closing can hide the window there.
     pub tray: bool,
     pub close_to_tray: bool,
-    /// The system shows the notifications (no browser permission).
+    /// The system shows the notifications (no browser permission): false
+    /// once it turned out to have no notification service, true while it
+    /// is still asked.
     pub system_notifications: bool,
 }
 
@@ -316,10 +318,7 @@ impl Platform {
                 Some(DesktopInfo {
                     tray: tray_shown,
                     close_to_tray: CLOSE_TO_TRAY.load(Ordering::Relaxed),
-                    system_notifications: self
-                        .notifier
-                        .backend()
-                        .is_some_and(|b| b.known() == Some(true)),
+                    system_notifications: self.notifier.shows_notifications(),
                 }),
             )
         });
@@ -376,6 +375,10 @@ impl Platform {
             notify::Context {
                 in_front,
                 desktop_enabled: p.desktop_notify,
+                toasts: p.message_toasts,
+                open_sound: p.open_conversation_sound,
+                stage: crate::screens::voice::chat::closed_on_page(ctx),
+                stage_preview: p.voice_chat_preview,
                 now_ms: state::now_ms(),
                 server_now: client.http().server_now(),
                 joined,

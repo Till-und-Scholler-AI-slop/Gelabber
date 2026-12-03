@@ -1,6 +1,6 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { serverNow } from "../api/client.ts";
 import { blocksAuthor, useBlocks } from "../blocks/queries.ts";
@@ -19,17 +19,22 @@ import { getGateway } from "../ws/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
+import { offerNotifications } from "../pwa/notificationOffer.ts";
 import {
   closeMessageNotifications,
+  oneCue,
   showMessageNotification,
   silenceWhileViewing,
+  type MessageNotification,
 } from "../pwa/notifications.ts";
 import {
+  LIVE_MESSAGE_MS,
   conversationPath,
   createNotificationDedupe,
   createNotificationPacing,
   isDmTopic,
   messageNotificationDecision,
+  messageSoundInFront,
   previewText,
 } from "./notify.ts";
 import {
@@ -41,6 +46,7 @@ import { plainText } from "./markdown.ts";
 import { wantsNotification } from "./notifyLevel.ts";
 import {
   messageNotificationText,
+  titlePart,
   useNotificationPrivacy,
 } from "./notificationPrivacy.ts";
 import {
@@ -50,7 +56,7 @@ import {
   type NotificationSetting,
 } from "./notificationSettings.ts";
 import { readKey, type ReadState } from "./readState.ts";
-import { useMessageToasts } from "./toasts.ts";
+import { useMessageToasts, type MessageToast } from "./toasts.ts";
 import {
   askForVoiceChat,
   messagePopup,
@@ -121,6 +127,270 @@ function conversationMembers(
   return (server?.members ?? []).map((m) => ({ id: m.user_id, name: m.name }));
 }
 
+/** The server's name, for a notification's title; none while its detail is
+ * not cached. */
+export function serverName(
+  client: ReturnType<typeof useQueryClient>,
+  userId: string,
+  generation: number,
+  event: ChatEvent,
+): string | undefined {
+  return client.getQueryData<ServerDetail>(
+    serverKeys.detail(userId, generation, event.s),
+  )?.name;
+}
+
+/** What the window and the switches say when a message arrives. */
+export type MessageDevice = {
+  /** The `messageToasts` switch. */
+  toasts: boolean;
+  /** The `voiceChatPreview` switch: the popup over a voice channel's stage
+   * (GEL-211). */
+  voiceChatPreview: boolean;
+  /** The voice channel page that is open, and whether its chat shows. */
+  voiceChatPage: Parameters<typeof messagePopup>[0];
+  /** The `desktopNotify` switch. */
+  desktop: boolean;
+  /** The `openConversationSound` switch. */
+  openConversationSound: boolean;
+  hidden: boolean;
+  focused: boolean;
+  viewingChannelId: string | undefined;
+  doNotDisturb: boolean;
+  mobile: boolean;
+  deafened: boolean;
+};
+
+export type MessageNoticeDeps = {
+  client: QueryClient;
+  userId: string;
+  generation: number;
+  /** Still the account and session the listener started for. */
+  holds: () => boolean;
+  /** Local clock, for pacing. */
+  now: () => number;
+  serverNow: () => number;
+  device: () => MessageDevice;
+  /** pwa/notifiers.ts `announcedElsewhere`. */
+  elsewhere: (channelId: string) => "viewed" | "native" | null;
+  toast: (toast: Omit<MessageToast, "id" | "count" | "at">) => void;
+  notify: (
+    notification: MessageNotification,
+    onClick: () => void,
+  ) => Promise<"worker" | "page" | "viewed" | "none">;
+  /** callSounds.ts `playMessageSound`; `messageSound` is its switch. */
+  sound: () => void;
+  /** Plays the cue unless another window of the account just did
+   * (pwa/notifications.ts `oneCue`). */
+  turn: (play: () => void) => void;
+  /** `voiceChat`: a voice channel's chat, opened on its page (GEL-211). */
+  open: (
+    dm: boolean,
+    serverId: string,
+    channelId: string,
+    voiceChat: boolean,
+  ) => void;
+  /** A direct message or a mention that is wanted arrived: the moment to
+   * offer notifications (pwa/notificationOffer.ts). */
+  addressed: () => void;
+};
+
+export type MessageNoticeMemory = {
+  first: ReturnType<typeof createNotificationDedupe>;
+  pacing: ReturnType<typeof createNotificationPacing>;
+  /** One sound for a burst across conversations. */
+  sound: ReturnType<typeof createNotificationPacing>;
+  /** Per conversation, the messages `pacing` kept from being shown since
+   * the last notification: the next one counts them. */
+  missed: Map<string, number>;
+};
+
+export function createMessageNoticeMemory(): MessageNoticeMemory {
+  return {
+    first: createNotificationDedupe(),
+    pacing: createNotificationPacing(),
+    sound: createNotificationPacing(),
+    missed: new Map(),
+  };
+}
+
+/** One gateway chat event in; a popup, a system notification and the cue
+ * out, as the conversation's level and this device's switches want them. */
+export function createMessageNotices(
+  deps: MessageNoticeDeps,
+  memory: MessageNoticeMemory = createMessageNoticeMemory(),
+): (event: ChatEvent) => void {
+  const { client, userId, generation } = deps;
+  // Once for a burst, never on a phone (its notifications sound as the
+  // device is set) and never into a deafened call. And once for all
+  // windows of the account: one in front and one in the background may
+  // both want the cue of one message (`turn`).
+  const cue = () => {
+    const device = deps.device();
+    if (device.mobile || device.deafened || !deps.holds()) return;
+    if (memory.sound.take("", deps.now())) deps.turn(deps.sound);
+  };
+  return (event) => {
+    if (!deps.holds()) return;
+    if (event.t !== "c" || !event.c) return;
+    const message = asCreated(event.d);
+    if (!message) return;
+    if (!memory.first(event.c, message.id)) return;
+    const device = deps.device();
+    const own = message.author.id === userId;
+    // Someone blocked raises nothing, not even a mention (#565).
+    if (!own && blocksAuthor(client, userId, generation, message.author.id))
+      return;
+    const dm = isDmTopic(event.s, event.c);
+    const mentioned = !own && mentionsMe(message, userId);
+    // Level and mute of the conversation (#242), from the unread rows.
+    // A conversation too new for a row yet follows its own setting and
+    // its server's, as the row would (#276).
+    const row =
+      client
+        .getQueryData<ReadState[]>(readKey({ userId, generation }))
+        ?.find((current) => current.channel_id === event.c) ??
+      conversationSetting(
+        client.getQueryData<NotificationSetting[]>(
+          settingsKey({ userId, generation }),
+        ),
+        event.c,
+        dm ? null : event.s,
+        deps.serverNow(),
+      );
+    if (!wantsNotification(row, { dm, mentioned }, deps.serverNow())) return;
+    const situation = {
+      hidden: device.hidden,
+      focused: device.focused,
+      type: event.t,
+      own,
+      channelId: event.c,
+      viewingChannelId: device.viewingChannelId,
+      // Replays older than the live delivery window do not generate a
+      // burst. Measured on the server clock: a fast local clock must not
+      // suppress every live notification.
+      ageMs: deps.serverNow() - Date.parse(message.created_at),
+      doNotDisturb: device.doNotDisturb,
+    };
+    // Someone wrote to this account by name: where notifications are still
+    // off, that is when they are missed (GEL-201).
+    if (
+      !own &&
+      (dm || mentioned) &&
+      !situation.doNotDisturb &&
+      situation.ageMs < LIVE_MESSAGE_MS
+    )
+      deps.addressed();
+    // On the page of this voice channel, with its chat closed: the popup
+    // is the preview over the stage, with a switch of its own (GEL-211).
+    const popup = messagePopup(device.voiceChatPage, event.c, {
+      messageToasts: device.toasts,
+      voiceChatPreview: device.voiceChatPreview,
+    });
+    const decision = messageNotificationDecision({
+      ...situation,
+      toastEnabled: popup.enabled,
+      desktopEnabled: device.desktop,
+    });
+    const elsewhere = deps.elsewhere(event.c);
+    const sound = messageSoundInFront({
+      ...situation,
+      toast: decision.toast,
+      dm,
+      mentioned,
+      openConversationSound: device.openConversationSound,
+      announcedElsewhere: elsewhere !== null,
+    });
+    if (!decision.toast && !decision.desktop && !sound) return;
+    if (sound) cue();
+    if (!decision.toast && !decision.desktop) return;
+    const label = channelLabel(client, userId, generation, event, dm);
+    const preview = previewText(
+      readableMentions(
+        plainText(message.content),
+        conversationMembers(client, userId, generation, event, dm),
+      ),
+      message.attachments.length > 0,
+      Boolean(message.gif),
+    );
+    const voiceChat =
+      !dm && channelOf(client, userId, generation, event)?.kind === "voice";
+    if (decision.toast)
+      deps.toast({
+        // On its stage, with the chat closed: the preview there.
+        stage: popup.place === "stage",
+        voiceChat,
+        channelId: event.c,
+        serverId: event.s,
+        dm,
+        channelLabel: label,
+        author: message.author.name,
+        authorAvatar: message.author.avatar_url ?? null,
+        mentioned,
+        preview,
+      });
+    const now = deps.now();
+    const pacing = memory.pacing;
+    // Shown in front by another client, or the desktop app announces it.
+    if (!decision.desktop || elsewhere) return;
+    const channelId = event.c;
+    if (!pacing.take(channelId, now)) {
+      // Too close to the conversation's last notification to show: the
+      // next one says that it came.
+      memory.missed.set(channelId, (memory.missed.get(channelId) ?? 0) + 1);
+      return;
+    }
+    const missed = memory.missed.get(channelId) ?? 0;
+    memory.missed.delete(channelId);
+    // Two servers may each have an #allgemein: the notification, read away
+    // from the app, says which one (GEL-201). A DM's author names it.
+    const server = dm
+      ? undefined
+      : serverName(client, userId, generation, event);
+    void deps
+      .notify(
+        {
+          // The in-app toast above stays as it is: it shows on an open
+          // page, never on a locked screen.
+          ...messageNotificationText(
+            client,
+            { userId, generation },
+            {
+              author: message.author.name,
+              mentioned,
+              // Each part cut on its own: the server, added last, still
+              // shows where the system clips a long title (GEL-201).
+              label: server
+                ? `${titlePart(label)} · ${titlePart(server)}`
+                : titlePart(label),
+              preview,
+            },
+          ),
+          channelId,
+          messageId: message.id,
+          createdAt: message.created_at,
+          path: conversationPath(dm, event.s, channelId),
+          user: userId,
+          icon: message.author.avatar_url ?? null,
+          counted: true,
+          missed,
+        },
+        () => {
+          if (deps.holds()) deps.open(dm, event.s, channelId, voiceChat);
+        },
+      )
+      .then((shown) => {
+        // Read in another window instead of announced. Should that window
+        // be gone a second later, the next message is not held back.
+        if (shown === "viewed") pacing.giveBack(channelId, now);
+        // A phone's notification sounds as the device is set. On a
+        // desktop it is silent; this window showed it, so it plays the
+        // cue.
+        if (shown === "worker" || shown === "page") cue();
+      });
+  };
+}
+
 /** Toast + optional desktop notification for creates in another chat. */
 export function useMessageToastsBridge(): void {
   const client = useQueryClient();
@@ -137,6 +407,12 @@ export function useMessageToastsBridge(): void {
   const viewingChannelId = useViewedConversation(
     useParams({ strict: false }).channelId,
   );
+  // Asked when a message arrives: moving to another conversation needs no
+  // new listener.
+  const viewing = useRef(viewingChannelId);
+  useLayoutEffect(() => {
+    viewing.current = viewingChannelId;
+  }, [viewingChannelId]);
   // An account takes its notifications with it. A window that only just
   // learns who is signed in closes nothing: they belong to all windows.
   useEffect(() => {
@@ -147,135 +423,56 @@ export function useMessageToastsBridge(): void {
       return silenceWhileViewing(me, viewingChannelId);
   }, [me, viewingChannelId]);
   const deliveries = useRef<{
-    userId: string | undefined;
+    userId: string;
     generation: number;
-    first: ReturnType<typeof createNotificationDedupe>;
-    pacing: ReturnType<typeof createNotificationPacing>;
-    /** One sound for a burst across conversations. */
-    sound: ReturnType<typeof createNotificationPacing>;
+    memory: MessageNoticeMemory;
   } | null>(null);
 
   useEffect(() => {
     const userId = me;
+    if (!userId) return;
     const generation = scopeGeneration();
     if (
       deliveries.current?.userId !== userId ||
-      deliveries.current?.generation !== generation
-    ) {
+      deliveries.current.generation !== generation
+    )
       deliveries.current = {
         userId,
         generation,
-        first: createNotificationDedupe(),
-        pacing: createNotificationPacing(),
-        sound: createNotificationPacing(),
+        memory: createMessageNoticeMemory(),
       };
-    }
-    const firstDelivery = deliveries.current.first;
-    return getGateway().onEvent((event) => {
-      if (!userId || !stampHolds({ userId, generation })) return;
-      if (event.t !== "c" || !event.c) return;
-      const message = asCreated(event.d);
-      if (!message) return;
-      if (!firstDelivery(event.c, message.id)) return;
-      const settings = useMediaSettings.getState();
-      const focused = typeof document === "undefined" || document.hasFocus();
-      const hidden = typeof document !== "undefined" && document.hidden;
-      const own = message.author.id === userId;
-      // Someone blocked raises nothing, not even a mention (#565).
-      if (!own && blocksAuthor(client, userId, generation, message.author.id))
-        return;
-      const dm = isDmTopic(event.s, event.c);
-      const mentioned = !own && mentionsMe(message, userId);
-      // Level and mute of the conversation (#242), from the unread rows.
-      // A conversation too new for a row yet follows its own setting and
-      // its server's, as the row would (#276).
-      const row =
-        client
-          .getQueryData<ReadState[]>(readKey({ userId, generation }))
-          ?.find((current) => current.channel_id === event.c) ??
-        conversationSetting(
-          client.getQueryData<NotificationSetting[]>(
-            settingsKey({ userId, generation }),
-          ),
-          event.c,
-          dm ? null : event.s,
-          serverNow(),
-        );
-      if (!wantsNotification(row, { dm, mentioned }, serverNow())) return;
-      // On the page of this voice channel, with its chat closed: the
-      // popup is the preview over the stage, with a switch of its own.
-      const popup = messagePopup(
-        useVoiceChatState.getState().page,
-        event.c,
-        settings,
-      );
-      const voiceChat =
-        !dm && channelOf(client, userId, generation, event)?.kind === "voice";
-      const decision = messageNotificationDecision({
-        toastEnabled: popup.enabled,
-        desktopEnabled: settings.desktopNotify,
-        hidden,
-        focused,
-        type: event.t,
-        own,
-        channelId: event.c,
-        viewingChannelId,
-        // Replays older than the live delivery window do not generate a
-        // burst. Measured on the server clock: a fast local clock must not
-        // suppress every live notification.
-        ageMs: serverNow() - Date.parse(message.created_at),
-        doNotDisturb: isDoNotDisturb(),
-      });
-      if (!decision.toast && !decision.desktop) return;
-      const label = channelLabel(client, userId, generation, event, dm);
-      const preview = previewText(
-        readableMentions(
-          plainText(message.content),
-          conversationMembers(client, userId, generation, event, dm),
-        ),
-        message.attachments.length > 0,
-        Boolean(message.gif),
-      );
-      if (decision.toast)
-        useMessageToasts.getState().push({
-          // On its stage, with the chat closed: the preview there.
-          stage: popup.place === "stage",
-          voiceChat,
-          channelId: event.c,
-          serverId: event.s,
-          dm,
-          channelLabel: label,
-          author: message.author.name,
-          authorAvatar: message.author.avatar_url ?? null,
-          mentioned,
-          preview,
-        });
-      const now = Date.now();
-      const pacing = deliveries.current!.pacing;
-      // Shown in front by another client, or the desktop app announces it.
-      if (
-        decision.desktop &&
-        !announcedElsewhere(event.c) &&
-        pacing.take(event.c, now)
-      ) {
-        const channelId = event.c;
-        void showMessageNotification(
-          {
-            // The in-app toast above stays as it is: it shows on an open
-            // page, never on a locked screen.
-            ...messageNotificationText(
-              client,
-              { userId, generation },
-              { author: message.author.name, mentioned, label, preview },
-            ),
-            channelId,
-            messageId: message.id,
-            createdAt: message.created_at,
-            path: conversationPath(dm, event.s, channelId),
-            user: userId,
+    const stamp = { userId, generation };
+    return getGateway().onEvent(
+      createMessageNotices(
+        {
+          client,
+          userId,
+          generation,
+          holds: () => stampHolds(stamp),
+          now: Date.now,
+          serverNow,
+          device: () => {
+            const settings = useMediaSettings.getState();
+            return {
+              toasts: settings.messageToasts,
+              voiceChatPreview: settings.voiceChatPreview,
+              voiceChatPage: useVoiceChatState.getState().page,
+              desktop: settings.desktopNotify,
+              openConversationSound: settings.openConversationSound,
+              hidden: typeof document !== "undefined" && document.hidden,
+              focused: typeof document === "undefined" || document.hasFocus(),
+              viewingChannelId: viewing.current,
+              doNotDisturb: isDoNotDisturb(),
+              mobile: useInstallation.getState().mobile,
+              deafened: useVoice.getState().deafened,
+            };
           },
-          () => {
-            if (!stampHolds({ userId, generation })) return;
+          elsewhere: announcedElsewhere,
+          toast: (toast) => useMessageToasts.getState().push(toast),
+          notify: showMessageNotification,
+          sound: playMessageSound,
+          turn: (play) => void oneCue(userId, play),
+          open: (dm, serverId, channelId, voiceChat) => {
             window.focus();
             if (dm) {
               void navigate({ to: "/d/$channelId", params: { channelId } });
@@ -283,27 +480,14 @@ export function useMessageToastsBridge(): void {
               if (voiceChat) askForVoiceChat(channelId);
               void navigate({
                 to: "/s/$serverId/c/$channelId",
-                params: { serverId: event.s, channelId },
+                params: { serverId, channelId },
               });
             }
           },
-        ).then((shown) => {
-          // Read in another window instead of announced. Should that window
-          // be gone a second later, the next message is not held back.
-          if (shown === "viewed") pacing.giveBack(channelId, now);
-          // A phone's notification sounds as the device is set. On a
-          // desktop it is silent; this window showed it, so it plays the
-          // cue, once for a burst and never into a deafened call.
-          if (
-            (shown === "worker" || shown === "page") &&
-            !useInstallation.getState().mobile &&
-            !useVoice.getState().deafened &&
-            stampHolds({ userId, generation }) &&
-            deliveries.current?.sound.take("", Date.now())
-          )
-            playMessageSound();
-        });
-      }
-    });
-  }, [client, me, navigate, viewingChannelId]);
+          addressed: () => offerNotifications(userId),
+        },
+        deliveries.current.memory,
+      ),
+    );
+  }, [client, me, navigate]);
 }
