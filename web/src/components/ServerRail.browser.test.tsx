@@ -755,7 +755,8 @@ describe("an unread direct message on the rail", () => {
 // dialog. Esc closes it from a rail control whose tooltip the focus shows,
 // as from anywhere else in it, and the focus goes back to the opener.
 describe("the rail in the phone's navigation drawer", () => {
-  function Phone() {
+  /** A phone at any window size; `wide` a desktop window at any size. */
+  function Phone({ wide = false }: { wide?: boolean }) {
     const [open, setOpen] = useState(false);
     return (
       <>
@@ -766,8 +767,7 @@ describe("the rail in the phone's navigation drawer", () => {
           open={open}
           onClose={() => setOpen(false)}
           title="Navigation"
-          // A phone at any window size.
-          breakpoint={100_000}
+          breakpoint={wide ? 0 : 100_000}
           className="workspace-navigation"
           id="navigation"
         >
@@ -801,5 +801,33 @@ describe("the rail in the phone's navigation drawer", () => {
     await expect.poll(() => drawer()?.open).toBe(false);
     expect(tipLines()).toEqual([]);
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("keeps the Esc for the tooltip on a desktop, where the drawer is no modal dialog", async () => {
+    const screen = await mount(<Phone wide />);
+    let usedUp: boolean | null = null;
+    const record = (event: KeyboardEvent) => {
+      usedUp = event.defaultPrevented;
+    };
+    window.addEventListener("keydown", record);
+    try {
+      screen
+        .getByRole("button", { name: "Navigation öffnen" })
+        .element()
+        .focus();
+      // Past the drawer's close button to the rail's first control.
+      await userEvent.keyboard("{Tab}{Tab}");
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Direktnachrichten",
+      );
+      await expect.poll(() => tipLines()[0]).toBe("Direktnachrichten");
+      await userEvent.keyboard("{Escape}");
+      expect(tipLines()).toEqual([]);
+      // Used up, so it does not go on to mark the chat read.
+      expect(usedUp).toBe(true);
+      expect(drawer()?.open).toBe(true);
+    } finally {
+      window.removeEventListener("keydown", record);
+    }
   });
 });
