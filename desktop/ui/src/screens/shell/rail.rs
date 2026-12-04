@@ -91,7 +91,7 @@ fn rail_target(last: Option<Uuid>, in_voice: bool, channels: Option<&[Channel]>)
     }
 }
 
-/// The tooltip's last line: where a click on the tile leads.
+/// Where a click on the tile leads, for a screen reader.
 fn leads(target: &Target) -> String {
     match target {
         Target::Overview => shell::rail_opens_overview().to_owned(),
@@ -104,6 +104,72 @@ fn leads(target: &Target) -> String {
         Target::Channel {
             name: Some(name), ..
         } => shell::rail_opens_channel(name),
+    }
+}
+
+/// The tooltip's last line: `leads`, short, as it shows on every hover
+/// (GEL-508).
+fn to(target: &Target) -> String {
+    match target {
+        Target::Overview => shell::rail_to_overview().to_owned(),
+        Target::Channel { name: None, .. } => shell::rail_to_last().to_owned(),
+        Target::Channel {
+            name: Some(name),
+            voice: true,
+            ..
+        } => shell::rail_to_voice(name),
+        Target::Channel {
+            name: Some(name), ..
+        } => shell::rail_to_channel(name),
+    }
+}
+
+/// What a screen reader hears of the marker: the call lines say who is in
+/// voice and who is live, so its label stands in only while they are not
+/// known (GEL-508). That this device sits there only the label says.
+fn marker_label(marker: Option<Marker>, has_lines: bool) -> Option<&'static str> {
+    match marker {
+        Some(Marker::Own) => Some(shell::rail_own_label()),
+        _ if has_lines => None,
+        Some(Marker::Live) => Some(shell::rail_live_label()),
+        Some(Marker::Voice) => Some(shell::rail_voice_label()),
+        None => None,
+    }
+}
+
+/// `badgeSeen` (messages/badgeEntrance.ts) for a tile's marker: one that
+/// appears while the rail is on screen, after the server's voice snapshot,
+/// grows in once; one that is there at first, or comes with the snapshot,
+/// does not (GEL-508).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct MarkerSeen {
+    /// The roster held the server's seats.
+    loaded: bool,
+    shown: bool,
+    /// When it appeared, while it grows in and is still there.
+    since: Option<f64>,
+}
+
+fn marker_seen(previous: Option<MarkerSeen>, loaded: bool, shown: bool, now: f64) -> MarkerSeen {
+    let since = match previous {
+        None => None,
+        Some(_) if !shown => None,
+        Some(was) if was.loaded && !was.shown => Some(now),
+        Some(was) => was.since,
+    };
+    MarkerSeen {
+        loaded,
+        shown,
+        since,
+    }
+}
+
+/// How far a marker has grown in: 0 as it appears, 1 after `--lr-dur`, as
+/// the web's `lr-badge-in`; at once under reduced motion.
+fn marker_grown(seen: MarkerSeen, now: f64, reduced: bool) -> f32 {
+    match seen.since {
+        Some(since) if !reduced => (((now - since) as f32) / motion::STANDARD).clamp(0.0, 1.0),
+        _ => 1.0,
     }
 }
 
@@ -142,7 +208,8 @@ fn call_text(line: &RailCallLine) -> String {
 /// `outOfView` (components/railEdges.ts): the servers `flagged` above and
 /// below the visible part of the list, as row indexes, the nearest first.
 /// `top` is how far the list is scrolled, `height` what it shows; a tile is
-/// out of view once its middle is.
+/// above once its middle has left at the top, below once its bottom edge is
+/// cut: its count sits at the bottom corner (GEL-508).
 fn out_of_view(
     count: usize,
     top: f32,
@@ -155,9 +222,10 @@ fn out_of_view(
     }
     for index in (0..count).filter(|i| flagged(*i)) {
         let middle = LIST_PAD + ROW * index as f32 + TILE / 2.0;
+        let bottom = middle + TILE / 2.0;
         if middle < top {
             above.insert(0, index);
-        } else if middle > top + height {
+        } else if bottom > top + height {
             below.push(index);
         }
     }
@@ -205,6 +273,8 @@ struct Server {
     badge: gelabber_client::Badge,
     muted: bool,
     marker: Option<Marker>,
+    /// The roster has the server's seats: a marker after that is news.
+    roster_loaded: bool,
     /// The tooltip's lines about its calls, each after its lead.
     calls: Vec<(Lead, String)>,
     /// "+1 weiterer Sprachkanal".
@@ -334,6 +404,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     badge,
                     muted,
                     marker,
+                    roster_loaded: s.voice.contains_key(&server.id),
                     calls: texts,
                     more_calls: (more > 0).then(|| shell::rail_more_calls(more as u64)),
                     live: marker == Some(Marker::Live),
@@ -549,22 +620,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     None
                 };
                 let leads = leads(&server.target);
+                let to = to(&server.target);
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, name));
                 // What the marker and the tooltip show, for a screen reader
                 // (the web's `aria-describedby`): the unread state, then the
                 // calls and where the tile leads.
-                let about = match server.marker {
-                    Some(Marker::Live) => Some(shell::rail_live_label()),
-                    Some(Marker::Own) => Some(shell::rail_own_label()),
-                    Some(Marker::Voice) => Some(shell::rail_voice_label()),
-                    None => None,
-                }
-                .into_iter()
-                .chain(server.calls.iter().map(|(_, text)| text.as_str()))
-                .chain(server.more_calls.as_deref())
-                .chain([leads.as_str()])
-                .collect::<Vec<_>>()
-                .join(". ");
+                let about = marker_label(server.marker, !server.calls.is_empty())
+                    .into_iter()
+                    .chain(server.calls.iter().map(|(_, text)| text.as_str()))
+                    .chain(server.more_calls.as_deref())
+                    .chain([leads.as_str()])
+                    .collect::<Vec<_>>()
+                    .join(". ");
                 let description = match common::unread_label(*badge) {
                     Some(unread) => format!("{unread} {about}"),
                     None => about,
@@ -588,7 +655,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                         )
                         .detail(server.more_calls.as_deref())
                         .detail(summary.as_deref())
-                        .quiet(Some(&leads))
+                        .quiet(Some(&to))
                         .on_hover_or_focus(&response, Side::Right);
                 }
                 server_tile(
@@ -611,8 +678,22 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     TILE / 2.0
                 };
                 common::focus_visible(ui, &response, tile, radius);
+                let seen_id = Id::unique(("rail-marker-seen", *id));
+                let now = ui.input(|i| i.time);
+                let seen = marker_seen(
+                    ui.data(|d| d.get_temp::<MarkerSeen>(seen_id)),
+                    server.roster_loaded,
+                    server.marker.is_some(),
+                    now,
+                );
+                ui.data_mut(|d| d.insert_temp(seen_id, seen));
                 if let Some(marker) = server.marker {
-                    call_marker(ui.painter(), &theme, tile, marker, *muted);
+                    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+                    let grown = marker_grown(seen, now, reduced);
+                    if grown < 1.0 {
+                        ui.ctx().request_repaint();
+                    }
+                    call_marker(ui.painter(), &theme, tile, marker, *muted, grown);
                 }
                 pill(
                     ui,
@@ -1081,8 +1162,17 @@ fn server_tile(
 /// 18px and its ring in the rail's colour, a 13px glyph cut out in the
 /// rail's colour: others' calls in `muted`, the own call in `online`, as
 /// the channel list marks it; a Live in its own colour and the LIVE tag's
-/// rounded rectangle, 22px wide. Faded with a muted server's tile.
-fn call_marker(painter: &egui::Painter, theme: &Theme, tile: Rect, marker: Marker, muted: bool) {
+/// rounded rectangle, 22px wide. Faded with a muted server's tile. `grown`
+/// scales it in from half its size and fades it in, as the count's
+/// entrance on the web (GEL-508).
+fn call_marker(
+    painter: &egui::Painter,
+    theme: &Theme,
+    tile: Rect,
+    marker: Marker,
+    muted: bool,
+    grown: f32,
+) {
     let c = theme.c;
     let (fill, ink, icon) = match marker {
         Marker::Live => (c.live, c.on_live, Icon::Live),
@@ -1090,19 +1180,25 @@ fn call_marker(painter: &egui::Painter, theme: &Theme, tile: Rect, marker: Marke
         Marker::Voice => (c.muted, c.rail, Icon::Speaker),
     };
     let width = if marker == Marker::Live { 22.0 } else { 18.0 };
-    let face = Rect::from_min_max(
-        pos2(tile.right() + 5.0 - width, tile.top() - 5.0),
-        pos2(tile.right() + 5.0, tile.top() - 5.0 + 18.0),
+    let scale = 0.5 + 0.5 * grown;
+    let face = Rect::from_center_size(
+        pos2(tile.right() + 5.0 - width / 2.0, tile.top() + 4.0),
+        Vec2::new(width, 18.0) * scale,
     );
     let radius = if marker == Marker::Live {
         theme.radius.sm
     } else {
         9.0
-    };
+    } * scale;
     let fade = |x: Color32| crate::theme::mix(c.rail, x, if muted { 0.6 } else { 1.0 });
-    painter.rect_filled(face.expand(2.0), corner(radius + 2.0), c.rail);
-    painter.rect_filled(face, corner(radius), fade(fill));
-    icons::paint_centered(painter, icon, face, 13.0, fade(ink));
+    let appear = |x: Color32| x.gamma_multiply(grown);
+    painter.rect_filled(
+        face.expand(2.0 * scale),
+        corner(radius + 2.0 * scale),
+        appear(c.rail),
+    );
+    painter.rect_filled(face, corner(radius), appear(fade(fill)));
+    icons::paint_centered(painter, icon, face, 13.0 * scale, appear(fade(ink)));
 }
 
 /// One edge band's buttons in `area`, a Live's first: the row of the one
@@ -1355,7 +1451,10 @@ mod tests {
         assert_eq!(server.top(), 52.0 + 16.0, "the servers move up");
     }
 
-    use super::{Target, call_text, leads, out_of_view, rail_target};
+    use super::{
+        Marker, Target, call_text, leads, marker_grown, marker_label, marker_seen, out_of_view,
+        rail_target, to,
+    };
     use crate::app::testkit::{click_node, id_of, wait_for_path};
     use egui::accesskit::Role;
     use gelabber_client::store::RailCallLine;
@@ -1391,9 +1490,12 @@ mod tests {
             Target::Overview
         );
         assert_eq!(leads(&Target::Overview), "Öffnet die Übersicht");
+        // The tooltip says it short (GEL-508).
+        assert_eq!(to(&Target::Overview), "→ Übersicht");
         // The channel last open, by its name once the channels are known.
         let unnamed = rail_target(Some(general), false, None);
         assert_eq!(leads(&unnamed), "Öffnet den zuletzt geöffneten Kanal");
+        assert_eq!(to(&unnamed), "→ Zuletzt geöffneter Kanal");
         assert!(matches!(unnamed, Target::Channel { id, .. } if id == general));
         assert_eq!(
             leads(&rail_target(Some(general), false, Some(&channels))),
@@ -1402,6 +1504,14 @@ mod tests {
         assert_eq!(
             leads(&rail_target(Some(kino), false, Some(&channels))),
             "Öffnet den Sprachkanal Kino"
+        );
+        assert_eq!(
+            to(&rail_target(Some(general), false, Some(&channels))),
+            "→ #allgemein"
+        );
+        assert_eq!(
+            to(&rail_target(Some(kino), false, Some(&channels))),
+            "→ Sprachkanal Kino"
         );
         // A remembered channel that is gone.
         assert_eq!(
@@ -1464,9 +1574,10 @@ mod tests {
     }
 
     /// Rows are 60px with the first tile 16px down: the middle of row 0 is at
-    /// 38, of row 10 at 638. Each side lists the nearest first.
+    /// 38, of row 10 at 638, its bottom edge at 660. Each side lists the
+    /// nearest first.
     #[test]
-    fn a_server_is_out_of_view_once_its_tiles_middle_is() {
+    fn a_server_is_out_of_view_once_its_tiles_middle_or_bottom_is() {
         let at = |rows: &'static [usize]| move |i: usize| rows.contains(&i);
         let none = (vec![], vec![]);
         assert_eq!(out_of_view(20, 0.0, 300.0, at(&[])), none);
@@ -1477,12 +1588,64 @@ mod tests {
             out_of_view(20, 300.0, 120.0, at(&[0, 3, 5, 9, 12])),
             (vec![3, 0], vec![9, 12])
         );
-        // The middle decides: row 10's is at 638.
-        assert_eq!(out_of_view(20, 0.0, 637.0, at(&[10])), (vec![], vec![10]));
-        assert_eq!(out_of_view(20, 0.0, 639.0, at(&[10])), none);
+        // Below, the bottom edge decides (GEL-508): row 10's count sits at
+        // 660, so a tile cut under its middle is still below.
+        assert_eq!(out_of_view(20, 0.0, 639.0, at(&[10])), (vec![], vec![10]));
+        assert_eq!(out_of_view(20, 0.0, 659.0, at(&[10])), (vec![], vec![10]));
+        assert_eq!(out_of_view(20, 0.0, 660.0, at(&[10])), none);
+        // Above, the middle: row 10's is at 638.
+        assert_eq!(out_of_view(20, 637.0, 100.0, at(&[10])), none);
         assert_eq!(out_of_view(20, 639.0, 100.0, at(&[10])), (vec![10], vec![]));
         // A list not laid out yet shows none.
         assert_eq!(out_of_view(20, 0.0, 0.0, at(&[10])), none);
+    }
+
+    /// The marker's label only while the call lines are not known; the own
+    /// call's always (GEL-508).
+    #[test]
+    fn the_markers_label_stands_in_for_unknown_call_lines() {
+        assert_eq!(
+            marker_label(Some(Marker::Voice), false),
+            Some("Im Sprachkanal")
+        );
+        assert_eq!(marker_label(Some(Marker::Voice), true), None);
+        assert_eq!(
+            marker_label(Some(Marker::Live), false),
+            Some("Live im Sprachkanal")
+        );
+        assert_eq!(marker_label(Some(Marker::Live), true), None);
+        assert_eq!(
+            marker_label(Some(Marker::Own), true),
+            Some("Du bist hier im Sprachkanal")
+        );
+        assert_eq!(marker_label(None, false), None);
+    }
+
+    /// A marker that comes after the server's snapshot grows in once over
+    /// 180ms; one there from the start, or with the snapshot, does not
+    /// (GEL-508).
+    #[test]
+    fn a_new_marker_grows_in_once() {
+        let first = marker_seen(None, true, true, 0.0);
+        assert_eq!(marker_grown(first, 0.0, false), 1.0);
+        // The snapshot brings it: no entrance.
+        let unknown = marker_seen(None, false, false, 0.0);
+        let snapshot = marker_seen(Some(unknown), true, true, 1.0);
+        assert_eq!(marker_grown(snapshot, 1.0, false), 1.0);
+        // Quiet, then a call.
+        let quiet = marker_seen(Some(snapshot), true, false, 2.0);
+        let call = marker_seen(Some(quiet), true, true, 3.0);
+        assert_eq!(marker_grown(call, 3.0, false), 0.0);
+        assert!((marker_grown(call, 3.09, false) - 0.5).abs() < 0.01);
+        let still = marker_seen(Some(call), true, true, 3.1);
+        assert_eq!(still.since, Some(3.0));
+        assert_eq!(marker_grown(still, 3.2, false), 1.0);
+        // Under reduced motion it is there at once.
+        assert_eq!(marker_grown(call, 3.0, true), 1.0);
+        // Gone, then back: a new entrance.
+        let gone = marker_seen(Some(still), true, false, 4.0);
+        assert_eq!(gone.since, None);
+        assert_eq!(marker_seen(Some(gone), true, true, 5.0).since, Some(5.0));
     }
 
     fn server(id: &str, name: &str) -> serde_json::Value {
@@ -1605,8 +1768,7 @@ mod tests {
             {"u": MIRA, "c": KINO}, {"u": JONAS, "c": KINO, "m": true}
         ])));
         wait_for(&mut h, "the call on the tile", |h| {
-            about(h, "Spieleabend").as_deref()
-                == Some("Sprachkanal belegt. Kino: Jonas, Mira. Öffnet die Übersicht")
+            about(h, "Spieleabend").as_deref() == Some("Kino: Jonas, Mira. Öffnet die Übersicht")
         });
         assert_eq!(pixel(&mut h), theme.c.muted, "others' call");
 
@@ -1617,10 +1779,7 @@ mod tests {
         ])));
         wait_for(&mut h, "the Live on the tile", |h| {
             about(h, "Spieleabend").as_deref()
-                == Some(
-                    "Live im Sprachkanal. Jonas ist live in Kino, mit Mira. Werkstatt: Lena. \
-                     Öffnet die Übersicht",
-                )
+                == Some("Jonas ist live in Kino, mit Mira. Werkstatt: Lena. Öffnet die Übersicht")
         });
         assert_eq!(pixel(&mut h), theme.c.live, "the on-air sign's tag");
 
@@ -1651,7 +1810,7 @@ mod tests {
         });
         api.gateway.push(roster(json!([{"u": MIRA, "c": KINO}])));
         wait_for(&mut h, "others' call", |h| {
-            about(h, "Spieleabend").is_some_and(|a| a.starts_with("Sprachkanal belegt. "))
+            about(h, "Spieleabend").is_some_and(|a| a.starts_with("Kino: Mira. "))
         });
         let tile = tile_rect(&h, "Spieleabend").expect("tile");
         let on_marker = egui::pos2(tile.right() - 4.5, tile.top() + 11.0);
@@ -1670,6 +1829,47 @@ mod tests {
                 .is_some_and(|a| a.starts_with("Du bist hier im Sprachkanal. Kino: "))
         });
         assert_eq!(pixel(&mut h), theme.c.online, "the own call's green");
+    }
+
+    /// A marker that comes while the rail is on screen grows in once, as a
+    /// count does (GEL-508): faint as it appears, whole a moment later. One
+    /// that came with the server's first snapshot stands at once (above).
+    #[test]
+    fn a_new_call_marker_grows_in() {
+        let _config = TempConfig::new("rail-marker-grows");
+        let api = FakeApi::with_gateway(true, |method, path, _| two_servers(method, path));
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut h, "the other server's topic", |_| {
+            api.gateway.subscribed(EVENING, None)
+        });
+        // The rail knows the server is quiet.
+        let evening: uuid::Uuid = EVENING.parse().expect("uuid");
+        api.gateway.push(roster(json!([])));
+        crate::app::testkit::wait_until(&mut h, "the quiet roster", |h| {
+            h.state_mut()
+                .app()
+                .expect("the app")
+                .client()
+                .with_state(|s| s.voice.contains_key(&evening))
+        });
+        let tile = tile_rect(&h, "Spieleabend").expect("tile");
+        let on_marker = egui::pos2(tile.right() - 4.5, tile.top() + 11.0);
+        let pixel = |h: &mut Harness<'_>| {
+            let image = h.render().expect("render");
+            let [r, g, b, _] = image.get_pixel(on_marker.x as u32, on_marker.y as u32).0;
+            egui::Color32::from_rgb(r, g, b)
+        };
+        let theme = crate::theme::Theme::dark();
+
+        api.gateway.push(roster(json!([{"u": MIRA, "c": KINO}])));
+        wait_for(&mut h, "the call on the tile", |h| {
+            about(h, "Spieleabend").is_some_and(|a| a.starts_with("Kino: Mira. "))
+        });
+        let appearing = pixel(&mut h);
+        assert_ne!(appearing, theme.c.muted, "not grown yet");
+        // `--lr-dur` is 180ms; a step is 1/60s.
+        h.run_steps(15);
+        assert_eq!(pixel(&mut h), theme.c.muted, "grown in");
     }
 
     /// A focused tile's ring goes under its count, whose rail-coloured ring
@@ -1730,8 +1930,7 @@ mod tests {
             {"u": MIRA, "c": KINO}, {"u": JONAS, "c": KINO}
         ])));
         wait_for(&mut h, "the call on the tile", |h| {
-            about(h, "Spieleabend").as_deref()
-                == Some("Sprachkanal belegt. Kino: Jonas, Mira. Öffnet die Übersicht")
+            about(h, "Spieleabend").as_deref() == Some("Kino: Jonas, Mira. Öffnet die Übersicht")
         });
         let goes_live = |server: &str, channel: &str| json!({"op": "sig", "t": "p", "s": server, "c": channel, "u": JONAS, "k": "s"});
         // A toast says which server it is from: "Öffnen: Spieleabend, …".
@@ -1748,9 +1947,7 @@ mod tests {
         api.gateway.push(goes_live(EVENING, KINO));
         wait_for(&mut h, "the Live on the tile", |h| {
             about(h, "Spieleabend").as_deref()
-                == Some(
-                    "Live im Sprachkanal. Jonas ist live in Kino, mit Mira. Öffnet die Übersicht",
-                )
+                == Some("Jonas ist live in Kino, mit Mira. Öffnet die Übersicht")
         });
         crate::app::testkit::wait_until_idle(&mut h);
         assert_eq!(toast(&h, "Spieleabend"), None);

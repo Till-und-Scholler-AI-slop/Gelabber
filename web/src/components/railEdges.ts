@@ -6,12 +6,16 @@
 /**
  * The servers `flagged` above and below the visible part of the list, as
  * row indexes, the nearest first. Rows are `rowPx` high and start `padPx`
- * under the top of the scrolled content; `top` and `height` are the
- * visible part. A tile is out of view once its middle is.
+ * under the top of the scrolled content, each with its `tilePx` tile in
+ * the middle; `top` and `height` are the visible part. A tile is above
+ * once its middle has left at the top (its count sits at the bottom, still
+ * in view), and below once its bottom edge is cut (GEL-508): a tile cut
+ * below its middle hides its count at the bottom corner.
  */
 export function outOfView({
   count,
   rowPx,
+  tilePx,
   padPx,
   top,
   height,
@@ -19,6 +23,7 @@ export function outOfView({
 }: {
   count: number;
   rowPx: number;
+  tilePx: number;
   padPx: number;
   top: number;
   height: number;
@@ -31,8 +36,9 @@ export function outOfView({
   for (let index = 0; index < count; index++) {
     if (!flagged(index)) continue;
     const middle = padPx + index * rowPx + rowPx / 2;
+    const bottom = middle + tilePx / 2;
     if (middle < top) above.unshift(index);
-    else if (middle > top + height) below.push(index);
+    else if (bottom > top + height) below.push(index);
   }
   return { above, below };
 }

@@ -5,7 +5,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -13,6 +15,9 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
   type Ref,
   type RefObject,
 } from "react";
@@ -24,6 +29,7 @@ import { lastDmStillListed } from "../dms/open.ts";
 import { prefetchDms, useDms } from "../dms/queries.ts";
 import { focusAfterLeave, railDms, type RailDm } from "../dms/railDms.ts";
 import type { DirectMessage } from "../dms/types.ts";
+import { badgeSeen } from "../messages/badgeEntrance.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
 import { useReadState, useReadingChannel } from "../messages/readState.ts";
 import { lastDmId, useLastDm } from "../dms/lastDm.ts";
@@ -68,7 +74,9 @@ import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 
-const TILE_PX = 60;
+const ROW_PX = 60;
+/** A server tile, in the middle of its row. */
+const TILE_PX = 44;
 /** `.server-rail-scroll`'s padding above the first row. */
 const LIST_PAD_PX = 8;
 
@@ -76,27 +84,62 @@ const LIST_PAD_PX = 8;
 type Tip<T> = { about: T; top: number; left: number };
 
 /**
+ * What the rail's tooltips share (GEL-508): one shows at a time, and one
+ * that just went warms the next, from the DM button through the server
+ * list to "Entdecken".
+ */
+class RailTips {
+  /** Until when the next one shows at once. */
+  private warmUntil = 0;
+  /** Whose shows now, and how it ends at once. */
+  private owner: string | null = null;
+  private end: (() => void) | null = null;
+
+  warm(): boolean {
+    return Date.now() < this.warmUntil;
+  }
+  /** That one went: the next shows at once for a while. */
+  went(): void {
+    this.warmUntil = Date.now() + TIP_WARM_MS;
+  }
+  /** Whether another's shows now. It goes at once, and true. */
+  endOther(me: string): boolean {
+    if (this.owner === null || this.owner === me) return false;
+    this.end?.();
+    return true;
+  }
+  take(me: string, end: () => void): void {
+    this.owner = me;
+    this.end = end;
+  }
+  release(me: string): void {
+    if (this.owner !== me) return;
+    this.owner = null;
+    this.end = null;
+  }
+}
+const RailTipsContext = createContext<RailTips | null>(null);
+
+/**
  * The tooltip of a list of rail tiles. It waits a moment on a first hover
  * and then follows the pointer from tile to tile without waiting again
- * (tooltipTiming.ts); keyboard focus shows it at once.
+ * (tooltipTiming.ts); keyboard focus shows it at once. Another list's on
+ * the rail goes as this one comes, as if it moved.
  */
-function useRailTip<T>() {
+function useRailTip<T>(of?: RailTips) {
   const [tip, setTip] = useState<Tip<T> | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const warmUntil = useRef(0);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const show = (element: HTMLElement, about: T, keyboard: boolean) => {
-    window.clearTimeout(timer.current);
-    const box = element.getBoundingClientRect();
-    const next = { about, top: box.top + box.height / 2, left: box.right };
-    const delay = tipDelay({
-      showing: tip !== null,
-      warm: Date.now() < warmUntil.current,
-      keyboard,
-    });
-    if (delay === 0) setTip(next);
-    else timer.current = window.setTimeout(() => setTip(next), delay);
-  };
+  const me = useId();
+  const [alone] = useState(() => new RailTips());
+  const shared = useContext(RailTipsContext);
+  const rail = of ?? shared ?? alone;
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      rail.release(me);
+    },
+    [rail, me],
+  );
   const hide = (at: "once" | "soon") => {
     window.clearTimeout(timer.current);
     // Only one that was up warms the next: a pointer that merely crossed
@@ -104,12 +147,71 @@ function useRailTip<T>() {
     const shown = tip !== null;
     const end = () => {
       setTip(null);
-      if (shown) warmUntil.current = Date.now() + TIP_WARM_MS;
+      rail.release(me);
+      if (shown) rail.went();
     };
     if (at === "once") end();
     else timer.current = window.setTimeout(end, TIP_GRACE_MS);
   };
+  const show = (element: HTMLElement, about: T, keyboard: boolean) => {
+    window.clearTimeout(timer.current);
+    // Another list's, up or in its grace time, makes way at once.
+    const other = rail.endOther(me);
+    const box = element.getBoundingClientRect();
+    const next = { about, top: box.top + box.height / 2, left: box.right };
+    const open = () => {
+      rail.take(me, () => {
+        window.clearTimeout(timer.current);
+        setTip(null);
+        rail.release(me);
+      });
+      setTip(next);
+    };
+    const delay = tipDelay({
+      showing: tip !== null || other,
+      warm: rail.warm(),
+      keyboard,
+    });
+    if (delay === 0) open();
+    else timer.current = window.setTimeout(open, delay);
+  };
   return { tip, show, hide };
+}
+
+/**
+ * The rail's tooltip for a control that has only a name, the DM button,
+ * "Server hinzufügen" and "Entdecken" (GEL-508): as on the tiles, not the
+ * browser's `title`. `bind(name)` goes on the control, `node` beside it;
+ * `of` for the rail itself, which holds what its tooltips share.
+ */
+function useNameTip(of?: RailTips) {
+  const { tip, show, hide } = useRailTip<string>(of);
+  const bind = (name: string) => ({
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === "mouse") show(event.currentTarget, name, false);
+    },
+    onPointerLeave: () => hide("soon"),
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      if (event.currentTarget.matches(":focus-visible"))
+        show(event.currentTarget, name, true);
+    },
+    onBlur: () => hide("soon"),
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+      if (event.key !== "Escape" || !tip) return;
+      event.preventDefault();
+      hide("once");
+    },
+  });
+  const node = tip ? (
+    <div
+      className="server-tile-tip"
+      aria-hidden="true"
+      style={{ top: tip.top, left: tip.left }}
+    >
+      <strong>{tip.about}</strong>
+    </div>
+  ) : null;
+  return { bind, node, hide };
 }
 
 export function ServerRail({
@@ -128,36 +230,52 @@ export function ServerRail({
     [unreadDms],
   );
   const home = useRef<HTMLAnchorElement>(null);
+  // What the rail's tooltips share: one at a time, from the DM button on.
+  const [tips] = useState(() => new RailTips());
+  // "Server hinzufügen" and "Entdecken" share one: the pointer moves from
+  // one to the other without waiting again.
+  const footerTip = useNameTip(tips);
   return (
-    <nav aria-label={t("rail.label")} className="server-rail">
-      <HomeTile active={dmActive} except={onRail} linkRef={home} />
-      <UnreadDms dms={unreadDms} home={home} />
-      {isPending ? (
-        <RailPlaceholder />
-      ) : (
-        <ServerList servers={servers ?? []} activeId={activeId} />
-      )}
-      <div className="server-rail-footer">
-        <span className="server-rail-separator" aria-hidden="true" />
-        <button
-          type="button"
-          onClick={() => setAdding(true)}
-          title={t("rail.addServer")}
-          aria-label={t("rail.addServer")}
-          className="server-create-button"
-        >
-          <PlusIcon size={20} />
-        </button>
-        <DiscoverTile />
-      </div>
-      <AddServerDialog open={adding} onClose={() => setAdding(false)} />
-    </nav>
+    <RailTipsContext value={tips}>
+      <nav aria-label={t("rail.label")} className="server-rail">
+        <HomeTile active={dmActive} except={onRail} linkRef={home} />
+        <UnreadDms dms={unreadDms} home={home} />
+        {isPending ? (
+          <RailPlaceholder />
+        ) : (
+          <ServerList servers={servers ?? []} activeId={activeId} />
+        )}
+        <div className="server-rail-footer">
+          <span className="server-rail-separator" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => {
+              footerTip.hide("once");
+              setAdding(true);
+            }}
+            aria-label={t("rail.addServer")}
+            className="server-create-button"
+            {...footerTip.bind(t("rail.addServer"))}
+          >
+            <PlusIcon size={20} />
+          </button>
+          <DiscoverTile tip={footerTip.bind} />
+          {footerTip.node}
+        </div>
+        <AddServerDialog open={adding} onClose={() => setAdding(false)} />
+      </nav>
+    </RailTipsContext>
   );
 }
 
 /** "Entdecken", under "Server hinzufügen": only while the instance runs a
  * directory. */
-export function DiscoverTile() {
+export function DiscoverTile({
+  tip,
+}: {
+  /** The rail's tooltip, shared with "Server hinzufügen". */
+  tip?: ReturnType<typeof useNameTip>["bind"];
+}) {
   const t = useT(shell);
   const { data: status } = useDirectoryStatus();
   const active = useRouterState({
@@ -170,10 +288,10 @@ export function DiscoverTile() {
       to="/discover"
       state={drawer.keepOpen}
       replace={drawer.open}
-      title={t("rail.discover")}
       aria-label={t("rail.discover")}
       aria-current={active ? "page" : undefined}
       className={["server-discover-tile", active ? "is-active" : ""].join(" ")}
+      {...tip?.(t("rail.discover"))}
     >
       <CompassIcon size={22} />
     </Link>
@@ -385,8 +503,16 @@ function HomeTile({
   const openId = lastDmStillListed(remembered, dms) ? remembered : null;
   const badge = useBadge({ dms: true, except });
   const drawer = useNavigationDrawer();
-  // Its menu marks every conversation read.
-  const menu = useRowMenu();
+  // Its name in the rail's tooltip, as the tiles' (GEL-508).
+  const tip = useNameTip();
+  const tipEvents = tip.bind(t("rail.dms"));
+  // Its menu marks every conversation read; it takes the tooltip's place.
+  const menu = useRowMenu(() => tip.hide("once"));
+  const {
+    onPointerLeave: endHold,
+    onKeyDown: menuKey,
+    ...trigger
+  } = menu.trigger;
   return (
     <div className="server-home-tile">
       <Link
@@ -395,26 +521,37 @@ function HomeTile({
         params={openId ? { channelId: openId } : undefined}
         state={drawer.keepOpen}
         replace={drawer.open}
-        title={t("rail.dms")}
         aria-label={t("rail.dms")}
         aria-describedby={unreadId}
         aria-current={active ? "page" : undefined}
         onMouseEnter={() => {
           if (userId) prefetchDms(client, userId);
         }}
-        onFocus={() => {
+        onPointerEnter={tipEvents.onPointerEnter}
+        onPointerLeave={() => {
+          tipEvents.onPointerLeave();
+          endHold?.();
+        }}
+        onFocus={(event) => {
+          tipEvents.onFocus(event);
           if (userId) prefetchDms(client, userId);
+        }}
+        onBlur={tipEvents.onBlur}
+        onKeyDown={(event) => {
+          tipEvents.onKeyDown(event);
+          menuKey(event);
         }}
         className={[
           "relative server-home-link",
           active ? "is-active" : "",
           badge.count > 0 || badge.dot ? "is-unread" : "",
         ].join(" ")}
-        {...menu.trigger}
+        {...trigger}
       >
         <ChatIcon size={27} />
         <UnreadBadge id={unreadId} dms except={except} rail showDot={false} />
       </Link>
+      {tip.node}
       {menu.open ? (
         <NotificationRowMenu
           target={{
@@ -468,7 +605,7 @@ export function ServerList({
   const virtualizer = useVirtualizer({
     count: servers.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => TILE_PX,
+    estimateSize: () => ROW_PX,
     getItemKey: (index) => servers[index]?.id ?? index,
     overscan: 6,
   });
@@ -484,7 +621,8 @@ export function ServerList({
   const reducedMotion = useReducedMotion();
   const listView = {
     count: servers.length,
-    rowPx: TILE_PX,
+    rowPx: ROW_PX,
+    tilePx: TILE_PX,
     padPx: LIST_PAD_PX,
     top: view.top,
     height: view.height,
@@ -796,6 +934,8 @@ function useTileInfo(server: Server) {
         : muted
           ? t("serverMenu.muted")
           : null;
+  // Where a click leads: a sentence for a screen reader, a short line in
+  // the tooltip, which shows it on every hover (GEL-508).
   const leads =
     target.kind === "overview"
       ? t("rail.opensOverview")
@@ -804,16 +944,56 @@ function useTileInfo(server: Server) {
         : t(target.voice ? "rail.opensVoice" : "rail.opensChannel", {
             channel: target.name,
           });
+  const to =
+    target.kind === "overview"
+      ? t("rail.toOverview")
+      : target.name === null
+        ? t("rail.toLast")
+        : t(target.voice ? "rail.toVoice" : "rail.toChannel", {
+            channel: target.name,
+          });
   return {
     muted,
     badge,
     marker: server.blocked ? null : railMarker(calls, own),
+    // The roster said who is in voice there: a marker that comes after
+    // that is news.
+    rosterLoaded: seats !== undefined,
     callLines,
     moreCalls,
     summary,
     target,
     leads,
+    to,
   };
+}
+
+/** Who is in voice, in the text colour: the speaker of a voice channel or
+ * the Live badge before each line. In the tooltip and at the top of the
+ * tile's menu. */
+function CallLines({
+  lines,
+  more,
+}: {
+  lines: { live: boolean; text: string }[];
+  more: string | null;
+}) {
+  const tVoice = useT(voice);
+  return (
+    <>
+      {lines.map((line, index) => (
+        <span key={index} className="server-tile-tip-call">
+          {line.live ? (
+            <span className="server-tile-tip-live">{tVoice("live.badge")}</span>
+          ) : (
+            <SpeakerIcon size={13} />
+          )}
+          <span>{line.text}</span>
+        </span>
+      ))}
+      {more ? <span>{more}</span> : null}
+    </>
+  );
 }
 
 function ServerTip({
@@ -826,26 +1006,13 @@ function ServerTip({
   left: number;
 }) {
   const info = useTileInfo(server);
-  const tVoice = useT(voice);
   return (
     <div className="server-tile-tip" aria-hidden="true" style={{ top, left }}>
       <strong>{server.name}</strong>
-      {/* Who is in voice, in the text colour: the speaker of a voice
-          channel or the Live badge before each line. */}
-      {info.callLines.map((line, index) => (
-        <span key={index} className="server-tile-tip-call">
-          {line.live ? (
-            <span className="server-tile-tip-live">{tVoice("live.badge")}</span>
-          ) : (
-            <SpeakerIcon size={13} />
-          )}
-          <span>{line.text}</span>
-        </span>
-      ))}
-      {info.moreCalls ? <span>{info.moreCalls}</span> : null}
+      <CallLines lines={info.callLines} more={info.moreCalls} />
       {info.summary ? <span>{info.summary}</span> : null}
       {/* Where a click leads: the quietest line. */}
-      <span className="server-tile-tip-target">{info.leads}</span>
+      <span className="server-tile-tip-target">{info.to}</span>
     </div>
   );
 }
@@ -868,8 +1035,22 @@ function ServerTile({
   const aboutId = useId();
   const client = useQueryClient();
   const userId = useUserId();
-  const { muted, badge, marker, callLines, moreCalls, target, leads } =
-    useTileInfo(server);
+  const {
+    muted,
+    badge,
+    marker,
+    rosterLoaded,
+    callLines,
+    moreCalls,
+    target,
+    leads,
+  } = useTileInfo(server);
+  // A marker that appears while the rail is on screen scales in once, as
+  // a count does (GEL-508).
+  const shown = marker !== null;
+  const [seen, setSeen] = useState(() => badgeSeen(null, rosterLoaded, shown));
+  if (seen.loaded !== rosterLoaded || seen.shown !== shown)
+    setSeen(badgeSeen(seen, rosterLoaded, shown));
   const drawer = useNavigationDrawer();
   const [inviting, setInviting] = useState(false);
   // Mounted from the first opening on, so closing can play out and hand
@@ -886,15 +1067,20 @@ function ServerTile({
   // the tooltip also ends when the finger leaves.
   const menu = useRowMenu(onTipEnd);
   const { onPointerLeave: endHold, ...trigger } = menu.trigger;
-  // What the marker and the tooltip show, for a screen reader.
-  const about = [
-    marker === "live"
-      ? t("rail.liveLabel")
-      : marker === "own"
-        ? t("rail.ownLabel")
+  // What the marker and the tooltip show, for a screen reader. The call
+  // lines say who is in voice and who is live: the marker's own label only
+  // stands in while they are not known yet (GEL-508). That the own device
+  // is there only the label says.
+  const label =
+    marker === "own"
+      ? t("rail.ownLabel")
+      : marker === "live"
+        ? t("rail.liveLabel")
         : marker === "voice"
           ? t("rail.voiceLabel")
-          : null,
+          : null;
+  const about = [
+    marker === "own" || callLines.length === 0 ? label : null,
     ...callLines.map((line) => line.text),
     moreCalls,
     leads,
@@ -950,7 +1136,7 @@ function ServerTile({
       {/* Someone is in a voice channel there, or live (GEL-173). */}
       {marker ? (
         <span
-          className={`server-tile-call is-${marker}`}
+          className={`server-tile-call is-${marker}${seen.fresh ? " is-fresh" : ""}`}
           data-call={marker}
           aria-hidden="true"
         >
@@ -975,6 +1161,17 @@ function ServerTile({
           target={{ scope: "server", id: server.id, name: server.name }}
           anchor={menu.anchor}
           onClose={menu.close}
+          // A touch screen shows no tooltip (GEL-508): who is in voice
+          // heads the held finger's menu, the marker's label while that is
+          // not known yet. The tile's description says it to a screen
+          // reader.
+          intro={
+            callLines.length > 0 ? (
+              <CallLines lines={callLines} more={moreCalls} />
+            ) : label ? (
+              <span>{label}</span>
+            ) : undefined
+          }
           extra={serverEntries(server, {
             invite: () =>
               fromDrawer(() => {
