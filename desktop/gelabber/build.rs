@@ -3,7 +3,11 @@
 //! builds and `GELABBER_BUILD_RPATH=1`),
 //! on Windows by copying `gelabber_media.dll` next to the executable, which
 //! has no rpath.
+//!
+//! Also gives `gelabber.exe` its name and version (`VERSIONINFO`), which
+//! Windows shows and a signed file must carry.
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn place_core_dll(lib_dir: &Path) {
     let dll = lib_dir.join("gelabber_media.dll");
@@ -28,6 +32,63 @@ fn place_core_dll(lib_dir: &Path) {
     }
 }
 
+/// The name and version the installer carries too (`installer.nsi`, `VI…`),
+/// compiled by `llvm-rc`, which comes with the `clang-cl` of the core's build.
+fn version_resource() {
+    let env = |name: &str| std::env::var(name).expect("set by cargo");
+    let version = env("CARGO_PKG_VERSION");
+    let numeric = format!(
+        "{},{},{},0",
+        env("CARGO_PKG_VERSION_MAJOR"),
+        env("CARGO_PKG_VERSION_MINOR"),
+        env("CARGO_PKG_VERSION_PATCH")
+    );
+    // VOS_NT_WINDOWS32 and VFT_APP; the strings are US English in UTF-16.
+    let resource = format!(
+        r#"1 VERSIONINFO
+FILEVERSION {numeric}
+PRODUCTVERSION {numeric}
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Gelabber"
+      VALUE "FileDescription", "Gelabber"
+      VALUE "FileVersion", "{version}"
+      VALUE "ProductName", "Gelabber"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 0x4B0
+  END
+END
+"#
+    );
+    let out_dir = PathBuf::from(env("OUT_DIR"));
+    let (source, compiled) = (out_dir.join("version.rc"), out_dir.join("version.res"));
+    std::fs::write(&source, resource).expect("write version.rc");
+    match Command::new("llvm-rc")
+        .args(["/no-preprocess", "/FO"])
+        .args([&compiled, &source])
+        .status()
+    {
+        Ok(status) => {
+            assert!(status.success(), "llvm-rc failed on {}", source.display());
+            println!("cargo:rustc-link-arg-bins={}", compiled.display());
+        }
+        // Type checks run without it; CI checks the built binary
+        // (check-binaries.ps1).
+        Err(error) => println!(
+            "cargo:warning=llvm-rc did not start ({error}): gelabber.exe carries no name and version"
+        ),
+    }
+}
+
 fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS");
     let lib_dir = std::env::var("DEP_GELABBER_MEDIA_LIB_DIR");
@@ -43,9 +104,10 @@ fn main() {
             println!("cargo:rustc-link-arg-bins=-Wl,-rpath,{dir}");
         }
     }
-    if target_os.as_deref() == Ok("windows")
-        && let Ok(dir) = &lib_dir
-    {
-        place_core_dll(Path::new(dir));
+    if target_os.as_deref() == Ok("windows") {
+        version_resource();
+        if let Ok(dir) = &lib_dir {
+            place_core_dll(Path::new(dir));
+        }
     }
 }

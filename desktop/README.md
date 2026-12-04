@@ -38,7 +38,7 @@ client dropped its Tauri code.
 | `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |
 | `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" (now "Instanz wechseln …") in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
-| `packaging/native/` | The packages: `tarball.sh` and `check-core.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `build-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
+| `packaging/native/` | The packages: `tarball.sh` and `check-core.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
 | `packaging/lint.sh` | shellcheck and PSScriptAnalyzer over the packaging scripts, as CI runs them (`--install <dir>` fetches the pinned versions) |
 | `packaging/arch/` | The pacman package `gelabber-desktop` (`arch/native/PKGBUILD`) and repository; see its README |
 | `packaging/icons/` | The app icon (`icon.png`, `icon.ico`) for the packages and the installer |
@@ -208,12 +208,16 @@ The installer, from what was just built, with NSIS (`makensis`): stage
 makensis /DVERSION=<version> /DFILEVERSION=<x.y.z.0> /DSOURCE=<folder> /DOUTFILE=gelabber-native-windows-x64-setup.exe desktop\packaging\native\windows\installer.nsi
 ```
 
-`desktop\packaging\native\windows\build-installer.ps1` does both, as CI
-does, with `CARGO_TARGET_DIR`, `RUNNER_TEMP` (the staging folder's parent),
-`GITHUB_STEP_SUMMARY` and `DESKTOP_VERSION`
-(`desktop/packaging/native/version.sh`) set. The other scripts there are
-CI's checks of what was built: `check-binaries.ps1` (dumpbin), and
-`install-test.ps1`, which installs into the account it runs in.
+In `desktop\packaging\native\windows`, `stage-installer.ps1` does the first
+and `build-installer.ps1` the second, as CI does, with `CARGO_TARGET_DIR`,
+`RUNNER_TEMP` (the staging folder's parent), `GITHUB_ENV` (a file that gets
+the staging folder's path) and `DESKTOP_VERSION`
+(`desktop/packaging/native/version.sh`) set; `checksum-installer.ps1` also
+wants `GITHUB_STEP_SUMMARY` (a file for its table). Run both in one PowerShell, or
+set `GELABBER_INSTALLER_STAGE` to the folder. `checksum-installer.ps1` writes
+the `.sha256`. The other scripts there are CI's checks of what was built:
+`check-binaries.ps1` (dumpbin, name and version), and `install-test.ps1`,
+which installs into the account it runs in.
 
 `<version>` is the one of `desktop/Cargo.toml`. CI builds a release only
 when its tag is that version (`v<version>`). The smoke test starts
@@ -343,11 +347,26 @@ writes to its own files.
 - Signing uses `@tauri-apps/cli` 2.12.3 (`signer sign --app-version`), the
   format the 0.8 Tauri apps check.
 
-Not done: Authenticode signing of the installer, so SmartScreen still warns
-on a manual install (`packaging/native/README-windows.txt`). An update installed
-by the app is downloaded by the app itself and carries no Mark of the Web,
-so SmartScreen should not stop it (not tried yet). Code signing needs a certificate and is a
-separate decision.
+### Authenticode
+
+Windows checks this signature, not the app's updater. Releases do not have it
+yet: SignPath Foundation is to sign them (GEL-208), and until then the install
+texts (`packaging/native/README-windows.txt`) keep their note on the warning.
+
+CI runs that package after a push or by hand sign with a certificate they
+make themselves (`authenticode.ps1`), trusted on that runner only. Their artifacts are for
+tests: elsewhere Windows does not accept the signature. A release and its
+candidate never get one of these. The steps:
+
+1. `stage-installer.ps1` puts the files to pack in one folder, with the
+   uninstaller, which makensis hands out for it (`UNINSTFINALIZE` in
+   `installer.nsi`).
+2. `gelabber.exe` and `uninstall.exe` are signed there, `build-installer.ps1`
+   packs them, and the setup is signed. `gelabber_media.dll` stays unsigned.
+3. The `.sha256` and the updater's signature are made over the signed setup.
+
+`install-test.ps1` then checks the signatures of the setup, the installed app
+and the installed uninstaller (`authenticode.ps1 verify`).
 
 ## Design rules
 
