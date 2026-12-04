@@ -144,6 +144,10 @@ pub struct PaneState {
     unfolded: HashSet<Uuid>,
     /// The list's one Tab stop and its arrow keys (GEL-491).
     pub keys: Keys,
+    /// The bar's quick reactions, taken once when the conversation opens
+    /// (a new `PaneState`): a click raises its own count, and a bar that
+    /// reordered under the pointer would send the next click elsewhere.
+    pub quick: Option<Vec<String>>,
 }
 
 impl PaneState {
@@ -171,6 +175,11 @@ pub struct ListInput<'a> {
     /// Fold runs of messages by people the user blocks (server channels,
     /// #565).
     pub fold: bool,
+    /// The bar's quick reactions (GEL-177).
+    pub quick: &'a [String],
+    /// Shift is held and no message menu is open: my own messages' bars
+    /// offer "Löschen".
+    pub shift: bool,
     /// Who the editor's `@…` suggestions offer, as the composer's.
     pub mentionable: &'a [Member],
     pub keywords: bool,
@@ -454,6 +463,8 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
                 .gif_media_url(g.still.as_deref().unwrap_or(&g.url))
         }),
         actions: true,
+        quick: input.quick,
+        shift: input.shift,
     }
 }
 

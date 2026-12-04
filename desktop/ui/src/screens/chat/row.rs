@@ -141,6 +141,10 @@ pub struct RowCx<'a> {
     /// False for a message's context: its rows are not in the loaded
     /// history, so they have no bar and take no reactions.
     pub actions: bool,
+    /// The bar's quick reactions (empty: none, as in a message's context).
+    pub quick: &'a [String],
+    /// Shift is held: my own message's bar offers "Löschen".
+    pub shift: bool,
 }
 
 impl RowCx<'_> {
@@ -181,6 +185,8 @@ pub enum RowAction {
     TakeBack(Uuid),
     SaveEdit(Uuid),
     CancelEdit,
+    /// The message, and whether the confirmation is skipped (Shift).
+    Delete(Uuid, bool),
     /// The emoji picker for the edit of this message.
     EditEmoji(Uuid),
 }
@@ -591,10 +597,76 @@ fn background(theme: &Theme, cx: &RowCx, hovered: bool) -> Option<Color32> {
     base
 }
 
+/// The bar's quick reactions when nothing was used yet (GEL-177).
+pub const QUICK_FALLBACK: [&str; 3] = ["👍", "❤️", "😂"];
+
+/// The bar's three: `ranked` (the most used reactions, best first), filled
+/// up from QUICK_FALLBACK without repeats; always three (web
+/// `quickReactions`).
+pub fn quick_reactions(ranked: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = ranked.into_iter().take(QUICK_FALLBACK.len()).collect();
+    for emoji in QUICK_FALLBACK {
+        if out.len() >= QUICK_FALLBACK.len() {
+            break;
+        }
+        if !out.iter().any(|e| e == emoji) {
+            out.push(emoji.to_owned());
+        }
+    }
+    out
+}
+
+/// One button of the hover bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BarItem {
+    /// A quick reaction; `given`: mine is on the message already.
+    React {
+        emoji: String,
+        given: bool,
+    },
+    Picker,
+    Reply,
+    Edit,
+    /// Only while Shift is held, on my own message.
+    Delete,
+    More,
+}
+
+impl BarItem {
+    /// What the button's id is made of: not its label, which changes when
+    /// a quick reaction is given or taken back.
+    fn key(&self) -> (&'static str, &str) {
+        match self {
+            BarItem::React { emoji, .. } => ("react", emoji),
+            BarItem::Picker => ("picker", ""),
+            BarItem::Reply => ("reply", ""),
+            BarItem::Edit => ("edit", ""),
+            BarItem::Delete => ("delete", ""),
+            BarItem::More => ("more", ""),
+        }
+    }
+}
+
 pub struct BarButton {
-    pub icon: Icon,
-    pub size: f32,
-    pub label: &'static str,
+    pub item: BarItem,
+    pub label: String,
+}
+
+/// What a click on a bar button asks for; `at` is the button's rect,
+/// `shift` the key at the click.
+fn bar_action(item: &BarItem, message: Uuid, at: Rect, shift: bool) -> RowAction {
+    match item {
+        BarItem::React { emoji, given } => RowAction::React(message, emoji.clone(), !given),
+        BarItem::Picker => RowAction::Picker(message),
+        BarItem::Reply => RowAction::Reply(message),
+        BarItem::Edit => RowAction::StartEdit(message),
+        BarItem::Delete => RowAction::Delete(message, shift),
+        BarItem::More => RowAction::Menu(message, at, MenuTarget::default()),
+    }
+}
+
+fn bar_id(row: egui::Id, item: &BarItem) -> egui::Id {
+    row.with(("bar", item.key()))
 }
 
 /// The hover bar's buttons for this row (`MessageRow.tsx` actions).
@@ -615,39 +687,63 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     }
     let mut out = Vec::new();
     if can_react {
+        // Three quick reactions lead the bar (GEL-177).
+        for emoji in cx.quick {
+            let given = cx
+                .reactions
+                .iter()
+                .any(|r| r.emoji == *emoji && r.users.contains(&cx.me));
+            out.push(BarButton {
+                label: if given {
+                    texts::menu_remove_reaction(emoji)
+                } else {
+                    texts::menu_react_with(emoji)
+                },
+                item: BarItem::React {
+                    emoji: emoji.clone(),
+                    given,
+                },
+            });
+        }
         out.push(BarButton {
-            icon: Icon::Smile,
-            size: 16.0,
-            label: texts::reactions_add(),
+            item: BarItem::Picker,
+            label: texts::reactions_add().to_owned(),
         });
         out.push(BarButton {
-            icon: Icon::Reply,
-            size: 14.0,
-            label: texts::row_reply(),
+            item: BarItem::Reply,
+            label: texts::row_reply().to_owned(),
         });
     }
     if show_edit {
         out.push(BarButton {
-            icon: Icon::Pencil,
-            size: 14.0,
-            label: texts::row_edit_label(),
+            item: BarItem::Edit,
+            label: texts::row_edit_label().to_owned(),
+        });
+    }
+    // Shift on my own message (GEL-177): between edit and more, so "more"
+    // stays last and keeps its place as the menu's anchor.
+    if cx.shift && cx.mine && show_delete {
+        out.push(BarButton {
+            item: BarItem::Delete,
+            label: common::delete().to_owned(),
         });
     }
     out.push(BarButton {
-        icon: Icon::More,
-        size: 14.0,
-        label: texts::row_more_label(),
+        item: BarItem::More,
+        label: texts::row_more_label().to_owned(),
     });
     out
 }
 
 /// The ids of the bar's buttons, drawn or not: the focus may be on one
-/// while the row is not hovered.
+/// while the row is not hovered. Not "Löschen": it takes no keyboard focus,
+/// so pressing Shift never changes the focus order.
 pub fn bar_ids(cx: &RowCx) -> Vec<egui::Id> {
     let id = egui::Id::unique(("gelabber-row", cx.msg.id));
     bar_buttons(cx)
         .iter()
-        .map(|b| id.with(("bar", b.label)))
+        .filter(|b| b.item != BarItem::Delete)
+        .map(|b| bar_id(id, &b.item))
         .collect()
 }
 
@@ -1095,35 +1191,60 @@ fn paint_bar(
     let mut x = bar.left() + 3.0;
     for button in bar_buttons(cx) {
         let r = Rect::from_min_size(pos2(x, bar.top() + 3.0), vec2(30.0, 28.0));
-        let response = ui.interact(r, id.with(("bar", button.label)), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, button.label));
-        let lit = response.hovered() || (menu_open && button.icon == Icon::More);
-        if lit {
+        let more = button.item == BarItem::More;
+        let delete = button.item == BarItem::Delete;
+        // "Löschen" takes no keyboard focus (`tabIndex={-1}`).
+        let sense = if delete {
+            Sense::click() - Sense::FOCUSABLE
+        } else {
+            Sense::click()
+        };
+        let response = ui.interact(r, bar_id(id, &button.item), sense);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &button.label));
+        let lit = response.hovered() || (menu_open && more);
+        let given = matches!(button.item, BarItem::React { given: true, .. });
+        if given {
+            ui.painter().rect_filled(r, corner(5.0), c.selected);
+        } else if lit {
             ui.painter().rect_filled(r, corner(5.0), c.hover);
         }
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring_edge(ui.painter(), r, 5.0, &theme);
         }
-        icons::paint_centered(
-            ui.painter(),
-            button.icon,
-            r,
-            button.size,
-            if lit { c.text } else { c.muted },
-        );
+        let fg = if lit { c.text } else { c.muted };
+        match &button.item {
+            BarItem::React { emoji, .. } => {
+                let glyph = Block::single(ui, emoji, TextStyle::new(16.0, 400.0, 1.0), c.text);
+                glyph.paint(
+                    ui.painter(),
+                    r.center() - vec2(glyph.width(), glyph.height()) / 2.0,
+                );
+            }
+            BarItem::Delete => icons::paint_centered(ui.painter(), Icon::Trash, r, 14.0, c.danger),
+            item => {
+                let (icon, size) = match item {
+                    BarItem::Picker => (Icon::Smile, 16.0),
+                    BarItem::Reply => (Icon::Reply, 14.0),
+                    BarItem::Edit => (Icon::Pencil, 14.0),
+                    _ => (Icon::More, 14.0),
+                };
+                icons::paint_centered(ui.painter(), icon, r, size, fg);
+            }
+        }
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if !(menu_open && button.icon == Icon::More) {
-            Tooltip::new(button.label).on_hover(&response, Side::Above);
+        if !(menu_open && more) {
+            let tip = if delete {
+                texts::menu_delete_hint()
+            } else {
+                button.label.as_str()
+            };
+            Tooltip::new(tip).on_hover(&response, Side::Above);
         }
         if response.clicked() {
-            actions.push(match button.icon {
-                Icon::Smile => RowAction::Picker(cx.msg.id),
-                Icon::Reply => RowAction::Reply(cx.msg.id),
-                Icon::Pencil => RowAction::StartEdit(cx.msg.id),
-                _ => RowAction::Menu(cx.msg.id, r, MenuTarget::default()),
-            });
+            let shift = ui.input(|i| i.modifiers.shift);
+            actions.push(bar_action(&button.item, cx.msg.id, r, shift));
         }
         x += 32.0;
     }
@@ -1350,6 +1471,7 @@ mod tests {
         let revealed = HashSet::new();
         let images =
             Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let quick = quick_reactions(Vec::new());
         let cx = RowCx {
             msg: &msg,
             continued: false,
@@ -1372,8 +1494,11 @@ mod tests {
             gif_url: None,
             uploads: None,
             actions: true,
+            quick: &quick,
+            shift: false,
         };
-        assert_eq!(bar_buttons(&cx).len(), 4);
+        // Three quick reactions lead the bar (GEL-177).
+        assert_eq!(bar_buttons(&cx).len(), 7);
         let shown = RowCx {
             actions: false,
             ..cx
@@ -1381,6 +1506,196 @@ mod tests {
         assert!(bar_buttons(&shown).is_empty());
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 40.0));
         assert!(bar_rect(&shown, rect).is_none());
+    }
+
+    /// What a `RowCx` borrows, for the bar's tests: my own message.
+    struct Fixture {
+        me: Uuid,
+        msg: Message,
+        names: HashMap<String, String>,
+        revealed: HashSet<usize>,
+        images: Images,
+        quick: Vec<String>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let me = Uuid::from_u128(1);
+            let msg = serde_json::from_value(serde_json::json!({
+                "id": Uuid::from_u128(2),
+                "channel_id": Uuid::nil(),
+                "author": {"id": me, "name": "Lena", "avatar_url": null},
+                "content": "Hallo",
+                "created_at": "2026-11-05T16:21:00Z",
+                "edited_at": null,
+                "revision": 0,
+                "created_order": 1,
+            }))
+            .expect("message");
+            Fixture {
+                me,
+                msg,
+                names: HashMap::new(),
+                revealed: HashSet::new(),
+                images: Images::new(
+                    gelabber_client::Client::new("http://127.0.0.1:9").expect("client"),
+                ),
+                quick: quick_reactions(Vec::new()),
+            }
+        }
+
+        /// My message, which I may answer, edit and delete; Shift up.
+        fn cx(&self) -> RowCx<'_> {
+            RowCx {
+                msg: &self.msg,
+                continued: false,
+                mine: true,
+                mentioned: false,
+                send: None,
+                can_send: true,
+                can_delete: true,
+                me: self.me,
+                names: &self.names,
+                now: chrono::Utc::now(),
+                revealed: &self.revealed,
+                copied: None,
+                images: &self.images,
+                reactions: Vec::new(),
+                edit: None,
+                edit_error: None,
+                edit_suggestions: &[],
+                highlight: 0.0,
+                gif_url: None,
+                uploads: None,
+                actions: true,
+                quick: &self.quick,
+                shift: false,
+            }
+        }
+    }
+
+    fn items(cx: &RowCx) -> Vec<BarItem> {
+        bar_buttons(cx).into_iter().map(|b| b.item).collect()
+    }
+
+    fn react(emoji: &str, given: bool) -> BarItem {
+        BarItem::React {
+            emoji: emoji.to_owned(),
+            given,
+        }
+    }
+
+    #[test]
+    fn quick_reactions_fill_up_from_the_fallback() {
+        let quick =
+            |ranked: &[&str]| quick_reactions(ranked.iter().map(|e| (*e).to_owned()).collect());
+        assert_eq!(quick(&[]), ["👍", "❤️", "😂"]);
+        assert_eq!(quick(&["🎉"]), ["🎉", "👍", "❤️"]);
+        assert_eq!(quick(&["❤️", "🎉"]), ["❤️", "🎉", "👍"]);
+        assert_eq!(quick(&["🎉", "😮", "😢", "👀"]), ["🎉", "😮", "😢"]);
+    }
+
+    /// `MessageRow.tsx`'s bar: three quick reactions, then "Reaktion
+    /// hinzufügen", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen".
+    #[test]
+    fn the_bar_starts_with_three_quick_reactions() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let f = Fixture::new();
+        let cx = f.cx();
+        assert_eq!(
+            items(&cx),
+            [
+                react("👍", false),
+                react("❤️", false),
+                react("😂", false),
+                BarItem::Picker,
+                BarItem::Reply,
+                BarItem::Edit,
+                BarItem::More,
+            ]
+        );
+        assert_eq!(bar_buttons(&cx)[0].label, "Mit 👍 reagieren");
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 40.0));
+        assert_eq!(bar_rect(&cx, rect).expect("bar").width(), 7.0 * 32.0 + 4.0);
+
+        let given = RowCx {
+            reactions: vec![Shown {
+                emoji: "👍".into(),
+                users: vec![f.me],
+            }],
+            ..f.cx()
+        };
+        let first = &bar_buttons(&given)[0];
+        assert_eq!(first.item, react("👍", true));
+        assert_eq!(first.label, "Reaktion 👍 entfernen");
+
+        let silent = RowCx {
+            can_send: false,
+            ..f.cx()
+        };
+        assert!(
+            !items(&silent)
+                .iter()
+                .any(|i| matches!(i, BarItem::React { .. } | BarItem::Picker | BarItem::Reply))
+        );
+    }
+
+    /// Shift adds "Löschen" between edit and more on my own message; it
+    /// takes no keyboard focus, so the focus order stays as it was.
+    #[test]
+    fn shift_adds_delete_to_my_own_message_only() {
+        let f = Fixture::new();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 40.0));
+        let held = RowCx {
+            shift: true,
+            ..f.cx()
+        };
+        let all = items(&held);
+        assert_eq!(
+            all[all.len() - 3..],
+            [BarItem::Edit, BarItem::Delete, BarItem::More]
+        );
+        let bar = bar_rect(&held, rect).expect("bar");
+        assert_eq!(bar.width(), 8.0 * 32.0 + 4.0);
+        assert_eq!(
+            more_rect(&held, rect).expect("more").right(),
+            bar.right() - 3.0
+        );
+        let theirs = RowCx {
+            mine: false,
+            can_delete: true,
+            shift: true,
+            ..f.cx()
+        };
+        assert!(!items(&theirs).contains(&BarItem::Delete));
+        assert!(!items(&f.cx()).contains(&BarItem::Delete));
+        assert_eq!(bar_ids(&held), bar_ids(&f.cx()));
+    }
+
+    #[test]
+    fn a_click_on_a_bar_button_asks_for_its_action() {
+        let id = Uuid::from_u128(7);
+        let r = Rect::from_min_size(pos2(5.0, 6.0), vec2(30.0, 28.0));
+        assert!(matches!(
+            bar_action(&react("👍", false), id, r, false),
+            RowAction::React(i, e, true) if i == id && e == "👍"
+        ));
+        assert!(matches!(
+            bar_action(&react("👍", true), id, r, false),
+            RowAction::React(i, e, false) if i == id && e == "👍"
+        ));
+        assert!(matches!(
+            bar_action(&BarItem::Delete, id, r, true),
+            RowAction::Delete(i, true) if i == id
+        ));
+        assert!(matches!(
+            bar_action(&BarItem::Delete, id, r, false),
+            RowAction::Delete(i, false) if i == id
+        ));
+        assert!(matches!(
+            bar_action(&BarItem::More, id, r, false),
+            RowAction::Menu(i, at, _) if i == id && at == r
+        ));
     }
 
     /// The editor is as tall as the draft wraps, not as its hard lines;
@@ -1435,6 +1750,8 @@ mod tests {
                     gif_url: None,
                     uploads: None,
                     actions: true,
+                    quick: &[],
+                    shift: false,
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -1519,6 +1836,8 @@ mod tests {
                         edit: Some(&state.draft),
                         edit_error: None,
                         edit_suggestions: &suggestions,
+                        quick: &[],
+                        shift: false,
                         highlight: 0.0,
                         gif_url: None,
                         uploads: None,
@@ -1719,6 +2038,8 @@ mod tests {
                     edit: None,
                     edit_error: None,
                     edit_suggestions: &[],
+                    quick: &[],
+                    shift: false,
                     highlight: 0.0,
                     gif_url: None,
                     uploads: None,

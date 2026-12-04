@@ -18,6 +18,7 @@ import {
   type Ref,
 } from "react";
 import { MessageContent } from "../messages/MessageContent.tsx";
+import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import {
   setEditDraft,
@@ -39,6 +40,7 @@ import { Avatar } from "./Avatar.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
 import { useReaction } from "./useReaction.ts";
+import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
 import {
   MoreIcon,
@@ -46,6 +48,7 @@ import {
   PencilIcon,
   ReplyIcon,
   SmileIcon,
+  TrashIcon,
   WarningIcon,
 } from "./Icons.tsx";
 import {
@@ -308,6 +311,9 @@ function MessageRowContent({
   // A `tmp:` row is being sent until its attempt says otherwise.
   const sendState = pending ? (attempt?.status ?? "sending") : null;
   const showDelete = canDelete && !pending && !editing;
+  // Shift offers "Löschen" in the bar of an own message (GEL-177); a
+  // moderator deletes others' messages from the menu.
+  const shiftDelete = useShiftHeld(mine && showDelete) && menu === null;
   const gif = asGif(message.gif);
   // A message that is only a picture link shows the picture alone, as an
   // image upload does (GEL-159); the edit form still has the address.
@@ -412,6 +418,30 @@ function MessageRowContent({
 
   const actions = hasMenu ? (
     <span className="lr-message-actions">
+      {canReact
+        ? quickReactionsFor(reaction.userId, message.channel_id).map(
+            (emoji) => {
+              const given = myReactions.includes(emoji);
+              const label = given
+                ? t("menu.removeReaction", { emoji })
+                : t("menu.reactWith", { emoji });
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  className={`lr-message-action lr-message-quick${given ? " is-mine" : ""}`}
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={given}
+                  aria-disabled={reaction.busy || undefined}
+                  onClick={() => reaction.toggle(emoji)}
+                >
+                  <span aria-hidden="true">{emoji}</span>
+                </button>
+              );
+            },
+          )
+        : null}
       <span ref={setReactionSlot} className="lr-message-reaction-slot" />
       {canReply ? (
         <IconButton
@@ -429,6 +459,20 @@ function MessageRowContent({
         >
           <PencilIcon size={14} />
         </IconButton>
+      ) : null}
+      {shiftDelete ? (
+        // No tab stop: pressing Shift (also for Shift+Tab) must not change
+        // where the keyboard is. The menu has "Löschen" for the keyboard.
+        <button
+          type="button"
+          tabIndex={-1}
+          title={t("menu.deleteHint")}
+          aria-label={tc("delete")}
+          className="lr-message-action is-danger"
+          onClick={(event) => onDelete(event.shiftKey)}
+        >
+          <TrashIcon size={14} />
+        </button>
       ) : null}
       <IconButton
         buttonRef={moreButton}

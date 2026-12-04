@@ -10,6 +10,7 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
 import type { Message } from "../messages/types.ts";
 import { openEdit, resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
@@ -38,6 +39,7 @@ document.head.append(utilities);
 
 beforeEach(() => {
   resetEditDrafts();
+  resetQuickReactionsForTests();
   useSession.setState({
     status: "authenticated",
     user: {
@@ -212,6 +214,7 @@ describe("message list keys (GEL-438)", () => {
     const { before, after, message } = await renderList();
     const row = message(28);
     const chip = row.getByRole("button", { name: /^👍/ });
+    const quick = row.getByRole("button", { name: "Mit 👍 reagieren" });
     const add = row.getByRole("button", { name: "Reaktion hinzufügen" });
     const reply = row.getByRole("button", { name: "Antworten" });
     const edit = row.getByRole("button", { name: "Nachricht bearbeiten" });
@@ -224,6 +227,8 @@ describe("message list keys (GEL-438)", () => {
     await userEvent.keyboard("{ArrowRight}");
     expect(active()).toBe(chip.element());
     await userEvent.keyboard("{ArrowRight}");
+    expect(active()).toBe(quick.element());
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
     expect(active()).toBe(add.element());
     await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
     expect(active()).toBe(more.element());
@@ -244,11 +249,11 @@ describe("message list keys (GEL-438)", () => {
     // From a control, ↓ goes on to the next message, Tab out of the list,
     // and Shift+Tab back to that control.
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
-    expect(active()).toBe(add.element());
+    expect(active()).toBe(quick.element());
     await userEvent.keyboard("{Tab}");
     expect(active()).toBe(after.element());
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(active()).toBe(add.element());
+    expect(active()).toBe(quick.element());
     await userEvent.keyboard("{ArrowDown}");
     expect(active()).toBe(message(29).element());
   });
@@ -268,7 +273,9 @@ describe("message list keys (GEL-438)", () => {
     const row = message(28);
     before.element().focus();
     await userEvent.keyboard("{Tab}{ArrowUp}{ArrowRight}{ArrowRight}");
-    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await userEvent.keyboard(
+      "{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}",
+    );
     const edit = row.getByRole("button", { name: "Nachricht bearbeiten" });
     expect(active()).toBe(edit.element());
     await userEvent.keyboard("{Enter}");
