@@ -10,6 +10,9 @@
 // AV1: NVDEC (nvav1dec), VA-API (vaav1dec, vaapiav1dec). Hardware only: on
 // the CPU the core has dav1d, which takes over from a hardware decoder that
 // fails (HardwareFirstDecoder).
+//
+// A decoder that fails after it has put out frames first starts afresh once
+// (decoder_restart.h).
 #ifndef GELABBER_GST_VIDEO_DECODER_H
 #define GELABBER_GST_VIDEO_DECODER_H
 
@@ -37,8 +40,9 @@ namespace gelabber
 
 	// A decoder on `element`.
 	// `behindFallback`: wrapped in a software fallback, so a failure hands
-	// over to the wrapper's software decoder instead of restarting the
-	// pipeline.
+	// over to the wrapper's software decoder, unless it is the first after
+	// the pipeline put out frames (decoder_restart.h); without it the
+	// pipeline starts afresh after every failure.
 	std::unique_ptr<webrtc::VideoDecoder> CreateGstDecoder(
 	  SystemCodec codec, const std::string& element, bool behindFallback);
 } // namespace gelabber
