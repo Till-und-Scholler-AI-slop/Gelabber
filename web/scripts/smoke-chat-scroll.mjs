@@ -295,6 +295,8 @@ async function open({
     serviceWorkers: "block",
   });
   let olderAsked;
+  /** Requests for the older page the app made. */
+  let olderRequests = 0;
   let releaseOlder;
   /** Read positions the app wrote. */
   const marks = [];
@@ -320,6 +322,7 @@ async function open({
           contentType: "application/json",
           body: JSON.stringify({ messages: history, has_more: true }),
         });
+      olderRequests++;
       olderAsked(Date.now());
       await held;
       return route.fulfill({
@@ -440,7 +443,17 @@ async function open({
   /** The gateway reports a gap: the app reads the history again. */
   const gap = () =>
     gateway.send(JSON.stringify({ op: "gap", s: SERVER, c: TEXT }));
-  return { page, asked, releaseOlder, send, gap, close, marks, markedRead };
+  return {
+    page,
+    asked,
+    releaseOlder,
+    olderRequests: () => olderRequests,
+    send,
+    gap,
+    close,
+    marks,
+    markedRead,
+  };
 }
 
 /** An edit of message `n`: the same text (same length) or `content`. */
@@ -536,6 +549,13 @@ async function olderPage(
       return text.startsWith(`Nachricht ${row.dataset.index}.`);
     }),
   );
+  // The read again cancelled the first request, so the page came with a
+  // second: the case tests what it says.
+  if (reread)
+    assert.ok(
+      opened.olderRequests() >= 2,
+      `${label}: the read again did not cancel the request for the page (requests: ${opened.olderRequests()})`,
+    );
   // Layout, measurement of the new rows above, and their corrections.
   const moves = await drift(page, before.name, before.top);
   assert.ok(
