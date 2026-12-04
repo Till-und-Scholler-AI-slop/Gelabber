@@ -644,6 +644,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         } else {
             format!("{}{}", conv.mention, conv.title)
         },
+        voice: conv.voice_chat.is_some(),
         can_send: conv.can_send,
         can_send_files: conv.can_send_files,
         gifs,

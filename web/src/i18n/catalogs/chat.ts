@@ -86,6 +86,8 @@ export const chat = defineCatalog(
     "composer.showUnsent": "Anzeigen",
     // `target` is "#channel" or "@person".
     "composer.messageTo": "Nachricht an {target}",
+    // The field in a voice channel's narrow chat column.
+    "composer.message": "Nachricht",
     "composer.replyTo": "Antwort an <b>{name}</b>",
     "composer.replyHint": "· Esc bricht ab",
     "composer.cancelReplyLabel": "Antworten abbrechen",
@@ -373,6 +375,7 @@ export const chat = defineCatalog(
     },
     "composer.showUnsent": "Show",
     "composer.messageTo": "Message {target}",
+    "composer.message": "Message",
     "composer.replyTo": "Replying to <b>{name}</b>",
     "composer.replyHint": "· Esc cancels",
     "composer.cancelReplyLabel": "Cancel reply",

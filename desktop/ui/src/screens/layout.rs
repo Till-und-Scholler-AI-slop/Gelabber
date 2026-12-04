@@ -119,6 +119,13 @@ pub fn chat_edge_key(key: egui::Key, width: f32, max: f32) -> Option<Option<f32>
     }
 }
 
+/// Whether the chat's edge has room to move (`chatEdgeMoves`): a range
+/// under one key step would show the resize cursor for a few pixels and
+/// close the chat on a drag to the right (design review F23).
+pub fn chat_edge_moves(max: f32) -> bool {
+    max - CHAT_MIN >= KEY_STEP
+}
+
 /// The width a drag asks for (`chatDragWidth`), or `None` once it goes well
 /// under the minimum. `delta` is how far the pointer moved to the right.
 pub fn chat_drag_width(start: f32, delta: f32, max: f32) -> Option<f32> {
@@ -585,6 +592,11 @@ mod tests {
         assert_eq!(chat_edge_key(Key::End, 340.0, 480.0), Some(Some(480.0)));
         assert_eq!(chat_edge_key(Key::Enter, 340.0, 560.0), Some(None));
         assert_eq!(chat_edge_key(Key::A, 340.0, 560.0), None);
+        // An edge with less than a key step of room is left out (F23).
+        assert!(!chat_edge_moves(CHAT_MIN + 4.0));
+        assert!(!chat_edge_moves(CHAT_MIN + 15.0));
+        assert!(chat_edge_moves(CHAT_MIN + KEY_STEP));
+        assert!(chat_edge_moves(560.0));
         // A drag to the right narrows, well under the minimum closes.
         assert_eq!(chat_drag_width(340.0, -40.0, 560.0), Some(380.0));
         assert_eq!(chat_drag_width(340.0, 40.0, 560.0), Some(300.0));
