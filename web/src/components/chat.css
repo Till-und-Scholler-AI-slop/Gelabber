@@ -1832,6 +1832,34 @@ video.lr-preview-media {
 .lr-composer-status:empty {
   padding: 0;
 }
+/* A text over the limit as message.txt (GEL-185): a bar in the field, like
+   the reply bar. Its buttons go below the sentence where both do not fit. */
+.lr-composer-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 8px 10px 0;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--lr-radius);
+  background: var(--lr-surface);
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.lr-composer-offer > svg {
+  flex: none;
+}
+.lr-composer-offer p {
+  flex: 1 1 16em;
+  min-width: 0;
+  color: var(--lr-text);
+}
+.lr-composer-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
 /* The files left out, with a × like the reply bar's (GEL-8). */
 .lr-composer-file-error {
   display: flex;

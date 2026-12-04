@@ -50,6 +50,7 @@ import { EmojiPickerLoader } from "./ReactionBar.tsx";
 import { Modal } from "./Modal.tsx";
 import {
   CloseIcon,
+  FileIcon,
   PaperclipIcon,
   ReplyIcon,
   SendIcon,
@@ -59,9 +60,15 @@ import {
 import { useMentions } from "./mentionContext.ts";
 import { useMentionSuggestions } from "./useMentionSuggestions.tsx";
 import { fromWire, toWire } from "../messages/mentions.ts";
+import {
+  pasteTooLong,
+  plainLineBreaks,
+  textFile,
+} from "../messages/textFile.ts";
 import { type ComposerHandle } from "./messagePaneContext.ts";
 import { T, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { Button } from "./ui/Button.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
@@ -191,8 +198,16 @@ export function Composer({
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
   const { members } = useMentions();
+  // A paste over the limit, held back until the user says what to do with
+  // it. The next edit or send drops it, and so does another conversation.
+  const [pasted, setPasted] = useState<{
+    channelId: string;
+    text: string;
+  } | null>(null);
+  const longPaste = pasted?.channelId === channelId ? pasted.text : null;
   const suggestions = useMentionSuggestions(draft, (text, caret) => {
     setDraft(text);
+    setPasted(null);
     onDraftChange?.(text);
     requestAnimationFrame(() =>
       composerInput.current?.setSelectionRange(caret, caret),
@@ -203,6 +218,13 @@ export function Composer({
   const error = draft.length === 0 ? null : validateContent(wire);
   const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
   const emptyText = draft.trim().length === 0;
+  // One offer at a time: the paste just held back, else the draft.
+  const offer =
+    longPaste !== null
+      ? "paste"
+      : error === "too_long" && canSendFiles
+        ? "draft"
+        : null;
   const disabled =
     !canSend ||
     !author ||
@@ -212,8 +234,8 @@ export function Composer({
 
   /** Add files to `base` (the composer's files): invalid ones are left
    *  out, and so is whatever would go over the message's limits. One note
-   *  names every file left out. */
-  const addFiles = (next: File[], base: File[] = files) => {
+   *  names every file left out. Returns the files the draft holds now. */
+  const addFiles = (next: File[], base: File[] = files): File[] => {
     fileNote.close();
     let kept = [...base];
     const notes: string[] = [];
@@ -241,10 +263,20 @@ export function Composer({
       );
     if (notes.length > 0) fileNote.show(notes.join(" "));
     setFiles(kept);
+    return kept;
   };
   const removeFile = (index: number) => {
     fileNote.close();
     setFiles(files.filter((_, i) => i !== index));
+  };
+  /** The draft over the limit becomes message.txt and leaves the field to a
+   *  short comment. A file that does not fit leaves the draft as it is. */
+  const draftToFile = () => {
+    const file = textFile(draft);
+    if (!addFiles([file]).includes(file)) return;
+    setDraft("");
+    onDraftStop?.();
+    composerInput.current?.focus();
   };
   // The picture whose alt text is being written (#575).
   const [describing, setDescribing] = useState<File | null>(null);
@@ -310,6 +342,7 @@ export function Composer({
     setReplyTarget(channelId, null);
     updateDraft({ text: "", files: [] });
     fileNote.close();
+    setPasted(null);
     onDraftStop?.();
     if (keepKeyboard.current) composerInput.current?.focus();
     keepKeyboard.current = false;
@@ -329,6 +362,7 @@ export function Composer({
     takeBack: (attempt) => {
       const text = fromWire(attempt.content, members);
       setDraft(draft.trim() ? `${draft}\n${text}` : text);
+      setPasted(null);
       addFiles(attempt.files);
       discardAttempt(attempt.id);
       composerInput.current?.focus();
@@ -343,11 +377,22 @@ export function Composer({
     const next = draft.slice(0, start) + text + draft.slice(end);
     setDraft(next);
     fileNote.close();
+    setPasted(null);
     onDraftChange?.(next);
     requestAnimationFrame(() => {
       input?.focus();
       input?.setSelectionRange(start + text.length, start + text.length);
     });
+  };
+
+  const pasteToFile = () => {
+    if (longPaste === null) return;
+    addFiles([textFile(longPaste)]);
+    setPasted(null);
+    composerInput.current?.focus();
+  };
+  const insertPaste = () => {
+    if (longPaste !== null) insertText(longPaste);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -369,6 +414,8 @@ export function Composer({
         {
           shiftKey: event.shiftKey,
           isComposing: event.nativeEvent.isComposing,
+          code: event.nativeEvent.code,
+          coarsePointer: window.matchMedia("(pointer: coarse)").matches,
         },
         event.currentTarget.value,
         event.currentTarget.selectionStart,
@@ -432,6 +479,29 @@ export function Composer({
               </button>
             </div>
           ) : null}
+          {offer ? (
+            <div className="lr-composer-offer">
+              <FileIcon size={14} />
+              <p role="status">
+                {offer === "paste"
+                  ? t("composer.pasteTooLong")
+                  : t("composer.draftTooLong")}
+              </p>
+              <div className="lr-composer-offer-actions">
+                {offer === "paste" ? (
+                  <Button size="sm" variant="ghost" onClick={insertPaste}>
+                    {t("composer.pasteAnyway")}
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  onClick={offer === "paste" ? pasteToFile : draftToFile}
+                >
+                  {t("composer.attachAsTextFile")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {dropping ? (
             <p className="lr-composer-drop" aria-hidden="true">
               {t("composer.dropHint")}
@@ -488,20 +558,6 @@ export function Composer({
               })}
             </ul>
           ) : null}
-          {describing ? (
-            <AltTextDialog
-              key={`${describing.name}:${describing.lastModified}`}
-              open
-              name={describing.name}
-              preview={previews.get(describing)}
-              initial={altTextOf(describing) ?? ""}
-              onSave={(text) => {
-                setAltText(describing, text);
-                setDescribing(null);
-              }}
-              onClose={() => setDescribing(null)}
-            />
-          ) : null}
           {suggestions.list}
           <div className="lr-composer-row">
             {canSendFiles ? (
@@ -522,6 +578,7 @@ export function Composer({
                 setDraft(e.target.value);
                 // The note was read; writing on moves past it.
                 fileNote.close();
+                setPasted(null);
                 onDraftChange?.(e.target.value);
                 suggestions.track(e.target);
               }}
@@ -532,10 +589,26 @@ export function Composer({
               onKeyDown={onKeyDown}
               onPaste={(event) => {
                 if (!canSendFiles) return;
-                const pasted = pastedFiles(event.clipboardData);
-                if (pasted.length === 0) return;
+                const incoming = pastedFiles(event.clipboardData);
+                if (incoming.length > 0) {
+                  event.preventDefault();
+                  addFiles(incoming);
+                  return;
+                }
+                // As the field will hold it: the caret goes after it.
+                const text = plainLineBreaks(
+                  event.clipboardData.getData("text/plain"),
+                );
+                const { selectionStart, selectionEnd } = event.currentTarget;
+                // Nothing to offer for a clipboard without text, even
+                // over a draft that is too long already.
+                if (
+                  !text ||
+                  !pasteTooLong(draft, selectionStart, selectionEnd, text)
+                )
+                  return;
                 event.preventDefault();
-                addFiles(pasted);
+                setPasted({ channelId, text });
               }}
               rows={1}
               placeholder={t("composer.messageTo", {
@@ -593,7 +666,8 @@ export function Composer({
                 : t("composer.charsLeft", { count: remaining })}
             </span>
           ) : null}
-          {error ? (
+          {/* The offer in the field says it already. */}
+          {error && offer !== "draft" ? (
             <span className="lr-field-error">
               {fieldMessage("content", error)}
             </span>
@@ -645,6 +719,20 @@ export function Composer({
         >
           {gifOpen ? <GifPicker onSelect={sendGif} /> : null}
         </Modal>
+      ) : null}
+      {describing ? (
+        <AltTextDialog
+          key={`${describing.name}:${describing.lastModified}`}
+          open
+          name={describing.name}
+          preview={previews.get(describing)}
+          initial={altTextOf(describing) ?? ""}
+          onSave={(text) => {
+            setAltText(describing, text);
+            setDescribing(null);
+          }}
+          onClose={() => setDescribing(null)}
+        />
       ) : null}
     </>
   );

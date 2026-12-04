@@ -1,6 +1,6 @@
 // What Enter does in the composer. All of its rules live in `enterSends`
-// (GEL-143 the open code block; keep further ones, such as the touch
-// keyboard's, in the same function).
+// (GEL-143 the open code block, GEL-185 the on-screen keyboard; keep further
+// ones in the same function).
 
 const FENCE = "```";
 
@@ -27,16 +27,39 @@ export function inOpenFence(text: string, caret: number): boolean {
   return open;
 }
 
+export type EnterPress = {
+  shiftKey: boolean;
+  isComposing: boolean;
+  /** KeyboardEvent.code: "" or "Unidentified" from an on-screen keyboard. */
+  code: string;
+  /** Whether `(pointer: coarse)` matches now. */
+  coarsePointer: boolean;
+};
+
+/**
+ * Whether this Enter came from a touch device's on-screen keyboard, which
+ * names no physical key. A keyboard attached to the device always does.
+ */
+export function fromOnScreenKeyboard(
+  press: Pick<EnterPress, "code" | "coarsePointer">,
+): boolean {
+  return (
+    press.coarsePointer && (press.code === "" || press.code === "Unidentified")
+  );
+}
+
 /**
  * Whether a press of Enter sends the draft. Otherwise the field keeps the
- * key: with Shift or inside an open code block it breaks the line, and the
- * Enter that ends an input method's composition only ends that.
+ * key: on an on-screen keyboard, with Shift or inside an open code block it
+ * breaks the line, and the Enter that ends an input method's composition
+ * only ends that.
  */
 export function enterSends(
-  key: { shiftKey: boolean; isComposing: boolean },
+  press: EnterPress,
   text: string,
   caret: number,
 ): boolean {
-  if (key.shiftKey || key.isComposing) return false;
+  if (fromOnScreenKeyboard(press)) return false;
+  if (press.shiftKey || press.isComposing) return false;
   return !inOpenFence(text, caret);
 }
