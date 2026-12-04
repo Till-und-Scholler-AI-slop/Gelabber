@@ -2180,4 +2180,71 @@ mod tests {
         let jump = places_after_click(&mut h, ABOVE, BELOW);
         assert_eq!(jump, [end, top], "there in one step");
     }
+
+    /// Tabs to Wohnzimmer's tile on the rail and opens its menu with
+    /// Umschalt+F10 (`row_menu::menu_key`).
+    fn open_tile_menu(h: &mut egui_kittest::Harness<'_, crate::Launcher>) {
+        use egui_kittest::kittest::{By, NodeT};
+        let on_tile = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.query_all(By::new().predicate(|n| n.is_focused()))
+                .next()
+                .is_some_and(|n| {
+                    n.rect().left() < 64.0
+                        && n.accesskit_node().label().as_deref() == Some("Wohnzimmer")
+                })
+        };
+        for _ in 0..8 {
+            if on_tile(h) {
+                break;
+            }
+            h.key_press(egui::Key::Tab);
+            h.run_steps(2);
+        }
+        assert!(on_tile(h), "the tile has focus");
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+        h.run_steps(3);
+    }
+
+    /// The tile's menu invites to its server: the shared dialog opens and
+    /// looks up the caller's links (GEL-193).
+    #[test]
+    fn the_server_tile_s_menu_invites() {
+        use egui::accesskit::Role;
+        let _config = TempConfig::new("rail-tile-invite");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", p) if p == format!("/servers/{HOME}/invites/mine") => {
+                Some(Reply::json(json!([])))
+            }
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}"));
+        crate::app::testkit::wait_for_label(&mut h, "allgemein");
+        open_tile_menu(&mut h);
+        crate::app::testkit::click_role(&mut h, Role::MenuItem, "Leute einladen");
+        let mine = format!("GET /servers/{HOME}/invites/mine");
+        wait_for(&mut h, "the lookup of own links", |_| api.saw(&mine));
+    }
+
+    /// A member leaves a server from its tile while elsewhere: it asks
+    /// first, and the page stays where it was (GEL-193).
+    #[test]
+    fn the_server_tile_s_menu_leaves_and_keeps_the_page() {
+        use crate::app::testkit::{click, member_workspace, wait_for_label};
+        use egui::accesskit::Role;
+        let _config = TempConfig::new("rail-tile-leave");
+        let api = FakeApi::start(true, |method, path, _| member_workspace(method, path));
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the server tile", |h| {
+            h.query_all_by_label("Wohnzimmer")
+                .any(|n| n.rect().left() < 64.0)
+        });
+        open_tile_menu(&mut h);
+        crate::app::testkit::click_role(&mut h, Role::MenuItem, "Server verlassen");
+        wait_for_label(&mut h, "Server „Wohnzimmer“ verlassen?");
+        click(&mut h, "Verlassen");
+        let leave = format!("POST /servers/{HOME}/leave");
+        wait_for(&mut h, "the leave", |_| api.saw(&leave));
+        crate::app::testkit::wait_until_idle(&mut h);
+        assert_eq!(h.state_mut().app().expect("app").nav().route().path(), "/d");
+    }
 }

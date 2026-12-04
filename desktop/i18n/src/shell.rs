@@ -134,12 +134,13 @@ crate::strings! {
     overview = "Übersicht" | "Overview";
 
     server_menu_muted = "Stummgeschaltet" | "Muted";
-    server_menu_invite = "Einladen" | "Invite";
+    server_menu_invite = "Leute einladen" | "Invite people";
     server_menu_notifications = "Benachrichtigungen…" | "Notifications…";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     server_menu_create_category = "Kategorie erstellen" | "Create category";
     server_menu_settings = "Servereinstellungen" | "Server settings";
     server_menu_members = "Mitglieder" | "Members";
+    server_menu_leave = "Server verlassen" | "Leave server";
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
     channels_empty_category = "Leer" | "Empty";

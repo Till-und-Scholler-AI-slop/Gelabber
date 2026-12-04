@@ -3,7 +3,6 @@
 //! whom [`sections`] shows it.
 
 mod directory;
-mod invite;
 pub(crate) mod roles;
 mod transfer;
 
@@ -151,7 +150,9 @@ struct State {
     menu: Option<Uuid>,
     /// Who a kick/ban question is about.
     target: Option<Uuid>,
-    inviting: Option<invite::Dialog>,
+    /// "Neuen Link erstellen": the shell's invite dialog (one dialog in
+    /// both places, as the web's `InviteDialog`).
+    inviting: Option<Box<crate::screens::shell::dialogs::InviteState>>,
     /// Section heading positions in the scroll content, for the nav.
     anchors: HashMap<&'static str, f32>,
     scroll_to: Option<&'static str>,
@@ -269,6 +270,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let entered =
         crate::widgets::field::mounted(&ctx, Id::unique("gelabber-server-settings-mount"));
     if s.server != Some(server) || entered {
+        // A dialog left open on the last visit goes with it.
+        if let Some(open) = &s.inviting {
+            crate::screens::shell::dialogs::close_invite(app.client, open);
+        }
         let fragment = app.nav.location().fragment.clone();
         *s = State {
             server: Some(server),
@@ -538,8 +543,9 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     }
 
     if let Some(dialog) = &mut st.inviting
-        && !dialog.show(&ctx, app, &detail.server)
+        && !crate::screens::shell::dialogs::invite_dialog(ui, app, dialog)
     {
+        crate::screens::shell::dialogs::close_invite(app.client, dialog);
         st.inviting = None;
         reload_invites(app, st, server);
     }
@@ -1012,12 +1018,51 @@ fn expiry(at: Option<&chrono::DateTime<chrono::Utc>>, now_ms: f64) -> String {
     texts::expiry_in_days(days)
 }
 
+/// The row's second line: "Jonas · erstellt am 01.12.2026 · 2/∞ benutzt ·
+/// läuft nie ab"; without a creator (a v0.15 server; remove in v0.17) only
+/// [`invite_line`].
+fn invite_hint(invite: &Invite, now_ms: f64) -> String {
+    use chrono::{Datelike, Timelike};
+    let line = invite_line(invite, now_ms);
+    let Some(name) = &invite.creator_name else {
+        return line;
+    };
+    let local = invite.created_at.with_timezone(&chrono::Local);
+    let date = gelabber_i18n::intl::format_date(
+        &gelabber_i18n::intl::DateTime {
+            year: local.year(),
+            month: local.month(),
+            day: local.day(),
+            weekday: local.weekday().num_days_from_monday(),
+            hour: local.hour(),
+            minute: local.minute(),
+        },
+        gelabber_i18n::intl::DateStyle::Medium,
+    );
+    format!("{} · {line}", texts::invites_created_by(name, &date))
+}
+
+/// "3/∞ benutzt · läuft in 6 Tagen ab" (servers/inviteText.ts `inviteLine`).
+pub(crate) fn invite_line(invite: &Invite, now_ms: f64) -> String {
+    texts::expiry_uses(
+        &invite.uses.to_string(),
+        &invite
+            .max_uses
+            .map(|m| m.to_string())
+            .unwrap_or_else(|| "∞".into()),
+        &expiry(invite.expires_at.as_ref(), now_ms),
+    )
+}
+
 fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     controls::row(ui, 12.0, 36.0, |ui| {
         if ui.add(Button::new(texts::invites_create())).clicked() {
-            s.inviting = Some(invite::Dialog::new(app, detail.server.id));
+            s.inviting = Some(Box::new(crate::screens::shell::dialogs::InviteState::new(
+                detail.server.id,
+                &detail.server.name,
+            )));
         }
         if let Some((m, t)) = s.invites_status.current(ui) {
             ui.add(crate::widgets::InlineStatus::new(Some(&m), t));
@@ -1050,21 +1095,35 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                     },
                     code_style,
                 );
-                let uses = texts::expiry_uses(
-                    &inv.uses.to_string(),
-                    &inv.max_uses
-                        .map(|m| m.to_string())
-                        .unwrap_or_else(|| "∞".into()),
-                    &expiry(inv.expires_at.as_ref(), s.opened_at),
-                );
-                let hb = Block::single(ui, &uses, controls::HINT, c.muted);
-                let total = mono.height() + 2.0 + hb.height();
-                let y = rect.top() + (55.0 - total) / 2.0;
-                mono.paint(ui.painter(), pos2(rect.left(), y));
-                hb.paint(ui.painter(), pos2(rect.left(), y + mono.height() + 2.0));
+                // The creator's avatar leads the row, as in the ban rows; a
+                // v0.15 server names none (remove in v0.17).
+                let mut left = rect.left();
+                if let Some(name) = &inv.creator_name {
+                    let av =
+                        Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
+                    Avatar::new(name)
+                        .image(inv.creator_avatar_url.as_deref(), app.images)
+                        .paint(ui, av);
+                    left = av.right() + 12.0;
+                }
                 // Actions right: Kopieren, Widerrufen.
                 let revoke_w =
                     Block::single(ui, texts::invites_revoke(), text::UI, c.text).width() + 26.0;
+                let copy_w_full =
+                    Block::single(ui, common::copy(), text::UI, c.text).width() + 26.0 + 24.0;
+                // The hint stops short of the buttons, cut with an ellipsis.
+                let hint_w = (rect.right() - revoke_w - 8.0 - copy_w_full - 12.0 - left).max(0.0);
+                let hb = crate::screens::shell::common::line(
+                    ui,
+                    &invite_hint(inv, s.opened_at),
+                    controls::HINT,
+                    c.muted,
+                    hint_w,
+                );
+                let total = mono.height() + 2.0 + hb.height();
+                let y = rect.top() + (55.0 - total) / 2.0;
+                mono.paint(ui.painter(), pos2(left, y));
+                hb.paint(ui.painter(), pos2(left, y + mono.height() + 2.0));
                 let copied = s.copied.get(&inv.code).is_some_and(|t| now - t < 1.5);
                 let copy_label = if copied {
                     common::copied()
@@ -1412,6 +1471,41 @@ mod tests {
     use super::*;
     use crate::app::testkit::{click, click_node, click_now, click_role, id_of};
 
+    /// An invite row's second line (ServerSettingsPage.tsx `InviteRow`).
+    fn jonas_link(creator: Option<&str>) -> Invite {
+        serde_json::from_value(serde_json::json!({
+            "code": "abcdefghjkmn", "server_id": Uuid::nil(), "created_by": Uuid::nil(),
+            "created_at": "2026-12-01T12:00:00Z", "expires_at": null,
+            "max_uses": null, "uses": 2,
+            "creator_name": creator, "creator_avatar_url": null
+        }))
+        .expect("invite")
+    }
+
+    #[test]
+    fn invite_rows_name_creator_and_date() {
+        let now = 1_000_000_000_000.0;
+        assert_eq!(
+            invite_hint(&jonas_link(Some("Jonas")), now),
+            "Jonas · erstellt am 01.12.2026 · 2/∞ benutzt · läuft nie ab"
+        );
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            invite_hint(&jonas_link(Some("Jonas")), now),
+            "Jonas · created on 1 Dec 2026 · 2/∞ used · never expires"
+        );
+    }
+
+    /// A v0.15 server names no creator: the row keeps its line. remove in
+    /// v0.17
+    #[test]
+    fn an_invite_without_a_creator_keeps_its_line() {
+        assert_eq!(
+            invite_hint(&jonas_link(None), 1_000_000_000_000.0),
+            "2/∞ benutzt · läuft nie ab"
+        );
+    }
+
     #[test]
     fn invite_expiry_words_in_english() {
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
@@ -1745,6 +1839,52 @@ mod tests {
         app.navigate(&page);
         wait_for(&mut harness, "the invites again", |_| {
             invites.load(Ordering::SeqCst) == 2
+        });
+    }
+
+    /// "Neuen Link erstellen" opens the shell's invite dialog: it asks for
+    /// the own links first and revokes the unused link it made on closing.
+    #[test]
+    fn the_settings_open_the_shared_invite_dialog() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label};
+        use serde_json::{Value, json};
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-invite");
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            let base = format!("/servers/{HOME}/invites");
+            if method == "GET" && path == format!("{base}/mine") {
+                return Some(Reply::json(json!([])));
+            }
+            if method == "POST" && path == base {
+                return Some(Reply::json(json!({
+                    "code": "ausdemmenue2", "server_id": HOME, "created_by": HOME,
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "expires_at": "2026-01-08T00:00:00Z",
+                    "max_uses": null, "uses": 0,
+                    "creator_name": "Lena", "creator_avatar_url": null
+                })));
+            }
+            if method == "DELETE" && path.starts_with("/invites/") {
+                return Some(Reply::json(Value::Null));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Neuen Link erstellen");
+        {
+            use egui_kittest::kittest::Queryable;
+            harness.get_by_label("Neuen Link erstellen").scroll_to_me();
+        }
+        harness.run_steps(4);
+        click(&mut harness, "Neuen Link erstellen");
+        wait_for(&mut harness, "the lookup and the new link", |_| {
+            api.saw(&format!("GET /servers/{HOME}/invites/mine"))
+                && api.saw(&format!("POST /servers/{HOME}/invites"))
+        });
+        crate::app::testkit::wait_until_idle(&mut harness);
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the revoke", |_| {
+            api.saw("DELETE /invites/ausdemmenue2")
         });
     }
 

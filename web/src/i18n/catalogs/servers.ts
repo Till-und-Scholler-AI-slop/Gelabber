@@ -57,6 +57,7 @@ export const servers = defineCatalog(
     "invite.shareTitle": "Einladung zu {server}",
     "invite.shareText": "Tritt {server} auf Gelabber bei:",
     "invite.share": "Teilen…",
+    "invite.fresh": "Neuer Link",
     "invite.replaceFailed":
       "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter.",
     "invite.termsEditor": "Ablauf & Limit ändern",
@@ -191,6 +192,7 @@ export const servers = defineCatalog(
     "invite.shareTitle": "Invite to {server}",
     "invite.shareText": "Join {server} on Gelabber:",
     "invite.share": "Share…",
+    "invite.fresh": "New link",
     "invite.replaceFailed":
       "The new link couldn’t be created. The previous one still works.",
     "invite.termsEditor": "Change expiry & limit",

@@ -624,6 +624,23 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
     }
 }
 
+/// [`workspace`] for a member: Lena is not the owner, may do nothing
+/// special, and leaving answers.
+pub fn member_workspace(method: &str, path: &str) -> Option<Reply> {
+    if method == "POST" && path == format!("/servers/{HOME}/leave") {
+        return Some(Reply::json(Value::Null));
+    }
+    let mut reply = workspace(method, path)?;
+    let server = match (method, path) {
+        ("GET", "/servers") => &mut reply.body[0],
+        ("GET", p) if p == format!("/servers/{HOME}") => &mut reply.body,
+        _ => return Some(reply),
+    };
+    server["role"] = json!("member");
+    server["permissions"] = json!([]);
+    Some(reply)
+}
+
 /// The label of the node that has focus, if any.
 pub fn focused_label(harness: &Harness<'_, Launcher>) -> Option<String> {
     harness

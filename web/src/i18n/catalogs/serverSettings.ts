@@ -83,6 +83,7 @@ export const serverSettings = defineCatalog(
       "Der Link funktioniert danach nicht mehr. Bestehende Mitglieder bleiben.",
     "invites.revoke": "Widerrufen",
     "invites.revoked": "Link widerrufen.",
+    "invites.createdBy": "{name} · erstellt am {date}",
 
     "members.title": "Mitglieder ({count})",
     "members.owner": "Inhaber",
@@ -241,6 +242,7 @@ export const serverSettings = defineCatalog(
     "invites.revokeMessage": "The link stops working. Existing members stay.",
     "invites.revoke": "Revoke",
     "invites.revoked": "Link revoked.",
+    "invites.createdBy": "{name} · created on {date}",
 
     "members.title": "Members ({count})",
     "members.owner": "Owner",
