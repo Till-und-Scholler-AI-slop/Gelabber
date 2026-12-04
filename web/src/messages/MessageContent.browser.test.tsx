@@ -4,7 +4,10 @@ import { afterEach, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 
 import { setLocale } from "../i18n/locale.ts";
-import { resetEmojiTitlesForTests } from "./emojiTitles.ts";
+import {
+  emojiTitleSubscribersForTests,
+  resetEmojiTitlesForTests,
+} from "./emojiTitles.ts";
 import { MessageContent } from "./MessageContent.tsx";
 
 afterEach(() => {
@@ -44,4 +47,18 @@ it("names the emoji in a spoiler once it is revealed", async () => {
       .querySelector(".lr-md-spoiler .lr-emoji")!
       .getAttribute("title"),
   ).toMatch(/^:.+:$/);
+});
+
+it("subscribes to the names once per message, not once per emoji", async () => {
+  // The fault scenario slow-reader-bounded-memory posts messages of 1900
+  // emoji: a hook per emoji made them too slow to draw (GEL-522).
+  const before = emojiTitleSubscribersForTests();
+  const screen = await render(
+    <>
+      <MessageContent content={"🟥".repeat(1900)} />
+      <MessageContent content={"||🎉 🎉||"} />
+    </>,
+  );
+  expect(screen.container.querySelectorAll(".lr-emoji")).toHaveLength(1902);
+  expect(emojiTitleSubscribersForTests() - before).toBe(2);
 });

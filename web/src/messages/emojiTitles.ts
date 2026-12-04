@@ -90,6 +90,11 @@ export function useEmojiTitles(): (emoji: string) => string | undefined {
 /** No names: for emoji in a hidden spoiler, and before the names load. */
 export const noTitle = (): undefined => undefined;
 
+/** Tests: how many subscribers wait for the names. */
+export function emojiTitleSubscribersForTests(): number {
+  return listeners.size;
+}
+
 export function resetEmojiTitlesForTests(): void {
   delete names.de;
   delete names.en;
