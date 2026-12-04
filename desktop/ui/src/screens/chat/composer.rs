@@ -61,6 +61,10 @@ pub struct ComposerState {
     /// Where the caret goes once the field shows the new draft.
     caret: Option<usize>,
     last_caret: Option<usize>,
+    /// The caret (for a selection its larger end) the field last reported
+    /// while it had the keyboard. Unlike `last_caret` it outlives the
+    /// keyboard going to the emoji picker, so picks with Shift land there.
+    kept_caret: Option<usize>,
 }
 
 impl ComposerState {
@@ -71,10 +75,12 @@ impl ComposerState {
         self.file_error_since = None;
     }
 
-    /// Inserts `text` at the caret (emoji picker).
-    pub fn insert(&mut self, text: &str) {
+    /// Inserts `text` at the caret (emoji picker). `focus`: the draft takes
+    /// the keyboard back; false while the picker stays open (Shift).
+    pub fn insert(&mut self, text: &str, focus: bool) {
         let at = self
             .last_caret
+            .or(self.kept_caret)
             .unwrap_or(self.draft.chars().count())
             .min(self.draft.chars().count());
         let byte = self
@@ -84,8 +90,13 @@ impl ComposerState {
             .map_or(self.draft.len(), |(b, _)| b);
         self.draft.insert_str(byte, text);
         self.set_file_error(None);
-        self.caret = Some(at + text.chars().count());
-        self.focus = true;
+        let after = at + text.chars().count();
+        self.caret = Some(after);
+        self.last_caret = Some(after);
+        self.kept_caret = Some(after);
+        if focus {
+            self.focus = true;
+        }
     }
 
     fn mention(&self) -> Option<(usize, String)> {
@@ -958,6 +969,7 @@ pub fn show(
             state.active = 0;
         }
         state.last_caret = caret;
+        state.kept_caret = Some(range.primary.index.0.max(range.secondary.index.0));
     } else if !output.response.has_focus() {
         state.last_caret = None;
     }
@@ -968,6 +980,7 @@ pub fn show(
             .set_char_range(Some(egui::text::CCursorRange::one(cc)));
         s.store(ui.ctx(), edit_id);
         state.last_caret = Some(caret);
+        state.kept_caret = Some(caret);
     }
     if state.open_focus && !crate::widgets::modal::any_open(ui.ctx()) {
         state.open_focus = false;
@@ -1383,6 +1396,58 @@ mod tests {
         let state = state.borrow();
         assert_eq!(state.files.len(), 1);
         assert_eq!(state.files[0].content_type, "text/plain");
+    }
+
+    /// Emoji picked with Shift go where the caret was, one after the other,
+    /// and leave the keyboard with the picker until the last one (GEL-181).
+    #[test]
+    fn emoji_land_at_the_caret_in_the_order_picked() {
+        let mut state = ComposerState {
+            draft: "ab".into(),
+            kept_caret: Some(1),
+            ..ComposerState::default()
+        };
+        state.insert("😀", false);
+        state.insert("😃", false);
+        assert_eq!(state.draft, "a😀😃b");
+        assert!(!state.focus);
+        state.insert("!", true);
+        assert_eq!(state.draft, "a😀😃!b");
+        assert!(state.focus);
+        // A caret past the end (the draft got shorter) lands at the end.
+        let mut state = ComposerState {
+            draft: "ab".into(),
+            kept_caret: Some(9),
+            ..ComposerState::default()
+        };
+        state.insert("😀", false);
+        assert_eq!(state.draft, "ab😀");
+    }
+
+    /// The picker takes the keyboard from the draft; the caret it had is
+    /// where the emoji goes (GEL-181).
+    #[test]
+    fn the_caret_is_kept_while_the_field_has_no_keyboard() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let mut harness = composer(&state, &members);
+        state.borrow_mut().focus = true;
+        harness.run_steps(3);
+        harness.event(egui::Event::Text("ab".into()));
+        harness.run_steps(2);
+        harness.key_press(egui::Key::ArrowLeft);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "ab");
+        let field = harness
+            .ctx
+            .memory(|m| m.focused())
+            .expect("the draft has the keyboard");
+        harness.ctx.memory_mut(|m| m.surrender_focus(field));
+        harness.run_steps(2);
+        assert_eq!(harness.ctx.memory(|m| m.focused()), None);
+        state.borrow_mut().insert("😀", false);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "a😀b");
     }
 
     const AS_FILE: &str = "Als Textdatei anhängen";

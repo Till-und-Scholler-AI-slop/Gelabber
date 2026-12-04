@@ -7,6 +7,16 @@ const clipboard = vi.hoisted(() => ({
   copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true),
 }));
 vi.mock("../servers/clipboard.ts", () => clipboard);
+const sent = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("../api/client.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client.ts")>()),
+  api: sent.api,
+}));
+// Every emoji counts as drawable: the real check depends on the machine's fonts.
+vi.mock("./emojiSupport.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./emojiSupport.ts")>()),
+  useMissingEmoji: () => new Set<string>(),
+}));
 // The picture of a preview loads from `data:` here, which the wire check
 // keeps out (only `/api/previews/…`, proxied to no API in these tests);
 // that check has its own tests (messages/previews.test.ts).
@@ -16,6 +26,11 @@ vi.mock("../messages/types.ts", async (original) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import {
+  bindEmojiUsageAccount,
+  resetEmojiUsageForTests,
+  useEmojiUsage,
+} from "../messages/emojiUsage.ts";
 import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
 import { resetEditDrafts } from "./editDrafts.ts";
@@ -53,12 +68,12 @@ beforeEach(() => {
   });
 });
 
-async function renderRow() {
+async function renderRow(shown: Message = message) {
   const onDelete = vi.fn();
   const screen = await render(
     <QueryClientProvider client={new QueryClient()}>
       <MessageRow
-        message={message}
+        message={shown}
         continued={false}
         mine
         canSend
@@ -250,6 +265,73 @@ describe("a row that cannot be drawn", () => {
     );
     await expect.element(screen.getByText("Wieder da")).toBeVisible();
     await expect.element(screen.getByText(notice)).not.toBeInTheDocument();
+  });
+});
+
+describe("reactions (GEL-181)", () => {
+  beforeEach(() => {
+    sent.api.mockReset();
+    // A request that stays open.
+    sent.api.mockImplementation(() => new Promise(() => {}));
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u1");
+  });
+
+  it("a reaction that is added counts as a use", async () => {
+    const { more, menu } = await renderRow();
+    await userEvent.click(more);
+    await userEvent.click(
+      menu.getByRole("menuitem", { name: "Mit 👍 reagieren" }),
+    );
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][0]).toMatch(/\/reactions\/%F0%9F%91%8D$/);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "PUT" });
+    expect(useEmojiUsage.getState().usage["👍"]).toMatchObject({
+      insert: 0,
+      reaction: 1,
+    });
+  });
+
+  it("a reaction taken back does not count", async () => {
+    const { screen } = await renderRow({
+      ...message,
+      reactions: [{ emoji: "🎉", user_ids: ["u1"] }],
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^🎉/ }));
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "DELETE" });
+    expect(useEmojiUsage.getState().usage).toEqual({});
+  });
+
+  it("Shift+click in the reaction picker keeps it open", async () => {
+    sent.api.mockImplementation(async () => ({
+      ...message,
+      reactions: [{ emoji: "😀", user_ids: ["u1"] }],
+    }));
+    const { screen } = await renderRow();
+    const add = screen.getByRole("button", { name: "Reaktion hinzufügen" });
+    await userEvent.click(add);
+    const dialog = page.getByRole("dialog", { name: "Reaktion auswählen" });
+    await expect
+      .element(dialog.getByRole("searchbox", { name: "Emoji suchen" }))
+      .toBeVisible();
+    await userEvent.click(
+      dialog.getByRole("button", { name: "grinsendes Gesicht", exact: true }),
+      { modifiers: ["Shift"] },
+    );
+    await expect.element(dialog).toBeVisible();
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    // The row takes the next reaction once the first one is answered.
+    await expect.element(add).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(
+      dialog.getByRole("button", {
+        name: "grinsendes Gesicht mit großen Augen",
+        exact: true,
+      }),
+    );
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(sent.api).toHaveBeenCalledTimes(2);
   });
 });
 

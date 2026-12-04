@@ -17,6 +17,7 @@ import {
 } from "react";
 import { setReplyTarget, useReplyTarget } from "../messages/replyTarget.ts";
 import { useChatDraft } from "../messages/drafts.ts";
+import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
@@ -701,8 +702,9 @@ export function Composer({
       >
         {emojiOpen ? (
           <EmojiPickerLoader
-            onSelect={(emoji) => {
-              setEmojiOpen(false);
+            onSelect={(emoji, keepOpen) => {
+              if (!keepOpen) setEmojiOpen(false);
+              recordEmojiUse(emoji, "insert");
               insertText(emoji);
             }}
           />

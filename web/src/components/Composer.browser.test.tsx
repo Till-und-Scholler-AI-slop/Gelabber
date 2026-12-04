@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const sent = vi.hoisted(() => ({ mutate: vi.fn() }));
@@ -11,9 +11,16 @@ vi.mock("../messages/queries.ts", async (importOriginal) => ({
 vi.mock("../gifs/queries.ts", () => ({
   useGifStatus: () => ({ data: { enabled: false } }),
 }));
+// The real check measures this machine's emoji font.
+vi.mock("./emojiSupport.ts", () => ({ useMissingEmoji: () => new Set() }));
 
 import { createRef } from "react";
 import { useSession } from "../auth/store.ts";
+import {
+  bindEmojiUsageAccount,
+  resetEmojiUsageForTests,
+  useEmojiUsage,
+} from "../messages/emojiUsage.ts";
 import { altTextOf } from "../messages/altText.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
@@ -392,6 +399,66 @@ describe("composer height (GEL-143)", () => {
     const element = field.element() as HTMLTextAreaElement;
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}Zeile".repeat(20));
     expect(height(element)).toBe(160);
+  });
+});
+
+describe("emoji picker (GEL-181)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u1");
+  });
+
+  const dialog = page.getByRole("dialog", { name: "Emoji einfügen" });
+  const emoji = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+
+  async function openPicker(screen: Awaited<ReturnType<typeof render>>) {
+    await userEvent.click(
+      screen.getByRole("button", { name: "Emoji einfügen" }),
+    );
+    await expect
+      .element(page.getByRole("searchbox", { name: "Emoji suchen" }))
+      .toBeVisible();
+  }
+
+  it("Shift+click keeps the picker open and each emoji lands at the caret", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("ab{ArrowLeft}");
+    await openPicker(screen);
+    await userEvent.click(emoji("grinsendes Gesicht"), {
+      modifiers: ["Shift"],
+    });
+    await frames();
+    await userEvent.click(emoji("grinsendes Gesicht mit großen Augen"), {
+      modifiers: ["Shift"],
+    });
+    await expect.element(dialog).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(field).toHaveValue("a😀😃b");
+  });
+
+  it("a plain pick closes the picker and counts as an insert", async () => {
+    const { screen, field } = await renderComposer();
+    await openPicker(screen);
+    await userEvent.click(emoji("grinsendes Gesicht"));
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(field).toHaveValue("😀");
+    expect(useEmojiUsage.getState().usage["😀"]).toMatchObject({
+      insert: 1,
+      reaction: 0,
+    });
+  });
+
+  it("Esc closes the picker without inserting", async () => {
+    const { screen, field } = await renderComposer();
+    await openPicker(screen);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(field).toHaveValue("");
+    expect(useEmojiUsage.getState().usage).toEqual({});
   });
 });
 
