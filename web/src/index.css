@@ -878,6 +878,11 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   color: var(--lr-rail);
   box-shadow: 0 0 0 2px var(--lr-rail);
 }
+/* One that appears while the rail is on screen scales in once, as a count
+   does (GEL-508). */
+.server-tile-call.is-fresh {
+  animation: lr-badge-in var(--lr-dur) var(--lr-ease-enter);
+}
 .server-tile-call.is-own {
   background: var(--lr-online);
 }
@@ -922,16 +927,21 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .server-tile-tip span {
   color: var(--lr-muted);
   font: var(--lr-type-meta);
+  /* A long channel name without a break wraps inside the 260px box
+     (GEL-508), as the server name does. */
+  overflow-wrap: anywhere;
 }
 /* A call: the speaker or the LIVE tag, then who is there, in the text
-   colour; the unread line stays muted, where the click leads is quietest. */
-.server-tile-tip .server-tile-tip-call {
+   colour; the unread line stays muted, where the click leads is quietest.
+   The same lines head a server's menu on a touch screen. */
+:is(.server-tile-tip, .shell-row-menu-intro) .server-tile-tip-call {
   display: flex;
   align-items: center;
   gap: 6px;
   color: var(--lr-text);
 }
-.server-tile-tip .server-tile-tip-call > span:last-child {
+.server-tile-tip-call > span:last-child {
+  min-width: 0;
   color: inherit;
 }
 .server-tile-tip-call > svg {
@@ -1259,7 +1269,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   }
 }
 .channel-row-live,
-.server-tile-tip .server-tile-tip-live {
+.server-tile-tip-call .server-tile-tip-live {
   margin-left: auto;
   flex-shrink: 0;
   padding: 1px 5px;
@@ -1271,7 +1281,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   letter-spacing: 0.4px;
   text-transform: uppercase;
 }
-.server-tile-tip .server-tile-tip-live {
+.server-tile-tip-call .server-tile-tip-live {
   margin-left: 0;
   line-height: 1.4;
 }
