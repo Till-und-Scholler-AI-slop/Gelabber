@@ -110,6 +110,12 @@ export const chat = defineCatalog(
     "composer.notAttached": "Nicht angehängt: {names}. {reason}",
     // A pasted picture without a file name.
     "composer.pastedImageName": "Bild-{stamp}",
+    // A text over the limit goes as message.txt (GEL-185).
+    "composer.attachAsTextFile": "Als Textdatei anhängen",
+    "composer.pasteTooLong":
+      "Der eingefügte Text ist zu lang für eine Nachricht.",
+    "composer.pasteAnyway": "Trotzdem einfügen",
+    "composer.draftTooLong": "Der Text ist zu lang für eine Nachricht.",
 
     // Sending.
     "send.running":
@@ -389,6 +395,10 @@ export const chat = defineCatalog(
     },
     "composer.notAttached": "Not attached: {names}. {reason}",
     "composer.pastedImageName": "Image-{stamp}",
+    "composer.attachAsTextFile": "Attach as text file",
+    "composer.pasteTooLong": "The pasted text is too long for one message.",
+    "composer.pasteAnyway": "Paste anyway",
+    "composer.draftTooLong": "The text is too long for one message.",
 
     "send.running": "This send is already running or no longer exists.",
     "send.uncertain":
