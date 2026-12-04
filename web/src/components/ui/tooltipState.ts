@@ -21,15 +21,25 @@ export function tooltipHost<E>(
  * Esc while a tooltip shows: it goes in any case (true). Shown for the
  * keyboard focus, putting it away is all the press does, as in the server
  * rail; under a resting pointer the press goes on to what it does anyway,
- * such as "als gelesen markieren".
+ * such as "als gelesen markieren". In a modal dialog (`modal`) the press
+ * goes on as well: Esc closes the dialog, and the tooltip goes with it.
+ * The phone's navigation drawer shows one on every rail control the focus
+ * reaches, and Esc closes it from there too (GEL-524).
  */
 export function tooltipEscape(
   event: { key: string; defaultPrevented: boolean; preventDefault(): void },
   keyboard: boolean,
+  modal: boolean,
 ): boolean {
   if (event.key !== "Escape") return false;
-  if (keyboard && !event.defaultPrevented) event.preventDefault();
+  if (keyboard && !modal && !event.defaultPrevented) event.preventDefault();
   return true;
+}
+
+/** Whether the element a key was pressed on sits in an open modal dialog,
+ * which Esc closes (tooltipEscape). */
+export function inModalDialog(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("dialog:modal") !== null;
 }
 
 // The tooltip on the page, by the function that puts it away.

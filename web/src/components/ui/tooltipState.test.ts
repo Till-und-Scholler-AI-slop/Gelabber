@@ -46,25 +46,33 @@ function escape(key = "Escape", defaultPrevented = false) {
 describe("tooltipEscape", () => {
   it("uses up the Esc of a tooltip shown for the keyboard focus", () => {
     const event = escape();
-    expect(tooltipEscape(event, true)).toBe(true);
+    expect(tooltipEscape(event, true, false)).toBe(true);
     expect(event.preventDefault).toHaveBeenCalledOnce();
   });
 
   it("lets the Esc under a resting pointer go on (als gelesen markieren)", () => {
     const event = escape();
-    expect(tooltipEscape(event, false)).toBe(true);
+    expect(tooltipEscape(event, false, false)).toBe(true);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  // GEL-524: the phone's navigation drawer closes on Esc from a rail
+  // control, whose tooltip the focus shows.
+  it("lets the Esc go on to close the modal dialog the focus is in", () => {
+    const event = escape();
+    expect(tooltipEscape(event, true, true)).toBe(true);
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
 
   it("goes along with an Esc a popover already took", () => {
     const event = escape("Escape", true);
-    expect(tooltipEscape(event, true)).toBe(true);
+    expect(tooltipEscape(event, true, false)).toBe(true);
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
 
   it("stays for other keys", () => {
     const event = escape("m");
-    expect(tooltipEscape(event, true)).toBe(false);
+    expect(tooltipEscape(event, true, false)).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
 });

@@ -14,6 +14,7 @@ import { pageZoom } from "../../interface/zoom.ts";
 import { TIP_GRACE_MS, TIP_WARM_MS, tipDelay } from "../tooltipTiming.ts";
 import {
   claimTooltip,
+  inModalDialog,
   releaseTooltip,
   tooltipEscape,
   tooltipHost,
@@ -84,7 +85,8 @@ export function useTooltip({
     if (!visible) return;
     showing += 1;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (tooltipEscape(event, byKeyboard)) hideNow();
+      if (tooltipEscape(event, byKeyboard, inModalDialog(event.target)))
+        hideNow();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
