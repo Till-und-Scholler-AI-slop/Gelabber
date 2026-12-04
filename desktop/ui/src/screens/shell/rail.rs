@@ -1831,6 +1831,47 @@ mod tests {
         assert_eq!(pixel(&mut h), theme.c.online, "the own call's green");
     }
 
+    /// A marker that comes while the rail is on screen grows in once, as a
+    /// count does (GEL-508): faint as it appears, whole a moment later. One
+    /// that came with the server's first snapshot stands at once (above).
+    #[test]
+    fn a_new_call_marker_grows_in() {
+        let _config = TempConfig::new("rail-marker-grows");
+        let api = FakeApi::with_gateway(true, |method, path, _| two_servers(method, path));
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut h, "the other server's topic", |_| {
+            api.gateway.subscribed(EVENING, None)
+        });
+        // The rail knows the server is quiet.
+        let evening: uuid::Uuid = EVENING.parse().expect("uuid");
+        api.gateway.push(roster(json!([])));
+        crate::app::testkit::wait_until(&mut h, "the quiet roster", |h| {
+            h.state_mut()
+                .app()
+                .expect("the app")
+                .client()
+                .with_state(|s| s.voice.contains_key(&evening))
+        });
+        let tile = tile_rect(&h, "Spieleabend").expect("tile");
+        let on_marker = egui::pos2(tile.right() - 4.5, tile.top() + 11.0);
+        let pixel = |h: &mut Harness<'_>| {
+            let image = h.render().expect("render");
+            let [r, g, b, _] = image.get_pixel(on_marker.x as u32, on_marker.y as u32).0;
+            egui::Color32::from_rgb(r, g, b)
+        };
+        let theme = crate::theme::Theme::dark();
+
+        api.gateway.push(roster(json!([{"u": MIRA, "c": KINO}])));
+        wait_for(&mut h, "the call on the tile", |h| {
+            about(h, "Spieleabend").is_some_and(|a| a.starts_with("Kino: Mira. "))
+        });
+        let appearing = pixel(&mut h);
+        assert_ne!(appearing, theme.c.muted, "not grown yet");
+        // `--lr-dur` is 180ms; a step is 1/60s.
+        h.run_steps(15);
+        assert_eq!(pixel(&mut h), theme.c.muted, "grown in");
+    }
+
     /// A focused tile's ring goes under its count, whose rail-coloured ring
     /// cuts it, as on the web (GEL-173).
     #[test]

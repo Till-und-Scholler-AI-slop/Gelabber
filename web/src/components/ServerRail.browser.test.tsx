@@ -436,7 +436,10 @@ describe("a server tile on the rail", () => {
       { u: "bo", c: "sofa", s: true, ls: 1 },
     ]);
     await mount(
-      <ServerList servers={[wohnzimmer, lesekreis]} activeId={undefined} />,
+      <ServerList
+        servers={[wohnzimmer, lesekreis, spieleabend]}
+        activeId={undefined}
+      />,
     );
     await expect.poll(() => marker("Wohnzimmer")).toBe("live");
     await userEvent.click(tile("Wohnzimmer")!, { button: "right" });
@@ -451,6 +454,17 @@ describe("a server tile on the rail", () => {
         ].map((line) => line.textContent),
       )
       .toEqual(["LiveBo ist live in Sofa, mit Ada"]);
+
+    // While the names are not read yet, the marker's label stands in.
+    applyVoiceSnap(spieleabend.id, [{ u: "cy", c: "kino" }]);
+    await expect.poll(() => marker("Spieleabend")).toBe("voice");
+    await userEvent.click(tile("Spieleabend")!, { button: "right" });
+    await expect
+      .poll(() => menu(spieleabend.id)?.querySelector(".menu-intro"))
+      .not.toBeNull();
+    expect(
+      menu(spieleabend.id)?.querySelector(".menu-intro")?.textContent,
+    ).toBe("Im Sprachkanal");
 
     // A quiet server's menu has nothing above its entries.
     await userEvent.click(tile("Lesekreis")!, { button: "right" });
@@ -644,6 +658,54 @@ describe("the rail's own buttons", () => {
     expect(tipLines()).toEqual([]);
     vi.runAllTimers();
     await vi.waitFor(() => expect(tipLines()).toEqual(["Server hinzufügen"]));
+    // Once one is up, the next shows at once.
+    await userEvent.hover(screen.getByRole("link", { name: "Entdecken" }));
+    expect(tipLines()).toEqual(["Entdecken"]);
+  });
+
+  /** How many tooltips the rail shows. */
+  const tips = () => document.querySelectorAll(".server-tile-tip").length;
+
+  it("take over from a server's tooltip at once, one at a time", async () => {
+    fixture.servers = [wohnzimmer];
+    const screen = await mount(
+      <ServerRail activeId={undefined} dmActive={false} />,
+    );
+    await expect.poll(() => tile("Wohnzimmer")).not.toBeNull();
+    await userEvent.hover(screen.getByRole("button", { name: "davor" }));
+    await expect.poll(() => tipLines()).toEqual([]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await userEvent.hover(tile("Wohnzimmer")!);
+    vi.runAllTimers();
+    await vi.waitFor(() => expect(tipLines()[0]).toBe("Wohnzimmer"));
+    // From the last tile down to "Server hinzufügen": the tooltip moves.
+    await userEvent.hover(
+      screen.getByRole("button", { name: "Server hinzufügen" }),
+    );
+    expect(tipLines()).toEqual(["Server hinzufügen"]);
+    expect(tips()).toBe(1);
+  });
+
+  it("show one at a time while the focus moves along the rail", async () => {
+    fixture.servers = [wohnzimmer];
+    const screen = await mount(
+      <ServerRail activeId={undefined} dmActive={false} />,
+    );
+    await expect.poll(() => tile("Wohnzimmer")).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "davor" }));
+    await expect.poll(() => tipLines()).toEqual([]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await userEvent.keyboard("{Tab}");
+    expect(tipLines()).toEqual(["Direktnachrichten"]);
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Wohnzimmer",
+    );
+    expect(tipLines()[0]).toBe("Wohnzimmer");
+    expect(tips()).toBe(1);
+    await userEvent.keyboard("{Tab}");
+    expect(tipLines()).toEqual(["Server hinzufügen"]);
+    expect(tips()).toBe(1);
   });
 });
 

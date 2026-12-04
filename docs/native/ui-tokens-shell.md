@@ -407,7 +407,7 @@ count keeps the lower one.
 | Muted server | faded with the tile (opacity 0.6) |
 | Blocked server | none |
 | Accessible text | in the tile's description: the call lines and the target sentence; the marker's own label (`Im Sprachkanal`, `Live im Sprachkanal`) only while the lines are not known yet (the server's names not read); `Du bist hier im Sprachkanal` always for the own call (GEL-508) |
-| Touch (web) | no tooltip: the call lines (as in the tooltip, `--lr-type-meta`, wrapping anywhere) head the tile's menu, over a 1px `--lr-border` rule, padding 4px 10px 8px (`RowMenu` `intro`, `.shell-row-menu-intro`) (GEL-508) |
+| Touch (web) | no tooltip: the call lines (as in the tooltip, `--lr-type-meta`, wrapping anywhere), or the marker's label while they are not known yet, head the tile's menu, over a 1px `--lr-border` rule, padding 4px 10px 8px (`RowMenu` `intro`, `.shell-row-menu-intro`) (GEL-508) |
 | Ink contrast over the built-in themes | muted vs rail ≥ 4.5:1, online vs rail ≥ 3.7:1, on-live vs live ≥ 4.7:1 |
 
 The keyboard focus ring is drawn under the marker and the count: their rail-coloured rings
@@ -449,7 +449,7 @@ started.
 | More calls (optional) | `"+1 weiterer Sprachkanal"`, muted |
 | Unread line (optional) | `--lr-type-meta`, `--lr-muted`; text: `"<n> Erwähnung"` (n=1) / `"<n> Erwähnungen"` / `"Mehr als 99 Erwähnungen"`; else `"Ungelesene Nachrichten"`; else `"Stummgeschaltet"`; else none |
 | Target line (last) | where a click leads, the quietest line, short as it shows on every hover (GEL-508): `--lr-type-meta` in `--lr-subtle`; `"→ Übersicht"`, `"→ #allgemein"`, `"→ Sprachkanal Kino"`, `"→ Zuletzt geöffneter Kanal"`. The tile's description keeps the sentence: `"Öffnet die Übersicht"`, `"Öffnet #allgemein"`, `"Öffnet den Sprachkanal Kino"`, `"Öffnet den zuletzt geöffneten Kanal"` |
-| Timing | first hover waits 200ms; leaving keeps it 80ms; next tile within 400ms shows at once and the tip just moves |
+| Timing | first hover waits 200ms; leaving keeps it 80ms; next tile within 400ms shows at once and the tip just moves. On the web this holds along the whole rail, from the DM button through the servers to `Entdecken`: one tooltip at a time, the one before goes as the next comes (GEL-508) |
 | Enter animation | opacity 0→1, translateX 8→12px, 120ms ease-enter |
 | Name-only controls (web) | the DM button, `Server hinzufügen` and `Entdecken` show their name in this tooltip (line 1 only), with the same timing and Escape; no browser `title` on the rail (GEL-508). The last two share one, so moving between them does not wait again |
 
