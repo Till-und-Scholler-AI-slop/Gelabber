@@ -60,8 +60,11 @@ function Workspace({
   members = true,
   narrow = false,
   kino = false,
+  compact = false,
 }: {
   members?: boolean;
+  /** As VoiceRoom.tsx: a stage header of 640 or less. */
+  compact?: boolean;
   /** The stage starts in Kino. */
   kino?: boolean;
   /** A window whose channel list and member list are drawers. */
@@ -86,7 +89,9 @@ function Workspace({
             channelName="Lobby"
             stage={(toggle) => (
               <>
-                <header className="lr-channel-header">
+                <header
+                  className={`lr-channel-header${compact ? " is-compact" : ""}`}
+                >
                   <h1>Lobby</h1>
                   <span className="lr-channel-header-spacer" />
                   {toggle}
@@ -131,7 +136,7 @@ function Workspace({
 }
 
 const toggle = () => page.getByRole("button", { name: "Chat", exact: true });
-const chat = () => page.getByRole("complementary", { name: "Chat von Lobby" });
+const chat = () => page.getByRole("complementary", { name: "Chat in Lobby" });
 const widthOf = (element: Element) => element.getBoundingClientRect().width;
 const memberList = () =>
   page.getByRole("complementary", { name: "Mitglieder" });
@@ -189,6 +194,10 @@ describe("the chat of a voice channel (GEL-211)", () => {
     const stage = screen.container.querySelector(".voice-channel-stage")!;
     expect(widthOf(stage)).toBeGreaterThanOrEqual(STAGE_MIN);
     expect(widthOf(chat().element())).toBeGreaterThanOrEqual(CHAT_MIN);
+    // It could grow by a few pixels only: no edge to drag (GEL-512).
+    expect(
+      page.getByRole("separator", { name: "Breite des Chats" }).query(),
+    ).toBeNull();
     // Side by side: the chat starts where the stage ends.
     expect(
       chat().element().getBoundingClientRect().left,
@@ -200,6 +209,28 @@ describe("the chat of a voice channel (GEL-211)", () => {
     ].map((seat) => seat.getBoundingClientRect());
     expect(second.top).toBe(first.top);
     expect(third.top).toBeGreaterThan(first.top);
+  });
+
+  // Design review F18 (GEL-512): where the members button reads
+  // "Mitglieder 5", the Chat button says its word too.
+  it("says Chat beside its icon where the members button shows its label", async () => {
+    await page.viewport(1000, 800);
+    const screen = await render(<Workspace />);
+    const label = () =>
+      screen.container.querySelector(".voice-chat-toggle-label")!;
+    expect(label().textContent).toBe("Chat");
+    expect(getComputedStyle(label()).display).not.toBe("none");
+    await page.viewport(1280, 800);
+    await expect.poll(() => getComputedStyle(label()).display).toBe("none");
+    await page.viewport(800, 800);
+    await expect.poll(() => getComputedStyle(label()).display).toBe("none");
+  });
+
+  it("stays an icon in a compact stage header", async () => {
+    await page.viewport(1000, 800);
+    const screen = await render(<Workspace compact />);
+    const label = screen.container.querySelector(".voice-chat-toggle-label")!;
+    expect(getComputedStyle(label).display).toBe("none");
   });
 
   it("is titled Chat beside the stage", async () => {
@@ -293,7 +324,7 @@ describe("the chat of a voice channel (GEL-211)", () => {
   });
 
   it("closes from its edge and hands the focus to the button", async () => {
-    await render(<Workspace />);
+    await render(<Workspace members={false} />);
     await userEvent.click(toggle());
     page.getByRole("separator", { name: "Breite des Chats" }).element().focus();
     await userEvent.keyboard("{Enter}");
@@ -317,7 +348,7 @@ describe("the chat of a voice channel (GEL-211)", () => {
     // Only the tooltip is left to describe it.
     await expect
       .element(toggle())
-      .toHaveAccessibleDescription("Chat ausblenden (C)");
+      .toHaveAccessibleDescription("Chat schließen (C)");
     await expect
       .element(
         page.getByRole("img", { name: "2 ungelesene Benachrichtigungen" }),
@@ -419,7 +450,26 @@ describe("the chat of a voice channel (GEL-211)", () => {
     await expect.element(toggle()).toBeVisible();
     showPreview("Wer kommt mit?", "other");
     await expect.element(toggle()).toBeVisible();
-    expect(document.querySelector(".voice-chat-preview")).toBeNull();
+    expect(
+      document.querySelector(".voice-chat-preview .ui-message-toast"),
+    ).toBeNull();
+  });
+
+  // Design review F14: a live region that comes with its content is often
+  // not announced; this one is on the page before the first card.
+  it("has the preview's live region before any message", async () => {
+    await render(<Workspace />);
+    await expect.element(toggle()).toBeVisible();
+    const region = document.querySelector(".voice-chat-preview");
+    expect(region?.getAttribute("aria-live")).toBe("polite");
+    expect(region?.children).toHaveLength(0);
+    showPreview("Wer kommt mit?");
+    await expect
+      .element(
+        page.getByRole("button", { name: "Chat öffnen: Ada: Wer kommt mit?" }),
+      )
+      .toBeVisible();
+    expect(document.querySelector(".voice-chat-preview")).toBe(region);
   });
 
   it("opens when a toast or a notification asked for it", async () => {

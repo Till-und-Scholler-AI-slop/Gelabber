@@ -5,6 +5,10 @@ use std::os::raw::{c_char, c_int, c_void};
 
 pub const GM_ABI_VERSION: u32 = 11;
 
+/// `GM_ERROR_NO_AUDIO_DEVICE`: gm_last_error() after gm_engine_new when the
+/// platform's audio device module cannot start.
+pub const GM_ERROR_NO_AUDIO_DEVICE: &str = "no audio device could be opened";
+
 #[repr(C)]
 pub struct gm_video_frame {
     pub width: c_int,

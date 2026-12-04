@@ -413,15 +413,14 @@ export function MessagePane({
   const fetchNextPage = query.fetchNextPage;
   const hasNextPage = query.hasNextPage;
   const isFetchingNextPage = query.isFetchingNextPage;
+  // Not while the history is read: an older page would cancel a read again
+  // of the loaded pages (a gap, a reconnect), whose newest rows then stay
+  // stale. The list asks once that read ended (GEL-507).
+  const reading = query.isFetching;
   const onLoadOlder = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage && !query.isFetchNextPageError)
+    if (hasNextPage && !reading && !query.isFetchNextPageError)
       void fetchNextPage();
-  }, [
-    hasNextPage,
-    isFetchingNextPage,
-    fetchNextPage,
-    query.isFetchNextPageError,
-  ]);
+  }, [hasNextPage, reading, fetchNextPage, query.isFetchNextPageError]);
   const muteNow = useMuteClock();
   const muted = isMuted(readRow, muteNow);
   const mentions = useMemo(
@@ -561,6 +560,7 @@ export function MessagePane({
                     canSend={canSend}
                     hasOlder={Boolean(hasNextPage)}
                     loadingOlder={isFetchingNextPage}
+                    reading={reading}
                     onLoadOlder={onLoadOlder}
                     ready={!query.isPending}
                     loadError={
@@ -674,6 +674,7 @@ export function MessagePane({
             canSend={canSend}
             canSendFiles={canSendFiles}
             mention={voice ? "" : mention}
+            voice={voice}
             author={author}
             attempts={channelAttempts}
             onSent={toLatest}
@@ -698,6 +699,7 @@ export function MessageList({
   canSend,
   hasOlder,
   loadingOlder,
+  reading,
   onLoadOlder,
   ready,
   loadError,
@@ -722,6 +724,8 @@ export function MessageList({
   canSend: boolean;
   hasOlder: boolean;
   loadingOlder: boolean;
+  /** A read of the history is in flight, an older page or not. */
+  reading: boolean;
   onLoadOlder: () => void;
   ready: boolean;
   loadError: "history" | "paging" | null;
@@ -774,6 +778,7 @@ export function MessageList({
       newAfter,
       hasOlder,
       loadingOlder,
+      reading,
       onLoadOlder,
       ready,
       loadError,

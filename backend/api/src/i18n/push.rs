@@ -85,6 +85,15 @@ pub fn new_messages(locale: Locale) -> &'static str {
     }
 }
 
+/// Where a message in a voice channel's chat was written (GEL-511): the
+/// pages say `toast.voiceChat` (web/src/i18n/catalogs/chat.ts), the
+/// desktop app `toast_voice_chat`.
+pub fn voice_chat(locale: Locale, voice: &str) -> String {
+    match locale {
+        Locale::De | Locale::En => format!("Chat in {voice}"),
+    }
+}
+
 /// A channel whose name could not be read any more.
 pub fn unnamed_channel(locale: Locale) -> &'static str {
     match locale {

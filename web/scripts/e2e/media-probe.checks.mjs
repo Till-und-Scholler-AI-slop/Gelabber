@@ -717,27 +717,36 @@ test("publication diagnostics correlate only actual RPC outcomes and retain no p
   assert.equal(window.__e2e.sockets[0].pendingMedia.size, 64);
 });
 
-function liveTile(name, { width = 0, paused = true } = {}) {
+function liveTile(
+  name,
+  { width = 0, paused = true, floating = false, caption = true } = {},
+) {
+  const figure = {
+    querySelector: (selector) =>
+      !caption
+        ? null
+        : selector === "figcaption"
+          ? { classList: { contains: (c) => c === "voice-live-caption" } }
+          : selector === ".voice-live-caption-name"
+            ? { textContent: ` ${name} ` }
+            : null,
+  };
   return {
     readyState: width ? 4 : 0,
     videoWidth: width,
     videoHeight: (width * 9) / 16,
     paused,
-    closest: () => ({
-      querySelector: (selector) =>
-        selector === "figcaption"
-          ? { classList: { contains: (c) => c === "voice-live-caption" } }
-          : selector === ".voice-live-caption-name"
-            ? { textContent: ` ${name} ` }
-            : null,
-    }),
+    closest: (selector) =>
+      selector === "figure"
+        ? figure
+        : selector === ".live-float" && floating
+          ? {}
+          : null,
   };
 }
 
-test("a named Live is measured on its own tile, not on an unwatched tile drawn before it", async () => {
-  // GEL-36: after the lease outage A's Live came back next to B's; the
-  // unwatched tile (paused, no picture) came first in the DOM.
-  const state = {
+function probeState() {
+  return {
     peers: [],
     mediaElements: new Set(),
     incomingTracks: [],
@@ -747,13 +756,13 @@ test("a named Live is measured on its own tile, not on an unwatched tile drawn b
     captures: [],
     renderedVideos: new WeakMap(),
   };
-  const context = createContext({
+}
+
+function pageWith(state, videos) {
+  return createContext({
     window: { __e2e: state },
     document: {
-      querySelectorAll: () => [
-        liveTile("E2E A"),
-        liveTile("E2E B", { width: 320, paused: false }),
-      ],
+      querySelectorAll: () => videos,
       createElement: () => ({
         getContext: () => ({
           drawImage() {},
@@ -762,6 +771,16 @@ test("a named Live is measured on its own tile, not on an unwatched tile drawn b
       }),
     },
   });
+}
+
+test("a named Live is measured on its own tile, not on an unwatched tile drawn before it", async () => {
+  // GEL-36: after the lease outage A's Live came back next to B's; the
+  // unwatched tile (paused, no picture) came first in the DOM.
+  const state = probeState();
+  const context = pageWith(state, [
+    liveTile("E2E A"),
+    liveTile("E2E B", { width: 320, paused: false }),
+  ]);
   const read = () => runInContext(`(${sample.toString()})()`, context);
   const unnamed = await read();
   assert.deepEqual(
@@ -781,6 +800,33 @@ test("a named Live is measured on its own tile, not on an unwatched tile drawn b
   assert.ok(!JSON.stringify(named.videos).includes("E2E"));
   state.expectedLiveName = "E2E C";
   assert.equal(measuredVideo(await read(), "live", "E2E C"), undefined);
+});
+
+test("a Live in the floating view is told apart from the stage's, with or without its caption (GEL-147)", async () => {
+  // Off the call's page the watched Live plays in the floating view; a
+  // scenario that checks the stage of another channel must see it there,
+  // also in the narrow layout, whose docked view has no caption.
+  const { videos } = await runInContext(
+    `(${sample.toString()})()`,
+    pageWith(probeState(), [
+      liveTile("E2E A", { width: 320, paused: false }),
+      liveTile("E2E A", { width: 320, paused: false, floating: true }),
+      liveTile("E2E A", {
+        width: 320,
+        paused: false,
+        floating: true,
+        caption: false,
+      }),
+    ]),
+  );
+  assert.deepEqual(
+    [...videos].map((v) => [v.kind, v.floating]),
+    [
+      ["live", false],
+      ["live", true],
+      ["live", true],
+    ],
+  );
 });
 
 test("a Live's pixels count as changing wherever in the fixture's sweep its first frame fell (GEL-500)", () => {

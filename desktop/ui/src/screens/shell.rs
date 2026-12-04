@@ -432,7 +432,9 @@ fn voice_page(
             let column = Rect::from_min_max(pos2(split, page.top()), page.max);
             let mut main = ui.new_child(UiBuilder::new().max_rect(stage));
             voice::show(&mut main, app, server, channel);
-            edges::chat(ui, split, page.y_range(), width, max, plan);
+            if layout::chat_edge_moves(max) {
+                edges::chat(ui, split, page.y_range(), width, max, plan);
+            }
             let mut side = ui.new_child(UiBuilder::new().max_rect(column));
             side.set_clip_rect(column.intersect(ui.clip_rect()));
             // Beside the stage, the stage's button closes it.

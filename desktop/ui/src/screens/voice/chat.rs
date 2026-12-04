@@ -126,6 +126,12 @@ fn leave(ctx: &egui::Context, next: Option<Uuid>) {
     }
 }
 
+/// Tests: `plan` as if a pass had laid the page out.
+#[cfg(test)]
+pub fn set_planned(ctx: &egui::Context, plan: Plan) {
+    ctx.data_mut(|d| d.insert_temp(plan_id(), plan));
+}
+
 pub fn planned(ctx: &egui::Context) -> Option<Plan> {
     ctx.data(|d| d.get_temp(plan_id()))
 }

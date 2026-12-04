@@ -10,9 +10,10 @@ function probe({ quality, callbacks = true, peers = [] }) {
     videoWidth: 0,
     videoHeight: 0,
     paused: false,
-    closest: () => ({
-      querySelector: () => ({ textContent: "fixture — Live" }),
-    }),
+    closest: (selector) =>
+      selector === "figure"
+        ? { querySelector: () => ({ textContent: "fixture — Live" }) }
+        : null,
     getVideoPlaybackQuality: () => ({ totalVideoFrames: quality }),
     ...(callbacks
       ? {

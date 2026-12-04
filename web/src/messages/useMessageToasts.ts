@@ -304,7 +304,18 @@ export function createMessageNotices(
     if (!decision.toast && !decision.desktop && !sound) return;
     if (sound) cue();
     if (!decision.toast && !decision.desktop) return;
-    const label = channelLabel(client, userId, generation, event, dm);
+    // Two servers may each have an #allgemein: the popup and the
+    // notification say which one, in the same order (GEL-201, GEL-514).
+    // A DM's author names it. Each part is cut on its own, so a long
+    // channel name leaves the server in a notification's title; the
+    // popup's one line may still clip both long names.
+    const server = dm
+      ? undefined
+      : serverName(client, userId, generation, event);
+    const where = channelLabel(client, userId, generation, event, dm);
+    const label = server
+      ? `${titlePart(where)} · ${titlePart(server)}`
+      : titlePart(where);
     const preview = previewText(
       readableMentions(
         plainText(message.content),
@@ -342,11 +353,6 @@ export function createMessageNotices(
     }
     const missed = memory.missed.get(channelId) ?? 0;
     memory.missed.delete(channelId);
-    // Two servers may each have an #allgemein: the notification, read away
-    // from the app, says which one (GEL-201). A DM's author names it.
-    const server = dm
-      ? undefined
-      : serverName(client, userId, generation, event);
     void deps
       .notify(
         {
@@ -358,11 +364,7 @@ export function createMessageNotices(
             {
               author: message.author.name,
               mentioned,
-              // Each part cut on its own: the server, added last, still
-              // shows where the system clips a long title (GEL-201).
-              label: server
-                ? `${titlePart(label)} · ${titlePart(server)}`
-                : titlePart(label),
+              label,
               preview,
             },
           ),

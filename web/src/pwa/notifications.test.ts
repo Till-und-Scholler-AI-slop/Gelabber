@@ -106,6 +106,7 @@ describe("message notifications", () => {
         // `renotify` it would do so without a sound.
         renotify: true,
         icon: "/icons/icon-192.png",
+        badge: "/icons/badge-96.png",
         data: {
           path: "/s/srv/c/chan",
           user: "user-1",
@@ -130,6 +131,7 @@ describe("message notifications", () => {
         tag: "gelabber:user-1:chan",
         renotify: false,
         icon: "/icons/icon-192.png",
+        badge: "/icons/badge-96.png",
         data: {
           path: "/s/srv/c/chan",
           user: "user-1",
@@ -582,6 +584,27 @@ describe("what a message's notification says and shows", () => {
     expect(await shownIcon(3)).toBe("/icons/icon-192.png");
     picture({ bytes: new Uint8Array(256 * 1024 + 1), type: "image/png" });
     expect(await shownIcon(4)).toBe("/icons/icon-192.png");
+  });
+
+  // GEL-514: a slow picture holds the notification back 400 ms at most.
+  it("waits 400 ms for a slow picture, then shows the app's icon", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    pageApi();
+    const { active } = screen();
+    const load = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", load);
+    const showing = showMessageNotification(
+      { ...message, icon: AVATAR },
+      vi.fn(),
+    );
+    await vi.advanceTimersByTimeAsync(399);
+    expect(active.showNotification).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await showing).toBe("worker");
+    expect(load).toHaveBeenCalledOnce();
+    expect(active.showNotification.mock.calls[0][1].icon).toBe(
+      "/icons/icon-192.png",
+    );
   });
 
   it("loads nothing but an uploaded picture of this server", async () => {

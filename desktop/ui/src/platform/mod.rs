@@ -369,6 +369,10 @@ impl Platform {
         let client = app.client().clone();
         let me = client.with_state(|s| s.me().map(|u| u.id));
         self.restore(ctx, me);
+        // A voice channel whose chat is closed is no conversation in front
+        // (GEL-510); set before the claims below go out.
+        let stage = crate::screens::voice::chat::closed_on_page(ctx);
+        client.set_closed_voice_chat(stage);
         if self.front != Some(in_front) {
             self.front = Some(in_front);
             client.set_focused(in_front);
@@ -396,7 +400,7 @@ impl Platform {
                 toasts: p.message_toasts,
                 open_sound: p.open_conversation_sound,
                 flash: p.taskbar_flash,
-                stage: crate::screens::voice::chat::closed_on_page(ctx),
+                stage,
                 stage_preview: p.voice_chat_preview,
                 now_ms: state::now_ms(),
                 server_now: client.http().server_now(),
@@ -409,6 +413,11 @@ impl Platform {
         }
         if let Some(path) = outcome.navigate {
             app.navigate(&path);
+        }
+        // A notice waiting for its sender's picture shows when the wait
+        // ends, hidden in the tray too.
+        if let Some(ms) = outcome.wake_in_ms {
+            ctx.request_repaint_after(Duration::from_millis(ms.unsigned_abs()));
         }
         if outcome.attention {
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
@@ -777,6 +786,45 @@ mod tests {
         assert_eq!(title(true), "• Gelabber");
         assert_eq!(title(false), "Gelabber");
         assert_eq!(title(true), "• Gelabber");
+    }
+
+    /// GEL-510: each pass tells the client which voice channel on the page
+    /// has its chat closed, so its focus claim leaves that channel out.
+    #[test]
+    fn a_closed_voice_chat_reaches_the_focus_claim() {
+        use crate::screens::layout::ChatLayout;
+        use crate::screens::voice::chat::{Plan, set_planned};
+        let _config = paths::testing::TempConfig::new("platform-closed-chat");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), None);
+        let voice = Uuid::new_v4();
+        let mut pass = |shown: bool| {
+            set_planned(
+                &ctx,
+                Plan {
+                    channel: voice,
+                    layout: ChatLayout::Column {
+                        chat: 320.0,
+                        max: 480.0,
+                    },
+                    opening: ChatLayout::Column {
+                        chat: 320.0,
+                        max: 480.0,
+                    },
+                    offered: true,
+                    shown,
+                },
+            );
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(&mut app));
+            });
+            out.textures_delta.clear();
+            client.closed_voice_chat()
+        };
+        assert_eq!(pass(false), Some(voice));
+        assert_eq!(pass(true), None);
     }
 
     /// GEL-204: a direct message while the window is away flashes the taskbar

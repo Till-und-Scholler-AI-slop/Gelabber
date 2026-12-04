@@ -7,12 +7,13 @@ export const notifications = defineCatalog(
   "notifications",
   {
     "alerts.title": "Nachrichten",
-    "alerts.toasts": "Popup bei neuen Nachrichten in anderen Chats",
+    "alerts.toasts": "Popup bei neuen Nachrichten in anderen Unterhaltungen",
     "alerts.voiceChat":
       "Vorschau über der Bühne bei neuen Nachrichten im Chat des Sprachkanals",
     "alerts.desktop":
       "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist",
     "alerts.sound": "Ton bei neuen Nachrichten",
+    "alerts.soundListen": "Anhören",
     "alerts.soundHint":
       "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist.",
     "alerts.soundHintPhone":
@@ -31,6 +32,7 @@ export const notifications = defineCatalog(
     "offer.textAllowed":
       "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist?",
     "offer.accept": "Einschalten",
+    "offer.waiting": "Warte auf den Browser…",
     "offer.dismiss": "Nicht jetzt",
     "offer.on":
       "Benachrichtigungen sind an. Ändern kannst du das unter Einstellungen → Benachrichtigungen.",
@@ -106,11 +108,12 @@ export const notifications = defineCatalog(
   },
   {
     "alerts.title": "Messages",
-    "alerts.toasts": "Pop-up for new messages in other chats",
+    "alerts.toasts": "Pop-up for new messages in other conversations",
     "alerts.voiceChat":
       "Preview over the stage for new messages in the voice channel’s chat",
     "alerts.desktop": "Browser notification when the tab is in the background",
     "alerts.sound": "Sound for new messages",
+    "alerts.soundListen": "Listen",
     "alerts.soundHint":
       "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.",
     "alerts.soundHintPhone":
@@ -129,6 +132,7 @@ export const notifications = defineCatalog(
     "offer.textAllowed":
       "Want Gelabber to tell you about messages while this tab is in the background?",
     "offer.accept": "Turn on",
+    "offer.waiting": "Waiting for the browser…",
     "offer.dismiss": "Not now",
     "offer.on":
       "Notifications are on. You can change this under Settings → Notifications.",

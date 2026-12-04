@@ -368,8 +368,8 @@ crate::strings! {
     members_hide = "Mitgliederliste ausblenden" | "Hide member list";
     // The chat of the voice channel (GEL-211, web `chat.*`; its title
     // and close button are chat's `voice_chat_*`).
-    chat_show = "Chat einblenden (C)" | "Show chat (C)";
-    chat_hide = "Chat ausblenden (C)" | "Hide chat (C)";
+    chat_show = "Chat öffnen (C)" | "Open chat (C)";
+    chat_hide = "Chat schließen (C)" | "Close chat (C)";
     chat_edge_label = "Breite des Chats" | "Chat width";
     chat_preview_mentioned = "hat dich erwähnt" | "mentioned you";
     chat_preview_close = "Vorschau schließen" | "Close preview";
@@ -842,11 +842,10 @@ pub fn live_you_are_live_watchers(watchers: &str) -> String {
     }
 }
 
-/// "Chat von {channel}": the chat's region beside the stage.
+/// "Chat in {channel}": the chat's region beside the stage.
 pub fn chat_region(channel: &str) -> String {
     match get() {
-        Locale::De => format!("Chat von {channel}"),
-        Locale::En => format!("Chat of {channel}"),
+        Locale::De | Locale::En => format!("Chat in {channel}"),
     }
 }
 
