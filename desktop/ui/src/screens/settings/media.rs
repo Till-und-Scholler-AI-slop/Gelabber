@@ -377,7 +377,7 @@ fn toggle(ui: &mut Ui, id: &str, label: &str, on: &mut bool, disabled: bool) -> 
 }
 
 /// A settings-area button: 36px, accent text (settings.css override).
-fn button(ui: &mut Ui, label: &str, ghost: bool, disabled: bool) -> bool {
+pub(super) fn button(ui: &mut Ui, label: &str, ghost: bool, disabled: bool) -> bool {
     let theme = Theme::of(ui.ctx());
     // `size="sm"` padding (12px) at the form's 36px min-height.
     let b = Button::new(label)
