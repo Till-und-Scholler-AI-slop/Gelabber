@@ -581,6 +581,9 @@ jobs:
       GELABBER_LIBWEBRTC_DIR: C:\libwebrtc-package
       # mediasoup-sys (the worker the core's tests call) runs "$PYTHON -m invoke".
       PYTHON: python
+      # Tells the scripts that this run signs with a test certificate: never a
+      # release or its candidate, which stay unsigned (GEL-208).
+      GELABBER_AUTHENTICODE: ${{ inputs.package && !inputs.candidate && inputs.release_tag == '' && 'test' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -675,17 +678,39 @@ jobs:
         timeout-minutes: 15
         run: ./desktop/packaging/native/windows/stage-installer.ps1
 
+      # Trusted on this runner only. A release or its candidate never gets one.
+      - name: Authenticode test certificate
+        id: authenticode
+        if: ${{ !cancelled() && steps.native-stage.outcome == 'success' && !inputs.candidate && inputs.release_tag == '' }}
+        timeout-minutes: 5
+        run: ./desktop/packaging/native/windows/authenticode.ps1 test-certificate
+
+      # Before they are packed: a signature on the setup does not cover them.
+      - name: Sign the app and the uninstaller
+        id: sign-packed
+        if: ${{ !cancelled() && steps.authenticode.outcome == 'success' }}
+        timeout-minutes: 5
+        run: ./desktop/packaging/native/windows/authenticode.ps1 sign "$env:GELABBER_INSTALLER_STAGE\gelabber.exe" "$env:GELABBER_INSTALLER_STAGE\uninstall.exe"
+
       # The native app's installer from its own NSIS script; NSIS of the image.
+      # Unsigned only where nothing is signed: for a release or its candidate.
       - name: Native installer
         id: native-installer
-        if: ${{ !cancelled() && steps.native-stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.native-stage.outcome == 'success' && (steps.sign-packed.outcome == 'success' || inputs.candidate || inputs.release_tag != '') }}
         timeout-minutes: 15
         run: ./desktop/packaging/native/windows/build-installer.ps1
 
-      # The .sha256 the release checks and ships.
+      - name: Sign the setup
+        id: sign-setup
+        if: ${{ !cancelled() && steps.native-installer.outcome == 'success' && steps.sign-packed.outcome == 'success' }}
+        timeout-minutes: 5
+        run: ./desktop/packaging/native/windows/authenticode.ps1 sign gelabber-native-windows-x64-setup.exe
+
+      # The .sha256 the release checks and ships: of the setup as signed, like
+      # the updater signature below.
       - name: Checksum of the setup
         id: native-checksum
-        if: ${{ !cancelled() && steps.native-installer.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.native-installer.outcome == 'success' && (steps.sign-setup.outcome == 'success' || inputs.candidate || inputs.release_tag != '') }}
         timeout-minutes: 5
         run: ./desktop/packaging/native/windows/checksum-installer.ps1
 

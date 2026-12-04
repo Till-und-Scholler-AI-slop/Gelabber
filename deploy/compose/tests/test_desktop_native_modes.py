@@ -7,6 +7,7 @@ that runs succeeds, and holds the result as a table, so an edit to either
 side cannot change what a mode packages, signs or checks without changing
 the table here too.
 """
+import re
 import unittest
 
 from workflow_data import ROOT, load, names
@@ -39,6 +40,8 @@ ALL = frozenset(MODES)
 CI = frozenset(mode for mode, (caller, *_) in MODES.items() if caller == 'ci.yml')
 BUILT = ALL - {'release from prebuilt'}
 PACKAGED = ALL - {'pull request'}
+# Signed with the run's own Authenticode certificate, so never what a release ships.
+TEST_SIGNED = {'push to v*', 'push to main', 'manual run'}
 
 # The table: job -> modes it runs in.
 JOBS = {
@@ -70,6 +73,8 @@ STEPS = {
     ('core-linux', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
     **{('core-windows', step): PACKAGED - {'release from prebuilt'} for step in (
         'Stage the native installer', 'Native installer', 'Checksum of the setup')},
+    **{('core-windows', step): TEST_SIGNED for step in (
+        'Authenticode test certificate', 'Sign the app and the uninstaller', 'Sign the setup')},
     # A candidate's installer is signed once its tag exists (prebuilt).
     ('core-windows', 'Sign the native update'): PACKAGED - {'release from prebuilt', 'release candidate'},
     ('core-windows', 'Native update signature'): PACKAGED - {'release from prebuilt', 'release candidate'},
@@ -114,8 +119,9 @@ def needs_of(job):
     return [needs] if isinstance(needs, str) else needs
 
 
-def runs(mode):
-    """{job id: [names of the steps that run]} for the jobs that run in `mode`."""
+def runs(mode, failing=None):
+    """{job id: [names of the steps that run]} for the jobs that run in `mode`,
+    where the step `failing` fails and all others succeed."""
     workflow = load(WORKFLOW)
     inputs, event = inputs_from(mode)
     results = {}
@@ -144,7 +150,7 @@ def runs(mode):
                 results[job_id] = 'skipped'
                 continue
             results[job_id] = 'success'
-            outcomes, steps = {}, []
+            outcomes, steps, steps_ok = {}, [], True
             for step in job.get('steps', []):
                 def step_lookup(path):
                     parts = path.split('.')
@@ -155,13 +161,17 @@ def runs(mode):
                             return ''
                     return job_lookup(path)
 
-                if condition(step.get('if'), step_lookup):
+                if condition(step.get('if'), step_lookup, steps_ok):
                     steps.append(step['name'])
+                    failed = step['name'] == failing
+                    steps_ok = steps_ok and not failed
                     if 'id' in step:
-                        outcomes[step['id']] = 'success'
+                        outcomes[step['id']] = 'failure' if failed else 'success'
                 elif 'id' in step:
                     outcomes[step['id']] = 'skipped'
             ran[job_id] = steps
+            if not steps_ok:
+                results[job_id] = 'failure'
     return ran
 
 
@@ -190,6 +200,36 @@ class Modes(unittest.TestCase):
             with self.subTest(job=job_id):
                 self.assertNotIn(None, names)
                 self.assertEqual(len(names), len(set(names)))
+
+
+class WindowsSigning(unittest.TestCase):
+    """The order of the Windows installer's steps, each on what the one before
+    it made: a setup whose signing failed is neither tested nor uploaded."""
+    CHAIN = ['Stage the native installer', 'Authenticode test certificate', 'Sign the app and the uninstaller',
+             'Native installer', 'Sign the setup', 'Checksum of the setup', 'Sign the native update',
+             'Upload the native app']
+    # They use the finished setup, and nothing uses them.
+    CHECKS = ['Native update signature', 'Install, update and remove like a user']
+
+    def test_the_steps_run_in_this_order(self):
+        ran = runs('push to v*')['core-windows']
+        self.assertEqual([step for step in ran if step in self.CHAIN], self.CHAIN)
+
+    def test_after_a_failure_nothing_is_made_of_the_setup(self):
+        for index, failing in enumerate(self.CHAIN[:-1]):
+            with self.subTest(failing=failing):
+                ran = runs('push to v*', failing)['core-windows']
+                self.assertIn(failing, ran)
+                later = self.CHAIN[index + 1:] + (self.CHECKS if failing != 'Sign the native update' else self.CHECKS[:1])
+                self.assertEqual([step for step in ran if step in later], [])
+
+    def test_the_scripts_sign_where_the_steps_do(self):
+        value = load(WORKFLOW)['jobs']['core-windows']['env']['GELABBER_AUTHENTICODE']
+        for mode in JOBS['core-windows']:
+            inputs, _ = inputs_from(mode)
+            with self.subTest(mode=mode):
+                self.assertEqual(evaluate(value, lambda path: inputs[path.removeprefix('inputs.')]),
+                                 'test' if mode in TEST_SIGNED else '')
 
 
 class WindowsPackage(unittest.TestCase):
@@ -225,9 +265,9 @@ class WindowsPackage(unittest.TestCase):
             with self.subTest(step=step['name']):
                 self.assertNotRegex(str(step.get('run', '')), r'RUSTFLAGS|MESON_ARGS')
         # Nor do the scripts the job runs (outside comments).
-        called = [ROOT / run.removeprefix('./') for run in (str(step.get('run', '')) for step in steps)
-                  if run.startswith('./desktop/') and run.endswith('.ps1')]
-        self.assertTrue(called)
+        called = {ROOT / script for step in steps
+                  for script in re.findall(r'\./(desktop/\S+\.ps1)\b', str(step.get('run', '')))}
+        self.assertIn('authenticode.ps1', {script.name for script in called})
         for script in called:
             code = '\n'.join(line for line in script.read_text().splitlines() if not line.lstrip().startswith('#'))
             with self.subTest(script=script.name):
