@@ -55,6 +55,7 @@ import {
   ChannelList,
   ChannelRow,
   ParticipantRowView,
+  ServerMenuItems,
 } from "./ChannelSidebar.tsx";
 
 beforeEach(() => {
@@ -376,5 +377,60 @@ describe("sidebar voice participant", () => {
       expect(html).not.toContain("speaking-bars");
       expect(html).not.toContain("is-speaking");
     }
+  });
+});
+
+describe("server menu", () => {
+  const noop = () => {};
+  /** The menu's entries: their text and whether they are red. */
+  const items = (detail: ServerDetail) =>
+    [
+      ...wrap(
+        <ServerMenuItems
+          server={detail}
+          muted={false}
+          onInvite={noop}
+          onNotifications={noop}
+          onCreateChannel={noop}
+          onCreateCategory={noop}
+          onLeave={noop}
+        />,
+      ).matchAll(
+        /<(?:button|a)[^>]*class="shell-menu-item([^"]*)"[^>]*>(.*?)<\/(?:button|a)>/g,
+      ),
+    ].map((match) => ({
+      text: match[2]!.replace(/<[^>]+>/g, ""),
+      danger: match[1]!.includes("is-danger"),
+    }));
+
+  it("ends with Server verlassen, in danger colour, for a member", () => {
+    const entries = items({ ...server, role: "member", permissions: [] });
+    expect(entries.map((entry) => entry.text)).toEqual([
+      "Leute einladen",
+      "Benachrichtigungen…",
+      "Mitglieder",
+      "Server verlassen",
+    ]);
+    expect(entries.map((entry) => entry.danger)).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it("has no Server verlassen for the owner", () => {
+    const entries = items({
+      ...server,
+      role: "owner",
+      permissions: ["manage_channels", "manage_server"],
+    });
+    expect(entries.map((entry) => entry.text)).toEqual([
+      "Leute einladen",
+      "Benachrichtigungen…",
+      "Kanal erstellen",
+      "Kategorie erstellen",
+      "Servereinstellungen",
+    ]);
   });
 });

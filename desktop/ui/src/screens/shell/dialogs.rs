@@ -4,7 +4,9 @@
 //! "Neue Nachricht". One is open at a time; [`show`] draws it.
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
-use gelabber_client::{ApiError, Category, Channel, ChannelKind, ChannelPatch, Invite, OpState};
+use gelabber_client::{
+    ApiError, Category, Channel, ChannelKind, ChannelPatch, Client, Invite, OpState,
+};
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::sync::atomic::Ordering;
 
@@ -12,7 +14,8 @@ use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
 use super::overlays::picker::{PickerState, Row, RowIcon};
-use super::state::{self, AddStep, Created, Dialog, InviteState, Terms};
+pub use super::state::InviteState;
+use super::state::{self, AddStep, Created, Dialog, Terms};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::rules;
@@ -47,22 +50,12 @@ pub fn open_add(ctx: &egui::Context, step: AddStep) {
     });
 }
 
-/// "Zu {server} einladen": creates a link as it opens.
+/// "Zu {server} einladen": shows an own link from before with the default
+/// terms as it opens, else creates one.
 pub fn open_invite(ctx: &egui::Context, server: Uuid, name: &str) {
     super::overlays::opened(ctx);
     state::with(ctx, |s| {
-        s.dialog = Some(Dialog::Invite(Box::new(InviteState {
-            server,
-            name: name.to_owned(),
-            terms: Terms::default(),
-            invite: None,
-            creating: None,
-            latest: Default::default(),
-            error: None,
-            handed_out: false,
-            status: None,
-            terms_open: false,
-        })));
+        s.dialog = Some(Dialog::Invite(Box::new(InviteState::new(server, name))));
     });
 }
 
@@ -144,7 +137,7 @@ pub fn open_new_message(ctx: &egui::Context) {
 
 /// Draws the open dialog, if any.
 pub fn show(ui: &mut Ui, app: &mut AppCtx) {
-    super::overlays::follow_route(ui.ctx(), app.nav.route());
+    super::overlays::follow_route(ui.ctx(), app.client, app.nav.route());
     let Some(mut dialog) = state::with(ui.ctx(), |s| s.dialog.take()) else {
         return;
     };
@@ -156,7 +149,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             error,
             sent,
         } => add_server(ui, app, step, name, code, error, sent),
-        Dialog::Invite(invite) => invite_dialog(ui, app, invite),
+        Dialog::Invite(invite) => {
+            let keep = invite_dialog(ui, app, invite);
+            if !keep {
+                close_invite(app.client, invite);
+            }
+            keep
+        }
         Dialog::Channel {
             server,
             editing,
@@ -195,12 +194,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         } => new_message(ui, app, picker, waiting, loaded),
     };
     if keep {
-        state::with(ui.ctx(), |s| {
+        let dropped = state::with(ui.ctx(), |s| {
             // A dialog opened from inside this one wins.
             if s.dialog.is_none() {
                 s.dialog = Some(dialog);
+                None
+            } else {
+                Some(dialog)
             }
         });
+        if let Some(Dialog::Invite(invite)) = dropped {
+            close_invite(app.client, &invite);
+        }
     }
 }
 
@@ -500,15 +505,112 @@ fn create_invite(app: &AppCtx, s: &InviteState, terms: Terms) -> Pending<Created
     })
 }
 
+/// A link's lifetime in whole hours (`None`: never expires). Rounded: the
+/// API sets `expires_at` from its own clock, `created_at` from the
+/// database's (inviteTerms.ts `termsOf`).
+fn lifetime_hours(invite: &Invite) -> Option<i64> {
+    invite
+        .expires_at
+        .map(|at| ((at - invite.created_at).num_milliseconds() as f64 / 3_600_000.0).round() as i64)
+}
+
+/// The first of `own` (newest first) made with `terms`: the same lifetime
+/// and use limit (inviteTerms.ts `ownLink`).
+fn own_link(own: &[Invite], terms: Terms) -> Option<&Invite> {
+    let hours = EXPIRY[terms.expiry].1.map(i64::from);
+    let uses = USES[terms.uses].1.map(i64::from);
+    own.iter()
+        .find(|invite| lifetime_hours(invite) == hours && invite.max_uses.map(i64::from) == uses)
+}
+
+/// Puts a link from `own` on screen; a link for other terms still on its
+/// way revokes itself. Returns the replaced link's code to revoke.
+fn reuse(s: &mut InviteState, invite: Invite, terms: Terms) -> Option<String> {
+    s.latest.fetch_add(1, Ordering::SeqCst);
+    s.creating = None;
+    let revoke = s
+        .invite
+        .take()
+        .and_then(|(old, _)| (s.made && !s.handed_out).then_some(old.code));
+    s.invite = Some((invite, terms));
+    s.terms = terms;
+    s.made = false;
+    s.handed_out = false;
+    s.error = None;
+    s.status = None;
+    revoke
+}
+
+/// A link with `terms` on screen: an own one from before, else a new one.
+/// Returns a replaced link's code to revoke.
+fn want(app: &AppCtx, s: &mut InviteState, terms: Terms) -> Option<String> {
+    let before = s
+        .own
+        .as_deref()
+        .and_then(|own| own_link(own, terms))
+        .cloned();
+    match before {
+        Some(invite) => reuse(s, invite, terms),
+        None => {
+            s.creating = Some(create_invite(app, s, terms));
+            None
+        }
+    }
+}
+
+/// What a change of the chips asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Retarget {
+    /// The own links are not known yet: nothing is made before they are,
+    /// or a link from before with these terms would be passed over.
+    Wait,
+    /// Back to the terms of the link on screen: it serves.
+    Keep,
+    /// A link with the new terms.
+    Want,
+}
+
+fn retarget(s: &InviteState) -> Retarget {
+    if s.own.is_none() {
+        Retarget::Wait
+    } else if s
+        .invite
+        .as_ref()
+        .is_some_and(|(_, shown)| *shown == s.terms)
+    {
+        Retarget::Keep
+    } else {
+        Retarget::Want
+    }
+}
+
+/// The dialog goes away: revokes what [`InviteState::leave`] names.
+pub fn close_invite(client: &Client, s: &InviteState) {
+    if let Some(code) = s.leave() {
+        client.revoke_invite(&code);
+    }
+}
+
+/// The line under the link, also what "Link kopiert · …" names: what is
+/// left of a link from before, the terms of one made here.
+fn link_line(s: &InviteState, now_ms: f64) -> String {
+    match &s.invite {
+        Some((invite, _)) if !s.made => {
+            crate::screens::server_settings::invite_line(invite, now_ms)
+        }
+        _ => summary(shown_terms(s)),
+    }
+}
+
 /// Takes a finished link request: the new link with its terms, or on a
 /// failure the chips go back to the link still shown. Returns the code of
-/// a replaced link to revoke.
+/// a replaced link to revoke: only one made here that nobody copied.
 fn settle(s: &mut InviteState, terms: Terms, result: Result<Invite, ApiError>) -> Option<String> {
     match result {
         Ok(invite) => {
             let mut revoke = None;
             if let Some((old, _)) = s.invite.take() {
-                if !s.handed_out {
+                if s.made && !s.handed_out {
                     revoke = Some(old.code);
                 }
                 s.status = Some((
@@ -518,6 +620,7 @@ fn settle(s: &mut InviteState, terms: Terms, result: Result<Invite, ApiError>) -
             }
             s.invite = Some((invite, terms));
             s.terms = terms;
+            s.made = true;
             s.handed_out = false;
             s.error = None;
             revoke
@@ -537,19 +640,40 @@ fn shown_terms(s: &InviteState) -> Terms {
     s.invite.as_ref().map_or(s.terms, |(_, terms)| *terms)
 }
 
-fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool {
+/// Draws the invite dialog; `false` once it closes (then
+/// [`close_invite`]). As it opens it asks once for the caller's own links;
+/// the chips' terms show one of them, else a new link (decisions 4 to 6).
+pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
     let c = theme.c;
-    if s.invite.is_none() && s.creating.is_none() && s.error.is_none() {
-        s.creating = Some(create_invite(app, s, s.terms));
+    if s.own.is_none() && s.looking.is_none() {
+        let http = app.client.http().clone();
+        let server = s.server;
+        // A failed lookup (offline, a v0.15 server's 404) counts as no
+        // links: the dialog makes one.
+        s.looking = Some(Pending::spawn(app.client, async move {
+            http.own_invites(server).await.unwrap_or_default()
+        }));
+    }
+    if let Some(own) = crate::task::poll(&mut s.looking) {
+        s.own = Some(own);
+    }
+    if s.own.is_some()
+        && s.invite.is_none()
+        && s.creating.is_none()
+        && s.error.is_none()
+        && let Some(code) = want(app, s, s.terms)
+    {
+        app.client.revoke_invite(&code);
     }
     if let Some((terms, result)) = crate::task::poll(&mut s.creating)
         && let Some(code) = settle(s, terms, result)
     {
         app.client.revoke_invite(&code);
     }
-    let creating = s.creating.is_some();
+    // Before the first link the lookup counts as making one.
+    let creating = s.creating.is_some() || s.invite.is_none();
     let link = s
         .invite
         .as_ref()
@@ -625,7 +749,7 @@ fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool {
                     let (message, tone, copied) = crate::screens::chat::clipboard::copy_link(
                         ui.ctx(),
                         &link,
-                        &summary(shown_terms(s)),
+                        &link_line(s, s.opened_at),
                     );
                     s.handed_out |= copied;
                     s.status = Some((message, tone));
@@ -638,12 +762,25 @@ fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool {
                 None => {
                     let (r, _) =
                         ui.allocate_exact_size(Vec2::new(row_w, 20.0), egui::Sense::hover());
-                    let block = Block::single(ui, &summary(shown_terms(s)), text::META, c.muted);
+                    let block = Block::single(ui, &link_line(s, s.opened_at), text::META, c.muted);
                     paint_mid(ui.painter(), &block, r.left(), r.center().y);
                 }
             }
             if s.error.is_some() && s.invite.is_some() {
                 text::label(ui, servers::invite_replace_failed(), text::META, c.danger);
+            }
+            // "Neuer Link": a new link with the chips' terms, whatever the
+            // member made before.
+            if s.invite.is_some()
+                && ui
+                    .add(
+                        Button::new(servers::invite_fresh())
+                            .small()
+                            .disabled(creating),
+                    )
+                    .clicked()
+            {
+                s.creating = Some(create_invite(app, s, s.terms));
             }
             // "Ablauf & Limit ändern".
             ui.add_space(4.0);
@@ -714,7 +851,20 @@ fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool {
                     } else {
                         s.terms.uses = i;
                     }
-                    s.creating = Some(create_invite(app, s, s.terms));
+                    match retarget(s) {
+                        // The lookup's answer takes the terms chosen by then.
+                        Retarget::Wait => {}
+                        // A link on its way for other terms revokes itself.
+                        Retarget::Keep => {
+                            s.latest.fetch_add(1, Ordering::SeqCst);
+                            s.creating = None;
+                        }
+                        Retarget::Want => {
+                            if let Some(code) = want(app, s, s.terms) {
+                                app.client.revoke_invite(&code);
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -1367,6 +1517,10 @@ mod tests {
             handed_out: false,
             status: None,
             terms_open: true,
+            own: Some(Vec::new()),
+            looking: None,
+            made: true,
+            opened_at: 0.0,
         };
         let hour = Terms { expiry: 0, uses: 0 };
         s.terms = hour;
@@ -1389,6 +1543,22 @@ mod tests {
             settle(&mut s, Terms::default(), Ok(invite("cccccccccccc"))),
             None
         );
+    }
+
+    /// Chips changed while the own links are still asked for make no link,
+    /// and chips set back to the link on screen keep it.
+    #[test]
+    fn a_terms_change_waits_for_the_own_links_and_keeps_a_link_that_fits() {
+        let hour = Terms { expiry: 0, uses: 0 };
+        let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
+        s.terms = hour;
+        assert_eq!(retarget(&s), Retarget::Wait);
+        s.own = Some(Vec::new());
+        assert_eq!(retarget(&s), Retarget::Want);
+        s.invite = Some((invite("aaaaaaaaaaaa"), hour));
+        assert_eq!(retarget(&s), Retarget::Keep);
+        s.terms = Terms::default();
+        assert_eq!(retarget(&s), Retarget::Want);
     }
 
     /// A link made for terms that changed again meanwhile is revoked: the
@@ -1465,6 +1635,280 @@ mod tests {
         });
         crate::app::testkit::wait_until_idle(&mut harness);
         assert!(!api.saw("DELETE /invites/vierundzwanz"));
+    }
+
+    /// A link with these times and limit, as the API sends it.
+    fn link(code: &str, created: &str, expires: Option<&str>, max_uses: Option<i32>) -> Invite {
+        serde_json::from_value(serde_json::json!({
+            "code": code, "server_id": Uuid::nil(), "created_by": Uuid::nil(),
+            "created_at": created, "expires_at": expires,
+            "max_uses": max_uses, "uses": 0,
+            "creator_name": "Lena", "creator_avatar_url": null
+        }))
+        .expect("invite")
+    }
+
+    /// inviteTerms.ts `termsOf`, `ownLink`: the lifetime in whole hours
+    /// (the API's clock and the database's differ by milliseconds), the
+    /// newest link with the chips' terms.
+    #[test]
+    fn lifetimes_and_own_links() {
+        let week = link(
+            "aaaaaaaaaaaa",
+            "2026-12-01T10:00:00Z",
+            Some("2026-12-08T10:00:00.412Z"),
+            None,
+        );
+        assert_eq!(lifetime_hours(&week), Some(168));
+        let never = link("bbbbbbbbbbbb", "2026-12-01T10:00:00Z", None, None);
+        assert_eq!(lifetime_hours(&never), None);
+
+        let day = link(
+            "cccccccccccc",
+            "2026-12-01T12:00:00Z",
+            Some("2026-12-02T12:00:00Z"),
+            None,
+        );
+        let week_new = link(
+            "dddddddddddd",
+            "2026-12-01T11:00:00Z",
+            Some("2026-12-08T11:00:00Z"),
+            None,
+        );
+        let own = [day, week_new.clone(), week];
+        assert_eq!(own_link(&own, Terms::default()), Some(&week_new));
+        let limited = own.map(|mut i| {
+            i.max_uses = Some(5);
+            i
+        });
+        assert_eq!(own_link(&limited, Terms::default()), None);
+    }
+
+    #[test]
+    fn leaving_names_only_a_link_made_here_and_not_copied() {
+        let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
+        s.invite = Some((invite("aaaaaaaaaaaa"), Terms::default()));
+        s.made = true;
+        let before = s.latest.load(Ordering::SeqCst);
+        assert_eq!(s.leave(), Some("aaaaaaaaaaaa".into()));
+        assert_eq!(s.latest.load(Ordering::SeqCst), before + 1);
+        s.handed_out = true;
+        assert_eq!(s.leave(), None);
+        s.handed_out = false;
+        s.made = false;
+        assert_eq!(s.leave(), None);
+    }
+
+    /// A link from before may be in someone's chat: replacing it on screen
+    /// does not revoke it.
+    #[test]
+    fn a_replaced_link_from_before_is_kept() {
+        let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
+        s.own = Some(Vec::new());
+        s.invite = Some((invite("vonvorher222"), Terms::default()));
+        s.made = false;
+        let hour = Terms { expiry: 0, uses: 3 };
+        s.terms = hour;
+        assert_eq!(settle(&mut s, hour, Ok(invite("einestunde22"))), None);
+        assert!(s.made);
+    }
+
+    /// Decision 7: a link from before states what is left of it, a link
+    /// made here its terms.
+    #[test]
+    fn a_link_from_before_says_what_is_left() {
+        let now = chrono::Utc::now();
+        let now_ms = now.timestamp_millis() as f64;
+        let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
+        let mut reused = link(
+            "vonvorher222",
+            &(now - chrono::Duration::days(1)).to_rfc3339(),
+            Some(&(now + chrono::Duration::days(6)).to_rfc3339()),
+            None,
+        );
+        reused.uses = 3;
+        s.invite = Some((reused, Terms::default()));
+        s.made = false;
+        assert_eq!(link_line(&s, now_ms), "3/∞ benutzt · läuft in 6 Tagen ab");
+        s.invite = Some((invite("siebentage22"), Terms::default()));
+        s.made = true;
+        assert_eq!(link_line(&s, now_ms), "gültig 7 Tage · unbegrenzt nutzbar");
+    }
+
+    /// A 7-day link the member made a day ago, as `…/invites/mine` lists it.
+    fn week_from_before() -> serde_json::Value {
+        use crate::app::testkit::HOME;
+        let made = chrono::Utc::now() - chrono::Duration::days(1);
+        serde_json::json!({
+            "code": "vonvorher222", "server_id": HOME, "created_by": HOME,
+            "created_at": made.to_rfc3339(),
+            "expires_at": (made + chrono::Duration::hours(168)).to_rfc3339(),
+            "max_uses": null, "uses": 3,
+            "creator_name": "Lena", "creator_avatar_url": null
+        })
+    }
+
+    /// The stand-in API of the invite dialog: `mine` answers
+    /// `GET …/invites/mine` (`None`: a v0.15 server's 404), each new link
+    /// is `code`.
+    fn invite_api(
+        mine: Option<serde_json::Value>,
+        code: &'static str,
+    ) -> crate::app::testkit::FakeApi {
+        use crate::app::testkit::{FakeApi, HOME, Reply, workspace};
+        FakeApi::start(true, move |method, path, _| {
+            if method == "GET" && path == format!("/servers/{HOME}/invites/mine") {
+                return Some(match &mine {
+                    Some(list) => Reply::json(list.clone()),
+                    None => Reply::error(404, "not_found"),
+                });
+            }
+            if method == "POST" && path == format!("/servers/{HOME}/invites") {
+                return Some(Reply::json(serde_json::json!({
+                    "code": code, "server_id": HOME, "created_by": HOME,
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "expires_at": "2026-01-08T00:00:00Z",
+                    "max_uses": null, "uses": 0,
+                    "creator_name": "Lena", "creator_avatar_url": null
+                })));
+            }
+            if method == "DELETE" && path.starts_with("/invites/") {
+                return Some(Reply::json(serde_json::Value::Null));
+            }
+            workspace(method, path)
+        })
+    }
+
+    /// The server's page with the invite dialog opened on it.
+    fn open_on_home(
+        api: &crate::app::testkit::FakeApi,
+    ) -> egui_kittest::Harness<'static, crate::Launcher> {
+        use crate::app::testkit::{HOME, launcher, wait_for_label};
+        let mut harness = launcher(api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "allgemein");
+        open_invite(
+            &harness.ctx.clone(),
+            HOME.parse().expect("id"),
+            "Wohnzimmer",
+        );
+        harness
+    }
+
+    fn deleted_any(api: &crate::app::testkit::FakeApi) -> bool {
+        api.seen
+            .lock()
+            .iter()
+            .any(|r| r.starts_with("DELETE /invites/"))
+    }
+
+    #[test]
+    fn closing_revokes_a_link_nobody_copied() {
+        use crate::app::testkit::{HOME, wait_for, wait_until_idle};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-close");
+        let api = invite_api(Some(serde_json::json!([])), "siebentage22");
+        let mut harness = open_on_home(&api);
+        wait_for(&mut harness, "the new link", |_| {
+            api.saw(&format!("POST /servers/{HOME}/invites"))
+        });
+        wait_until_idle(&mut harness);
+        assert!(!deleted_any(&api));
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the revoke", |_| {
+            api.saw("DELETE /invites/siebentage22")
+        });
+    }
+
+    #[test]
+    fn leaving_the_server_revokes_the_link_too() {
+        use crate::app::testkit::{HOME, wait_for, wait_until_idle};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-route");
+        let api = invite_api(Some(serde_json::json!([])), "siebentage22");
+        let mut harness = open_on_home(&api);
+        wait_for(&mut harness, "the new link", |_| {
+            api.saw(&format!("POST /servers/{HOME}/invites"))
+        });
+        wait_until_idle(&mut harness);
+        // Off the server's pages: "/" would lead back to the last server.
+        harness.state_mut().app().expect("app").navigate("/d");
+        wait_for(&mut harness, "the revoke", |_| {
+            api.saw("DELETE /invites/siebentage22")
+        });
+    }
+
+    #[test]
+    fn a_link_from_before_is_never_revoked() {
+        use crate::app::testkit::{HOME, wait_for, wait_until_idle};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-before");
+        let api = invite_api(
+            Some(serde_json::json!([week_from_before()])),
+            "neuerlink222",
+        );
+        let mut harness = open_on_home(&api);
+        wait_for(&mut harness, "the lookup", |_| {
+            api.saw(&format!("GET /servers/{HOME}/invites/mine"))
+        });
+        wait_until_idle(&mut harness);
+        assert!(!api.saw(&format!("POST /servers/{HOME}/invites")));
+        harness.key_press(egui::Key::Escape);
+        wait_until_idle(&mut harness);
+        assert!(!crate::screens::shell::dialog_open(&harness.ctx));
+        assert!(!deleted_any(&api));
+    }
+
+    #[test]
+    fn neuer_link_makes_a_fresh_one() {
+        use crate::app::testkit::{HOME, wait_for, wait_until_idle};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-fresh");
+        let api = invite_api(
+            Some(serde_json::json!([week_from_before()])),
+            "neuerlink222",
+        );
+        let mut harness = open_on_home(&api);
+        wait_for(&mut harness, "the lookup", |_| {
+            api.saw(&format!("GET /servers/{HOME}/invites/mine"))
+        });
+        wait_until_idle(&mut harness);
+        click(&mut harness, "Neuer Link");
+        wait_for(&mut harness, "the new link", |_| {
+            api.saw(&format!("POST /servers/{HOME}/invites"))
+        });
+        wait_until_idle(&mut harness);
+        assert!(!deleted_any(&api));
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the new link's revoke", |_| {
+            api.saw("DELETE /invites/neuerlink222")
+        });
+        wait_until_idle(&mut harness);
+        assert!(!api.saw("DELETE /invites/vonvorher222"));
+    }
+
+    /// Decision 5: whatever the lookup answers, the dialog ends with a link.
+    #[test]
+    fn a_failed_lookup_still_makes_a_link() {
+        use crate::app::testkit::{HOME, wait_for};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-404");
+        let api = invite_api(None, "siebentage22");
+        let mut harness = open_on_home(&api);
+        wait_for(&mut harness, "the new link", |_| {
+            api.saw(&format!("POST /servers/{HOME}/invites"))
+        });
+    }
+
+    #[test]
+    fn a_copied_link_survives_closing() {
+        use crate::app::testkit::{HOME, wait_for, wait_until_idle};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-copied");
+        let api = invite_api(Some(serde_json::json!([])), "siebentage22");
+        let mut harness = open_on_home(&api);
+        crate::screens::chat::clipboard::set_copier(&harness.ctx.clone(), |_, _| true);
+        wait_for(&mut harness, "the new link", |_| {
+            api.saw(&format!("POST /servers/{HOME}/invites"))
+        });
+        click(&mut harness, "Link kopieren");
+        harness.key_press(egui::Key::Escape);
+        wait_until_idle(&mut harness);
+        assert!(!crate::screens::shell::dialog_open(&harness.ctx));
+        assert!(!deleted_any(&api));
     }
 
     /// modalClose.ts: Esc or "Schließen" on a dialog with input asks

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 
-import { inviteExpiry, inviteUses } from "./inviteText.ts";
+import { inviteExpiry, inviteLine, inviteUses } from "./inviteText.ts";
 
 const now = Date.parse("2026-10-21T12:00:00Z");
 const after = (ms: number) => new Date(now + ms).toISOString();
@@ -22,6 +22,15 @@ describe("invite text", () => {
       "läuft in 10 Minuten ab",
     );
     expect(inviteExpiry(after(-HOUR), now)).toBe("abgelaufen");
+  });
+
+  it("sums a link up", () => {
+    expect(
+      inviteLine(
+        { uses: 3, max_uses: null, expires_at: after(6 * 24 * HOUR) },
+        now,
+      ),
+    ).toBe("3/∞ benutzt · läuft in 6 Tagen ab");
   });
 });
 

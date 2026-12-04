@@ -4,10 +4,11 @@
 //! cannot confirm it; a neutral one starts on its confirm button.
 
 use egui::Ui;
-use gelabber_i18n::{common, members};
+use gelabber_i18n::{common, members, server_settings};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
+use crate::route::Route;
 use crate::text;
 use crate::theme::Theme;
 use crate::widgets::{Button, Modal};
@@ -30,6 +31,9 @@ pub enum ConfirmAction {
     DeleteCategory {
         server: Uuid,
         category: Uuid,
+    },
+    LeaveServer {
+        server: Uuid,
     },
     /// Signing out ends the call (components/logout.ts).
     Logout,
@@ -100,6 +104,16 @@ impl Question {
             ConfirmAction::Ban { server, user },
         )
     }
+
+    /// `confirmAndLeave` (servers/leave.ts).
+    pub fn leave(server: Uuid, name: &str) -> Self {
+        Self::danger(
+            server_settings::danger_leave_title(name),
+            None,
+            server_settings::danger_leave_confirm(),
+            ConfirmAction::LeaveServer { server },
+        )
+    }
 }
 
 /// Draws the question; true once it is answered. `escape` is the Esc the
@@ -116,7 +130,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &Question, escape: bool) -> bool {
     );
     match answer {
         Some(true) => {
-            run(app, q.action);
+            run(&ctx, app, q.action);
             true
         }
         Some(false) => true,
@@ -192,7 +206,15 @@ pub fn dialog(
     answer
 }
 
-fn run(app: &mut AppCtx, action: ConfirmAction) {
+/// Whether leaving `server` must also leave the page.
+fn in_server(route: &Route, server: Uuid) -> bool {
+    matches!(
+        route,
+        Route::Server(id) | Route::Channel(id, _) | Route::ServerSettings(id) if *id == server
+    )
+}
+
+fn run(ctx: &egui::Context, app: &mut AppCtx, action: ConfirmAction) {
     match action {
         ConfirmAction::Kick { server, user } => app.client.kick(server, user),
         ConfirmAction::Ban { server, user } => app.client.ban(server, user),
@@ -202,11 +224,38 @@ fn run(app: &mut AppCtx, action: ConfirmAction) {
         ConfirmAction::DeleteCategory { server, category } => {
             app.client.delete_category(server, category)
         }
+        ConfirmAction::LeaveServer { server } => {
+            crate::screens::shell::leave_server(ctx, app.client, server);
+            app.client.leave_server(server);
+            if in_server(app.nav.route(), server) {
+                app.nav.replace("/");
+            }
+        }
         ConfirmAction::Logout => crate::screens::shell::user_panel::sign_out(app),
         ConfirmAction::RemoveFriend { user } => app
             .client
             .friend_action(gelabber_client::FriendAction::Remove, user),
         ConfirmAction::RegenerateFriendCode => app.client.regenerate_friend_code(),
         ConfirmAction::Block { user } => app.client.block_user(user),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_server;
+    use crate::route::Route;
+    use uuid::Uuid;
+
+    /// Leaving a server leaves its pages, and only its pages: from the
+    /// rail, another server's page or the DMs stay open.
+    #[test]
+    fn leaving_another_server_keeps_the_route() {
+        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        assert!(in_server(&Route::Channel(a, c), a));
+        assert!(in_server(&Route::Server(a), a));
+        assert!(in_server(&Route::ServerSettings(a), a));
+        assert!(!in_server(&Route::Channel(b, c), a));
+        assert!(!in_server(&Route::Server(b), a));
+        assert!(!in_server(&Route::Dms, a));
     }
 }

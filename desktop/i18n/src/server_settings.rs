@@ -128,22 +128,6 @@ crate::strings! {
     expiry_never = "läuft nie ab" | "never expires";
     expiry_expired = "abgelaufen" | "expired";
 
-    // The invite dialog (web servers invite.* and terms.*).
-    invite_making = "Link wird erstellt…" | "Creating link…";
-    invite_copy = "Link kopieren" | "Copy link";
-    invite_replace_failed = "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter."
-        | "The new link couldn’t be created. The previous one still works.";
-    invite_terms_editor = "Ablauf & Limit ändern" | "Change expiry & limit";
-    invite_expires_after = "Läuft ab nach" | "Expires after";
-    invite_uses_label = "Wie oft nutzbar" | "How many uses";
-    terms_expiry_hour = "1 Stunde" | "1 hour";
-    terms_expiry_day = "24 Stunden" | "24 hours";
-    terms_expiry_week = "7 Tage" | "7 days";
-    terms_expiry_never = "Nie" | "Never";
-    terms_uses_unlimited = "Unbegrenzt" | "Unlimited";
-    terms_valid_forever = "unbegrenzt gültig" | "never expires";
-    terms_uses_unlimited_summary = "unbegrenzt nutzbar" | "unlimited uses";
-
     // Handing the server on (web serverSettings transfer.*, #519).
     transfer_title = "Server übergeben" | "Transfer server";
     transfer_hint = "Ein anderes Mitglied wird Eigentümer. Du bleibst Mitglied."
@@ -260,6 +244,14 @@ pub fn moderation_ban_title(name: &str) -> String {
     }
 }
 
+/// Who made an invite and when: "{name} · erstellt am {date}".
+pub fn invites_created_by(name: &str, date: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} · erstellt am {date}"),
+        Locale::En => format!("{name} · created on {date}"),
+    }
+}
+
 /// An invite's uses and expiry: "{uses}/{max} benutzt · {expiry}".
 pub fn expiry_uses(uses: &str, max: &str, expiry: &str) -> String {
     match get() {
@@ -292,54 +284,6 @@ pub fn expiry_in_days(count: i64) -> String {
     match get() {
         Locale::De => format!("läuft in {count} {} ab", plural(n, "Tag", "Tagen")),
         Locale::En => format!("expires in {count} {}", plural(n, "day", "days")),
-    }
-}
-
-/// "Zu {server} einladen".
-pub fn invite_title(server: &str) -> String {
-    match get() {
-        Locale::De => format!("Zu {server} einladen"),
-        Locale::En => format!("Invite to {server}"),
-    }
-}
-
-/// "Neuer Link · {terms}".
-pub fn invite_new_link(terms: &str) -> String {
-    match get() {
-        Locale::De => format!("Neuer Link · {terms}"),
-        Locale::En => format!("New link · {terms}"),
-    }
-}
-
-/// "Link kopiert · {terms}".
-pub fn invite_copied(terms: &str) -> String {
-    match get() {
-        Locale::De => format!("Link kopiert · {terms}"),
-        Locale::En => format!("Link copied · {terms}"),
-    }
-}
-
-/// "Der Einladungslink konnte nicht erstellt werden. {reason}".
-pub fn invite_create_failed(reason: &str) -> String {
-    match get() {
-        Locale::De => format!("Der Einladungslink konnte nicht erstellt werden. {reason}"),
-        Locale::En => format!("The invite link couldn’t be created. {reason}"),
-    }
-}
-
-/// "gültig {duration}".
-pub fn terms_valid_for(duration: &str) -> String {
-    match get() {
-        Locale::De => format!("gültig {duration}"),
-        Locale::En => format!("valid for {duration}"),
-    }
-}
-
-/// "{count}-mal nutzbar".
-pub fn terms_uses_limited(count: u32) -> String {
-    match get() {
-        Locale::De => format!("{count}-mal nutzbar"),
-        Locale::En => format!("{count} {}", plural(u64::from(count), "use", "uses")),
     }
 }
 

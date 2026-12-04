@@ -8,6 +8,7 @@
 
 import {
   mutationOptions,
+  queryOptions,
   useMutation,
   useQueries,
   useQuery,
@@ -159,14 +160,27 @@ export function ensureServer(
   });
 }
 
+/** The server's invite list. Read again each time the section mounts: the
+ * use counts move when someone joins, and no event says so. */
+export function invitesQuery(
+  userId: string,
+  generation: number,
+  serverId: string,
+) {
+  return queryOptions({
+    queryKey: serverKeys.invites(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.listInvites(serverId, signal),
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
 export function useInvites(serverId: string, enabled: boolean) {
   const userId = useUserId();
   const generation = scopeGeneration();
   return useQuery({
-    queryKey: serverKeys.invites(userId, generation, serverId),
-    queryFn: ({ signal }) => remote.listInvites(serverId, signal),
+    ...invitesQuery(userId, generation, serverId),
     enabled: userId.length > 0 && enabled,
-    staleTime: STALE_MS,
   });
 }
 

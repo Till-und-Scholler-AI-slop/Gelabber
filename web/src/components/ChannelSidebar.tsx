@@ -73,6 +73,7 @@ import type {
 } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import {
+  ArrowRightIcon,
   BellIcon,
   BellOffIcon,
   ChatIcon,
@@ -95,6 +96,7 @@ import { UserPanel } from "./UserPanel.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
+import { useLeaveFromMenu } from "../servers/leave.ts";
 import { confirmAction } from "./confirm.ts";
 import {
   CategoryDialog,
@@ -172,6 +174,86 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
   return touch ? 46 : 36;
 }
 
+/**
+ * The entries of the server menu: invite, notifications, creating channels
+ * and categories for those who may, the settings (or the member list), and
+ * for everyone but the owner, last and red, leaving.
+ */
+export function ServerMenuItems({
+  server,
+  muted,
+  onInvite,
+  onNotifications,
+  onCreateChannel,
+  onCreateCategory,
+  onLeave,
+}: {
+  server: ServerDetail;
+  muted: boolean;
+  onInvite: () => void;
+  onNotifications: () => void;
+  onCreateChannel: () => void;
+  onCreateCategory: () => void;
+  onLeave: () => void;
+}) {
+  const t = useT(shell);
+  const manageServer = can(server, "manage_server");
+  return (
+    <>
+      <button type="button" className="shell-menu-item" onClick={onInvite}>
+        <LinkIcon size={16} />
+        {t("serverMenu.invite")}
+      </button>
+      <button
+        type="button"
+        className="shell-menu-item"
+        onClick={onNotifications}
+      >
+        {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
+        {t("serverMenu.notifications")}
+      </button>
+      {can(server, "manage_channels") ? (
+        <>
+          <button
+            type="button"
+            className="shell-menu-item"
+            onClick={onCreateChannel}
+          >
+            <PlusIcon size={16} />
+            {t("serverMenu.createChannel")}
+          </button>
+          <button
+            type="button"
+            className="shell-menu-item"
+            onClick={onCreateCategory}
+          >
+            <PlusIcon size={16} />
+            {t("serverMenu.createCategory")}
+          </button>
+        </>
+      ) : null}
+      <Link
+        to="/s/$serverId/settings"
+        params={{ serverId: server.id }}
+        className="shell-menu-item"
+      >
+        {manageServer ? <GearIcon size={16} /> : <UsersIcon size={16} />}
+        {t(manageServer ? "serverMenu.settings" : "serverMenu.members")}
+      </Link>
+      {server.role !== "owner" ? (
+        <button
+          type="button"
+          className="shell-menu-item is-danger"
+          onClick={onLeave}
+        >
+          <ArrowRightIcon size={16} />
+          {t("serverMenu.leave")}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 export function ChannelSidebar({
   server,
   activeChannelId,
@@ -184,7 +266,6 @@ export function ChannelSidebar({
     select: (state) => state.location.pathname,
   });
   const manageChannels = can(server, "manage_channels");
-  const manageServer = can(server, "manage_server");
   const voiceChannelId = useVoice((s) =>
     s.serverId === server.id ? s.channelId : null,
   );
@@ -216,6 +297,7 @@ export function ChannelSidebar({
     else open();
   };
   const invite = () => fromDrawer(() => setInviting(true));
+  const leave = useLeaveFromMenu();
   // A new channel goes where the user is: the category of the channel open.
   const viewedCategory =
     server.channels.find((channel) => channel.id === activeChannelId)
@@ -242,14 +324,11 @@ export function ChannelSidebar({
             aria-label={t("serverMenu.label", { name: server.name })}
             className="shell-menu"
           >
-            <button type="button" className="shell-menu-item" onClick={invite}>
-              <LinkIcon size={16} />
-              {t("serverMenu.invite")}
-            </button>
-            <button
-              type="button"
-              className="shell-menu-item"
-              onClick={() =>
+            <ServerMenuItems
+              server={server}
+              muted={serverMuted}
+              onInvite={invite}
+              onNotifications={() =>
                 fromDrawer(() =>
                   openNotificationSettings({
                     scope: "server",
@@ -258,47 +337,19 @@ export function ChannelSidebar({
                   }),
                 )
               }
-            >
-              {serverMuted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
-              {t("serverMenu.notifications")}
-            </button>
-            {manageChannels ? (
-              <>
-                <button
-                  type="button"
-                  className="shell-menu-item"
-                  onClick={() =>
-                    fromDrawer(() =>
-                      setChannelDialog({
-                        mode: "create",
-                        categoryId: viewedCategory,
-                      }),
-                    )
-                  }
-                >
-                  <PlusIcon size={16} />
-                  {t("serverMenu.createChannel")}
-                </button>
-                <button
-                  type="button"
-                  className="shell-menu-item"
-                  onClick={() =>
-                    fromDrawer(() => setCategoryDialog({ mode: "create" }))
-                  }
-                >
-                  <PlusIcon size={16} />
-                  {t("serverMenu.createCategory")}
-                </button>
-              </>
-            ) : null}
-            <Link
-              to="/s/$serverId/settings"
-              params={{ serverId: server.id }}
-              className="shell-menu-item"
-            >
-              {manageServer ? <GearIcon size={16} /> : <UsersIcon size={16} />}
-              {t(manageServer ? "serverMenu.settings" : "serverMenu.members")}
-            </Link>
+              onCreateChannel={() =>
+                fromDrawer(() =>
+                  setChannelDialog({
+                    mode: "create",
+                    categoryId: viewedCategory,
+                  }),
+                )
+              }
+              onCreateCategory={() =>
+                fromDrawer(() => setCategoryDialog({ mode: "create" }))
+              }
+              onLeave={() => fromDrawer(() => void leave(server))}
+            />
           </nav>
         </details>
         <IconButton label={t("serverMenu.invite")} onClick={invite}>
