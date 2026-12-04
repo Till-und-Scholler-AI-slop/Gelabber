@@ -68,7 +68,8 @@ STEPS = {
     ('core-linux', 'Loopback call of the release build'): {'release build'},
     ('core-linux', 'Package the native app'): PACKAGED - {'release from prebuilt'},
     ('core-linux', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
-    ('core-windows', 'Native installer'): PACKAGED - {'release from prebuilt'},
+    **{('core-windows', step): PACKAGED - {'release from prebuilt'} for step in (
+        'Stage the native installer', 'Native installer', 'Checksum of the setup')},
     # A candidate's installer is signed once its tag exists (prebuilt).
     ('core-windows', 'Sign the native update'): PACKAGED - {'release from prebuilt', 'release candidate'},
     ('core-windows', 'Native update signature'): PACKAGED - {'release from prebuilt', 'release candidate'},

@@ -2,7 +2,9 @@
 # then as the app's updater does (shortcuts kept, the app restarted with its
 # arguments), then its uninstaller; each time it checks what is installed and
 # what is left. Installs into this account: run it on a test machine only.
-# $CARGO_TARGET_DIR\release\gelabber.exe is the binary the installer must hold.
+# $CARGO_TARGET_DIR\release\gelabber.exe is the binary the installer must hold;
+# in a build that signs (GELABBER_AUTHENTICODE) the signed files of the stage are
+# (GELABBER_INSTALLER_STAGE), and Windows must accept their signatures.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $id = 'io.github.till-und-scholler-ai-slop.gelabber'
@@ -13,6 +15,10 @@ $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Gelab
 # desktop/packaging/native/version.sh
 $version = $env:DESKTOP_VERSION
 if (-not $version) { throw 'DESKTOP_VERSION is not set (desktop/packaging/native/version.sh)' }
+$signed = [bool]$env:GELABBER_AUTHENTICODE
+$authenticode = Join-Path $PSScriptRoot 'authenticode.ps1'
+$built = Join-Path $env:CARGO_TARGET_DIR 'release\gelabber.exe'
+$packed = if ($signed) { 'gelabber.exe', 'uninstall.exe' | ForEach-Object { Join-Path $env:GELABBER_INSTALLER_STAGE $_ } } else { $built }
 # $while runs with the process started, before the wait for its end.
 function Run($file, [string[]]$arguments, $minutes, [scriptblock]$while) {
   $process = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
@@ -30,10 +36,13 @@ function Installed($shortcuts) {
   foreach ($file in 'gelabber.exe', 'gelabber_media.dll', 'icon.png', 'icon.ico', 'README.txt', 'THIRD-PARTY-NOTICES.txt', 'uninstall.exe') {
     if (-not (Test-Path (Join-Path $install $file))) { throw "missing after the install: $file" }
   }
-  $built = Get-FileHash (Join-Path $env:CARGO_TARGET_DIR 'release\gelabber.exe')
-  if ((Get-FileHash (Join-Path $install 'gelabber.exe')).Hash -ne $built.Hash) {
-    throw 'the installed gelabber.exe is not the one built here'
+  foreach ($file in $packed) {
+    $name = Split-Path $file -Leaf
+    if ((Get-FileHash (Join-Path $install $name)).Hash -ne (Get-FileHash $file).Hash) {
+      throw "the installed $name is not the one built here ($file)"
+    }
   }
+  if ($signed) { & $authenticode verify $setup (Join-Path $install 'gelabber.exe') (Join-Path $install 'uninstall.exe') }
   $entry = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
   if (-not $entry) { throw 'no entry among the installed apps (uninstall key of the account)' }
   if ($entry.DisplayVersion -ne $version) { throw "the installed apps list version $($entry.DisplayVersion), not $version" }
@@ -69,6 +78,8 @@ function Removed {
   }
 }
 $setup = (Resolve-Path gelabber-native-windows-x64-setup.exe).Path
+# A check that only ever passes proves nothing: the app before it was signed, and no timestamp.
+if ($signed) { & $authenticode self-test $built $setup }
 Run $setup '/S' 10
 Installed @($lnk, $desktop)
 # The updater's arguments (update.rs): the restarted app ends by itself once it painted (GELABBER_SMOKE).

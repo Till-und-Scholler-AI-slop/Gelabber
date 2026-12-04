@@ -87,7 +87,7 @@ class Installer(unittest.TestCase):
         self.assertEqual(sorted(files), sorted([
             'gelabber.exe', 'gelabber_media.dll', 'icon.png', 'icon.ico', 'README.txt',
             'THIRD-PARTY-NOTICES.txt']))
-        script = (NATIVE / 'windows/build-installer.ps1').read_text()
+        script = (NATIVE / 'windows/stage-installer.ps1').read_text()
         for staged in ("'gelabber.exe'", "'gelabber_media.dll'", 'icon.ico', 'icon.png',
                        'THIRD-PARTY-NOTICES.txt', "'README.txt'"):
             with self.subTest(staged=staged):
