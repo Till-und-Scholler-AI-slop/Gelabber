@@ -84,6 +84,22 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         &mut p.open_conversation_sound,
         silent,
     );
+    controls::switch_row(
+        ui,
+        "unread-dot",
+        texts::alerts_unread_dot(),
+        Some(texts::alerts_unread_dot_hint_app()),
+        &mut p.unread_dot,
+        false,
+    );
+    controls::switch_row(
+        ui,
+        "taskbar-flash",
+        texts::alerts_flash(),
+        Some(texts::alerts_flash_hint()),
+        &mut p.taskbar_flash,
+        false,
+    );
     if p != before {
         prefs::update(&ctx, |x| *x = p);
     }
@@ -123,11 +139,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::testkit::{FakeApi, launcher, wait_for, workspace};
+    use crate::app::testkit::{FakeApi, click_node, id_of, launcher, wait_for, workspace};
     use crate::platform::paths::testing::TempConfig;
     use crate::platform::{DesktopInfo, show_desktop_info};
     use crate::setup::Launcher;
-    use egui::accesskit::{Role, Toggled};
+    use egui::accesskit::{NodeId, Role, Toggled};
     use egui_kittest::kittest::{NodeT, Queryable};
 
     type Harness = egui_kittest::Harness<'static, Launcher>;
@@ -147,6 +163,45 @@ mod tests {
             node.is_disabled(),
             node.description().map(|d| d.to_string()),
         )
+    }
+
+    /// GEL-204: both switches are on until changed, and each changes its own
+    /// setting.
+    #[test]
+    fn the_unread_dot_and_the_taskbar_flash_can_be_switched_off() {
+        let _config = TempConfig::new("settings-unread-dot-flash");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/benachrichtigungen");
+        let dot = "Punkt für ungelesene Nachrichten anzeigen";
+        let flash = "Taskleiste bei Direktnachrichten blinken lassen";
+        let chosen = |harness: &Harness| {
+            let p = super::prefs::get(&harness.ctx);
+            (p.unread_dot, p.taskbar_flash)
+        };
+        let shown = |harness: &Harness| {
+            [dot, flash].map(|label| {
+                let node = harness
+                    .get_all_by_role_and_label(Role::Switch, label)
+                    .next()
+                    .expect(label);
+                node.accesskit_node().toggled() == Some(Toggled::True)
+            })
+        };
+        /// The row, which holds the switch of the same name.
+        fn row(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> Option<NodeId> {
+            h.query_all_by_role_and_label(Role::Switch, label)
+                .next()
+                .map(id_of)
+        }
+        wait_for(&mut harness, dot, |h| row(h, dot).is_some());
+        assert_eq!(shown(&harness), [true, true]);
+        click_node(&mut harness, dot, |h| row(h, dot));
+        harness.run_steps(3);
+        assert_eq!(chosen(&harness), (false, true));
+        click_node(&mut harness, flash, |h| row(h, flash));
+        harness.run_steps(3);
+        assert_eq!(chosen(&harness), (false, false));
+        assert_eq!(shown(&harness), [false, false]);
     }
 
     /// GEL-201 design pass: a system without a notification service shows

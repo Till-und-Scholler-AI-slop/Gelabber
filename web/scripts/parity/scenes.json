@@ -120,7 +120,12 @@
       "name": "settings-benachrichtigungen",
       "path": "/settings/benachrichtigungen",
       "user": "lena",
-      "desktop": true
+      "desktop": true,
+      "moved": [{ "area": [328, 626, 720, 109], "by": [0, 65] }],
+      "mask": [
+        [328, 592, 664, 22],
+        [328, 735, 720, 65]
+      ]
     },
     {
       "name": "settings-app",
@@ -2242,7 +2247,12 @@
       "path": "/settings/benachrichtigungen",
       "user": "lena",
       "locale": "en",
-      "desktop": true
+      "desktop": true,
+      "moved": [{ "area": [328, 626, 720, 109], "by": [0, 65] }],
+      "mask": [
+        [328, 592, 664, 22],
+        [328, 735, 720, 65]
+      ]
     },
     {
       "name": "channel-search-en",

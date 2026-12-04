@@ -31,6 +31,14 @@ crate::strings! {
     alerts_open_sound = "Ton für die geöffnete Unterhaltung" | "Sound for the open conversation";
     alerts_open_sound_hint = "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton."
         | "Messages in the conversation you are reading play the sound too.";
+    alerts_unread_dot = "Punkt für ungelesene Nachrichten anzeigen" | "Show a dot for unread messages";
+    /// The desktop app's line under that switch: its window, not a tab.
+    alerts_unread_dot_hint_app = "Im Fenstertitel, in der Taskleiste und im Infobereich. Erwähnungen und Direktnachrichten zählen weiter."
+        | "In the window title, on the taskbar and in the notification area. Mentions and direct messages still count.";
+    /// Only the desktop app has this switch: a browser tab cannot flash.
+    alerts_flash = "Taskleiste bei Direktnachrichten blinken lassen" | "Flash the taskbar for direct messages";
+    alerts_flash_hint = "Wenn das Gelabber-Fenster nicht im Vordergrund ist."
+        | "When the Gelabber window is not in the foreground.";
 
     permission_push_on = "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist."
         | "Notifications arrive even when Gelabber is closed.";
