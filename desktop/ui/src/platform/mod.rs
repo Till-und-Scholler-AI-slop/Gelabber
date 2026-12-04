@@ -20,6 +20,7 @@ pub mod settings;
 pub mod state;
 #[cfg(target_os = "linux")]
 pub mod system_colors;
+pub mod taskbar;
 pub mod title;
 pub mod tray;
 pub mod update;
