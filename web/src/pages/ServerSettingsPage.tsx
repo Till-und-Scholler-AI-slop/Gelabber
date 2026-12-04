@@ -28,6 +28,8 @@ import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { formatDate } from "../i18n/format.ts";
+import { Avatar } from "../components/Avatar.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
@@ -53,7 +55,7 @@ import {
 } from "../discover/queries.ts";
 import { inviteUrl } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
-import { inviteExpiry, inviteUses } from "../servers/inviteText.ts";
+import { inviteLine } from "../servers/inviteText.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import {
@@ -616,10 +618,19 @@ function InviteRow({
   const tc = useT(common);
   return (
     <li className="server-settings-row">
+      <Avatar
+        name={invite.creator_name}
+        url={invite.creator_avatar_url}
+        decorative
+      />
       <div className="server-settings-row__main">
         <code className="server-settings-code">{invite.code}</code>
         <span className="settings-hint">
-          {inviteUses(invite)} · {inviteExpiry(invite.expires_at, now)}
+          {t("invites.createdBy", {
+            name: invite.creator_name,
+            date: formatDate(invite.created_at, { dateStyle: "medium" }),
+          })}{" "}
+          · {inviteLine(invite, now)}
         </span>
       </div>
       <div className="server-settings-row__actions">

@@ -13,8 +13,13 @@ use crate::widgets::{TextField, count_badge};
 
 /// What sits in a row's 28px icon box.
 pub enum RowIcon {
-    /// A person: picture or initials (11px) on their tint.
-    Avatar { name: String, url: Option<String> },
+    /// A person: picture or initials (11px) on their tint, with their
+    /// presence dot when known.
+    Avatar {
+        name: String,
+        url: Option<String>,
+        presence: Option<crate::widgets::Presence>,
+    },
     /// An 18px icon in muted.
     Glyph(Icon),
     /// A server tile: radius 5, tint, 600 12px initials (or its icon).
@@ -198,7 +203,11 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
         Vec2::splat(28.0),
     );
     match &row.icon {
-        RowIcon::Avatar { name, url } => {
+        RowIcon::Avatar {
+            name,
+            url,
+            presence,
+        } => {
             common::avatar(
                 ui,
                 images,
@@ -209,6 +218,9 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
                 1.0,
                 c.elevated,
             );
+            if let Some(presence) = presence {
+                common::presence_dot(painter, theme, icon, *presence);
+            }
         }
         RowIcon::Glyph(glyph) => icons::paint_centered(painter, *glyph, icon, 18.0, c.muted),
         RowIcon::Tile {

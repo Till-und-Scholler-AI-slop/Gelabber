@@ -48,6 +48,8 @@ crate::strings! {
 
     invite_making = "Link wird erstellt…" | "Creating link…";
     invite_copy = "Link kopieren" | "Copy link";
+    /// Makes a new link even when an own one from before is shown.
+    invite_fresh = "Neuer Link" | "New link";
     invite_replace_failed = "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter."
         | "The new link couldn’t be created. The previous one still works.";
     invite_terms_editor = "Ablauf & Limit ändern" | "Change expiry & limit";

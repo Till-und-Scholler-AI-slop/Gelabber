@@ -14,6 +14,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 
 import { useUserId } from "../auth/scope.ts";
 import { useDirectoryStatus } from "../discover/queries.ts";
@@ -30,6 +31,7 @@ import {
   useLastChannel,
 } from "../servers/lastChannel.ts";
 import { prefetchServer, useServers } from "../servers/queries.ts";
+import { useLeaveFromMenu } from "../servers/leave.ts";
 import type { Server } from "../servers/types.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { ChatIcon, CompassIcon, PlusIcon } from "./Icons.tsx";
@@ -38,7 +40,9 @@ import { Avatar } from "./Avatar.tsx";
 import { ServerIconFace } from "./ServerIcon.tsx";
 import { tileInitials, tileTint } from "./initials.ts";
 import { useNavigationDrawer } from "./navigationDrawer.ts";
+import { InviteDialog } from "./InviteDialog.tsx";
 import { NotificationRowMenu } from "./RowMenu.tsx";
+import { serverEntries } from "./rowMenuEntries.ts";
 import { LIST_ROW, ROW_ITEM, listStop, moveWithinList } from "./rowKeys.ts";
 import { useRowMenu } from "./rowMenuTrigger.ts";
 import { TIP_GRACE_MS, TIP_WARM_MS, tipDelay } from "./tooltipTiming.ts";
@@ -471,6 +475,17 @@ function ServerTile({
     someoneInVoice,
   );
   const drawer = useNavigationDrawer();
+  const [inviting, setInviting] = useState(false);
+  // Mounted from the first opening on, so closing can play out and hand
+  // focus back; a tile that never invited renders no dialog.
+  const [invited, setInvited] = useState(false);
+  const leave = useLeaveFromMenu();
+  // On a phone the menu opens from the drawer: it goes first, so the dialog
+  // is not stacked on top of it (as in ChannelSidebar).
+  const fromDrawer = (open: () => void) => {
+    if (drawer.open) void drawer.hide().then(open);
+    else open();
+  };
   const summary =
     badge.count > 0
       ? badge.count > 99
@@ -539,8 +554,26 @@ function ServerTile({
           target={{ scope: "server", id: server.id, name: server.name }}
           anchor={menu.anchor}
           onClose={menu.close}
+          extra={serverEntries(server, {
+            invite: () =>
+              fromDrawer(() => {
+                setInvited(true);
+                setInviting(true);
+              }),
+            leave: () => fromDrawer(() => void leave(server)),
+          })}
         />
       ) : null}
+      {invited
+        ? createPortal(
+            <InviteDialog
+              server={server}
+              open={inviting}
+              onClose={() => setInviting(false)}
+            />,
+            document.body,
+          )
+        : null}
     </>
   );
 }
