@@ -1944,6 +1944,7 @@ async fn voice(client: &mut Client, server: &str, name: &str) -> String {
 /// pages and the desktop app do (GEL-511).
 #[sqlx::test]
 async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
+    let db = pool.clone();
     let World {
         state,
         mut a,
@@ -1959,7 +1960,7 @@ async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let bob = b.user_id().to_owned();
     let lounge = voice(&mut a, &server, "Lounge").await;
 
-    post(&mut a, &lounge, "wer kommt dazu?").await;
+    let sent = post(&mut a, &lounge, "wer kommt dazu?").await;
     let hit = next(&mut hits).await;
     assert_eq!(hit.headers["urgency"], "normal");
     let payload = browser.open(&hit);
@@ -1967,6 +1968,16 @@ async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     assert_eq!(payload["body"], "wer kommt dazu?");
     assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}"));
     assert_eq!(payload["channel"], lounge);
+    // What replaces it after a delete names the chat the same way.
+    let id = sent["id"].as_str().unwrap();
+    receipts_are(&db, id, 1).await;
+    let r = a
+        .send(Method::DELETE, &format!("/api/messages/{id}"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let recalled = browser.open(&next(&mut hits).await);
+    assert_eq!(recalled["recall"], true);
+    assert_eq!(recalled["title"], "Ada · Chat in Lounge · Chat");
 
     // The voice channel's own level: at "mentions" only who is named.
     let second = voice(&mut a, &server, "Zwei").await;
