@@ -749,7 +749,8 @@ fn a_toast_of_the_voice_chat_opens_that_chat() {
     });
     wait_until_idle(&mut harness);
     api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
-    let toast = "Öffnen: Chat in Wohnzimmer, Jonas: Kommt noch wer?";
+    // The chat, then its server (GEL-514): both are called Wohnzimmer here.
+    let toast = "Öffnen: Chat in Wohnzimmer · Wohnzimmer, Jonas: Kommt noch wer?";
     wait_for(&mut harness, "the toast", |h| {
         h.query_by_label_contains("Chat in Wohnzimmer").is_some()
     });

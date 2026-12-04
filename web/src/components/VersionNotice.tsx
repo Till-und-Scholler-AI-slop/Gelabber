@@ -74,19 +74,25 @@ export function VersionNoticeView({
   onReload?: () => void;
 }) {
   const t = useT(shell);
+  const text = t(inCall ? "version.newVersionInCall" : "version.newVersion");
   return (
-    <div role="status" className="gel-version">
+    <div className="gel-version">
+      {/* Only the sentence is announced: a live region holds no button
+          (GEL-514), as the offer's below it. */}
+      <p role="status" className="gel-version__announce">
+        {show ? text : null}
+      </p>
       {show ? (
-        <p
+        <div
           className={`gel-version__pill${inCall ? "" : " gel-version__pill--action"}`}
         >
-          {t(inCall ? "version.newVersionInCall" : "version.newVersion")}
+          <p>{text}</p>
           {inCall ? null : (
             <Button size="sm" variant="primary" onClick={onReload}>
               {t("version.reload")}
             </Button>
           )}
-        </p>
+        </div>
       ) : null}
     </div>
   );
