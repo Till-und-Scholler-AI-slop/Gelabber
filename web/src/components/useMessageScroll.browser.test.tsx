@@ -27,6 +27,10 @@ let growRow: (index: number, by: number) => void = nothing;
 let setRows: (change: (rows: Message[]) => Message[]) => void = nothing;
 // Delivers the older page the list asked for, if it asked.
 let releaseOlder: (() => void) | null = null;
+// How often the list asked for the older page.
+let asks = 0;
+// Starts or ends a read of the history: the loaded pages read again.
+let setReading: (value: boolean) => void = nothing;
 // Whether the virtual list takes the list as scrolling.
 let scrolling = () => false;
 
@@ -47,7 +51,9 @@ function List({
   const [grown, setGrown] = useState<Record<number, number>>({});
   const [items, setItems] = useState(messages);
   const [olderLeft, setOlderLeft] = useState(older);
+  const [reading, setReadingNow] = useState(false);
   const loadOlder = useCallback(() => {
+    asks++;
     releaseOlder = () =>
       flushSync(() => {
         setItems((rows) => [...olderLeft, ...rows]);
@@ -60,6 +66,7 @@ function List({
         setGrown((rows) => ({ ...rows, [index]: (rows[index] ?? 0) + by })),
       );
     setRows = (change) => flushSync(() => setItems(change));
+    setReading = (value) => flushSync(() => setReadingNow(value));
   }, []);
   const { scrollRef, contentRef, virtualizer, handlers } = useMessageScroll({
     active: true,
@@ -67,6 +74,7 @@ function List({
     newAfter,
     hasOlder: olderLeft.length > 0,
     loadingOlder: false,
+    reading,
     onLoadOlder: loadOlder,
     ready: true,
     loadError: null,
@@ -526,5 +534,22 @@ describe("message list: an older page above the reader", () => {
     await settled();
     expect(gap(list)).toBeLessThanOrEqual(1);
     expect(state.atLatest).toBe(true);
+  });
+});
+
+describe("message list: a read of the history while it asks for an older page (GEL-507)", () => {
+  it("asks again once the read that cancelled its request ended", async () => {
+    await mountAtOldest(20);
+    const asked = asks;
+    expect(asked).toBeGreaterThan(0);
+    // The loaded pages are read again (a gap) in the task that asked for
+    // the older page, which cancels that request before a render showed it
+    // loading. The list waits for the read.
+    setReading(true);
+    await settled();
+    expect(asks).toBe(asked);
+    // Once it ended the list asks again, though the reader did not move.
+    setReading(false);
+    await expect.poll(() => asks).toBe(asked + 1);
   });
 });
