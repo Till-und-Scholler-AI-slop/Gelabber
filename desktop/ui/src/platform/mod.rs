@@ -168,6 +168,9 @@ pub struct Platform {
     in_setup: bool,
     /// Keeps the screen on while a received picture plays.
     screen: Option<inhibit::Screen>,
+    /// The unread overlay on the window's taskbar button.
+    #[cfg(windows)]
+    taskbar: Option<taskbar::Taskbar>,
     /// The unread count on the Linux launcher icon.
     #[cfg(target_os = "linux")]
     badge: Option<(tray::unity::Badge, u32)>,
@@ -202,6 +205,8 @@ impl Platform {
             title_bar: None,
             in_setup: false,
             screen: None,
+            #[cfg(windows)]
+            taskbar: None,
             #[cfg(target_os = "linux")]
             badge: None,
             wake,
@@ -228,6 +233,13 @@ impl Platform {
             Ok(RawDisplayHandle::Wayland(_))
         );
         self.window_can_hide = !wayland;
+        #[cfg(windows)]
+        {
+            use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+            if let Ok(RawWindowHandle::Win32(window)) = cc.window_handle().map(|h| h.as_raw()) {
+                self.taskbar = Some(taskbar::Taskbar::new(window.hwnd.get()));
+            }
+        }
     }
 
     fn start(&mut self, ctx: &Context) {
@@ -458,7 +470,8 @@ impl Platform {
         self.remember(ctx, me);
     }
 
-    /// The tray's dot, the window title and the launcher's count.
+    /// The tray's dot, the window title, the taskbar's overlay and the
+    /// launcher's count.
     fn show_unread(&mut self, ctx: &Context, unread: tray::Unread, title: String) {
         if let Some(tray) = &mut self.tray {
             tray.set_unread(unread);
@@ -467,6 +480,10 @@ impl Platform {
         if self.title != title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;
+        }
+        #[cfg(windows)]
+        if let Some(taskbar) = &mut self.taskbar {
+            taskbar.show(unread);
         }
         #[cfg(target_os = "linux")]
         if let Some((badge, shown)) = &mut self.badge

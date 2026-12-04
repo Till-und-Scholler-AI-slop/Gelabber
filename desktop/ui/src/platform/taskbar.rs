@@ -1,6 +1,9 @@
 //! The unread overlay on the Windows taskbar button (GEL-204): a number for
 //! what counts, a dot for other unread messages.
 
+#[cfg(windows)]
+pub use win::Taskbar;
+
 use super::tray::{ALERT, UNREAD, Unread};
 
 const WHITE: [u8; 4] = [0xff; 4];
@@ -61,6 +64,35 @@ impl Overlay {
             Some(n) => number(size, self == Self::More, NUMBERS[n]),
             None => dot(size),
         }
+    }
+}
+
+/// What the window's taskbar button shows, as far as the app set it.
+#[derive(Debug, Default)]
+pub struct Button {
+    /// The window was visible at the last update.
+    visible: bool,
+    /// The overlay and its description; `None` on a new button.
+    shown: Option<(Option<Overlay>, String)>,
+}
+
+impl Button {
+    /// What to set now, if anything changed. A hidden window (at the start,
+    /// in the tray) has no button and gets a new one when it shows again.
+    /// Explorer adds that a moment after the window, so the first update
+    /// that finds the window visible leaves it to the next one.
+    pub fn update(&mut self, visible: bool, unread: Unread) -> Option<(Option<Overlay>, String)> {
+        let was_visible = std::mem::replace(&mut self.visible, visible);
+        if !visible || !was_visible {
+            self.shown = None;
+            return None;
+        }
+        let next = (Overlay::of(unread), unread.tooltip());
+        if self.shown.as_ref() == Some(&next) {
+            return None;
+        }
+        self.shown = Some(next.clone());
+        Some(next)
     }
 }
 
@@ -130,6 +162,173 @@ fn number(size: u32, pill: bool, rows: &str) -> Vec<u8> {
     })
 }
 
+#[cfg(windows)]
+mod win {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
+    use windows::Win32::UI::WindowsAndMessaging::HICON;
+    use windows::core::{Error, HSTRING, Result};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateIcon, DestroyIcon, IsWindowVisible, SM_CXSMICON,
+    };
+
+    use super::{Button, Overlay, Unread};
+
+    /// The overlay of one window's taskbar button, on the UI thread.
+    pub struct Taskbar {
+        window: HWND,
+        button: Button,
+        list: Option<List>,
+        /// The last overlay could not be set, which was logged.
+        failed: bool,
+    }
+
+    impl Taskbar {
+        /// `window`: its `HWND`.
+        pub fn new(window: isize) -> Self {
+            Self {
+                window: HWND(window as _),
+                button: Button::default(),
+                list: None,
+                failed: false,
+            }
+        }
+
+        pub fn show(&mut self, unread: Unread) {
+            // SAFETY: takes any handle, a closed window's too.
+            let visible = unsafe { IsWindowVisible(self.window.0) } != 0;
+            let Some((overlay, description)) = self.button.update(visible, unread) else {
+                return;
+            };
+            match self.set(overlay, &description) {
+                Ok(()) => self.failed = false,
+                Err(e) => {
+                    // After Explorer restarted the object may be dead: the
+                    // next change makes a new one.
+                    self.list = None;
+                    if !std::mem::replace(&mut self.failed, true) {
+                        tracing::info!("taskbar overlay: {e}");
+                    }
+                }
+            }
+        }
+
+        fn set(&mut self, overlay: Option<Overlay>, description: &str) -> Result<()> {
+            let icon = match overlay {
+                Some(overlay) => {
+                    // SAFETY: plain queries; a closed window's DPI is 0.
+                    let size = unsafe {
+                        GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(self.window.0))
+                    };
+                    let size = u32::try_from(size).unwrap_or(0).max(16);
+                    Some(Icon::new(&overlay.picture(size), size)?)
+                }
+                None => None,
+            };
+            let list = match &mut self.list {
+                Some(list) => list,
+                none => none.insert(List::new()?),
+            };
+            // SAFETY: the taskbar copies the icon, which lives until then; no
+            // icon takes the overlay away.
+            unsafe {
+                list.taskbar.SetOverlayIcon(
+                    self.window,
+                    icon.as_ref().map_or(HICON::default(), |i| HICON(i.0)),
+                    &HSTRING::from(description),
+                )
+            }
+        }
+    }
+
+    /// The shell's taskbar object. Its fields drop in this order.
+    pub(super) struct List {
+        taskbar: ITaskbarList3,
+        _com: Com,
+    }
+
+    impl List {
+        pub(super) fn new() -> Result<Self> {
+            let com = Com::start();
+            // SAFETY: COM runs on this thread for as long as the object.
+            let taskbar: ITaskbarList3 =
+                unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)? };
+            unsafe { taskbar.HrInit()? };
+            Ok(Self { taskbar, _com: com })
+        }
+    }
+
+    /// COM on this thread, which winit's UI thread has already (counted).
+    struct Com {
+        started: bool,
+    }
+
+    impl Com {
+        fn start() -> Self {
+            // SAFETY: paired in `drop` where it succeeded.
+            let started = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+            Self { started }
+        }
+    }
+
+    impl Drop for Com {
+        fn drop(&mut self) {
+            if self.started {
+                // SAFETY: pairs the successful CoInitializeEx.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    pub(super) struct Icon(pub(super) windows_sys::Win32::UI::WindowsAndMessaging::HICON);
+
+    impl Icon {
+        /// From `size` × `size` RGBA pixels.
+        pub(super) fn new(rgba: &[u8], size: u32) -> Result<Self> {
+            let mut colors = rgba.to_vec();
+            // One bit per pixel, set where nothing shows; rows of whole words.
+            let row = size.div_ceil(16) as usize * 2;
+            let mut mask = vec![0u8; row * size as usize];
+            for (i, pixel) in colors.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                pixel.swap(0, 2);
+                if pixel[3] == 0 {
+                    let (x, y) = (i % size as usize, i / size as usize);
+                    mask[y * row + x / 8] |= 0x80 >> (x % 8);
+                }
+            }
+            // SAFETY: both buffers hold `size` rows of their format; the icon
+            // copies them.
+            let icon = unsafe {
+                CreateIcon(
+                    std::ptr::null_mut(),
+                    size as i32,
+                    size as i32,
+                    1,
+                    32,
+                    mask.as_ptr(),
+                    colors.as_ptr(),
+                )
+            };
+            if icon.is_null() {
+                return Err(Error::from_thread());
+            }
+            Ok(Self(icon))
+        }
+    }
+
+    impl Drop for Icon {
+        fn drop(&mut self) {
+            // SAFETY: made by `new`, used nowhere else by now.
+            unsafe { DestroyIcon(self.0) };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +344,108 @@ mod tests {
         let picture = overlay.picture(size);
         assert_eq!(picture.len(), (size * size * 4) as usize);
         picture.as_chunks().0.to_vec()
+    }
+
+    /// GEL-204: the overlay follows what is unread, and comes back with the
+    /// window's new button after it was hidden in the tray.
+    #[test]
+    fn the_button_is_set_once_for_each_change_while_the_window_shows() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let unread = |count| Unread {
+            count,
+            any: count > 0,
+        };
+        let mut button = Button::default();
+        let mut set = |visible, count| button.update(visible, unread(count));
+        assert_eq!(set(false, 2), None, "the window starts hidden");
+        assert_eq!(set(true, 2), None, "its button is not there yet");
+        let two = Some((
+            Some(Overlay::Count(2)),
+            "Gelabber: 2 neue Nachrichten".into(),
+        ));
+        assert_eq!(set(true, 2), two);
+        assert_eq!(set(true, 2), None);
+        // The same picture, another description.
+        assert_eq!(set(true, 10).unwrap().0, Some(Overlay::More));
+        assert_eq!(
+            set(true, 11),
+            Some((Some(Overlay::More), "Gelabber: 11 neue Nachrichten".into()))
+        );
+        // Read, or signed out: the overlay goes.
+        assert_eq!(set(true, 0).unwrap().0, None);
+        assert_eq!(set(true, 2), two);
+        assert_eq!(set(false, 2), None);
+        assert_eq!(set(true, 2), None);
+        assert_eq!(set(true, 2), two, "back from the tray");
+        assert_eq!(set(true, 2), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_icon_is_the_picture() {
+        use windows_sys::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAP, BITMAPINFO, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW,
+            ReleaseDC,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+        for size in SIZES {
+            for overlay in [Overlay::Dot, Overlay::More] {
+                let picture = overlay.picture(size);
+                let icon = win::Icon::new(&picture, size).expect("the icon");
+                let mut colors = vec![0u8; picture.len()];
+                // SAFETY: `info`'s bitmaps are ours and deleted below; the
+                // buffer holds the rows asked for.
+                let (bitmap, rows) = unsafe {
+                    let mut info: ICONINFO = std::mem::zeroed();
+                    assert_ne!(GetIconInfo(icon.0, &mut info), 0);
+                    let mut bitmap: BITMAP = std::mem::zeroed();
+                    GetObjectW(
+                        info.hbmColor,
+                        size_of::<BITMAP>() as i32,
+                        (&raw mut bitmap).cast(),
+                    );
+                    let mut format: BITMAPINFO = std::mem::zeroed();
+                    format.bmiHeader.biSize = size_of_val(&format.bmiHeader) as u32;
+                    format.bmiHeader.biWidth = size as i32;
+                    // From the top down.
+                    format.bmiHeader.biHeight = -(size as i32);
+                    format.bmiHeader.biPlanes = 1;
+                    format.bmiHeader.biBitCount = 32;
+                    format.bmiHeader.biCompression = BI_RGB;
+                    let screen = GetDC(std::ptr::null_mut());
+                    let rows = GetDIBits(
+                        screen,
+                        info.hbmColor,
+                        0,
+                        size,
+                        colors.as_mut_ptr().cast(),
+                        &mut format,
+                        DIB_RGB_COLORS,
+                    );
+                    ReleaseDC(std::ptr::null_mut(), screen);
+                    DeleteObject(info.hbmColor);
+                    DeleteObject(info.hbmMask);
+                    (bitmap, rows)
+                };
+                assert_eq!(
+                    (bitmap.bmWidth, bitmap.bmHeight),
+                    (size as i32, size as i32)
+                );
+                assert_eq!(rows, size as i32);
+                for pixel in colors.as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+                assert!(colors == picture, "{overlay:?} at {size}");
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_desktop_has_a_taskbar_to_set_it_on() {
+        if let Err(e) = win::List::new() {
+            gelabber_testing::missing(&format!("the taskbar ({e})"));
+        }
     }
 
     fn opaque(pixels: &[[u8; 4]]) -> usize {
