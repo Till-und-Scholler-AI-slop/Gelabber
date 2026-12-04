@@ -239,6 +239,11 @@ async fn create_server(
     .await?;
     tx.commit().await?;
     info!(server_id = %server.id, owner_id = %user.id, "server created");
+    // The creator is shown on it at once if connected (GEL-164). No lock:
+    // the creator is the only member and the owner cannot leave.
+    if let Err(err) = state.gateway.announce_member(user.id, server.id).await {
+        warn!(error = err.code(), server_id = %server.id, "creator's presence not announced");
+    }
 
     let detail = load_detail(&state.db, Membership::base(server, user.id)).await?;
     Ok((StatusCode::CREATED, Json(detail)).into_response())
@@ -379,6 +384,11 @@ pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: U
     .await
     {
         warn!(error = err.code(), %server_id, "member joined event not published");
+    }
+    // Shown at once if connected (GEL-164); still under the shared server
+    // row, so a leave or kick either waits for it or comes before the read.
+    if let Err(err) = state.gateway.announce_member(user_id, server_id).await {
+        warn!(error = err.code(), %server_id, "joined member's presence not announced");
     }
     // Releases the row; nothing was written.
     if let Err(err) = tx.commit().await {
