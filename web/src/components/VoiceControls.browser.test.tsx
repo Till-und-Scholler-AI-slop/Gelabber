@@ -7,6 +7,7 @@ import {
   useAudioProcessing,
 } from "../voice/audioProcessing.ts";
 import { openCallSettings } from "../voice/callBar.ts";
+import { MicrophoneSettings } from "../voice/QuickCallSettings.tsx";
 import { useVoice } from "../voice/session.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { useSilentMic } from "../voice/silentMic.ts";
@@ -371,6 +372,30 @@ describe("the call settings from the call bar", () => {
       .getByText(/^Niemand hört dich/)
       .element();
     expect(getComputedStyle(words).textWrap).toContain("pretty");
+  });
+
+  // GEL-515 review: a panel opened again before it went (still mounted)
+  // hands the first focus over cleanly, the old mark does not linger.
+  it("pass the first focus between the panel and its field when opened again", async () => {
+    const panel = (focusField: boolean) => (
+      <MicrophoneSettings
+        focusField={focusField}
+        onMore={() => {}}
+        onTest={() => {}}
+      />
+    );
+    const screen = await render(panel(false));
+    const root = () => document.querySelector(".voice-quick")!;
+    const select = () =>
+      screen.getByRole("combobox", { name: "Mikrofon" }).element();
+    expect(root().hasAttribute("autofocus")).toBe(true);
+    expect(select().hasAttribute("autofocus")).toBe(false);
+    await screen.rerender(panel(true));
+    expect(root().hasAttribute("autofocus")).toBe(false);
+    expect(select().hasAttribute("autofocus")).toBe(true);
+    await screen.rerender(panel(false));
+    expect(root().hasAttribute("autofocus")).toBe(true);
+    expect(select().hasAttribute("autofocus")).toBe(false);
   });
 
   it("do not open by themselves in the next call", async () => {

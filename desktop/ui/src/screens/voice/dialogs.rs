@@ -133,7 +133,8 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                     .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Meter, true, label));
                 if first && silent {
                     ui.add_space(6.0);
-                    super::quick::warning(ui, texts::mic_test_silent(), width);
+                    // Said as it comes, as the web's `role="status"`.
+                    super::quick::warning(ui, texts::mic_test_silent(), width, egui::Role::Status);
                 }
                 ui.add_space(14.0);
             }
@@ -238,7 +239,11 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                 ),
                 MicTestPhase::Error(text) => text.clone(),
             };
-            controls::paragraph(ui, &message, text::BODY, c.text, width);
+            // A status, as the web's `<p role="status">`: it says which
+            // filter runs and how the test goes.
+            let line = controls::paragraph(ui, &message, text::BODY, c.text, width);
+            let status = ui.interact(line, Id::unique("gelabber-mic-test-status"), Sense::hover());
+            crate::widgets::announce(&status, egui::Role::Status, &message);
             if test.clipping {
                 ui.add_space(14.0);
                 controls::paragraph(ui, texts::mic_test_clipping(), text::BODY, c.text, width);

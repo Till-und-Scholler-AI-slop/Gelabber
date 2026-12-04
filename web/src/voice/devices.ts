@@ -38,13 +38,14 @@ export function defaultDeviceName(
   return null;
 }
 
-/** Whether the browser lists one device at most besides its own picks
- * ("default", and "communications" on Windows): nothing else to choose. */
+/** Whether the browser lists exactly one device besides its own picks
+ * ("default", and "communications" on Windows): nothing else to choose.
+ * None at all is no microphone, not "no other" (as the desktop app). */
 export function onlyDevice(options: readonly DeviceOption[]): boolean {
   return (
     options.filter(
       (option) => option.id !== DEFAULT_ID && option.id !== "communications",
-    ).length <= 1
+    ).length === 1
   );
 }
 

@@ -311,11 +311,13 @@ fn caption(ui: &mut Ui, s: &str, width: f32) {
 
 /// A warning under a field (`.voice-quick-warning`): the icon, 6px, then
 /// the words in the text colour.
-pub(super) fn warning(ui: &mut Ui, words: &str, width: f32) {
+/// A warning under a field (`.voice-quick-warning`): the mark, then the
+/// words; `role` a label, or a status where it comes while one looks.
+pub(super) fn warning(ui: &mut Ui, words: &str, width: f32, role: egui::Role) {
     let c = Theme::of(ui.ctx()).c;
     let b = Block::wrapped(ui, words, text::META, c.text, width - 14.0 - 6.0);
     let (r, response) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words));
+    response.widget_info(|| egui::WidgetInfo::labeled(role, true, words));
     icons::paint(
         ui.painter(),
         Icon::Warning,
@@ -349,11 +351,12 @@ fn microphone(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, w
     }
 }
 
-/// Under the microphone's select when the system lists no other one
-/// (`OnlyMicrophone`, GEL-515): the select alone would not say that
-/// nothing else was found.
+/// Under the microphone's select when the system lists one microphone and
+/// no other (`NoOtherMicrophone`, GEL-515): the select alone would not say
+/// that nothing else was found. Nothing listed yet (or no engine to list
+/// them) says nothing, as the web waits for its list.
 fn no_other_microphone(ui: &mut Ui, devices: &Devices, width: f32) {
-    if devices.inputs.iter().filter(|d| !d.id.is_empty()).count() <= 1 {
+    if devices.inputs.iter().filter(|d| !d.id.is_empty()).count() == 1 {
         ui.add_space(6.0);
         note(ui, texts::quick_no_other_mic(), width);
     }
@@ -469,7 +472,7 @@ fn input_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices,
     // Opened from the notice: the device that sends nothing.
     if app.call.with_state(|s| s.mic_silent) {
         ui.add_space(6.0);
-        warning(ui, texts::quick_no_signal(), width);
+        warning(ui, texts::quick_no_signal(), width, egui::Role::Label);
     }
     no_other_microphone(ui, devices, width);
     let (joined, live) = app.call.with_state(|s| {

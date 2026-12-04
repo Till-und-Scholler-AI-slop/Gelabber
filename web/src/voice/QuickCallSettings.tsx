@@ -15,7 +15,10 @@ import {
   type ReactNode,
 } from "react";
 
-import { dialogInitialFocus } from "../components/dialogFocus.ts";
+import {
+  dialogFocusWhen,
+  dialogInitialFocus,
+} from "../components/dialogFocus.ts";
 import {
   GearIcon,
   ScreenIcon,
@@ -367,13 +370,13 @@ export function MicrophoneSettings({
     <div
       className="voice-quick"
       tabIndex={-1}
-      {...dialogInitialFocus(!focusField)}
+      {...dialogFocusWhen(!focusField)}
     >
       <div className="voice-quick-field">
         <label htmlFor={`${ids}-mic`}>{t("input.microphone")}</label>
         <Select
           id={`${ids}-mic`}
-          {...dialogInitialFocus(focusField)}
+          {...dialogFocusWhen(focusField)}
           value={microphone.value}
           aria-describedby={silent ? `${ids}-silent` : undefined}
           onChange={(event) =>
@@ -502,14 +505,14 @@ export function OutputSettings({
     <div
       className="voice-quick"
       tabIndex={-1}
-      {...dialogInitialFocus(!focusField)}
+      {...dialogFocusWhen(!focusField)}
     >
       {chooseSpeaker ? (
         <div className="voice-quick-field">
           <label htmlFor={`${ids}-speaker`}>{t("output.speaker")}</label>
           <Select
             id={`${ids}-speaker`}
-            {...dialogInitialFocus(focusField)}
+            {...dialogFocusWhen(focusField)}
             value={speaker.value}
             onChange={(event) =>
               settings.patch({ audioOutputId: event.target.value })

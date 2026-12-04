@@ -154,8 +154,8 @@ crate::strings! {
         | "Receiving:";
     mic_title = "Mikrofon"
         | "Microphone";
-    mic_processing = "Verarbeitung"
-        | "Processing";
+    mic_processing = "Rauschfilter"
+        | "Noise filter";
     mic_format = "Format"
         | "Format";
     mic_mono = "Mono"

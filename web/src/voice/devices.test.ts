@@ -40,7 +40,9 @@ describe("device names", () => {
   });
 
   it("knows when there is nothing else to choose", () => {
-    expect(onlyDevice([])).toBe(true);
+    // No device at all is no microphone, not "no other".
+    expect(onlyDevice([])).toBe(false);
+    expect(onlyDevice([chromeDefault])).toBe(false);
     expect(onlyDevice([chromeDefault, headset])).toBe(true);
     // Windows lists the communications device as Chrome's own pick too.
     expect(

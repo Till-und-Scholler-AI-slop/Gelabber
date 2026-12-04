@@ -594,6 +594,18 @@ fn the_microphone_test_says_silence_under_the_input_level() {
     });
     h.run_steps(4);
     let silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
+    // Both say what they say as it comes; the one under the filters still
+    // names the filter that runs.
+    assert_eq!(
+        h.get_by_label(silent).accesskit_node().role(),
+        egui::accesskit::Role::Status
+    );
+    assert_eq!(
+        h.get_by_label("Desktop-App: RNNoise im nativen Kern")
+            .accesskit_node()
+            .role(),
+        egui::accesskit::Role::Status
+    );
     let line = h.get_by_label(silent).rect();
     let input = h.get_by_label("Eingangspegel").rect();
     let processed = h.get_by_label("Nach dem Rauschfilter").rect();
@@ -602,6 +614,126 @@ fn the_microphone_test_says_silence_under_the_input_level() {
         "under the input level: {line:?} between {input:?} and {processed:?}"
     );
     assert_eq!(h.query_all_by_label(silent).count(), 1, "said once");
+}
+
+/// GEL-515 (F21): "Mikrofon wählen" under "Kein Mikrofon" opens the
+/// microphone's settings at its arrow, as the silent microphone's notice
+/// does, not the settings page.
+#[test]
+fn choosing_a_microphone_without_one_opens_its_settings() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Unavailable));
+    let mut h = harness(client, call, bar);
+    h.run_steps(4);
+    assert!(h.query_by_label("Mikrofonverstärkung").is_none());
+    h.get_by_label("Kein Mikrofon").click();
+    h.run_steps(4);
+    h.get_by_label("Mikrofon wählen").click();
+    h.run_steps(6);
+    let gain = h.get_by_label("Mikrofonverstärkung").rect();
+    let arrow = h.get_by_label("Eingabeeinstellungen").rect();
+    assert!(gain.bottom() < arrow.top(), "{gain:?} {arrow:?}");
+    assert!(
+        h.query_by_label("Mikrofon nicht gefunden oder belegt.")
+            .is_none()
+    );
+}
+
+/// GEL-515 (F23): the system default names its device first.
+#[test]
+fn the_system_default_names_its_device_first() {
+    use gelabber_call::Device;
+    let device = |id: &str, label: &str| Device {
+        id: id.into(),
+        label: label.into(),
+    };
+    let named = quick::device_options(&[device("", "default: Headset"), device("hs", "Headset")]);
+    assert_eq!(named[0], (String::new(), "Headset (Systemstandard)".into()));
+    let unnamed = quick::device_options(&[device("hs", "Headset")]);
+    assert_eq!(unnamed[0].1, "Systemstandard");
+    let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    assert_eq!(
+        quick::device_options(&[device("", "default: Headset")])[0].1,
+        "Headset (system default)"
+    );
+}
+
+/// GEL-515 (F24): one microphone listed says that nothing else was found;
+/// two, or none listed yet, say nothing.
+#[test]
+fn one_microphone_says_no_other_was_found() {
+    use gelabber_call::Device;
+    let device = |id: &str, label: &str| Device {
+        id: id.into(),
+        label: label.into(),
+    };
+    let note = "Kein weiteres Mikrofon gefunden.";
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.devices.inputs = vec![device("", "default: Headset"), device("hs", "Headset")];
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), bar);
+    h.run_steps(4);
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    let select = h.get_by_label("Mikrofon").rect();
+    let said = h.get_by_label(note).rect();
+    assert!(
+        said.top() > select.top(),
+        "under the select: {said:?} {select:?}"
+    );
+
+    state.devices.inputs.push(device("cam", "Webcam"));
+    call.set_state(state.clone());
+    h.run_steps(4);
+    assert!(h.query_by_label(note).is_none(), "two to choose from");
+
+    state.devices.inputs.clear();
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label(note).is_none(), "not listed yet");
+}
+
+/// GEL-515 (F18, F19): the arrow whose settings are open keeps the
+/// hover's fill; the carets are the bar's full muted colour.
+#[test]
+fn the_open_arrow_shows_its_settings_are_open() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call, bar);
+    h.run_steps(4);
+    let theme = crate::theme::Theme::of(&h.ctx);
+    let mic = h.get_by_label("Eingabeeinstellungen").rect();
+    let headset = h.get_by_label("Ausgabeeinstellungen").rect();
+    // Beside the caret, inside the arrow's rounding.
+    let fill = |h: &mut H, arrow: Rect| {
+        let image = h.render().expect("render");
+        let px = image.get_pixel((arrow.left() + 4.0) as u32, arrow.center().y as u32);
+        px.0[..3] == theme.c.hover.to_array()[..3]
+    };
+    let muted_caret = |h: &mut H, arrow: Rect| {
+        let image = h.render().expect("render");
+        let mut found = false;
+        for x in arrow.left() as u32..arrow.right() as u32 {
+            for y in arrow.top() as u32..arrow.bottom() as u32 {
+                found |= image.get_pixel(x, y).0[..3] == theme.c.muted.to_array()[..3];
+            }
+        }
+        found
+    };
+    assert!(!fill(&mut h, mic));
+    assert!(
+        muted_caret(&mut h, mic),
+        "the caret in the full muted colour"
+    );
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    // The pointer away: only being open lights it now.
+    h.hover_at(pos2(10.0, 10.0));
+    h.run_steps(4);
+    assert!(fill(&mut h, mic), "the open one");
+    assert!(!fill(&mut h, headset), "not the other");
+    assert!(muted_caret(&mut h, headset));
 }
 
 /// The bar with the window's width, as the shell lays it out.
