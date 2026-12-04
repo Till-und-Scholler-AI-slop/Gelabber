@@ -828,11 +828,11 @@ describe("active media UI", () => {
     const bar = renderToStaticMarkup(<VoiceControls />);
     expect(names(bar).slice(0, 4)).toEqual([
       "Stummschalten",
-      "Eingabe-Einstellungen",
+      "Eingabeeinstellungen",
       "Taubschalten",
-      "Ausgabe-Einstellungen",
+      "Ausgabeeinstellungen",
     ]);
-    for (const label of ["Eingabe-Einstellungen", "Ausgabe-Einstellungen"])
+    for (const label of ["Eingabeeinstellungen", "Ausgabeeinstellungen"])
       expect(control(bar, label)).toContain(
         'aria-haspopup="dialog" aria-expanded="false"',
       );
@@ -840,7 +840,7 @@ describe("active media UI", () => {
     fixture.voice.mic = "unavailable";
     expect(names(renderToStaticMarkup(<VoiceControls />)).slice(0, 2)).toEqual([
       "Kein Mikrofon",
-      "Eingabe-Einstellungen",
+      "Eingabeeinstellungen",
     ]);
     // The fullscreen strip keeps to mute and deafen.
     expect(names(renderToStaticMarkup(<VoiceAudioToggles />))).toEqual([

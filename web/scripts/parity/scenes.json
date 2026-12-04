@@ -281,7 +281,7 @@
           "wait": 3000
         },
         {
-          "click": "Eingabe-Einstellungen"
+          "click": "Eingabeeinstellungen"
         },
         {
           "wait": 500
@@ -303,7 +303,7 @@
           "wait": 3000
         },
         {
-          "click": "Ausgabe-Einstellungen"
+          "click": "Ausgabeeinstellungen"
         },
         {
           "wait": 500
@@ -1857,7 +1857,7 @@
           "click": "Anrufeinstellungen"
         },
         {
-          "clicktext": "Alle Audio-Einstellungen →"
+          "clicktext": "Alle Audioeinstellungen →"
         }
       ]
     },

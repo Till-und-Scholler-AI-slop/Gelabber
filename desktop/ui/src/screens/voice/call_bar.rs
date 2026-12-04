@@ -365,7 +365,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             None,
         );
         warning_dot(ui, &mic);
-        mic_problem(ui, app, &mic, state.mic == MicStatus::Denied);
+        mic_problem(ui, app, &mic, mic_arrow, state.mic == MicStatus::Denied);
         // No key is followed meanwhile, so none is held: its release would
         // be missed and the microphone left open once it works again.
         release_window(ui.ctx(), app.call);
@@ -961,22 +961,25 @@ fn settings_arrow(
     *x -= 24.0 + 2.0;
     let response = common::click(ui, rect, Id::unique(("gelabber-call-control", name)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-    if !crate::widgets::popover::open_at(ui.ctx(), rect) {
+    let open = crate::widgets::popover::open_at(ui.ctx(), rect);
+    if !open {
         Tooltip::new(name).on_hover_or_focus(&response, Side::Above);
     }
-    let hovered = response.hovered();
-    if hovered {
+    // The arrow that owns the open panel shows it: the hover's fill and
+    // the caret turned down (`[aria-expanded="true"]`). Closed, the caret
+    // is the bar's full muted colour, not a fainter one (GEL-515).
+    let lit = open || response.hovered();
+    if lit {
         ui.painter()
             .rect_filled(rect, corner(theme.radius.md), c.hover);
     }
-    let fg = if hovered { c.text } else { c.muted };
-    icons::paint_rotated(
-        ui.painter(),
-        Icon::Chevron,
-        pos2(rect.center().x - 6.0, cy - 6.0),
-        12.0,
-        fg.gamma_multiply(0.75),
-    );
+    let fg = if lit { c.text } else { c.muted };
+    let at = pos2(rect.center().x - 6.0, cy - 6.0);
+    if open {
+        icons::paint(ui.painter(), Icon::Chevron, at, 12.0, fg);
+    } else {
+        icons::paint_rotated(ui.painter(), Icon::Chevron, at, 12.0, fg);
+    }
     quick::button(ui, app, response, rect, panel);
     rect
 }
@@ -1383,8 +1386,10 @@ fn mic_problem_id() -> Id {
 }
 
 /// The popover of `MicProblem` (`.voice-mic-problem`, at most 320 wide):
-/// why, "Erneut versuchen" and "Mikrofon wählen …".
-fn mic_problem(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, denied: bool) {
+/// why, "Erneut versuchen" and "Mikrofon wählen", which opens the
+/// microphone's settings at its `arrow`, as the silent microphone's notice
+/// does (GEL-515).
+fn mic_problem(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, arrow: Rect, denied: bool) {
     let ctx = ui.ctx().clone();
     let mut open = ctx
         .data(|d| d.get_temp::<bool>(mic_problem_id()))
@@ -1434,7 +1439,7 @@ fn mic_problem(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, denied: b
         app.call.retry_microphone();
     }
     if choose {
-        crate::screens::settings::open_media(&ctx, crate::screens::settings::MediaTarget::Audio);
+        quick::open_at(&ctx, arrow);
     }
     if shown.is_none() || retry || choose {
         ctx.data_mut(|d| d.insert_temp(mic_problem_id(), false));

@@ -230,7 +230,7 @@ pub fn call_sound(ui: &mut Ui, rect: Rect, deafened: bool) -> Rect {
 enum Link {
     /// "Mikrofon testen und vergleichen": its dialog.
     Test,
-    /// "Alle Audio-Einstellungen →": Settings → Audio.
+    /// "Alle Audioeinstellungen →": Settings → Audio.
     All,
 }
 
@@ -309,6 +309,23 @@ fn caption(ui: &mut Ui, s: &str, width: f32) {
     ui.add_space(6.0);
 }
 
+/// A warning under a field (`.voice-quick-warning`): the icon, 6px, then
+/// the words in the text colour.
+pub(super) fn warning(ui: &mut Ui, words: &str, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    let b = Block::wrapped(ui, words, text::META, c.text, width - 14.0 - 6.0);
+    let (r, response) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words));
+    icons::paint(
+        ui.painter(),
+        Icon::Warning,
+        egui::pos2(r.left(), r.center().y - 7.0),
+        14.0,
+        c.warning,
+    );
+    b.paint(ui.painter(), egui::pos2(r.left() + 14.0 + 6.0, r.top()));
+}
+
 /// A muted line under a field (`.voice-quick-note`).
 fn note(ui: &mut Ui, s: &str, width: f32) {
     let c = Theme::of(ui.ctx()).c;
@@ -329,6 +346,16 @@ fn microphone(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, w
     ) {
         app.call
             .set_input(Some(p.audio_input_id.clone()).filter(|s| !s.is_empty()));
+    }
+}
+
+/// Under the microphone's select when the system lists no other one
+/// (`OnlyMicrophone`, GEL-515): the select alone would not say that
+/// nothing else was found.
+fn no_other_microphone(ui: &mut Ui, devices: &Devices, width: f32) {
+    if devices.inputs.iter().filter(|d| !d.id.is_empty()).count() <= 1 {
+        ui.add_space(6.0);
+        note(ui, texts::quick_no_other_mic(), width);
     }
 }
 
@@ -387,6 +414,7 @@ fn voice_input(ui: &mut Ui, p: &mut Prefs, width: f32) {
 /// Before a call: what fits under the room's gear in a small window.
 fn call_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, width: f32) {
     microphone(ui, app, p, devices, width);
+    no_other_microphone(ui, devices, width);
     ui.add_space(14.0);
     caption(ui, texts::output_speaker(), width);
     if controls::select(
@@ -437,24 +465,13 @@ fn call_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, 
 /// The microphone's arrow: the device (and whether it sends nothing),
 /// the level the others hear, the gain, how it opens and the noise filter.
 fn input_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, width: f32) {
-    let c = Theme::of(ui.ctx()).c;
     microphone(ui, app, p, devices, width);
     // Opened from the notice: the device that sends nothing.
     if app.call.with_state(|s| s.mic_silent) {
         ui.add_space(6.0);
-        let words = texts::quick_no_signal();
-        let b = Block::wrapped(ui, words, text::META, c.text, width - 14.0 - 6.0);
-        let (r, response) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words));
-        icons::paint(
-            ui.painter(),
-            Icon::Warning,
-            egui::pos2(r.left(), r.center().y - 7.0),
-            14.0,
-            c.warning,
-        );
-        b.paint(ui.painter(), egui::pos2(r.left() + 14.0 + 6.0, r.top()));
+        warning(ui, texts::quick_no_signal(), width);
     }
+    no_other_microphone(ui, devices, width);
     let (joined, live) = app.call.with_state(|s| {
         (
             s.status == CallStatus::Connected,

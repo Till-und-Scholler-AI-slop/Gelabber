@@ -4,6 +4,7 @@ import {
   defaultDeviceName,
   deviceChoices,
   needsDeviceLabels,
+  onlyDevice,
   revealDeviceNames,
   watchMediaDevices,
 } from "./devices.ts";
@@ -29,12 +30,27 @@ describe("device names", () => {
   it("offers the system's choice once, by name, then the devices", () => {
     const choices = deviceChoices([chromeDefault, headset, laptop], "");
     expect(choices.options).toEqual([
-      { id: "", label: "Standard – Headset" },
+      // The name first, where names differ (GEL-515).
+      { id: "", label: "Headset (Standard)" },
       headset,
       laptop,
     ]);
     // Chrome's own stand-in is the system's choice already.
     expect(deviceChoices([chromeDefault, headset], "default").value).toBe("");
+  });
+
+  it("knows when there is nothing else to choose", () => {
+    expect(onlyDevice([])).toBe(true);
+    expect(onlyDevice([chromeDefault, headset])).toBe(true);
+    // Windows lists the communications device as Chrome's own pick too.
+    expect(
+      onlyDevice([
+        chromeDefault,
+        { id: "communications", label: "Communications - Headset" },
+        headset,
+      ]),
+    ).toBe(true);
+    expect(onlyDevice([chromeDefault, headset, laptop])).toBe(false);
   });
 
   it("keeps a chosen device that is not listed", () => {

@@ -1041,7 +1041,7 @@ try {
   await changeMic(
     () =>
       owner.page
-        .getByRole("radio", { name: /Verbesserte Sprache: Standard/ })
+        .getByRole("radio", { name: "Standard", exact: true })
         .check(),
     true,
   );

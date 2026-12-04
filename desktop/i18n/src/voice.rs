@@ -37,10 +37,10 @@ crate::strings! {
     controls_ptt_badge = "PTT"
         | "PTT";
     controls_mic_silent = "Dein Mikrofon sendet keinen Ton"
-        | "Your microphone isn’t sending any sound";
-    controls_input_settings = "Eingabe-Einstellungen"
+        | "Your microphone isn’t picking up any sound";
+    controls_input_settings = "Eingabeeinstellungen"
         | "Input settings";
-    controls_output_settings = "Ausgabe-Einstellungen"
+    controls_output_settings = "Ausgabeeinstellungen"
         | "Output settings";
     controls_camera = "Kamera"
         | "Camera";
@@ -54,8 +54,8 @@ crate::strings! {
         | "Microphone not found or in use.";
     mic_blocked = "Der Browser blockiert das Mikrofon. Erlaube den Zugriff in den Website-Einstellungen."
         | "Your browser is blocking the microphone. Allow access in the site settings.";
-    mic_choose = "Mikrofon wählen …"
-        | "Choose microphone…";
+    mic_choose = "Mikrofon wählen"
+        | "Choose microphone";
     live_badge = "Live"
         | "Live";
     live_go_live = "Live gehen"
@@ -151,7 +151,7 @@ crate::strings! {
     notice_sound_next_live = "Ton ab dem nächsten Live."
         | "Sound from your next Live.";
     notice_mic_silent = "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes."
-        | "Nobody can hear you: your microphone isn’t sending any sound. Check your headset’s mute switch or choose another one.";
+        | "Nobody can hear you: your microphone isn’t picking up any sound. Check your headset’s mute switch or choose another one.";
     notice_choose_mic = "Mikrofon wählen"
         | "Choose microphone";
     announce_lost = "Verbindung verloren"

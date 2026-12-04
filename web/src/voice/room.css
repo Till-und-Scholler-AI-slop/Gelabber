@@ -1455,6 +1455,26 @@ a.voice-session-link:hover > span {
   min-width: 24px;
   padding: 0;
 }
+/* The arrows' carets in the bar's full muted colour, not fainter: three
+   carets sit on the bar (GEL-515). */
+.voice-control-more > .voice-control-caret {
+  opacity: 1;
+}
+/* The arrow that owns the open panel shows it: the hover's fill and the
+   caret turned down. */
+.voice-session-dock
+  .voice-control-compact.voice-control-more[aria-expanded="true"] {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
+.voice-control-more[aria-expanded="true"] > .voice-control-caret {
+  rotate: 0deg;
+}
+/* The ring of a button in a pair 2px apart stays inside it, off its
+   neighbour. */
+.voice-session-dock .voice-control-split > button:focus-visible {
+  outline-offset: -2px;
+}
 .voice-session-dock .voice-control-live,
 .voice-session-dock .voice-control-live:hover {
   background: var(--lr-live);
@@ -1658,6 +1678,9 @@ a.voice-session-link:hover > span {
   font-weight: 600;
 }
 /* Under the microphone while it sends nothing. */
+.voice-quick:focus {
+  outline: none;
+}
 .voice-quick-warning {
   display: flex;
   align-items: center;
@@ -1849,6 +1872,8 @@ a.voice-session-link:hover > span {
 .voice-session-notice > span {
   flex: 1;
   min-width: 0;
+  /* A narrow bar wraps the words without one alone on the last line. */
+  text-wrap: pretty;
 }
 /* "Mikrofon wählen" beside the words keeps its width. */
 .voice-session-notice > .ui-button {
@@ -1885,6 +1910,15 @@ a.voice-session-link:hover > span {
 }
 .voice-microphone-test > svg {
   color: var(--lr-accent-text);
+}
+/* A microphone that sends nothing, said close under the input level it
+   explains. Empty, it takes no room (the column's gap included) and stays
+   the place screen readers hear it from. */
+.voice-microphone-test-silent {
+  margin-top: -8px;
+}
+.voice-microphone-test-silent:empty {
+  margin-top: -14px;
 }
 /* Each meter sits close under its label, apart from the next one. */
 .voice-microphone-test meter {

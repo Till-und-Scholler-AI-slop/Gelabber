@@ -39,6 +39,7 @@ import { useOpenMediaSettings } from "./mediaSettingsLink.ts";
 import {
   deviceChoices,
   needsDeviceLabels,
+  onlyDevice,
   useMediaDevices,
 } from "./devices.ts";
 import { showFloatingLive, useFloatingLive } from "./floatingLive.ts";
@@ -233,6 +234,7 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
             </option>
           ))}
         </Select>
+        <NoOtherMicrophone devices={devices.audioinput} loaded={loaded} />
         {joined && micLive ? <SendLevel /> : null}
         {loaded && needsDeviceLabels(devices.audioinput) ? (
           <div className="voice-quick-reveal">
@@ -340,9 +342,13 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
  * others hear of it, its gain, how it opens, the noise filter and its
  * test, in the order of Settings → Audio. */
 export function MicrophoneSettings({
+  focusField = true,
   onMore,
   onTest,
 }: {
+  /** Opened from the keyboard: the microphone's select takes the focus
+   * (and shows its ring); else the panel does. */
+  focusField?: boolean;
   onMore: () => void;
   /** "Mikrofon testen": the popover closes for the test's dialog. */
   onTest: () => void;
@@ -358,12 +364,16 @@ export function MicrophoneSettings({
   const [denied, setDenied] = useState(false);
   const gain = Math.round(settings.inputGain * 100);
   return (
-    <div className="voice-quick">
+    <div
+      className="voice-quick"
+      tabIndex={-1}
+      {...dialogInitialFocus(!focusField)}
+    >
       <div className="voice-quick-field">
         <label htmlFor={`${ids}-mic`}>{t("input.microphone")}</label>
         <Select
           id={`${ids}-mic`}
-          {...dialogInitialFocus(true)}
+          {...dialogInitialFocus(focusField)}
           value={microphone.value}
           aria-describedby={silent ? `${ids}-silent` : undefined}
           onChange={(event) =>
@@ -383,6 +393,7 @@ export function MicrophoneSettings({
             <span>{t("quick.noSignal")}</span>
           </p>
         ) : null}
+        <NoOtherMicrophone devices={devices.audioinput} loaded={loaded} />
         {loaded && needsDeviceLabels(devices.audioinput) ? (
           <div className="voice-quick-reveal">
             <span>
@@ -472,7 +483,14 @@ export function MicrophoneSettings({
 /** The headset's arrow in the call bar: the speaker where the browser lets
  * Gelabber choose it, and the call's volumes as the bar's other popovers
  * show them (CallSound: off while deafened, with the Live sound's mute). */
-export function OutputSettings({ onMore }: { onMore: () => void }) {
+export function OutputSettings({
+  focusField = true,
+  onMore,
+}: {
+  /** Opened from the keyboard: the first field takes the focus. */
+  focusField?: boolean;
+  onMore: () => void;
+}) {
   const t = useT(voiceSettings);
   const ids = useId();
   const settings = useMediaSettings();
@@ -481,13 +499,17 @@ export function OutputSettings({ onMore }: { onMore: () => void }) {
   const speaker = deviceChoices(devices.audiooutput, settings.audioOutputId);
   const chooseSpeaker = canChooseSpeaker();
   return (
-    <div className="voice-quick">
+    <div
+      className="voice-quick"
+      tabIndex={-1}
+      {...dialogInitialFocus(!focusField)}
+    >
       {chooseSpeaker ? (
         <div className="voice-quick-field">
           <label htmlFor={`${ids}-speaker`}>{t("output.speaker")}</label>
           <Select
             id={`${ids}-speaker`}
-            {...dialogInitialFocus(true)}
+            {...dialogInitialFocus(focusField)}
             value={speaker.value}
             onChange={(event) =>
               settings.patch({ audioOutputId: event.target.value })
@@ -501,7 +523,7 @@ export function OutputSettings({ onMore }: { onMore: () => void }) {
           </Select>
         </div>
       ) : null}
-      <CallSound focus={!chooseSpeaker} />
+      <CallSound focus={focusField && !chooseSpeaker} />
       <Button
         size="sm"
         variant="ghost"
@@ -515,6 +537,22 @@ export function OutputSettings({ onMore }: { onMore: () => void }) {
       </Button>
     </div>
   );
+}
+
+/** Under the microphone's select when the browser lists no other one
+ * (GEL-515): the select alone does not say that nothing else was found.
+ * Not while the browser still hides the names (it may list one then). */
+function NoOtherMicrophone({
+  devices,
+  loaded,
+}: {
+  devices: Parameters<typeof onlyDevice>[0];
+  loaded: boolean;
+}) {
+  const t = useT(voiceSettings);
+  if (!loaded || needsDeviceLabels(devices) || !onlyDevice(devices))
+    return null;
+  return <p className="voice-quick-note">{t("quick.noOtherMic")}</p>;
 }
 
 type VoiceSettingsKey = keyof typeof voiceSettings.de;

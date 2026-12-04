@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { MicIcon } from "../components/Icons.tsx";
+import { MicIcon, WarningIcon } from "../components/Icons.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Select } from "../components/ui/Select.tsx";
@@ -97,6 +97,17 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
         <meter id={`${id}-before`} min={0} max={100} value={levels.before}>
           {levels.before}%
         </meter>
+        {/* A microphone that delivers nothing says so under the level it
+            explains, as in a call; the line under the filters keeps
+            saying which one runs (GEL-515). */}
+        <div role="status" className="voice-microphone-test-silent">
+          {state.phase === "active" && levels.silent ? (
+            <p className="voice-quick-warning">
+              <WarningIcon size={14} />
+              <span>{t("micTest.silent")}</span>
+            </p>
+          ) : null}
+        </div>
         <label htmlFor={`${id}-after`}>{t("micTest.processed")}</label>
         <meter id={`${id}-after`} min={0} max={100} value={levels.after}>
           {levels.after}%
@@ -130,12 +141,7 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
             </label>
           ))}
         </fieldset>
-        {/* A microphone that delivers nothing says so, as in a call. */}
-        <p role="status">
-          {state.phase === "active" && levels.silent
-            ? t("micTest.silent")
-            : state.message}
-        </p>
+        <p role="status">{state.message}</p>
         {levels.clipping && <p role="status">{t("micTest.clipping")}</p>}
         <div className="voice-microphone-test-actions">
           {running ? (

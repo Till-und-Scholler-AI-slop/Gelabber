@@ -149,7 +149,7 @@ describe("quick call settings", () => {
     expect(html).toContain(">Gespräche</label>");
     expect(html).toContain(">Live-Ton</label>");
     expect(html).toContain('role="radiogroup" aria-label="Sprachübertragung"');
-    expect(html).toContain("Alle Audio-Einstellungen →");
+    expect(html).toContain("Alle Audioeinstellungen →");
     // A browser that has named no device yet is asked on request only.
     expect(html).toContain("Gerätenamen anzeigen");
     // No meter outside a call: there is nothing being sent.
@@ -175,7 +175,7 @@ describe("microphone test", () => {
     const html = renderToStaticMarkup(
       <MicrophoneTest onClose={() => undefined} />,
     );
-    expect(html).toContain("<legend>Verarbeitung</legend>");
+    expect(html).toContain("<legend>Rauschfilter</legend>");
     expect(html.match(/type="radio"/g)).toHaveLength(4);
     expect(html).not.toContain("beende den Test");
   });
@@ -188,8 +188,10 @@ describe("in English", () => {
     useLocale.setState({ locale: "en" });
     const form = renderToStaticMarkup(<MediaSettingsForm />);
     expect(form).toContain("Microphone gain");
-    expect(form).toContain("Enhanced voice: Standard");
-    expect(form).toContain("Enhanced voice: Strong");
+    // One name for the filter (GEL-515): the options say only which.
+    expect(form).toContain("Noise filter");
+    expect(form).toContain("Off (original / music)");
+    expect(form).not.toContain("Enhanced voice");
     expect(form).toContain("Data saver");
     // Numbers in the language's own form: 2.5, not 2,5.
     expect(form).toContain("video 2.5 Mbit/s combined");

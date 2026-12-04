@@ -54,6 +54,7 @@ import { useUserId } from "../auth/scope.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { useOpenMediaSettings } from "../voice/mediaSettingsLink.ts";
 import {
+  fromKeyboard,
   openCallSettings,
   useCallSettings,
   type CallSettingsTarget,
@@ -123,7 +124,11 @@ export function VoiceAudioToggles({
   // stays; aria-pressed carries the state.
   const microphone =
     mic === "unavailable" || mic === "denied" ? (
-      <MicProblem className={className} denied={mic === "denied"} />
+      <MicProblem
+        className={className}
+        denied={mic === "denied"}
+        arrow={settings}
+      />
     ) : (
       <>
         <button
@@ -209,6 +214,7 @@ function CallSettingsArrow({
 }) {
   const t = useT(voice);
   const open = useCallSettings((s) => s.open === target);
+  const keyboard = useCallSettings((s) => s.keyboard);
   const [testing, setTesting] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const label = t(
@@ -236,7 +242,9 @@ function CallSettingsArrow({
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => openCallSettings(open ? null : target)}
+        onClick={(event) =>
+          openCallSettings(open ? null : target, fromKeyboard(event))
+        }
         className={`${className} voice-control-more`}
       >
         <ChevronIcon size={12} className="voice-control-caret" />
@@ -252,6 +260,7 @@ function CallSettingsArrow({
       >
         {target === "microphone" ? (
           <MicrophoneSettings
+            focusField={keyboard}
             onMore={close}
             onTest={() => {
               close();
@@ -259,7 +268,7 @@ function CallSettingsArrow({
             }}
           />
         ) : (
-          <OutputSettings onMore={close} />
+          <OutputSettings focusField={keyboard} onMore={close} />
         )}
       </Popover>
       {testing ? <MicrophoneTest onClose={() => setTesting(false)} /> : null}
@@ -268,13 +277,19 @@ function CallSettingsArrow({
 }
 
 /** A microphone the call goes on without: says so, and pressing it says
- * why and offers to try again instead of muting nothing. */
+ * why and offers to try again instead of muting nothing. "Mikrofon
+ * wählen" opens the microphone's settings at its arrow where the bar has
+ * one, as the silent microphone's notice does; the full settings
+ * elsewhere (GEL-515). */
 function MicProblem({
   className,
   denied,
+  arrow,
 }: {
   className: string;
   denied: boolean;
+  /** The call bar's arrow beside it opens the microphone's settings. */
+  arrow: boolean;
 }) {
   const t = useT(voice);
   const tc = useT(common);
@@ -321,9 +336,10 @@ function MicProblem({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
+            onClick={(event) => {
               setOpen(false);
-              openSettings("audio");
+              if (arrow) openCallSettings("microphone", fromKeyboard(event));
+              else openSettings("audio");
             }}
           >
             {t("mic.choose")}

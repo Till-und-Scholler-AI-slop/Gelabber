@@ -17,7 +17,7 @@ export const voiceSettings = defineCatalog(
     "input.gain": "Mikrofonverstärkung",
     "input.gainHint":
       "100 % fügt keine Verstärkung hinzu. Andere Werte laufen über Web Audio.",
-    "input.filter": "Filter",
+    "input.filter": "Rauschfilter",
     "output.title": "Ausgabe",
     "output.speaker": "Lautsprecher",
     "output.speakerUnsupported":
@@ -46,7 +46,7 @@ export const voiceSettings = defineCatalog(
     "advanced.echo": "Echo",
     "advanced.echoHint":
       "Echo-Unterdrückung (AEC). Bei Lautsprechern empfohlen. Für Musik mit Kopfhörern kannst du sie ausschalten.",
-    "advanced.noise": "Rauschfilter",
+    "advanced.noise": "Rauschunterdrückung",
     "advanced.noiseHint": "Rauschunterdrückung des Browsers.",
     "advanced.autoGain": "Auto-Gain",
     "advanced.autoGainHint":
@@ -64,7 +64,7 @@ export const voiceSettings = defineCatalog(
       "Die Kameranamen zeigt der Browser erst, wenn du den Kamerazugriff erlaubst.",
     "devices.revealCamera": "Kameranamen anzeigen",
     "devices.default": "Standard",
-    "devices.defaultNamed": "Standard – {name}",
+    "devices.defaultNamed": "{name} (Standard)",
     "devices.chosen": "Gewähltes Gerät",
     "quality.label": "Qualität",
     "quality.resolution": "Auflösung",
@@ -104,15 +104,15 @@ export const voiceSettings = defineCatalog(
       "Erlaubt sind {min} bis {max} Mbit/s. Bis dahin gilt weiter {limit}.",
     "upload.limitHint":
       "Der Browser passt die tatsächliche Bitrate an die Verbindung an. Das Limit ist eine Obergrenze, keine feste Datenrate.",
-    "mode.enhanced": "Verbesserte Sprache: Standard",
+    "mode.enhanced": "Standard",
     "mode.enhancedHint":
       "Lokale Rauschunterdrückung (RNNoise) und Auto-Gain; Browserfilter als Ersatz",
-    "mode.strong": "Verbesserte Sprache: Stark",
+    "mode.strong": "Stark",
     "mode.strongHint":
       "Entfernt mehr Tippen und Klicken (DeepFilterNet3). Braucht mehr Rechenleistung, lädt beim ersten Mal ein größeres Modell, 10 ms mehr Verzögerung; Standard als Ersatz",
     "mode.browser": "Browserfilter",
     "mode.browserHint": "Rauschunterdrückung und Auto-Gain deines Browsers",
-    "mode.original": "Original / Musik",
+    "mode.original": "Aus (Original / Musik)",
     "mode.originalHint":
       "Stereo sofern unterstützt, ohne Rauschfilter, Auto-Gain oder Sprechpausen-Erkennung",
     "ptt.send": "Senden",
@@ -149,16 +149,16 @@ export const voiceSettings = defineCatalog(
     "gate.pttOff":
       "Bei Push-to-Talk entscheidet die Taste. Die Schwelle ist dann aus.",
     "gate.originalOff":
-      "Bei „Original / Musik“ bleibt das Mikrofon unverarbeitet. Die Schwelle ist dann aus.",
+      "Ohne Rauschfilter („Aus“) bleibt das Mikrofon unverarbeitet. Die Schwelle ist dann aus.",
     "micTest.title": "Mikrofon testen",
-    "micTest.intro": "Prüfe dein Mikrofon und vergleiche die Verarbeitung.",
+    "micTest.intro": "Prüfe dein Mikrofon und vergleiche die Rauschfilter.",
     "micTest.stopped":
       "Test beendet. Mikrofon und Aufnahmen wurden freigegeben.",
     "micTest.local":
       "Der Test läuft lokal, ohne Übertragung. Aufnahmen dauern höchstens acht Sekunden und werden beim Schließen gelöscht.",
     "micTest.inputLevel": "Eingangspegel",
-    "micTest.processed": "Nach Verarbeitung",
-    "micTest.processing": "Verarbeitung",
+    "micTest.processed": "Nach dem Rauschfilter",
+    "micTest.processing": "Rauschfilter",
     "micTest.clipping":
       "Übersteuerung erkannt. Verringere die Mikrofonverstärkung oder den Gerätepegel.",
     "micTest.stop": "Test beenden",
@@ -170,7 +170,7 @@ export const voiceSettings = defineCatalog(
     "micTest.inputClip": "Eingang (einschließlich Browser-Capture)",
     "micTest.deleteClips": "Aufnahmen löschen",
     "micTest.switchNote":
-      "Ein Wechsel der Verarbeitung startet den Test neu und löscht die Aufnahmen.",
+      "Ein Wechsel des Rauschfilters startet den Test neu und löscht die Aufnahmen.",
     "micTest.error.notAllowed":
       "Der Mikrofonzugriff wurde nicht erlaubt. Du kannst die Berechtigung in den Browser-Einstellungen ändern und es erneut versuchen.",
     "micTest.error.notFound":
@@ -213,10 +213,11 @@ export const voiceSettings = defineCatalog(
     "quick.namesAfterPermission":
       "Namen zeigt der Browser erst nach deiner Erlaubnis.",
     "quick.noKey": "Keine Taste festgelegt. Das Mikrofon bleibt stumm.",
-    "quick.allSettings": "Alle Audio-Einstellungen →",
+    "quick.allSettings": "Alle Audioeinstellungen →",
     "quick.sendLevel": "Pegel, den die anderen hören",
     "quick.noiseFilter": "Rauschfilter",
     "quick.noSignal": "Kein Signal von diesem Gerät.",
+    "quick.noOtherMic": "Kein weiteres Mikrofon gefunden.",
     "quick.filterHint.enhanced": "Filtert Rauschen auf diesem Gerät (RNNoise).",
     "quick.filterHint.strong":
       "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.",
@@ -235,7 +236,7 @@ export const voiceSettings = defineCatalog(
     "input.testMicrophone": "Test and compare microphone",
     "input.gain": "Microphone gain",
     "input.gainHint": "100% adds no gain. Other values go through Web Audio.",
-    "input.filter": "Filter",
+    "input.filter": "Noise filter",
     "output.title": "Output",
     "output.speaker": "Speaker",
     "output.speakerUnsupported":
@@ -264,7 +265,7 @@ export const voiceSettings = defineCatalog(
     "advanced.echo": "Echo",
     "advanced.echoHint":
       "Echo cancellation (AEC). Recommended with speakers. For music on headphones, you can turn it off.",
-    "advanced.noise": "Noise filter",
+    "advanced.noise": "Noise suppression",
     "advanced.noiseHint": "The browser’s noise suppression.",
     "advanced.autoGain": "Auto gain",
     "advanced.autoGainHint":
@@ -282,7 +283,7 @@ export const voiceSettings = defineCatalog(
       "Your browser shows camera names once you allow camera access.",
     "devices.revealCamera": "Show camera names",
     "devices.default": "Default",
-    "devices.defaultNamed": "Default – {name}",
+    "devices.defaultNamed": "{name} (default)",
     "devices.chosen": "Chosen device",
     "quality.label": "Quality",
     "quality.resolution": "Resolution",
@@ -322,15 +323,15 @@ export const voiceSettings = defineCatalog(
       "Enter {min} to {max} Mbit/s. Until then, {limit} still applies.",
     "upload.limitHint":
       "The browser adapts the actual bitrate to the connection. The limit is a cap, not a fixed rate.",
-    "mode.enhanced": "Enhanced voice: Standard",
+    "mode.enhanced": "Standard",
     "mode.enhancedHint":
       "Local noise suppression (RNNoise) and auto gain; browser filters as a fallback",
-    "mode.strong": "Enhanced voice: Strong",
+    "mode.strong": "Strong",
     "mode.strongHint":
       "Removes more typing and clicks (DeepFilterNet3). Needs more processing power, downloads a larger model the first time, 10 ms more delay; Standard as a fallback",
     "mode.browser": "Browser filters",
     "mode.browserHint": "Your browser’s noise suppression and auto gain",
-    "mode.original": "Original / music",
+    "mode.original": "Off (original / music)",
     "mode.originalHint":
       "Stereo where supported, without noise filter, auto gain or silence detection",
     "ptt.send": "Send",
@@ -366,16 +367,16 @@ export const voiceSettings = defineCatalog(
     "gate.pttOff":
       "With push to talk, the key decides. The threshold is off then.",
     "gate.originalOff":
-      "With “Original / music” the microphone stays unprocessed. The threshold is off then.",
+      "With the noise filter off the microphone stays unprocessed. The threshold is off then.",
     "micTest.title": "Test microphone",
-    "micTest.intro": "Check your microphone and compare the processing.",
+    "micTest.intro": "Check your microphone and compare the noise filters.",
     "micTest.stopped":
       "Test ended. Microphone and recordings have been released.",
     "micTest.local":
       "The test runs locally and sends nothing. Recordings last eight seconds at most and are deleted when you close it.",
     "micTest.inputLevel": "Input level",
-    "micTest.processed": "After processing",
-    "micTest.processing": "Processing",
+    "micTest.processed": "After the noise filter",
+    "micTest.processing": "Noise filter",
     "micTest.clipping":
       "Clipping detected. Lower the microphone gain or the device level.",
     "micTest.stop": "Stop test",
@@ -387,7 +388,7 @@ export const voiceSettings = defineCatalog(
     "micTest.inputClip": "Input (including browser capture)",
     "micTest.deleteClips": "Delete recordings",
     "micTest.switchNote":
-      "Switching the processing restarts the test and deletes the recordings.",
+      "Switching the noise filter restarts the test and deletes the recordings.",
     "micTest.error.notAllowed":
       "Microphone access was not allowed. You can change the permission in your browser settings and try again.",
     "micTest.error.notFound":
@@ -406,7 +407,7 @@ export const voiceSettings = defineCatalog(
       "Please allow local microphone access in your browser.",
     "micTest.speak": "Speak to check the level.",
     "micTest.silent":
-      "Your microphone isn’t sending any sound. Check the device or choose another one.",
+      "Your microphone isn’t picking up any sound. Check the device or choose another one.",
     "micTest.allow": "Please allow local microphone access.",
     "micTest.error.noiseFilter":
       "Noise filter failed. Stop the test and start it again.",
@@ -433,6 +434,7 @@ export const voiceSettings = defineCatalog(
     "quick.sendLevel": "Level the others hear",
     "quick.noiseFilter": "Noise filter",
     "quick.noSignal": "No signal from this device.",
+    "quick.noOtherMic": "No other microphone found.",
     "quick.filterHint.enhanced": "Filters noise on this device (RNNoise).",
     "quick.filterHint.strong":
       "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.",

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -14,9 +14,8 @@ import { IDLE_VOICE } from "../voice/voiceStore.ts";
 import { VoiceControls } from "./VoiceControls.tsx";
 import { CallAnnouncement, SilentMicNotice } from "./VoiceSessionControls.tsx";
 
-const input = () => page.getByRole("dialog", { name: "Eingabe-Einstellungen" });
-const output = () =>
-  page.getByRole("dialog", { name: "Ausgabe-Einstellungen" });
+const input = () => page.getByRole("dialog", { name: "Eingabeeinstellungen" });
+const output = () => page.getByRole("dialog", { name: "Ausgabeeinstellungen" });
 const arrow = (name: string) => page.getByRole("button", { name, exact: true });
 const notice = () => page.getByRole("status");
 
@@ -54,14 +53,19 @@ describe("the call settings from the call bar", () => {
   it("open the microphone's settings from its arrow", async () => {
     await render(<Bar />);
     expect(input().query()).toBeNull();
-    await userEvent.click(arrow("Eingabe-Einstellungen"));
+    await userEvent.click(arrow("Eingabeeinstellungen"));
     await expect.element(input()).toBeVisible();
     await expect
-      .element(arrow("Eingabe-Einstellungen"))
+      .element(arrow("Eingabeeinstellungen"))
       .toHaveAttribute("aria-expanded", "true");
+    // Opened with the pointer, the panel holds the focus: no ring on the
+    // microphone's select (GEL-515, F30).
+    await expect
+      .poll(() => input().element().contains(document.activeElement))
+      .toBe(true);
     await expect
       .element(input().getByRole("combobox", { name: "Mikrofon" }))
-      .toHaveFocus();
+      .not.toHaveFocus();
     // The level the others hear, under its own caption.
     await expect
       .element(
@@ -90,32 +94,28 @@ describe("the call settings from the call bar", () => {
       input().getByRole("combobox", { name: "Kamera" }).query(),
     ).toBeNull();
 
-    // The noise filter with the modes of the settings, changed in place.
+    // The noise filter with the modes of the settings, changed in place;
+    // one name for it, the options say only which (GEL-515, F15).
     const filter = input().getByRole("combobox", { name: "Rauschfilter" });
     await expect.element(filter).toHaveValue("enhanced");
     expect(
       [...(filter.element() as HTMLSelectElement).options].map(
         (option) => option.text,
       ),
-    ).toEqual([
-      "Verbesserte Sprache: Standard",
-      "Verbesserte Sprache: Stark",
-      "Browserfilter",
-      "Original / Musik",
-    ]);
-    await userEvent.selectOptions(filter, "Original / Musik");
+    ).toEqual(["Standard", "Stark", "Browserfilter", "Aus (Original / Musik)"]);
+    await userEvent.selectOptions(filter, "Aus (Original / Musik)");
     expect(useMediaSettings.getState().processingMode).toBe("original");
 
     // The same arrow closes them again.
-    await userEvent.click(arrow("Eingabe-Einstellungen"));
+    await userEvent.click(arrow("Eingabeeinstellungen"));
     await expect
-      .element(arrow("Eingabe-Einstellungen"))
+      .element(arrow("Eingabeeinstellungen"))
       .toHaveAttribute("aria-expanded", "false");
   });
 
   it("test the microphone from its settings", async () => {
     await render(<Bar />);
-    await userEvent.click(arrow("Eingabe-Einstellungen"));
+    await userEvent.click(arrow("Eingabeeinstellungen"));
     await userEvent.click(
       input().getByRole("button", { name: "Mikrofon testen und vergleichen" }),
     );
@@ -134,7 +134,7 @@ describe("the call settings from the call bar", () => {
       message: "Starke Rauschunterdrückung aktiv (DeepFilterNet3)",
     });
     await render(<Bar />);
-    await userEvent.click(arrow("Eingabe-Einstellungen"));
+    await userEvent.click(arrow("Eingabeeinstellungen"));
     const filter = input().getByRole("combobox", { name: "Rauschfilter" });
     // The line the select is described by, a status of its own.
     const status = () => {
@@ -173,16 +173,18 @@ describe("the call settings from the call bar", () => {
 
   it("open the speaker and the volumes from the headset's arrow", async () => {
     await render(<Bar />);
-    await userEvent.click(arrow("Ausgabe-Einstellungen"));
+    await userEvent.click(arrow("Ausgabeeinstellungen"));
     await expect.element(output()).toBeVisible();
     await expect
-      .element(arrow("Ausgabe-Einstellungen"))
+      .element(arrow("Ausgabeeinstellungen"))
       .toHaveAttribute("aria-expanded", "true");
-    // Chromium lets the page choose the speaker; where a browser does not,
-    // focus starts on the volume of the calls.
+    // Opened with the pointer, the panel holds the focus.
+    await expect
+      .poll(() => output().element().contains(document.activeElement))
+      .toBe(true);
     await expect
       .element(output().getByRole("combobox", { name: "Lautsprecher" }))
-      .toHaveFocus();
+      .not.toHaveFocus();
     for (const name of ["Gespräche", "Live-Ton"])
       await expect
         .element(output().getByRole("slider", { name }))
@@ -215,9 +217,9 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(page.getByRole("button", { name: "Stummschalten" }))
       .toHaveAccessibleDescription("Dein Mikrofon sendet keinen Ton");
-    await userEvent.click(
-      notice().getByRole("button", { name: "Mikrofon wählen" }),
-    );
+    // From the keyboard, the microphone's select takes the focus.
+    notice().getByRole("button", { name: "Mikrofon wählen" }).element().focus();
+    await userEvent.keyboard("{Enter}");
     await expect.element(input()).toBeVisible();
     await expect
       .element(input().getByRole("combobox", { name: "Mikrofon" }))
@@ -256,14 +258,129 @@ describe("the call settings from the call bar", () => {
       );
   });
 
+  // GEL-515 (F30): from the keyboard the first field takes the focus and
+  // shows its ring, as a keyboard user expects.
+  it("give the first field the focus when opened from the keyboard", async () => {
+    await render(<Bar />);
+    arrow("Eingabeeinstellungen").element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(input().getByRole("combobox", { name: "Mikrofon" }))
+      .toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    arrow("Ausgabeeinstellungen").element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(output().getByRole("combobox", { name: "Lautsprecher" }))
+      .toHaveFocus();
+  });
+
+  // GEL-515 (F18, F19, F31): the arrow that owns the open panel shows it;
+  // the carets in the bar's full muted colour; a ring that stays inside.
+  it("show which arrow is open, in full colour, with the ring inside", async () => {
+    await render(<Bar />);
+    const mic = arrow("Eingabeeinstellungen").element();
+    const caret = () => mic.querySelector("svg")!;
+    expect(getComputedStyle(caret()).opacity).toBe("1");
+    expect(getComputedStyle(caret()).rotate).toBe("180deg");
+    // The page's tokens are not loaded here: give the hover fill one.
+    mic.closest("section")!.style.setProperty("--lr-hover", "rgb(1, 2, 3)");
+    expect(getComputedStyle(mic).backgroundColor).not.toBe("rgb(1, 2, 3)");
+    await userEvent.click(mic);
+    await expect.element(input()).toBeVisible();
+    await userEvent.unhover(mic);
+    expect(getComputedStyle(caret()).rotate).toBe("0deg");
+    expect(getComputedStyle(mic).backgroundColor).toBe("rgb(1, 2, 3)");
+    const other = arrow("Ausgabeeinstellungen").element();
+    expect(getComputedStyle(other.querySelector("svg")!).rotate).toBe("180deg");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(input()).not.toBeInTheDocument();
+    // From the keyboard the ring sits inside the 24px arrow, off the
+    // microphone 2px beside it.
+    mic.focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Tab}");
+    expect(document.activeElement).toBe(mic);
+    expect(getComputedStyle(mic).outlineOffset).toBe("-2px");
+  });
+
+  // GEL-515 (F21): "Mikrofon wählen" leads to the same place from the
+  // notice and from "Kein Mikrofon".
+  it("choose another microphone from Kein Mikrofon in the microphone's settings", async () => {
+    useVoice.setState({ mic: "unavailable" });
+    await render(<Bar />);
+    await userEvent.click(page.getByRole("button", { name: "Kein Mikrofon" }));
+    await userEvent.click(
+      page.getByRole("button", { name: "Mikrofon wählen" }),
+    );
+    await expect.element(input()).toBeVisible();
+    await expect
+      .element(arrow("Eingabeeinstellungen"))
+      .toHaveAttribute("aria-expanded", "true");
+  });
+
+  // GEL-515 (F24): one microphone found says so under the select.
+  it("say when no other microphone was found", async () => {
+    const device = (deviceId: string, label: string) =>
+      ({
+        deviceId,
+        groupId: deviceId,
+        kind: "audioinput",
+        label,
+      }) as MediaDeviceInfo;
+    const list = vi
+      .spyOn(navigator.mediaDevices, "enumerateDevices")
+      .mockResolvedValue([
+        device("default", "Default - Headset"),
+        device("headset", "Headset"),
+      ]);
+    try {
+      const screen = await render(<Bar />);
+      await userEvent.click(arrow("Eingabeeinstellungen"));
+      await expect
+        .element(input().getByText("Kein weiteres Mikrofon gefunden."))
+        .toBeVisible();
+      await expect
+        .element(input().getByRole("combobox", { name: "Mikrofon" }))
+        .toHaveDisplayValue("Headset (Standard)");
+      await userEvent.keyboard("{Escape}");
+      await screen.unmount();
+      list.mockResolvedValue([
+        device("default", "Default - Headset"),
+        device("headset", "Headset"),
+        device("webcam", "Webcam"),
+      ]);
+      await render(<Bar />);
+      await userEvent.click(arrow("Eingabeeinstellungen"));
+      await expect.element(input()).toBeVisible();
+      await expect
+        .element(input().getByRole("option", { name: "Webcam" }))
+        .toBeInTheDocument();
+      expect(
+        input().getByText("Kein weiteres Mikrofon gefunden.").query(),
+      ).toBeNull();
+    } finally {
+      list.mockRestore();
+    }
+  });
+
+  // GEL-515 (F10): the notice's words wrap without a lone last word.
+  it("wrap the notice's words evenly", async () => {
+    useSilentMic.setState({ silent: true });
+    await render(<Bar />);
+    const words = notice()
+      .getByText(/^Niemand hört dich/)
+      .element();
+    expect(getComputedStyle(words).textWrap).toContain("pretty");
+  });
+
   it("do not open by themselves in the next call", async () => {
     const first = await render(<Bar />);
-    await userEvent.click(arrow("Eingabe-Einstellungen"));
+    await userEvent.click(arrow("Eingabeeinstellungen"));
     await expect.element(input()).toBeVisible();
     await first.unmount();
     await render(<Bar />);
     await expect
-      .element(arrow("Eingabe-Einstellungen"))
+      .element(arrow("Eingabeeinstellungen"))
       .toHaveAttribute("aria-expanded", "false");
     expect(input().query()).toBeNull();
   });
