@@ -30,6 +30,7 @@ import {
   refetchOnAccessChange,
 } from "../servers/queries.ts";
 import type { Member, Server, ServerDetail } from "../servers/types.ts";
+import { forgetVoiceServer } from "../voice/roster.ts";
 import { leaveVoice, useVoice } from "../voice/session.ts";
 import { getGateway, type GapRecovery, type Gateway } from "./client.ts";
 import type { ChatEvent } from "./protocol.ts";
@@ -49,7 +50,8 @@ function dropVoice(serverId: string): void {
 /**
  * `{"op":"err","e":"server_blocked","s":…}`: an operator blocked the server.
  * Like a kick it ends voice and leaves the server's view, but the server
- * stays in the list, marked, so its tile opens the blocked notice. Every
+ * stays in the list, marked, so its tile opens the blocked notice; what the
+ * rail knew of its calls goes, since no frame will end them. Every
  * later subscribe to it meets the same error; once the list says blocked,
  * only voice is dropped again, without another toast or navigation.
  * Returns whether the block is news.
@@ -61,6 +63,7 @@ export function applyServerBlocked(
   serverId: string,
 ): boolean {
   dropVoice(serverId);
+  forgetVoiceServer(serverId);
   const listed = client
     .getQueryData<Server[]>(serverKeys.list(userId, generation))
     ?.find((server) => server.id === serverId);

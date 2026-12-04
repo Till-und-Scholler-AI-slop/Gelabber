@@ -24,6 +24,7 @@ use crate::images::ImageState;
 use crate::initials::{tile_initials, tile_tone};
 use crate::rules::{Failure, FormErrors, error_message, field_message};
 use crate::screens::auth::form_error;
+use crate::screens::settings::close;
 use crate::screens::settings::controls::{self, Confirm, Picked, Status};
 use crate::screens::settings::{ensure_workspace, me};
 use crate::task::{Pending, poll};
@@ -260,9 +261,13 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         if failed {
             load_error(ui, app, rect, server);
         }
+        if close::button(ui, rect) || close::escape(&ctx) {
+            close::server_settings(&ctx, app, server);
+        }
         return;
     };
     controls::header(ui, rect, texts::title(), Some(&detail.server.name));
+    let closing = close::button(ui, rect);
     let shared = state(&ctx);
     let mut s = shared.lock();
     // Each visit starts afresh, as the web's page mounts: lists, drafts and
@@ -555,6 +560,9 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         st.transfer = None;
     }
     drop(s);
+    if closing || close::escape(&ctx) {
+        close::server_settings(&ctx, app, server);
+    }
     controls::show_confirm(&ctx);
 }
 

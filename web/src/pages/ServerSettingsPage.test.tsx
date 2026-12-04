@@ -277,6 +277,14 @@ describe("server settings sections", () => {
 });
 
 describe("server settings page", () => {
+  it("offers a way out next to the title", () => {
+    const header =
+      /<header class="lr-channel-header settings-header">.*?<\/header>/.exec(
+        page(["manage_server"]),
+      )?.[0];
+    expect(header).toContain('aria-label="Einstellungen schließen"');
+  });
+
   it("marks the first section in the anchor row, and only that one", () => {
     expect(marked(page(["manage_server"]))).toEqual(["Allgemein"]);
     // Members without manage_server start at Mitglieder.

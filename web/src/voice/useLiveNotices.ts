@@ -33,6 +33,7 @@ import {
   createLiveNotices,
   type LiveNoticeMemory,
 } from "./liveNotices.ts";
+import { announcesLives } from "./liveNoticeServers.ts";
 import { useVoiceRoster } from "./roster.ts";
 import { useMediaSettings } from "./settings.ts";
 import { useVoice } from "./voiceStore.ts";
@@ -95,6 +96,7 @@ export function useLiveNotices(): void {
           const seat = useVoiceRoster.getState().byServer[serverId]?.[userId];
           return seat?.channelId === channelId;
         },
+        announces: announcesLives,
         device: () => {
           const settings = useMediaSettings.getState();
           return {

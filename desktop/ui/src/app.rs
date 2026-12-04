@@ -154,6 +154,9 @@ pub struct Nav {
     back: Vec<Location>,
     /// Entries left by going back, for Alt+→ and the mouse's forward button.
     forward: Vec<Location>,
+    /// How many entries of `back` are from before a sign-in page that was
+    /// replaced in place: maybe another account's.
+    before_sign_in: usize,
     changed: bool,
 }
 
@@ -163,6 +166,7 @@ impl Nav {
             current: Location::parse(href),
             back: Vec::new(),
             forward: Vec::new(),
+            before_sign_in: 0,
             changed: true,
         }
     }
@@ -193,6 +197,9 @@ impl Nav {
     pub fn replace(&mut self, href: &str) {
         let next = Location::parse(href);
         if next != self.current {
+            if !is_workspace(&self.current.route) {
+                self.before_sign_in = self.back.len();
+            }
             self.current = next;
             self.changed = true;
         }
@@ -202,6 +209,7 @@ impl Nav {
     pub fn back(&mut self) -> bool {
         match self.back.pop() {
             Some(previous) => {
+                self.before_sign_in = self.before_sign_in.min(self.back.len());
                 self.forward
                     .push(std::mem::replace(&mut self.current, previous));
                 self.changed = true;
@@ -225,6 +233,30 @@ impl Nav {
 
     pub fn can_go_back(&self) -> bool {
         !self.back.is_empty()
+    }
+
+    /// Where settings were opened from: the newest way back that is not a
+    /// settings page, if it is a place of the workspace and no older than
+    /// the sign-in.
+    pub fn settings_origin(&self) -> Option<String> {
+        self.back[self.before_sign_in..]
+            .iter()
+            .rev()
+            .find(|l| !matches!(l.route, Route::Settings(_) | Route::ServerSettings(_)))
+            .filter(|l| {
+                matches!(
+                    l.route,
+                    Route::Server(_)
+                        | Route::Channel(_, _)
+                        | Route::Dms
+                        | Route::Friends
+                        | Route::DmRequests
+                        | Route::Dm(_)
+                        | Route::Discover(_)
+                        | Route::Operator(_)
+                )
+            })
+            .map(Location::href)
     }
 
     /// True once after every change; screens reset their state on it.
@@ -982,6 +1014,62 @@ mod tests {
         assert!(nav.back());
         nav.navigate("/forgot-password");
         assert!(!nav.forward());
+    }
+
+    const PLACE: &str = "00000000-0000-0000-0000-0000000000a1";
+    const ROOM: &str = "00000000-0000-0000-0000-0000000000b1";
+
+    #[test]
+    fn settings_return_to_the_place_they_were_opened_from() {
+        let channel = format!("/s/{PLACE}/c/{ROOM}");
+        let mut nav = Nav::new(&channel);
+        nav.navigate("/settings/audio");
+        nav.navigate("/settings/video");
+        nav.replace("/settings/darstellung");
+        assert_eq!(nav.settings_origin(), Some(channel));
+        let dm = format!("/d/{ROOM}");
+        nav.navigate(&dm);
+        nav.navigate(&format!("/s/{PLACE}/settings"));
+        assert_eq!(nav.settings_origin(), Some(dm));
+        // The search is part of the place.
+        let mut nav = Nav::new("/discover?q=rust");
+        nav.navigate("/settings");
+        assert_eq!(nav.settings_origin().as_deref(), Some("/discover?q=rust"));
+    }
+
+    #[test]
+    fn a_settings_page_opened_first_has_no_origin() {
+        assert_eq!(Nav::new("/settings/audio").settings_origin(), None);
+    }
+
+    /// After a sign-in, the place before it may be another account's.
+    #[test]
+    fn the_login_page_is_no_origin() {
+        let mut nav = Nav::new(&format!("/s/{PLACE}/c/{ROOM}"));
+        nav.navigate("/login");
+        nav.navigate("/settings/konto");
+        assert_eq!(nav.settings_origin(), None);
+    }
+
+    /// A session that ends on a settings page puts the sign-in page in its
+    /// place (`guard`), and signing in puts the settings page back.
+    #[test]
+    fn a_sign_in_in_place_of_settings_leaves_no_origin() {
+        let channel = format!("/s/{PLACE}/c/{ROOM}");
+        let mut nav = Nav::new(&channel);
+        nav.navigate("/settings/konto");
+        nav.replace("/login?redirect=/settings/konto");
+        nav.replace("/settings/konto");
+        assert_eq!(nav.settings_origin(), None);
+        // What was opened since counts again.
+        let dm = format!("/d/{ROOM}");
+        nav.navigate(&dm);
+        nav.navigate("/settings/audio");
+        assert_eq!(nav.settings_origin(), Some(dm));
+        // So does the old place once the way back led there.
+        assert!(nav.back() && nav.back() && nav.back());
+        nav.navigate("/settings/audio");
+        assert_eq!(nav.settings_origin(), Some(channel));
     }
 
     /// A toast in a call sits above the call bar, which keeps taking

@@ -116,6 +116,26 @@ export function useServer(id: string | undefined) {
   });
 }
 
+/**
+ * A server's detail as the cache holds it, fetched only while `fetch`. The
+ * rail names channels and people in its tooltips with it (GEL-173): it
+ * reads a server with a call and otherwise takes what a hover or a visit
+ * loaded, so a long rail does not load every server.
+ */
+export function useServerNames(
+  id: string,
+  fetch: boolean,
+): ServerDetail | undefined {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.detail(userId, generation, id),
+    queryFn: ({ signal }) => remote.getServer(id, signal),
+    enabled: userId.length > 0 && fetch,
+    staleTime: STALE_MS,
+  }).data;
+}
+
 /** The loaded details of several servers (the quick switcher, the people
  * to write to); the ones still loading are left out. */
 export function useServerDetails(ids: readonly string[]): ServerDetail[] {

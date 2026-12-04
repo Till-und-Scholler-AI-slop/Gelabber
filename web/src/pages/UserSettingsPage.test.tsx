@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({
   params: { area: "darstellung" },
   feedback: undefined as { enabled: boolean; unread: number } | undefined,
+  narrow: false,
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
@@ -14,6 +15,9 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
   useParams: () => fixture.params,
   useRouter: () => ({}),
+}));
+vi.mock("../components/useMediaQuery.ts", () => ({
+  useMediaQuery: () => fixture.narrow,
 }));
 // The areas' own content has its own tests; here only the frame counts.
 vi.mock("../theme/ThemesPanel.tsx", () => ({ ThemesPanel: () => null }));
@@ -26,6 +30,10 @@ vi.mock("./ProfilePage.tsx", () => ({
 vi.mock("./SecurityArea.tsx", () => ({ SecurityArea: () => null }));
 vi.mock("../components/UserPanel.tsx", () => ({ UserPanel: () => null }));
 vi.mock("../feedback/FeedbackArea.tsx", () => ({ FeedbackArea: () => null }));
+vi.mock("../public/pages.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../public/pages.ts")>();
+  return { ...actual, usePublicPages: () => actual.NO_PUBLIC_PAGES };
+});
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: fixture.feedback }),
 }));
@@ -36,7 +44,11 @@ vi.mock("../messages/notificationPrivacy.ts", () => ({
 
 import { setLocale } from "../i18n/locale.ts";
 import { SettingsAreaPart } from "./settingsAreaPart.ts";
-import { SettingsSidebar, UserSettingsPage } from "./UserSettingsPage.tsx";
+import {
+  SettingsListPage,
+  SettingsSidebar,
+  UserSettingsPage,
+} from "./UserSettingsPage.tsx";
 
 const page = () => renderToStaticMarkup(<UserSettingsPage />);
 
@@ -46,6 +58,23 @@ describe("user settings page", () => {
   beforeEach(() => {
     fixture.params = { area: "darstellung" };
     fixture.feedback = undefined;
+    fixture.narrow = false;
+  });
+
+  it("offers a way out at the end of the header", () => {
+    const close = /<\/h1>(<button[^>]*>)/.exec(page())?.[1];
+    expect(close).toContain('aria-label="Einstellungen schließen"');
+    expect(close).toContain('aria-keyshortcuts="Escape"');
+  });
+
+  it("the phone's list screen has the same way out", () => {
+    fixture.narrow = true;
+    const list = renderToStaticMarkup(<SettingsListPage />);
+    expect(list).toContain('aria-label="Einstellungen schließen"');
+    expect(list).toContain(">Darstellung<");
+    const area = page();
+    expect(area).toContain('aria-label="Alle Einstellungen"');
+    expect(area).toContain('aria-label="Einstellungen schließen"');
   });
 
   it("titles the area with a heading that takes focus", () => {
@@ -89,6 +118,7 @@ describe("user settings page", () => {
     setLocale("en", { persist: false });
     try {
       const html = page();
+      expect(html).toContain('aria-label="Close settings"');
       expect(html).toContain('tabindex="-1">Appearance</h2>');
       expect(html).toContain(
         "<p>Language, colour scheme, text size and motion.</p>",
@@ -114,6 +144,19 @@ describe("user settings page", () => {
     expect(html).not.toContain(">Profilkarte<");
     expect(html.indexOf(">Sicherheit<")).toBeLessThan(html.indexOf(">App<"));
     expect(html.indexOf(">App<")).toBeLessThan(html.indexOf(">Darstellung<"));
+  });
+
+  it("lists About last under App", () => {
+    const html = renderToStaticMarkup(<SettingsSidebar />);
+    const areas = [...html.matchAll(/<span>([^<]*)<\/span>/g)].map(
+      (match) => match[1],
+    );
+    expect(areas.slice(-2)).toEqual(["App", "Über"]);
+
+    fixture.params = { area: "about" };
+    const about = page();
+    expect(about).toContain('tabindex="-1">Über</h2>');
+    expect(about).toContain("<p>Version, Instanz und rechtliche Seiten.</p>");
   });
 
   it("lists Feedback under Konto only while the instance takes it", () => {

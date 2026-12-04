@@ -125,7 +125,14 @@ describe("the rail's unread direct messages", () => {
     expect(html).toContain(
       'data-params="{&quot;channelId&quot;:&quot;d1&quot;}"',
     );
-    expect(html).toContain('aria-label="Silas"');
+    // The name says who and how many (GEL-173): the avatar and the badge
+    // alone tell a screen reader neither.
+    expect(html).toContain('aria-label="Silas, 2 ungelesene Nachrichten"');
+    expect(html).toContain(
+      'aria-label="Graf Scholler, 1 ungelesene Nachricht"',
+    );
+    // No browser tooltip beside the rail's own.
+    expect(html).not.toContain("title=");
     expect(html).toContain('src="https://img.example/silas.png"');
     // A picture-less person shows their initials.
     expect(html).toContain(">GS</span>");
@@ -141,5 +148,15 @@ describe("the rail's unread direct messages", () => {
       <UnreadDms dms={[{ dm: dm("d1", "Silas", null), count: 1 }]} />,
     );
     expect(html).toContain('aria-label="Unread direct messages"');
+    expect(html).toContain('aria-label="Silas, 1 unread message"');
+  });
+
+  it("name a count past 99 in words, as its badge shows 99+", () => {
+    const html = renderToStaticMarkup(
+      <UnreadDms dms={[{ dm: dm("d1", "Silas", null), count: 120 }]} />,
+    );
+    expect(html).toContain(
+      'aria-label="Silas, mehr als 99 ungelesene Nachrichten"',
+    );
   });
 });
