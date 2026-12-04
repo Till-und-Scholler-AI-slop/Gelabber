@@ -275,6 +275,14 @@ export function chatEdgeKey(
   return null;
 }
 
+/** Whether the chat's edge has room to move: a range under one key step
+ * would show the resize cursor for a few pixels and close the chat on a
+ * drag to the right (design review F23). The native app decides the same
+ * (desktop/ui/src/screens/layout.rs `chat_edge_moves`). */
+export function chatEdgeMoves(max: number): boolean {
+  return max - CHAT_MIN >= KEY_STEP;
+}
+
 /** The width a drag asks for, or "close" once it goes well under the
  * minimum. `delta` is how far the pointer moved to the right. */
 export function chatDragWidth(
