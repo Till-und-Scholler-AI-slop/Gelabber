@@ -320,6 +320,11 @@ impl Platform {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             self.hidden = true;
+            // Its taskbar button goes, and may be back before the next tick.
+            #[cfg(windows)]
+            if let Some(taskbar) = &mut self.taskbar {
+                taskbar.hidden();
+            }
         }
         // The window's passes go on in the tray: its pictures show nobody
         // anything there, and must not keep the screen on (GEL-152).

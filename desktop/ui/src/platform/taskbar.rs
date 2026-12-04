@@ -4,6 +4,8 @@
 #[cfg(windows)]
 pub use win::Taskbar;
 
+use std::time::{Duration, Instant};
+
 use super::tray::{ALERT, UNREAD, Unread};
 
 const WHITE: [u8; 4] = [0xff; 4];
@@ -70,21 +72,33 @@ impl Overlay {
 /// What the window's taskbar button shows, as far as the app set it.
 #[derive(Debug, Default)]
 pub struct Button {
-    /// The window was visible at the last update.
-    visible: bool,
+    /// Since when the window has been visible.
+    visible: Option<Instant>,
     /// The overlay and its description; `None` on a new button.
     shown: Option<(Option<Overlay>, String)>,
 }
 
 impl Button {
+    /// Explorer adds a window's button a moment after the window shows; an
+    /// overlay set before that is lost.
+    const SETTLE: Duration = Duration::from_millis(300);
+
     /// What to set now, if anything changed. A hidden window (at the start,
-    /// in the tray) has no button and gets a new one when it shows again.
-    /// Explorer adds that a moment after the window, so the first update
-    /// that finds the window visible leaves it to the next one.
-    pub fn update(&mut self, visible: bool, unread: Unread) -> Option<(Option<Overlay>, String)> {
-        let was_visible = std::mem::replace(&mut self.visible, visible);
-        if !visible || !was_visible {
-            self.shown = None;
+    /// in the tray) has no button and gets a new one when it shows again:
+    /// that one is set once the window has been visible for [`Self::SETTLE`],
+    /// however often this is asked in between.
+    pub fn update(
+        &mut self,
+        visible: bool,
+        unread: Unread,
+        now: Instant,
+    ) -> Option<(Option<Overlay>, String)> {
+        if !visible {
+            self.reset();
+            return None;
+        }
+        let since = *self.visible.get_or_insert(now);
+        if now.duration_since(since) < Self::SETTLE {
             return None;
         }
         let next = (Overlay::of(unread), unread.tooltip());
@@ -93,6 +107,18 @@ impl Button {
         }
         self.shown = Some(next.clone());
         Some(next)
+    }
+
+    /// The window was hidden: its button is gone, whether or not an update
+    /// saw it hidden before it shows again.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// What [`Self::update`] gave could not be set: the next update gives it
+    /// again.
+    pub fn forget(&mut self) {
+        self.shown = None;
     }
 }
 
@@ -110,7 +136,9 @@ fn paint(size: u32, pixel: impl Fn(u32, u32) -> ([u8; 4], f32)) -> Vec<u8> {
     for y in 0..size {
         for x in 0..size {
             let ([r, g, b, _], cover) = pixel(x, y);
-            out.extend([r, g, b, (cover.clamp(0.0, 1.0) * 255.0).round() as u8]);
+            let alpha = (cover.clamp(0.0, 1.0) * 255.0).round() as u8;
+            // No colour where nothing shows: the icon's mask stands for it.
+            out.extend(if alpha == 0 { [0; 4] } else { [r, g, b, alpha] });
         }
     }
     out
@@ -202,20 +230,29 @@ mod win {
         pub fn show(&mut self, unread: Unread) {
             // SAFETY: takes any handle, a closed window's too.
             let visible = unsafe { IsWindowVisible(self.window.0) } != 0;
-            let Some((overlay, description)) = self.button.update(visible, unread) else {
+            let update = self
+                .button
+                .update(visible, unread, std::time::Instant::now());
+            let Some((overlay, description)) = update else {
                 return;
             };
             match self.set(overlay, &description) {
                 Ok(()) => self.failed = false,
                 Err(e) => {
-                    // After Explorer restarted the object may be dead: the
-                    // next change makes a new one.
+                    // After Explorer restarted the object may be dead: a new
+                    // one tries once more, then the next change does.
                     self.list = None;
                     if !std::mem::replace(&mut self.failed, true) {
+                        self.button.forget();
                         tracing::info!("taskbar overlay: {e}");
                     }
                 }
             }
+        }
+
+        /// The window was hidden in the tray.
+        pub fn hidden(&mut self) {
+            self.button.reset();
         }
 
         fn set(&mut self, overlay: Option<Overlay>, description: &str) -> Result<()> {
@@ -356,7 +393,17 @@ mod tests {
             any: count > 0,
         };
         let mut button = Button::default();
-        let mut set = |visible, count| button.update(visible, unread(count));
+        let start = Instant::now();
+        // Twice a second, as the app asks.
+        let mut tick = 0;
+        let mut set = |visible, count| {
+            tick += 1;
+            button.update(
+                visible,
+                unread(count),
+                start + Duration::from_millis(500) * tick,
+            )
+        };
         assert_eq!(set(false, 2), None, "the window starts hidden");
         assert_eq!(set(true, 2), None, "its button is not there yet");
         let two = Some((
@@ -378,6 +425,63 @@ mod tests {
         assert_eq!(set(true, 2), None);
         assert_eq!(set(true, 2), two, "back from the tray");
         assert_eq!(set(true, 2), None);
+    }
+
+    /// The setup screen asks on every pass: the new button still gets its
+    /// moment.
+    #[test]
+    fn a_new_button_is_left_alone_until_it_is_there() {
+        let unread = Unread {
+            count: 1,
+            any: true,
+        };
+        let mut button = Button::default();
+        let start = Instant::now();
+        let mut at = |ms| button.update(true, unread, start + Duration::from_millis(ms));
+        assert_eq!(at(0), None);
+        assert_eq!(at(16), None);
+        assert_eq!(at(299), None);
+        assert_eq!(at(300).unwrap().0, Some(Overlay::Count(1)));
+    }
+
+    /// Closed to the tray and opened again between two looks at the window:
+    /// the new button gets the overlay too.
+    #[test]
+    fn a_button_hidden_unseen_is_set_again() {
+        let unread = Unread {
+            count: 2,
+            any: true,
+        };
+        let mut button = Button::default();
+        let start = Instant::now();
+        let at = |button: &mut Button, ms| {
+            button.update(true, unread, start + Duration::from_millis(ms))
+        };
+        assert_eq!(at(&mut button, 0), None);
+        assert!(at(&mut button, 500).is_some());
+        button.reset();
+        assert_eq!(
+            at(&mut button, 600),
+            None,
+            "the new button is not there yet"
+        );
+        assert!(at(&mut button, 1000).is_some());
+    }
+
+    /// The taskbar refused: the same overlay is given once more, at once.
+    #[test]
+    fn what_could_not_be_set_is_given_again() {
+        let mut button = Button::default();
+        let start = Instant::now();
+        let at = |button: &mut Button, ms| {
+            button.update(true, Unread::default(), start + Duration::from_millis(ms))
+        };
+        assert_eq!(at(&mut button, 0), None);
+        let clear = Some((None, "Gelabber".to_owned()));
+        assert_eq!(at(&mut button, 500), clear);
+        assert_eq!(at(&mut button, 1000), None);
+        button.forget();
+        assert_eq!(at(&mut button, 1500), clear);
     }
 
     #[cfg(windows)]
@@ -445,6 +549,19 @@ mod tests {
     fn the_desktop_has_a_taskbar_to_set_it_on() {
         if let Err(e) = win::List::new() {
             gelabber_testing::missing(&format!("the taskbar ({e})"));
+        }
+    }
+
+    /// A draw that goes by the icon's mask combines the colours under it
+    /// with the taskbar: where nothing shows, there is no colour either.
+    #[test]
+    fn nothing_is_left_where_the_picture_is_clear() {
+        for size in SIZES {
+            for overlay in numbers().into_iter().chain([Overlay::Dot]) {
+                for pixel in pixels(overlay, size) {
+                    assert!(pixel[3] > 0 || pixel == [0; 4], "{overlay:?} at {size}");
+                }
+            }
         }
     }
 

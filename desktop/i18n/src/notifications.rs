@@ -33,8 +33,8 @@ crate::strings! {
         | "Messages in the conversation you are reading play the sound too.";
     alerts_unread_dot = "Punkt für ungelesene Nachrichten anzeigen" | "Show a dot for unread messages";
     /// The desktop app's line under that switch: its window, not a tab.
-    alerts_unread_dot_hint_app = "Im Fenstertitel, in der Taskleiste und im Infobereich. Erwähnungen und Direktnachrichten zählen weiter."
-        | "In the window title, on the taskbar and in the notification area. Mentions and direct messages still count.";
+    alerts_unread_dot_hint_app = "Im Fenstertitel, am App-Symbol und im Infobereich. Erwähnungen und Direktnachrichten zählen weiter."
+        | "In the window title, on the app icon and in the notification area. Mentions and direct messages still count.";
     /// Only the desktop app has this switch: a browser tab cannot flash.
     alerts_flash = "Taskleiste bei Direktnachrichten blinken lassen" | "Flash the taskbar for direct messages";
     alerts_flash_hint = "Wenn das Gelabber-Fenster nicht im Vordergrund ist."
