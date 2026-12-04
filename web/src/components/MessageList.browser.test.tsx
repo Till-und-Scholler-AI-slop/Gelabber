@@ -76,6 +76,8 @@ const messages: Message[] = Array.from({ length: 30 }, (_, i) =>
 );
 
 type FocusRequest = { id: string; n: number };
+/** Whether the list last said it stands at its newest row. */
+const atLatest = vi.fn<(value: boolean) => void>();
 
 function tree(items: Message[], focusRequest: FocusRequest | null = null) {
   return (
@@ -99,7 +101,7 @@ function tree(items: Message[], focusRequest: FocusRequest | null = null) {
             ready
             loadError={null}
             onRetry={() => {}}
-            onAtLatest={() => {}}
+            onAtLatest={atLatest}
             latestRequest={0}
             focusRequest={focusRequest}
             unreadJump={0}
@@ -439,6 +441,23 @@ describe("an edit opened from outside the list (GEL-188)", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(editor()).not.toBeInTheDocument();
     expect(active()).toBe(row(2).element());
+  });
+
+  it("keeps the list at its end when the newest row gets its editor", async () => {
+    const newest = messages.slice(0, 29);
+    const list = await renderList(newest);
+    const log = list.log.element();
+    await expect.poll(() => atLatest.mock.lastCall).toEqual([true]);
+    openEdit("c1", "m28", "Nachricht 28");
+    await list.rerender(newest, { id: "m28", n: 1 });
+    await expect.element(editor()).toHaveFocus();
+    // The row grew by its editor; the end of the list is still its end.
+    await expect
+      .element(page.getByRole("button", { name: "Speichern" }))
+      .toBeVisible();
+    await expect.poll(() => gap(log)).toBeLessThanOrEqual(1);
+    // "Zu den neuesten Nachrichten" is shown while this is false.
+    expect(atLatest.mock.lastCall).toEqual([true]);
   });
 
   it("gives the keyboard back to an editor that is already drawn", async () => {
