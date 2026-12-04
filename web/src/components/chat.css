@@ -2709,15 +2709,16 @@ html[data-kino] .voice-chat-preview {
 }
 @media (max-width: 1130px) and (min-width: 801px) {
   /* The members button next to it reads "Mitglieder 5" here: the chat's
-     button says its word too (design review F18). */
-  .voice-chat-toggle {
+     button says its word too (design review F18). Not in a stage header
+     made compact (VoiceRoom.tsx), whose view buttons are icons there. */
+  .lr-channel-header:not(.is-compact) .voice-chat-toggle {
     display: inline-flex;
     align-items: center;
     width: auto;
     gap: 6px;
     padding: 0 10px;
   }
-  .voice-chat-toggle-label {
+  .lr-channel-header:not(.is-compact) .voice-chat-toggle-label {
     display: inline;
     font: var(--lr-type-ui);
     font-size: 14px;

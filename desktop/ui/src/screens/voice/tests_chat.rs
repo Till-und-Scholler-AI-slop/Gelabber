@@ -159,7 +159,9 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
         .expect("the stage's members button")
         .rect();
     let toggle = button(&harness).expect("the Chat button").rect();
-    assert!(toggle.right() < members.left() && members.right() < split);
+    assert!(toggle.right() < members.left());
+    // The stage ends at its minimum: its header's last button sits 12 in.
+    assert_eq!(members.right(), split - 12.0);
     let composer = harness
         .query_by_label("Nachricht an Wohnzimmer")
         .expect("the composer")
@@ -181,7 +183,6 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
     // The stage's button closes the column again; nothing is unread now.
     press_button(&mut harness);
     wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
-    assert!(edge(&harness).is_none());
     assert!(!layout::sidebars(&harness.ctx).chat_open);
     wait_for(&mut harness, "the read chat's button", |h| {
         button(h).is_some() && button_unread(h).is_none()

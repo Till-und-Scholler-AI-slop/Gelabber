@@ -405,7 +405,6 @@ fn typed_only(
     typed
 }
 
-/// Draws the composer at the bottom of `pane` (its `height()` tall).
 /// The hint in the empty field: the web's placeholder.
 fn hint_text(input: &ComposerInput) -> String {
     if input.voice {
@@ -415,6 +414,7 @@ fn hint_text(input: &ComposerInput) -> String {
     }
 }
 
+/// Draws the composer at the bottom of `pane` (its `height()` tall).
 pub fn show(
     ui: &mut Ui,
     pane: Rect,
@@ -1707,7 +1707,7 @@ mod tests {
 
     // GEL-512: "Nachricht an <name>" did not fit the voice chat's column.
     #[test]
-    fn a_voice_chat_hints_only_nachricht_and_names_the_channel_for_readers() {
+    fn a_voice_chat_hints_only_nachricht() {
         let mut input = input_for(&[], 400.0);
         assert_eq!(hint_text(&input), "Nachricht an #allgemein");
         input.placeholder = "Wohnzimmer".into();

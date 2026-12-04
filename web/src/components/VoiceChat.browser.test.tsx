@@ -60,8 +60,11 @@ function Workspace({
   members = true,
   narrow = false,
   kino = false,
+  compact = false,
 }: {
   members?: boolean;
+  /** As VoiceRoom.tsx: a stage header of 640 or less. */
+  compact?: boolean;
   /** The stage starts in Kino. */
   kino?: boolean;
   /** A window whose channel list and member list are drawers. */
@@ -86,7 +89,9 @@ function Workspace({
             channelName="Lobby"
             stage={(toggle) => (
               <>
-                <header className="lr-channel-header">
+                <header
+                  className={`lr-channel-header${compact ? " is-compact" : ""}`}
+                >
                   <h1>Lobby</h1>
                   <span className="lr-channel-header-spacer" />
                   {toggle}
@@ -204,6 +209,28 @@ describe("the chat of a voice channel (GEL-211)", () => {
     ].map((seat) => seat.getBoundingClientRect());
     expect(second.top).toBe(first.top);
     expect(third.top).toBeGreaterThan(first.top);
+  });
+
+  // Design review F18 (GEL-512): where the members button reads
+  // "Mitglieder 5", the Chat button says its word too.
+  it("says Chat beside its icon where the members button shows its label", async () => {
+    await page.viewport(1000, 800);
+    const screen = await render(<Workspace />);
+    const label = () =>
+      screen.container.querySelector(".voice-chat-toggle-label")!;
+    expect(label().textContent).toBe("Chat");
+    expect(getComputedStyle(label()).display).not.toBe("none");
+    await page.viewport(1280, 800);
+    await expect.poll(() => getComputedStyle(label()).display).toBe("none");
+    await page.viewport(800, 800);
+    await expect.poll(() => getComputedStyle(label()).display).toBe("none");
+  });
+
+  it("stays an icon in a compact stage header", async () => {
+    await page.viewport(1000, 800);
+    const screen = await render(<Workspace compact />);
+    const label = screen.container.querySelector(".voice-chat-toggle-label")!;
+    expect(getComputedStyle(label).display).toBe("none");
   });
 
   it("is titled Chat beside the stage", async () => {
