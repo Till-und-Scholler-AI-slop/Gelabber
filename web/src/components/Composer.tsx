@@ -195,8 +195,16 @@ export function Composer({
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
   const { members } = useMentions();
+  // A paste over the limit, held back until the user says what to do with
+  // it. The next edit or send drops it, and so does another conversation.
+  const [pasted, setPasted] = useState<{
+    channelId: string;
+    text: string;
+  } | null>(null);
+  const longPaste = pasted?.channelId === channelId ? pasted.text : null;
   const suggestions = useMentionSuggestions(draft, (text, caret) => {
     setDraft(text);
+    setPasted(null);
     onDraftChange?.(text);
     requestAnimationFrame(() =>
       composerInput.current?.setSelectionRange(caret, caret),
@@ -262,13 +270,6 @@ export function Composer({
   };
   // The picture whose alt text is being written (#575).
   const [describing, setDescribing] = useState<File | null>(null);
-  // A paste over the limit, held back until the user says what to do with
-  // it. The next edit or send drops it, and so does another conversation.
-  const [pasted, setPasted] = useState<{
-    channelId: string;
-    text: string;
-  } | null>(null);
-  const longPaste = pasted?.channelId === channelId ? pasted.text : null;
 
   // Files dropped anywhere on the conversation attach like the paperclip.
   const [dropping, setDropping] = useState(false);
@@ -351,6 +352,7 @@ export function Composer({
     takeBack: (attempt) => {
       const text = fromWire(attempt.content, members);
       setDraft(draft.trim() ? `${draft}\n${text}` : text);
+      setPasted(null);
       addFiles(attempt.files);
       discardAttempt(attempt.id);
       composerInput.current?.focus();
@@ -565,7 +567,12 @@ export function Composer({
                   event.clipboardData.getData("text/plain"),
                 );
                 const { selectionStart, selectionEnd } = event.currentTarget;
-                if (!pasteTooLong(draft, selectionStart, selectionEnd, text))
+                // Nothing to offer for a clipboard without text, even
+                // over a draft that is too long already.
+                if (
+                  !text ||
+                  !pasteTooLong(draft, selectionStart, selectionEnd, text)
+                )
                   return;
                 event.preventDefault();
                 setPasted({ channelId, text });

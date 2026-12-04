@@ -12,12 +12,14 @@ vi.mock("../gifs/queries.ts", () => ({
   useGifStatus: () => ({ data: { enabled: false } }),
 }));
 
+import { createRef } from "react";
 import { useSession } from "../auth/store.ts";
 import { altTextOf } from "../messages/altText.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
 import { forwardTypingToComposer } from "./composerFocus.ts";
+import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's height comes from the stylesheet, with the app's box model
 // (Tailwind's preflight).
 import "./chat.css";
@@ -75,7 +77,7 @@ function Page({
       >
         {height === undefined ? null : <div style={{ flex: 1 }} />}
         <Composer
-          handle={null}
+          handle={handle}
           channelId={channelId}
           channelName="allgemein"
           canSend
@@ -91,6 +93,7 @@ function Page({
   );
 }
 let client = new QueryClient();
+const handle = createRef<ComposerHandle>();
 
 async function renderComposer(height?: number, canSendFiles?: boolean) {
   const onSent = vi.fn();
@@ -606,6 +609,34 @@ describe("composer long text (GEL-185)", () => {
     await expect.element(screen.getByText(offer)).toBeVisible();
     await userEvent.keyboard("{Enter}");
     expect(sent.mutate).toHaveBeenCalledOnce();
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+  });
+
+  it("offers nothing for a clipboard without text over a draft that is too long", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.fill(field, long);
+    expect(pasteText(field.element(), "")).toBe(false);
+    await frames();
+    expect(screen.getByText(offer).query()).toBeNull();
+  });
+
+  it("closes the offer when a message that was not sent comes back", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    handle.current!.takeBack({
+      id: "a1",
+      channelId: `c${channel}`,
+      stamp: { generation: 0, userId: "u1" },
+      content: "Nochmal",
+      files: [],
+      status: "failed",
+      stage: "bind",
+      uploadedIds: [],
+      controller: new AbortController(),
+    });
+    await expect.element(field).toHaveValue("Nochmal");
     await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
   });
 

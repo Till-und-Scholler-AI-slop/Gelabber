@@ -1410,6 +1410,27 @@ mod tests {
         assert_eq!(state.files[0].data.len(), 2001);
     }
 
+    /// The file holds the names as the field shows them, and what the draft
+    /// left behind (who was picked, an older note) goes with it.
+    #[test]
+    fn the_text_file_takes_the_drafts_names_and_note_with_it() {
+        let mut state = ComposerState {
+            draft: format!("@Ada {}", "a".repeat(1996)),
+            ..ComposerState::default()
+        };
+        state.picked.insert("Ada".into(), Uuid::nil());
+        state.set_file_error(Some("Nicht angehängt: alt.bin.".into()));
+        let state = std::cell::RefCell::new(state);
+        let mut harness = composer(&state, &[]);
+        harness.run_steps(2);
+        harness.get_by_label(AS_FILE).click();
+        harness.run_steps(2);
+        let state = state.borrow();
+        assert!(state.files[0].data.starts_with("@Ada a".as_bytes()));
+        assert!(state.picked.is_empty());
+        assert_eq!(state.file_error, None);
+    }
+
     #[test]
     fn a_text_file_that_does_not_fit_leaves_the_draft() {
         let attached = |n: usize| OutgoingFile {
