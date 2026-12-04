@@ -16,6 +16,7 @@ $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Gelab
 $version = $env:DESKTOP_VERSION
 if (-not $version) { throw 'DESKTOP_VERSION is not set (desktop/packaging/native/version.sh)' }
 $signed = [bool]$env:GELABBER_AUTHENTICODE
+if ($signed -and -not $env:GELABBER_INSTALLER_STAGE) { throw 'GELABBER_AUTHENTICODE is set, but not GELABBER_INSTALLER_STAGE: the signed files to compare with are in the stage (stage-installer.ps1)' }
 $authenticode = Join-Path $PSScriptRoot 'authenticode.ps1'
 $built = Join-Path $env:CARGO_TARGET_DIR 'release\gelabber.exe'
 $packed = if ($signed) { 'gelabber.exe', 'uninstall.exe' | ForEach-Object { Join-Path $env:GELABBER_INSTALLER_STAGE $_ } } else { $built }

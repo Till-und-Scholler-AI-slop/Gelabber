@@ -700,6 +700,7 @@ jobs:
         timeout-minutes: 15
         run: ./desktop/packaging/native/windows/build-installer.ps1
 
+      # Last: the checksum and the updater signature are made of the signed file.
       - name: Sign the setup
         id: sign-setup
         if: ${{ !cancelled() && steps.native-installer.outcome == 'success' && steps.sign-packed.outcome == 'success' }}

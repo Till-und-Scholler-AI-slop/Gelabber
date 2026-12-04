@@ -212,7 +212,8 @@ In `desktop\packaging\native\windows`, `stage-installer.ps1` does the first
 and `build-installer.ps1` the second, as CI does, with `CARGO_TARGET_DIR`,
 `RUNNER_TEMP` (the staging folder's parent), `GITHUB_ENV` (a file that gets
 the staging folder's path) and `DESKTOP_VERSION`
-(`desktop/packaging/native/version.sh`) set. Run both in one PowerShell, or
+(`desktop/packaging/native/version.sh`) set; `checksum-installer.ps1` also
+wants `GITHUB_STEP_SUMMARY` (a file for its table). Run both in one PowerShell, or
 set `GELABBER_INSTALLER_STAGE` to the folder. `checksum-installer.ps1` writes
 the `.sha256`. The other scripts there are CI's checks of what was built:
 `check-binaries.ps1` (dumpbin, name and version), and `install-test.ps1`,

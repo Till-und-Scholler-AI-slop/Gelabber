@@ -19,13 +19,17 @@ $ErrorActionPreference = 'Stop'
 function TestCertificate {
   # It changes the machine's certificate stores: never on a developer's machine.
   if ($env:CI -in $null, '', '0', 'false') { throw 'test-certificate runs in CI only (CI is not set)' }
+  # Before anything is trusted: the thumbprint must reach the steps that sign.
+  if (-not $env:GITHUB_ENV) { throw 'test-certificate needs GITHUB_ENV (a step of a workflow)' }
   $made = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Gelabber CI test (not a release)' -HashAlgorithm SHA256 -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
   # From the store: what the command returns may be a copy without its key
   # (Windows PowerShell's session). CurrentUser\Root would ask in a dialog.
   $certificate = Get-Item "Cert:\CurrentUser\My\$($made.Thumbprint)"
   $trusted = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
   $trusted.Open('ReadWrite')
-  try { $trusted.Add($certificate) } finally { $trusted.Close() }
+  # Trusted without its link to the key, which stays in the account's store.
+  $public = [Security.Cryptography.X509Certificates.X509Certificate2]::new($certificate.RawData)
+  try { $trusted.Add($public) } finally { $trusted.Close() }
   Add-Content $env:GITHUB_ENV "GELABBER_AUTHENTICODE_THUMBPRINT=$($certificate.Thumbprint)"
   "test certificate: $($certificate.Subject), $($certificate.Thumbprint)"
 }

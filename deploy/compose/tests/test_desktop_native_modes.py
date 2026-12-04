@@ -223,6 +223,20 @@ class WindowsSigning(unittest.TestCase):
                 later = self.CHAIN[index + 1:] + (self.CHECKS if failing != 'Sign the native update' else self.CHECKS[:1])
                 self.assertEqual([step for step in ran if step in later], [])
 
+    def test_an_unsigned_build_stops_at_a_failure_too(self):
+        # A candidate and a release build skip the three Authenticode steps.
+        chain = [step for step in self.CHAIN if step not in (
+            'Authenticode test certificate', 'Sign the app and the uninstaller', 'Sign the setup')]
+        for mode in ('release candidate', 'release build'):
+            # A candidate's setup gets its updater signature after the tag (prebuilt).
+            steps = [step for step in chain if mode != 'release candidate' or step != 'Sign the native update']
+            self.assertEqual([step for step in runs(mode)['core-windows'] if step in self.CHAIN], steps)
+            for index, failing in enumerate(steps[:-1]):
+                with self.subTest(mode=mode, failing=failing):
+                    ran = runs(mode, failing)['core-windows']
+                    self.assertIn(failing, ran)
+                    self.assertEqual([step for step in ran if step in steps[index + 1:]], [])
+
     def test_the_scripts_sign_where_the_steps_do(self):
         value = load(WORKFLOW)['jobs']['core-windows']['env']['GELABBER_AUTHENTICODE']
         for mode in JOBS['core-windows']:
