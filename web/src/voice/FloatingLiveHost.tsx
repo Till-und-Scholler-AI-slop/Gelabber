@@ -109,7 +109,13 @@ export function FloatingLiveHost({
     <FloatingLivePart.Component
       live={shown}
       name={name}
-      channel={voice.channelName || null}
+      // The channel's name now, as the server list shows it after a
+      // rename; the one it had at the join until the server loads.
+      channel={
+        server?.channels.find((candidate) => candidate.id === call.channelId)
+          ?.name ??
+        (voice.channelName || null)
+      }
       position={{
         index: lives.indexOf(shown) + 1,
         total: lives.length,

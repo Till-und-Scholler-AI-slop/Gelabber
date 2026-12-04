@@ -768,6 +768,12 @@ fn the_bar_drags_the_view_into_another_corner() {
     let room = floating::room_rect(page(), page().bottom());
     assert_eq!(stage.view().left_bottom(), room.left_bottom());
     assert_eq!(stage.corner(), "bottom-left");
+    // A screen reader hears where the drop took it.
+    let said = stage
+        .h
+        .query(By::new().role(egui::accesskit::Role::Status))
+        .and_then(|n| n.accesskit_node().label());
+    assert_eq!(said.as_deref(), Some("Verschoben: Unten links"));
 }
 
 /// The own Live does not float: the call bar says it runs. A Live of
@@ -843,8 +849,8 @@ fn the_bar_says_whose_live_and_which_call() {
     stage.h.get_by_label("Bildqualität");
 }
 
-/// A screen reader hears where the view went: the menu's corner and size,
-/// and a drop into another corner.
+/// A screen reader hears where the view went: the menu's corner and size
+/// (a drop: `the_bar_drags_the_view_into_another_corner`).
 #[test]
 fn the_view_says_where_it_went() {
     let (call, s) = jonas_live();
@@ -894,6 +900,39 @@ fn a_live_that_ends_in_the_view_says_so() {
     // Its end, a while later (`END_GRACE`).
     stage.set(|_| {});
     stage.set(|scene| scene.room = over);
+    assert!(stage.noticed.lock().unwrap().is_empty());
+}
+
+/// The call can say that a Live stopped playing here a moment before it
+/// says that it ended: within `END_GRACE` its end is still the view's to
+/// say. Back on the call's page the stage shows the end, the view says
+/// nothing.
+#[test]
+fn a_live_that_ends_just_after_it_stopped_playing_says_so() {
+    let (call, s) = jonas_live();
+    let mut stopped = call.clone();
+    stopped.participants[1].watching = false;
+    let mut ended = call.clone();
+    ended.participants[1].live = None;
+    ended.participants[1].watching = false;
+    let mut stage = stage("float-ended-grace", call.clone(), &s);
+    assert!(stage.shown());
+    stage.pass(|scene| scene.room = room(&stopped, &s));
+    assert!(stage.noticed.lock().unwrap().is_empty());
+    stage.pass(|scene| scene.room = room(&ended, &super::state()));
+    stage.h.run_steps(2);
+    assert_eq!(
+        *stage.noticed.lock().unwrap(),
+        ["Live von Jonas ist beendet"]
+    );
+
+    stage.noticed.lock().unwrap().clear();
+    stage.set(|scene| scene.room = room(&call, &s));
+    assert!(stage.shown());
+    stage.set(|scene| scene.on_call_page = true);
+    assert!(!stage.shown());
+    stage.set(|scene| scene.room = room(&ended, &super::state()));
+    stage.set(|scene| scene.on_call_page = false);
     assert!(stage.noticed.lock().unwrap().is_empty());
 }
 

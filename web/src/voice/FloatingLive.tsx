@@ -122,6 +122,7 @@ function FloatingBox({
   const dropped = useRef(false);
   const [dragging, setDragging] = useState(false);
   useJumpShift(view, corner);
+  useSaveBarRoom(area);
   const glideFrom = useGlide(view, corner, size, reduced);
   const said = useMoveReport(corner, size);
   const back = channel ? t("float.back", { channel }) : t("float.backCall");
@@ -191,15 +192,15 @@ function FloatingBox({
       if (event.type === "pointerup" && area.current) {
         move(event);
         const box = element.getBoundingClientRect();
-        // The drop glides into its corner from where it was let go.
-        glideFrom(box);
-        moveFloatingLive(
-          nearestCorner(
-            box.left + box.width / 2,
-            box.top + box.height / 2,
-            area.current.getBoundingClientRect(),
-          ),
+        const next = nearestCorner(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+          area.current.getBoundingClientRect(),
         );
+        // A drop into another corner glides there from where it was let
+        // go; one back into its own corner keeps no origin for later.
+        if (next !== useFloatingLive.getState().corner) glideFrom(box);
+        moveFloatingLive(next);
       }
       element.style.translate = "";
       setDragging(false);
@@ -289,6 +290,48 @@ function FloatingBox({
  * way to say where it was: its place before the menu's choice, or where a
  * drag let go.
  */
+/**
+ * A settings page's "unsaved changes" bar (`.settings-save-bar.is-dirty`):
+ * a view in a bottom corner ends above it wherever it stands, stuck to the
+ * bottom of a long form or higher up under a short one. Its top, measured
+ * from the window's bottom, goes to `--live-float-save-bar`
+ * (floating.css). An anchor cannot reach it in the page's scroll
+ * container. Measured again when something scrolls, the window changes, or
+ * the form is typed in or pressed (the bar comes and goes with them).
+ */
+function useSaveBarRoom(area: { current: HTMLElement | null }): void {
+  useLayoutEffect(() => {
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const element = area.current;
+      if (!element) return;
+      const bar = document.querySelector(".settings-save-bar.is-dirty");
+      if (!bar) {
+        element.style.removeProperty("--live-float-save-bar");
+        return;
+      }
+      const above = window.innerHeight - bar.getBoundingClientRect().top;
+      element.style.setProperty(
+        "--live-float-save-bar",
+        `${Math.max(0, above) / pageZoom(element)}px`,
+      );
+    };
+    const queue = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    const events = ["scroll", "resize", "input", "click"] as const;
+    for (const event of events)
+      window.addEventListener(event, queue, { capture: true, passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      for (const event of events)
+        window.removeEventListener(event, queue, { capture: true });
+    };
+  });
+}
+
 function useGlide(
   view: { current: HTMLElement | null },
   corner: FloatCorner,

@@ -176,6 +176,58 @@ pub fn under_message_toasts(room: Rect, corner: Corner, bottom: Option<f32>) -> 
     }
 }
 
+/// The room of a view in `corner` clear of what else the page keeps in
+/// that corner (`floating.css`): in the top left, a voice channel's new
+/// message card (`--lr-voice-chat-preview`); in a bottom corner, a
+/// settings page's "unsaved changes" bar wherever it stands, stuck to the
+/// bottom of a long form or under a short one (`--live-float-save-bar`).
+pub fn clear_of(room: Rect, corner: Corner, preview: Option<Rect>, save_bar: Option<Rect>) -> Rect {
+    let mut room = room;
+    if corner == Corner::TopLeft
+        && let Some(card) = preview
+    {
+        room.min.y = room
+            .min
+            .y
+            .max((card.bottom() + INSET_Y).ceil())
+            .min(room.max.y);
+    }
+    if !corner.top()
+        && let Some(bar) = save_bar
+    {
+        room.max.y = room.max.y.min(bar.top() - INSET_Y).max(room.min.y);
+    }
+    room
+}
+
+fn claim_id(what: &'static str) -> Id {
+    Id::unique(("gelabber-voice-floating-claim", what))
+}
+
+fn claim(ctx: &egui::Context, what: &'static str, rect: Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(claim_id(what), (rect, pass)));
+}
+
+fn claimed(ctx: &egui::Context, what: &'static str) -> Option<Rect> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(Rect, u64)>(claim_id(what)))
+        .filter(|(_, at)| *at == pass)
+        .map(|(rect, _)| rect)
+}
+
+/// A voice channel's stage, each pass it shows a new message's card
+/// (chat.rs `preview`): a view in the top left starts under it.
+pub fn set_chat_preview(ctx: &egui::Context, card: Rect) {
+    claim(ctx, "chat-preview", card);
+}
+
+/// A settings page, each pass its "unsaved changes" bar shows (card.rs):
+/// a view in a bottom corner ends above it.
+pub fn set_save_bar(ctx: &egui::Context, bar: Rect) {
+    claim(ctx, "save-bar", bar);
+}
+
 /// Where the room ends this pass: above the typing line the page published
 /// ([`set_floor`]); else above the composer or the bottom of the page, and
 /// above the toasts there.
@@ -472,10 +524,15 @@ pub(super) fn draw(
         .unwrap_or_default();
     let at = Corner::parse(&settings.live_float_corner);
     let size = Size::parse(&settings.live_float_size);
-    let bounds = under_message_toasts(
-        room_rect(page, floor(&ctx, page)),
+    let bounds = clear_of(
+        under_message_toasts(
+            room_rect(page, floor(&ctx, page)),
+            at,
+            crate::screens::shell::overlays::message_toasts::bottom(&ctx),
+        ),
         at,
-        crate::screens::shell::overlays::message_toasts::bottom(&ctx),
+        claimed(&ctx, "chat-preview"),
+        claimed(&ctx, "save-bar"),
     );
     let target = place(bounds, at, size, ctx.content_rect().width());
     // A new corner or size glides there from where the view was drawn
@@ -957,6 +1014,37 @@ mod tests {
             assert_eq!(under_message_toasts(room, corner, None), room);
             let full = under_message_toasts(room, corner, Some(900.0));
             assert!(room.contains_rect(full), "{corner:?}: {full:?}");
+        }
+    }
+
+    /// A voice channel's new message card moves only a view in the top
+    /// left down; the save bar moves a view in a bottom corner up, stuck
+    /// or higher up under a short form (GEL-513).
+    #[test]
+    fn the_view_keeps_clear_of_the_chat_card_and_the_save_bar() {
+        let page = page();
+        let room = room_rect(page, page.bottom());
+        let card = Rect::from_min_size(pos2(300.0, 64.0), vec2(320.0, 72.0));
+        for corner in Corner::ALL {
+            let moved = clear_of(room, corner, Some(card), None);
+            if corner == Corner::TopLeft {
+                assert_eq!(moved.top(), 136.0 + 12.0);
+            } else {
+                assert_eq!(moved, room, "{corner:?}");
+            }
+        }
+        let stuck = Rect::from_min_size(pos2(300.0, 744.0 - 12.0 - 58.0), vec2(600.0, 58.0));
+        let high = Rect::from_min_size(pos2(300.0, 300.0), vec2(600.0, 58.0));
+        for corner in Corner::ALL {
+            let above = clear_of(room, corner, None, Some(stuck));
+            let short = clear_of(room, corner, None, Some(high));
+            if corner.top() {
+                assert_eq!(above, room, "{corner:?}");
+                assert_eq!(short, room, "{corner:?}");
+            } else {
+                assert_eq!(above.bottom(), stuck.top() - 12.0, "{corner:?}");
+                assert_eq!(short.bottom(), high.top() - 12.0, "{corner:?}");
+            }
         }
     }
 

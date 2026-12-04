@@ -34,9 +34,14 @@ const MEMBERS = [
   { user_id: "jonas", name: "Jonas" },
   { user_id: "mira", name: "Mira" },
 ];
+/** The server's channels as its query has them now (a rename changes
+ * them). */
+const channels = vi.hoisted(() => ({
+  list: [] as { id: string; name: string }[],
+}));
 vi.mock("../servers/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../servers/queries.ts")>()),
-  useServer: () => ({ data: { members: MEMBERS } }),
+  useServer: () => ({ data: { members: MEMBERS, channels: channels.list } }),
 }));
 
 import { useSession } from "../auth/store.ts";
@@ -98,7 +103,7 @@ function Shell({
   attachMenu = false,
   notices = null,
   chatPreview = false,
-  saveBar = false,
+  saveBar,
 }: {
   shownChannel: string | null;
   composer?: number | null;
@@ -115,8 +120,9 @@ function Shell({
   /** A voice channel's stage with a new message of its closed chat in its
    * top left corner (VoiceChat.tsx). */
   chatPreview?: boolean;
-  /** A settings page's "unsaved changes" bar at the bottom of the page. */
-  saveBar?: boolean;
+  /** A settings page with its "unsaved changes" bar (pages/settings.css):
+   * stuck to the bottom of a long form, or under a short one. */
+  saveBar?: "long" | "short";
 }) {
   shown.set(shownChannel);
   return (
@@ -160,18 +166,20 @@ function Shell({
                 ) : null}
               </div>
               {saveBar ? (
+                // The settings page scrolls; its bar sticks 12px over the
+                // page's bottom edge, or stands under a short form.
                 <div
-                  className="settings-save-bar is-dirty"
-                  data-testid="save-bar"
-                  // Where it sticks on a settings page, over the call bar.
-                  style={{
-                    position: "fixed",
-                    right: 120,
-                    bottom: 70,
-                    left: 400,
-                    height: 50,
-                  }}
-                />
+                  data-testid="settings"
+                  style={{ flex: "none", height: 360, overflowY: "auto" }}
+                >
+                  <div style={{ height: saveBar === "long" ? 2000 : 80 }} />
+                  <div
+                    className="settings-save-bar is-dirty"
+                    data-testid="save-bar"
+                  >
+                    <div style={{ height: 36 }} />
+                  </div>
+                </div>
               ) : null}
               {composer === null ? null : (
                 <>
@@ -329,6 +337,10 @@ const video = () => view().element().querySelector("video")!;
 beforeAll(() => FloatingLivePart.preload());
 
 beforeEach(async () => {
+  channels.list = [
+    { id: "sofa", name: "Sofa" },
+    { id: "plaudern", name: "plaudern" },
+  ];
   await page.viewport(1280, 800);
   lessMotion(true);
   dockHeight(56);
@@ -770,6 +782,10 @@ describe("the floating view's place", () => {
       .poll(() => useFloatingLive.getState().corner)
       .toBe("bottom-right");
     expect(navigate).not.toHaveBeenCalled();
+    // A screen reader hears where the drop took it.
+    await expect
+      .element(view().getByRole("status"))
+      .toHaveTextContent("Verschoben: Unten rechts");
     // The next time the view shows, it is there again.
     expect(localStorage.getItem("gelabber.liveFloat.corner")).toBe(
       "bottom-right",
@@ -837,7 +853,9 @@ describe("the floating view's bar, motion and reports", () => {
     expect(bar().textContent).toContain("Jonas");
     expect(view().element().querySelector("figcaption")).toBeNull();
 
-    // A call whose channel is not known yet.
+    // A call whose channel is not known yet: neither at the join nor in
+    // the server's list.
+    channels.list = [];
     useVoice.setState({ channelName: null });
     await screen.rerender(<Shell shownChannel="plaudern" />);
     await expect
@@ -850,6 +868,9 @@ describe("the floating view's bar, motion and reports", () => {
     await render(<Shell shownChannel="plaudern" />);
     await expect
       .element(view().getByRole("button", { name: "Nicht mehr zuschauen" }))
+      .toBeInTheDocument();
+    await expect
+      .element(view().getByRole("button", { name: "Bildqualität" }))
       .toBeInTheDocument();
     expect(view().getByRole("button", { name: "Vollbild" }).query()).toBeNull();
     expect(view().getByRole("button", { name: "Anheften" }).query()).toBeNull();
@@ -919,6 +940,71 @@ describe("the floating view's bar, motion and reports", () => {
     await expect
       .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
       .toEqual(["Live von Jonas ist beendet"]);
+  });
+
+  it("says so also when the Live stops playing first and ends within a second", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await expect.element(view()).toBeVisible();
+    // The call says first that it no longer plays here, while Jonas still
+    // shares; then that the share ended.
+    useVoice.setState({ sourceSubscriptions: {}, remote: {} });
+    await expect.element(view()).not.toBeInTheDocument();
+    expect(useToasts.getState().toasts).toEqual([]);
+    useVoice.setState({ participants: { jonas: { pubs: ["a"] } } });
+    await expect
+      .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
+      .toEqual(["Live von Jonas ist beendet"]);
+  });
+
+  it("says nothing for a Live that ends more than a second after it left", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await expect.element(view()).toBeVisible();
+    useVoice.setState({ sourceSubscriptions: {}, remote: {} });
+    await expect.element(view()).not.toBeInTheDocument();
+    const later = Date.now() + 1500;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    useVoice.setState({ participants: { jonas: { pubs: ["a"] } } });
+    await new Promise(requestAnimationFrame);
+    expect(useToasts.getState().toasts).toEqual([]);
+    vi.mocked(Date.now).mockRestore();
+  });
+
+  it("says nothing when the viewer went back to the call or left it", async () => {
+    watchingJonas();
+    const screen = await render(<Shell shownChannel="plaudern" />);
+    await expect.element(view()).toBeVisible();
+    // Back on the call's page, the stage shows the Live; its end is the
+    // stage's to show.
+    await screen.rerender(<Shell shownChannel="sofa" />);
+    await expect.element(view()).not.toBeInTheDocument();
+    inCall({ participants: { jonas: { pubs: ["a"] } } });
+    await screen.rerender(<Shell shownChannel="sofa" />);
+    await new Promise(requestAnimationFrame);
+    expect(useToasts.getState().toasts).toEqual([]);
+
+    // Leaving the call ends what the view showed without a word.
+    watchingJonas();
+    await screen.rerender(<Shell shownChannel="plaudern" />);
+    await expect.element(view()).toBeVisible();
+    useVoice.setState({ ...IDLE_VOICE });
+    await expect.element(view()).not.toBeInTheDocument();
+    await new Promise(requestAnimationFrame);
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("names the call's channel as the server now calls it", async () => {
+    watchingJonas();
+    const screen = await render(<Shell shownChannel="plaudern" />);
+    await expect
+      .element(view().getByRole("button", { name: BACK }))
+      .toBeVisible();
+    channels.list = [{ id: "sofa", name: "Couch" }];
+    await screen.rerender(<Shell shownChannel="plaudern" />);
+    await expect
+      .element(view().getByRole("button", { name: "Zurück zu Couch" }))
+      .toBeVisible();
   });
 
   it("says nothing when the viewer stopped watching or hid it", async () => {
@@ -1008,9 +1094,26 @@ describe("the floating view's bar, motion and reports", () => {
   it("ends above a settings page's unsaved changes", async () => {
     watchingJonas();
     useFloatingLive.setState({ corner: "bottom-right" });
-    await render(<Shell shownChannel={null} composer={null} saveBar />);
+    const screen = await render(
+      <Shell shownChannel={null} composer={null} saveBar="long" />,
+    );
     await expect.element(view()).toBeVisible();
-    expect(viewBox().bottom).toBe(box("save-bar").top - 12);
+    // Stuck to the bottom of a long form.
+    expect(box("save-bar").bottom).toBe(box("settings").bottom - 12);
+    await expect
+      .poll(() => viewBox().bottom)
+      .toBe(box("save-bar").top - 12);
+    // Under a short form the bar stands higher up: the view keeps clear of
+    // it there too, so it never covers "Speichern".
+    await screen.rerender(
+      <Shell shownChannel={null} composer={null} saveBar="short" />,
+    );
+    await expect
+      .poll(() => box("save-bar").bottom)
+      .toBeLessThan(box("settings").bottom - 100);
+    await expect
+      .poll(() => viewBox().bottom)
+      .toBe(box("save-bar").top - 12);
   });
 });
 

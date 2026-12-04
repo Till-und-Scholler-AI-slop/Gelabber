@@ -14,6 +14,10 @@
     var(--lr-toast-space, 0px) + min(var(--lr-toast-space, 0px), 12px)
   );
   --live-float-top: calc(var(--lr-safe-top) + var(--lr-header-height));
+  /* Where a settings page's "unsaved changes" bar starts, from the
+     bottom; until measured, where a stuck one does: its 12px gap and 58px
+     height over the floor. */
+  --live-float-save-bar: calc(var(--live-float-floor) + 70px);
   position: fixed;
   /* Under the call bar and the toasts, over the page. */
   z-index: 39;
@@ -98,21 +102,21 @@
   .voice-chat-preview:has(*) {
     anchor-name: --lr-voice-chat-preview;
   }
-  /* A settings page's "unsaved changes" bar sticks to the bottom of the
-     page: a view in a bottom corner ends above it. */
-  .app-shell:has(.settings-save-bar.is-dirty)
-    .live-float-area[data-corner^="bottom"] {
-    bottom: calc(
-      12px +
-        max(
-          anchor(--lr-save-bar top, 0px),
-          calc(var(--live-float-toasts) + var(--live-float-floor))
-        )
-    );
-  }
-  .settings-save-bar.is-dirty {
-    anchor-name: --lr-save-bar;
-  }
+}
+/* A settings page's "unsaved changes" bar: a view in a bottom corner ends
+   above it, stuck to the bottom of a long form or higher up under a short
+   one (`--live-float-save-bar`, measured by FloatingLive.tsx
+   `useSaveBarRoom`: an anchor does not reach into the page's scroll
+   container). */
+.app-shell:has(.settings-save-bar.is-dirty)
+  .live-float-area[data-corner^="bottom"] {
+  bottom: calc(
+    12px +
+      max(
+        var(--live-float-save-bar),
+        calc(var(--live-float-toasts) + var(--live-float-floor))
+      )
+  );
 }
 @media (min-width: 1131px) {
   /* Beside the page, the member list is not the view's room. Narrower, it
@@ -283,6 +287,9 @@
   border-radius: 0;
   background: color-mix(in srgb, var(--lr-live) 9%, var(--lr-bg));
   box-shadow: none;
+  /* A strip in the banner's place, not a card over the page: it neither
+     rises in nor plays an exit. */
+  animation: none;
   cursor: auto;
   touch-action: auto;
 }
