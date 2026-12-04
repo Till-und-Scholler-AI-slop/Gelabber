@@ -306,8 +306,9 @@ export function createMessageNotices(
     if (!decision.toast && !decision.desktop) return;
     // Two servers may each have an #allgemein: the popup and the
     // notification say which one, in the same order (GEL-201, GEL-514).
-    // A DM's author names it. Each part cut on its own: the server, added
-    // last, still shows where a long title is clipped.
+    // A DM's author names it. Each part is cut on its own, so a long
+    // channel name leaves the server in a notification's title; the
+    // popup's one line may still clip both long names.
     const server = dm
       ? undefined
       : serverName(client, userId, generation, event);

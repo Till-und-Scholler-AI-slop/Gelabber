@@ -90,18 +90,20 @@ export function MessageAlertSettings() {
             settings.patch({ messageSound: event.target.checked })
           }
         />
-        <Button
-          size="sm"
-          className="settings-row-listen"
-          disabled={
-            !settings.messageSound ||
-            settings.callSoundVolume === 0 ||
-            settings.outputVolume === 0
-          }
-          onClick={playMessageSound}
-        >
-          {t("alerts.soundListen")}
-        </Button>
+        {/* A phone plays no cue of its own: nothing to hear here. */}
+        {mobile ? null : (
+          <Button
+            size="sm"
+            disabled={
+              !settings.messageSound ||
+              settings.callSoundVolume === 0 ||
+              settings.outputVolume === 0
+            }
+            onClick={playMessageSound}
+          >
+            {t("alerts.soundListen")}
+          </Button>
+        )}
         <Switch
           id="open-conversation-sound"
           className="settings-row settings-row--dependent"

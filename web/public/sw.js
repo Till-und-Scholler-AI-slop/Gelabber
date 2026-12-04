@@ -142,8 +142,8 @@ const AVATAR =
 const ICON_MAX_BYTES = 256 * 1024;
 const ICON_LOAD_MS = 2000;
 // The notification waits this long for its picture, then shows with the
-// app's icon (GEL-514). The load goes on: a slow picture lands in the
-// browser's cache for the next notification.
+// app's icon (GEL-514). The load goes on while the worker lives, so a slow
+// picture usually lands in the browser's cache for the next notification.
 const ICON_WAIT_MS = 400;
 
 // The icon of a message's notification: its author's picture (`data.icon`

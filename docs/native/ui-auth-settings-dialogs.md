@@ -266,7 +266,7 @@ Missing from the shell/chat specs; shown for chat messages in a channel/DM you a
 | card hover | bg `color-mix(elevated 92%, text)` → dark **`#353839`**, light **`#ebeae8`** |
 | avatar | Avatar sm **32** (initials 12px on tint) of the author |
 | text column | the whole card is one button (column, gap 2, left-aligned, no bg/border); each line single-line ellipsis |
-| line 1 "where" | 400 12px/1.4 muted: channel label `#{channel}` (DM: **"Direktnachricht"**, the author line already names the person; fallback "Kanal"); when stacked: `{label} · {n} neu` |
+| line 1 "where" | 400 12px/1.4 muted: channel label with its server `#{channel} · {server}`, a voice channel's chat `Chat in {voice} · {server}`, each part cut after 20 characters (GEL-514; DM: **"Direktnachricht"**, the author line already names the person; fallback "Kanal", with its server where known); when stacked: `{label} · {n} neu` |
 | line 2 "who" | 600 13px/1.35 text: author name; mention adds `<small>` " hat dich erwähnt" (400, muted, same size) |
 | line 3 preview | 400 14px/1.5 muted: whitespace-collapsed text, >140 chars → first 137 + "…"; empty → "GIF" / "Datei" (attachment) / "Neue Nachricht"; mentions shown as names |
 | close | IconButton **xs 28×28**, `CloseIcon 14`, "Schließen", absolute top 6 / right 6, above the card button |

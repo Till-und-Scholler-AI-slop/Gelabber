@@ -194,6 +194,10 @@ pub struct Outcome {
     /// A Live notice was shown: its cue plays (`playLiveSound`), never
     /// into a deafened call.
     pub live_sound: bool,
+    /// A notice waits for its sender's picture: the next pass is due in
+    /// this many milliseconds, when the wait ends (GEL-514). Without it the
+    /// pass would come with the next repaint, up to a second later.
+    pub wake_in_ms: Option<i64>,
 }
 
 /// What a pass needs to know about the window and the app.
@@ -515,6 +519,11 @@ impl Notifier {
             }
         }
         self.live(state, me, cx, &mut out);
+        out.wake_in_ms = self
+            .waiting
+            .iter()
+            .map(|waiting| (waiting.until_ms - cx.now_ms).max(0))
+            .min();
         out
     }
 
@@ -1839,6 +1848,16 @@ mod tests {
         };
         assert!(shown(&mut notifier, 0, Some("eins")).is_empty());
         assert_eq!(notifier.pictures.take_wanted(), [AVATAR]);
+        // The app wakes when the wait ends, not with its next repaint
+        // (GEL-514).
+        let out = notifier.pass(
+            &st,
+            Context {
+                now_ms: 100,
+                ..cx(false)
+            },
+        );
+        assert_eq!(out.wake_in_ms, Some(picture::WAIT_MS - 100));
         assert_eq!(
             shown(&mut notifier, picture::WAIT_MS, None),
             [("eins".to_owned(), false)]

@@ -543,8 +543,8 @@ fn channel_label(name: &str, voice_chat: bool) -> String {
 
 /// The place with its server, as the system notification's title has them
 /// (`label` in platform/notify): two servers may each have an #allgemein
-/// (GEL-514). Each part cut on its own, so a long name leaves the server
-/// in view.
+/// (GEL-514). Each part cut on its own, as in the title; the popup's one
+/// line may still clip two long names.
 fn with_server(place: &str, server: Option<&str>) -> String {
     use crate::platform::notify::rules::title_part;
     match server {

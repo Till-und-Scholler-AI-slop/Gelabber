@@ -137,5 +137,9 @@ describe("message alert settings", () => {
       "Auf dem Handy klingen Benachrichtigungen so, wie das Gerät eingestellt ist.",
     );
     expect(phone).not.toContain("Nie, während du taubgeschaltet bist.");
+    // Nothing to hear there either (GEL-514).
+    expect(phone).not.toContain(">Anhören</button>");
+    page.mobile = false;
+    expect(render("default")).toContain(">Anhören</button>");
   });
 });

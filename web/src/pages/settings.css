@@ -206,10 +206,6 @@
 .settings-row-noted > .settings-row {
   border-bottom: 0;
 }
-/* "Anhören" under the sound switch it plays (GEL-514). */
-.settings-row-listen {
-  align-self: flex-start;
-}
 /* A switch that only counts while the one above it is on: drawn under it,
    set in (GEL-514). */
 .settings-row--dependent {
