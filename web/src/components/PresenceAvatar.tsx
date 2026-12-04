@@ -13,6 +13,7 @@ export function PresenceAvatar({
   className = "",
   decoration,
   accent,
+  decorative = false,
 }: {
   name: string;
   url: string | null;
@@ -22,12 +23,14 @@ export function PresenceAvatar({
   className?: string;
   decoration?: AvatarDecoration | null | undefined;
   accent?: string | null | undefined;
+  /** The name is written right next to it: only the dot is read out. */
+  decorative?: boolean;
 }) {
   const t = useT(shell);
   return (
     <span className={`gel-presence-avatar ${className}`}>
       <AvatarFrame decoration={decoration} accent={accent}>
-        <Avatar name={name} url={url} size={size} />
+        <Avatar name={name} url={url} size={size} decorative={decorative} />
       </AvatarFrame>
       <span
         className={`gel-presence-dot gel-presence-${status}`}

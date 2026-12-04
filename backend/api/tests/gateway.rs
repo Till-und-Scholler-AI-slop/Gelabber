@@ -1046,7 +1046,6 @@ async fn presence_online_idle_offline_without_bumping_chat_seq(pool: PgPool) {
 
     let (addr, state) = common::serve_ws_idle(pool, 80).await;
     let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
-    let mut member_ws = connect(addr, &session_cookie(&member), None).await;
 
     send(&mut owner_ws, json!({ "op": "s", "s": server_id })).await;
     let owner_ok = until(&mut owner_ws, |f| f["op"] == "ok").await;
@@ -1056,6 +1055,9 @@ async fn presence_online_idle_offline_without_bumping_chat_seq(pool: PgPool) {
     assert_eq!(snap["s"], server_id.to_string());
     assert!(snap.get("n").is_none(), "{snap}");
 
+    // A socket is online on the account's servers from its start
+    // (GEL-164), so the member connects only once the owner listens.
+    let mut member_ws = connect(addr, &session_cookie(&member), None).await;
     send(&mut member_ws, json!({ "op": "s", "s": server_id })).await;
     until(&mut member_ws, |f| f["op"] == "ok").await;
     let member_online = until(&mut owner_ws, |f| {
@@ -1104,10 +1106,12 @@ async fn coming_online_publishes_one_presence_frame(pool: PgPool) {
 
     let (addr, _state) = common::serve_ws(pool).await;
     let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
-    let mut member_ws = connect(addr, &session_cookie(&member), None).await;
     send(&mut owner_ws, json!({ "op": "s", "s": server_id })).await;
     until(&mut owner_ws, |f| f["op"] == "p" && f.get("snap").is_some()).await;
 
+    // The member comes online when the socket starts (GEL-164); the two
+    // subscribes after it add no frame.
+    let mut member_ws = connect(addr, &session_cookie(&member), None).await;
     send(&mut member_ws, json!({ "op": "s", "s": server_id })).await;
     send(
         &mut member_ws,
@@ -2485,9 +2489,11 @@ async fn a_presence_flood_reaches_others_only_within_the_budget(pool: PgPool) {
     };
     let addr = common::serve_ws_state(state.clone()).await;
     let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
-    let mut member_ws = connect(addr, &session_cookie(&member), None).await;
     send(&mut owner_ws, json!({ "op": "s", "s": server_id })).await;
     until(&mut owner_ws, |f| f["op"] == "p" && f.get("snap").is_some()).await;
+    // Online from the socket's start (GEL-164): it connects once the owner
+    // listens.
+    let mut member_ws = connect(addr, &session_cookie(&member), None).await;
     send(&mut member_ws, json!({ "op": "s", "s": server_id })).await;
     until(&mut owner_ws, |f| {
         f["op"] == "p" && f["u"] == member.user_id() && f["st"] == "o"

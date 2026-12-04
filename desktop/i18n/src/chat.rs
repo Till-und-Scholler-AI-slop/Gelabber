@@ -130,6 +130,7 @@ crate::strings! {
     preview_remove = "Vorschauen entfernen" | "Remove previews";
     preview_youtube_title = "YouTube-Video" | "YouTube video";
     preview_play_label = "Video abspielen" | "Play video";
+    preview_play_audio_label = "Audio abspielen" | "Play audio";
 
     // Message text.
     content_show_spoiler_label = "Spoiler anzeigen" | "Show spoiler";
@@ -438,6 +439,14 @@ pub fn attachment_enlarge_label(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} vergrößern"),
         Locale::En => format!("Enlarge {name}"),
+    }
+}
+
+/// "Lädt von {host}": where a video or audio link loads from once played.
+pub fn preview_loads_from(host: &str) -> String {
+    match get() {
+        Locale::De => format!("Lädt von {host}"),
+        Locale::En => format!("Loads from {host}"),
     }
 }
 

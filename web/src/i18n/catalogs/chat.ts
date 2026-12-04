@@ -188,6 +188,10 @@ export const chat = defineCatalog(
     "preview.youtubeTitle": "YouTube-Video",
     "preview.playLabel": "Video abspielen",
     "preview.playTitledLabel": "Video abspielen: {title}",
+    "preview.loadsFrom": "Lädt von {host}",
+    "preview.playAudioLabel": "Audio abspielen",
+    "preview.playAudioTitledLabel": "Audio abspielen: {title}",
+    "preview.mediaFailed": "Wiedergabe nicht möglich.",
 
     // Message text.
     "content.showSpoilerLabel": "Spoiler anzeigen",
@@ -462,6 +466,10 @@ export const chat = defineCatalog(
     "preview.youtubeTitle": "YouTube video",
     "preview.playLabel": "Play video",
     "preview.playTitledLabel": "Play video: {title}",
+    "preview.loadsFrom": "Loads from {host}",
+    "preview.playAudioLabel": "Play audio",
+    "preview.playAudioTitledLabel": "Play audio: {title}",
+    "preview.mediaFailed": "Couldn’t play this.",
 
     "content.showSpoilerLabel": "Show spoiler",
     "content.copyFailed": "Can’t copy",
