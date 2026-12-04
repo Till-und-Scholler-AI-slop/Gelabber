@@ -1,4 +1,6 @@
 //! Confirmed native stop of consumers and producers before they leave the graph.
+//! A stop that is never confirmed ends the media process, so forwarding
+//! cannot outlive a revocation.
 use super::*;
 
 impl Sfu {

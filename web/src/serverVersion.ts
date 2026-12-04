@@ -12,7 +12,7 @@ import { APP_VERSION } from "./version.ts";
  * - `null`: the same version, or no version to compare;
  * - `"reload"`: another version; reloading loads the server's own client;
  * - `"unsupported"`: older than the server's previous minor version, which
- *   the server no longer supports (AGENTS.md, "Supported versions").
+ *   the server no longer supports (AGENTS.md, "Judgment").
  */
 export type VersionNotice = "reload" | "unsupported" | null;
 

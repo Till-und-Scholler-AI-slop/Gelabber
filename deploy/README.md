@@ -226,7 +226,7 @@ A path prefix (`https://example.com/s3/…`) does not work: presigns sign host a
 
 ### Attachments through the API
 
-`ATTACHMENT_DELIVERY=proxy` (since v0.8, #348) keeps MinIO off the internet entirely: browsers upload to `PUT /api/attachments/{id}/upload` and load attachments from `GET /api/attachments/{id}` on the app's own origin, and the API streams both to and from MinIO over the internal endpoint. One domain is enough; no MinIO site in Caddy, no CORS setting, and `MINIO_PUBLIC_ENDPOINT` is not used. Membership, upload rules (only the uploader, ten minutes, signed type and size) and cache times stay the same as with presigned links (`api/STORAGE_LIFECYCLE.md`). Video seeking works: the API passes a single byte range on to MinIO.
+`ATTACHMENT_DELIVERY=proxy` (since v0.8, #348) keeps MinIO off the internet entirely: browsers upload to `PUT /api/attachments/{id}/upload` and load attachments from `GET /api/attachments/{id}` on the app's own origin, and the API streams both to and from MinIO over the internal endpoint. One domain is enough; no MinIO site in Caddy, no CORS setting, and `MINIO_PUBLIC_ENDPOINT` is not used. Membership, upload rules (only the uploader, ten minutes, signed type and size) and cache times stay the same as with presigned links. Video seeking works: the API passes a single byte range on to MinIO.
 
 The cost is traffic: every attachment byte now passes through the API and your reverse proxy instead of going to MinIO directly. For a small instance that is fine; a busy one with many large videos is better off with a MinIO host of its own.
 
@@ -852,4 +852,4 @@ No `down -v`, do not delete or rename volumes: Postgres/MinIO data stays on the 
 
 The pipeline prevents overwrites within these workflows through a shared promotion/release lock and digest checks. GHCR thereby offers no transaction-wide immutability against external maintainer pushes. With an aborted promotion, single new version tags may already exist; the run then delivers no released set, and `Release` stays locked. Rebuilds with other digests are locked as well, instead of repairing/overwriting tags. CI/artifact retention is 90 days; archive released sets permanently as well.
 
-Local check for Auftrag09: [evidence and limits](stability-09-evidence.md). Build identity is available through OCI/manifest; health responses and product source code were not changed. Compose/browser smoke tests run locally: after starting the local stack, in `web` with `npm run test:browser-smoke` or `npm run test:e2e-app`. The Compose smoke job was removed from GitHub Actions; regular CI checks Rust, frontend and deployment configuration.
+Compose and browser smoke tests run by hand against a running stack: in `web/`, `npm run test:browser-smoke` or `npm run test:e2e-app`.

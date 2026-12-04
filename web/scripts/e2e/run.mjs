@@ -1,4 +1,8 @@
 /* global process, console */
+// The E2E scenarios against a running stack. CI runs them from
+// e2e-extended.yml (e2e_jobs.py picks the profiles). By hand, from web/:
+// GELABBER_SMOKE_URL=<loopback origin> GELABBER_E2E_PROFILE=<profiles.mjs>
+// (or GELABBER_E2E_SUITE=all|media|core|access) npm run test:e2e-app.
 import { startHarness } from "./harness.mjs";
 import { mediaScenarios } from "./media.mjs";
 import { profiles } from "./profiles.mjs";

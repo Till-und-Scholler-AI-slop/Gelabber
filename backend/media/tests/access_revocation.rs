@@ -1,6 +1,6 @@
 //! Negative wire authorization regressions; unique local Redis test keys only.
 //!
-//! What they hold media to (the API side is `api/ACCESS_REVOCATION.md`):
+//! What they hold media to (the API mints tickets in `api/src/media.rs`):
 //! a ticket is consumed in one Redis Lua operation (GETDEL, envelope check,
 //! member and channel generation, exact session user, expiry against Redis
 //! time), so an invalid ticket is used up as well. Join checks the authority

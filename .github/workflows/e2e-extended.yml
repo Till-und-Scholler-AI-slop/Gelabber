@@ -244,7 +244,7 @@ jobs:
   # The desktop app's tests against the same kind of stack, seeded like the
   # parity scenes (desktop/live-tests.sh, GEL-376). Beside the faults, so it adds no wall time.
   # Against a server of this tree and of the previous minor version: the app
-  # supports both (AGENTS.md, "Supported versions"; GEL-436).
+  # supports both (AGENTS.md, "Judgment"; GEL-436).
   desktop-live:
     name: Desktop app against the stack (${{ matrix.server }})
     needs: plan
@@ -413,7 +413,7 @@ jobs:
           cd web
           echo "GELABBER_PARITY_BROWSER=$(node -e 'console.log(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
 
-      # The parity stack (desktop/README.md "Parity"): API, media server and
+      # The parity stack (desktop/README.md "Native app"): API, media server and
       # Vite on 5180, seeded by web/scripts/parity/seed.mjs.
       # Its own limit: a step that times out fails, so the job's result says
       # failure and the issue job reports it (a cancelled job reaches nobody).

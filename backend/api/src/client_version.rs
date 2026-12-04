@@ -1,6 +1,6 @@
 //! Desktop apps this server no longer supports (GEL-419). The server
 //! supports clients of its own minor version and the one before (AGENTS.md,
-//! "Supported versions"); an older desktop app gets `426 update_required`
+//! "Judgment"); an older desktop app gets `426 update_required`
 //! on every `/api` request and on the `/ws` upgrade, so it can say "please
 //! update" once instead of failing action by action.
 //!
