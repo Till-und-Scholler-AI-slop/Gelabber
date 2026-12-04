@@ -8,6 +8,9 @@
 ;
 ; <dir> holds gelabber.exe, gelabber_media.dll, icon.ico, icon.png,
 ; README.txt and THIRD-PARTY-NOTICES.txt.
+; With /DUNINSTFINALIZE=<command> makensis runs the command on the uninstaller
+; it made (%1) before it packs it: one that copies it out to be signed, or one
+; that copies the signed file over it. A command that fails stops makensis.
 ; Arguments of the setup: /S silent, /P progress only, /UPDATE keeps the
 ; shortcuts as they are, /R starts the app afterwards with what follows
 ; /ARGS, /D=<folder> (last) installs elsewhere.
@@ -27,6 +30,10 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 ; Into the account's own folders, as the Tauri app (installMode currentUser).
 RequestExecutionLevel user
+
+!ifdef UNINSTFINALIZE
+  !uninstfinalize '${UNINSTFINALIZE}' = 0
+!endif
 
 !define PRODUCTNAME "Gelabber"
 !define MANUFACTURER "Gelabber"

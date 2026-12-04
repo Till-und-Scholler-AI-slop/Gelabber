@@ -7,6 +7,7 @@ package it upgrades), so a rename on one side is caught here rather than on
 a user's desktop. makepkg is not needed; makensis compiles the installer
 where it is installed (CI)."""
 import importlib.util
+import os
 from pathlib import Path
 import re
 import shutil
@@ -103,20 +104,52 @@ class Installer(unittest.TestCase):
                 with self.subTest(line=line):
                     self.assertIn('cmd.exe', line)
 
+    SETUP = 'gelabber-native-windows-x64-setup.exe'
+
+    def compile(self, *options):
+        """makensis on a stage of stand-ins: its result and the folder with the setup."""
+        makensis = shutil.which('makensis') or prerequisites.missing('makensis (apt-get install nsis)')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        stage = Path(tmp.name)
+        for name in ('gelabber.exe', 'gelabber_media.dll', 'README.txt', 'THIRD-PARTY-NOTICES.txt'):
+            (stage / name).write_text(name)
+        for name in ('icon.ico', 'icon.png'):
+            shutil.copy(DESKTOP / 'packaging/icons' / name, stage / name)
+        # The release's name: makensis warns about a bare setup.exe.
+        result = subprocess.run([makensis, '-V2', '-WX', '-DVERSION=0.9.0-beta.1', '-DFILEVERSION=0.9.0.0',
+                                 f'-DSOURCE={stage}', f'-DOUTFILE={stage / self.SETUP}', *options, str(NSIS)],
+                                capture_output=True, text=True)
+        return result, stage
+
     def test_makensis_compiles_it(self):
         # The installer is built after merge only; this compile runs on pull requests.
-        makensis = shutil.which('makensis') or prerequisites.missing('makensis (apt-get install nsis)')
+        result, stage = self.compile()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((stage / self.SETUP).is_file())
+
+    def test_it_hands_out_its_uninstaller_to_be_signed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            stage = Path(tmp)
-            for name in ('gelabber.exe', 'gelabber_media.dll', 'README.txt', 'THIRD-PARTY-NOTICES.txt'):
-                (stage / name).write_text(name)
-            for name in ('icon.ico', 'icon.png'):
-                shutil.copy(DESKTOP / 'packaging/icons' / name, stage / name)
-            # The release's name: makensis warns about a bare setup.exe.
-            setup = stage / 'gelabber-native-windows-x64-setup.exe'
-            subprocess.run([makensis, '-V2', '-WX', '-DVERSION=0.9.0-beta.1', '-DFILEVERSION=0.9.0.0',
-                            f'-DSOURCE={stage}', f'-DOUTFILE={setup}', str(NSIS)], check=True)
-            self.assertTrue(setup.is_file())
+            exported = Path(tmp) / 'uninstall.exe'
+            result, _ = self.compile(f'-DUNINSTFINALIZE=cp "%1" "{exported.as_posix()}"')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(exported.read_bytes()[:2], b'MZ')
+
+    def test_it_takes_the_signed_uninstaller_back(self):
+        # That the setup installs this file unchanged is install-test.ps1's.
+        with tempfile.TemporaryDirectory() as tmp:
+            # Larger than the uninstaller it replaces, as a signed one is.
+            signed = Path(tmp) / 'signed.exe'
+            signed.write_bytes(os.urandom(1 << 20))
+            result, stage = self.compile(f'-DUNINSTFINALIZE=cp "{signed.as_posix()}" "%1"')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertGreater((stage / self.SETUP).stat().st_size, 1 << 20)
+
+    def test_a_failing_command_for_the_uninstaller_stops_the_build(self):
+        # Otherwise the setup would carry the unsigned uninstaller.
+        result, stage = self.compile('-DUNINSTFINALIZE=exit 1')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((stage / self.SETUP).exists())
 
 
 class ArchPackage(unittest.TestCase):
