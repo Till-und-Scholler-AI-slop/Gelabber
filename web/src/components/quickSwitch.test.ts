@@ -4,6 +4,7 @@ import type { DirectMessage } from "../dms/types.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import {
+  entryPresence,
   matchScore,
   rankEntries,
   switchEntries,
@@ -74,6 +75,22 @@ describe("quick switcher entries", () => {
     });
     // The server sums up its channels.
     expect(entries[3]?.badge).toEqual({ count: 2, dot: true });
+  });
+
+  it("knows whose presence a direct message shows", () => {
+    const entries = switchEntries({
+      servers: [server],
+      details: [server],
+      dms: [dm],
+      badges: new Map(),
+      current: undefined,
+    });
+    expect(entries[0]).toMatchObject({ id: "dm:d1", peerId: "u2" });
+    expect(entryPresence({ d1: { u2: "d" } }, entries[0]!)).toBe("d");
+    expect(entryPresence({}, entries[0]!)).toBe("x");
+    // A server's presence is not the direct message's.
+    expect(entryPresence({ s1: { u2: "o" } }, entries[0]!)).toBe("x");
+    expect(entryPresence({ s1: { u2: "o" } }, entries[1]!)).toBeNull();
   });
 
   it("leaves out the conversation open now", () => {

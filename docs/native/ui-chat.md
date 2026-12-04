@@ -167,6 +167,7 @@ No breakpoint in this spec changes between 1280 and 1600; all `max-width: 800/64
 `chat.css:4-28,45-93,1931-1939`, `MessagePane.tsx:394-426`, `index.css:344-362`.
 - `.lr-channel-header`: flex row, align center, gap 10, height 52, padding `0 12 0 20`, border-bottom 1px `--lr-border`, bg `--lr-bg`, colour `--lr-text`.
 - Server title: `.lr-channel-title-name` flex gap 10: `HashIcon` 18px (`SpeakerIcon` for voice) colour `--lr-muted`, then `h1` 15px / 650 / letter-spacing -0.1px, single line, ellipsis. (Server name line is hidden ≥801px.)
+- Chat of a voice channel (v0.16, GEL-211): beside the stage the pane has the title `ChatIcon` 18 + "Chat", no Live pill and no member toggle, and a compact search; in place of the stage the title `SpeakerIcon` 18 + the channel's name + "Chat", a close button and the member toggle; see ui-voice §2.1.
 - DM title: `.dm-peer-button` inline-flex gap 10, margin-left -6, padding 4 6, radius 7, hover bg `--lr-hover` (button height 40); tooltip "Profil von {peer}"; PresenceAvatar + `h1` (`pages/DmChannelPage.tsx:97-110`, `chat.css:29-42`).
   - PresenceAvatar (`components/PresenceAvatar.tsx:12-41`, `index.css:1308-1331`): Avatar `sm` 32px circle (initials 12px/600 on person tint) + dot absolute right 0 bottom 0, **10x10** (23% of 32 = 7.4, clamped by min 10), border 2px `--lr-bg` (border-box, so 6px fill), circle. Fill: online `o` → `--lr-online` (`#85d69b`/`#287a45`), away `i` → `--lr-warning` (`#d8a657`/`#a27e44`), offline `x` → `--lr-muted`. Tooltip "Online" / "Abwesend" / "Offline".
 - Live pill (server text channels only, when someone in the server is live; part of the title fragment, `pages/ChannelPage.tsx:55-65`, `voice/LiveHint.tsx:72-89`, `chat.css:2004-2045,1689-1703`): `.lr-live-pill` inline-flex, align center, gap 8, height 30, **margin-left auto** (the search after it then gets margin-left 0), padding 0 4 0 6, border 1px mix(live 45%, border) = `#8b5245` / `#dc9f80`, radius 15, bg mix(live 10%, bg) = `#2e2321` / `#f5e6dc`, 12px, nowrap. Children:
@@ -202,6 +203,7 @@ No breakpoint in this spec changes between 1280 and 1600; all `max-width: 800/64
 - Server channel: `h2` flex gap 6, font 600 20px / 1.25, colour text: `HashIcon` 20px muted + channel name. `p` "Anfang des Kanals." font 13px / 1.35 weight 400, muted.
 - DM: Avatar size `lg` = 64px circle, initials 20px/600 (`index.css:1293-1296`), margin-bottom 8 (+ the 4 gap); `h2` peer name (no icon); `p` "Anfang der Unterhaltung."
 - Height (server): 24 + 25 + 4 + 17.55 + 8 ≈ 78.5.
+- Chat of a voice channel: `SpeakerIcon` 20px in place of the hash, `p` "Anfang des Chats dieses Sprachkanals."; padding 24 16 8 in the column.
 
 ### 4.2 Empty channel
 
@@ -460,6 +462,25 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 - Remove button (author/moderator): absolute top 4 right 4, 20x20 circle, muted, `CloseIcon` 12, opacity 0 until card hover; hover bg `--lr-hover` + text. Tooltip "Vorschauen entfernen".
 - Inner widths: text column = 432 - 24 - 4 - 80 - 10 = 314 (with thumbnail).
 
+### 15.1 Direct picture link (GEL-159, `kind: "image"`)
+
+`PreviewPicture` in `components/LinkPreviews.tsx`, `chat.css` `.lr-preview-picture`.
+- No card and no text: the stored picture alone in the box of a single attachment (§13, `imageFit` / `pictures::fit`): at most 400×400, shape within 1:3, never enlarged; 1200×630 → 400×210. Radius 7, 1px `--lr-border` inside, cover.
+- Name = the link's file name (`linkFileName`), else its host.
+- Still picture: a button "Bild vergrößern: {name}" (native: "{name} vergrößern", `attachment_enlarge_label`), zoom-in cursor, opens the lightbox.
+- Animated (`image.animated`, GIF or animated WebP): the GIF message's toggle (§14): label "{name}, Animation", plays unless motion is reduced, then the first frame with the "GIF" badge bottom-left, playing while hovered; a click starts or stops it for good. The web draws the first frame on a canvas from the loaded picture; native uses the first decoded frame.
+- Picture not loaded: the address as a link in its place (13px, `--lr-accent-text`), opening the link; the message text does not show it.
+- A message whose whole text is that one link, as the only preview, hides its text (`hidesLinkText` / `hides_link_text`), as an image upload does.
+
+### 15.2 Direct video or audio link (GEL-159, `kind: "video" | "audio"`)
+
+`PreviewMedia` in `components/LinkPreviews.tsx`.
+- The page card's frame (432 max, 3px accent bar, padding 10 12), single column.
+- Text: site line = host (12px muted); title = file name or host (14px / 600, accent text, opens the link); note "Lädt von {host}" (12px muted, 18 tall), 2px below the title.
+- 10px below the text: play badge 56×40, left-aligned, radius 10, bg rgba(0,0,0,.7), white "▶" 18px, hover `#cc0000`; label "Video abspielen" / "Audio abspielen" (web: with ": {title}").
+- Native height = 22 + text height + 10 + 40.
+- Web: nothing loads before the click; then `<video controls>` (max-height 240) or `<audio controls>` from the link's host, and "Wiedergabe nicht möglich." in its place when it fails. Native has no player: title and badge open the link in the system browser.
+
 ---
 
 ## 16. Reactions bar
@@ -587,7 +608,9 @@ Tailwind notes for both pickers: bare `rounded` = `--radius` = **4px** (Tailwind
 Emoji picker (`components/EmojiPicker.tsx`, titles "Emoji einfügen" / "Reaktion auswählen"):
 - Column gap 12 (inside body). Label "Emoji suchen" 14px/500; search input radius 4, border 1px (light `#dcd6cc`, dark `#a4abb1`), padding 8, autofocus. Label "Kategorie"; select same style, first option "Alle Kategorien" then the Unicode groups from `messages/emoji-data.json`.
 - Status "{n} Emojis gefunden" 12px muted.
-- Grid (`EmojiPicker.tsx:72-90`): max-height 40% window height (320 @800, 360 @900), scroll; columns 5 / 6 (≥380px window) / **8 (≥640px window: active at both sizes)**, gap 4 → cells (462 - 7*4)/8 = **54.25 wide x 44 high**; button min 44x44, radius 4, transparent, emoji 24px (line 32) centred; hover bg light `#f4f0e9`, dark `#272b2d`. 80 emoji = 10 rows = 10*44 + 9*4 = 476 > max-height, so the grid scrolls. Shows 80, then "Weitere Emojis anzeigen" (+80; border 1px **currentColor**, radius 4, padding 8 12, 14px/20px → height 38).
+- "Häufig verwendet" / "Frequently used" (GEL-181; `messages/emojiUsage.ts`, desktop `screens/chat/emoji_usage.rs`): the emoji this account inserted or reacted with most on this device, ranked by use with a 30-day half-life, up to 16. Heading 12px/500 muted, line 16; then the cells in the grid's columns, cells and gaps; 8 px above and below the cells. It sits inside the grid's scroll box (that box, not the grid, has the max-height). Shown only with an empty search and "Alle Kategorien", and only emoji the data knows and this device draws; absent for a new user (the picker then looks as before). Taken once when the picker opens; it does not reorder while open.
+- Keys (`components/emojiGrid.ts`, desktop `grid_step` in `emoji.rs`): ArrowDown in the search field enters the grid at its first cell; arrow keys move by rows across the section and the grid (to the last cell of a shorter row); ArrowUp in the first row returns to the search field. Enter picks the focused cell; Enter in the search field picks the first cell shown (the first frequent emoji, else the first match; nothing without a match). Shift+Enter and Shift+click pick and keep the picker open, in the composer and for reactions. Esc closes. Web: one cell in the Tab order (roving `tabindex`); desktop: the focused cell draws the focus ring.
+- Grid (`EmojiPicker.tsx`): max-height 40% window height (320 @800, 360 @900), scroll; columns 5 / 6 (≥380px window) / **8 (≥640px window: active at both sizes)**, gap 4 → cells (462 - 7*4)/8 = **54.25 wide x 44 high**; button min 44x44, radius 4, transparent, emoji 24px (line 32) centred; hover bg light `#f4f0e9`, dark `#272b2d`. 80 emoji = 10 rows = 10*44 + 9*4 = 476 > max-height, so the grid scrolls. Shows 80, then "Weitere Emojis anzeigen" (+80; border 1px **currentColor**, radius 4, padding 8 12, 14px/20px → height 38).
 - Load failure (`ReactionBar.tsx:30-47`): "Die Emoji-Auswahl konnte nicht geladen werden." + button "Seite neu laden" (rounded 4, border currentColor, padding 8 12).
 - Footer link "Unicode {version} / CLDR {cldr} – Lizenz" 12px muted underlined.
 - Emoji not supported by the local emoji font are hidden. Loading text "Emoji-Auswahl wird geladen…".
@@ -674,7 +697,7 @@ Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden."
 Reactions: "Reaktionen", "{e}: {n} Reaktion(en), du hast reagiert", "du", "{a} und {b}", "und {n} weitere", "Reaktion auswählen".
 Composer: "Nachricht an #{channel}", "Nachricht an @{peer}", "Datei anhängen", "Emoji einfügen", "GIF senden", "Senden", "Antwort an {name}", " · Esc bricht ab", "Antworten abbrechen", "Loslassen zum Anhängen", "Anhänge", "{file} entfernen", "Anhang entfernen", "{n} Zeichen übrig", "{n} Zeichen zu viel", "1 Nachricht nicht gesendet", "{n} Nachrichten nicht gesendet", "Anzeigen", "Du kannst in diesem Kanal nicht schreiben.", "Erwähnen", "Alle Mitglieder", "Alle, die gerade online sind", "Nicht angehängt: {names}. {reason}".
 Typing: "{a} tippt…", "{a} und {b} tippen…", "{a}, {b} und {n} weitere tippen…", "Jemand".
-Pickers: "Emoji suchen", "Kategorie", "Alle Kategorien", "{n} Emojis gefunden", "Emoji-Auswahl", "Weitere Emojis anzeigen", "Unicode {v} / CLDR {c} – Lizenz", "Emoji-Auswahl wird geladen…", "Die Emoji-Auswahl konnte nicht geladen werden.", "Seite neu laden", "GIF suchen", "Search KLIPY", "GIF-Auswahl", "Weitere GIFs anzeigen", "Lädt …", "Powered by KLIPY", "GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.".
+Pickers: "Emoji suchen", "Kategorie", "Alle Kategorien", "{n} Emojis gefunden", "Emoji-Auswahl", "Häufig verwendet", "Weitere Emojis anzeigen", "Unicode {v} / CLDR {c} – Lizenz", "Emoji-Auswahl wird geladen…", "Die Emoji-Auswahl konnte nicht geladen werden.", "Seite neu laden", "GIF suchen", "Search KLIPY", "GIF-Auswahl", "Weitere GIFs anzeigen", "Lädt …", "Powered by KLIPY", "GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.".
 Header: "Profil von {peer}", "Online", "Abwesend", "Offline", "Benachrichtigungen", "Stummgeschaltet", "Benachrichtigungen für {name}", " (stumm)", "Mitgliederliste", "Mitgliederliste einblenden", "Mitgliederliste ausblenden", "Live", "Du", "Jemand", "{a} und {b}", "{a}, {b} und {c}", "{a}, {b} und {n} weitere", " in {channel}", " +{n}", "{names} ist live" / "sind live" / "Du bist live" / "seid live", "Zuschauen", "Zum Kanal".
 Context view: "Nachrichtenkontext", "Zurück zu den Treffern", "Zurück zum Chat", "Nachrichtenkontext wird geladen…", "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr.", "Der Nachrichtenkontext konnte nicht geladen werden.", "Erneut laden", "Gefundene Nachricht von {author}", "Zur Nachricht von {author}: {text}", "Datei".
 Search: "Nachrichten suchen", "Treffer in dieser Unterhaltung", "Zurück zum Chat", "Suche läuft…", "Die Suche konnte nicht geladen werden.", "Keine Nachrichten gefunden.", "Nachricht im Kontext öffnen", "Ältere Treffer", "Lädt…".

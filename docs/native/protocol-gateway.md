@@ -42,8 +42,8 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 
 | Item | Value | Ref |
 |---|---|---|
-| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The app opens `/ws?caps=dnd` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
-| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1; the app sends it as long as it supports v0.14.0 servers, until v0.16 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
+| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The app opens `/ws?caps=dnd,vc` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
+| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1; the app sends it as long as it supports v0.14.0 servers, until v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. To a socket of a desktop app (`User-Agent: Gelabber-Desktop/…`) opened without it, the server sends neither the message events (`e` with `c`) nor the typing (`y`) of a voice channel's topic: a v0.15 app would count them as unread without a way to read them. Its subscribe is still answered `ok`. Every other client gets them, the web client without asking. A v0.15 server does not read the query; the server stops looking at it in v0.17 | `backend/api/src/gateway/mod.rs` (`upgrade`), `backend/api/src/client_version.rs` (`knows_voice_chat`) |
 | Method | HTTP GET upgrade | `backend/api/src/gateway/mod.rs:44-46` |
 | Auth | Cookie `gelabber_session=<raw token>` (the raw token from the login/register `Set-Cookie`) | `backend/api/src/cookies.rs:8`, `backend/api/src/auth/session.rs:282` |
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
@@ -223,7 +223,7 @@ while there is input, plus the change to idle). Source:
 | Topic | Addressing | Receives | Ref |
 |---|---|---|---|
 | Server topic | `{s: serverId}` | `e` events with no `c` (kick/ban, join, leave, access, owner), `gap` for that topic | `protocol.rs:14-18,61-66` |
-| Channel topic | `{s: serverId, c: channelId}` (text **or voice** channel) | `e` message create/edit/delete for that channel, `y` typing for that channel | same |
+| Channel topic | `{s: serverId, c: channelId}` (text **or voice** channel) | `e` message create/edit/delete for that channel, `y` typing for that channel. A voice channel's are those of its chat (v0.16, GEL-211; not for a v0.15 app, see `caps` in §1.1). Both clients subscribe every channel of a server they show notifications for, voice channels included, whether or not the chat is on screen | same |
 | DM topic | `{s: dmId, c: dmId}` (s == c) | as a channel topic | `conn.rs:383-385,512-551`, `web/src/ws/useGateway.ts:51-65` |
 
 Topic key used by the client for maps: `"c:<channelId>"` if `c` present, else
@@ -233,6 +233,8 @@ Subscribing any topic of server S (server or channel topic) also makes the
 socket a member of S's **live** audience: `p` presence frames for S and
 `sig` frames for S (`hub.rs:196-201,659-680`). A DM subscribe registers the DM id
 the same way (so a presence snapshot keyed by the DM id arrives; ignore or store it).
+Presence frames for S still reach only sockets subscribed to S; whose presence S
+holds no longer depends on subscriptions (§6.1).
 
 ### 2.2 Subscribe reply sequence
 
@@ -439,7 +441,7 @@ Rust: `backend/api/src/messages/mod.rs:64-108`; TS: `web/src/messages/types.ts:5
 | `mentions` | `[uuid]` | as this socket's user may see them: an invisible member `@here` reached is in it only for themselves (messages sent from v0.13 on, GEL-43; older ones keep everyone `@here` reached) |
 | `mention_everyone` | bool | |
 | `reply` | omitted or `{id, deleted, [author:{id,name}], [excerpt], [has_attachment:true], [has_gif:true]}`; deleted original = `{id, deleted:true}` | `excerpt` as this socket's user reads it: the quoted message's author reads their own text of it (v0.13, GEL-21) |
-| `previews` | omitted when empty; `[{url, title?, description?, site_name?, image?:{url,width,height}, youtube_id?}]` | image url always `/api/previews/…` |
+| `previews` | omitted when empty; `[{url, kind?, title?, description?, site_name?, image?:{url,width,height,animated?}, youtube_id?}]` | image url always `/api/previews/…`; `kind` (`"image"`, `"video"`, `"audio"`, GEL-159) absent = a page card; `animated` only when true |
 | `nonce` | omitted or uuid | only on create response + its event: the sender swaps its pending `tmp:<nonce>` row |
 
 Client hardening (keep it): the web normalises lists defensively —
@@ -546,13 +548,19 @@ If the gateway socket dies the seat expires ≤ 5 s later and others see `l`
 
 ### 6.1 Presence
 
-Server: socket status is `o` on connect/subscribe, `i` after 300 s without
+Server: socket status is `o` from the socket's start, `i` after 300 s without
 activity (not while the socket sits in a voice channel undeafened) or on
 `{"op":"p","st":"i"}`; aggregated per user across sockets;
-`x` when the last socket goes (`live.rs:221-240,564-575`). Broadcast as
+`x` when the last socket goes (`live.rs:28-91,519-536,1084-1104`). When it
+starts, a socket is announced on every server its account is a member of,
+whatever the client subscribes to, and on a DM when it subscribes to it
+(GEL-164, `conn.rs:447-479`, `live.rs:707-771`). A join announces an account
+that is connected anywhere on the new server at once (`live.rs:776-799`);
+leaving, a kick or a ban removes it there. After a Redis restart a socket is
+announced again before it gets `resync` (`conn.rs:400-404`). Broadcast as
 `{"op":"p","s","u","st"}` to each server the user is announced in. Snapshot
 per subscribe (§2.2 step 4); entries with missing keys come back as `x`
-(`live.rs:337-360,774`).
+(`live.rs:843-979`).
 
 Manual mode (#590, `backend/api/src/presence.rs`): the account's
 `presence_mode` is applied on top of the sockets' aggregate before anyone

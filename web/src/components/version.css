@@ -1,20 +1,16 @@
-/* The offer to reload after a server upgrade: a pill under the top bar,
-   below where the connection notice sits, over the page. */
+/* The offer to reload after a server upgrade: a pill in the notices under
+   the top bar (topNotices.css). */
 .gel-version {
-  position: fixed;
-  top: calc(104px + var(--lr-safe-top));
-  inset-inline: calc(16px + var(--lr-safe-left))
-    calc(16px + var(--lr-safe-right));
-  z-index: 55;
   display: flex;
+  max-width: 100%;
   justify-content: center;
-  pointer-events: none;
 }
 .gel-version__pill {
   display: flex;
   max-width: 100%;
   align-items: center;
   gap: var(--lr-space-3);
+  margin-top: var(--lr-space-2);
   padding: 6px 14px;
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-full);

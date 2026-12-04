@@ -210,6 +210,24 @@
   font: var(--lr-type-meta);
   line-height: 1.5;
 }
+/* A state the note reports before its explanation (blocked by the
+   browser): a line of its own, in the text colour, with the warning dot of
+   the connection notice. */
+.settings-row-note__state {
+  display: flex;
+  align-items: center;
+  gap: var(--lr-space-2);
+  margin-bottom: 2px;
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.settings-row-note__dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-warning);
+}
 .settings-actions {
   display: flex;
   flex-wrap: wrap;

@@ -409,6 +409,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             c.muted,
         ));
     }
+    let link_only = attachments::hides_link_text(&msg.content, &msg.previews);
     if let Some(draft) = cx.edit {
         // As many lines as the draft wraps to inside the field's padding;
         // past 400 the field scrolls.
@@ -428,10 +429,15 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         let h = list + editor + 6.0 + error + 26.0;
         let top = stack.add(4.0, h, 0.0);
         out.edit = Some((top + list, editor));
-    } else if !msg.content.is_empty() || msg.gif.is_none() {
+    } else if (!msg.content.is_empty() || msg.gif.is_none())
+        // A message that is only a picture link shows the picture alone,
+        // as an image upload does (GEL-159). Its "(bearbeitet)" stays, on a
+        // line without text, as under an upload.
+        && (!link_only || msg.edited_at.is_some())
+    {
         let laid = content::layout(
             ui,
-            &msg.content,
+            if link_only { "" } else { &msg.content },
             column,
             &mentions,
             cx.revealed,
@@ -757,6 +763,9 @@ impl EditUi {
             .map_or(draft.len(), |(byte, _)| byte);
         draft.insert_str(byte, text);
         self.caret = Some(at + text.chars().count());
+        // The next one, picked before the field is drawn again, goes behind
+        // this one (the picker stays open with Shift, GEL-181).
+        self.caret_seen = self.caret;
     }
 }
 
@@ -1609,6 +1618,20 @@ mod tests {
         assert_eq!(insert(Some(99)), ("Hallo Welt👍".into(), Some(11)));
     }
 
+    /// Picked with Shift, one after the other.
+    #[test]
+    fn emoji_picked_in_a_row_stand_in_the_order_picked() {
+        let mut ui = EditUi {
+            caret_seen: Some(5),
+            ..EditUi::default()
+        };
+        let mut draft = "Hallo Welt".to_owned();
+        ui.insert(&mut draft, "👍");
+        ui.insert(&mut draft, "🎉");
+        assert_eq!(draft, "Hallo👍🎉 Welt");
+        assert_eq!(ui.caret, Some(7));
+    }
+
     /// The caret is still known after the field lost the keyboard.
     #[test]
     fn the_editor_remembers_its_caret_for_the_emoji_picker() {
@@ -1638,6 +1661,79 @@ mod tests {
         assert_eq!(harness.state().draft, "Hallo @to");
         press(&mut harness, egui::Key::Escape);
         assert_eq!(harness.state().cancels(), 1);
+    }
+
+    /// A message that is only a picture link shows its picture without the
+    /// address (GEL-159); text beside the link keeps the text, and an edited
+    /// one keeps a line for its "(bearbeitet)".
+    #[test]
+    fn only_a_picture_link_is_drawn_without_its_address() {
+        let me = Uuid::from_u128(1);
+        let url = "https://pics.example/katze.gif";
+        let message = |content: &str, edited: Option<&str>| -> Message {
+            serde_json::from_value(serde_json::json!({
+                "id": Uuid::from_u128(2),
+                "channel_id": Uuid::nil(),
+                "author": {"id": me, "name": "Lena", "avatar_url": null},
+                "content": content,
+                "created_at": "2026-11-05T16:21:00Z",
+                "edited_at": edited,
+                "revision": 0,
+                "created_order": 1,
+                "previews": [{
+                    "url": url,
+                    "kind": "image",
+                    "image": {"url": "/api/previews/x/y", "width": 1200, "height": 630},
+                }],
+            }))
+            .expect("message")
+        };
+        let names = HashMap::new();
+        let revealed = HashSet::new();
+        let images =
+            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut laid = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for msg in [
+                message(url, None),
+                message(&format!("schau {url}"), None),
+                message(url, Some("2026-11-05T16:25:00Z")),
+            ] {
+                let cx = RowCx {
+                    msg: &msg,
+                    continued: false,
+                    mine: true,
+                    mentioned: false,
+                    send: None,
+                    can_send: true,
+                    can_delete: true,
+                    me,
+                    names: &names,
+                    now: chrono::Utc::now(),
+                    revealed: &revealed,
+                    copied: None,
+                    images: &images,
+                    reactions: Vec::new(),
+                    edit: None,
+                    edit_error: None,
+                    edit_suggestions: &[],
+                    highlight: 0.0,
+                    gif_url: None,
+                    uploads: None,
+                    actions: true,
+                };
+                let row = layout(ui, &cx, 600.0);
+                laid.push(row.content.map(|(_, text)| text.height));
+            }
+        });
+        output.textures_delta.clear();
+        let (alone, with_text, edited) = (laid[0], laid[1], laid[2]);
+        assert_eq!(alone, None, "the picture stands for the address");
+        let with_text = with_text.expect("text beside the link stays");
+        // The edited mark alone takes one line, as the text beside a link does.
+        assert_eq!(edited, Some(with_text));
     }
 
     #[test]

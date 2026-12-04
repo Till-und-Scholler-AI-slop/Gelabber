@@ -250,6 +250,155 @@
       ]
     },
     {
+      "name": "voice-call-settings",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "media": true,
+      "mask": [[657, 356, 282, 38]],
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Eingabe-Einstellungen"
+        },
+        {
+          "wait": 500
+        }
+      ]
+    },
+    {
+      "name": "voice-output-settings",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "media": true,
+      "mask": [[723, 539, 282, 38]],
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Ausgabe-Einstellungen"
+        },
+        {
+          "wait": 500
+        }
+      ]
+    },
+    {
+      "name": "voice-silent-mic",
+      "path": "/s/{home}/c/{Kino}",
+      "user": "lena",
+      "media": true,
+      "silentMic": true,
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 9500
+        }
+      ]
+    },
+    {
+      "name": "voice-silent-mic-settings",
+      "path": "/s/{home}/c/{Kino}",
+      "user": "lena",
+      "media": true,
+      "silentMic": true,
+      "mask": [[657, 297, 282, 38]],
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 9500
+        },
+        {
+          "click": "Mikrofon wählen"
+        },
+        {
+          "wait": 500
+        }
+      ]
+    },
+    {
+      "name": "voice-chat-closed",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas Sofa {lena} kommst du gleich dazu?"
+        },
+        {
+          "wait": 7000
+        }
+      ]
+    },
+    {
+      "name": "voice-chat-preview",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas Sofa Kommt noch wer ins Sofa?"
+        },
+        {
+          "wait": 1500
+        }
+      ]
+    },
+    {
+      "name": "voice-chat-open",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas Sofa Kommt noch wer ins Sofa?"
+        },
+        {
+          "say": "mira Sofa Bin in fünf Minuten da."
+        },
+        {
+          "click": "Chat"
+        },
+        {
+          "wait": 1500
+        }
+      ]
+    },
+    {
+      "name": "message-toast-voice-chat",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas Sofa Kommt noch wer ins Sofa?"
+        },
+        {
+          "wait": 1500
+        }
+      ]
+    },
+    {
+      "name": "row-menu-voice-channel",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "rightclick": "/^Sofa/"
+        }
+      ]
+    },
+    {
       "name": "quick-switcher",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
@@ -747,7 +896,7 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Einladen"
+          "click": "Leute einladen"
         },
         {
           "wait": 500
@@ -761,7 +910,7 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Einladen"
+          "click": "Leute einladen"
         },
         {
           "wait": 500
@@ -2392,6 +2541,229 @@
         }
       ],
       "mask": [[312, 72, 944, 530]]
+    },
+    {
+      "name": "voice-live-floating",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 }
+      ],
+      "mask": [[660, 103, 352, 198]]
+    },
+    {
+      "name": "voice-live-floating-place-menu",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 },
+        { "click": "Position und Größe" },
+        { "wait": 500 }
+      ],
+      "mask": [
+        [660, 103, 142, 198],
+        [982, 103, 30, 198]
+      ]
+    },
+    {
+      "name": "voice-live-floating-large",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 },
+        { "click": "Position und Größe" },
+        { "clicktext": "Groß" },
+        { "wait": 1000 }
+      ],
+      "mask": [[380, 103, 632, 356]]
+    },
+    {
+      "name": "voice-live-floating-message-toast",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 },
+        {
+          "say": "jonas dm Hast du kurz Zeit? Ich würde gern die Fotos fürs Album aussuchen."
+        },
+        { "wait": 1500 }
+      ],
+      "mask": [[660, 200, 352, 198]]
+    },
+    {
+      "name": "voice-live-floating-several",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:live",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 }
+      ],
+      "mask": [[660, 103, 352, 198]]
+    },
+    {
+      "name": "voice-live-floating-jump",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 },
+        { "click": "Position und Größe" },
+        { "clicktext": "Unten rechts" },
+        { "wait": 500 },
+        { "clicktext": "Wer ist heute Abend dabei?" },
+        { "wait": 800 }
+      ],
+      "mask": [[660, 442, 352, 198]],
+      "webOnly": true
+    },
+    {
+      "name": "voice-live-floating-toast",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 },
+        { "click": "Position und Größe" },
+        { "clicktext": "Unten rechts" },
+        { "wait": 500 },
+        { "say": "jonas allgemein ghost=👍 Wer legt heute auf?" },
+        { "wait": 1500 },
+        { "click": "👍: 1 Reaktion" },
+        { "wait": 1500 },
+        { "hover": "Schließen" }
+      ],
+      "mask": [[660, 362, 352, 198]]
+    },
+    {
+      "name": "voice-live-floating-hidden",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 },
+        { "click": "Ausblenden" },
+        { "wait": 1000 }
+      ]
+    },
+    {
+      "name": "voice-live-floating-narrow",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 }
+      ],
+      "webOnly": true,
+      "size": [390, 844]
+    },
+    {
+      "name": "voice-live-floating-narrow-hidden",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted:watch",
+      "media": true,
+      "actions": [
+        { "click": "Beitreten" },
+        { "wait": 3000 },
+        { "click": "Zuschauen" },
+        { "wait": 3000 },
+        { "key": "Control+k" },
+        { "type": "allgemein" },
+        { "wait": 500 },
+        { "key": "Enter" },
+        { "wait": 2500 },
+        { "click": "Ausblenden" },
+        { "wait": 1000 }
+      ],
+      "webOnly": true,
+      "size": [390, 844]
     },
     {
       "name": "voice-account-popover-in-call",

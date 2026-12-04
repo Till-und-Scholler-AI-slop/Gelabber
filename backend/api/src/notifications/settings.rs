@@ -107,8 +107,8 @@ async fn put_channel(
     Id(channel_id): Id,
     Body(body): Body<SettingBody>,
 ) -> Result<Json<Setting>, ApiError> {
-    // Text channels of the user's servers and their DMs; voice is no message
-    // resource and answers 404 like everywhere else.
+    // Channels of the user's servers (a voice channel's setting is its
+    // chat's, GEL-211) and their DMs.
     messaging_channel(&state.db, channel_id, user.id).await?;
     store(&state, user.id, "channel", channel_id, body).await
 }

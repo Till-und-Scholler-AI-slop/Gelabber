@@ -10,6 +10,7 @@ crate::strings! {
     picker_group = "Kategorie" | "Category";
     picker_all_groups = "Alle Kategorien" | "All categories";
     picker_grid_label = "Emoji-Auswahl" | "Emoji picker";
+    picker_frequent = "Häufig verwendet" | "Frequently used";
     picker_more = "Weitere Emojis anzeigen" | "Show more emoji";
     picker_loading = "Emoji-Auswahl wird geladen…" | "Loading emoji picker…";
     picker_load_failed = "Die Emoji-Auswahl konnte nicht geladen werden." | "Couldn’t load the emoji picker.";

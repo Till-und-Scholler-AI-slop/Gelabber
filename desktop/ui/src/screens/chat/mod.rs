@@ -9,6 +9,7 @@ mod composer;
 pub(crate) mod content;
 mod context;
 mod emoji;
+mod emoji_usage;
 mod files;
 mod gif;
 mod header;
@@ -37,6 +38,9 @@ use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::{Button, Modal, Presence};
+/// The composer's text field in a channel (the floating view's tests).
+#[cfg(test)]
+pub(crate) use composer::edit_id as composer_field;
 use composer::{ComposerAction, ComposerInput, ComposerState};
 use content::ContentAction;
 use mentions::Member;
@@ -263,21 +267,53 @@ struct Conversation {
     request: Option<gelabber_client::DirectMessage>,
     /// A DM the user blocks (#565): its bar instead of the composer.
     closed: Option<gelabber_client::DirectMessage>,
+    /// The chat of a voice channel (GEL-211), and whether it stands beside
+    /// the stage (`true`) or in its place.
+    voice_chat: Option<bool>,
 }
 
 /// A server text channel: header and body, drawn into `ui.max_rect()`.
 pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) {
+    server_conversation(ui, app, server, channel, None);
+}
+
+/// The chat of a voice channel (GEL-211, components/VoiceChat.tsx), drawn
+/// into `ui.max_rect()`: beside the stage (`column`) or in its place.
+/// Whether its close button was pressed.
+pub fn voice_chat(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    server: Uuid,
+    channel: Uuid,
+    column: bool,
+) -> bool {
+    server_conversation(ui, app, server, channel, Some(column))
+}
+
+fn server_conversation(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    server: Uuid,
+    channel: Uuid,
+    voice_chat: Option<bool>,
+) -> bool {
     let chat = chat_state(ui.ctx());
     ensure_workspace(app.client, &mut chat.lock());
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
-    // None: the server is not loaded yet; Some(None): no such text channel.
+    let kind = if voice_chat.is_some() {
+        ChannelKind::Voice
+    } else {
+        ChannelKind::Text
+    };
+    // None: the server is not loaded yet; Some(None): no such channel of
+    // that kind.
     let conversation = app.client.with_state(|s| {
         let detail = s.detail(server)?;
         let ch = detail
             .channels
             .iter()
-            .find(|c| c.id == channel && c.kind == ChannelKind::Text);
+            .find(|c| c.id == channel && c.kind == kind);
         let can = |p| detail.server.can(p);
         Some(ch.map(|ch| {
             Conversation {
@@ -285,7 +321,11 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
                 server: Some(server),
                 title: ch.name.clone(),
                 mention: '#',
-                start: Start::Channel(ch.name.clone()),
+                start: if voice_chat.is_some() {
+                    Start::VoiceChat(ch.name.clone())
+                } else {
+                    Start::Channel(ch.name.clone())
+                },
                 can_send: can(Permission::SendMessages),
                 can_send_files: can(Permission::SendFiles),
                 can_moderate: can(Permission::ManageMessages),
@@ -310,6 +350,7 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
                 limited: ch.limited,
                 request: None,
                 closed: None,
+                voice_chat,
             }
         }))
     });
@@ -338,8 +379,9 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
                 app.nav.replace(&format!("/s/{server}"));
             }
         }
-        Some(Some(c)) => show_conversation(ui, app, c),
+        Some(Some(c)) => return show_conversation(ui, app, c),
     }
+    false
 }
 
 /// A DM conversation: header and body, drawn into `ui.max_rect()`.
@@ -381,6 +423,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             limited: false,
             request: dm.request.is_some().then(|| dm.clone()),
             closed: dm.blocked.then(|| dm.clone()),
+            voice_chat: None,
         })
     });
     // Each opening fetches the conversation itself (`useDm`), also one the
@@ -445,7 +488,8 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
     }
 }
 
-fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
+/// Whether the close button of a voice channel's chat was pressed.
+fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let page = ui.max_rect();
@@ -512,10 +556,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             avatar: avatar.as_deref(),
             presence: *presence,
         },
-        None => header::Title::Channel {
-            name: &conv.title,
-            voice: false,
-            limited: conv.limited,
+        None => match conv.voice_chat {
+            Some(column) => header::Title::VoiceChat {
+                name: &conv.title,
+                column,
+            },
+            None => header::Title::Channel {
+                name: &conv.title,
+                voice: false,
+                limited: conv.limited,
+            },
         },
     };
     let head = header::show(
@@ -523,7 +573,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         page,
         channel,
         title,
-        conv.server.is_some(),
+        // Beside a voice channel's chat the stage's header has the toggle.
+        conv.server.is_some() && conv.voice_chat.is_none(),
         conv.muted,
         &mut search_state.text,
         app.images,
@@ -535,7 +586,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         chat.requests.push(ChatRequest::Notifications {
             channel,
             server: conv.server,
-            name: if conv.server.is_some() {
+            // A voice channel's notifications are those of its chat.
+            name: if conv.server.is_some() && conv.voice_chat.is_none() {
                 format!("#{}", conv.title)
             } else {
                 conv.title.clone()
@@ -551,7 +603,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
     // Who is live on the server: a pill in the header, on a narrow window
     // a strip under it (ChannelPage.tsx `LiveHint`).
     let mut top = page.top() + header::HEIGHT;
-    if let Some(server) = conv.server {
+    // The stage's header has the pill of a voice channel.
+    if let Some(server) = conv.server.filter(|_| conv.voice_chat.is_none()) {
         let narrow = crate::screens::voice::hint::narrow(ui.ctx());
         if !narrow {
             crate::screens::voice::hint::pill_right(
@@ -585,7 +638,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
     // Composer height first: the list gives way to it.
     let composer_input = ComposerInput {
         channel,
-        placeholder: format!("{}{}", conv.mention, conv.title),
+        // "Nachricht an Lounge": a voice channel has no `#`.
+        placeholder: if conv.voice_chat.is_some() {
+            conv.title.clone()
+        } else {
+            format!("{}{}", conv.mention, conv.title)
+        },
         can_send: conv.can_send,
         can_send_files: conv.can_send_files,
         gifs,
@@ -731,6 +789,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
     // Typing bar.
     let typing = client.with_state(|s| s.typing_text(channel, std::time::Instant::now()));
     paint_typing(ui, typing_rect, &typing);
+    // The floating Live ends above it, clear of the toasts under it, and
+    // hands its focus to the composer when it goes (GEL-147).
+    let composer_field =
+        (incoming.is_none() && conv.closed.is_none()).then(|| composer::edit_id(channel));
+    crate::screens::voice::floating::set_floor(ui.ctx(), typing_rect.top(), composer_field);
 
     // Composer.
     let composer_rect = Rect::from_min_max(pos2(page.left(), page.bottom() - composer_h), page.max);
@@ -881,6 +944,31 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         // call bar's), as Popover.tsx stops the key on the web.
         || crate::widgets::popover::any_open(ui.ctx());
     overlays(ui, app, &conv, chat, me);
+    // Esc in a voice channel's empty composer goes back to the stage
+    // (design review F8): covering it, the chat closes; beside it, the
+    // focus goes to the stage's Chat button. A draft, a file or a reply
+    // keep Esc for the composer.
+    let mut leave = false;
+    if let Some(column) = conv.voice_chat
+        && !overlay_open
+    {
+        let edit_id = egui::Id::unique(("gelabber-composer", channel));
+        let was_in = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
+        let empty = chat.composers.get(&channel).is_none_or(|c| {
+            c.draft.is_empty() && c.files.is_empty() && c.reply.is_none() && c.file_error.is_none()
+        });
+        if was_in
+            && empty
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            if column {
+                let toggle = crate::screens::voice::chat::toggle_id();
+                ui.memory_mut(|m| m.request_focus(toggle));
+            } else {
+                leave = true;
+            }
+        }
+    }
     // Esc nobody else used marks the conversation read; Shift+Esc the server.
     // Not while the search hits are shown, as on the web.
     if !overlay_open && !searching {
@@ -904,6 +992,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             }
         }
     }
+    head.close_clicked || leave
 }
 
 /// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
@@ -980,8 +1069,10 @@ fn row_action(
     let client = app.client;
     match action {
         RowAction::React(id, emoji, add) => {
-            pane.intents.insert((id, emoji.clone()), (add, now_t));
-            client.set_reaction(id, &emoji, add);
+            let me = client
+                .with_state(|s| s.me().map(|u| u.id))
+                .unwrap_or_default();
+            react(ui.ctx(), client, pane, me, id, &emoji, add, now_t);
         }
         RowAction::Picker(id) => pane.picker = Some(id),
         RowAction::Reply(id) => {
@@ -1157,6 +1248,32 @@ fn paint_typing(ui: &Ui, rect: Rect, text: &str) {
     ui.ctx().request_repaint();
 }
 
+/// A reaction this account gives counts as a use for the picker's "Häufig
+/// verwendet" (useReaction.ts); one taken back does not.
+fn note_reaction(ctx: &egui::Context, me: Uuid, emoji: &str, add: bool) {
+    if add {
+        emoji_usage::record(ctx, me, emoji, emoji_usage::Use::Reaction);
+    }
+}
+
+/// The one way the chat sets a reaction (chip, menu, picker): the
+/// optimistic intent, the request, the count.
+#[allow(clippy::too_many_arguments)]
+fn react(
+    ctx: &egui::Context,
+    client: &Client,
+    pane: &mut PaneState,
+    me: Uuid,
+    id: Uuid,
+    emoji: &str,
+    add: bool,
+    now_t: f64,
+) {
+    pane.intents.insert((id, emoji.to_owned()), (add, now_t));
+    client.set_reaction(id, emoji, add);
+    note_reaction(ctx, me, emoji, add);
+}
+
 /// The menu of a row, the pickers and the delete confirmation.
 fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatState, me: Uuid) {
     let theme = Theme::of(ui.ctx());
@@ -1301,8 +1418,7 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             pane.menu = None;
             match choice {
                 MenuChoice::React(emoji, add) => {
-                    pane.intents.insert((id, emoji.clone()), (add, now_t));
-                    client.set_reaction(id, &emoji, add);
+                    react(&ctx, client, pane, me, id, &emoji, add, now_t);
                 }
                 MenuChoice::Picker => pane.picker = Some(id),
                 MenuChoice::Entry(MenuEntry::CopySelection) => {
@@ -1390,18 +1506,21 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             &ctx,
             ("reaction", id),
             texts::reactions_pick(),
+            me,
             &mut chat.picker,
         ) {
-            Some(Some(emoji)) => {
+            Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
                 let pane = chat.panes.entry(channel).or_default();
-                pane.picker = None;
                 let add = !client
                     .with_state(|s| s.find_message(id).is_some_and(|m| m.reacted(&emoji, me)));
-                pane.intents.insert((id, emoji.clone()), (add, now_t));
-                client.set_reaction(id, &emoji, add);
-                chat.picker = Default::default();
+                react(&ctx, client, pane, me, id, &emoji, add, now_t);
+                // With Shift the picker stays for the next reaction.
+                if !keep_open {
+                    pane.picker = None;
+                    chat.picker = Default::default();
+                }
             }
-            Some(None) => {
+            Some(emoji::PickerEvent::Closed) => {
                 chat.panes.entry(channel).or_default().picker = None;
                 chat.picker = Default::default();
             }
@@ -1415,16 +1534,26 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             &ctx,
             ("composer", channel),
             texts::composer_insert_emoji(),
+            me,
             &mut chat.picker,
         ) {
-            Some(Some(emoji)) => {
+            Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
+                emoji_usage::record(&ctx, me, &emoji, emoji_usage::Use::Insert);
+                let composer = chat.composers.entry(channel).or_default();
+                // With Shift the picker stays open and keeps the keyboard;
+                // the next emoji goes after this one.
+                composer.insert(&emoji, !keep_open);
+                if !keep_open {
+                    composer.emoji_open = false;
+                    chat.picker = Default::default();
+                }
+            }
+            Some(emoji::PickerEvent::Closed) => {
                 let composer = chat.composers.entry(channel).or_default();
                 composer.emoji_open = false;
-                composer.insert(&emoji);
-                chat.picker = Default::default();
-            }
-            Some(None) => {
-                chat.composers.entry(channel).or_default().emoji_open = false;
+                // After picks with Shift the keyboard returns to the draft,
+                // as the web's dialog returns it to the page.
+                composer.focus = true;
                 chat.picker = Default::default();
             }
             None => {}
@@ -1433,24 +1562,29 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
     // The message editor's emoji picker.
     let pane = chat.panes.entry(channel).or_default();
     if pane.edit_ui.emoji_open {
-        let picked = match &pane.editing {
+        let event = match &pane.editing {
             Some((id, _)) => emoji::show(
                 &ctx,
                 ("edit", *id),
                 texts::composer_insert_emoji(),
+                me,
                 &mut chat.picker,
             ),
             // The edit closed under it.
-            None => Some(None),
+            None => Some(emoji::PickerEvent::Closed),
         };
-        if let Some(picked) = picked {
-            pane.edit_ui.emoji_open = false;
-            chat.picker = Default::default();
-            if let Some(emoji) = picked
-                && let Some((_, draft)) = pane.editing.as_mut()
-            {
+        let mut stays = event.is_none();
+        if let Some(emoji::PickerEvent::Picked { emoji, keep_open }) = event {
+            emoji_usage::record(&ctx, me, &emoji, emoji_usage::Use::Insert);
+            if let Some((_, draft)) = pane.editing.as_mut() {
                 pane.edit_ui.insert(draft, &emoji);
             }
+            // With Shift the picker stays for the next emoji.
+            stays = keep_open;
+        }
+        if !stays {
+            pane.edit_ui.emoji_open = false;
+            chat.picker = Default::default();
         }
     }
     // A picture shown large.
@@ -1684,6 +1818,20 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    /// A reaction this account gives counts as a use of that emoji for the
+    /// picker's "Häufig verwendet"; one taken back does not (GEL-181).
+    #[test]
+    fn a_reaction_given_counts_and_one_taken_back_does_not() {
+        use super::emoji_usage::{Use, ranked};
+        let _config = crate::platform::paths::testing::TempConfig::new("note-reaction");
+        let ctx = egui::Context::default();
+        let me = Uuid::from_u128(1);
+        super::note_reaction(&ctx, me, "👍", true);
+        super::note_reaction(&ctx, me, "🎉", false);
+        assert_eq!(ranked(&ctx, me, Some(Use::Reaction), 3), ["👍"]);
+        assert!(ranked(&ctx, me, Some(Use::Insert), 3).is_empty());
     }
 
     #[test]

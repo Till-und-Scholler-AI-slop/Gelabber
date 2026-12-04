@@ -55,7 +55,7 @@ import { Avatar } from "./Avatar.tsx";
 import { confirmAction } from "./confirm.ts";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox.tsx";
 import { picturesHeight } from "./imageBox.ts";
-import { ArrowDownIcon, HashIcon, SearchIcon } from "./Icons.tsx";
+import { ArrowDownIcon, HashIcon, SearchIcon, SpeakerIcon } from "./Icons.tsx";
 import { Button } from "./ui/Button.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Input } from "./ui/Input.tsx";
@@ -104,6 +104,7 @@ export function MessagePane({
   canModerate = false,
   canMentionEveryone = false,
   mention = "#",
+  voice = false,
   members = NO_MEMBERS,
   mentionable,
   notify,
@@ -128,6 +129,8 @@ export function MessagePane({
   canMentionEveryone?: boolean;
   /** `#` for a server channel, `@` for a DM. */
   mention?: "#" | "@";
+  /** The chat of a voice channel (GEL-211): named without the `#`. */
+  voice?: boolean;
   /** Who can be mentioned here: the server's members, a DM's two people. */
   members?: readonly MentionMember[];
   /** Who the `@…` suggestions offer, when not all of `members`: in a
@@ -549,6 +552,7 @@ export function MessagePane({
                     historyStart={
                       <HistoryStart
                         mention={mention}
+                        voice={voice}
                         channelName={channelName}
                         peer={peer}
                       />
@@ -669,7 +673,7 @@ export function MessagePane({
             channelName={channelName}
             canSend={canSend}
             canSendFiles={canSendFiles}
-            mention={mention}
+            mention={voice ? "" : mention}
             author={author}
             attempts={channelAttempts}
             onSent={toLatest}
@@ -993,10 +997,12 @@ function confirmDelete(message: Message, meId: string | undefined) {
 /** Above the oldest message: the conversation has nothing older. */
 function HistoryStart({
   mention,
+  voice,
   channelName,
   peer,
 }: {
   mention: "#" | "@";
+  voice: boolean;
   channelName: string;
   peer?: { name: string; avatar_url: string | null };
 }) {
@@ -1014,10 +1020,10 @@ function HistoryStart({
   return (
     <div className="lr-history-start">
       <h2>
-        <HashIcon size={20} />
+        {voice ? <SpeakerIcon size={20} /> : <HashIcon size={20} />}
         {channelName}
       </h2>
-      <p>{t("list.startOfChannel")}</p>
+      <p>{t(voice ? "list.startOfVoiceChat" : "list.startOfChannel")}</p>
     </div>
   );
 }

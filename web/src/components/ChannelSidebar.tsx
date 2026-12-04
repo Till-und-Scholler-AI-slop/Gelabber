@@ -28,6 +28,7 @@ import { useSession } from "../auth/session.ts";
 import { useHasDraft } from "../messages/drafts.ts";
 import { useVoice } from "../voice/session.ts";
 import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
+import { askForVoiceChat } from "./voiceChatState.ts";
 import { useSpeaking } from "../voice/speaking.ts";
 import {
   EMPTY_LIVE,
@@ -72,6 +73,7 @@ import type {
 } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import {
+  ArrowRightIcon,
   BellIcon,
   BellOffIcon,
   ChatIcon,
@@ -94,6 +96,7 @@ import { UserPanel } from "./UserPanel.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
+import { useLeaveFromMenu } from "../servers/leave.ts";
 import { confirmAction } from "./confirm.ts";
 import {
   CategoryDialog,
@@ -171,6 +174,86 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
   return touch ? 46 : 36;
 }
 
+/**
+ * The entries of the server menu: invite, notifications, creating channels
+ * and categories for those who may, the settings (or the member list), and
+ * for everyone but the owner, last and red, leaving.
+ */
+export function ServerMenuItems({
+  server,
+  muted,
+  onInvite,
+  onNotifications,
+  onCreateChannel,
+  onCreateCategory,
+  onLeave,
+}: {
+  server: ServerDetail;
+  muted: boolean;
+  onInvite: () => void;
+  onNotifications: () => void;
+  onCreateChannel: () => void;
+  onCreateCategory: () => void;
+  onLeave: () => void;
+}) {
+  const t = useT(shell);
+  const manageServer = can(server, "manage_server");
+  return (
+    <>
+      <button type="button" className="shell-menu-item" onClick={onInvite}>
+        <LinkIcon size={16} />
+        {t("serverMenu.invite")}
+      </button>
+      <button
+        type="button"
+        className="shell-menu-item"
+        onClick={onNotifications}
+      >
+        {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
+        {t("serverMenu.notifications")}
+      </button>
+      {can(server, "manage_channels") ? (
+        <>
+          <button
+            type="button"
+            className="shell-menu-item"
+            onClick={onCreateChannel}
+          >
+            <PlusIcon size={16} />
+            {t("serverMenu.createChannel")}
+          </button>
+          <button
+            type="button"
+            className="shell-menu-item"
+            onClick={onCreateCategory}
+          >
+            <PlusIcon size={16} />
+            {t("serverMenu.createCategory")}
+          </button>
+        </>
+      ) : null}
+      <Link
+        to="/s/$serverId/settings"
+        params={{ serverId: server.id }}
+        className="shell-menu-item"
+      >
+        {manageServer ? <GearIcon size={16} /> : <UsersIcon size={16} />}
+        {t(manageServer ? "serverMenu.settings" : "serverMenu.members")}
+      </Link>
+      {server.role !== "owner" ? (
+        <button
+          type="button"
+          className="shell-menu-item is-danger"
+          onClick={onLeave}
+        >
+          <ArrowRightIcon size={16} />
+          {t("serverMenu.leave")}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 export function ChannelSidebar({
   server,
   activeChannelId,
@@ -183,7 +266,6 @@ export function ChannelSidebar({
     select: (state) => state.location.pathname,
   });
   const manageChannels = can(server, "manage_channels");
-  const manageServer = can(server, "manage_server");
   const voiceChannelId = useVoice((s) =>
     s.serverId === server.id ? s.channelId : null,
   );
@@ -215,6 +297,7 @@ export function ChannelSidebar({
     else open();
   };
   const invite = () => fromDrawer(() => setInviting(true));
+  const leave = useLeaveFromMenu();
   // A new channel goes where the user is: the category of the channel open.
   const viewedCategory =
     server.channels.find((channel) => channel.id === activeChannelId)
@@ -241,14 +324,11 @@ export function ChannelSidebar({
             aria-label={t("serverMenu.label", { name: server.name })}
             className="shell-menu"
           >
-            <button type="button" className="shell-menu-item" onClick={invite}>
-              <LinkIcon size={16} />
-              {t("serverMenu.invite")}
-            </button>
-            <button
-              type="button"
-              className="shell-menu-item"
-              onClick={() =>
+            <ServerMenuItems
+              server={server}
+              muted={serverMuted}
+              onInvite={invite}
+              onNotifications={() =>
                 fromDrawer(() =>
                   openNotificationSettings({
                     scope: "server",
@@ -257,47 +337,19 @@ export function ChannelSidebar({
                   }),
                 )
               }
-            >
-              {serverMuted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
-              {t("serverMenu.notifications")}
-            </button>
-            {manageChannels ? (
-              <>
-                <button
-                  type="button"
-                  className="shell-menu-item"
-                  onClick={() =>
-                    fromDrawer(() =>
-                      setChannelDialog({
-                        mode: "create",
-                        categoryId: viewedCategory,
-                      }),
-                    )
-                  }
-                >
-                  <PlusIcon size={16} />
-                  {t("serverMenu.createChannel")}
-                </button>
-                <button
-                  type="button"
-                  className="shell-menu-item"
-                  onClick={() =>
-                    fromDrawer(() => setCategoryDialog({ mode: "create" }))
-                  }
-                >
-                  <PlusIcon size={16} />
-                  {t("serverMenu.createCategory")}
-                </button>
-              </>
-            ) : null}
-            <Link
-              to="/s/$serverId/settings"
-              params={{ serverId: server.id }}
-              className="shell-menu-item"
-            >
-              {manageServer ? <GearIcon size={16} /> : <UsersIcon size={16} />}
-              {t(manageServer ? "serverMenu.settings" : "serverMenu.members")}
-            </Link>
+              onCreateChannel={() =>
+                fromDrawer(() =>
+                  setChannelDialog({
+                    mode: "create",
+                    categoryId: viewedCategory,
+                  }),
+                )
+              }
+              onCreateCategory={() =>
+                fromDrawer(() => setCategoryDialog({ mode: "create" }))
+              }
+              onLeave={() => fromDrawer(() => void leave(server))}
+            />
           </nav>
         </details>
         <IconButton label={t("serverMenu.invite")} onClick={invite}>
@@ -448,16 +500,10 @@ export function ChannelList({
     menuAnchor.current = anchor;
     setMenu(next);
   };
-  // What a held finger opens: the row menu, which for members holds a text
-  // channel's notifications only.
-  const hasText = rows.some(
-    (row) => row.kind === "channel" && row.channel.kind === "text",
-  );
-  const holdHint = manageChannels
-    ? t("channels.holdHintManage")
-    : hasText
-      ? t("channels.holdHint")
-      : null;
+  // What a held finger opens: the row menu. For members it holds a
+  // channel's notifications (a voice channel has them too, for its chat,
+  // GEL-211), and "Beitreten" first where a voice channel can be joined.
+  const hasChannel = rows.some((row) => row.kind === "channel");
   // The key hint is read once, on the list's first row, not on every Tab
   // stop.
   const hintKey = rows.find((row) => navigable(row, manageChannels))?.key;
@@ -514,15 +560,17 @@ export function ChannelList({
   const hasJoin = rows.some(
     (row) => row.kind === "channel" && joinable(row.channel),
   );
+  const holdHint = manageChannels
+    ? t(hasJoin ? "channels.holdHintManageJoin" : "channels.holdHintManage")
+    : hasChannel
+      ? t(hasJoin ? "channels.holdHintJoin" : "channels.holdHint")
+      : null;
 
   const removeChannel = async (channel: Channel) => {
     if (
       !(await confirmAction({
         title: t("channels.deleteChannel.title", { name: channel.name }),
-        message:
-          channel.kind === "text"
-            ? t("channels.deleteChannel.message")
-            : undefined,
+        message: t("channels.deleteChannel.message"),
         confirmLabel: t("channels.deleteChannel.confirm"),
       }))
     )
@@ -550,7 +598,7 @@ export function ChannelList({
     <div ref={scrollRef} className="sidebar-list-scroll">
       <p id={rowHintId} className="sr-only">
         {t(
-          manageChannels || hasText || hasJoin
+          manageChannels || hasChannel
             ? "channels.keyHintActions"
             : "channels.keyHint",
         )}
@@ -689,8 +737,9 @@ export function ChannelList({
 
 /**
  * A row's menu: from its "…" button, a right click, a long press or
- * Umschalt+F10. A voice channel's "Beitreten" first, a text channel's
- * notifications, then what managers may do; deleting comes last.
+ * Umschalt+F10. A voice channel's "Beitreten" first, the channel's
+ * notifications (a voice channel's are those of its chat), then what
+ * managers may do; deleting comes last.
  */
 function SidebarRowMenu({
   menu,
@@ -779,29 +828,23 @@ function SidebarRowMenu({
           icon: "phone",
           onSelect: () => onJoin(channel),
         },
-        ...(manage ? [{ kind: "separator" as const }] : []),
       ]
     : [];
-  return channel.kind === "text" ? (
+  return (
     <NotificationRowMenu
       target={{
         scope: "channel",
         id: channel.id,
-        name: `#${channel.name}`,
+        // A voice channel's notifications are those of its chat.
+        name: channel.kind === "text" ? `#${channel.name}` : channel.name,
         serverId: channel.server_id,
+        voiceChat: channel.kind === "voice",
       }}
       anchor={anchor}
       onClose={onClose}
+      lead={joining}
       extra={managing}
       onSettings={() => onNotifications(channel)}
-    />
-  ) : (
-    <RowMenu
-      open
-      onClose={onClose}
-      anchor={anchor}
-      label={channel.name}
-      entries={[...joining, ...managing]}
     />
   );
 }
@@ -1006,10 +1049,11 @@ export function ChannelRow({
   const pending = isPendingId(channel.id);
   const muted = useChannelMuted(channel.id);
   const text = channel.kind === "text";
+  // A voice channel's row shows what is unread in its chat (GEL-211).
   const badge = useBadge({ channelId: channel.id });
-  const unread = text && (badge.count > 0 || badge.dot);
+  const unread = badge.count > 0 || badge.dot;
   // The open conversation shows its draft in the composer already.
-  const draft = useHasDraft(useUserId(), channel.id) && text && !active;
+  const draft = useHasDraft(useUserId(), channel.id) && !active;
   const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
   const body = (
     <>
@@ -1031,9 +1075,7 @@ export function ChannelRow({
           <LockIcon size={14} />
         </span>
       ) : null}
-      {text ? (
-        <UnreadBadge channelId={channel.id} showDot={false} mention />
-      ) : null}
+      <UnreadBadge channelId={channel.id} showDot={false} mention />
       {live.length > 0 ? (
         <span className="channel-row-live" title={liveSentence(live, false)}>
           <span aria-hidden="true">Live{/* i18n-ok */}</span>
@@ -1047,16 +1089,18 @@ export function ChannelRow({
     active ? "is-active" : "",
     unread ? "is-unread" : "",
     pending ? "opacity-50" : "",
+    // A voice channel's mute is its chat's (GEL-211): the room is as
+    // reachable as before, so it is not dimmed.
     muted && text ? "is-muted" : "",
     inVoice ? "is-in-voice" : "",
     menuOpen ? "is-menu-open" : "",
   ]
     .filter(Boolean)
     .join(" ");
-  // Its menu: a text channel's notifications for everyone, joining a voice
-  // channel for those who may, editing and deleting for those who manage
+  // Its menu: joining a voice channel for those who may, the channel's
+  // notifications for everyone, editing and deleting for those who manage
   // channels.
-  const actions = (manage || text || onJoin !== undefined) && !pending;
+  const actions = !pending;
   const roving = useRovingRow(actions, stop, true);
   const label = text ? `#${channel.name}` : channel.name;
   const hold = useHoldMenu(actions ? onMenu : undefined);
@@ -1066,16 +1110,24 @@ export function ChannelRow({
   // clicks stay the browser's (a new tab).
   const plain = (event: MouseEvent) =>
     !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
+  // A voice row that is bold for its chat leads to the message: its chat
+  // opens with the page, as from a toast (GEL-211).
+  const opensChat = !text && unread;
   const doubleClick = onJoin
     ? {
-        onClick: (event: MouseEvent) => {
-          if (event.detail > 1 && plain(event)) event.preventDefault();
-        },
         onDoubleClick: (event: MouseEvent) => {
           if (plain(event)) onJoin(false);
         },
       }
     : {};
+  const onClick = (event: MouseEvent) => {
+    if (!plain(event)) return;
+    if (onJoin && event.detail > 1) {
+      event.preventDefault();
+      return;
+    }
+    if (opensChat) askForVoiceChat(channel.id);
+  };
 
   return (
     <div
@@ -1099,6 +1151,7 @@ export function ChannelRow({
           ref={link}
           {...hold}
           {...doubleClick}
+          onClick={onClick}
           {...ROW_ITEM}
         >
           {body}

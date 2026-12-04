@@ -60,6 +60,10 @@ pub struct ComposerState {
     /// Where the caret goes once the field shows the new draft.
     caret: Option<usize>,
     last_caret: Option<usize>,
+    /// The caret (for a selection its larger end) the field last reported
+    /// while it had the keyboard. Unlike `last_caret` it outlives the
+    /// keyboard going to the emoji picker, so picks with Shift land there.
+    kept_caret: Option<usize>,
 }
 
 impl ComposerState {
@@ -70,10 +74,12 @@ impl ComposerState {
         self.file_error_since = None;
     }
 
-    /// Inserts `text` at the caret (emoji picker).
-    pub fn insert(&mut self, text: &str) {
+    /// Inserts `text` at the caret (emoji picker). `focus`: the draft takes
+    /// the keyboard back; false while the picker stays open (Shift).
+    pub fn insert(&mut self, text: &str, focus: bool) {
         let at = self
             .last_caret
+            .or(self.kept_caret)
             .unwrap_or(self.draft.chars().count())
             .min(self.draft.chars().count());
         let byte = self
@@ -83,8 +89,13 @@ impl ComposerState {
             .map_or(self.draft.len(), |(b, _)| b);
         self.draft.insert_str(byte, text);
         self.set_file_error(None);
-        self.caret = Some(at + text.chars().count());
-        self.focus = true;
+        let after = at + text.chars().count();
+        self.caret = Some(after);
+        self.last_caret = Some(after);
+        self.kept_caret = Some(after);
+        if focus {
+            self.focus = true;
+        }
     }
 
     fn mention(&self) -> Option<(usize, String)> {
@@ -290,6 +301,11 @@ fn remaining(state: &ComposerState, input: &ComposerInput) -> i64 {
 /// follows push-to-talk (as the web's `pushToTalk` takes its key), that key
 /// stays out, and nothing is typed while it is held: the composer taking
 /// the keyboard would close the microphone mid-sentence.
+/// The composer's text field in `channel`.
+pub fn edit_id(channel: uuid::Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-composer", channel))
+}
+
 fn takes_typing(ctx: &egui::Context) -> bool {
     if ctx.memory(|m| m.focused().is_some())
         || crate::widgets::modal::any_open(ctx)
@@ -480,7 +496,7 @@ pub fn show(
         pos2(right, area.bottom() - 14.0 - status_h - file_h),
     );
     let drop_target = dropping(ui.ctx(), input);
-    let edit_id = egui::Id::unique(("gelabber-composer", input.channel));
+    let edit_id = edit_id(input.channel);
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // Esc drops egui's focus before the frame runs; it was ours.
     let had_focus = focused || ui.memory(|m| m.had_focus_last_frame(edit_id));
@@ -896,6 +912,7 @@ pub fn show(
             state.active = 0;
         }
         state.last_caret = caret;
+        state.kept_caret = Some(range.primary.index.0.max(range.secondary.index.0));
     } else if !output.response.has_focus() {
         state.last_caret = None;
     }
@@ -906,6 +923,7 @@ pub fn show(
             .set_char_range(Some(egui::text::CCursorRange::one(cc)));
         s.store(ui.ctx(), edit_id);
         state.last_caret = Some(caret);
+        state.kept_caret = Some(caret);
     }
     if state.open_focus && !crate::widgets::modal::any_open(ui.ctx()) {
         state.open_focus = false;
@@ -1031,11 +1049,48 @@ pub fn show(
                 c.muted,
             )
         };
-        let block = Block::single(ui, &text, TextStyle::new(12.0, 400.0, 1.5), color);
-        block.paint(
-            ui.painter(),
-            pos2(right - 6.0 - block.width(), field.bottom() + 4.0),
-        );
+        let style = TextStyle::new(12.0, 400.0, 1.5);
+        let block = Block::single(ui, &text, style, color);
+        let at = pos2(right - 6.0 - block.width(), field.bottom() + 4.0);
+        block.paint(ui.painter(), at);
+        // Over the limit the draft can go as message.txt (GEL-185).
+        if left_chars < 0 && input.can_send_files {
+            let label = texts::composer_attach_as_text_file();
+            let style = style.weight(600.0);
+            let link = Block::single(ui, label, style, c.text);
+            let r = Rect::from_min_size(pos2(at.x - 12.0 - link.width(), at.y), link.size());
+            link.paint(ui.painter(), r.min);
+            crate::widgets::link::underline(
+                ui.painter(),
+                style,
+                r.top(),
+                r.left(),
+                r.right(),
+                c.text,
+            );
+            let resp = ui.interact(r, edit_id.with("as-text-file"), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+                crate::widgets::focus_ring(ui.painter(), r, 0.0, &theme);
+            }
+            if resp.clicked() {
+                let file = files::text_file(&state.draft);
+                let note = files::add_files(&mut state.files, vec![file]);
+                // A file that does not fit leaves the draft as it is.
+                if note.is_none() {
+                    state.draft.clear();
+                    state.picked.clear();
+                    state.focus = true;
+                    actions.push(ComposerAction::StopTyping);
+                }
+                state.set_file_error(note);
+                // The composer's height follows with the next frame.
+                ui.ctx().request_repaint();
+            }
+        }
     }
     // The files left out, under the status line (`role="alert"`), with a
     // × like the reply bar's. It goes by itself after `FILE_NOTE_SECS`.
@@ -1192,16 +1247,24 @@ mod tests {
         state: &'a std::cell::RefCell<ComposerState>,
         members: &'a [Member],
     ) -> egui_kittest::Harness<'a> {
+        composer_with(state, members, true)
+    }
+
+    fn composer_with<'a>(
+        state: &'a std::cell::RefCell<ComposerState>,
+        members: &'a [Member],
+        can_send_files: bool,
+    ) -> egui_kittest::Harness<'a> {
         egui_kittest::Harness::builder()
             .with_size(egui::vec2(800.0, 400.0))
-            .build_ui(|ui| {
+            .build_ui(move |ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
                 let input = ComposerInput {
                     channel: Uuid::nil(),
                     placeholder: "#allgemein".into(),
                     can_send: true,
-                    can_send_files: true,
+                    can_send_files,
                     gifs: false,
                     members,
                     me: None,
@@ -1276,6 +1339,138 @@ mod tests {
         let state = state.borrow();
         assert_eq!(state.files.len(), 1);
         assert_eq!(state.files[0].content_type, "text/plain");
+    }
+
+    /// Emoji picked with Shift go where the caret was, one after the other,
+    /// and leave the keyboard with the picker until the last one (GEL-181).
+    #[test]
+    fn emoji_land_at_the_caret_in_the_order_picked() {
+        let mut state = ComposerState {
+            draft: "ab".into(),
+            kept_caret: Some(1),
+            ..ComposerState::default()
+        };
+        state.insert("😀", false);
+        state.insert("😃", false);
+        assert_eq!(state.draft, "a😀😃b");
+        assert!(!state.focus);
+        state.insert("!", true);
+        assert_eq!(state.draft, "a😀😃!b");
+        assert!(state.focus);
+        // A caret past the end (the draft got shorter) lands at the end.
+        let mut state = ComposerState {
+            draft: "ab".into(),
+            kept_caret: Some(9),
+            ..ComposerState::default()
+        };
+        state.insert("😀", false);
+        assert_eq!(state.draft, "ab😀");
+    }
+
+    /// The picker takes the keyboard from the draft; the caret it had is
+    /// where the emoji goes (GEL-181).
+    #[test]
+    fn the_caret_is_kept_while_the_field_has_no_keyboard() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let mut harness = composer(&state, &members);
+        state.borrow_mut().focus = true;
+        harness.run_steps(3);
+        harness.event(egui::Event::Text("ab".into()));
+        harness.run_steps(2);
+        harness.key_press(egui::Key::ArrowLeft);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "ab");
+        let field = harness
+            .ctx
+            .memory(|m| m.focused())
+            .expect("the draft has the keyboard");
+        harness.ctx.memory_mut(|m| m.surrender_focus(field));
+        harness.run_steps(2);
+        assert_eq!(harness.ctx.memory(|m| m.focused()), None);
+        state.borrow_mut().insert("😀", false);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "a😀b");
+    }
+
+    const AS_FILE: &str = "Als Textdatei anhängen";
+
+    /// GEL-185: a draft over the limit becomes message.txt and the field is
+    /// free for a comment.
+    #[test]
+    fn over_the_limit_the_draft_goes_as_a_text_file() {
+        let state = std::cell::RefCell::new(ComposerState {
+            draft: "a".repeat(2000),
+            ..ComposerState::default()
+        });
+        let mut harness = composer(&state, &[]);
+        harness.run_steps(2);
+        assert!(harness.query_by_label(AS_FILE).is_none());
+        state.borrow_mut().draft.push('a');
+        harness.run_steps(2);
+        harness.get_by_label(AS_FILE).click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label(AS_FILE).is_none());
+        let state = state.borrow();
+        assert_eq!(state.draft, "");
+        assert_eq!(state.files.len(), 1);
+        assert_eq!(state.files[0].filename, "message.txt");
+        assert_eq!(state.files[0].data.len(), 2001);
+    }
+
+    /// The file holds the names as the field shows them, and what the draft
+    /// left behind (who was picked, an older note) goes with it.
+    #[test]
+    fn the_text_file_takes_the_drafts_names_and_note_with_it() {
+        let mut state = ComposerState {
+            draft: format!("@Ada {}", "a".repeat(1996)),
+            ..ComposerState::default()
+        };
+        state.picked.insert("Ada".into(), Uuid::nil());
+        state.set_file_error(Some("Nicht angehängt: alt.bin.".into()));
+        let state = std::cell::RefCell::new(state);
+        let mut harness = composer(&state, &[]);
+        harness.run_steps(2);
+        harness.get_by_label(AS_FILE).click();
+        harness.run_steps(2);
+        let state = state.borrow();
+        assert!(state.files[0].data.starts_with("@Ada a".as_bytes()));
+        assert!(state.picked.is_empty());
+        assert_eq!(state.file_error, None);
+    }
+
+    #[test]
+    fn a_text_file_that_does_not_fit_leaves_the_draft() {
+        let attached = |n: usize| OutgoingFile {
+            filename: format!("{n}.txt"),
+            content_type: "text/plain".into(),
+            data: std::sync::Arc::new(b"Sonne".to_vec()),
+            description: None,
+        };
+        let state = std::cell::RefCell::new(ComposerState {
+            draft: "a".repeat(2001),
+            files: (0..10).map(attached).collect(),
+            ..ComposerState::default()
+        });
+        let mut harness = composer(&state, &[]);
+        harness.run_steps(2);
+        harness.get_by_label(AS_FILE).click();
+        harness.run_steps(2);
+        harness.get_by_label("Nicht angehängt: message.txt. Höchstens 10 Dateien pro Nachricht.");
+        let state = state.borrow();
+        assert_eq!(state.draft.chars().count(), 2001);
+        assert_eq!(state.files.len(), 10);
+    }
+
+    #[test]
+    fn without_the_right_to_send_files_no_text_file_is_offered() {
+        let state = std::cell::RefCell::new(ComposerState {
+            draft: "a".repeat(2001),
+            ..ComposerState::default()
+        });
+        let mut harness = composer_with(&state, &[], false);
+        harness.run_steps(2);
+        assert!(harness.query_by_label(AS_FILE).is_none());
     }
 
     /// A character typed in the same frame as Enter is sent with the rest.

@@ -4,10 +4,11 @@
 //! markieren", "Stummschalten" (a submenu of lengths, or "Stummschaltung
 //! aufheben"), "Benachrichtigungen" (the levels as radio entries) and
 //! "Benachrichtigungseinstellungen…"; a channel adds edit and delete for
-//! those who manage channels, a category its own entries. A voice channel's
-//! menu starts with "Beitreten" for who may join it. ↑/↓/Pos1/Ende
-//! walk a menu, → and ← open and close a submenu, Esc closes the submenu
-//! first, then the menu, and focus goes back to the row.
+//! those who manage channels, a category its own entries, a server "Leute
+//! einladen" and "Server verlassen". A voice channel's menu starts with
+//! "Beitreten" for who may join it. ↑/↓/Pos1/Ende walk a menu, → and ←
+//! open and close a submenu, Esc closes the submenu first, then the menu,
+//! and focus goes back to the row.
 
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::{Category, Channel, ChannelKind, NotificationLevel, SettingScope};
@@ -53,12 +54,18 @@ impl Owner {
     }
 
     /// Its notification target, if it has notifications.
-    fn target(&self) -> Option<Target> {
+    fn target(&self, app: &AppCtx) -> Option<Target> {
         match self {
             Owner::Channel(server, ch) if ch.kind == ChannelKind::Text => {
                 Some(Target::channel(ch.id, *server, format!("#{}", ch.name)))
             }
-            Owner::Channel(..) | Owner::Category(..) => None,
+            // A voice channel's notifications are those of its chat
+            // (GEL-211), where the server has one.
+            Owner::Channel(server, ch) => app
+                .client
+                .with_state(|s| s.has_voice_chat(ch.id))
+                .then(|| Target::channel(ch.id, *server, ch.name.clone()).voice_chat()),
+            Owner::Category(..) => None,
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
             Owner::AllDms => Some(Target::all_dms()),
@@ -153,6 +160,9 @@ enum Act {
     AddChannel,
     RenameCategory,
     DeleteCategory,
+    /// A server: "Leute einladen" and "Server verlassen".
+    Invite,
+    Leave,
     /// Entdecken: "Melden" and "Anfrage zurückziehen".
     Report,
     Withdraw,
@@ -210,6 +220,24 @@ fn danger(label: &str, act: Act) -> Entry {
     })
 }
 
+/// `serverEntries`: invite, and for everyone but the owner a separator and
+/// leave.
+fn server_entries(owner: bool) -> Vec<Entry> {
+    let mut entries = vec![item(shell::server_menu_invite(), Icon::Link, Act::Invite)];
+    if !owner {
+        entries.push(Entry::Leaf(Leaf::Separator));
+        entries.push(Entry::Leaf(Leaf::Item {
+            label: shell::server_menu_leave().to_owned(),
+            icon: Some(Icon::ArrowRight),
+            hint: None,
+            danger: true,
+            disabled: false,
+            act: Act::Leave,
+        }));
+    }
+    entries
+}
+
 /// `notificationEntries`: what the menu offers for `target` with `own` and
 /// (for a channel) its server's setting; marking read waits for something
 /// `unread`.
@@ -236,9 +264,24 @@ fn notification_entries(
     if target.all_dms {
         return entries;
     }
+    // A voice channel's mute and level are its chat's, not the microphone's
+    // (design review F6).
+    let (unmute, mute, levels_label) = if target.voice_chat {
+        (
+            shell::row_menu_unmute_chat(),
+            shell::row_menu_mute_chat(),
+            shell::row_menu_chat_notifications(),
+        )
+    } else {
+        (
+            shell::row_menu_unmute(),
+            shell::row_menu_mute(),
+            shell::row_menu_notifications(),
+        )
+    };
     entries.push(if own.is_muted(now) {
         Entry::Leaf(Leaf::Item {
-            label: shell::row_menu_unmute().into(),
+            label: unmute.into(),
             // Where "Stummschalten" was, with its icon: the levels keep
             // the bell.
             icon: Some(Icon::BellOff),
@@ -249,7 +292,7 @@ fn notification_entries(
         })
     } else {
         Entry::Sub {
-            label: shell::row_menu_mute(),
+            label: mute,
             icon: Icon::BellOff,
             entries: notify::MUTES
                 .iter()
@@ -288,7 +331,7 @@ fn notification_entries(
             });
         }
         entries.push(Entry::Sub {
-            label: shell::row_menu_notifications(),
+            label: levels_label,
             icon: Icon::Bell,
             entries: levels,
         });
@@ -304,7 +347,7 @@ fn notification_entries(
 /// How long until `owner`'s timed mute ends or the next minute starts,
 /// whichever is first: the menu's mute line changes no sooner.
 fn timed_mute_wait(app: &AppCtx, owner: &Owner) -> Option<std::time::Duration> {
-    let target = owner.target()?;
+    let target = owner.target(app)?;
     let now = app.client.http().server_now();
     let own = app
         .client
@@ -335,7 +378,7 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }),
         _ => false,
     };
-    let mut out = match owner.target() {
+    let mut out = match owner.target(app) {
         Some(target) => {
             let (own, server, unread) = app.client.with_state(|s| {
                 (
@@ -382,6 +425,14 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 shell::channels_delete_category_confirm(),
                 Act::DeleteCategory,
             ));
+        }
+        Owner::Server(id, _) => {
+            let owner = app.client.with_state(|s| {
+                s.server(*id)
+                    .is_some_and(|me| me.role == gelabber_client::Role::Owner)
+            });
+            out.push(Entry::Leaf(Leaf::Separator));
+            out.extend(server_entries(owner));
         }
         // `listingMenuActions`: "Melden" always, also to members, and
         // "Anfrage zurückziehen" while a request waits.
@@ -749,7 +800,7 @@ fn leaf_act(leaf: &Leaf) -> Option<Act> {
 
 fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
     let now = app.client.http().server_now();
-    if let Some(target) = owner.target() {
+    if let Some(target) = owner.target(app) {
         let own = app
             .client
             .with_state(|s| notify::setting_of(s, target.scope, target.id));
@@ -792,6 +843,12 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         }
         (Owner::Category(server, cat), Act::DeleteCategory) => {
             super::dialogs::confirm_delete_category(ctx, *server, cat)
+        }
+        (Owner::Server(server, name), Act::Invite) => {
+            super::dialogs::open_invite(ctx, *server, name)
+        }
+        (Owner::Server(server, name), Act::Leave) => {
+            overlays::ask(ctx, overlays::Question::leave(*server, name))
         }
         (Owner::Listing(server, name, _), Act::Report) => {
             crate::screens::discover::open_report(ctx, *server, name)
@@ -1034,6 +1091,38 @@ mod tests {
             .collect()
     }
 
+    /// Design review F6: a voice channel's mute and level are its chat's,
+    /// as the web's rowMenuEntries.test.ts says.
+    #[test]
+    fn a_voice_channels_mute_and_level_are_its_chats() {
+        let now = chrono::Utc::now();
+        let sofa =
+            Target::channel(Uuid::from_u128(2), Uuid::from_u128(1), "Sofa".into()).voice_chat();
+        let entries = outline(&notification_entries(
+            &sofa,
+            notify::Setting::default(),
+            Some(notify::Setting::default()),
+            true,
+            now,
+        ));
+        assert!(
+            entries[1].starts_with("Chat stummschalten ▸ "),
+            "{entries:?}"
+        );
+        assert!(
+            entries[2].starts_with("Chat-Benachrichtigungen ▸ "),
+            "{entries:?}"
+        );
+        let muted = notify::Setting {
+            muted: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            outline(&notification_entries(&sofa, muted, None, true, now))[1],
+            "Chat-Stummschaltung aufheben"
+        );
+    }
+
     /// The same entries as the web's rowMenuEntries.test.ts.
     #[test]
     fn a_timed_mute_wakes_the_menu_by_the_minute() {
@@ -1045,6 +1134,36 @@ mod tests {
         assert_eq!(until_next_minute(now, later).as_secs(), 45);
         let soon = now + chrono::Duration::seconds(5);
         assert_eq!(until_next_minute(now, soon).as_secs(), 5);
+    }
+
+    /// `serverEntries` (rowMenuEntries.ts): invite for everyone; a
+    /// separator and a red "Server verlassen" for all but the owner.
+    #[test]
+    fn a_server_offers_invite_and_leave() {
+        let member = server_entries(false);
+        assert_eq!(
+            outline(&member),
+            ["Leute einladen", "—", "Server verlassen"]
+        );
+        assert!(matches!(
+            member.first(),
+            Some(Entry::Leaf(Leaf::Item {
+                icon: Some(Icon::Link),
+                danger: false,
+                act: Act::Invite,
+                ..
+            }))
+        ));
+        assert!(matches!(
+            member.last(),
+            Some(Entry::Leaf(Leaf::Item {
+                icon: Some(Icon::ArrowRight),
+                danger: true,
+                act: Act::Leave,
+                ..
+            }))
+        ));
+        assert_eq!(outline(&server_entries(true)), ["Leute einladen"]);
     }
 
     #[test]

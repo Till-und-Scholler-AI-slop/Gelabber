@@ -6,6 +6,7 @@ import type { NotificationTarget } from "./notificationTarget.ts";
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import type { Server } from "../servers/types.ts";
 
 export type MenuIcon =
   | "check-check"
@@ -15,7 +16,9 @@ export type MenuIcon =
   | "pencil"
   | "phone"
   | "plus"
-  | "trash";
+  | "trash"
+  | "link"
+  | "arrow-right";
 
 export type LeafEntry =
   | {
@@ -87,7 +90,10 @@ export function notificationEntries(
     actions.muted
       ? {
           kind: "item",
-          label: translate(shell, "rowMenu.unmute"),
+          label: translate(
+            shell,
+            target.voiceChat ? "rowMenu.unmuteChat" : "rowMenu.unmute",
+          ),
           hint: mutedLine(actions.own.muted_until),
           // Where "Stummschalten" was, with its icon: the levels keep the
           // bell.
@@ -96,7 +102,10 @@ export function notificationEntries(
         }
       : {
           kind: "submenu",
-          label: translate(shell, "rowMenu.mute"),
+          label: translate(
+            shell,
+            target.voiceChat ? "rowMenu.muteChat" : "rowMenu.mute",
+          ),
           icon: "bell-off",
           entries: MUTES.map((mute) => ({
             kind: "item",
@@ -109,7 +118,12 @@ export function notificationEntries(
   if (!target.dm)
     entries.push({
       kind: "submenu",
-      label: translate(shell, "rowMenu.notifications"),
+      label: translate(
+        shell,
+        target.voiceChat
+          ? "rowMenu.chatNotifications"
+          : "rowMenu.notifications",
+      ),
       icon: "bell",
       entries: [
         ...(target.serverId
@@ -138,5 +152,39 @@ export function notificationEntries(
     icon: "gear",
     onSelect: actions.openSettings,
   });
+  return entries;
+}
+
+/** What a server's own entries do. */
+export type ServerMenuActions = { invite: () => void; leave: () => void };
+
+/**
+ * A server's own entries, after its notification entries: invite, and for
+ * everyone but the owner, leave, last and red. The owner cannot leave; they
+ * delete or hand over the server in its settings.
+ */
+export function serverEntries(
+  server: Pick<Server, "role">,
+  actions: ServerMenuActions,
+): MenuEntry[] {
+  const entries: MenuEntry[] = [
+    {
+      kind: "item",
+      label: translate(shell, "serverMenu.invite"),
+      icon: "link",
+      onSelect: actions.invite,
+    },
+  ];
+  if (server.role !== "owner")
+    entries.push(
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: translate(shell, "serverMenu.leave"),
+        icon: "arrow-right",
+        danger: true,
+        onSelect: actions.leave,
+      },
+    );
   return entries;
 }

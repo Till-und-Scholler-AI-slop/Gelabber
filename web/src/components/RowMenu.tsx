@@ -15,12 +15,14 @@ import {
 import { pageZoom } from "../interface/zoom.ts";
 import { notifyError } from "./toasts.ts";
 import {
+  ArrowRightIcon,
   BellIcon,
   BellOffIcon,
   CheckCheckIcon,
   CheckIcon,
   ChevronIcon,
   GearIcon,
+  LinkIcon,
   PencilIcon,
   PhoneIcon,
   PlusIcon,
@@ -48,6 +50,8 @@ const ICONS = {
   phone: PhoneIcon,
   plus: PlusIcon,
   trash: TrashIcon,
+  link: LinkIcon,
+  "arrow-right": ArrowRightIcon,
 } satisfies Record<MenuIcon, unknown>;
 
 function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {
@@ -340,19 +344,22 @@ function Submenu({
 
 /**
  * The notification entries of a server, channel or conversation: mark it
- * read, mute it, its level, and the dialog with all of it. `extra` follows
- * after a separator (a channel's edit and delete).
+ * read, mute it, its level, and the dialog with all of it. `lead` comes
+ * before them (joining a voice channel) and `extra` after them (a channel's
+ * edit and delete), each set apart by a separator.
  */
 export function NotificationRowMenu({
   target,
   anchor,
   onClose,
+  lead = [],
   extra = [],
   onSettings,
 }: {
   target: NotificationTarget;
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
+  lead?: MenuEntry[];
   extra?: MenuEntry[];
   /** Opens the dialog another way, e.g. after the phone drawer closed. */
   onSettings?: () => void;
@@ -369,11 +376,13 @@ export function NotificationRowMenu({
       onClose={onClose}
       anchor={anchor}
       label={target.name}
-      entries={
-        extra.length > 0
-          ? [...entries, { kind: "separator" }, ...extra]
-          : entries
-      }
+      entries={[
+        ...lead,
+        ...(lead.length > 0 ? [{ kind: "separator" as const }] : []),
+        ...entries,
+        ...(extra.length > 0 ? [{ kind: "separator" as const }] : []),
+        ...extra,
+      ]}
     />
   );
 }

@@ -11,6 +11,7 @@ import type {
 import { setLocale } from "../i18n/locale.ts";
 
 import type {
+  Invite,
   Member,
   Permission,
   ServerDetail,
@@ -24,6 +25,7 @@ const fixture = vi.hoisted(() => ({
   requests: [] as JoinRequest[],
   requestCount: undefined as number | undefined,
   user: null as { id: string } | null,
+  invites: [] as Invite[],
 }));
 // Static markup reads a store's initial state: hand the page the user.
 vi.mock("../auth/session.ts", async (importOriginal) => {
@@ -48,7 +50,7 @@ vi.mock("../servers/queries.ts", () => {
     readServer: vi.fn(),
     useServer: () => ({ data: fixture.server, error: null }),
     useBans: () => ({ data: [] }),
-    useInvites: () => ({ data: [] }),
+    useInvites: () => ({ data: fixture.invites }),
     useBanMember: mutation,
     useKickMember: mutation,
     useCreateRole: mutation,
@@ -479,6 +481,47 @@ describe("members section", () => {
     expect(html).toContain('<li class="role-chip">');
     expect(html).not.toContain("Rollen für");
     expect(html).not.toContain("Hier vergibst du Rollen.");
+  });
+});
+
+describe("invites section", () => {
+  afterEach(() => {
+    fixture.invites = [];
+    setLocale("de", { persist: false });
+  });
+
+  const jonasLink: Invite = {
+    code: "abcdefghjkmn",
+    server_id: "s1",
+    created_by: "jonas",
+    created_at: "2026-12-01T12:00:00Z",
+    expires_at: null,
+    max_uses: null,
+    uses: 2,
+    creator_name: "Jonas",
+    creator_avatar_url: null,
+  };
+  /** The list row of that link. */
+  const row = (html: string) =>
+    html.match(
+      /<li class="server-settings-row">(?:(?!<\/li>).)*abcdefghjkmn(?:(?!<\/li>).)*<\/li>/,
+    )?.[0] ?? "";
+
+  it("names who made each link and when", () => {
+    fixture.invites = [jonasLink];
+    const html = row(page(["manage_server"]));
+    expect(html).toContain(
+      "Jonas · erstellt am 01.12.2026 · 2/∞ benutzt · läuft nie ab",
+    );
+    expect(html.match(/class="gel-avatar /g)).toHaveLength(1);
+  });
+
+  it("speaks English", () => {
+    setLocale("en", { persist: false });
+    fixture.invites = [jonasLink];
+    expect(row(page(["manage_server"]))).toContain(
+      "Jonas · created on 1 Dec 2026 · 2/∞ used · never expires",
+    );
   });
 });
 

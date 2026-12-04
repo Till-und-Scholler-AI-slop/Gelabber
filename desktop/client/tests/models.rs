@@ -235,6 +235,60 @@ fn live_events_accept_cjson_empty_objects() {
     assert!(message.attachments.is_empty() && message.reactions.is_empty());
 }
 
+#[test]
+fn an_invite_names_its_creator() {
+    let mut row = fixture("invite");
+    row["creator_name"] = "Jonas".into();
+    row["creator_avatar_url"] = "/a.png".into();
+    let invite: Invite = serde_json::from_value(row).unwrap();
+    assert_eq!(invite.creator_name.as_deref(), Some("Jonas"));
+    assert_eq!(invite.creator_avatar_url.as_deref(), Some("/a.png"));
+}
+
+/// A v0.15 server sends no creator: the row still reads, without one,
+/// instead of being dropped from the list. remove in v0.17
+#[test]
+fn an_invite_of_a_v0_15_server_still_reads() {
+    let row = fixture("invite");
+    assert!(row.get("creator_name").is_none());
+    let Lenient(rows) =
+        serde_json::from_value::<Lenient<Invite>>(serde_json::json!([row])).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].creator_name, None);
+}
+
+/// Previews say what their link answered with (GEL-159). A server before
+/// v0.16 sends no `kind`, and a kind this app does not know, from a newer
+/// server, draws as a page card.
+#[test]
+fn previews_say_their_kind_and_older_servers_send_pages() {
+    let previews: Vec<LinkPreview> = serde_json::from_value(serde_json::json!([
+        {"url": "https://a.example/"},
+        {"url": "https://a.example/k.gif", "kind": "image",
+         "image": {"url": "/api/previews/x/y", "width": 640, "height": 360, "animated": true}},
+        {"url": "https://a.example/c.mp4", "kind": "video", "title": "c.mp4"},
+        {"url": "https://a.example/l.mp3", "kind": "audio"},
+        {"url": "https://a.example/x", "kind": "hologram"},
+        {"url": "https://a.example/s.png", "kind": "image",
+         "image": {"url": "/api/previews/x/z", "width": 2, "height": 1}},
+    ]))
+    .unwrap();
+    let kinds: Vec<PreviewKind> = previews.iter().map(|p| p.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            PreviewKind::Page,
+            PreviewKind::Image,
+            PreviewKind::Video,
+            PreviewKind::Audio,
+            PreviewKind::Page,
+            PreviewKind::Image,
+        ]
+    );
+    assert!(previews[1].image.as_ref().unwrap().animated);
+    assert!(!previews[5].image.as_ref().unwrap().animated);
+}
+
 /// A newer server: an unknown role, channel kind, status or event kind, or
 /// one element the client cannot read, costs that element at most, never
 /// the whole answer.

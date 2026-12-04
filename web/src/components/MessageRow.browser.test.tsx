@@ -7,14 +7,30 @@ const clipboard = vi.hoisted(() => ({
   copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true),
 }));
 vi.mock("../servers/clipboard.ts", () => clipboard);
-// The emoji picker draws every emoji once to see which ones the fonts here
-// lack: seconds in which the page hardly answers on a busy machine.
-vi.mock("./emojiSupport.ts", () => {
-  const none = new Set<string>();
-  return { useMissingEmoji: () => none };
-});
+const sent = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("../api/client.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client.ts")>()),
+  api: sent.api,
+}));
+// Every emoji counts as drawable: the real check depends on the machine's fonts.
+vi.mock("./emojiSupport.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./emojiSupport.ts")>()),
+  useMissingEmoji: () => new Set<string>(),
+}));
+// The picture of a preview loads from `data:` here, which the wire check
+// keeps out (only `/api/previews/…`, proxied to no API in these tests);
+// that check has its own tests (messages/previews.test.ts).
+vi.mock("../messages/types.ts", async (original) => ({
+  ...(await original<typeof import("../messages/types.ts")>()),
+  asPreviewList: (value: unknown) => (Array.isArray(value) ? value : []),
+}));
 
 import { useSession } from "../auth/store.ts";
+import {
+  bindEmojiUsageAccount,
+  resetEmojiUsageForTests,
+  useEmojiUsage,
+} from "../messages/emojiUsage.ts";
 import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
 import { resetEditDrafts } from "./editDrafts.ts";
@@ -52,13 +68,13 @@ beforeEach(() => {
   });
 });
 
-async function renderRow() {
+async function renderRow(shown: Message = message) {
   const onDelete = vi.fn();
   const onEdit = vi.fn();
   const screen = await render(
     <QueryClientProvider client={new QueryClient()}>
       <MessageRow
-        message={message}
+        message={shown}
         continued={false}
         mine
         canSend
@@ -236,16 +252,40 @@ describe("the editor's emoji button (GEL-188)", () => {
     expect(field.selectionStart).toBe(7 + emoji.length);
   });
 
-  // A dialog inside the editor's form would submit it.
-  it("Enter in the picker's search does not save the edit", async () => {
+  // Enter in the search picks the first match (GEL-181); it must not reach
+  // the editor's form and save the edit.
+  it("Enter in the picker's search picks and does not save the edit", async () => {
     const { editor, openPicker, onEdit } = await renderEditor();
     await openPicker();
     const search = picker.getByRole("searchbox", { name: "Emoji suchen" });
-    await userEvent.type(search, "x");
+    await userEvent.type(search, "grinsendes Gesicht");
     await userEvent.keyboard("{Enter}");
-    await expect.element(search).toHaveValue("x");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht?😀");
     expect(onEdit).not.toHaveBeenCalled();
-    await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
+  });
+
+  it("Shift keeps the picker open, and each pick counts as a use", async () => {
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u1");
+    const { editor, openPicker } = await renderEditor();
+    (editor.element() as HTMLTextAreaElement).setSelectionRange(7, 7);
+    await openPicker();
+    const pick = (name: string, shift: boolean) =>
+      userEvent.click(
+        picker.getByRole("button", { name, exact: true }),
+        shift ? { modifiers: ["Shift"] } : {},
+      );
+    await pick("grinsendes Gesicht", true);
+    await expect.element(editor).toHaveValue("Treffen😀 wir uns um acht?");
+    await expect.element(picker).toBeVisible();
+    await pick("grinsendes Gesicht mit großen Augen", false);
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(editor).toHaveValue("Treffen😀😃 wir uns um acht?");
+    await expect.element(editor).toHaveFocus();
+    expect(useEmojiUsage.getState().usage["😀"]).toMatchObject({ insert: 1 });
+    expect(useEmojiUsage.getState().usage["😃"]).toMatchObject({ insert: 1 });
   });
 });
 
@@ -316,5 +356,131 @@ describe("a row that cannot be drawn", () => {
     );
     await expect.element(screen.getByText("Wieder da")).toBeVisible();
     await expect.element(screen.getByText(notice)).not.toBeInTheDocument();
+  });
+});
+
+describe("reactions (GEL-181)", () => {
+  beforeEach(() => {
+    sent.api.mockReset();
+    // A request that stays open.
+    sent.api.mockImplementation(() => new Promise(() => {}));
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u1");
+  });
+
+  it("a reaction that is added counts as a use", async () => {
+    const { more, menu } = await renderRow();
+    await userEvent.click(more);
+    await userEvent.click(
+      menu.getByRole("menuitem", { name: "Mit 👍 reagieren" }),
+    );
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][0]).toMatch(/\/reactions\/%F0%9F%91%8D$/);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "PUT" });
+    expect(useEmojiUsage.getState().usage["👍"]).toMatchObject({
+      insert: 0,
+      reaction: 1,
+    });
+  });
+
+  it("a reaction taken back does not count", async () => {
+    const { screen } = await renderRow({
+      ...message,
+      reactions: [{ emoji: "🎉", user_ids: ["u1"] }],
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^🎉/ }));
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "DELETE" });
+    expect(useEmojiUsage.getState().usage).toEqual({});
+  });
+
+  it("Shift+click in the reaction picker keeps it open", async () => {
+    sent.api.mockImplementation(async () => ({
+      ...message,
+      reactions: [{ emoji: "😀", user_ids: ["u1"] }],
+    }));
+    const { screen } = await renderRow();
+    const add = screen.getByRole("button", { name: "Reaktion hinzufügen" });
+    await userEvent.click(add);
+    const dialog = page.getByRole("dialog", { name: "Reaktion auswählen" });
+    await expect
+      .element(dialog.getByRole("searchbox", { name: "Emoji suchen" }))
+      .toBeVisible();
+    await userEvent.click(
+      dialog.getByRole("button", { name: "grinsendes Gesicht", exact: true }),
+      { modifiers: ["Shift"] },
+    );
+    await expect.element(dialog).toBeVisible();
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    // The row takes the next reaction once the first one is answered.
+    await expect.element(add).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(
+      dialog.getByRole("button", {
+        name: "grinsendes Gesicht mit großen Augen",
+        exact: true,
+      }),
+    );
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(sent.api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a message that is only a picture link (GEL-159)", () => {
+  // A 1×1 GIF, red then blue: data, so nothing is fetched.
+  const TWO_FRAMES =
+    "data:image/gif;base64,R0lGODlhAQABAPEAAP8AAAAA/wAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQA6AMAACwAAAAAAQABAAACAkQBACH5BADoAwAALAAAAAABAAEAAAICTAEAOw==";
+  const url = "https://pics.example/katze.gif";
+  const row = (content: string, editedAt: string | null = null) => (
+    <QueryClientProvider client={new QueryClient()}>
+      <MessageRow
+        message={{
+          ...message,
+          content,
+          edited_at: editedAt,
+          previews: [
+            {
+              url,
+              kind: "image",
+              image: { url: TWO_FRAMES, width: 120, height: 80 },
+            },
+          ],
+        }}
+        continued={false}
+        mine
+        canSend
+        canDelete
+        onEdit={() => {}}
+        onDelete={() => {}}
+      />
+    </QueryClientProvider>
+  );
+
+  it("hides the address of a message that is only a picture link", async () => {
+    const screen = await render(row(url));
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Bild vergrößern: katze.gif" }),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: url }))
+      .not.toBeInTheDocument();
+
+    await screen.rerender(row(`schau ${url}`));
+    await expect.element(screen.getByRole("link", { name: url })).toBeVisible();
+  });
+
+  it("still says that a message that is only a picture link was edited", async () => {
+    const screen = await render(row(url, "2026-11-27T18:05:00Z"));
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Bild vergrößern: katze.gif" }),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText("(bearbeitet)")).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: url }))
+      .not.toBeInTheDocument();
   });
 });

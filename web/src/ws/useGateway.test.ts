@@ -55,10 +55,12 @@ describe("workspace subscribe set", () => {
 });
 
 describe("notification and media topic union", () => {
-  it("includes text channels and DMs, not voice channels", () => {
+  // A voice channel has a chat, with news like a text channel's (GEL-211).
+  it("includes every channel of the server and the DMs", () => {
     expect(notificationTopics(server, dms)).toEqual([
       { s: "srv" },
       { s: "srv", c: "text-1" },
+      { s: "srv", c: "voice-1" },
       { s: "srv", c: "text-2" },
       { s: "dm-1", c: "dm-1" },
       { s: "dm-2", c: "dm-2" },
@@ -81,6 +83,7 @@ describe("notification and media topic union", () => {
     expect(mergeTopics(view, notes)).toEqual([
       { s: "srv" },
       { s: "srv", c: "text-1" },
+      { s: "srv", c: "voice-1" },
       { s: "srv", c: "text-2" },
       { s: "dm-1", c: "dm-1" },
       { s: "dm-2", c: "dm-2" },

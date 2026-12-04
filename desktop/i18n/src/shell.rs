@@ -71,6 +71,9 @@ crate::strings! {
     row_menu_unmute = "Stummschaltung aufheben" | "Unmute";
     row_menu_mute = "Stummschalten" | "Mute";
     row_menu_notifications = "Benachrichtigungen" | "Notifications";
+    row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
+    row_menu_mute_chat = "Chat stummschalten" | "Mute chat";
+    row_menu_chat_notifications = "Chat-Benachrichtigungen" | "Chat notifications";
     row_menu_notification_settings = "Benachrichtigungseinstellungen…" | "Notification settings…";
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
     row_menu_rename_category = "Kategorie umbenennen" | "Rename category";
@@ -119,6 +122,7 @@ crate::strings! {
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
     shortcuts_push_to_talk = "Zum Sprechen gedrückt halten" | "Hold to talk";
     shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
+    shortcuts_voice_chat = "Chat ein- oder ausblenden" | "Show or hide the chat";
     shortcuts_fullscreen_mute_keys = "M / Leertaste" | "M / Space";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";
@@ -130,12 +134,13 @@ crate::strings! {
     overview = "Übersicht" | "Overview";
 
     server_menu_muted = "Stummgeschaltet" | "Muted";
-    server_menu_invite = "Einladen" | "Invite";
+    server_menu_invite = "Leute einladen" | "Invite people";
     server_menu_notifications = "Benachrichtigungen…" | "Notifications…";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     server_menu_create_category = "Kategorie erstellen" | "Create category";
     server_menu_settings = "Servereinstellungen" | "Server settings";
     server_menu_members = "Mitglieder" | "Members";
+    server_menu_leave = "Server verlassen" | "Leave server";
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
     channels_empty_category = "Leer" | "Empty";

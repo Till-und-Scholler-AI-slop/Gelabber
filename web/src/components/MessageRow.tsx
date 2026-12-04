@@ -31,10 +31,12 @@ import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { isPendingId } from "../messages/queries.ts";
 import { validateContent } from "../messages/rules.ts";
 import type { Gif, Message, Reply } from "../messages/types.ts";
-import { asGif, asReply } from "../messages/types.ts";
+import { asGif, asPreviewList, asReply } from "../messages/types.ts";
+import { hidesLinkText } from "../messages/previews.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
+import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
 import { useReaction } from "./useReaction.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
@@ -234,14 +236,16 @@ function MessageRowContent({
     setEditEmoji(false);
     setDraft(null);
   };
-  const insertEmoji = (emoji: string) => {
-    setEditEmoji(false);
+  // `keepOpen`: picked with Shift, the picker stays for the next one.
+  const insertEmoji = (emoji: string, keepOpen: boolean) => {
+    if (!keepOpen) setEditEmoji(false);
+    recordEmojiUse(emoji, "insert");
     const input = editInput.current;
     const start = input?.selectionStart ?? draft.length;
     const end = input?.selectionEnd ?? draft.length;
     setDraft(draft.slice(0, start) + emoji + draft.slice(end));
     requestAnimationFrame(() => {
-      input?.focus();
+      if (!keepOpen) input?.focus();
       input?.setSelectionRange(start + emoji.length, start + emoji.length);
     });
   };
@@ -305,6 +309,12 @@ function MessageRowContent({
   const sendState = pending ? (attempt?.status ?? "sending") : null;
   const showDelete = canDelete && !pending && !editing;
   const gif = asGif(message.gif);
+  // A message that is only a picture link shows the picture alone, as an
+  // image upload does (GEL-159); the edit form still has the address.
+  const linkOnly = hidesLinkText(
+    message.content,
+    asPreviewList(message.previews),
+  );
   const showEdit = mine && canSend && !pending && !editing && !gif;
   const canReact = canSend && !pending && !editing;
   const canReply = canSend && !pending && !editing;
@@ -453,6 +463,10 @@ function MessageRowContent({
       {t("row.edited")}
     </span>
   ) : null;
+  // A message that is only a picture link hides its text (GEL-159); the
+  // mark that it was edited stays, on a line of its own.
+  const editedAlone =
+    linkOnly && edited ? <div className="lr-message-text">{edited}</div> : null;
   const rowClass = [
     "lr-message-row group flex items-start gap-3",
     continued ? "lr-message-continued" : "",
@@ -468,7 +482,7 @@ function MessageRowContent({
         tabIndex={-1}
         role="article"
         aria-labelledby={whoId}
-        aria-describedby={message.content ? textId : undefined}
+        aria-describedby={message.content && !linkOnly ? textId : undefined}
         className={rowClass}
         data-arrival={arrivedAs}
         {...menuHandlers}
@@ -484,7 +498,7 @@ function MessageRowContent({
           <span id={whoId} className="sr-only">
             {message.author.name}, {when}
           </span>
-          {message.content ? (
+          {message.content && !linkOnly ? (
             <div id={textId} className="lr-message-text">
               <MessageContent
                 content={message.content}
@@ -492,7 +506,9 @@ function MessageRowContent({
               />
               {edited}
             </div>
-          ) : null}
+          ) : (
+            editedAlone
+          )}
           {gif ? <GifMessage gif={gif} /> : null}
           <AttachmentList
             attachments={message.attachments ?? []}
@@ -528,7 +544,9 @@ function MessageRowContent({
       tabIndex={-1}
       role="article"
       aria-labelledby={`${whoId} ${whenId}`}
-      aria-describedby={!editing && message.content ? textId : undefined}
+      aria-describedby={
+        !editing && message.content && !linkOnly ? textId : undefined
+      }
       className={rowClass}
       data-arrival={arrivedAs}
       {...menuHandlers}
@@ -610,7 +628,7 @@ function MessageRowContent({
               </button>
             </div>
           </form>
-        ) : message.content || !gif ? (
+        ) : (message.content || !gif) && !linkOnly ? (
           <div id={textId} className="lr-message-text">
             <MessageContent
               content={message.content}
@@ -618,7 +636,9 @@ function MessageRowContent({
             />
             {edited}
           </div>
-        ) : null}
+        ) : (
+          !editing && editedAlone
+        )}
         {/* Outside the form: Enter in the picker's search would submit it
             and save the half-edited message. */}
         {editing ? (

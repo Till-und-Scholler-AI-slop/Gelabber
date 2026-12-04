@@ -1037,6 +1037,93 @@ mod tests {
         assert!(shown.bottom() < button.top(), "{shown:?} over {button:?}");
     }
 
+    /// The shell keeps a Live in view off the call's page (GEL-147): on a
+    /// text channel's page the floating view shows it, "Zurück zum Anruf"
+    /// opens the call's page, and there the stage has the pictures and the
+    /// view is gone.
+    #[test]
+    fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
+        use egui_kittest::kittest::Queryable;
+        use gelabber_call::{CallState, CallStatus, Participant, VideoKey};
+        use testkit::{
+            ALLGEMEIN, FakeApi, HOME, LENA, click, launcher, wait_for, wait_for_path, wait_until,
+            workspace,
+        };
+        const VIEW: &str = "Live in der schwebenden Ansicht";
+        // The voice channel Wohnzimmer of the fixture.
+        const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-floating-live");
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/");
+        wait_for(
+            &mut harness,
+            "the shell and its server's voice topic",
+            |h| {
+                h.query_all_by_label("Wohnzimmer").next().is_some()
+                    && api.gateway.subscribed(HOME, None)
+            },
+        );
+        // Lena is in Wohnzimmer and watches another member's Live there.
+        let lena: uuid::Uuid = LENA.parse().unwrap();
+        let other = uuid::Uuid::from_u128(0x38);
+        api.gateway.push(
+            serde_json::json!({"op": "sig", "t": "r", "s": HOME, "snap": [
+                {"u": LENA, "c": SOFA},
+                {"u": other, "c": SOFA, "s": true},
+            ]}),
+        );
+        wait_until(&mut harness, "the other member's seat", |h| {
+            let app = h.state_mut().app().expect("app");
+            app.client().with_state(|s| {
+                s.voice_occupants(HOME.parse().unwrap(), SOFA.parse().unwrap())
+                    .len()
+                    == 2
+            })
+        });
+        let app = harness.state_mut().app().expect("app");
+        app.navigate(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        app.call().set_state(CallState {
+            status: CallStatus::Connected,
+            server: Some(HOME.parse().unwrap()),
+            channel: Some(SOFA.parse().unwrap()),
+            participants: vec![
+                Participant {
+                    user: lena,
+                    me: true,
+                    ..Participant::default()
+                },
+                Participant {
+                    user: other,
+                    live: Some(VideoKey::live(other)),
+                    watching: true,
+                    ..Participant::default()
+                },
+            ],
+            ..CallState::default()
+        });
+        wait_for(&mut harness, "the view on a text channel's page", |h| {
+            h.query_by_label(VIEW).is_some()
+        });
+        let view = harness.get_by_label(VIEW).rect();
+        let live = harness
+            .query_all(
+                egui_kittest::kittest::By::new()
+                    .predicate(|n| n.label().is_some_and(|l| l.ends_with(" — Live"))),
+            )
+            .map(|n| n.rect())
+            .find(|r| view.contains_rect(*r));
+        assert!(live.is_some(), "the watched Live in {view:?}");
+
+        click(&mut harness, "Zurück zum Anruf");
+        wait_for_path(&mut harness, &format!("/s/{HOME}/c/{SOFA}"));
+        // The stage's view switcher shows that the call's page drew its
+        // pictures; the view is gone there.
+        wait_for(&mut harness, "the stage on the call's page", |h| {
+            h.query_by_label("Kino").is_some() && h.query_by_label(VIEW).is_none()
+        });
+    }
+
     /// A call goes on outside the workspace, and its bar with it, as the
     /// web mounts its dock for every signed-in user (GEL-487): on the
     /// invite page the page's end scrolls clear of the bar, on the

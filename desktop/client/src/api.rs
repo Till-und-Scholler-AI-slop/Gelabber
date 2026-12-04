@@ -562,6 +562,14 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
+    /// The caller's own links that still work, newest first
+    /// (`GET /servers/{id}/invites/mine`).
+    pub async fn own_invites(&self, server: Uuid) -> Result<Vec<Invite>> {
+        self.get(&format!("/servers/{server}/invites/mine"))
+            .await
+            .map(|Lenient(v)| v)
+    }
+
     /// The newest files of the server's text channels the user may read,
     /// newest message first (the overview's "Geteilt"); `limit` 1..=50.
     pub async fn shared_files(&self, server: Uuid, limit: u32) -> Result<Vec<SharedFile>> {
@@ -805,8 +813,13 @@ impl Http {
 
     // -------------------------------------------------------- read state
 
+    /// `voice=1`: this app shows the chats of voice channels (GEL-211) and
+    /// takes their rows. A server from v0.17 on sends them to every app;
+    /// remove in v0.17.
     pub async fn unread(&self) -> Result<Vec<ReadState>> {
-        self.get("/messages/unread").await.map(|Lenient(v)| v)
+        self.get("/messages/unread?voice=1")
+            .await
+            .map(|Lenient(v)| v)
     }
 
     /// Up to the newest message (`None`) or to `message`; forward only.
