@@ -151,17 +151,22 @@ fn this_instance(ui: &mut Ui, app: &AppCtx) {
         });
         return;
     }
-    // As tall as the links, not as a control.
-    ui.spacing_mut().interact_size.y = 0.0;
-    let links = ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(16.0, 8.0);
-        for (label, url) in &legal {
-            if ui.add(Link::new(label).style(text::UI)).clicked() {
-                open_url_logged(url);
-            }
-        }
-    });
-    crate::widgets::announce(&links.response, egui::Role::Navigation, auth::legal_label());
+    // As tall as the links, not as a control; only this row.
+    let links = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(16.0, 8.0);
+                for (label, url) in &legal {
+                    if ui.add(Link::new(label).style(text::UI)).clicked() {
+                        open_url_logged(url);
+                    }
+                }
+            })
+            .response
+        })
+        .inner;
+    crate::widgets::announce(&links, egui::Role::Navigation, auth::legal_label());
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ async function settings() {
   const router = createRouter({
     routeTree: root.addChildren([
       text("/chat", "Kanal"),
-      text("/other", "Anderswo"),
+      text("/d/other", "Anderswo"),
       createRoute({
         getParentRoute: () => root,
         path: "/settings",
@@ -99,9 +99,8 @@ describe("closing settings", () => {
 
   it("Esc returns to where settings were opened from", async () => {
     const { escapeLeadsTo } = await settings();
-    // A workspace page's path, with this router's page as its address.
-    recordSettingsOrigin("/d", "/other");
-    await escapeLeadsTo("/other");
+    recordSettingsOrigin("/d/other", "/d/other");
+    await escapeLeadsTo("/d/other");
   });
 
   it("Esc closes from a focused text field", async () => {

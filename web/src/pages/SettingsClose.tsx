@@ -31,19 +31,30 @@ function useSettingsClose(fallback: string): () => void {
     [navigate, fallback],
   );
   useEffect(() => {
+    // The listener of a press that never bubbled this far (something
+    // stopped it) goes with the next press or with the page.
+    let pending: ((bubbled: KeyboardEvent) => void) | null = null;
+    const drop = () => {
+      if (pending) window.removeEventListener("keydown", pending);
+      pending = null;
+    };
     const onCapture = (event: KeyboardEvent) => {
+      drop();
       if (event.key !== "Escape") return;
-      const late = (bubbled: KeyboardEvent) => {
-        window.removeEventListener("keydown", late);
+      pending = (bubbled: KeyboardEvent) => {
+        drop();
         if (bubbled !== event || !escapeClosesSettings(event, modalOpen()))
           return;
         event.preventDefault();
         close();
       };
-      window.addEventListener("keydown", late);
+      window.addEventListener("keydown", pending);
     };
     window.addEventListener("keydown", onCapture, true);
-    return () => window.removeEventListener("keydown", onCapture, true);
+    return () => {
+      window.removeEventListener("keydown", onCapture, true);
+      drop();
+    };
   }, [close]);
   return close;
 }
