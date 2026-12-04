@@ -674,6 +674,7 @@ export function MessagePane({
             canSend={canSend}
             canSendFiles={canSendFiles}
             mention={voice ? "" : mention}
+            voice={voice}
             author={author}
             attempts={channelAttempts}
             onSent={toLatest}

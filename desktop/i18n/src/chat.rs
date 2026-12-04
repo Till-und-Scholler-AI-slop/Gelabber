@@ -379,6 +379,14 @@ pub fn composer_unsent(count: u64) -> String {
 }
 
 /// The composer's placeholder; `target` is "#channel" or "@person".
+/// The field's hint in a voice channel's narrow chat column (GEL-512).
+pub fn composer_message() -> &'static str {
+    match get() {
+        Locale::De => "Nachricht",
+        Locale::En => "Message",
+    }
+}
+
 pub fn composer_message_to(target: &str) -> String {
     match get() {
         Locale::De => format!("Nachricht an {target}"),

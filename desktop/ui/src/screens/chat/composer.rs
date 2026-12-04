@@ -109,6 +109,9 @@ pub struct ComposerInput<'a> {
     pub channel: Uuid,
     /// `#allgemein` / `@Jonas` for the placeholder.
     pub placeholder: String,
+    /// A voice channel's chat: its column is narrow, so the hint says only
+    /// "Nachricht"; the accessible name keeps the channel (GEL-512).
+    pub voice: bool,
     pub can_send: bool,
     pub can_send_files: bool,
     pub gifs: bool,
@@ -403,6 +406,15 @@ fn typed_only(
 }
 
 /// Draws the composer at the bottom of `pane` (its `height()` tall).
+/// The hint in the empty field: the web's placeholder.
+fn hint_text(input: &ComposerInput) -> String {
+    if input.voice {
+        texts::composer_message().to_owned()
+    } else {
+        texts::composer_message_to(&input.placeholder)
+    }
+}
+
 pub fn show(
     ui: &mut Ui,
     pane: Rect,
@@ -941,11 +953,13 @@ pub fn show(
         actions.push(ComposerAction::StopTyping);
     }
     if state.draft.is_empty() {
-        let hint = Block::single(
+        // Cut with `…` where the field ends, like the web's placeholder.
+        let hint = crate::screens::shell::common::line(
             ui,
-            &texts::composer_message_to(&input.placeholder),
+            &hint_text(input),
             DRAFT,
             c.subtle,
+            text_rect.width() - 12.0,
         );
         let clip = ui.painter().with_clip_rect(text_rect);
         hint.paint(&clip, pos2(text_rect.left() + 6.0, text_rect.top() + 6.0));
@@ -1263,6 +1277,7 @@ mod tests {
                 let input = ComposerInput {
                     channel: Uuid::nil(),
                     placeholder: "#allgemein".into(),
+                    voice: false,
                     can_send: true,
                     can_send_files,
                     gifs: false,
@@ -1490,6 +1505,7 @@ mod tests {
                 let input = ComposerInput {
                     channel: Uuid::nil(),
                     placeholder: "#allgemein".into(),
+                    voice: false,
                     can_send: true,
                     can_send_files: true,
                     gifs: false,
@@ -1689,10 +1705,21 @@ mod tests {
         assert_eq!(state.borrow().files.len(), 1);
     }
 
+    // GEL-512: "Nachricht an <name>" did not fit the voice chat's column.
+    #[test]
+    fn a_voice_chat_hints_only_nachricht_and_names_the_channel_for_readers() {
+        let mut input = input_for(&[], 400.0);
+        assert_eq!(hint_text(&input), "Nachricht an #allgemein");
+        input.placeholder = "Wohnzimmer".into();
+        input.voice = true;
+        assert_eq!(hint_text(&input), "Nachricht");
+    }
+
     fn input_for(members: &[Member], page_height: f32) -> ComposerInput<'_> {
         ComposerInput {
             channel: Uuid::nil(),
             placeholder: "#allgemein".into(),
+            voice: false,
             can_send: true,
             can_send_files: true,
             gifs: false,

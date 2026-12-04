@@ -149,16 +149,17 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
     wait_for(&mut harness, "the chat", chat_open);
     wait_until_idle(&mut harness);
     // The window is 1280 wide with both sidebars at their defaults: a
-    // page of 744, the stage at its minimum and the chat beside it.
-    let split = edge(&harness).expect("the chat's edge").center().x;
+    // page of 744, the stage at its minimum and the chat beside it. The
+    // chat could grow by 4 only, so it has no edge to drag (GEL-512).
+    assert!(edge(&harness).is_none());
+    let page_left = 1280.0 - 248.0 - 744.0;
+    let split = page_left + STAGE_MIN;
     let members = harness
         .query_by_label("Mitgliederliste ausblenden")
         .expect("the stage's members button")
         .rect();
     let toggle = button(&harness).expect("the Chat button").rect();
     assert!(toggle.right() < members.left() && members.right() < split);
-    let page_left = 1280.0 - 248.0 - 744.0;
-    assert_eq!(split - page_left, STAGE_MIN);
     let composer = harness
         .query_by_label("Nachricht an Wohnzimmer")
         .expect("the composer")
