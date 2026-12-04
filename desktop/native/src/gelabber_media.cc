@@ -706,6 +706,17 @@ gm_engine* gm_engine_new(const char* optionsJson)
 			});
 			if (!engine->adm)
 				throw std::runtime_error("failed to create the audio device module");
+			// The voice engine checks Init() with a fatal check and ends
+			// the process when it fails (adm_helpers.cc), as on a machine
+			// without a sound server or card (GEL-505). Initialised here
+			// first, the failure becomes an error; the second Init() of
+			// the voice engine returns at once.
+			const int32_t init = engine->worker->BlockingCall([&] { return engine->adm->Init(); });
+			if (init != 0)
+			{
+				engine->worker->BlockingCall([&] { engine->adm = nullptr; });
+				throw std::runtime_error(GM_ERROR_NO_AUDIO_DEVICE);
+			}
 			engine->monitor = webrtc::make_ref_counted<MonitoringAudioDevice>(engine->adm, engine->capture.get());
 			adm             = engine->monitor;
 		}
