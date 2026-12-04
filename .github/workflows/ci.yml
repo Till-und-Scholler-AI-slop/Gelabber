@@ -662,10 +662,31 @@ jobs:
         run: python3 .github/workflows/scripts/flaky_tests.py issues junit
 
   # The one required check: red if any job that ran failed or was cancelled.
+  # Branch name, issue link, base and the release freeze on main (GEL-517); forks keep their names.
+  pr-rules:
+    name: Branch rules
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check the branch rules
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/workflows/scripts/pr_rules.py
+
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, lint, rust, web, deploy, images, minio, desktop, flaky-tests, libwebrtc-store]
+    needs: [changes, pr-rules, lint, rust, web, deploy, images, minio, desktop, flaky-tests, libwebrtc-store]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
