@@ -1,4 +1,4 @@
-// Text people read goes through the string catalogs (src/i18n, docs/i18n.md),
+// Text people read goes through the string catalogs (src/i18n),
 // so it exists in German and English. This rule finds literals that look
 // like such text:
 //   1. JSX text with a letter;
@@ -67,7 +67,7 @@ export default {
     },
     messages: {
       literal:
-        "UI text belongs in a string catalog (src/i18n/catalogs, docs/i18n.md). Mark an intentional literal with // i18n-ok.",
+        "UI text belongs in a string catalog (src/i18n/catalogs), in German and English. Mark an intentional literal with // i18n-ok.",
     },
     schema: [],
   },

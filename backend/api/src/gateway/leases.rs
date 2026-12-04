@@ -1,4 +1,6 @@
-//! Expiring per-connection voice seats and their publications.
+//! Expiring per-connection voice seats and their publications. Seat and
+//! index expiry use Redis `TIME`, never an API process's clock, and a seat's
+//! owner never comes from fields the client signals.
 use super::hub::{ConnId, Gateway, VoiceRoster, VoiceSeat, redis_err};
 use super::protocol::{ServerFrame, SigEvent, TrackKind, VoiceEntry};
 use crate::error::ApiError;

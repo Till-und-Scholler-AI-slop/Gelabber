@@ -1,5 +1,5 @@
 """Every skipped or ignored test says what ends the skip (GEL-517, formerly
-prose in AGENTS.md "Tests"): the issue that ends it (`GEL-<n>`), the
+prose in AGENTS.md): the issue that ends it (`GEL-<n>`), the
 workflow that runs it (`<name>.yml`), or the platform it is skipped on.
 
 A skip because a tool or service is missing goes through the helper of its

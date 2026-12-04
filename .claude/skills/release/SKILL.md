@@ -6,8 +6,12 @@ disable-model-invocation: true
 
 # Release vX.Y.Z
 
-The rules are in AGENTS.md ("Branches and pull requests", "Planning"). This
-is the order of the work; check each step's result before the next one.
+`pr-rules` (`.github/workflows/scripts/pr_rules.py`) checks the branch
+names, their bases and that nothing else goes into `main` until the release
+is tagged. This is the order of the work; check each step's result before
+the next one. A hotfix of the shipped line is a pull request from
+`hotfix/vX.Y.Z-<what>` to `main`; then `main` goes into the development
+line by a pull request that keeps the hotfix commits.
 
 1. **Scope.** The Linear milestone vX.Y.Z has no open issue that should
    ship; move the rest to the next milestone. CI on the development line's head is
@@ -23,8 +27,8 @@ is the order of the work; check each step's result before the next one.
    (workspace manifests and lock files, `web/src/version.ts`, the image tags
    in `deploy/compose/compose.yaml`, `deploy/README.md`). Then
    `PYTHONPATH=~/.cache/gelabber-pyyaml python3 -m unittest discover -s deploy/compose/tests`
-   with the pinned PyYAML installed as `AGENTS.md` (Commands) says (it checks
-   that the versions agree).
+   with the PyYAML that `deploy/compose/tests/requirements.txt` pins (it
+   checks that the versions agree).
 4. **Notes.** `.github/release-notes/vX.Y.Z.md`, short, in the shape of
    `v0.12.0.md` (notes before it are longer and follow an older shape):
    - `# Gelabber vX.Y.Z`, then two or three sentences on what the release

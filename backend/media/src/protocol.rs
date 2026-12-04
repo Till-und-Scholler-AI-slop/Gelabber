@@ -4,6 +4,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// v3 belongs to the retired layer prototype; v4 is the mediasoup contract.
+/// API, media and web ship together: a join of any other version gets
+/// `update_required` before its ticket is consumed.
 pub const MEDIA_PROTOCOL_VERSION: u8 = 4;
 // One announcement plus latest state/layers per allowed consumer, with RPC headroom.
 pub const OUTBOUND_CAPACITY: usize = 3 * 1024 + 32;

@@ -2,7 +2,13 @@
 // side by side. The types make a missing or extra English key, a plural
 // that is not a plural in both, and a missing `{placeholder}` a compile
 // error; catalogs.test.ts checks what types cannot (same placeholders and
-// tags in both languages, no empty text). docs/i18n.md has the rules.
+// tags in both languages, no empty text).
+//
+// English is British English; dates and numbers format as de-DE / en-GB
+// (format.ts). Product, theme, server, channel and user names stay as they
+// are. Keys say what the text is for (`<surface>.<element>`), not what it
+// says; the informal German "du" becomes plain "you". Wording follows the
+// catalogs' existing terms (`common` and the namespace of the file).
 
 import { createElement, Fragment, useCallback, type ReactNode } from "react";
 

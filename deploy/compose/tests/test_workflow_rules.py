@@ -1,5 +1,5 @@
-"""Rules every workflow follows (GEL-517, formerly prose in
-.claude/rules/ci-workflows.md): top-level `permissions`, a `timeout-minutes`
+"""Rules every workflow follows (GEL-517, formerly prose in the CI rules
+file): top-level `permissions`, a `timeout-minutes`
 on every job that runs steps, and runners named by version, never `-latest`,
 so that an image change is a reviewed change."""
 import re

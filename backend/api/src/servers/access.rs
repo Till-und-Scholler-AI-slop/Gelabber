@@ -97,7 +97,8 @@ pub async fn snapshot(db: &mut PgConnection, server_id: Uuid) -> Result<Snapshot
 /// leave their seats (`revoke_voice_access`). The rotation also voids an
 /// unused ticket and a media connection without a gateway seat, which the
 /// media service checks by authority alone. Text topics are left to the
-/// recheck that [`announce`] starts.
+/// recheck that [`announce`] starts. A grant cuts nothing: tickets and
+/// seats already given stay.
 pub async fn after_change(
     state: &AppState,
     server_id: Uuid,

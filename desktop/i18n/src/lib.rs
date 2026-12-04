@@ -1,5 +1,5 @@
 //! The language Gelabber itself writes in, German or English, and the
-//! native string catalogs (docs/i18n.md). It is the counterpart of
+//! native string catalogs. It is the counterpart of
 //! web/src/i18n: one module per namespace with the web's namespace names,
 //! keys as snake_case functions.
 //!
