@@ -93,15 +93,21 @@ vi.mock("./VoiceTile.tsx", () => ({
   VoiceTile: ({
     stream,
     label,
+    own,
     speaking,
     liveCaption,
   }: {
     stream: MediaStream | null;
     label: string;
+    own?: boolean;
     speaking?: boolean;
     liveCaption?: { name: string; watchers: ReactNode };
   }) => (
-    <span data-source={stream?.id ?? "none"} data-speaking={speaking}>
+    <span
+      data-source={stream?.id ?? "none"}
+      data-speaking={speaking}
+      data-own={own || undefined}
+    >
       {label}
       {liveCaption ? (
         <i data-caption={liveCaption.name}>{liveCaption.watchers}</i>
@@ -472,10 +478,10 @@ describe("active media UI", () => {
         />,
       );
       expect(html).toMatch(
-        /<button type="button" class="voice-stage-kino" aria-keyshortcuts="K" title="Cinema \(K\)"[^>]*>(?:<svg.*?<\/svg>)?Cinema<\/button>/,
+        /<button type="button" class="voice-stage-kino" aria-keyshortcuts="K" title="Cinema \(K\)"[^>]*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Cinema<\/span><\/button>/,
       );
       expect(html).toMatch(
-        /role="radiogroup" aria-label="View"(?:(?!<\/div>).)*>(?:<svg.*?<\/svg>)?Grid(?:(?!<\/div>).)*>(?:<svg.*?<\/svg>)?Focus/,
+        /role="radiogroup" aria-label="View"(?:(?!<\/div>).)*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Grid(?:(?!<\/div>).)*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Focus/,
       );
       expect(html).toContain("2 in the channel · 1 live");
     } finally {
@@ -523,7 +529,7 @@ describe("active media UI", () => {
     });
     const staged = page();
     expect(header(staged)).toMatch(
-      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/button><i data-members-toggle=""><\/i>$/,
+      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><i data-members-toggle=""><\/i>$/,
     );
     expect(staged).not.toContain("data-live-pill");
     expect(staged).not.toContain("voice-stage-bar");
@@ -618,14 +624,51 @@ describe("active media UI", () => {
     expect(html).not.toContain("Bildschirm");
     // Kino, by its button or K.
     expect(html).toMatch(
-      /<button type="button" class="voice-stage-kino" aria-keyshortcuts="K"[^>]*>(?:<svg.*?<\/svg>)?Kino<\/button>/,
+      /<button type="button" class="voice-stage-kino" aria-keyshortcuts="K"[^>]*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Kino<\/span><\/button>/,
     );
     // The views to switch between, Fokus picked by the Live.
     expect(html).toMatch(
-      /role="radiogroup" aria-label="Ansicht"(?:(?!<\/div>).)*aria-checked="false"[^>]*>(?:<svg.*?<\/svg>)?Raster(?:(?!<\/div>).)*aria-checked="true"[^>]*>(?:<svg.*?<\/svg>)?Fokus/,
+      /role="radiogroup" aria-label="Ansicht"(?:(?!<\/div>).)*aria-checked="false"[^>]*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Raster(?:(?!<\/div>).)*aria-checked="true"[^>]*>(?:<svg.*?<\/svg>)?<span class="voice-stage-label">Fokus/,
     );
     expect(render("b")).not.toContain('data-source="source-from-a"');
     expect(render("a", "other")).not.toContain('data-source="source-from-a"');
+  });
+
+  // GEL-152: a picture received from someone keeps the screen on; the own
+  // camera and the own Live are previews and do not.
+  it("tells the own camera and Live from other people's", () => {
+    fixture.live = {};
+    fixture.roster = {
+      a: {
+        self: { channelId: "stage", muted: false, deafened: false },
+        alice: { channelId: "stage", muted: false, deafened: false },
+      },
+    };
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      camera: true,
+      sharing: true,
+      localCamera: { id: "own-camera" },
+      localScreen: { id: "own-screen" },
+      participants: { alice: { pubs: ["v", "s"] } },
+      remote: {
+        alice: { v: { id: "alice-camera" }, s: { id: "alice-screen" } },
+      },
+    });
+    const html = renderToStaticMarkup(
+      <VoiceRoom server={server} channelId="stage" channelName="Room" />,
+    );
+    const tiles = [...html.matchAll(/<span data-source="([^"]*)"([^>]*)>/g)]
+      .map(([, source, rest]) => [source, rest.includes('data-own="true"')])
+      .sort();
+    expect(tiles).toEqual([
+      ["alice-camera", false],
+      ["alice-screen", false],
+      ["own-camera", true],
+      ["own-screen", true],
+    ]);
   });
 
   it("respects join rights, and offers no watching from outside", () => {
@@ -769,6 +812,40 @@ describe("active media UI", () => {
     expect(words(renderToStaticMarkup(<VoiceAudioToggles />))).toEqual([
       null,
       null,
+    ]);
+  });
+  // GEL-169: the call settings without leaving the stage.
+  it("puts an arrow to the call settings beside the microphone and the headset", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+    });
+    const names = (html: string) =>
+      [...html.matchAll(/<button[^>]*aria-label="([^"]*)"/g)].map(
+        (match) => match[1],
+      );
+    const bar = renderToStaticMarkup(<VoiceControls />);
+    expect(names(bar).slice(0, 4)).toEqual([
+      "Stummschalten",
+      "Eingabe-Einstellungen",
+      "Taubschalten",
+      "Ausgabe-Einstellungen",
+    ]);
+    for (const label of ["Eingabe-Einstellungen", "Ausgabe-Einstellungen"])
+      expect(control(bar, label)).toContain(
+        'aria-haspopup="dialog" aria-expanded="false"',
+      );
+    // Without a microphone the way to another one stays.
+    fixture.voice.mic = "unavailable";
+    expect(names(renderToStaticMarkup(<VoiceControls />)).slice(0, 2)).toEqual([
+      "Kein Mikrofon",
+      "Eingabe-Einstellungen",
+    ]);
+    // The fullscreen strip keeps to mute and deafen.
+    expect(names(renderToStaticMarkup(<VoiceAudioToggles />))).toEqual([
+      "Kein Mikrofon",
+      "Taubschalten",
     ]);
   });
   it("offers going live and its sound in the Live menu", () => {

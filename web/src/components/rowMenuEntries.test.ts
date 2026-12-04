@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { NotifyLevel } from "../messages/notifyLevel.ts";
 import {
   notificationEntries,
+  serverEntries,
   type MenuEntry,
   type NotificationMenuActions,
 } from "./rowMenuEntries.ts";
@@ -59,6 +60,27 @@ describe("row menu entries", () => {
       "Benachrichtigungen ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
       "Benachrichtigungseinstellungen…",
     ]);
+  });
+
+  // The same word is the call's microphone control (GEL-211).
+  it("says that a voice channel's mute and level are its chat's", () => {
+    const voice = { ...channel, name: "Sofa", voiceChat: true };
+    expect(
+      outline(notificationEntries(voice, actions(), noReport)).map(
+        (line) => line.split(" ▸")[0],
+      ),
+    ).toEqual([
+      "Als gelesen markieren",
+      "Chat stummschalten",
+      "Chat-Benachrichtigungen",
+      "Benachrichtigungseinstellungen…",
+    ]);
+    const muted = notificationEntries(
+      voice,
+      actions({ muted: true }),
+      noReport,
+    );
+    expect(muted[1]).toMatchObject({ label: "Chat-Stummschaltung aufheben" });
   });
 
   it("gives a server its own levels, all messages by default", () => {
@@ -150,5 +172,34 @@ describe("menu keys", () => {
     expect(isMenuKey({ key: "ContextMenu", shiftKey: false })).toBe(true);
     expect(isMenuKey({ key: "F10", shiftKey: false })).toBe(false);
     expect(isMenuKey({ key: "Enter", shiftKey: true })).toBe(false);
+  });
+});
+
+describe("a server's own entries", () => {
+  const acts = () => ({ invite: vi.fn(), leave: vi.fn() });
+
+  it("gives a member's server invite and, last and red, leave", () => {
+    const a = acts();
+    const entries = serverEntries({ role: "member" }, a);
+    expect(outline(entries)).toEqual([
+      "Leute einladen",
+      "—",
+      "Server verlassen",
+    ]);
+    const [invite, , leave] = entries;
+    expect(leave).toMatchObject({ kind: "item", danger: true });
+    if (invite?.kind !== "item" || leave?.kind !== "item")
+      throw new Error("items expected");
+    invite.onSelect();
+    expect(a.invite).toHaveBeenCalledOnce();
+    expect(a.leave).not.toHaveBeenCalled();
+    leave.onSelect();
+    expect(a.leave).toHaveBeenCalledOnce();
+  });
+
+  it("hides leave from the owner", () => {
+    expect(outline(serverEntries({ role: "owner" }, acts()))).toEqual([
+      "Leute einladen",
+    ]);
   });
 });

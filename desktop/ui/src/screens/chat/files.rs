@@ -198,6 +198,18 @@ pub fn add_files(files: &mut Vec<OutgoingFile>, next: Vec<OutgoingFile>) -> Opti
     (!notes.is_empty()).then(|| notes.join(" "))
 }
 
+/// `textFile` (messages/textFile.ts): `text` as `message.txt`, UTF-8, line
+/// breaks as "\n".
+pub fn text_file(text: &str) -> OutgoingFile {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    OutgoingFile {
+        filename: "message.txt".into(),
+        content_type: "text/plain".into(),
+        data: std::sync::Arc::new(text.into_bytes()),
+        description: None,
+    }
+}
+
 /// Where an attached file comes from.
 pub enum Source {
     /// A file on the disk (chosen or dropped).
@@ -341,6 +353,16 @@ mod tests {
             note.as_deref(),
             Some("gross.zip: Die Datei ist zu groß (max. 25 MB).")
         );
+    }
+
+    #[test]
+    fn a_text_becomes_message_txt() {
+        let file = text_file("Zeile 1\r\nZeile 2\rä");
+        assert_eq!(file.filename, "message.txt");
+        assert_eq!(file.content_type, "text/plain");
+        assert_eq!(*file.data, "Zeile 1\nZeile 2\nä".as_bytes());
+        assert!(file.description.is_none());
+        assert_eq!(validate_attachment(&file), None);
     }
 
     #[test]

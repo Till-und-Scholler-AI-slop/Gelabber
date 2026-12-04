@@ -14,16 +14,19 @@ vi.mock("../gifs/queries.ts", () => ({
 // The real check measures this machine's emoji font.
 vi.mock("./emojiSupport.ts", () => ({ useMissingEmoji: () => new Set() }));
 
+import { createRef } from "react";
 import { useSession } from "../auth/store.ts";
 import {
   bindEmojiUsageAccount,
   resetEmojiUsageForTests,
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
+import { altTextOf } from "../messages/altText.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
 import { forwardTypingToComposer } from "./composerFocus.ts";
+import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's height comes from the stylesheet, with the app's box model
 // (Tailwind's preflight).
 import "./chat.css";
@@ -56,11 +59,15 @@ beforeEach(() => {
 function Page({
   channelId,
   onSent = () => {},
+  onEditLast,
   height,
+  canSendFiles = true,
 }: {
   channelId: string;
   onSent?: () => void;
+  onEditLast?: () => boolean;
   height?: number;
+  canSendFiles?: boolean;
 }) {
   return (
     <QueryClientProvider client={client}>
@@ -79,28 +86,40 @@ function Page({
       >
         {height === undefined ? null : <div style={{ flex: 1 }} />}
         <Composer
-          handle={null}
+          handle={handle}
           channelId={channelId}
           channelName="allgemein"
           canSend
-          canSendFiles
+          canSendFiles={canSendFiles}
           mention="#"
           author={{ id: "u1", name: "Ada", avatar_url: null }}
           attempts={[]}
           onSent={onSent}
           onShowAttempt={() => {}}
+          onEditLast={onEditLast}
         />
       </div>
     </QueryClientProvider>
   );
 }
 let client = new QueryClient();
+const handle = createRef<ComposerHandle>();
 
-async function renderComposer(height?: number) {
+async function renderComposer(
+  height?: number,
+  canSendFiles?: boolean,
+  onEditLast?: () => boolean,
+) {
   const onSent = vi.fn();
   client = new QueryClient();
   const screen = await render(
-    <Page channelId={`c${channel}`} onSent={onSent} height={height} />,
+    <Page
+      channelId={`c${channel}`}
+      onSent={onSent}
+      onEditLast={onEditLast}
+      height={height}
+      canSendFiles={canSendFiles}
+    />,
   );
   const field = screen.getByRole("combobox", {
     name: "Nachricht an #allgemein",
@@ -114,6 +133,13 @@ async function renderComposer(height?: number) {
 async function frames() {
   for (let i = 0; i < 2; i += 1)
     await new Promise((done) => requestAnimationFrame(done));
+}
+
+/** Opens the next conversation in the same page, as the router does. */
+async function open(screen: Awaited<ReturnType<typeof render>>) {
+  channel += 1;
+  await screen.rerender(<Page channelId={`c${channel}`} />);
+  await frames();
 }
 
 const picture = (name: string) =>
@@ -275,13 +301,6 @@ describe("composer sending", () => {
 });
 
 describe("composer focus (GEL-143)", () => {
-  /** Opens the next conversation in the same page, as the router does. */
-  async function open(screen: Awaited<ReturnType<typeof render>>) {
-    channel += 1;
-    await screen.rerender(<Page channelId={`c${channel}`} />);
-    await frames();
-  }
-
   it("takes the keyboard when the page opens on a conversation", async () => {
     const { field } = await renderComposer();
     expect(document.activeElement).toBe(field.element());
@@ -357,6 +376,43 @@ describe("composer focus (GEL-143)", () => {
     } finally {
       stop();
     }
+  });
+});
+
+describe("composer ↑ (GEL-188)", () => {
+  async function renderEditing() {
+    const onEditLast = vi.fn(() => true);
+    const { field } = await renderComposer(undefined, undefined, onEditLast);
+    await userEvent.click(field);
+    return { field, onEditLast };
+  }
+
+  it("asks for the last own message on ↑ in an empty field", async () => {
+    const { onEditLast } = await renderEditing();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).toHaveBeenCalledOnce();
+  });
+
+  it("leaves ↑ to the field while it holds text", async () => {
+    const { field, onEditLast } = await renderEditing();
+    await userEvent.fill(field, "eins\nzwei");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).not.toHaveBeenCalled();
+    await userEvent.fill(field, " ");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).not.toHaveBeenCalled();
+    // Empty again, ↑ asks: the handler was listening.
+    await userEvent.fill(field, "");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).toHaveBeenCalledOnce();
+  });
+
+  it("leaves ↑ with a modifier alone", async () => {
+    const { onEditLast } = await renderEditing();
+    await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}{Alt>}{ArrowUp}{/Alt}");
+    expect(onEditLast).not.toHaveBeenCalled();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).toHaveBeenCalledOnce();
   });
 });
 
@@ -448,5 +504,337 @@ describe("emoji picker (GEL-181)", () => {
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(field).toHaveValue("");
     expect(useEmojiUsage.getState().usage).toEqual({});
+  });
+});
+
+describe("composer on a touch device (GEL-185)", () => {
+  /** Runs `act` with a touch screen as the main pointer. */
+  async function onTouch(act: () => unknown) {
+    const real = window.matchMedia.bind(window);
+    const touch = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query) =>
+        query === "(pointer: coarse)"
+          ? ({ ...real(query), matches: true } as MediaQueryList)
+          : real(query),
+      );
+    try {
+      await act();
+    } finally {
+      touch.mockRestore();
+    }
+  }
+
+  it("keeps Enter from the on-screen keyboard as a line break and sends with the button", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hallo");
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "",
+      bubbles: true,
+      cancelable: true,
+    });
+    await onTouch(() => field.element().dispatchEvent(enter));
+    expect(enter.defaultPrevented).toBe(false);
+    expect(sent.mutate).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Senden" }));
+    expect(sent.mutate).toHaveBeenCalledOnce();
+    expect(sent.mutate.mock.calls[0]![0]).toMatchObject({ content: "Hallo" });
+  });
+
+  it("sends on a hardware keyboard's Enter on a touch device", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hallo");
+    await onTouch(() => userEvent.keyboard("{Enter}"));
+    expect(sent.mutate).toHaveBeenCalledOnce();
+    expect(sent.mutate.mock.calls[0]![0]).toMatchObject({ content: "Hallo" });
+  });
+});
+
+describe("composer long text (GEL-185)", () => {
+  const asFile = { name: "Als Textdatei anhängen" };
+
+  it("offers to send a draft over the limit as a text file", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.fill(field, "a".repeat(2000));
+    const button = screen.getByRole("button", asFile);
+    await expect.element(screen.getByText("0 Zeichen übrig")).toBeVisible();
+    await expect.element(button).not.toBeInTheDocument();
+    await userEvent.fill(field, "a".repeat(2001));
+    await expect.element(button).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Senden" }))
+      .toBeDisabled();
+
+    await userEvent.click(button);
+    await expect.element(field).toHaveValue("");
+    expect(document.activeElement).toBe(field.element());
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    await expect.element(list.getByText("message.txt")).toBeVisible();
+    await expect.element(button).not.toBeInTheDocument();
+    expect(sent.mutate).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("Siehe Datei{Enter}");
+    expect(sentFiles()).toEqual(["message.txt"]);
+    const [input] = sent.mutate.mock.calls[0]! as [
+      { content: string; files: File[] },
+    ];
+    expect(input.content).toBe("Siehe Datei");
+    expect(input.files[0]!.type).toBe("text/plain");
+    expect(await input.files[0]!.text()).toBe("a".repeat(2001));
+  });
+
+  it("keeps the draft when the text file does not fit", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    field.element().dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: carrying(
+          Array.from({ length: 10 }, (_, i) => picture(`${i + 1}.png`)),
+        ),
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    const files = screen
+      .getByRole("list", { name: "Anhänge" })
+      .getByRole("listitem");
+    await expect.element(files).toHaveLength(10);
+    await userEvent.fill(field, "a".repeat(2001));
+    await userEvent.click(screen.getByRole("button", asFile));
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "Nicht angehängt: message.txt. Höchstens 10 Dateien pro Nachricht.",
+      );
+    await expect.element(field).toHaveValue("a".repeat(2001));
+    await expect.element(files).toHaveLength(10);
+  });
+
+  it("offers nothing without the right to send files", async () => {
+    const { screen, field } = await renderComposer(undefined, false);
+    await userEvent.fill(field, "a".repeat(2001));
+    await expect.element(screen.getByText("1 Zeichen zu viel")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", asFile))
+      .not.toBeInTheDocument();
+  });
+
+  const long = "b".repeat(2001);
+  const offer = "Der eingefügte Text ist zu lang für eine Nachricht.";
+  const anyway = { name: "Trotzdem einfügen" };
+
+  /** Pastes `text` into `field`; true when the composer held it back. */
+  function pasteText(field: Element, text: string): boolean {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    const paste = new ClipboardEvent("paste", {
+      clipboardData: data,
+      bubbles: true,
+      cancelable: true,
+    });
+    field.dispatchEvent(paste);
+    return paste.defaultPrevented;
+  }
+
+  it("holds back a paste over the limit and sends it as a text file", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Kommentar");
+    expect(pasteText(field.element(), long)).toBe(true);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    await expect.element(field).toHaveValue("Kommentar");
+
+    await userEvent.click(screen.getByRole("button", asFile));
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    await expect.element(list.getByText("message.txt")).toBeVisible();
+    await expect.element(field).toHaveValue("Kommentar");
+
+    await userEvent.keyboard("{Enter}");
+    expect(sentFiles()).toEqual(["message.txt"]);
+    const [input] = sent.mutate.mock.calls[0]! as [
+      { content: string; files: File[] },
+    ];
+    expect(input.content).toBe("Kommentar");
+    expect(await input.files[0]!.text()).toBe(long);
+  });
+
+  it("inserts the pasted text at the caret on 'Trotzdem einfügen'", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("AB{ArrowLeft}");
+    pasteText(field.element(), long);
+    await userEvent.click(screen.getByRole("button", anyway));
+    await expect.element(field).toHaveValue(`A${long}B`);
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", asFile)).toBeVisible();
+  });
+
+  it("makes one offer at a time: the paste held back, then the draft", async () => {
+    const { screen, field } = await renderComposer();
+    const draft = "a".repeat(2001);
+    await userEvent.fill(field, draft);
+    await expect
+      .element(screen.getByText("Der Text ist zu lang für eine Nachricht."))
+      .toBeVisible();
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", asFile));
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    await expect.element(list.getByText("message.txt")).toBeVisible();
+    await expect.element(field).toHaveValue(draft);
+    await expect
+      .element(screen.getByText("Der Text ist zu lang für eine Nachricht."))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", anyway))
+      .not.toBeInTheDocument();
+  });
+
+  it("leaves the caret after a pasted text with Windows line breaks", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("AB{ArrowLeft}");
+    pasteText(field.element(), "b\r\n".repeat(1500));
+    await userEvent.click(screen.getByRole("button", anyway));
+    await expect.element(field).toHaveValue(`A${"b\n".repeat(1500)}B`);
+    await frames();
+    await userEvent.keyboard("x");
+    await expect.element(field).toHaveValue(`A${"b\n".repeat(1500)}xB`);
+  });
+
+  it("leaves a paste that fits to the field", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hallo ");
+    expect(pasteText(field.element(), "a".repeat(1994))).toBe(false);
+    await frames();
+    expect(screen.getByText(offer).query()).toBeNull();
+  });
+
+  it("drops the offer when another conversation opens", async () => {
+    const { screen, field } = await renderComposer();
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    await open(screen);
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+  });
+
+  it("closes the offer when the draft is edited", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    await userEvent.keyboard("x");
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+    await expect.element(field).toHaveValue("x");
+  });
+
+  it("closes the offer when the draft is sent", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hallo");
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    expect(sent.mutate).toHaveBeenCalledOnce();
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+  });
+
+  it("offers nothing for a clipboard without text over a draft that is too long", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.fill(field, long);
+    expect(pasteText(field.element(), "")).toBe(false);
+    await frames();
+    expect(screen.getByText(offer).query()).toBeNull();
+  });
+
+  it("closes the offer when a message that was not sent comes back", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+    handle.current!.takeBack({
+      id: "a1",
+      channelId: `c${channel}`,
+      stamp: { generation: 0, userId: "u1" },
+      content: "Nochmal",
+      files: [],
+      status: "failed",
+      stage: "bind",
+      uploadedIds: [],
+      controller: new AbortController(),
+    });
+    await expect.element(field).toHaveValue("Nochmal");
+    await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
+  });
+
+  it("leaves a long paste to the field without the right to send files", async () => {
+    const { screen, field } = await renderComposer(undefined, false);
+    await userEvent.click(field);
+    expect(pasteText(field.element(), long)).toBe(false);
+    await frames();
+    expect(screen.getByText(offer).query()).toBeNull();
+  });
+});
+
+describe("composer alt text (GEL-185)", () => {
+  it("saves a picture's alt text and keeps the draft and its files", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Schau");
+    field.element().dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: carrying([picture("foto.png")]),
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    const dialog = screen.getByRole("dialog", { name: "Bild beschreiben" });
+    // A form inside the composer's form: Chromium ends its submit event
+    // there, React never sees it, and the page loads anew. That would also
+    // take the test page away.
+    let reloads = 0;
+    const onNavigate = (event: Event) => {
+      reloads += 1;
+      event.preventDefault();
+    };
+    window.navigation.addEventListener("navigate", onNavigate);
+    try {
+      await userEvent.click(
+        screen.getByRole("button", { name: "Alt-Text hinzufügen: foto.png" }),
+      );
+      await userEvent.fill(
+        dialog.getByRole("textbox", { name: "Alt-Text für foto.png" }),
+        "Ein Hund am Strand",
+      );
+      await userEvent.click(dialog.getByRole("button", { name: "Speichern" }));
+      await vi.waitUntil(() => reloads > 0 || dialog.query() === null);
+    } finally {
+      window.navigation.removeEventListener("navigate", onNavigate);
+    }
+    expect(reloads).toBe(0);
+    expect(sent.mutate).not.toHaveBeenCalled();
+    await expect.element(list.getByText("foto.png")).toBeVisible();
+    await expect.element(field).toHaveValue("Schau");
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Alt-Text bearbeiten: foto.png" }),
+      )
+      .toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Senden" }));
+    expect(sentFiles()).toEqual(["foto.png"]);
+    const [input] = sent.mutate.mock.calls[0]! as [
+      { content: string; files: File[] },
+    ];
+    expect(input.content).toBe("Schau");
+    expect(altTextOf(input.files[0]!)).toBe("Ein Hund am Strand");
   });
 });

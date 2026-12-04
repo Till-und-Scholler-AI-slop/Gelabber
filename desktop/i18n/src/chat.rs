@@ -27,6 +27,8 @@ crate::strings! {
     list_empty = "Noch keine Nachrichten. Schreib die erste." | "No messages yet. Write the first one.";
     list_start_of_dm = "Anfang der Unterhaltung." | "Start of the conversation.";
     list_start_of_channel = "Anfang des Kanals." | "Start of the channel.";
+    list_start_of_voice_chat = "Anfang des Chats dieses Sprachkanals."
+        | "Start of this voice channel’s chat.";
     day_today = "Heute" | "Today";
     day_yesterday = "Gestern" | "Yesterday";
     delete_title_own = "Nachricht löschen?" | "Delete message?";
@@ -59,6 +61,8 @@ crate::strings! {
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     menu_copy_text = "Text kopieren" | "Copy text";
+    menu_copy_link = "Link kopieren" | "Copy link";
+    menu_open_link = "Link öffnen" | "Open link";
     menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
 
     // Composer.
@@ -76,6 +80,7 @@ crate::strings! {
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
     composer_send_gif = "GIF senden" | "Send GIF";
     composer_send = "Senden" | "Send";
+    composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
 
     // Sending.
     send_running = "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden."
@@ -127,6 +132,7 @@ crate::strings! {
     preview_remove = "Vorschauen entfernen" | "Remove previews";
     preview_youtube_title = "YouTube-Video" | "YouTube video";
     preview_play_label = "Video abspielen" | "Play video";
+    preview_play_audio_label = "Audio abspielen" | "Play audio";
 
     // Message text.
     content_show_spoiler_label = "Spoiler anzeigen" | "Show spoiler";
@@ -180,6 +186,9 @@ crate::strings! {
     toast_live = "<b>Live</b> in {voice}" | "<b>Live</b> in {voice}";
     toast_direct_message = "Direktnachricht" | "Direct message";
     toast_channel = "Kanal" | "Channel";
+    // The chat of a voice channel (web voice `chat.*`).
+    voice_chat_title = "Chat" | "Chat";
+    voice_chat_close = "Chat schließen" | "Close chat";
     notify_new_message = "Neue Nachricht" | "New message";
     notify_file = "Datei" | "File";
 
@@ -435,6 +444,14 @@ pub fn attachment_enlarge_label(name: &str) -> String {
     }
 }
 
+/// "Lädt von {host}": where a video or audio link loads from once played.
+pub fn preview_loads_from(host: &str) -> String {
+    match get() {
+        Locale::De => format!("Lädt von {host}"),
+        Locale::En => format!("Loads from {host}"),
+    }
+}
+
 /// "{count} weitere Bilder" on the last tile of a mosaic.
 pub fn attachment_more(count: usize) -> String {
     match get() {
@@ -632,6 +649,13 @@ pub fn context_found_label(name: &str) -> String {
     match get() {
         Locale::De => format!("Gefundene Nachricht von {name}"),
         Locale::En => format!("Found message from {name}"),
+    }
+}
+
+/// "Chat in {voice}": where a message of a voice channel's chat landed.
+pub fn toast_voice_chat(voice: &str) -> String {
+    match get() {
+        Locale::De | Locale::En => format!("Chat in {voice}"),
     }
 }
 

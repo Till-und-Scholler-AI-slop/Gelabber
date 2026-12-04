@@ -10,6 +10,7 @@ use crate::{Locale, get};
 
 crate::strings! {
     title = "Einstellungen" | "Settings";
+    close_label = "Einstellungen schließen" | "Close settings";
 
     group_konto = "Konto" | "Account";
     group_app = "App" | "App";
@@ -43,6 +44,9 @@ crate::strings! {
         | "What closing the window does.";
     /// The desktop app's "App" area with updates but no tray.
     area_app_description_updates = "Updates dieser App." | "Updates for this app.";
+    area_about_label = "Über" | "About";
+    area_about_description = "Version, Instanz und rechtliche Seiten."
+        | "Version, instance and legal pages.";
     /// While the instance takes feedback (#542).
     area_feedback_label = "Feedback" | "Feedback";
     area_feedback_description = "Was du geschickt hast und die Antworten darauf."
@@ -151,6 +155,9 @@ crate::strings! {
     media_output_live_sound_hint = "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus."
         | "Live audio has its own volume. Deafen turns it off too.";
     media_output_mute_live_sound = "Live-Ton stummschalten" | "Mute Live audio";
+    media_output_live_float = "Live auf anderen Seiten" | "Live on other pages";
+    media_output_live_float_hint = "Ein Live, dem du zuschaust, bleibt in einer Ecke sichtbar, während du woanders liest und schreibst."
+        | "A Live you watch stays in view in a corner while you read and write elsewhere.";
     media_output_call_sounds = "Signaltöne" | "Call sounds";
     media_output_call_sounds_hint = "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live."
         | "Sounds for join, leave, mute, deafen, camera and Live.";
@@ -273,6 +280,27 @@ crate::strings! {
         | "A running call goes on. Quit from the icon in the notification area.";
     app_setting_failed = "Die Einstellung konnte nicht gespeichert werden."
         | "The setting could not be saved.";
+
+    // Über (GEL-197).
+    about_app_title = "Diese App" | "This app";
+    about_app_version = "Version" | "Version";
+    about_app_platform = "Plattform" | "Platform";
+    about_app_desktop = "Desktop" | "Desktop";
+    about_app_channel = "Updates" | "Updates";
+    about_app_channel_setup = "In der App (Windows-Installer)" | "In the app (Windows installer)";
+    about_app_channel_pacman = "pacman (Paket gelabber-desktop)" | "pacman (package gelabber-desktop)";
+    about_app_channel_manual = "Manuell (Release-Seite)" | "Manual (release page)";
+    about_app_copy = "Version kopieren" | "Copy version";
+    about_app_copy_failed = "Kopieren nicht möglich." | "Could not copy.";
+    about_app_release_notes = "Versionshinweise" | "Release notes";
+    about_instance_title = "Instanz" | "Instance";
+    about_instance_address = "Adresse" | "Address";
+    about_legal_none = "Diese Instanz hat kein Impressum, keine Datenschutzerklärung und keine Nutzungsbedingungen veröffentlicht."
+        | "This instance has published no imprint, privacy policy or terms.";
+    about_licences_title = "Lizenzen Dritter" | "Third-party licences";
+    about_licences_hint = "Die Lizenzhinweise dieser Version (THIRD-PARTY-NOTICES.txt) auf GitHub."
+        | "This version's notices (THIRD-PARTY-NOTICES.txt) on GitHub.";
+    about_licences_open = "Öffnen" | "Open";
 
     // Sicherheit → Anmeldung (#518): the password and one row per provider.
     security_sign_in_title = "Anmeldung" | "Sign-in";

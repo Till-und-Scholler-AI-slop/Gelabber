@@ -4,7 +4,9 @@
 //!
 //! Any member may create an invite (that is how communities grow); listing
 //! and revoking the server's invites needs `manage_server`, except that the
-//! creator may always revoke their own.
+//! creator may always revoke their own. Every member may list their own
+//! links that still work, so a dialog can offer one again instead of
+//! making another.
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -37,6 +39,7 @@ pub fn router() -> Router<AppState> {
             "/api/servers/{id}/invites",
             get(list_invites).post(create_invite),
         )
+        .route("/api/servers/{id}/invites/mine", get(list_own_invites))
         .route(
             "/api/invites/{code}",
             get(preview_invite).delete(revoke_invite),
@@ -72,6 +75,16 @@ pub struct Invite {
     pub expires_at: Option<DateTime<Utc>>,
     pub max_uses: Option<i32>,
     pub uses: i32,
+}
+
+/// An invite as the API answers it: the row and who made it.
+#[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
+pub struct InviteView {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub invite: Invite,
+    pub creator_name: String,
+    pub creator_avatar_url: Option<String>,
 }
 
 impl Invite {
@@ -111,24 +124,51 @@ async fn list_invites(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
-) -> Result<Json<Vec<Invite>>, ApiError> {
+) -> Result<Json<Vec<InviteView>>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
     member.require(Permission::ManageServer)?;
+    Ok(Json(usable_invites(&state.db, server_id, None).await?))
+}
 
+/// The caller's own links that still work, newest first. Any member: the
+/// invite dialog offers one of them again instead of making a new link.
+async fn list_own_invites(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+) -> Result<Json<Vec<InviteView>>, ApiError> {
+    membership::load(&state.db, server_id, user.id).await?;
+    Ok(Json(
+        usable_invites(&state.db, server_id, Some(user.id)).await?,
+    ))
+}
+
+/// The server's links that can still be redeemed, newest first; only those
+/// of `creator` when given. The creator comes from `users`, not from the
+/// members: one who left the server still has a name.
+async fn usable_invites(
+    db: &PgPool,
+    server_id: Uuid,
+    creator: Option<Uuid>,
+) -> Result<Vec<InviteView>, ApiError> {
     // Same liveness rule as `Invite::is_usable`: a link nobody can redeem
     // any more (expired or used up) is not "active" and must not be copied
-    // out of the settings page.
-    let invites = sqlx::query_as::<_, Invite>(
-        "SELECT code, server_id, created_by, created_at, expires_at, max_uses, uses FROM invites \
-         WHERE server_id = $1 \
-           AND (expires_at IS NULL OR expires_at > now()) \
-           AND (max_uses IS NULL OR uses < max_uses) \
-         ORDER BY created_at DESC, code",
+    // out of the settings page or offered again.
+    let invites = sqlx::query_as::<_, InviteView>(
+        "SELECT i.code, i.server_id, i.created_by, i.created_at, i.expires_at, i.max_uses, \
+                i.uses, u.name AS creator_name, u.avatar_url AS creator_avatar_url \
+         FROM invites i JOIN users u ON u.id = i.created_by \
+         WHERE i.server_id = $1 \
+           AND ($2::uuid IS NULL OR i.created_by = $2) \
+           AND (i.expires_at IS NULL OR i.expires_at > now()) \
+           AND (i.max_uses IS NULL OR i.uses < i.max_uses) \
+         ORDER BY i.created_at DESC, i.code",
     )
     .bind(server_id)
-    .fetch_all(&state.db)
+    .bind(creator)
+    .fetch_all(db)
     .await?;
-    Ok(Json(invites))
+    Ok(invites)
 }
 
 async fn create_invite(
@@ -167,7 +207,12 @@ async fn create_invite(
         .await?;
         if let Some(invite) = inserted {
             info!(server_id = %server_id, user_id = %user.id, "invite created");
-            return Ok((StatusCode::CREATED, Json(invite)).into_response());
+            let view = InviteView {
+                invite,
+                creator_name: user.name,
+                creator_avatar_url: user.avatar_url,
+            };
+            return Ok((StatusCode::CREATED, Json(view)).into_response());
         }
     }
     Err(ApiError::Internal(

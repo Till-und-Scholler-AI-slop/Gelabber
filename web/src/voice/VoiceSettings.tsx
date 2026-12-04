@@ -230,6 +230,15 @@ export function MediaSettingsForm({
               }
             />
           </SettingRow>
+          <SettingRow label={t("output.liveFloat")} htmlFor="live-float">
+            <SwitchLine
+              id="live-float"
+              checked={settings.liveFloat}
+              onChange={(liveFloat) => settings.patch({ liveFloat })}
+            >
+              {t("output.liveFloatHint")}
+            </SwitchLine>
+          </SettingRow>
           <SettingRow label={t("output.callSounds")} htmlFor="call-sounds">
             <SwitchLine
               id="call-sounds"

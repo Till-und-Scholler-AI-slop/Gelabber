@@ -27,8 +27,8 @@ pub mod protocol;
 mod signal;
 
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{RawQuery, State};
 use axum::http::HeaderMap;
 use axum::http::header::{HOST, ORIGIN};
 use axum::response::{IntoResponse, Response};
@@ -55,11 +55,14 @@ pub fn router() -> Router<AppState> {
 }
 
 /// `GET /ws`. The app adds `?caps=dnd`, which servers before v0.14.1 need
-/// to send the presence status `d` (#590); every socket hears it now.
+/// to send the presence status `d` (#590); every socket hears it now. With
+/// `vc` among them it also takes the messages and typing of voice channels
+/// ([`crate::client_version::knows_voice_chat`]).
 async fn upgrade(
     State(state): State<AppState>,
     session: CurrentSession,
     headers: HeaderMap,
+    RawQuery(query): RawQuery,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     if !origin_allowed(&headers, state.cookie_secure) {
@@ -95,11 +98,19 @@ async fn upgrade(
         tracing::warn!(user_id = %session.user.id, "refused WebSocket upgrade: socket limit");
         return Err(ApiError::RateLimited { retry_after: 5 });
     };
+    let asked = query.as_deref().is_some_and(|query| {
+        query
+            .split('&')
+            .filter_map(|pair| pair.strip_prefix("caps="))
+            .flat_map(|caps| caps.split(','))
+            .any(|cap| cap == "vc")
+    });
+    let voice_chat = crate::client_version::knows_voice_chat(&headers, asked);
     Ok(ws
         .max_message_size(conn::MAX_CLIENT_BYTES)
         .max_frame_size(conn::MAX_CLIENT_BYTES)
         .on_upgrade(move |socket| async move {
-            conn::run(socket, state, session).await;
+            conn::run(socket, state, session, voice_chat).await;
             drop(slot);
         }))
 }

@@ -928,6 +928,7 @@ char* gm_audio_levels(gm_engine* engine)
 		const auto levels  = engine->dsp->Levels();
 		const auto playout = engine->capture->Playout().Levels();
 		return dupString(json{ { "input", levels.raw },
+		                       { "inputDb", levels.rawDb },
 		                       { "processed", levels.processed },
 		                       { "clipping", levels.clipping },
 		                       { "denoised", levels.denoised },

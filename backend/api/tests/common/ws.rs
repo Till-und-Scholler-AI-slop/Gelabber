@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::header::{COOKIE, ORIGIN};
+use tokio_tungstenite::tungstenite::http::header::{COOKIE, ORIGIN, USER_AGENT};
 
 use super::{Client, SESSION};
 
@@ -33,6 +33,14 @@ pub async fn connect(addr: SocketAddr, client: &Client) -> Ws {
     connect_to(addr, "/ws", Some(&client.jar[SESSION]), None).await
 }
 
+/// `client`'s socket on `path`, as the desktop app of `version` opens it
+/// (`Gelabber-Desktop/<version> (linux)`).
+#[allow(dead_code)]
+pub async fn connect_app(addr: SocketAddr, path: &str, client: &Client, version: &str) -> Ws {
+    let agent = format!("Gelabber-Desktop/{version} (linux)");
+    connect_with(addr, path, Some(&client.jar[SESSION]), None, Some(&agent)).await
+}
+
 /// A socket on `path` (`/ws?caps=dnd`, say) with the session cookie and
 /// `Origin` header given, if any. Panics unless the upgrade succeeds.
 pub async fn connect_to(
@@ -41,9 +49,24 @@ pub async fn connect_to(
     session: Option<&str>,
     origin: Option<&str>,
 ) -> Ws {
+    connect_with(addr, path, session, origin, None).await
+}
+
+async fn connect_with(
+    addr: SocketAddr,
+    path: &str,
+    session: Option<&str>,
+    origin: Option<&str>,
+    agent: Option<&str>,
+) -> Ws {
     let mut request = format!("ws://{addr}{path}")
         .into_client_request()
         .expect("ws request");
+    if let Some(agent) = agent {
+        request
+            .headers_mut()
+            .insert(USER_AGENT, agent.parse().expect("user agent header"));
+    }
     if let Some(session) = session {
         request.headers_mut().insert(
             COOKIE,

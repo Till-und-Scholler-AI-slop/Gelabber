@@ -154,6 +154,9 @@ pub struct Nav {
     back: Vec<Location>,
     /// Entries left by going back, for Alt+→ and the mouse's forward button.
     forward: Vec<Location>,
+    /// How many entries of `back` are from before a sign-in page that was
+    /// replaced in place: maybe another account's.
+    before_sign_in: usize,
     changed: bool,
 }
 
@@ -163,6 +166,7 @@ impl Nav {
             current: Location::parse(href),
             back: Vec::new(),
             forward: Vec::new(),
+            before_sign_in: 0,
             changed: true,
         }
     }
@@ -193,6 +197,9 @@ impl Nav {
     pub fn replace(&mut self, href: &str) {
         let next = Location::parse(href);
         if next != self.current {
+            if !is_workspace(&self.current.route) {
+                self.before_sign_in = self.back.len();
+            }
             self.current = next;
             self.changed = true;
         }
@@ -202,6 +209,7 @@ impl Nav {
     pub fn back(&mut self) -> bool {
         match self.back.pop() {
             Some(previous) => {
+                self.before_sign_in = self.before_sign_in.min(self.back.len());
                 self.forward
                     .push(std::mem::replace(&mut self.current, previous));
                 self.changed = true;
@@ -225,6 +233,30 @@ impl Nav {
 
     pub fn can_go_back(&self) -> bool {
         !self.back.is_empty()
+    }
+
+    /// Where settings were opened from: the newest way back that is not a
+    /// settings page, if it is a place of the workspace and no older than
+    /// the sign-in.
+    pub fn settings_origin(&self) -> Option<String> {
+        self.back[self.before_sign_in..]
+            .iter()
+            .rev()
+            .find(|l| !matches!(l.route, Route::Settings(_) | Route::ServerSettings(_)))
+            .filter(|l| {
+                matches!(
+                    l.route,
+                    Route::Server(_)
+                        | Route::Channel(_, _)
+                        | Route::Dms
+                        | Route::Friends
+                        | Route::DmRequests
+                        | Route::Dm(_)
+                        | Route::Discover(_)
+                        | Route::Operator(_)
+                )
+            })
+            .map(Location::href)
     }
 
     /// True once after every change; screens reset their state on it.
@@ -984,6 +1016,62 @@ mod tests {
         assert!(!nav.forward());
     }
 
+    const PLACE: &str = "00000000-0000-0000-0000-0000000000a1";
+    const ROOM: &str = "00000000-0000-0000-0000-0000000000b1";
+
+    #[test]
+    fn settings_return_to_the_place_they_were_opened_from() {
+        let channel = format!("/s/{PLACE}/c/{ROOM}");
+        let mut nav = Nav::new(&channel);
+        nav.navigate("/settings/audio");
+        nav.navigate("/settings/video");
+        nav.replace("/settings/darstellung");
+        assert_eq!(nav.settings_origin(), Some(channel));
+        let dm = format!("/d/{ROOM}");
+        nav.navigate(&dm);
+        nav.navigate(&format!("/s/{PLACE}/settings"));
+        assert_eq!(nav.settings_origin(), Some(dm));
+        // The search is part of the place.
+        let mut nav = Nav::new("/discover?q=rust");
+        nav.navigate("/settings");
+        assert_eq!(nav.settings_origin().as_deref(), Some("/discover?q=rust"));
+    }
+
+    #[test]
+    fn a_settings_page_opened_first_has_no_origin() {
+        assert_eq!(Nav::new("/settings/audio").settings_origin(), None);
+    }
+
+    /// After a sign-in, the place before it may be another account's.
+    #[test]
+    fn the_login_page_is_no_origin() {
+        let mut nav = Nav::new(&format!("/s/{PLACE}/c/{ROOM}"));
+        nav.navigate("/login");
+        nav.navigate("/settings/konto");
+        assert_eq!(nav.settings_origin(), None);
+    }
+
+    /// A session that ends on a settings page puts the sign-in page in its
+    /// place (`guard`), and signing in puts the settings page back.
+    #[test]
+    fn a_sign_in_in_place_of_settings_leaves_no_origin() {
+        let channel = format!("/s/{PLACE}/c/{ROOM}");
+        let mut nav = Nav::new(&channel);
+        nav.navigate("/settings/konto");
+        nav.replace("/login?redirect=/settings/konto");
+        nav.replace("/settings/konto");
+        assert_eq!(nav.settings_origin(), None);
+        // What was opened since counts again.
+        let dm = format!("/d/{ROOM}");
+        nav.navigate(&dm);
+        nav.navigate("/settings/audio");
+        assert_eq!(nav.settings_origin(), Some(dm));
+        // So does the old place once the way back led there.
+        assert!(nav.back() && nav.back() && nav.back());
+        nav.navigate("/settings/audio");
+        assert_eq!(nav.settings_origin(), Some(channel));
+    }
+
     /// A toast in a call sits above the call bar, which keeps taking
     /// clicks while it shows (GEL-480, as the web's toasts keep off the
     /// call dock, #375).
@@ -1035,6 +1123,93 @@ mod tests {
         let button = harness.get_by_label("Verlassen").rect();
         let shown = toast(&harness).expect("the toast");
         assert!(shown.bottom() < button.top(), "{shown:?} over {button:?}");
+    }
+
+    /// The shell keeps a Live in view off the call's page (GEL-147): on a
+    /// text channel's page the floating view shows it, "Zurück zum Anruf"
+    /// opens the call's page, and there the stage has the pictures and the
+    /// view is gone.
+    #[test]
+    fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
+        use egui_kittest::kittest::Queryable;
+        use gelabber_call::{CallState, CallStatus, Participant, VideoKey};
+        use testkit::{
+            ALLGEMEIN, FakeApi, HOME, LENA, click, launcher, wait_for, wait_for_path, wait_until,
+            workspace,
+        };
+        const VIEW: &str = "Live in der schwebenden Ansicht";
+        // The voice channel Wohnzimmer of the fixture.
+        const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-floating-live");
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/");
+        wait_for(
+            &mut harness,
+            "the shell and its server's voice topic",
+            |h| {
+                h.query_all_by_label("Wohnzimmer").next().is_some()
+                    && api.gateway.subscribed(HOME, None)
+            },
+        );
+        // Lena is in Wohnzimmer and watches another member's Live there.
+        let lena: uuid::Uuid = LENA.parse().unwrap();
+        let other = uuid::Uuid::from_u128(0x38);
+        api.gateway.push(
+            serde_json::json!({"op": "sig", "t": "r", "s": HOME, "snap": [
+                {"u": LENA, "c": SOFA},
+                {"u": other, "c": SOFA, "s": true},
+            ]}),
+        );
+        wait_until(&mut harness, "the other member's seat", |h| {
+            let app = h.state_mut().app().expect("app");
+            app.client().with_state(|s| {
+                s.voice_occupants(HOME.parse().unwrap(), SOFA.parse().unwrap())
+                    .len()
+                    == 2
+            })
+        });
+        let app = harness.state_mut().app().expect("app");
+        app.navigate(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        app.call().set_state(CallState {
+            status: CallStatus::Connected,
+            server: Some(HOME.parse().unwrap()),
+            channel: Some(SOFA.parse().unwrap()),
+            participants: vec![
+                Participant {
+                    user: lena,
+                    me: true,
+                    ..Participant::default()
+                },
+                Participant {
+                    user: other,
+                    live: Some(VideoKey::live(other)),
+                    watching: true,
+                    ..Participant::default()
+                },
+            ],
+            ..CallState::default()
+        });
+        wait_for(&mut harness, "the view on a text channel's page", |h| {
+            h.query_by_label(VIEW).is_some()
+        });
+        let view = harness.get_by_label(VIEW).rect();
+        let live = harness
+            .query_all(
+                egui_kittest::kittest::By::new()
+                    .predicate(|n| n.label().is_some_and(|l| l.ends_with(" — Live"))),
+            )
+            .map(|n| n.rect())
+            .find(|r| view.contains_rect(*r));
+        assert!(live.is_some(), "the watched Live in {view:?}");
+
+        click(&mut harness, "Zurück zum Anruf");
+        wait_for_path(&mut harness, &format!("/s/{HOME}/c/{SOFA}"));
+        // The stage's view switcher shows that the call's page drew its
+        // pictures; the view is gone there.
+        wait_for(&mut harness, "the stage on the call's page", |h| {
+            h.query_by_label("Kino").is_some() && h.query_by_label(VIEW).is_none()
+        });
     }
 
     /// A call goes on outside the workspace, and its bar with it, as the

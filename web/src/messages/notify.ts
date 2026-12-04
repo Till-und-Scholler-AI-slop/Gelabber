@@ -68,6 +68,46 @@ export function messageNotificationDecision(input: {
   };
 }
 
+/**
+ * Whether the message cue plays at once, with no system notification
+ * (GEL-201). Only while the window is in front. Another window of the
+ * account, in the background, may show the notification of the same
+ * message and want the cue too: the windows take turns, so one plays it
+ * (`oneCue` in pwa/notifications.ts).
+ *  - A direct message or a mention in another conversation sounds with its
+ *    popup, unless another client of the account announces it
+ *    (`announcedElsewhere` in pwa/notifiers.ts) and plays the cue itself.
+ *  - The conversation being read sounds only with its own switch on.
+ */
+export function messageSoundInFront(input: {
+  /** The popup shows (`messageNotificationDecision`). */
+  toast: boolean;
+  hidden: boolean;
+  /** The window has the keyboard focus. Absent counts as focused. */
+  focused?: boolean;
+  type: "c" | "e" | "d";
+  own: boolean;
+  dm: boolean;
+  mentioned: boolean;
+  channelId: string;
+  viewingChannelId: string | undefined;
+  /** The switch "Ton für die geöffnete Unterhaltung". */
+  openConversationSound: boolean;
+  announcedElsewhere: boolean;
+  /** Since the message was created, on the server clock. Absent is live. */
+  ageMs?: number;
+  doNotDisturb?: boolean;
+}): boolean {
+  if (input.doNotDisturb || input.type !== "c" || input.own) return false;
+  if (input.hidden || input.focused === false) return false;
+  if (input.ageMs !== undefined && input.ageMs >= LIVE_MESSAGE_MS) return false;
+  if (input.viewingChannelId === input.channelId)
+    return input.openConversationSound;
+  return (
+    input.toast && (input.dm || input.mentioned) && !input.announcedElsewhere
+  );
+}
+
 /** Where a tap on a message notification leads, as the router spells it. */
 export function conversationPath(
   dm: boolean,
@@ -100,12 +140,22 @@ export type NotificationPermissionState =
  */
 export function notificationPermissionText(
   state: NotificationPermissionState,
-  device: { secure: boolean; ios: boolean; standalone: boolean },
+  device: {
+    secure: boolean;
+    ios: boolean;
+    standalone: boolean;
+    /** A phone or tablet: a blocked state says how to lift it there. */
+    mobile?: boolean;
+  },
 ): string {
   if (state === "granted") return translate(chat, "permission.granted");
   if (state === "default") return translate(chat, "permission.default");
   if (!device.secure) return translate(chat, "permission.insecure");
-  if (state === "denied") return translate(chat, "permission.denied");
+  if (state === "denied")
+    return translate(
+      chat,
+      device.mobile ? "permission.deniedPhone" : "permission.denied",
+    );
   if (device.ios && !device.standalone)
     return translate(chat, "permission.iosBrowser");
   return translate(chat, "permission.unsupported");

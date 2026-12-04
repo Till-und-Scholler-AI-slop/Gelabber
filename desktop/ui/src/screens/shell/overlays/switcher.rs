@@ -12,7 +12,7 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::initials::{tile_initials, tile_tone};
 use crate::route::Route;
-use crate::screens::shell::{channel_sidebar, state};
+use crate::screens::shell::{channel_sidebar, common, state};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Modal, hairline_h};
@@ -46,68 +46,81 @@ struct Entry {
     target: Target,
     badge: Badge,
     avatar: Option<String>,
+    /// A DM's other person: the presence the DM list shows (GEL-164).
+    presence: Option<gelabber_client::PresenceStatus>,
 }
 
 /// `switchEntries`: DMs, then per server its channels and the server; the
 /// conversation open now is left out.
 fn entries(app: &AppCtx, current: Option<Uuid>) -> (Vec<Entry>, Vec<Uuid>) {
     let now = chrono::Utc::now();
-    app.client.with_state(|s| {
-        let mut out = Vec::new();
-        for dm in &s.dms {
-            if Some(dm.id) == current {
-                continue;
-            }
-            out.push(Entry {
-                kind: Kind::Dm,
-                label: dm.peer.name.clone(),
-                detail: shell::switcher_dm_detail().into(),
-                target: Target::Dm(dm.id),
-                badge: s.channel_badge(dm.id, now),
-                avatar: dm.peer.avatar_url.clone(),
-            });
+    app.client.with_state(|s| entries_of(s, current, now))
+}
+
+/// [`entries`] from the client's state; also the servers whose details
+/// are missing.
+fn entries_of(
+    s: &gelabber_client::State,
+    current: Option<Uuid>,
+    now: gelabber_client::Timestamp,
+) -> (Vec<Entry>, Vec<Uuid>) {
+    let mut out = Vec::new();
+    for dm in &s.dms {
+        if Some(dm.id) == current {
+            continue;
         }
-        let mut missing = Vec::new();
-        for server in &s.servers {
-            let mut total = Badge::default();
-            match s.detail(server.id) {
-                Some(detail) => {
-                    for id in channel_sidebar::channel_order(detail) {
-                        let Some(ch) = detail.channels.iter().find(|c| c.id == id) else {
-                            continue;
-                        };
-                        let badge = s.channel_badge(id, now);
-                        total = total + badge;
-                        if Some(id) == current {
-                            continue;
-                        }
-                        out.push(Entry {
-                            kind: if ch.kind == ChannelKind::Voice {
-                                Kind::Voice
-                            } else {
-                                Kind::Text
-                            },
-                            label: ch.name.clone(),
-                            detail: server.name.clone(),
-                            target: Target::Channel(server.id, id),
-                            badge,
-                            avatar: None,
-                        });
+        out.push(Entry {
+            kind: Kind::Dm,
+            label: dm.peer.name.clone(),
+            detail: shell::switcher_dm_detail().into(),
+            target: Target::Dm(dm.id),
+            badge: s.channel_badge(dm.id, now),
+            avatar: dm.peer.avatar_url.clone(),
+            presence: Some(s.presence_of(dm.id, dm.peer.id)),
+        });
+    }
+    let mut missing = Vec::new();
+    for server in &s.servers {
+        let mut total = Badge::default();
+        match s.detail(server.id) {
+            Some(detail) => {
+                for id in channel_sidebar::channel_order(detail) {
+                    let Some(ch) = detail.channels.iter().find(|c| c.id == id) else {
+                        continue;
+                    };
+                    let badge = s.channel_badge(id, now);
+                    total = total + badge;
+                    if Some(id) == current {
+                        continue;
                     }
+                    out.push(Entry {
+                        kind: if ch.kind == ChannelKind::Voice {
+                            Kind::Voice
+                        } else {
+                            Kind::Text
+                        },
+                        label: ch.name.clone(),
+                        detail: server.name.clone(),
+                        target: Target::Channel(server.id, id),
+                        badge,
+                        avatar: None,
+                        presence: None,
+                    });
                 }
-                None => missing.push(server.id),
             }
-            out.push(Entry {
-                kind: Kind::Server,
-                label: server.name.clone(),
-                detail: shell::switcher_server_detail().into(),
-                target: Target::Server(server.id),
-                badge: total,
-                avatar: server.icon_url.clone(),
-            });
+            None => missing.push(server.id),
         }
-        (out, missing)
-    })
+        out.push(Entry {
+            kind: Kind::Server,
+            label: server.name.clone(),
+            detail: shell::switcher_server_detail().into(),
+            target: Target::Server(server.id),
+            badge: total,
+            avatar: server.icon_url.clone(),
+            presence: None,
+        });
+    }
+    (out, missing)
 }
 
 fn unread_rank(b: Badge) -> u8 {
@@ -136,6 +149,36 @@ fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
     scored.into_iter().take(50).map(|(_, _, e)| e).collect()
 }
 
+/// An entry's row in the picker: a person's picture carries their presence
+/// (GEL-164).
+fn row_of(e: &Entry, theme: &Theme) -> Row {
+    Row {
+        label: if e.kind == Kind::Text {
+            format!("#{}", e.label)
+        } else {
+            e.label.clone()
+        },
+        detail: Some(e.detail.clone()),
+        icon: match (e.kind, e.target) {
+            (Kind::Dm, _) => RowIcon::Avatar {
+                name: e.label.clone(),
+                url: e.avatar.clone(),
+                presence: e.presence.map(common::presence),
+            },
+            (Kind::Server, Target::Server(id)) => RowIcon::Tile {
+                initials: tile_initials(&e.label),
+                tint: theme.tile(tile_tone(&id.to_string())),
+                url: e.avatar.clone(),
+            },
+            (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
+            _ => RowIcon::Glyph(Icon::Hash),
+        },
+        // A voice channel's badge is that of its chat (GEL-211), as its
+        // row in the channel list shows it.
+        badge: e.badge,
+    }
+}
+
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     let ctx = ui.ctx().clone();
     let current = match app.nav.route() {
@@ -151,36 +194,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     }
     let ranked = rank(all, &s.picker.query);
     let theme = Theme::of(&ctx);
-    let rows: Vec<Row> = ranked
-        .iter()
-        .map(|e| Row {
-            label: if e.kind == Kind::Text {
-                format!("#{}", e.label)
-            } else {
-                e.label.clone()
-            },
-            detail: Some(e.detail.clone()),
-            icon: match (e.kind, e.target) {
-                (Kind::Dm, _) => RowIcon::Avatar {
-                    name: e.label.clone(),
-                    url: e.avatar.clone(),
-                },
-                (Kind::Server, Target::Server(id)) => RowIcon::Tile {
-                    initials: tile_initials(&e.label),
-                    tint: theme.tile(tile_tone(&id.to_string())),
-                    url: e.avatar.clone(),
-                },
-                (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
-                _ => RowIcon::Glyph(Icon::Hash),
-            },
-            // Voice rooms carry no unread mark.
-            badge: if e.kind == Kind::Voice {
-                Badge::default()
-            } else {
-                e.badge
-            },
-        })
-        .collect();
+    let rows: Vec<Row> = ranked.iter().map(|e| row_of(e, &theme)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
     let mut picked = None;
     let output = Modal::new("quick-switcher", shell::switcher_title()).show(
@@ -252,6 +266,7 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
         voice.push((vec![key.to_owned()], shell::shortcuts_push_to_talk()));
     }
     voice.push((keys(&["K"]), shell::shortcuts_cinema()));
+    voice.push((keys(&["C"]), shell::shortcuts_voice_chat()));
     voice.push((
         keys(&[shell::shortcuts_fullscreen_mute_keys()]),
         shell::shortcuts_fullscreen_mute(),
@@ -395,7 +410,47 @@ mod tests {
             target: Target::Dm(Uuid::nil()),
             badge: Badge { count, dot },
             avatar: None,
+            presence: None,
         }
+    }
+
+    /// A person's row carries the presence their DM shows (GEL-164); channels
+    /// carry none.
+    #[test]
+    fn a_person_carries_their_presence_into_the_row() {
+        use crate::widgets::Presence;
+        use gelabber_client::PresenceStatus;
+        let dm: Uuid = "00000000-0000-4000-8000-0000000000d1".parse().unwrap();
+        let peer: Uuid = "00000000-0000-4000-8000-00000000007c".parse().unwrap();
+        let mut s = gelabber_client::State::default();
+        s.dms.push(
+            serde_json::from_value(serde_json::json!({
+                "id": dm, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "peer": {"id": peer, "name": "Jonas", "avatar_url": null}
+            }))
+            .unwrap(),
+        );
+        let now = chrono::Utc::now();
+        let theme = Theme::dark();
+        let shown = |s: &gelabber_client::State| {
+            let (entries, _) = entries_of(s, None, now);
+            assert_eq!(entries.len(), 1);
+            match row_of(&entries[0], &theme).icon {
+                RowIcon::Avatar { presence, .. } => presence,
+                _ => panic!("a person's row shows their picture"),
+            }
+        };
+        assert_eq!(shown(&s), Some(Presence::Offline));
+        s.apply_presence(dm, Some(peer), Some(PresenceStatus::Idle), None);
+        assert_eq!(shown(&s), Some(Presence::Away));
+        s.apply_presence(dm, Some(peer), Some(PresenceStatus::Dnd), None);
+        assert_eq!(shown(&s), Some(Presence::Dnd));
+        // The open conversation is left out.
+        assert!(entries_of(&s, Some(dm), now).0.is_empty());
+        assert!(matches!(
+            row_of(&entry("allgemein", 0, false), &theme).icon,
+            RowIcon::Glyph(_)
+        ));
     }
 
     /// The sheet lists what the keys do: the call's in their own group,
@@ -411,7 +466,13 @@ mod tests {
         let voice: Vec<String> = groups[1].1.iter().map(|(k, _)| k.join("+")).collect();
         assert_eq!(
             voice,
-            ["Strg+Umschalt+M", "Strg+Umschalt+D", "K", "M / Leertaste"]
+            [
+                "Strg+Umschalt+M",
+                "Strg+Umschalt+D",
+                "K",
+                "C",
+                "M / Leertaste"
+            ]
         );
         assert!(
             groups[0]
@@ -492,5 +553,29 @@ mod tests {
             "s",
         );
         assert_eq!(ranked[0].label, "spiele");
+    }
+
+    /// A voice channel's entry shows what is unread in its chat (GEL-211),
+    /// as its row in the channel list does.
+    #[test]
+    fn a_voice_channel_shows_its_chats_unread() {
+        let theme = Theme::dark();
+        for badge in [
+            Badge {
+                count: 0,
+                dot: true,
+            },
+            Badge {
+                count: 2,
+                dot: true,
+            },
+        ] {
+            let voice = Entry {
+                kind: Kind::Voice,
+                ..entry("wohnzimmer", badge.count, badge.dot)
+            };
+            let row = row_of(&voice, &theme);
+            assert_eq!((row.badge.count, row.badge.dot), (badge.count, badge.dot));
+        }
     }
 }

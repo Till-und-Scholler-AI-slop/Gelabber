@@ -352,7 +352,7 @@ mod tests {
                 "Wohnzimmer",
                 "Server hinzufügen",
                 "Wohnzimmer",
-                "Einladen",
+                "Leute einladen",
                 "Übersicht",
                 "allgemein",
                 "Lena"

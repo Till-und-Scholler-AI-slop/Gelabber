@@ -16,11 +16,14 @@ import {
 import { useServerDetails, useServers } from "../servers/queries.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { usePushToTalkKeyName } from "../voice/settings.ts";
-import { Avatar } from "./Avatar.tsx";
+import { usePresenceStore } from "../ws/live.ts";
+import type { PresenceStatus } from "../ws/protocol.ts";
 import { HashIcon, SpeakerIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { Picker, type PickerOption } from "./Picker.tsx";
+import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import {
+  entryPresence,
   rankEntries,
   switchEntries,
   type SwitchEntry,
@@ -137,8 +140,29 @@ function SwitcherBody({
 }
 
 function EntryIcon({ entry }: { entry: SwitchEntry }) {
+  const status = usePresenceStore((state) =>
+    entryPresence(state.byServer, entry),
+  );
+  return <SwitchIcon entry={entry} status={status} />;
+}
+
+/** An entry's picture; a person's carries their presence (GEL-164). */
+export function SwitchIcon({
+  entry,
+  status,
+}: {
+  entry: SwitchEntry;
+  status: PresenceStatus | null;
+}) {
   if (entry.kind === "dm")
-    return <Avatar name={entry.label} url={entry.avatar ?? null} decorative />;
+    return (
+      <PresenceAvatar
+        name={entry.label}
+        url={entry.avatar ?? null}
+        status={status ?? "x"}
+        decorative
+      />
+    );
   if (entry.kind === "server" && entry.target.kind === "server")
     return (
       <span
@@ -160,13 +184,14 @@ function EntryIcon({ entry }: { entry: SwitchEntry }) {
   );
 }
 
-function EntryBadge({ entry }: { entry: SwitchEntry }) {
+/** What is unread in an entry; a voice channel's is that of its chat
+ * (GEL-211), as its row in the channel list shows it. */
+export function EntryBadge({ entry }: { entry: SwitchEntry }) {
   const target = entry.target;
   if (target.kind === "server")
     return (
       <UnreadBadge serverId={target.serverId} className="shell-picker-badge" />
     );
-  if (entry.kind === "voice") return null;
   return (
     <UnreadBadge channelId={target.channelId} className="shell-picker-badge" />
   );

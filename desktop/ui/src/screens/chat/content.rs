@@ -169,6 +169,8 @@ pub struct Painted {
     /// All of its selectable text: a click or right click on the text
     /// lands here, not on what lies under it.
     pub text: Option<egui::Response>,
+    /// The address of a link that was right-clicked.
+    pub link_menu: Option<String>,
 }
 
 struct Builder<'a> {
@@ -747,6 +749,7 @@ impl Laid {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
         let mut action = None;
+        let mut link_menu = None;
         let mut text: Option<egui::Response> = None;
         let ppp = ui.ctx().pixels_per_point();
         for (p, part) in self.parts.iter().enumerate() {
@@ -967,6 +970,9 @@ impl Laid {
                                 }
                                 hovered |= response.hovered();
                                 clicked |= response.clicked();
+                                if response.secondary_clicked() {
+                                    link_menu = Some(t.links[index].clone());
+                                }
                             }
                         }
                         if hovered {
@@ -1108,7 +1114,11 @@ impl Laid {
                 None => Tooltip::forget(ui.ctx(), tip),
             }
         }
-        Painted { action, text }
+        Painted {
+            action,
+            text,
+            link_menu,
+        }
     }
 }
 

@@ -8,6 +8,7 @@
 
 import {
   mutationOptions,
+  queryOptions,
   useMutation,
   useQueries,
   useQuery,
@@ -115,6 +116,26 @@ export function useServer(id: string | undefined) {
   });
 }
 
+/**
+ * A server's detail as the cache holds it, fetched only while `fetch`. The
+ * rail names channels and people in its tooltips with it (GEL-173): it
+ * reads a server with a call and otherwise takes what a hover or a visit
+ * loaded, so a long rail does not load every server.
+ */
+export function useServerNames(
+  id: string,
+  fetch: boolean,
+): ServerDetail | undefined {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.detail(userId, generation, id),
+    queryFn: ({ signal }) => remote.getServer(id, signal),
+    enabled: userId.length > 0 && fetch,
+    staleTime: STALE_MS,
+  }).data;
+}
+
 /** The loaded details of several servers (the quick switcher, the people
  * to write to); the ones still loading are left out. */
 export function useServerDetails(ids: readonly string[]): ServerDetail[] {
@@ -159,14 +180,27 @@ export function ensureServer(
   });
 }
 
+/** The server's invite list. Read again each time the section mounts: the
+ * use counts move when someone joins, and no event says so. */
+export function invitesQuery(
+  userId: string,
+  generation: number,
+  serverId: string,
+) {
+  return queryOptions({
+    queryKey: serverKeys.invites(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.listInvites(serverId, signal),
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
 export function useInvites(serverId: string, enabled: boolean) {
   const userId = useUserId();
   const generation = scopeGeneration();
   return useQuery({
-    queryKey: serverKeys.invites(userId, generation, serverId),
-    queryFn: ({ signal }) => remote.listInvites(serverId, signal),
+    ...invitesQuery(userId, generation, serverId),
     enabled: userId.length > 0 && enabled,
-    staleTime: STALE_MS,
   });
 }
 

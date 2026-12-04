@@ -30,3 +30,11 @@ export function inviteExpiry(expiresAt: string | null, now: number): string {
   if (hours < 48) return runsOut(hours, "hour");
   return runsOut(Math.round(hours / 24), "day");
 }
+
+/** "3/∞ benutzt · läuft in 6 Tagen ab" */
+export function inviteLine(
+  invite: Pick<Invite, "uses" | "max_uses" | "expires_at">,
+  now: number,
+): string {
+  return `${inviteUses(invite)} · ${inviteExpiry(invite.expires_at, now)}`;
+}

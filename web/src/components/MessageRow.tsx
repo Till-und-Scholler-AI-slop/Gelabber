@@ -20,18 +20,25 @@ import {
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
-import { setEditDraft, useEditDraft } from "./editDrafts.ts";
+import {
+  setEditDraft,
+  takeEditFocus,
+  useEditDraft,
+  useEditDrafts,
+} from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { isPendingId } from "../messages/queries.ts";
 import { validateContent } from "../messages/rules.ts";
 import type { Gif, Message, Reply } from "../messages/types.ts";
-import { asGif, asReply } from "../messages/types.ts";
+import { asGif, asPreviewList, asReply } from "../messages/types.ts";
+import { hidesLinkText } from "../messages/previews.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { ReactionBar } from "./ReactionBar.tsx";
+import { recordEmojiUse } from "../messages/emojiUsage.ts";
+import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
 import { useReaction } from "./useReaction.ts";
 import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
@@ -40,6 +47,7 @@ import {
   PaperclipIcon,
   PencilIcon,
   ReplyIcon,
+  SmileIcon,
   TrashIcon,
   WarningIcon,
 } from "./Icons.tsx";
@@ -48,6 +56,7 @@ import {
   type MessageActions,
 } from "./MessageActionSheet.tsx";
 import { longPressGesture, swallowNextClick } from "./longPress.ts";
+import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
 import { copyText } from "../servers/clipboard.ts";
@@ -168,7 +177,10 @@ function MessageRowContent({
   /** Whether the editor takes focus when it opens: not when the row comes
    *  back into view with its edit still open. */
   const [editFocus, setEditFocus] = useState(false);
+  /** The same, asked for from outside the row (↑ in the composer). */
+  const focusAsked = useEditDrafts((state) => state.focus === message.id);
   const editInput = useRef<HTMLTextAreaElement>(null);
+  const [editEmoji, setEditEmoji] = useState(false);
   const editSuggestions = useMentionSuggestions(draft, (text, caret) => {
     setDraft(text);
     requestAnimationFrame(() =>
@@ -210,9 +222,35 @@ function MessageRowContent({
       target?.focus({ preventScroll: true });
     }
   }, [editing]);
+  useLayoutEffect(() => {
+    if (editing && editFocus) focusAtEnd(editInput.current);
+  }, [editing, editFocus]);
+  useLayoutEffect(() => {
+    if (!editing || !focusAsked || !takeEditFocus(message.id)) return;
+    // The focus goes to the row afterwards.
+    openedFromEditButton.current = false;
+    editOpener.current = null;
+    focusAtEnd(editInput.current);
+  }, [editing, focusAsked, message.id]);
   const finishEditing = () => {
     restoreEditFocus.current = true;
+    // The next opening says anew whether it takes the keyboard.
+    setEditFocus(false);
+    setEditEmoji(false);
     setDraft(null);
+  };
+  // `keepOpen`: picked with Shift, the picker stays for the next one.
+  const insertEmoji = (emoji: string, keepOpen: boolean) => {
+    if (!keepOpen) setEditEmoji(false);
+    recordEmojiUse(emoji, "insert");
+    const input = editInput.current;
+    const start = input?.selectionStart ?? draft.length;
+    const end = input?.selectionEnd ?? draft.length;
+    setDraft(draft.slice(0, start) + emoji + draft.slice(end));
+    requestAnimationFrame(() => {
+      if (!keepOpen) input?.focus();
+      input?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
   };
 
   const startEdit = () => {
@@ -227,6 +265,7 @@ function MessageRowContent({
         ? active
         : rowRef.current;
     setEditFocus(true);
+    setEditEmoji(false);
     setDraft(fromWire(message.content, members));
   };
   const cancelEdit = finishEditing;
@@ -276,6 +315,12 @@ function MessageRowContent({
   // moderator deletes others' messages from the menu.
   const shiftDelete = useShiftHeld(mine && showDelete) && menu === null;
   const gif = asGif(message.gif);
+  // A message that is only a picture link shows the picture alone, as an
+  // image upload does (GEL-159); the edit form still has the address.
+  const linkOnly = hidesLinkText(
+    message.content,
+    asPreviewList(message.previews),
+  );
   const showEdit = mine && canSend && !pending && !editing && !gif;
   const canReact = canSend && !pending && !editing;
   const canReply = canSend && !pending && !editing;
@@ -462,6 +507,10 @@ function MessageRowContent({
       {t("row.edited")}
     </span>
   ) : null;
+  // A message that is only a picture link hides its text (GEL-159); the
+  // mark that it was edited stays, on a line of its own.
+  const editedAlone =
+    linkOnly && edited ? <div className="lr-message-text">{edited}</div> : null;
   const rowClass = [
     "lr-message-row group flex items-start gap-3",
     continued ? "lr-message-continued" : "",
@@ -477,7 +526,7 @@ function MessageRowContent({
         tabIndex={-1}
         role="article"
         aria-labelledby={whoId}
-        aria-describedby={message.content ? textId : undefined}
+        aria-describedby={message.content && !linkOnly ? textId : undefined}
         className={rowClass}
         data-arrival={arrivedAs}
         {...menuHandlers}
@@ -493,7 +542,7 @@ function MessageRowContent({
           <span id={whoId} className="sr-only">
             {message.author.name}, {when}
           </span>
-          {message.content ? (
+          {message.content && !linkOnly ? (
             <div id={textId} className="lr-message-text">
               <MessageContent
                 content={message.content}
@@ -501,7 +550,9 @@ function MessageRowContent({
               />
               {edited}
             </div>
-          ) : null}
+          ) : (
+            editedAlone
+          )}
           {gif ? <GifMessage gif={gif} /> : null}
           <AttachmentList
             attachments={message.attachments ?? []}
@@ -537,7 +588,9 @@ function MessageRowContent({
       tabIndex={-1}
       role="article"
       aria-labelledby={`${whoId} ${whenId}`}
-      aria-describedby={!editing && message.content ? textId : undefined}
+      aria-describedby={
+        !editing && message.content && !linkOnly ? textId : undefined
+      }
       className={rowClass}
       data-arrival={arrivedAs}
       {...menuHandlers}
@@ -597,13 +650,20 @@ function MessageRowContent({
               }}
               rows={2}
               aria-label={t("row.editLabel")}
-              autoFocus={editFocus}
             />
             {error ? (
               <p className="lr-field-error">{fieldMessage("content", error)}</p>
             ) : null}
             <div className="lr-message-edit-actions">
               <span>{t("row.editHint")}</span>
+              <button
+                type="button"
+                title={t("composer.insertEmoji")}
+                aria-label={t("composer.insertEmoji")}
+                onClick={() => setEditEmoji(true)}
+              >
+                <SmileIcon size={16} />
+              </button>
               <button type="button" onClick={cancelEdit}>
                 {tc("cancel")}
               </button>
@@ -612,7 +672,7 @@ function MessageRowContent({
               </button>
             </div>
           </form>
-        ) : message.content || !gif ? (
+        ) : (message.content || !gif) && !linkOnly ? (
           <div id={textId} className="lr-message-text">
             <MessageContent
               content={message.content}
@@ -620,6 +680,20 @@ function MessageRowContent({
             />
             {edited}
           </div>
+        ) : (
+          !editing && editedAlone
+        )}
+        {/* Outside the form: Enter in the picker's search would submit it
+            and save the half-edited message. */}
+        {editing ? (
+          <Modal
+            open={editEmoji}
+            onClose={() => setEditEmoji(false)}
+            title={t("composer.insertEmoji")}
+            wide
+          >
+            {editEmoji ? <EmojiPickerLoader onSelect={insertEmoji} /> : null}
+          </Modal>
         ) : null}
         {!editing && gif ? <GifMessage gif={gif} /> : null}
         {!editing ? (
@@ -653,6 +727,11 @@ function MessageRowContent({
       {sheet}
     </div>
   );
+}
+
+function focusAtEnd(input: HTMLTextAreaElement | null) {
+  input?.focus();
+  input?.setSelectionRange(input.value.length, input.value.length);
 }
 
 /** In place of the time while a message is on its way or did not arrive. */

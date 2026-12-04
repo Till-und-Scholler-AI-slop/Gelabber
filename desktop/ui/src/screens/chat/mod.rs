@@ -38,6 +38,9 @@ use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::{Button, Modal, Presence};
+/// The composer's text field in a channel (the floating view's tests).
+#[cfg(test)]
+pub(crate) use composer::edit_id as composer_field;
 use composer::{ComposerAction, ComposerInput, ComposerState};
 use content::ContentAction;
 use mentions::Member;
@@ -264,21 +267,53 @@ struct Conversation {
     request: Option<gelabber_client::DirectMessage>,
     /// A DM the user blocks (#565): its bar instead of the composer.
     closed: Option<gelabber_client::DirectMessage>,
+    /// The chat of a voice channel (GEL-211), and whether it stands beside
+    /// the stage (`true`) or in its place.
+    voice_chat: Option<bool>,
 }
 
 /// A server text channel: header and body, drawn into `ui.max_rect()`.
 pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) {
+    server_conversation(ui, app, server, channel, None);
+}
+
+/// The chat of a voice channel (GEL-211, components/VoiceChat.tsx), drawn
+/// into `ui.max_rect()`: beside the stage (`column`) or in its place.
+/// Whether its close button was pressed.
+pub fn voice_chat(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    server: Uuid,
+    channel: Uuid,
+    column: bool,
+) -> bool {
+    server_conversation(ui, app, server, channel, Some(column))
+}
+
+fn server_conversation(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    server: Uuid,
+    channel: Uuid,
+    voice_chat: Option<bool>,
+) -> bool {
     let chat = chat_state(ui.ctx());
     ensure_workspace(app.client, &mut chat.lock());
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
-    // None: the server is not loaded yet; Some(None): no such text channel.
+    let kind = if voice_chat.is_some() {
+        ChannelKind::Voice
+    } else {
+        ChannelKind::Text
+    };
+    // None: the server is not loaded yet; Some(None): no such channel of
+    // that kind.
     let conversation = app.client.with_state(|s| {
         let detail = s.detail(server)?;
         let ch = detail
             .channels
             .iter()
-            .find(|c| c.id == channel && c.kind == ChannelKind::Text);
+            .find(|c| c.id == channel && c.kind == kind);
         let can = |p| detail.server.can(p);
         Some(ch.map(|ch| {
             Conversation {
@@ -286,7 +321,11 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
                 server: Some(server),
                 title: ch.name.clone(),
                 mention: '#',
-                start: Start::Channel(ch.name.clone()),
+                start: if voice_chat.is_some() {
+                    Start::VoiceChat(ch.name.clone())
+                } else {
+                    Start::Channel(ch.name.clone())
+                },
                 can_send: can(Permission::SendMessages),
                 can_send_files: can(Permission::SendFiles),
                 can_moderate: can(Permission::ManageMessages),
@@ -311,6 +350,7 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
                 limited: ch.limited,
                 request: None,
                 closed: None,
+                voice_chat,
             }
         }))
     });
@@ -339,8 +379,9 @@ pub fn channel_page(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) 
                 app.nav.replace(&format!("/s/{server}"));
             }
         }
-        Some(Some(c)) => show_conversation(ui, app, c),
+        Some(Some(c)) => return show_conversation(ui, app, c),
     }
+    false
 }
 
 /// A DM conversation: header and body, drawn into `ui.max_rect()`.
@@ -382,6 +423,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             limited: false,
             request: dm.request.is_some().then(|| dm.clone()),
             closed: dm.blocked.then(|| dm.clone()),
+            voice_chat: None,
         })
     });
     // Each opening fetches the conversation itself (`useDm`), also one the
@@ -446,7 +488,8 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
     }
 }
 
-fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
+/// Whether the close button of a voice channel's chat was pressed.
+fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let page = ui.max_rect();
@@ -513,10 +556,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             avatar: avatar.as_deref(),
             presence: *presence,
         },
-        None => header::Title::Channel {
-            name: &conv.title,
-            voice: false,
-            limited: conv.limited,
+        None => match conv.voice_chat {
+            Some(column) => header::Title::VoiceChat {
+                name: &conv.title,
+                column,
+            },
+            None => header::Title::Channel {
+                name: &conv.title,
+                voice: false,
+                limited: conv.limited,
+            },
         },
     };
     let head = header::show(
@@ -524,7 +573,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         page,
         channel,
         title,
-        conv.server.is_some(),
+        // Beside a voice channel's chat the stage's header has the toggle.
+        conv.server.is_some() && conv.voice_chat.is_none(),
         conv.muted,
         &mut search_state.text,
         app.images,
@@ -536,7 +586,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         chat.requests.push(ChatRequest::Notifications {
             channel,
             server: conv.server,
-            name: if conv.server.is_some() {
+            // A voice channel's notifications are those of its chat.
+            name: if conv.server.is_some() && conv.voice_chat.is_none() {
                 format!("#{}", conv.title)
             } else {
                 conv.title.clone()
@@ -552,7 +603,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
     // Who is live on the server: a pill in the header, on a narrow window
     // a strip under it (ChannelPage.tsx `LiveHint`).
     let mut top = page.top() + header::HEIGHT;
-    if let Some(server) = conv.server {
+    // The stage's header has the pill of a voice channel.
+    if let Some(server) = conv.server.filter(|_| conv.voice_chat.is_none()) {
         let narrow = crate::screens::voice::hint::narrow(ui.ctx());
         if !narrow {
             crate::screens::voice::hint::pill_right(
@@ -586,7 +638,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
     // Composer height first: the list gives way to it.
     let composer_input = ComposerInput {
         channel,
-        placeholder: format!("{}{}", conv.mention, conv.title),
+        // "Nachricht an Lounge": a voice channel has no `#`.
+        placeholder: if conv.voice_chat.is_some() {
+            conv.title.clone()
+        } else {
+            format!("{}{}", conv.mention, conv.title)
+        },
         can_send: conv.can_send,
         can_send_files: conv.can_send_files,
         gifs,
@@ -681,6 +738,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             // A context's rows have no bar.
             quick: &[],
             shift: false,
+            mentionable: &conv.mentionable,
+            keywords: conv.server.is_some() && conv.can_everyone,
         };
         let view = chat.contexts.get_mut(&channel).expect("context state");
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
@@ -729,6 +788,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             fold: conv.server.is_some(),
             quick: &quick,
             shift,
+            mentionable: &conv.mentionable,
+            keywords: conv.server.is_some() && conv.can_everyone,
         };
         list_actions = pane::show(ui, list_rect, &input, pane_state);
     }
@@ -736,6 +797,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
     // Typing bar.
     let typing = client.with_state(|s| s.typing_text(channel, std::time::Instant::now()));
     paint_typing(ui, typing_rect, &typing);
+    // The floating Live ends above it, clear of the toasts under it, and
+    // hands its focus to the composer when it goes (GEL-147).
+    let composer_field =
+        (incoming.is_none() && conv.closed.is_none()).then(|| composer::edit_id(channel));
+    crate::screens::voice::floating::set_floor(ui.ctx(), typing_rect.top(), composer_field);
 
     // Composer.
     let composer_rect = Rect::from_min_max(pos2(page.left(), page.bottom() - composer_h), page.max);
@@ -877,6 +943,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         || chat.composers.get(&channel).is_some_and(|c| c.alt.is_some())
         || chat.composers.get(&channel).is_some_and(|c| c.gif_open)
         || pane_state.picker.is_some()
+        || pane_state.edit_ui.emoji_open
         || pane_state.confirm_delete.is_some()
         || chat.composers.get(&channel).is_some_and(|c| c.emoji_open)
         // A dialog over the page (quick switcher, profile…) owns Esc.
@@ -885,6 +952,31 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
         // call bar's), as Popover.tsx stops the key on the web.
         || crate::widgets::popover::any_open(ui.ctx());
     overlays(ui, app, &conv, chat, me);
+    // Esc in a voice channel's empty composer goes back to the stage
+    // (design review F8): covering it, the chat closes; beside it, the
+    // focus goes to the stage's Chat button. A draft, a file or a reply
+    // keep Esc for the composer.
+    let mut leave = false;
+    if let Some(column) = conv.voice_chat
+        && !overlay_open
+    {
+        let edit_id = egui::Id::unique(("gelabber-composer", channel));
+        let was_in = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
+        let empty = chat.composers.get(&channel).is_none_or(|c| {
+            c.draft.is_empty() && c.files.is_empty() && c.reply.is_none() && c.file_error.is_none()
+        });
+        if was_in
+            && empty
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            if column {
+                let toggle = crate::screens::voice::chat::toggle_id();
+                ui.memory_mut(|m| m.request_focus(toggle));
+            } else {
+                leave = true;
+            }
+        }
+    }
     // Esc nobody else used marks the conversation read; Shift+Esc the server.
     // Not while the search hits are shown, as on the web.
     if !overlay_open && !searching {
@@ -908,11 +1000,18 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) {
             }
         }
     }
+    head.close_clicked || leave
 }
 
 /// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
 /// emptied text is fine while the message keeps files.
-fn edit_error(client: &Client, conv: &Conversation, id: Uuid, draft: &str) -> Option<String> {
+fn edit_error(
+    client: &Client,
+    conv: &Conversation,
+    id: Uuid,
+    draft: &str,
+    picked: &HashMap<String, Uuid>,
+) -> Option<String> {
     let files = client.with_state(|s| {
         s.find_message(id)
             .is_some_and(|m| !m.attachments.is_empty())
@@ -920,7 +1019,7 @@ fn edit_error(client: &Client, conv: &Conversation, id: Uuid, draft: &str) -> Op
     if draft.is_empty() && files {
         return None;
     }
-    let wire = mentions::to_wire(draft, &conv.members, &HashMap::new());
+    let wire = mentions::to_wire(draft, &conv.members, picked);
     composer::validate_content(&wire).map(|code| crate::rules::field_message("content", code))
 }
 
@@ -938,6 +1037,7 @@ fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversation) {
             pane.saving = None;
             if pane.editing.is_none() {
                 pane.start_edit(id, typed);
+                pane.edit_ui.picked = std::mem::take(&mut pane.saving_picked);
             }
         } else if saved {
             pane.saving = None;
@@ -946,7 +1046,7 @@ fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversation) {
     pane.edit_error = pane
         .editing
         .as_ref()
-        .and_then(|(id, draft)| edit_error(client, conv, *id, draft));
+        .and_then(|(id, draft)| edit_error(client, conv, *id, draft, &pane.edit_ui.picked));
 }
 
 /// `jumpTo`: the search closes; a loaded message is scrolled to, one that
@@ -998,12 +1098,13 @@ fn row_action(
                 pane.keys.edit_opened(ui.ctx(), id);
             }
         }
-        RowAction::Menu(id, anchor) => {
+        RowAction::Menu(id, anchor, target) => {
             pane.menu = if pane.menu.is_some_and(|(m, _)| m == id) {
                 None
             } else {
                 Some((id, anchor))
             };
+            pane.menu_target = target;
         }
         // The bar's "Löschen" (Shift on my own message), as the menu's.
         RowAction::Delete(id, skip) => {
@@ -1083,19 +1184,22 @@ fn row_action(
             }
         }
         RowAction::SaveEdit(id) => {
-            let valid = pane
-                .editing
-                .as_ref()
-                .is_some_and(|(_, draft)| edit_error(client, conv, id, draft).is_none());
+            let valid = pane.editing.as_ref().is_some_and(|(_, draft)| {
+                edit_error(client, conv, id, draft, &pane.edit_ui.picked).is_none()
+            });
             if valid && let Some((_, draft)) = pane.editing.take() {
                 pane.keys.edit_closed(id);
-                let wire = mentions::to_wire(&draft, &conv.members, &HashMap::new());
+                let wire = mentions::to_wire(&draft, &conv.members, &pane.edit_ui.picked);
                 let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
                 // Kept until the server has it: turned down, the editor
                 // opens again with what was typed.
                 pane.saving = Some((id, draft, wire.clone(), failures));
+                pane.saving_picked = std::mem::take(&mut pane.edit_ui.picked);
                 client.edit_message(id, &wire);
             }
+        }
+        RowAction::EditEmoji(id) => {
+            pane.edit_ui.emoji_open = pane.editing.as_ref().is_some_and(|(e, _)| *e == id);
         }
         RowAction::CancelEdit => {
             if let Some((id, _)) = pane.editing.take() {
@@ -1211,7 +1315,11 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
     let now_t = ui.input(|i| i.time);
     let pane = chat.panes.entry(channel).or_default();
 
-    // Message menu: quick reactions, reply, edit, copy, delete.
+    // Message menu: quick reactions, what was clicked, reply, edit, copy,
+    // delete.
+    if pane.menu.is_none() {
+        pane.menu_target = Default::default();
+    }
     if let Some((id, anchor)) = pane.menu {
         let message = client.with_state(|s| s.messages(channel).and_then(|h| h.get(id).cloned()));
         let Some(message) = message else {
@@ -1229,6 +1337,14 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
             .filter(|r| r.user_ids.contains(&me))
             .map(|r| r.emoji.clone())
             .collect();
+        let target = pane.menu_target.clone();
+        let entries = menu_entries(
+            &target,
+            conv.can_send,
+            can_edit,
+            !message.content.is_empty(),
+            can_delete,
+        );
         let mut chosen: Option<MenuChoice> = None;
         let open = crate::widgets::Popover::new(("message-menu", id), anchor)
             .align_end()
@@ -1308,29 +1424,21 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                     );
                     ui.add_space(4.0);
                 }
-                let item = |ui: &mut Ui, icon, label: &str, danger: bool| -> bool {
-                    menu_row(ui, icon, label, danger)
-                };
-                if conv.can_send && item(ui, crate::icons::Icon::Reply, texts::row_reply(), false) {
-                    chosen = Some(MenuChoice::Reply);
-                }
-                if can_edit && item(ui, crate::icons::Icon::Pencil, texts::row_edit(), false) {
-                    chosen = Some(MenuChoice::Edit);
-                }
-                if !message.content.is_empty()
-                    && item(ui, crate::icons::Icon::Copy, texts::menu_copy_text(), false)
-                {
-                    chosen = Some(MenuChoice::Copy);
-                }
-                if can_delete {
-                    ui.add_space(4.0);
-                    let (line, _) = ui
-                        .allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
-                    crate::widgets::rule_h(ui.painter(), c.border, line.x_range(), line.top());
-                    ui.add_space(4.0);
-                    if item(ui, crate::icons::Icon::Trash, common::delete(), true) {
-                        let shift = ui.input(|i| i.modifiers.shift);
-                        chosen = Some(MenuChoice::Delete(shift));
+                let mut after_target = false;
+                for entry in entries {
+                    if entry == MenuEntry::Delete || (after_target && !entry.of_target()) {
+                        ui.add_space(4.0);
+                        let (line, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), 1.0),
+                            egui::Sense::hover(),
+                        );
+                        crate::widgets::rule_h(ui.painter(), c.border, line.x_range(), line.top());
+                        ui.add_space(4.0);
+                    }
+                    after_target = entry.of_target();
+                    let (icon, label) = entry.look();
+                    if menu_row(ui, icon, label, entry == MenuEntry::Delete) {
+                        chosen = Some(MenuChoice::Entry(entry));
                     }
                 }
             });
@@ -1344,20 +1452,35 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                     react(&ctx, client, pane, me, id, &emoji, add, now_t);
                 }
                 MenuChoice::Picker => pane.picker = Some(id),
-                MenuChoice::Reply => {
+                MenuChoice::Entry(MenuEntry::CopySelection) => {
+                    if let Some(text) = &target.selection {
+                        clipboard::copy_message(&ctx, text, app.toasts);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::CopyLink) => {
+                    if let Some(link) = &target.link {
+                        clipboard::copy_message(&ctx, link, app.toasts);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::OpenLink) => {
+                    if let Some(link) = &target.link {
+                        crate::platform::open_url_logged(link);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::Reply) => {
                     let composer = chat.composers.entry(channel).or_default();
                     composer.reply = Some((id, message.author.name.clone()));
                     composer.focus = true;
                 }
-                MenuChoice::Edit => {
+                MenuChoice::Entry(MenuEntry::Edit) => {
                     pane.start_edit(id, mentions::from_wire(&message.content, &conv.members));
                 }
-                MenuChoice::Copy => {
+                MenuChoice::Entry(MenuEntry::CopyText) => {
                     let text = mentions::from_wire(&message.content, &conv.members);
                     clipboard::copy_message(&ctx, &text, app.toasts);
                 }
-                MenuChoice::Delete(skip) => {
-                    if skip {
+                MenuChoice::Entry(MenuEntry::Delete) => {
+                    if ctx.input(|i| i.modifiers.shift) {
                         client.delete_message(id);
                     } else {
                         pane.confirm_delete = Some(id);
@@ -1465,6 +1588,34 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                 chat.picker = Default::default();
             }
             None => {}
+        }
+    }
+    // The message editor's emoji picker.
+    let pane = chat.panes.entry(channel).or_default();
+    if pane.edit_ui.emoji_open {
+        let event = match &pane.editing {
+            Some((id, _)) => emoji::show(
+                &ctx,
+                ("edit", *id),
+                texts::composer_insert_emoji(),
+                me,
+                &mut chat.picker,
+            ),
+            // The edit closed under it.
+            None => Some(emoji::PickerEvent::Closed),
+        };
+        let mut stays = event.is_none();
+        if let Some(emoji::PickerEvent::Picked { emoji, keep_open }) = event {
+            emoji_usage::record(&ctx, me, &emoji, emoji_usage::Use::Insert);
+            if let Some((_, draft)) = pane.editing.as_mut() {
+                pane.edit_ui.insert(draft, &emoji);
+            }
+            // With Shift the picker stays for the next emoji.
+            stays = keep_open;
+        }
+        if !stays {
+            pane.edit_ui.emoji_open = false;
+            chat.picker = Default::default();
         }
     }
     // A picture shown large.
@@ -1595,10 +1746,60 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
 enum MenuChoice {
     React(String, bool),
     Picker,
+    Entry(MenuEntry),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuEntry {
+    CopySelection,
+    CopyLink,
+    OpenLink,
     Reply,
     Edit,
-    Copy,
-    Delete(bool),
+    CopyText,
+    Delete,
+}
+
+impl MenuEntry {
+    /// Whether it is about what was clicked, not the whole message.
+    fn of_target(self) -> bool {
+        matches!(self, Self::CopySelection | Self::CopyLink | Self::OpenLink)
+    }
+
+    fn look(self) -> (crate::icons::Icon, &'static str) {
+        use crate::icons::Icon;
+        match self {
+            Self::CopySelection => (Icon::Copy, common::copy()),
+            Self::CopyLink => (Icon::Copy, texts::menu_copy_link()),
+            Self::OpenLink => (Icon::Link, texts::menu_open_link()),
+            Self::Reply => (Icon::Reply, texts::row_reply()),
+            Self::Edit => (Icon::Pencil, texts::row_edit()),
+            Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
+            Self::Delete => (Icon::Trash, common::delete()),
+        }
+    }
+}
+
+/// The menu's rows below the quick reactions, in order.
+fn menu_entries(
+    target: &row::MenuTarget,
+    can_reply: bool,
+    can_edit: bool,
+    has_text: bool,
+    can_delete: bool,
+) -> Vec<MenuEntry> {
+    [
+        (target.selection.is_some(), MenuEntry::CopySelection),
+        (target.link.is_some(), MenuEntry::CopyLink),
+        (target.link.is_some(), MenuEntry::OpenLink),
+        (can_reply, MenuEntry::Reply),
+        (can_edit, MenuEntry::Edit),
+        (has_text, MenuEntry::CopyText),
+        (can_delete, MenuEntry::Delete),
+    ]
+    .into_iter()
+    .filter_map(|(shown, entry)| shown.then_some(entry))
+    .collect()
 }
 
 /// `.lr-message-menu-item`: gap 10, min-height 32, padding 0 10, icon 18.
@@ -2350,6 +2551,287 @@ mod page_tests {
         assert_eq!(editing(&harness).as_deref(), Some("Kommt ihr heute? Ja!"));
     }
 
+    /// The editor's emoji button opens the picker; its Esc closes only the
+    /// picker, not the edit, and does not mark the conversation read.
+    #[test]
+    fn the_editors_emoji_button_opens_the_picker() {
+        use crate::app::testkit::{ALLGEMEIN, HOME, LENA};
+        let _config = TempConfig::new("edit-emoji");
+        let api = FakeApi::start(true, move |method, path, _| {
+            if method == "GET" && path == format!("/channels/{ALLGEMEIN}/messages") {
+                let mut mine = history_message(1, "Kommt ihr heute?");
+                mine["author"] = json!({"id": LENA, "name": "Lena", "avatar_url": null});
+                return Some(Reply::json(json!({"messages": [mine], "has_more": false})));
+            }
+            if method == "PUT" && path == format!("/channels/{ALLGEMEIN}/read") {
+                return Some(Reply::json(json!({
+                    "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
+                    "read_at": null, "read_order": null,
+                    "membership_at": "2026-11-01T00:00:00Z", "latest_order": null,
+                    "unread_count": 0, "mention_count": 0,
+                })));
+            }
+            // Lena may write.
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply
+                .body
+                .get_mut("permissions")
+                .and_then(|p| p.as_array_mut())
+            {
+                list.push(json!("send_messages"));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Kommt ihr heute?");
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(4);
+        click(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::ArrowUp);
+        wait_for_label(&mut harness, "Speichern");
+        crate::app::testkit::wait_until_idle(&mut harness);
+        let named = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_label("Emoji einfügen").count()
+        };
+        // The composer's and, above it, the editor's.
+        assert_eq!(named(&harness), 2);
+        harness
+            .query_all_by_label("Emoji einfügen")
+            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .expect("the editor's button")
+            .click();
+        // With the dialog's title.
+        wait_for(&mut harness, "the picker", |h| named(h) == 3);
+        harness.run_steps(3);
+        let read = format!("PUT /channels/{ALLGEMEIN}/read");
+        let reads = || api.seen.lock().iter().filter(|s| **s == read).count();
+        let before = reads();
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the picker to close", |h| named(h) == 2);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        harness.get_by_label("Speichern");
+        assert_eq!(reads(), before);
+    }
+
+    #[test]
+    fn menu_entries_follow_what_was_clicked() {
+        use super::{MenuEntry::*, menu_entries, row};
+        let on = |link: Option<&str>, selection: Option<&str>| row::MenuTarget {
+            link: link.map(str::to_owned),
+            selection: selection.map(str::to_owned),
+        };
+        assert_eq!(
+            menu_entries(
+                &on(Some("https://example.org"), Some("Plan")),
+                true,
+                true,
+                true,
+                true
+            ),
+            [
+                CopySelection,
+                CopyLink,
+                OpenLink,
+                Reply,
+                Edit,
+                CopyText,
+                Delete
+            ]
+        );
+        assert_eq!(
+            menu_entries(&on(None, None), true, false, true, false),
+            [Reply, CopyText]
+        );
+        assert_eq!(
+            menu_entries(&on(None, Some("Plan")), false, false, true, false),
+            [CopySelection, CopyText]
+        );
+    }
+
+    /// Keeps what was copied for [`copied`] instead of the system clipboard.
+    fn record_copies(ctx: &egui::Context) {
+        super::clipboard::set_copier(ctx, |ctx, text| {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("copied"), text.to_owned()));
+            true
+        });
+    }
+
+    fn copied(ctx: &egui::Context) -> Option<String> {
+        ctx.data(|d| d.get_temp(egui::Id::unique("copied")))
+    }
+
+    #[test]
+    fn a_right_click_on_a_link_offers_its_address() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("link-menu");
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                Some(Reply::json(json!({
+                    "messages": [history_message(1, "Plan: https://example.org/plan")],
+                    "has_more": false
+                })))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "https://example.org/plan");
+        harness.run_steps(4);
+        record_copies(&harness.ctx);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Link, "https://example.org/plan")
+            .click_secondary();
+        wait_for_label(&mut harness, "Link kopieren");
+        assert!(harness.query_by_label("Kopieren").is_none());
+        let top = |label: &str| harness.get_by_label(label).rect().top();
+        assert!(top("Link kopieren") < top("Link öffnen"));
+        assert!(top("Link öffnen") < top("Text kopieren"));
+        click(&mut harness, "Link kopieren");
+        wait_for_label(&mut harness, "Text kopiert.");
+        assert_eq!(
+            copied(&harness.ctx).as_deref(),
+            Some("https://example.org/plan")
+        );
+        wait_for(&mut harness, "the menu to close", |h| {
+            h.query_by_label("Link kopieren").is_none()
+        });
+    }
+
+    /// The right click's press ends the selection; the menu still copies it.
+    #[test]
+    fn a_right_click_on_selected_text_offers_copy() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("selection-menu");
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                let mut second = history_message(2, "Erst Film, dann **Spiel**.");
+                second["author"] = json!({
+                    "id": "00000000-0000-4000-8000-00000000007d", "name": "Mira", "avatar_url": null
+                });
+                Some(Reply::json(json!({
+                    "messages": [history_message(1, "Film oder Spiel heute?"), second],
+                    "has_more": false
+                })))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Film oder Spiel heute?");
+        harness.run_steps(4);
+        record_copies(&harness.ctx);
+        let first = harness.get_by_label("Film oder Spiel heute?").rect();
+        let second = harness.get_by_label("Erst Film, dann Spiel.").rect();
+        harness.hover_at(first.left_center() + egui::vec2(1.0, 0.0));
+        harness.drag_at(first.left_center() + egui::vec2(1.0, 0.0));
+        harness.hover_at(first.center());
+        harness.hover_at(second.center());
+        harness.hover_at(second.right_center());
+        harness.event(egui::Event::PointerButton {
+            pos: second.right_center(),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+
+        harness
+            .get_by_label("Erst Film, dann Spiel.")
+            .click_secondary();
+        wait_for_label(&mut harness, "Kopieren");
+        let top = |label: &str| harness.get_by_label(label).rect().top();
+        assert!(top("Kopieren") < top("Text kopieren"));
+        click(&mut harness, "Kopieren");
+        wait_for_label(&mut harness, "Text kopiert.");
+        assert_eq!(
+            copied(&harness.ctx).as_deref(),
+            Some("Film oder Spiel heute?\n\nErst Film, dann Spiel.")
+        );
+
+        // A plain click selects nothing.
+        click(&mut harness, "Film oder Spiel heute?");
+        harness.run_steps(2);
+        harness
+            .get_by_label("Film oder Spiel heute?")
+            .click_secondary();
+        wait_for_label(&mut harness, "Text kopieren");
+        assert!(harness.query_by_label("Kopieren").is_none());
+    }
+
+    /// Two members share a name: the edit mentions the one picked from the
+    /// `@…` list, also when the server refused it once.
+    #[test]
+    fn an_edit_mentions_the_member_that_was_picked() {
+        use crate::app::testkit::{ALLGEMEIN, HOME, LENA};
+        let _config = TempConfig::new("edit-mention");
+        let id = "00000000-0000-4000-8000-0000000000e1";
+        let toms = ["71", "72"].map(|n| format!("00000000-0000-4000-8000-0000000000{n}"));
+        let members = toms.clone();
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let bodies = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if method == "PATCH" && path == format!("/messages/{id}") {
+                bodies.lock().push(body.to_owned());
+                return Some(Reply::error(503, "internal"));
+            }
+            if method == "GET" && path == format!("/channels/{ALLGEMEIN}/messages") {
+                let mut mine = history_message(1, "Hallo");
+                mine["id"] = json!(id);
+                mine["author"] = json!({"id": LENA, "name": "Lena", "avatar_url": null});
+                return Some(Reply::json(json!({"messages": [mine], "has_more": false})));
+            }
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply
+                .body
+                .get_mut("permissions")
+                .and_then(|p| p.as_array_mut())
+            {
+                list.push(json!("send_messages"));
+            }
+            if let Some(list) = reply.body.get_mut("members").and_then(|m| m.as_array_mut()) {
+                for tom in &members {
+                    let mut member = list[0].clone();
+                    member["user_id"] = json!(tom);
+                    member["name"] = json!("Tom");
+                    member["role"] = json!("member");
+                    list.push(member);
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Hallo");
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(4);
+        click(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::ArrowUp);
+        wait_for_label(&mut harness, "Speichern");
+        harness.run_steps(3);
+        harness.event(egui::Event::Text(" @to".into()));
+        harness.run_steps(3);
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        let editing = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            let chat = super::chat_state(&h.ctx);
+            let chat = chat.lock();
+            chat.panes.values().any(|p| p.editing.is_some())
+        };
+        for tries in 1..=2 {
+            assert_eq!(sent.lock().len(), tries - 1);
+            click(&mut harness, "Speichern");
+            // Refused, the editor opens again.
+            wait_for(&mut harness, "the refused edit", |h| {
+                sent.lock().len() == tries && editing(h)
+            });
+            harness.run_steps(3);
+        }
+        for body in sent.lock().iter() {
+            assert!(body.contains(&format!("Hallo <@{}>", toms[1])), "{body}");
+        }
+    }
+
     /// A first page shorter than the list: older history loads at once.
     #[test]
     fn older_history_fills_a_short_list() {
@@ -2376,6 +2858,122 @@ mod page_tests {
         wait_for_label(&mut harness, "Neueste");
         // Nothing to scroll: the older page comes by itself.
         wait_for_label(&mut harness, "Ältere");
+    }
+
+    /// The read position is two pages back: 120 messages, read up to the
+    /// 30th. `page` answers the second request for messages and later ones
+    /// (0 = the newest page, which always comes).
+    fn long_history(
+        page: impl Fn(usize, fn(std::ops::RangeInclusive<i64>) -> Reply) -> Reply
+        + Send
+        + Sync
+        + 'static,
+    ) -> FakeApi {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        fn id(n: i64) -> String {
+            format!("00000000-0000-4000-8000-{n:012}")
+        }
+        fn time(n: i64) -> String {
+            format!("2026-11-05T{:02}:{:02}:00Z", 14 + n / 60, n % 60)
+        }
+        fn rows(range: std::ops::RangeInclusive<i64>) -> Reply {
+            let has_more = *range.start() > 1;
+            let page: Vec<_> = range
+                .map(|n| {
+                    let mut message = history_message(0, &format!("Nachricht {n}"));
+                    message["id"] = json!(id(n));
+                    message["created_at"] = json!(time(n));
+                    message["created_order"] = json!(n);
+                    message
+                })
+                .collect();
+            Reply::json(json!({"messages": page, "has_more": has_more}))
+        }
+        let pages = std::sync::atomic::AtomicUsize::new(0);
+        FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                match pages.fetch_add(1, std::sync::atomic::Ordering::AcqRel) {
+                    0 => Some(rows(71..=120)),
+                    n => Some(page(n, rows)),
+                }
+            }
+            ("GET", "/messages/unread") => Some(Reply::json(json!([{
+                "channel_id": ALLGEMEIN, "server_id": HOME,
+                "read_message_id": id(30), "read_at": time(30), "read_order": 30,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 120,
+                "unread_count": 90, "mention_count": 0,
+            }]))),
+            _ => workspace(method, path),
+        })
+    }
+
+    /// How often the API was asked for messages.
+    fn message_pages(api: &FakeApi) -> usize {
+        let get = format!("GET /channels/{}/messages", crate::app::testkit::ALLGEMEIN);
+        api.seen.lock().iter().filter(|s| **s == get).count()
+    }
+
+    #[test]
+    fn the_new_divider_waits_for_the_read_position() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("unread-seek");
+        let api = long_history(|n, rows| if n == 1 { rows(21..=70) } else { rows(1..=20) });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Neue Nachrichten");
+        harness.run_steps(4);
+        let rect = |label: &str| harness.get_by_label(label).rect();
+        let divider = rect("Neue Nachrichten");
+        assert!(divider.top() >= rect("Nachricht 30").bottom());
+        assert!(divider.bottom() <= rect("Nachricht 31").top());
+        harness.get_by_label("Springen");
+        assert!(harness.query_by_label("Nachricht 120").is_none());
+        let read = format!("PUT /channels/{ALLGEMEIN}/read");
+        assert!(!api.seen.lock().contains(&read));
+        assert!(message_pages(&api) >= 2);
+    }
+
+    #[test]
+    fn the_search_for_the_read_position_ends_with_a_failed_page() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("unread-seek-failed");
+        let api = long_history(|_, _| Reply::error(503, "internal"));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut harness, "the older page", |_| message_pages(&api) >= 2);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        harness.run_steps(4);
+        assert!(harness.query_by_label("Neue Nachrichten").is_none());
+        harness.get_by_label("Nachricht 120");
+    }
+
+    /// Whoever sends a message while older pages load stays at the end.
+    #[test]
+    fn going_to_the_latest_messages_ends_the_search_for_the_read_position() {
+        use crate::app::testkit::{ALLGEMEIN, HOME};
+        let _config = TempConfig::new("unread-seek-latest");
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = parking_lot::Mutex::new(held);
+        let api = long_history(move |n, rows| {
+            if n == 1 {
+                // Until the test lets go.
+                let _ = held.lock().recv();
+                rows(21..=70)
+            } else {
+                rows(1..=20)
+            }
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut harness, "the older page", |_| message_pages(&api) >= 2);
+        super::chat_state(&harness.ctx)
+            .lock()
+            .panes
+            .get_mut(&ALLGEMEIN.parse().expect("id"))
+            .expect("the pane")
+            .to_latest = true;
+        harness.run_steps(2);
+        drop(release);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        harness.get_by_label("Nachricht 120");
+        assert!(harness.query_by_label("Neue Nachrichten").is_none());
     }
 
     /// A failed older page says so above the first row, not over its day.

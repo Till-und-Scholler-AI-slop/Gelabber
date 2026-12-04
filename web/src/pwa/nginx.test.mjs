@@ -472,11 +472,13 @@ describe("production nginx config", () => {
       storage,
     ]);
     // Video and audio attachments, call sounds (data:), microphone test
-    // clips (blob:). No other host.
+    // clips (blob:), and direct video and audio links, which play from
+    // their own https host after the viewer's click (GEL-159).
     expect(policy.get("media-src")).toEqual([
       "'self'",
       "data:",
       "blob:",
+      "https:",
       storage,
     ]);
     // The shell's inline <style>; without style-src, default-src applies.
@@ -500,8 +502,36 @@ describe("production nginx config", () => {
       "blob:",
       "https:",
     ]);
-    expect(policy.get("media-src")).toEqual(["'self'", "data:", "blob:"]);
+    expect(policy.get("media-src")).toEqual([
+      "'self'",
+      "data:",
+      "blob:",
+      "https:",
+    ]);
     expect(policy.get("style-src")).toEqual(["'self'", "'unsafe-inline'"]);
+  });
+
+  it("lets the player load media from any https host (GEL-159)", () => {
+    // A direct video or audio link plays from its own host, after a click.
+    expect(shellPolicy("https://minio.example.com").get("media-src")).toEqual([
+      "'self'",
+      "data:",
+      "blob:",
+      "https:",
+      "https://minio.example.com",
+    ]);
+    expect(shellPolicy("'self'").get("media-src")).toEqual([
+      "'self'",
+      "data:",
+      "blob:",
+      "https:",
+    ]);
+    for (const storage of ["https://minio.example.com", "'self'"]) {
+      const sources = shellPolicy(storage).get("media-src");
+      expect(sources).not.toContain("http:");
+      expect(sources).not.toContain("*");
+    }
+    expect(shellPolicy().get("media-src")).toBeUndefined();
   });
 
   it.skipIf(process.platform === "win32")(

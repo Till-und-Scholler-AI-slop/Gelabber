@@ -608,6 +608,47 @@ impl Client {
         });
     }
 
+    /// Reads a server's detail without showing the server: the rail names
+    /// the channel and the people of a call there (GEL-173). Nothing while
+    /// the detail is there or on its way; a read that failed is tried
+    /// again after [`SERVER_STALE`]. A detail that old is read again while
+    /// its tile is `pointed` at (hovered or focused), as an open server's
+    /// is ([`Self::refresh_if_stale`]): no event tells of a new channel in
+    /// a server that is not open. A call's marker alone reads it once.
+    /// Cheap to call every frame.
+    pub fn load_server_names(&self, id: Uuid, pointed: bool) {
+        let due = |s: &State| {
+            let old = pointed
+                && s.server_fetched
+                    .get(&id)
+                    .is_some_and(|at| at.elapsed() >= SERVER_STALE);
+            (old || !s.server_details.contains_key(&id))
+                && s.server(id).is_some_and(|server| !server.blocked)
+                && !matches!(s.op(&format!("server:{id}")), Some(OpState::Pending))
+                && s.server_names_asked
+                    .get(&id)
+                    .is_none_or(|at| at.elapsed() >= SERVER_STALE)
+        };
+        // Read first: a write would ask for a repaint on every frame.
+        if !self.with_state(due) {
+            return;
+        }
+        let asked = self.write(|s| {
+            let asked = due(s);
+            if asked {
+                s.server_names_asked.insert(id, Instant::now());
+            }
+            asked
+        });
+        if !asked {
+            return;
+        }
+        let this = self.clone();
+        self.spawn(async move {
+            let _ = this.reload_server(id).await;
+        });
+    }
+
     /// Fetches a server's detail again (retry after an error).
     pub fn refresh_server(&self, id: Uuid) {
         let this = self.clone();
@@ -1196,12 +1237,9 @@ impl Client {
     }
 
     async fn mark_read_now(&self, channel: Uuid) {
-        let is_text = self.with_state(|s| {
-            s.dm(channel).is_some()
-                || s.channel(channel)
-                    .is_some_and(|c| c.kind == ChannelKind::Text)
-        });
-        if !is_text {
+        // A voice channel has a chat to read too (GEL-211).
+        let known = self.with_state(|s| s.dm(channel).is_some() || s.channel(channel).is_some());
+        if !known {
             return;
         }
         let epoch = self.epoch();

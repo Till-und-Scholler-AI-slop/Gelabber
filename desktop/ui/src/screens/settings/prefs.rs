@@ -88,8 +88,13 @@ pub struct Prefs {
     pub call_sound_volume: f64,
     pub other_mute_sounds: bool,
     pub message_toasts: bool,
+    /// A new message of a voice channel's closed chat shows over the stage
+    /// for a moment (GEL-211).
+    pub voice_chat_preview: bool,
     pub desktop_notify: bool,
     pub message_sound: bool,
+    /// The cue also for the conversation being read (GEL-201).
+    pub open_conversation_sound: bool,
     /// `activity` or `ptt`.
     pub voice_input: String,
     pub ptt_key: String,
@@ -103,6 +108,15 @@ pub struct Prefs {
     /// (voice/sync.rs), so a join arrives as the last call left off.
     pub join_muted: bool,
     pub join_deafened: bool,
+    /// The floating view's corner (GEL-147), as the web keeps it in
+    /// `localStorage["gelabber.liveFloat.corner"]`: `top-left`, `top-right`,
+    /// `bottom-left` or `bottom-right`.
+    pub live_float_corner: String,
+    /// Its size, `small` or `large` (`gelabber.liveFloat.size`).
+    pub live_float_size: String,
+    /// Whether a watched Live floats off the call's page at all (the web's
+    /// media setting `liveFloat`).
+    pub live_float: bool,
     /// The account's last theme, painted at start before /me/themes answers.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
@@ -138,10 +152,12 @@ impl Default for Prefs {
             call_sound_volume: 0.35,
             other_mute_sounds: true,
             message_toasts: true,
+            voice_chat_preview: true,
             // The desktop app announces messages from the start, as chat
             // apps do (`desktopNotify: isDesktopApp()`).
             desktop_notify: true,
             message_sound: true,
+            open_conversation_sound: false,
             voice_input: "activity".into(),
             ptt_key: String::new(),
             ptt_key_label: String::new(),
@@ -150,6 +166,9 @@ impl Default for Prefs {
             gate_threshold_db: gelabber_call::logic::GATE_THRESHOLD_DEFAULT,
             join_muted: false,
             join_deafened: false,
+            live_float_corner: "top-right".into(),
+            live_float_size: "small".into(),
+            live_float: true,
             theme: None,
             locale: None,
         }
@@ -206,8 +225,10 @@ impl Prefs {
             call_sound_volume: n("callSoundVolume", d.call_sound_volume).clamp(0.0, 1.0),
             other_mute_sounds: b("otherMuteSounds", d.other_mute_sounds),
             message_toasts: b("messageToasts", d.message_toasts),
+            voice_chat_preview: b("voiceChatPreview", d.voice_chat_preview),
             desktop_notify: b("desktopNotify", d.desktop_notify),
             message_sound: b("messageSound", d.message_sound),
+            open_conversation_sound: b("openConversationSound", d.open_conversation_sound),
             voice_input: if s("voiceInput", "activity") == "ptt" {
                 "ptt".into()
             } else {
@@ -225,6 +246,9 @@ impl Prefs {
                 .round(),
             join_muted: b("joinMuted", d.join_muted),
             join_deafened: b("joinDeafened", d.join_deafened),
+            live_float_corner: s("liveFloatCorner", &d.live_float_corner),
+            live_float_size: s("liveFloatSize", &d.live_float_size),
+            live_float: b("liveFloat", d.live_float),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -265,8 +289,10 @@ impl Prefs {
         put("callSoundVolume", json!(self.call_sound_volume));
         put("otherMuteSounds", json!(self.other_mute_sounds));
         put("messageToasts", json!(self.message_toasts));
+        put("voiceChatPreview", json!(self.voice_chat_preview));
         put("desktopNotify", json!(self.desktop_notify));
         put("messageSound", json!(self.message_sound));
+        put("openConversationSound", json!(self.open_conversation_sound));
         put("voiceInput", json!(self.voice_input));
         put("pttKey", json!(self.ptt_key));
         put("pttKeyLabel", json!(self.ptt_key_label));
@@ -275,6 +301,9 @@ impl Prefs {
         put("gateThresholdDb", json!(self.gate_threshold_db));
         put("joinMuted", json!(self.join_muted));
         put("joinDeafened", json!(self.join_deafened));
+        put("liveFloatCorner", json!(self.live_float_corner));
+        put("liveFloatSize", json!(self.live_float_size));
+        put("liveFloat", json!(self.live_float));
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -424,16 +453,31 @@ mod tests {
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
+            open_conversation_sound: true,
+            live_float_corner: "top-left".into(),
+            live_float_size: "large".into(),
+            live_float: false,
+            voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
         assert_eq!(p.to_json()["locale"], "en");
+        assert_eq!(p.to_json()["liveFloatCorner"], "top-left");
+        assert_eq!(p.to_json()["liveFloatSize"], "large");
+        assert_eq!(p.to_json()["liveFloat"], false);
         assert_eq!(Prefs::from_json(&json!({"locale": "fr"})).locale, None);
         let partial = Prefs::from_json(&json!({"inputGain": 9, "voiceInput": "x"}));
         assert_eq!(partial.input_gain, 2.0);
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
+        // Off until someone asks for it (GEL-201).
+        assert!(!partial.open_conversation_sound);
+        // The floating view floats top right, small, until chosen otherwise.
+        assert!(partial.live_float);
+        assert_eq!(partial.live_float_corner, "top-right");
+        assert_eq!(partial.live_float_size, "small");
+        assert!(partial.voice_chat_preview);
     }
 
     /// GEL-492: a device whose name the media core of v0.14 cut inside a

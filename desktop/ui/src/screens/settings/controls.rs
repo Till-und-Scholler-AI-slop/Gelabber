@@ -639,6 +639,9 @@ fn option_row(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let c = &theme.c;
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, label)
+    });
     let fill = if response.hovered() {
         c.hover
     } else if selected {
