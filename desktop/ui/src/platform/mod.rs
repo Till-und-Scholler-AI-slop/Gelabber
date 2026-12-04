@@ -7,6 +7,7 @@
 pub mod aumid;
 pub mod files;
 pub mod idle;
+pub mod inhibit;
 pub mod instance;
 pub mod notify;
 mod open;
@@ -52,7 +53,9 @@ pub struct DesktopInfo {
     /// A tray is on screen: closing can hide the window there.
     pub tray: bool,
     pub close_to_tray: bool,
-    /// The system shows the notifications (no browser permission).
+    /// The system shows the notifications (no browser permission): false
+    /// once it turned out to have no notification service, true while it
+    /// is still asked.
     pub system_notifications: bool,
 }
 
@@ -162,6 +165,8 @@ pub struct Platform {
     title_bar: Option<egui::SystemTheme>,
     /// The last pass showed the setup screen.
     in_setup: bool,
+    /// Keeps the screen on while a received picture plays.
+    screen: Option<inhibit::Screen>,
     /// The unread count on the Linux launcher icon.
     #[cfg(target_os = "linux")]
     badge: Option<(tray::unity::Badge, u32)>,
@@ -195,6 +200,7 @@ impl Platform {
             title: "Gelabber".into(),
             title_bar: None,
             in_setup: false,
+            screen: None,
             #[cfg(target_os = "linux")]
             badge: None,
             wake,
@@ -255,10 +261,16 @@ impl Platform {
         // the test machine's input into every client.
         #[cfg(not(test))]
         idle::start();
+        // ... and leave the test machine's screen to its own timeout.
+        #[cfg(not(test))]
+        {
+            self.screen = inhibit::Screen::start(ctx);
+        }
     }
 
     fn show_window(&mut self, ctx: &Context) {
         self.hidden = false;
+        inhibit::in_tray(ctx, false);
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -296,6 +308,9 @@ impl Platform {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             self.hidden = true;
         }
+        // The window's passes go on in the tray: its pictures show nobody
+        // anything there, and must not keep the screen on (GEL-152).
+        inhibit::in_tray(ctx, self.hidden);
         let in_front = focused.unwrap_or(true) && minimized != Some(true) && !self.hidden;
         ctx.data_mut(|d| {
             d.insert_temp(
@@ -303,10 +318,7 @@ impl Platform {
                 Some(DesktopInfo {
                     tray: tray_shown,
                     close_to_tray: CLOSE_TO_TRAY.load(Ordering::Relaxed),
-                    system_notifications: self
-                        .notifier
-                        .backend()
-                        .is_some_and(|b| b.known() == Some(true)),
+                    system_notifications: self.notifier.shows_notifications(),
                 }),
             )
         });
@@ -363,6 +375,10 @@ impl Platform {
             notify::Context {
                 in_front,
                 desktop_enabled: p.desktop_notify,
+                toasts: p.message_toasts,
+                open_sound: p.open_conversation_sound,
+                stage: crate::screens::voice::chat::closed_on_page(ctx),
+                stage_preview: p.voice_chat_preview,
                 now_ms: state::now_ms(),
                 server_now: client.http().server_now(),
                 joined,
@@ -548,6 +564,7 @@ impl Platform {
     /// The app ends: what it showed goes, what it remembers is written.
     pub fn on_exit(&mut self) {
         self.notifier.clear();
+        self.screen = None;
         if self.stored != self.saved {
             state::save(&self.stored);
             self.saved = self.stored.clone();
@@ -809,6 +826,38 @@ mod tests {
         pass(&mut platform, &mut app, true);
         assert!(call.push_to_talk_held(), "the hook holds while hidden");
         assert!(platform.ptt.binding.is_none(), "no real shortcut was bound");
+        drop(config);
+    }
+
+    /// GEL-152: closed to the tray during a call, the window's passes go
+    /// on (eframe hides nothing it does not know as minimised or covered),
+    /// and the stage's Live must not keep the screen on from there.
+    #[test]
+    fn a_window_in_the_tray_does_not_keep_the_screen_on() {
+        let config = paths::testing::TempConfig::new("platform-inhibit-tray");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        // A pass as eframe runs it: the logic, then a tile with a
+        // received picture.
+        let pass = |platform: &mut Platform, app: &mut GelabberApp| {
+            let before = inhibit::watching(&ctx).last();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(app));
+                crate::screens::voice::video::received(ui, ui.max_rect());
+            });
+            out.textures_delta.clear();
+            inhibit::watching(&ctx).last() != before
+        };
+        assert!(pass(&mut platform, &mut app), "on screen: it counts");
+        // As the close button leaves it with a tray.
+        platform.hidden = true;
+        assert!(!pass(&mut platform, &mut app), "in the tray");
+        assert!(!pass(&mut platform, &mut app), "and on its next pass");
+        // The tray's "Öffnen".
+        platform.show_window(&ctx);
+        assert!(pass(&mut platform, &mut app), "shown again");
         drop(config);
     }
 

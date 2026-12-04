@@ -13,6 +13,15 @@ pub fn new_message_from(locale: Locale, author: &str) -> String {
     }
 }
 
+/// That title once the notification stands for several messages: what the
+/// worker shows from the second on (`data.many`).
+pub fn new_messages_from(locale: Locale, author: &str) -> String {
+    match locale {
+        Locale::De => format!("Neue Nachrichten von {author}"),
+        Locale::En => format!("New messages from {author}"),
+    }
+}
+
 /// A message request (#563): who, never what.
 pub fn message_request_from(locale: Locale, sender: &str) -> String {
     match locale {
@@ -62,6 +71,17 @@ pub fn last_call_body(locale: Locale, last: bool) -> &'static str {
         (Locale::En, true) => {
             "The sign-in on this device ends soon. Sign in again to keep notifications coming."
         }
+    }
+}
+
+/// What a notification's text starts with when it replaces an older one of
+/// its conversation (GEL-201). The service worker puts the number in
+/// (`counted` in web/public/sw.js); the pages say the same
+/// (`notify.newCount`).
+pub fn new_messages(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "{count} neue Nachrichten",
+        Locale::En => "{count} new messages",
     }
 }
 

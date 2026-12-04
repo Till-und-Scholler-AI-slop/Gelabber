@@ -25,6 +25,9 @@
 //! (`PUT /api/me/locale`) before the page loads and puts German back
 //! afterwards, also when the scene fails; a signed-out one starts the app in
 //! English (`gelabber_i18n::set`), as the web shot uses an English browser.
+//! A scene with `silentMic` joins its call with a microphone that delivers
+//! no signal: fake media's without its beep here, a file of silence for
+//! Chromium's fake capture there.
 //! Where the clients differ on purpose, a scene scores what they share:
 //! `mask` leaves areas out, `moved` takes a part from where the app draws
 //! it (the web shot's `microphone` scenes show the audio settings with the
@@ -91,6 +94,10 @@ struct Scene {
     updates: Option<SetupState>,
     /// `"en"`: the scene in English (see the module's comment).
     locale: Option<String>,
+    /// The call's microphone is switched off: it delivers no signal
+    /// (shots.mjs gives Chromium's fake capture a silent file).
+    #[serde(default, rename = "silentMic")]
+    silent_mic: bool,
     /// Only the web has this page (the operator area): shots.mjs takes it
     /// as a reference, render and compare pass it by.
     #[serde(default, rename = "webOnly")]
@@ -482,6 +489,7 @@ fn render(out: &Path, only: Option<Vec<String>>) {
                 restore
             });
             let _call = scene.call.as_deref().map(Call::start);
+            gelabber_call::set_fake_silent_mic(scene.silent_mic);
             let client = gelabber_client::Client::new(&fixture.base).expect("client");
             // German unless the scene asks; the app follows a signed-in
             // account's language by itself.

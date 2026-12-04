@@ -1,0 +1,49 @@
+/* The offer to turn notifications on: a card in the notices under the top
+   bar (topNotices.css), over the page. */
+.gel-offer {
+  display: flex;
+  max-width: min(100%, 420px);
+  flex-direction: column;
+  gap: var(--lr-space-3);
+  margin-top: var(--lr-space-2);
+  padding: 12px 14px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-lg);
+  background: var(--lr-elevated);
+  color: var(--lr-text);
+  box-shadow: var(--lr-shadow-2);
+  font: var(--lr-type-ui);
+  pointer-events: auto;
+  transition:
+    opacity var(--lr-dur) var(--lr-ease-enter),
+    translate var(--lr-dur) var(--lr-ease-enter);
+}
+.gel-offer [role="alert"] {
+  color: var(--lr-danger);
+}
+.gel-offer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--lr-space-2);
+}
+@starting-style {
+  .gel-offer {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gel-offer {
+    transition: none;
+  }
+}
+/* Says the sentence once to a screen reader, without the buttons. */
+.gel-offer__announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

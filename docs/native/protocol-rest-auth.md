@@ -782,7 +782,7 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 
 `Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif` are omitted when false. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
 
-`LinkPreview` (`previews/mod.rs:69-91`): `{url: string, title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height}, youtube_id?: 11 chars}`. Web keeps only http(s) `url`, images under `/api/previews/` with positive size, and ids matching `^[A-Za-z0-9_-]{11}$` (`messages/types.ts:145-174`).
+`LinkPreview` (`previews/mod.rs`): `{url: string, kind?: "image"|"video"|"audio", title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height, animated?: true}, youtube_id?: 11 chars}`. `kind` absent = a page card (every preview before v0.16; a kind a client does not know reads as a page). `"image"`: a link straight at a picture, with `image` only (no text), `animated` when it has more than one frame. `"video"`/`"audio"`: a link straight at a media file, with `title` = its file name and nothing else; the client loads it from the link's host only after a click (GEL-159). Web keeps only http(s) `url`, images under `/api/previews/` with positive size, ids matching `^[A-Za-z0-9_-]{11}$`, and drops an `"image"` preview without such an image (`messages/types.ts`, `asPreviewList`).
 
 `MessagePage` (`messages/mod.rs:110-114`): `{messages: Message[] (oldest → newest), has_more: bool}`. The web adds a client-only `older` cursor (`messages/pages.ts:153-157`); the server never sends it.
 
@@ -803,7 +803,8 @@ Wire-shape caveat: live events re-encoded through Redis Lua cjson may turn `[]` 
 - `before`: rows `(created_at, id) < bound` ordered DESC, then reversed; `has_more` = more older rows.
 - `after`: rows `> bound` ASC; `has_more` = more newer rows.
 - Response always oldest → newest. Attachments, replies and previews are filled in.
-- `404` for voice channels, unknown channel, non-member.
+- `404` for an unknown channel or a non-member.
+- A voice channel has a chat of its own (v0.16, GEL-211): every route of this section, of search (`scope: channel`), reactions, attachments, read state (§7) and notification settings (§8) takes a voice channel's id as it takes a text channel's, with the same permissions (`send_messages`, `send_files`, `manage_messages`, `mention_everyone`) and for the members who may see the channel. Joining the call is not needed. A server before v0.16 answers `404` for a voice channel on all of them.
 
 Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): first page `?limit=50`; older pages `?before={oldest.created_at}|{oldest.id}&limit=50` while `has_more`. **Encode query values** (`URLSearchParams`): the cursor contains `:`/`|` and, for context cursors, `+` which must become `%2B`.
 
@@ -835,7 +836,7 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 
 | Key | Type |
 |---|---|
-| `channel_id` | uuid (text channel or DM) |
+| `channel_id` | uuid (text channel, DM, or with `voice=1` a voice channel) |
 | `server_id` | nullable uuid (null for DMs) |
 | `read_message_id` | nullable uuid |
 | `read_at` | nullable ts |
@@ -850,8 +851,8 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 
 | Method & path | Web fn | Request | Success | Notes |
 |---|---|---|---|---|
-| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM | |
-| `PUT /api/channels/{id}/read` | `markChannelRead` / `markRead` | `{}` (to newest since joining) or `{message_id}`; JSON body required | `200 ReadState` | position only moves forward; `404` message not in channel / voice channel |
+| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM, and for every voice channel (its chat, v0.16, GEL-211) | The desktop app asks with `?voice=1`: without it a request with `User-Agent: Gelabber-Desktop/…` gets no voice channel rows, so a v0.15 app does not count a chat it cannot show (until v0.17). Every other client gets them without asking. The v0.16 app offers a voice channel's chat only where the list holds a row for it: a v0.15 server ignores the query and lists none, and the app then shows the stage alone (until v0.17) |
+| `PUT /api/channels/{id}/read` | `markChannelRead` / `markRead` | `{}` (to newest since joining) or `{message_id}`; JSON body required | `200 ReadState` | position only moves forward; `404` message not in channel |
 | `PUT /api/servers/{id}/read` | `markServerRead` | no body | `200 ReadState[]` (only rows that moved) | `read_bulk` limit |
 | `PUT /api/messages/read-all` | `markAllRead` | `{scope: "all" \| "dms"}` (default `all`) | `200 ReadState[]` (moved rows) | `read_bulk` limit |
 
@@ -869,7 +870,7 @@ Moves are pushed to the account's other sockets as a `read` user frame (gateway 
 |---|---|---|---|
 | `GET /api/notification-settings` | — | `200 Setting[]` | 401 |
 | `PUT /api/servers/{id}/notification-settings` | `{level: Level\|null, muted: bool, mute_minutes?: 1..=527040, voice?: bool}` | `200 Setting` | `404` non-member; `422 mute_minutes: invalid` (given while `muted` false, or out of range) |
-| `PUT /api/channels/{id}/notification-settings` | same without `voice`; `{id}` = text channel or DM | `200 Setting` | `404` voice/foreign; `422 voice: invalid` for `voice: true` |
+| `PUT /api/channels/{id}/notification-settings` | same without `voice`; `{id}` = text channel, DM, or a voice channel for its chat (v0.16, GEL-211) | `200 Setting` | `404` foreign (before v0.16 also a voice channel); `422 voice: invalid` for `voice: true` |
 
 `level: null` + `muted: false` deletes the row (inherit), unless `voice` is on. An absent `voice` leaves the stored value as it is, so a client that does not know it never turns it off. `muted_until` = server `now() + mute_minutes`; absent `mute_minutes` with `muted: true` = until turned back on. Other sockets receive an `ns` frame and refetch.
 
@@ -931,7 +932,7 @@ All of them are omitted when unknown: pictures from before #574 get them from th
 
 ## 10. Link preview images (`previews/mod.rs:155-158, 704-745`)
 
-`GET /api/previews/{id}/{file}`: any signed-in user; `200` image (PNG/JPEG/WebP sniffed), `Cache-Control: private, max-age=31536000, immutable`, `nosniff`; `404` when the preview is gone. Previews are created asynchronously after send/edit (rate 10 messages/min per user, 60 per server) and arrive as a message edit event; there is no REST route to request one. Links to the instance's own host get none.
+`GET /api/previews/{id}/{file}`: any signed-in user; `200` image (PNG/JPEG/WebP/GIF sniffed; a direct link's GIF is stored whole), `Cache-Control: private, max-age=31536000, immutable`, `nosniff`; `404` when the preview is gone. Previews are created asynchronously after send/edit (rate 10 messages/min per user, 60 per server) and arrive as a message edit event; there is no REST route to request one. Links to the instance's own host get none.
 
 ---
 

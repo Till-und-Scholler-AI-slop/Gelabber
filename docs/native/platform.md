@@ -52,14 +52,42 @@ chat creates of others, level and mute from the unread row or the settings,
 only while the window is not in front (unfocused, minimized or in the tray),
 the device setting "desktopNotify", live messages only (30 s on the server
 clock), one per conversation in 5 s, each message once. The title is
-`Anna · #kanal` (`hat dich erwähnt` for a mention), or only
-`Neue Nachricht von Anna` while the account hides content (unknown counts as
-hidden). Tags are `gelabber:<user>:<channel>`: reading the conversation,
-signing out and switching on "Inhalt verbergen" take them down. A click
-shows the window and opens `/s/…/c/…` or `/d/…`. A direct message while the
-window is away asks for attention (taskbar flash, urgent hint). The message
-sound goes through `Call::play_sound(Sound::Message)`, once per burst, not
-while deafened, only with "messageSound".
+`Anna · #kanal · Server` (`hat dich erwähnt` for a mention; a direct message
+is `Anna · Direktnachricht`), or only `Neue Nachricht von Anna` while the
+account hides content (unknown counts as hidden). Tags are
+`gelabber:<user>:<channel>`: reading the conversation, signing out and
+switching on "Inhalt verbergen" take them down. A click shows the window and
+opens `/s/…/c/…` or `/d/…`. A direct message while the window is away asks
+for attention (taskbar flash, urgent hint).
+
+A notification that replaces an older one of its conversation starts with
+`3 neue Nachrichten` (GEL-201), counting also the messages that came within
+5 s of the last one and got none of their own. The count starts again once the conversation
+is read, the notification is clicked or dismissed (`Report::Closed`), or the
+service dropped it: a service that keeps no expired notification (mako)
+counts only what arrives while one still shows.
+
+The sender's picture (`notify/picture.rs`): an avatar this server stores
+(`/api/avatars/…`) is fetched through the session, scaled to 96 px and kept;
+the notice waits up to 2 s for it and shows without one after that. A
+picture still on its way then is not waited for again until its fetch
+ends. Should the window come in front during the wait, the notice does not
+show (in front there are none); the popup is up, and a direct message or
+mention plays its cue with it. A
+linked avatar on another host is never fetched for a notification. With the
+content hidden the picture stays: it says no more than the name. Linux
+sends the pixels as the `image-data` hint; a Windows toast takes a file, a
+PNG in `%TEMP%\io.github.till-und-scholler-ai-slop.gelabber-notify`
+(emptied at the start and the end of the app), as `appLogoOverride`.
+
+The message sound goes through `Call::play_sound(Sound::Message)`, once per
+burst, not while deafened, only with "messageSound". It plays with a shown
+notification, and while the window is in front (GEL-201) with the popup of
+a direct message or mention in another conversation ("messageToasts" on,
+and no other client of the account shows that conversation). The
+conversation being read is silent unless "openConversationSound" ("Ton für
+die geöffnete Unterhaltung", off by default) is on; then any message there
+plays it.
 
 Linux uses `org.freedesktop.Notifications` through zbus, Windows toasts
 through WinRT (from the Tauri app's code). Without a service the app runs
@@ -91,6 +119,43 @@ bound globally and its presses go to `Call::push_to_talk(pressed)`.
 wants its own binding can use `platform::ptt::bind(key, report)`. Linux uses
 the GlobalShortcuts portal (KDE, GNOME 48+, Hyprland:
 `bind = , F13, global, gelabber:push-to-talk`), Windows a low-level hook.
+
+## Screen kept on (`inhibit.rs`)
+
+While a picture received from someone else plays (a camera or a watched
+Live: on the stage, in the large view, on its card of the overview or in
+a window of its own), the screen neither blanks nor locks, as the web
+client's wake lock has it (`web/src/voice/wakeLock.ts`). Talk alone and
+the own camera or Live keep nothing awake.
+
+Each tile that paints such a picture says so
+(`screens::voice::video::received`), and its window paints again within a
+second, also while the picture stands still. One thread holds the system's
+inhibition while the last paint is younger than 5 s and gives it back
+after: when the picture or the call ends, and when the window is no longer
+drawn (minimised, on another Wayland workspace).
+
+A pass does not always mean its window is on screen, and a paint in such a
+pass does not count (`inhibit::picture_shown`). The main window closed to
+the tray keeps running its passes: eframe takes a window for hidden only
+when it is minimised or covered, so the platform says each pass whether
+the window is in the tray (`inhibit::in_tray`). A minimised or covered
+main window also gets a pass while a video window of its own is on screen;
+there the window's own state tells (`ViewportInfo::visible`). A video
+window on screen counts by itself.
+
+A system that refuses (a portal not up yet at login) is asked again after
+a minute while the picture plays on, and at once for the next picture. An
+inhibition that the system loses later, as when the portal restarts, is not
+noticed.
+
+| System | How |
+|---|---|
+| Linux | `org.freedesktop.portal.Inhibit` with the flag idle (8), as the app `gelabber`; where the portal does not take the call, `org.freedesktop.ScreenSaver.Inhibit`; else nothing |
+| Windows | `SetThreadExecutionState(ES_DISPLAY_REQUIRED \| ES_CONTINUOUS)` on that thread |
+
+On Linux each hold has a session bus connection of its own, so an
+inhibition also ends with the app.
 
 ## Updates (`update.rs`)
 
@@ -150,7 +215,8 @@ the window groups with a pinned shortcut and the toasts belong to the app.
 
 `cargo test -p gelabber-ui platform` covers the rules, the files, the
 cookie round trip, the single instance (socket and loopback), the
-notification service and the portal against fakes on a private
+notification service, the portal and the screen inhibition (portal, screen
+saver, neither) against fakes on a private
 `dbus-daemon` (skipped where it is missing), signatures (throwaway keys:
 wrong key, wrong or missing version, tampered file), the manifest, the
 call lock, the update check and the installer download against a local
@@ -167,8 +233,11 @@ StatusNotifier host, a notification click raising the window (on Wayland
 the compositor may refuse focus without the activation token, which egui
 cannot pass on), close-to-tray and the window coming back, the portal's
 key dialog, the window theme and the restored position (Wayland gives
-none). The Windows paths (toasts, tray-icon, keyboard hook, the
-AppUserModelID, starting the setup) come from the Tauri app's code; they are
+none), and the screen staying on through a Live past its timeout and
+going dark with the window closed to the tray. The
+Windows paths (toasts, tray-icon, keyboard hook, the
+AppUserModelID, starting the setup) come from the Tauri app's code, the
+display request (`inhibit.rs`) is new; they are
 linted for Windows in CI's `core-windows`, and the installer over a Tauri
 install is tested there after merge. An update end to end from a running
 app needs a signed release.

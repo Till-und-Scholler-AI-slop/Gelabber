@@ -17,6 +17,13 @@ vi.mock("./emojiSupport.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./emojiSupport.ts")>()),
   useMissingEmoji: () => new Set<string>(),
 }));
+// The picture of a preview loads from `data:` here, which the wire check
+// keeps out (only `/api/previews/…`, proxied to no API in these tests);
+// that check has its own tests (messages/previews.test.ts).
+vi.mock("../messages/types.ts", async (original) => ({
+  ...(await original<typeof import("../messages/types.ts")>()),
+  asPreviewList: (value: unknown) => (Array.isArray(value) ? value : []),
+}));
 
 import { useSession } from "../auth/store.ts";
 import {
@@ -325,5 +332,64 @@ describe("reactions (GEL-181)", () => {
     );
     await expect.element(dialog).not.toBeInTheDocument();
     expect(sent.api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a message that is only a picture link (GEL-159)", () => {
+  // A 1×1 GIF, red then blue: data, so nothing is fetched.
+  const TWO_FRAMES =
+    "data:image/gif;base64,R0lGODlhAQABAPEAAP8AAAAA/wAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQA6AMAACwAAAAAAQABAAACAkQBACH5BADoAwAALAAAAAABAAEAAAICTAEAOw==";
+  const url = "https://pics.example/katze.gif";
+  const row = (content: string, editedAt: string | null = null) => (
+    <QueryClientProvider client={new QueryClient()}>
+      <MessageRow
+        message={{
+          ...message,
+          content,
+          edited_at: editedAt,
+          previews: [
+            {
+              url,
+              kind: "image",
+              image: { url: TWO_FRAMES, width: 120, height: 80 },
+            },
+          ],
+        }}
+        continued={false}
+        mine
+        canSend
+        canDelete
+        onEdit={() => {}}
+        onDelete={() => {}}
+      />
+    </QueryClientProvider>
+  );
+
+  it("hides the address of a message that is only a picture link", async () => {
+    const screen = await render(row(url));
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Bild vergrößern: katze.gif" }),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: url }))
+      .not.toBeInTheDocument();
+
+    await screen.rerender(row(`schau ${url}`));
+    await expect.element(screen.getByRole("link", { name: url })).toBeVisible();
+  });
+
+  it("still says that a message that is only a picture link was edited", async () => {
+    const screen = await render(row(url, "2026-11-27T18:05:00Z"));
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Bild vergrößern: katze.gif" }),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText("(bearbeitet)")).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: url }))
+      .not.toBeInTheDocument();
   });
 });

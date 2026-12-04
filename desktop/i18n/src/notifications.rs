@@ -9,6 +9,8 @@ use crate::{Locale, get};
 crate::strings! {
     alerts_title = "Nachrichten" | "Messages";
     alerts_toasts = "Popup bei neuen Nachrichten in anderen Chats" | "Pop-up for new messages in other chats";
+    alerts_voice_chat = "Vorschau über der Bühne bei neuen Nachrichten im Chat des Sprachkanals"
+        | "Preview over the stage for new messages in the voice channel’s chat";
     alerts_desktop = "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist"
         | "Browser notification when the tab is in the background";
     /// The desktop app's switch: its window, not a browser tab.
@@ -18,9 +20,17 @@ crate::strings! {
     /// permission to ask for.
     alerts_desktop_app_note = "Benachrichtigungen laufen über dein System. Sperrbildschirm und „Nicht stören“ stellst du dort ein."
         | "Notifications go through your system. You set the lock screen and “Do not disturb” there.";
-    alerts_sound = "Ton bei Benachrichtigungen am Computer" | "Sound for notifications on a computer";
-    alerts_sound_hint = "Ein Ton für mehrere Nachrichten kurz hintereinander, keiner, während du taubgeschaltet bist. Auf dem Handy gilt die Geräteeinstellung."
-        | "One sound for several messages in a row, none while you are deafened. On a phone, the device setting applies.";
+    /// The desktop app's note under that switch where the system has no
+    /// notification service (a Linux session without one): the switch is
+    /// off and cannot be turned on.
+    alerts_desktop_app_none = "Dein System bietet keinen Benachrichtigungsdienst an. Läuft einer, geht der Schalter nach einem Neustart von Gelabber wieder."
+        | "Your system offers no notification service. Once one runs, the switch works again after Gelabber restarts.";
+    alerts_sound = "Ton bei neuen Nachrichten" | "Sound for new messages";
+    alerts_sound_hint = "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist."
+        | "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.";
+    alerts_open_sound = "Ton für die geöffnete Unterhaltung" | "Sound for the open conversation";
+    alerts_open_sound_hint = "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton."
+        | "Messages in the conversation you are reading play the sound too.";
 
     permission_push_on = "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist."
         | "Notifications arrive even when Gelabber is closed.";

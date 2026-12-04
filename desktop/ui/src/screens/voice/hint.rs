@@ -81,6 +81,9 @@ struct Pill {
     link_text: String,
     title: String,
     action: Option<(&'static str, Block)>,
+    /// The action is "Bild einblenden" (GEL-147), not the way to come
+    /// along.
+    show: bool,
     width: f32,
 }
 
@@ -104,11 +107,16 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
     } else {
         who
     };
-    let action = (!first.here && allowed && !first.others.is_empty()).then_some(watch_label(
-        joined,
-        server,
-        first.channel,
-    ));
+    let show = shows_again(ui.ctx(), app, first);
+    let action = if show {
+        Some(texts::float_show())
+    } else {
+        (!first.here && allowed && !first.others.is_empty()).then_some(watch_label(
+            joined,
+            server,
+            first.channel,
+        ))
+    };
     let action = action.map(|a| (a, Block::single(ui, a, style.weight(650.0), c.text)));
     let fixed = 1.0
         + 6.0
@@ -129,8 +137,17 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
         link,
         link_text,
         action,
+        show,
         width,
     })
+}
+
+/// The call's own channel while the viewer hid its floating Live (GEL-147):
+/// the pill and the strip bring it back, on any page but the call's.
+fn shows_again(ctx: &egui::Context, app: &AppCtx, entry: &Entry) -> bool {
+    entry.here
+        && super::floating::hidden(ctx).is_some_and(|owner| entry.others.contains(&owner))
+        && !super::floating::on_call_page(app.nav.route(), entry.channel)
 }
 
 fn paint_pill(ui: &mut Ui, app: &mut AppCtx, server: Uuid, pill: Pill, x: f32, mid: f32) -> f32 {
@@ -171,6 +188,12 @@ fn paint_pill(ui: &mut Ui, app: &mut AppCtx, server: Uuid, pill: Pill, x: f32, m
     if let Some((label, block)) = pill.action {
         cx += 8.0;
         let r = Rect::from_min_size(pos2(cx, mid - 12.0), vec2(block.width() + 20.0, 24.0));
+        if pill.show {
+            if pill_button(ui, Id::unique(("live-show", server)), label, &block, r, mid) {
+                super::floating::show_again(ui.ctx());
+            }
+            return rect.right();
+        }
         come_button(
             ui,
             app,
@@ -236,9 +259,24 @@ fn come_button(
     r: Rect,
     mid: f32,
 ) {
+    if pill_button(
+        ui,
+        Id::unique(("live-come", server, channel)),
+        label,
+        block,
+        r,
+        mid,
+    ) {
+        join_to_watch(app, server, channel, people);
+    }
+}
+
+/// The hint's neutral button: "Zuschauen", "Bild einblenden"; true when
+/// pressed.
+fn pill_button(ui: &mut Ui, id: Id, label: &str, block: &Block, r: Rect, mid: f32) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let response = common::click(ui, r, Id::unique(("live-come", server, channel)));
+    let response = common::click(ui, r, id);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let fill = if response.hovered() {
         c.hover
@@ -253,9 +291,7 @@ fn come_button(
         StrokeKind::Inside,
     );
     paint_mid(ui.painter(), block, r.left() + 10.0, mid);
-    if response.clicked() {
-        join_to_watch(app, server, channel, people);
-    }
+    response.clicked()
 }
 
 /// Draws the pill from `x` centred on `mid` when someone is live on
@@ -361,7 +397,17 @@ pub fn strip(ui: &mut Ui, app: &mut AppCtx, server: Uuid, rect: Rect) {
             }
             x += link.width();
         }
-        if !entry.here && allowed && !entry.others.is_empty() {
+        if shows_again(ui.ctx(), app, &entry) {
+            let label = texts::float_show();
+            let style = TextStyle::new(12.0, 650.0, 1.5);
+            let block = Block::single(ui, label, style, c.text);
+            let w = block.width() + 20.0;
+            let r = Rect::from_min_size(pos2(rect.right() - 20.0 - w, mid - 12.0), vec2(w, 24.0));
+            let id = Id::unique(("live-show-strip", entry.channel));
+            if pill_button(ui, id, label, &block, r, mid) {
+                super::floating::show_again(ui.ctx());
+            }
+        } else if !entry.here && allowed && !entry.others.is_empty() {
             let label = watch_label(joined, server, entry.channel);
             let style = TextStyle::new(12.0, 650.0, 1.5);
             let block = Block::single(ui, label, style, c.text);

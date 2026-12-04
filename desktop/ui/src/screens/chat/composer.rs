@@ -305,6 +305,11 @@ fn remaining(state: &ComposerState, input: &ComposerInput) -> i64 {
 /// follows push-to-talk (as the web's `pushToTalk` takes its key), that key
 /// stays out, and nothing is typed while it is held: the composer taking
 /// the keyboard would close the microphone mid-sentence.
+/// The composer's text field in `channel`.
+pub fn edit_id(channel: uuid::Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-composer", channel))
+}
+
 fn takes_typing(ctx: &egui::Context) -> bool {
     if ctx.memory(|m| m.focused().is_some())
         || crate::widgets::modal::any_open(ctx)
@@ -495,7 +500,7 @@ pub fn show(
         pos2(right, area.bottom() - 14.0 - status_h - file_h),
     );
     let drop_target = dropping(ui.ctx(), input);
-    let edit_id = egui::Id::unique(("gelabber-composer", input.channel));
+    let edit_id = edit_id(input.channel);
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // Esc drops egui's focus before the frame runs; it was ours.
     let had_focus = focused || ui.memory(|m| m.had_focus_last_frame(edit_id));

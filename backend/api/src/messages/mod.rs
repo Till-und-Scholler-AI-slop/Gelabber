@@ -5,12 +5,13 @@
 //! transaction ([`delivery::enqueue`]) and wakes the worker after commit; a
 //! Redis failure delays delivery and does not fail the request.
 //!
-//! Rights: any member may read a text channel's history. `send_messages` is
-//! required to post or edit. The author may always delete their own row;
-//! `manage_messages` deletes someone else's on a server. DMs (`kind = dm`)
-//! use these same routes; both participants may write. Voice channels
-//! answer `404` — they have no message resource. A foreign/unknown channel
-//! is the same `404`.
+//! Rights: any member who sees a server channel may read its history.
+//! `send_messages` is required to post or edit. The author may always
+//! delete their own row; `manage_messages` deletes someone else's on a
+//! server. A voice channel has a chat of its own on these routes, with the
+//! rights of a text channel (GEL-211); `join_voice` is not needed for it.
+//! DMs (`kind = dm`) use these same routes; both participants may write. A
+//! foreign/unknown channel is a `404`.
 
 /// SQL: the columns of [`MessageRow`] for message `m` joined with its
 /// author `u`, as the viewer bound at `$n` reads them (NULL: what everyone
@@ -1368,8 +1369,8 @@ pub(crate) async fn attachments_ready(state: &AppState, message_id: Uuid) -> Res
     Ok(())
 }
 
-/// Text channel (via server membership) or 1:1 DM (via channel_members).
-/// Voice is not a message resource.
+/// A server's text or voice channel (via server membership) or a 1:1 DM
+/// (via channel_members).
 pub(crate) enum MessagingChannel {
     /// The caller is a member who sees the channel ([`Membership::sees`]).
     Server {
@@ -1422,9 +1423,6 @@ pub(crate) async fn messaging_channel(
     let channel = channel::get(db, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    if !channel.kind.is_messaging() {
-        return Err(ApiError::NotFound);
-    }
     if channel.kind == ChannelKind::Dm {
         channel::require_participant(db, channel.id, user_id).await?;
         return Ok(MessagingChannel::Dm { channel });
@@ -1434,7 +1432,7 @@ pub(crate) async fn messaging_channel(
     server_channel(member, channel)
 }
 
-/// A server text channel the caller is a member of: a `404` unless they see it.
+/// A server channel the caller is a member of: a `404` unless they see it.
 fn server_channel(
     member: Membership,
     channel: channel::Channel,
@@ -1465,9 +1463,6 @@ pub(crate) async fn lock_access(
     let channel = channel::get(&mut *tx, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    if !channel.kind.is_messaging() {
-        return Err(ApiError::NotFound);
-    }
     if let Some(server) = channel.server_id {
         let member = membership::load(&mut *tx, server, user_id).await?;
         return server_channel(member, channel);

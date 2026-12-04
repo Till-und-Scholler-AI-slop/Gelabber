@@ -51,6 +51,7 @@ impl Backend {
         if let Ok(history) = ToastNotificationManager::History() {
             let _ = history.ClearWithId(&aumid);
         }
+        let _ = std::fs::remove_dir_all(pictures_dir());
         Ok(Self {
             aumid,
             notifier,
@@ -71,9 +72,20 @@ impl super::Backend for Backend {
     }
 
     fn show(&self, notice: Notice) -> Result<(), String> {
+        // A toast of an app without a package takes its picture from a file.
+        let picture = notice
+            .picture
+            .as_deref()
+            .and_then(|picture| picture.save(&pictures_dir()))
+            .and_then(|file| url::Url::from_file_path(file).ok())
+            .map(String::from);
         let xml = XmlDocument::new().map_err(text)?;
-        xml.LoadXml(&HSTRING::from(toast_xml(&notice.title, &notice.body)))
-            .map_err(text)?;
+        xml.LoadXml(&HSTRING::from(toast_xml(
+            &notice.title,
+            &notice.body,
+            picture.as_deref(),
+        )))
+        .map_err(text)?;
         let toast = ToastNotification::CreateToastNotification(&xml).map_err(text)?;
         let mut shown = self.shown.lock().map_err(|e| e.to_string())?;
         let tag = match shown.get(&notice.tag) {
@@ -96,15 +108,17 @@ impl super::Backend for Backend {
         };
         toast.Activated(&clicked).map_err(text)?;
         let dismissed = {
-            let (key, all) = (notice.tag.clone(), self.shown.clone());
+            let (key, report, all) = (notice.tag.clone(), self.report.clone(), self.shown.clone());
             TypedEventHandler::new(
                 move |toast: Ref<ToastNotification>, args: Ref<ToastDismissedEventArgs>| {
                     let canceled = args
                         .as_ref()
                         .and_then(|args| args.Reason().ok())
                         .is_some_and(|reason| reason == ToastDismissalReason::UserCanceled);
-                    if canceled {
-                        forget(&all, &key, toast.as_ref());
+                    // Timed out, it stays in the notification centre, where
+                    // the next one of its conversation replaces it.
+                    if canceled && forget(&all, &key, toast.as_ref()) {
+                        report(Report::Closed { tag: key.clone() });
                     }
                     Ok(())
                 },
@@ -141,18 +155,32 @@ impl super::Backend for Backend {
         if let Ok(mut shown) = self.shown.lock() {
             shown.clear();
         }
+        let _ = std::fs::remove_dir_all(pictures_dir());
     }
 }
 
-/// Drops the entry of `key` if it is still this toast, not a newer one.
-fn forget(all: &Mutex<HashMap<String, Shown>>, key: &str, toast: Option<&ToastNotification>) {
+/// Where the senders' pictures of this run's toasts are; emptied at the
+/// start and the end of the app.
+fn pictures_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("{}-notify", crate::platform::paths::IDENTIFIER))
+}
+
+/// Drops the entry of `key` if it is still this toast, not a newer one;
+/// true when it did.
+fn forget(
+    all: &Mutex<HashMap<String, Shown>>,
+    key: &str,
+    toast: Option<&ToastNotification>,
+) -> bool {
     if let Ok(mut shown) = all.lock()
         && shown
             .get(key)
             .is_some_and(|entry| toast.is_none_or(|toast| *toast == entry.toast))
     {
         shown.remove(key);
+        return true;
     }
+    false
 }
 
 /// Name and icon of the app's toasts; the icon is the `icon.png` next to
