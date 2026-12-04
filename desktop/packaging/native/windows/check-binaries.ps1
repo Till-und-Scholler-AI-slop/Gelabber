@@ -2,6 +2,7 @@
 # exports gm_* only, holds no OpenH264/FFmpeg H264 code and delay-loads
 # mfplat.dll, and neither it nor gelabber.exe needs more than a clean Windows
 # 10/11 has (System32 DLLs, API sets, UCRT; no VC++ runtime, no debug CRT).
+# gelabber.exe carries its name and version (DESKTOP_VERSION, version.sh).
 # Writes the sizes and dependencies to GITHUB_STEP_SUMMARY; fails on a finding.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -45,6 +46,7 @@ $dllMissing = @(Missing $dllNeeds @())
 # core loads it only when it looks for H264 (/DELAYLOAD).
 $delayed = (& $dumpbin /nologo /dependents $dll.FullName | Out-String) -match '(?s)delay load dependencies:.*\bmfplat\.dll'
 $exeMissing = @(Missing $exeNeeds @('gelabber_media.dll'))
+$named = $exe.VersionInfo
 
 $content = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($dll.FullName))
 # Names from OpenH264, from libwebrtc's wrappers around it and FFmpeg,
@@ -69,6 +71,9 @@ $problems = @(
   if ($dllMissing) { "gelabber_media.dll needs what a clean Windows lacks: $($dllMissing -join ', ')" }
   if (-not $delayed) { 'gelabber_media.dll does not delay-load mfplat.dll' }
   if ($exeMissing) { "gelabber.exe needs what a clean Windows lacks: $($exeMissing -join ', ')" }
+  if ($named.ProductName -ne 'Gelabber' -or -not $named.ProductVersion -or $named.ProductVersion -ne $env:DESKTOP_VERSION) {
+    "gelabber.exe calls itself '$($named.ProductName)' '$($named.ProductVersion)', not 'Gelabber' '$($env:DESKTOP_VERSION)'"
+  }
 )
 if ($problems) {
   # One annotation each: PowerShell folds a long error message.
