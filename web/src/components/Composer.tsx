@@ -85,7 +85,8 @@ export function Composer({
   channelName: string;
   canSend: boolean;
   canSendFiles: boolean;
-  mention: "#" | "@";
+  /** Before the name in "Message to …": nothing for a voice channel's chat. */
+  mention: "#" | "@" | "";
   author: { id: string; name: string; avatar_url: string | null } | null;
   attempts: SendAttempt[];
   /** A message left: the list shows the end, where it appears. */

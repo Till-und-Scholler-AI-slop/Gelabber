@@ -818,6 +818,15 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 false,
             );
         });
+        setting_row(ui, texts::media_output_live_float(), false, |ui| {
+            switch_line(
+                ui,
+                "live-float",
+                texts::media_output_live_float_hint(),
+                &mut p.live_float,
+                false,
+            );
+        });
         setting_row(ui, texts::media_output_call_sounds(), true, |ui| {
             switch_line(
                 ui,

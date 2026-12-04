@@ -31,6 +31,7 @@ export const chat = defineCatalog(
     "list.empty": "Noch keine Nachrichten. Schreib die erste.",
     "list.startOfDm": "Anfang der Unterhaltung.",
     "list.startOfChannel": "Anfang des Kanals.",
+    "list.startOfVoiceChat": "Anfang des Chats dieses Sprachkanals.",
     "day.today": "Heute",
     "day.yesterday": "Gestern",
     "delete.titleOwn": "Nachricht löschen?",
@@ -265,17 +266,23 @@ export const chat = defineCatalog(
     "toast.openLiveLabel": "Öffnen: {where}, {preview}",
     "toast.directMessage": "Direktnachricht",
     "toast.channel": "Kanal",
+    "toast.voiceChat": "Chat in {voice}",
     "notify.mentionedTitle": "{author} hat dich erwähnt · {label}",
     "notify.newMessageFrom": "Neue Nachricht von {author}",
+    "notify.newMessagesFrom": "Neue Nachrichten von {author}",
     "notify.newMessage": "Neue Nachricht",
+    "notify.newCount": "{count} neue Nachrichten",
     "notify.file": "Datei",
     "permission.granted": "Browser-Benachrichtigungen sind erlaubt.",
     "permission.default":
       "Der Browser benötigt noch deine Erlaubnis für Benachrichtigungen.",
     "permission.insecure":
       "Benachrichtigungen gibt es nur, wenn Gelabber über HTTPS geöffnet ist.",
+    "permission.blocked": "Vom Browser blockiert.",
     "permission.denied":
-      "Browser-Benachrichtigungen sind blockiert. Du kannst sie in den Website-Einstellungen deines Browsers erlauben.",
+      "Klicke auf das Symbol links neben der Adresse und erlaube Benachrichtigungen. Danach geht der Schalter wieder.",
+    "permission.deniedPhone":
+      "Erlaube Benachrichtigungen in den Website-Einstellungen des Browsers, für die installierte App in ihren App-Einstellungen. Danach geht der Schalter wieder.",
     "permission.iosBrowser":
       "Auf iPhone und iPad gibt es Benachrichtigungen nur in der installierten App. Füge Gelabber über „Teilen“ zum Home-Bildschirm hinzu und öffne es von dort.",
     "permission.unsupported":
@@ -305,6 +312,7 @@ export const chat = defineCatalog(
     "list.empty": "No messages yet. Write the first one.",
     "list.startOfDm": "Start of the conversation.",
     "list.startOfChannel": "Start of the channel.",
+    "list.startOfVoiceChat": "Start of this voice channel’s chat.",
     "day.today": "Today",
     "day.yesterday": "Yesterday",
     "delete.titleOwn": "Delete message?",
@@ -521,17 +529,23 @@ export const chat = defineCatalog(
     "toast.openLiveLabel": "Open: {where}, {preview}",
     "toast.directMessage": "Direct message",
     "toast.channel": "Channel",
+    "toast.voiceChat": "Chat in {voice}",
     "notify.mentionedTitle": "{author} mentioned you · {label}",
     "notify.newMessageFrom": "New message from {author}",
+    "notify.newMessagesFrom": "New messages from {author}",
     "notify.newMessage": "New message",
+    "notify.newCount": "{count} new messages",
     "notify.file": "File",
     "permission.granted": "Browser notifications are allowed.",
     "permission.default":
       "Your browser still needs your permission for notifications.",
     "permission.insecure":
       "Notifications only work when Gelabber is opened over HTTPS.",
+    "permission.blocked": "Blocked by the browser.",
     "permission.denied":
-      "Browser notifications are blocked. You can allow them in your browser’s site settings.",
+      "Click the icon to the left of the address bar and allow notifications. The switch works again after that.",
+    "permission.deniedPhone":
+      "Allow notifications in the browser’s site settings, or for the installed app in its app settings. The switch works again after that.",
     "permission.iosBrowser":
       "On iPhone and iPad, notifications only work in the installed app. Add Gelabber to your Home Screen via “Share” and open it from there.",
     "permission.unsupported":

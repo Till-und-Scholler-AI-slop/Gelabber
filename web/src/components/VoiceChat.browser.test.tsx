@@ -1,0 +1,526 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import "../index.css";
+import "./chat.css";
+import "../voice/room.css";
+import type { Badge } from "../messages/notifyLevel.ts";
+
+const fixture = vi.hoisted(() => ({
+  badges: {} as Record<string, Badge>,
+}));
+vi.mock("../messages/useBadge.ts", () => ({
+  useBadge: ({ channelId }: { channelId?: string }) =>
+    fixture.badges[channelId ?? ""] ?? { count: 0, dot: false },
+}));
+
+import { TOAST_HOLD_MS } from "../messages/notify.ts";
+import { clearMessageToasts, useMessageToasts } from "../messages/toasts.ts";
+import { MemberPanelToggle } from "./MemberPanel.tsx";
+import {
+  setMemberPanelChatRoom,
+  setMemberPanelHidden,
+  useMemberPanelHidden,
+} from "./memberPanelState.ts";
+import {
+  RAIL_WIDTH,
+  memberListShown,
+  setSidebarWidth,
+} from "./sidebarLayout.ts";
+import { useFittedWidths } from "./sidebarWidths.ts";
+import { VoiceChatFrame } from "./VoiceChat.tsx";
+import {
+  CHAT_DEFAULT,
+  CHAT_MIN,
+  STAGE_MIN,
+  askForVoiceChat,
+  setVoiceChatKino,
+  useVoiceChatKinoLeave,
+  useVoiceChatState,
+} from "./voiceChatState.ts";
+
+/** A stage in Kino that leaves it when the chat asks, as VoiceRoom.tsx. */
+function KinoStage() {
+  const [kino, setKino] = useState(true);
+  useEffect(() => {
+    if (!kino) return;
+    setVoiceChatKino(true);
+    return () => setVoiceChatKino(false);
+  }, [kino]);
+  useVoiceChatKinoLeave(() => setKino(false));
+  return kino ? <p>Kino</p> : null;
+}
+
+/** The workspace around a voice channel's page: the rail and the channel
+ * list, and the member list where it stands beside the page. */
+function Workspace({
+  members = true,
+  narrow = false,
+  kino = false,
+}: {
+  members?: boolean;
+  /** The stage starts in Kino. */
+  kino?: boolean;
+  /** A window whose channel list and member list are drawers. */
+  narrow?: boolean;
+}) {
+  // As MemberPanel.tsx: beside the page while it is not hidden.
+  const hidden = useMemberPanelHidden();
+  const fitted = useFittedWidths();
+  const beside = members && !narrow && !hidden;
+  useEffect(() => (beside ? memberListShown() : undefined), [beside]);
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <div style={{ display: "flex", width: "100vw", height: "100vh" }}>
+        {narrow ? null : (
+          <nav style={{ flex: "none", width: RAIL_WIDTH + fitted.sidebar }} />
+        )}
+        <main
+          style={{ display: "flex", flex: 1, minWidth: 0, overflow: "hidden" }}
+        >
+          <VoiceChatFrame
+            channelId="lobby"
+            channelName="Lobby"
+            stage={(toggle) => (
+              <>
+                <header className="lr-channel-header">
+                  <h1>Lobby</h1>
+                  <span className="lr-channel-header-spacer" />
+                  {toggle}
+                  <MemberPanelToggle />
+                </header>
+                {/* The room before the call: its free seats (VoiceRoom.tsx). */}
+                <section className="voice-room" data-testid="stage">
+                  <ul className="voice-room-participants">
+                    <li className="voice-room-seat">Platz frei</li>
+                    <li className="voice-room-seat">Platz frei</li>
+                    <li className="voice-room-seat">Platz frei</li>
+                  </ul>
+                </section>
+              </>
+            )}
+            chat={(actions, title) => (
+              <>
+                <header className="lr-channel-header">
+                  {title}
+                  <span className="lr-channel-header-spacer" />
+                  {actions}
+                </header>
+                <p>Nachrichten</p>
+                {/* As Composer.tsx. */}
+                <form className="lr-composer">
+                  <textarea aria-label="Nachricht an Lobby" />
+                </form>
+              </>
+            )}
+          />
+          {kino ? <KinoStage /> : null}
+          {beside ? (
+            <aside
+              aria-label="Mitglieder"
+              style={{ flex: "none", width: fitted.members }}
+            />
+          ) : null}
+        </main>
+      </div>
+    </QueryClientProvider>
+  );
+}
+
+const toggle = () => page.getByRole("button", { name: "Chat", exact: true });
+const chat = () => page.getByRole("complementary", { name: "Chat von Lobby" });
+const widthOf = (element: Element) => element.getBoundingClientRect().width;
+const memberList = () =>
+  page.getByRole("complementary", { name: "Mitglieder" });
+const memberToggle = () =>
+  page.getByRole("button", { name: "Mitgliederliste", exact: true });
+/** A new message of the closed chat of `channelId`, over its stage. */
+const showPreview = (text: string, channelId = "lobby") =>
+  useMessageToasts.getState().push({
+    stage: true,
+    voiceChat: true,
+    channelId,
+    serverId: "s1",
+    dm: false,
+    channelLabel: "Lobby",
+    author: "Ada",
+    authorAvatar: null,
+    mentioned: false,
+    preview: text,
+  });
+
+/** The chat's heading as a screen reader reads it. */
+const heading = () =>
+  [...chat().element().querySelectorAll("h2 > span")]
+    .map((part) => part.textContent)
+    .join(" ");
+const stageOf = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>(".voice-channel-stage")!;
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+  localStorage.clear();
+  fixture.badges = {};
+  setSidebarWidth("channels", null);
+  setMemberPanelHidden(false);
+  setMemberPanelChatRoom(false);
+  clearMessageToasts();
+  useVoiceChatState.setState({
+    open: false,
+    width: null,
+    panel: null,
+    kino: false,
+    page: null,
+    asked: null,
+  });
+});
+afterEach(() => localStorage.clear());
+
+describe("the chat of a voice channel (GEL-211)", () => {
+  it("opens beside a stage that keeps its minimum at 1280", async () => {
+    const screen = await render(<Workspace />);
+    await expect.element(chat()).not.toBeInTheDocument();
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await expect.element(toggle()).toHaveAttribute("aria-pressed", "true");
+    const stage = screen.container.querySelector(".voice-channel-stage")!;
+    expect(widthOf(stage)).toBeGreaterThanOrEqual(STAGE_MIN);
+    expect(widthOf(chat().element())).toBeGreaterThanOrEqual(CHAT_MIN);
+    // Side by side: the chat starts where the stage ends.
+    expect(
+      chat().element().getBoundingClientRect().left,
+    ).toBeGreaterThanOrEqual(stage.getBoundingClientRect().right);
+    // The stage's minimum holds two of the room's cards in a row, so three
+    // free seats take two rows and the way into the call stays on screen.
+    const [first, second, third] = [
+      ...stage.querySelectorAll(".voice-room-seat"),
+    ].map((seat) => seat.getBoundingClientRect());
+    expect(second.top).toBe(first.top);
+    expect(third.top).toBeGreaterThan(first.top);
+  });
+
+  it("is titled Chat beside the stage", async () => {
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    expect(heading()).toBe("Chat");
+  });
+
+  // Design review F1: the call comes first, so the member list makes way
+  // before the stage does.
+  it("folds the member list where only its room lets the chat beside the stage", async () => {
+    await page.viewport(1200, 800);
+    const screen = await render(<Workspace />);
+    await expect.element(memberList()).toBeInTheDocument();
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await expect.element(memberList()).not.toBeInTheDocument();
+    const stage = stageOf(screen.container);
+    expect(stage.offsetParent).not.toBeNull();
+    expect(widthOf(stage)).toBeGreaterThanOrEqual(STAGE_MIN);
+    expect(widthOf(chat().element())).toBe(CHAT_DEFAULT);
+    // Folded for the chat only: the list's own setting stays.
+    expect(localStorage.getItem("gelabber.members.hidden")).toBeNull();
+    await userEvent.click(toggle());
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(memberList()).toBeInTheDocument();
+  });
+
+  it("shows the member list again from its button, and the chat's button folds it", async () => {
+    await page.viewport(1200, 800);
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(memberList()).not.toBeInTheDocument();
+    await expect
+      .element(memberToggle())
+      .toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(memberToggle());
+    await expect.element(memberList()).toBeInTheDocument();
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(toggle()).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await expect.element(memberList()).not.toBeInTheDocument();
+    expect(localStorage.getItem("gelabber.members.hidden")).toBeNull();
+  });
+
+  // Design review F2 and F7: where the chat takes the stage's place even
+  // without the member list, it names the channel and keeps the list's
+  // button.
+  it("names the channel and keeps the member list's button in the stage's place", async () => {
+    await page.viewport(1150, 800);
+    setSidebarWidth("channels", 360);
+    const screen = await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    expect(stageOf(screen.container).offsetParent).toBeNull();
+    expect(heading()).toBe("Lobby Chat");
+    await expect.element(memberList()).toBeInTheDocument();
+    await userEvent.click(
+      chat().getByRole("button", { name: "Mitgliederliste" }),
+    );
+    await expect.element(memberList()).not.toBeInTheDocument();
+    await expect.element(chat()).toBeVisible();
+  });
+
+  it("takes its chosen width where the page has room", async () => {
+    await render(<Workspace members={false} />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    expect(widthOf(chat().element())).toBe(CHAT_DEFAULT);
+  });
+
+  it("remembers the open column and its width in this browser", async () => {
+    await render(<Workspace members={false} />);
+    await userEvent.click(toggle());
+    expect(localStorage.getItem("gelabber.voiceChat.open")).toBe("1");
+    const edge = page.getByRole("separator", { name: "Breite des Chats" });
+    edge.element().focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect
+      .element(edge)
+      .toHaveAttribute("aria-valuenow", String(CHAT_DEFAULT + 16));
+    expect(widthOf(chat().element())).toBe(CHAT_DEFAULT + 16);
+    expect(localStorage.getItem("gelabber.voiceChat.width")).toBe(
+      String(CHAT_DEFAULT + 16),
+    );
+    await userEvent.click(toggle());
+    await expect.element(chat()).not.toBeInTheDocument();
+    expect(localStorage.getItem("gelabber.voiceChat.open")).toBeNull();
+  });
+
+  it("closes from its edge and hands the focus to the button", async () => {
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    page.getByRole("separator", { name: "Breite des Chats" }).element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(toggle()).toHaveFocus();
+  });
+
+  it("says what is unread on the button while the chat is closed", async () => {
+    fixture.badges = { lobby: { count: 2, dot: true } };
+    await render(<Workspace />);
+    await expect
+      .element(toggle())
+      .toHaveAccessibleDescription("2 ungelesene Benachrichtigungen");
+    await expect
+      .element(
+        page.getByRole("img", { name: "2 ungelesene Benachrichtigungen" }),
+      )
+      .toHaveTextContent("2");
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    // Only the tooltip is left to describe it.
+    await expect
+      .element(toggle())
+      .toHaveAccessibleDescription("Chat ausblenden (C)");
+    await expect
+      .element(
+        page.getByRole("img", { name: "2 ungelesene Benachrichtigungen" }),
+      )
+      .not.toBeInTheDocument();
+  });
+
+  it("shows a dot for unread messages without a mention", async () => {
+    fixture.badges = { lobby: { count: 0, dot: true } };
+    await render(<Workspace />);
+    await expect
+      .element(page.getByRole("img", { name: "Ungelesene Nachrichten" }))
+      .toBeVisible();
+  });
+
+  it("takes the stage's place in a narrow window, and gives it back", async () => {
+    await page.viewport(600, 800);
+    const screen = await render(<Workspace narrow />);
+    const stage = screen.container.querySelector<HTMLElement>(
+      ".voice-channel-stage",
+    )!;
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    expect(stage.offsetParent).toBeNull();
+    expect(widthOf(chat().element())).toBe(600);
+    const close = page.getByRole("button", { name: "Chat schließen" });
+    await expect.element(close).toHaveFocus();
+    // A phone opens a voice channel on its stage the next time.
+    expect(localStorage.getItem("gelabber.voiceChat.open")).toBeNull();
+    await userEvent.click(close);
+    await expect.element(chat()).not.toBeInTheDocument();
+    expect(stage.offsetParent).not.toBeNull();
+    await expect.element(toggle()).toHaveFocus();
+  });
+
+  it("shows a new message over the stage and opens the chat from it", async () => {
+    await render(<Workspace />);
+    await expect.element(toggle()).toBeVisible();
+    showPreview("Wer kommt mit?");
+    const preview = page.getByRole("button", {
+      name: "Chat öffnen: Ada: Wer kommt mit?",
+    });
+    await expect.element(preview).toBeVisible();
+    await userEvent.click(preview);
+    await expect.element(chat()).toBeVisible();
+    await expect.element(preview).not.toBeInTheDocument();
+  });
+
+  // Design review F3: the preview holds, counts and leaves as a toast does.
+  it("holds the preview while the pointer is on it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      await render(<Workspace />);
+      await expect.element(toggle()).toBeVisible();
+      showPreview("Wer kommt mit?");
+      const preview = page.getByRole("button", {
+        name: "Chat öffnen: Ada: Wer kommt mit?",
+      });
+      await expect.element(preview).toBeVisible();
+      await userEvent.hover(preview);
+      vi.advanceTimersByTime(TOAST_HOLD_MS * 2);
+      // Still there, not on its way out: a card leaving stays visible
+      // through its exit.
+      expect(useMessageToasts.getState().toasts).toHaveLength(1);
+      await expect.element(preview).toBeVisible();
+      await userEvent.unhover(preview);
+      vi.advanceTimersByTime(TOAST_HOLD_MS);
+      await expect.element(preview).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts the messages of a burst on the preview", async () => {
+    await render(<Workspace />);
+    await expect.element(toggle()).toBeVisible();
+    showPreview("Wer kommt mit?");
+    showPreview("Und wann?");
+    showPreview("Ich bin dabei");
+    await expect
+      .element(
+        page.getByRole("button", {
+          name: "Chat öffnen: Ada · 3 neu: Ich bin dabei",
+        }),
+      )
+      .toBeVisible();
+    expect(
+      document.querySelector(".voice-chat-preview .ui-message-toast__who")
+        ?.textContent,
+    ).toBe("Ada · 3 neu");
+    // One card, not three, and none with the other toasts.
+    expect(
+      document.querySelectorAll(".voice-chat-preview .ui-message-toast"),
+    ).toHaveLength(1);
+  });
+
+  it("shows no preview of another channel's chat", async () => {
+    await render(<Workspace />);
+    await expect.element(toggle()).toBeVisible();
+    showPreview("Wer kommt mit?", "other");
+    await expect.element(toggle()).toBeVisible();
+    expect(document.querySelector(".voice-chat-preview")).toBeNull();
+  });
+
+  it("opens when a toast or a notification asked for it", async () => {
+    askForVoiceChat("lobby");
+    await render(<Workspace />);
+    await expect.element(chat()).toBeVisible();
+  });
+
+  // Design review F4: in Kino the preview's click opens the chat too.
+  it("leaves Kino from the preview, onto the open chat", async () => {
+    await render(<Workspace kino />);
+    await expect.element(page.getByText("Kino")).toBeVisible();
+    showPreview("Wer kommt mit?");
+    await userEvent.click(
+      page.getByRole("button", { name: "Chat öffnen: Ada: Wer kommt mit?" }),
+    );
+    await expect.element(page.getByText("Kino")).not.toBeInTheDocument();
+    await expect.element(chat()).toBeVisible();
+  });
+
+  // Design review F8: a key to the chat and Esc back out of it.
+  it("shows and hides with C, but not while typing", async () => {
+    await render(<Workspace />);
+    await expect.element(toggle()).toHaveAttribute("aria-keyshortcuts", "C");
+    await userEvent.keyboard("c");
+    await expect.element(chat()).toBeVisible();
+    const composer = page.getByRole("textbox", { name: "Nachricht an Lobby" });
+    await userEvent.type(composer, "ciao");
+    await expect.element(composer).toHaveValue("ciao");
+    await expect.element(chat()).toBeVisible();
+    (document.activeElement as HTMLElement).blur();
+    await userEvent.keyboard("c");
+    await expect.element(chat()).not.toBeInTheDocument();
+  });
+
+  it("leaves Kino with C, onto the open chat", async () => {
+    await render(<Workspace kino />);
+    await expect.element(page.getByText("Kino")).toBeVisible();
+    await userEvent.keyboard("c");
+    await expect.element(page.getByText("Kino")).not.toBeInTheDocument();
+    await expect.element(chat()).toBeVisible();
+  });
+
+  it("hands Esc from the empty composer to the chat's button", async () => {
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    const composer = page.getByRole("textbox", { name: "Nachricht an Lobby" });
+    await userEvent.type(composer, "Hallo");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(composer).toHaveFocus();
+    await userEvent.clear(composer);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(toggle()).toHaveFocus();
+    // Beside the stage the chat stays open.
+    await expect.element(chat()).toBeVisible();
+  });
+
+  it("closes from the empty composer with Esc where it covers the stage", async () => {
+    await page.viewport(700, 800);
+    await render(<Workspace narrow />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await userEvent.click(
+      page.getByRole("textbox", { name: "Nachricht an Lobby" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(toggle()).toHaveFocus();
+  });
+
+  // Design review F15: a phone's back button closes the covering chat.
+  it("closes with the back button where it covers the stage", async () => {
+    await page.viewport(600, 800);
+    await render(<Workspace narrow />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await expect.poll(() => window.history.state?.voiceChat).toBe(true);
+    window.history.back();
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(toggle()).toHaveFocus();
+    expect(window.history.state?.voiceChat).toBeUndefined();
+  });
+
+  it("takes its step back with it when closed by its button", async () => {
+    await page.viewport(600, 800);
+    await render(<Workspace narrow />);
+    await userEvent.click(toggle());
+    await expect.poll(() => window.history.state?.voiceChat).toBe(true);
+    await userEvent.click(page.getByRole("button", { name: "Chat schließen" }));
+    await expect.element(chat()).not.toBeInTheDocument();
+    // The next back leaves the page, not a closed chat.
+    await expect.poll(() => window.history.state?.voiceChat).toBeUndefined();
+  });
+
+  it("makes way in Kino", async () => {
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    setVoiceChatKino(true);
+    await expect.element(chat()).not.toBeInTheDocument();
+    setVoiceChatKino(false);
+    await expect.element(chat()).toBeVisible();
+  });
+});

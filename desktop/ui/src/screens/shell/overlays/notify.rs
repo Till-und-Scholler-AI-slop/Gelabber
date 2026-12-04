@@ -34,6 +34,9 @@ pub struct Target {
     /// Every conversation (the rail's home tile, whose menu only marks
     /// them read).
     pub all_dms: bool,
+    /// A voice channel: its notifications are those of its chat (GEL-211),
+    /// and its menu says so.
+    pub voice_chat: bool,
 }
 
 impl Target {
@@ -45,7 +48,14 @@ impl Target {
             server: None,
             dm: false,
             all_dms: false,
+            voice_chat: false,
         }
+    }
+
+    /// The chat of a voice channel.
+    pub fn voice_chat(mut self) -> Self {
+        self.voice_chat = true;
+        self
     }
 
     /// `name` is "#channel".
@@ -57,6 +67,7 @@ impl Target {
             server: Some(server),
             dm: false,
             all_dms: false,
+            voice_chat: false,
         }
     }
 
@@ -68,6 +79,7 @@ impl Target {
             server: None,
             dm: true,
             all_dms: false,
+            voice_chat: false,
         }
     }
 
@@ -79,6 +91,7 @@ impl Target {
             server: None,
             dm: false,
             all_dms: true,
+            voice_chat: false,
         }
     }
 }

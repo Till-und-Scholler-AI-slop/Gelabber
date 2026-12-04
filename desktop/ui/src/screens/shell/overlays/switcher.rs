@@ -149,8 +149,9 @@ fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
     scored.into_iter().take(50).map(|(_, _, e)| e).collect()
 }
 
-/// One entry's row: a person's picture carries their presence (GEL-164).
-fn row(theme: &Theme, e: &Entry) -> Row {
+/// An entry's row in the picker: a person's picture carries their presence
+/// (GEL-164).
+fn row_of(e: &Entry, theme: &Theme) -> Row {
     Row {
         label: if e.kind == Kind::Text {
             format!("#{}", e.label)
@@ -172,12 +173,9 @@ fn row(theme: &Theme, e: &Entry) -> Row {
             (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
             _ => RowIcon::Glyph(Icon::Hash),
         },
-        // Voice rooms carry no unread mark.
-        badge: if e.kind == Kind::Voice {
-            Badge::default()
-        } else {
-            e.badge
-        },
+        // A voice channel's badge is that of its chat (GEL-211), as its
+        // row in the channel list shows it.
+        badge: e.badge,
     }
 }
 
@@ -196,7 +194,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     }
     let ranked = rank(all, &s.picker.query);
     let theme = Theme::of(&ctx);
-    let rows: Vec<Row> = ranked.iter().map(|e| row(&theme, e)).collect();
+    let rows: Vec<Row> = ranked.iter().map(|e| row_of(e, &theme)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
     let mut picked = None;
     let output = Modal::new("quick-switcher", shell::switcher_title()).show(
@@ -268,6 +266,7 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
         voice.push((vec![key.to_owned()], shell::shortcuts_push_to_talk()));
     }
     voice.push((keys(&["K"]), shell::shortcuts_cinema()));
+    voice.push((keys(&["C"]), shell::shortcuts_voice_chat()));
     voice.push((
         keys(&[shell::shortcuts_fullscreen_mute_keys()]),
         shell::shortcuts_fullscreen_mute(),
@@ -436,7 +435,7 @@ mod tests {
         let shown = |s: &gelabber_client::State| {
             let (entries, _) = entries_of(s, None, now);
             assert_eq!(entries.len(), 1);
-            match row(&theme, &entries[0]).icon {
+            match row_of(&entries[0], &theme).icon {
                 RowIcon::Avatar { presence, .. } => presence,
                 _ => panic!("a person's row shows their picture"),
             }
@@ -449,7 +448,7 @@ mod tests {
         // The open conversation is left out.
         assert!(entries_of(&s, Some(dm), now).0.is_empty());
         assert!(matches!(
-            row(&theme, &entry("allgemein", 0, false)).icon,
+            row_of(&entry("allgemein", 0, false), &theme).icon,
             RowIcon::Glyph(_)
         ));
     }
@@ -467,7 +466,13 @@ mod tests {
         let voice: Vec<String> = groups[1].1.iter().map(|(k, _)| k.join("+")).collect();
         assert_eq!(
             voice,
-            ["Strg+Umschalt+M", "Strg+Umschalt+D", "K", "M / Leertaste"]
+            [
+                "Strg+Umschalt+M",
+                "Strg+Umschalt+D",
+                "K",
+                "C",
+                "M / Leertaste"
+            ]
         );
         assert!(
             groups[0]
@@ -548,5 +553,29 @@ mod tests {
             "s",
         );
         assert_eq!(ranked[0].label, "spiele");
+    }
+
+    /// A voice channel's entry shows what is unread in its chat (GEL-211),
+    /// as its row in the channel list does.
+    #[test]
+    fn a_voice_channel_shows_its_chats_unread() {
+        let theme = Theme::dark();
+        for badge in [
+            Badge {
+                count: 0,
+                dot: true,
+            },
+            Badge {
+                count: 2,
+                dot: true,
+            },
+        ] {
+            let voice = Entry {
+                kind: Kind::Voice,
+                ..entry("wohnzimmer", badge.count, badge.dot)
+            };
+            let row = row_of(&voice, &theme);
+            assert_eq!((row.badge.count, row.badge.dot), (badge.count, badge.dot));
+        }
     }
 }

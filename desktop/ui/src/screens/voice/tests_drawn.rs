@@ -11,12 +11,13 @@ use gelabber_client::Client;
 use super::{JONAS, LENA, SERVER, SOFA};
 use crate::app::{AppCtx, Nav, Session};
 use crate::images::Images;
+use crate::screens::settings::prefs;
 use crate::screens::voice::session::{Person, Picture};
 use crate::screens::voice::stage::{Kind, PicId};
-use crate::screens::voice::{call_bar, tile, window};
+use crate::screens::voice::{call_bar, quick, tile, window};
 use crate::toasts::Toasts;
 
-fn offline() -> (Client, Call) {
+pub(super) fn offline() -> (Client, Call) {
     let client = Client::new("http://127.0.0.1:9").expect("client");
     let call = Call::new(client.clone());
     (client, call)
@@ -32,10 +33,14 @@ impl eframe::App for Probe {
     }
 }
 
-type H = Harness<'static, Probe>;
+pub(super) type H = Harness<'static, Probe>;
 
 /// `draw` with an `AppCtx` each frame.
-fn harness(client: Client, call: Call, draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static) -> H {
+pub(super) fn harness(
+    client: Client,
+    call: Call,
+    draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static,
+) -> H {
     harness_at(1.0, client, call, draw)
 }
 
@@ -127,7 +132,6 @@ fn without_a_microphone_the_bar_says_why_and_retries() {
 
 /// Push-to-talk on `KeyA`, the call following the device settings.
 fn push_to_talk_on(ctx: &egui::Context, call: &Call) {
-    use crate::screens::settings::prefs;
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
         p.ptt_key = "KeyA".into();
@@ -166,7 +170,6 @@ fn key_event(logical: egui::Key, physical: Option<egui::Key>, pressed: bool) -> 
 
 /// `code` and its label as the settings store them, the call following.
 fn push_to_talk_key(ctx: &egui::Context, call: &Call, code: &str, label: &str) {
-    use crate::screens::settings::prefs;
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
         p.ptt_key = code.into();
@@ -868,7 +871,6 @@ fn only_a_room_nobody_else_is_in_asks_for_company() {
 /// kept on this device; in a call elsewhere they are that call's.
 #[test]
 fn the_room_sets_the_microphone_and_headset_to_join_with() {
-    use crate::screens::settings::prefs;
     let _config = crate::platform::paths::testing::TempConfig::new("join-toggles");
     let room =
         crate::screens::voice::session::build(&super::state(), &CallState::default(), SERVER, SOFA)
@@ -958,6 +960,164 @@ fn the_large_view_has_the_video_to_itself() {
     crate::screens::voice::page::open_fullscreen(&h.ctx, id);
     h.run_steps(2);
     assert_eq!(call.video_request(key), None);
+}
+
+/// A grey picture of `key`, as the call delivers one.
+fn show_picture(call: &Call, key: VideoKey) {
+    call.show_frame(
+        key,
+        crate::screens::voice::video::tests::solid(64, 36, 128, 128, 128, 1),
+    );
+}
+
+/// GEL-152: a tile that draws a picture received from someone keeps the
+/// screen on. The own camera is a preview, a tile still waiting shows no
+/// picture, and a Live nobody chose to watch does not play.
+#[test]
+fn a_tile_drawing_a_received_picture_keeps_the_screen_on() {
+    use crate::platform::inhibit;
+    let jonas_live = |watching: bool| {
+        let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+        live.watching = watching;
+        live
+    };
+    for (what, pic, arrived, kept) in [
+        (
+            "a received camera",
+            picture(JONAS, Kind::Camera, "Jonas", false),
+            true,
+            true,
+        ),
+        ("a watched Live", jonas_live(true), true, true),
+        (
+            "the own camera",
+            picture(LENA, Kind::Camera, "Lena (du)", true),
+            true,
+            false,
+        ),
+        ("the own Live", own_live(), true, false),
+        (
+            "a camera without a picture yet",
+            picture(JONAS, Kind::Camera, "Jonas", false),
+            false,
+            false,
+        ),
+        ("a Live not watched", jonas_live(false), true, false),
+    ] {
+        let (client, call) = offline();
+        call.set_state(in_sofa(MicStatus::Live));
+        if arrived && let Some(key) = pic.key {
+            show_picture(&call, key);
+        }
+        let owner = person(pic.id.user, "Jonas", pic.own);
+        let mut h = harness(client, call, move |ui, app| {
+            tile::picture(
+                ui,
+                app,
+                stage_rect(),
+                &pic,
+                Some(&owner),
+                tile::Place::Grid,
+                false,
+                false,
+                1.0,
+                None,
+            );
+        });
+        h.run_steps(2);
+        assert_eq!(inhibit::watching(&h.ctx).last().is_some(), kept, "{what}");
+    }
+}
+
+/// Closed to the tray, the window still runs its passes and draws the
+/// stage; a Live there is heard, not watched, and the screen may go dark.
+#[test]
+fn a_tile_of_a_window_in_the_tray_leaves_the_screen_alone() {
+    use crate::platform::inhibit;
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+    live.watching = true;
+    show_picture(&call, live.key.expect("a Live's picture"));
+    let jonas = person(JONAS, "Jonas", false);
+    let mut h = harness(client, call, move |ui, app| {
+        tile::picture(
+            ui,
+            app,
+            stage_rect(),
+            &live,
+            Some(&jonas),
+            tile::Place::Grid,
+            false,
+            false,
+            1.0,
+            None,
+        );
+    });
+    let watching = inhibit::watching(&h.ctx);
+    // On screen so far: the harness has drawn it once.
+    let shown = watching.last();
+    assert!(shown.is_some(), "on screen");
+    inhibit::in_tray(&h.ctx, true);
+    h.run_steps(2);
+    assert_eq!(watching.last(), shown, "in the tray");
+    // Opened from the tray again, the same tile counts.
+    inhibit::in_tray(&h.ctx, false);
+    h.run_steps(2);
+    assert_ne!(watching.last(), shown, "shown again");
+}
+
+/// ... and so does the large view, which has the picture to itself.
+#[test]
+fn the_large_view_of_a_received_picture_keeps_the_screen_on() {
+    use crate::platform::inhibit;
+    use crate::screens::voice::{page as room_page, session};
+    for (own, kept) in [(false, true), (true, false)] {
+        let mut state = super::joined();
+        let key = VideoKey(7);
+        let user = if own {
+            state.camera = true;
+            state.participants[0].camera = Some(key);
+            LENA
+        } else {
+            state.participants[1].camera = Some(key);
+            JONAS
+        };
+        let room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
+        let (client, call) = offline();
+        call.set_state(state);
+        show_picture(&call, key);
+        let mut h = harness(client, call, move |ui, app| {
+            let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(744.0, 744.0));
+            room_page::draw(ui, app, &room, rect);
+        });
+        room_page::open_fullscreen(
+            &h.ctx,
+            PicId {
+                user,
+                kind: Kind::Camera,
+            },
+        );
+        h.run_steps(2);
+        assert_eq!(
+            inhibit::watching(&h.ctx).last().is_some(),
+            kept,
+            "own: {own}"
+        );
+    }
+}
+
+/// An audio call: people on the stage, no picture, and the screen is the
+/// system's to blank.
+#[test]
+fn a_call_without_a_picture_leaves_the_screen_alone() {
+    use crate::platform::inhibit;
+    use crate::screens::voice::session;
+    let state = super::joined();
+    let room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
+    let h = page(state, room);
+    h.get_by_label("Profil von Jonas");
+    assert_eq!(inhibit::watching(&h.ctx).last(), None);
 }
 
 /// A picture that never came: a watched Live offers "Neu laden" (watch it
@@ -1063,6 +1223,321 @@ fn the_people_fill_the_stage_without_pictures() {
     // No pictures: no view to switch, no Kino.
     assert!(h.query_by_label("Raster").is_none());
     assert!(h.query_by_label("Kino").is_none());
+}
+
+/// Presses and lets go of the primary button at `pos`.
+fn click_at(h: &mut H, pos: egui::Pos2) {
+    h.hover_at(pos);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(2);
+    }
+}
+
+/// GEL-169: a small arrow beside the microphone and beside the headset
+/// opens that one's settings (design review F11-F13, F17).
+#[test]
+fn the_arrows_beside_microphone_and_headset_open_their_settings() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call.clone(), bar);
+    h.run_steps(4);
+    // Each arrow pairs with its button: 2px apart, as high, 24 wide.
+    for (button, arrow) in [
+        ("Stummschalten", "Eingabe-Einstellungen"),
+        ("Taubschalten", "Ausgabe-Einstellungen"),
+    ] {
+        let button = h.get_by_label(button).rect();
+        let arrow = h.get_by_label(arrow).rect();
+        assert_eq!(arrow.left(), button.right() + 2.0, "{arrow:?} {button:?}");
+        assert_eq!((arrow.width(), arrow.height()), (24.0, button.height()));
+    }
+    // Microphone, its arrow, headset, its arrow, then the camera.
+    let lefts = [
+        "Stummschalten",
+        "Eingabe-Einstellungen",
+        "Taubschalten",
+        "Ausgabe-Einstellungen",
+        "Kamera",
+    ]
+    .map(|label| h.get_by_label(label).rect().left());
+    assert!(lefts.is_sorted(), "{lefts:?}");
+    let level = "Pegel, den die anderen hören";
+    assert!(h.query_by_label(level).is_none());
+
+    // The microphone's: device, level, gain, how it opens, noise filter
+    // and its test.
+    h.get_by_label("Eingabe-Einstellungen").click();
+    h.run_steps(4);
+    // The level under its caption, the meter named by it.
+    assert_eq!(h.query_all_by_label(level).count(), 2);
+    for field in [
+        "Mikrofon",
+        "Mikrofonverstärkung",
+        "Sprachübertragung",
+        "Sprachaktivierung",
+        "Rauschfilter",
+        "Mikrofon testen und vergleichen",
+        "Alle Audio-Einstellungen →",
+    ] {
+        h.get_by_label(field);
+    }
+    // No camera either: "Kamera" is only the bar's button.
+    assert_eq!(h.query_all_by_label("Kamera").count(), 1);
+    for other in ["Lautsprecher", "Gespräche", "Live-Ton"] {
+        assert!(h.query_by_label(other).is_none(), "{other}");
+    }
+    // The same arrow closes them.
+    h.get_by_label("Eingabe-Einstellungen").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(level).is_none());
+
+    // The headset's: speaker and the call's volumes.
+    h.get_by_label("Ausgabe-Einstellungen").click();
+    h.run_steps(4);
+    for field in [
+        "Lautsprecher",
+        "Gespräche",
+        "Live-Ton",
+        "Live-Ton stummschalten",
+        "Alle Audio-Einstellungen →",
+    ] {
+        h.get_by_label(field);
+    }
+    for other in ["Mikrofon", "Rauschfilter", level] {
+        assert!(h.query_by_label(other).is_none(), "{other}");
+    }
+    // Deafened, the volumes say why they are off, as in the bar's other
+    // popovers (F20).
+    let mut deaf = in_sofa(MicStatus::Live);
+    deaf.deafened = true;
+    deaf.muted = true;
+    call.set_state(deaf);
+    h.run_steps(4);
+    h.get_by_label("Taubgeschaltet.");
+    h.get_by_label("Ausgabe-Einstellungen").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Gespräche").is_none());
+
+    // Without a microphone the way to another one stays.
+    call.set_state(in_sofa(MicStatus::Unavailable));
+    h.run_steps(4);
+    let problem = h.get_by_label("Kein Mikrofon").rect();
+    assert_eq!(
+        h.get_by_label("Eingabe-Einstellungen").rect().left(),
+        problem.right() + 2.0
+    );
+}
+
+/// The microphone's settings lead to its test (F13): the popover makes way
+/// for the test's dialog.
+#[test]
+fn the_microphones_settings_lead_to_its_test() {
+    use crate::screens::voice::dialogs;
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call, bar);
+    h.run_steps(4);
+    h.get_by_label("Eingabe-Einstellungen").click();
+    h.run_steps(4);
+    assert!(!dialogs::open(&h.ctx));
+    h.get_by_label("Mikrofon testen und vergleichen").click();
+    h.run_steps(4);
+    assert!(dialogs::open(&h.ctx));
+    assert!(h.query_by_label("Rauschfilter").is_none());
+}
+
+/// GEL-169: the noise filter is chosen in the call settings.
+#[test]
+fn the_call_settings_choose_the_noise_filter() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call.clone(), bar);
+    h.run_steps(4);
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "enhanced");
+    h.get_by_label("Eingabe-Einstellungen").click();
+    h.run_steps(4);
+    // The select under its label: 6px apart, 37 high.
+    let label = h.get_by_label("Rauschfilter").rect();
+    click_at(&mut h, pos2(label.center().x, label.bottom() + 6.0 + 18.0));
+    h.run_steps(4);
+    for mode in [
+        "Verbesserte Sprache: Standard",
+        "Verbesserte Sprache: Stark",
+        "WebRTC-Filter",
+    ] {
+        h.get_by_label(mode);
+    }
+    h.get_by_label("Original / Musik").click();
+    h.run_steps(4);
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "original");
+    // The settings stay open for the next change.
+    h.get_by_label("Rauschfilter");
+}
+
+/// GEL-169: under the noise filter a line says what runs: the chosen
+/// filter's cost while it runs, and why another one runs when Strong fell
+/// back (DeepFilterNet3 too slow, RNNoise in its place), with the select
+/// still on the chosen one.
+#[test]
+fn the_call_settings_say_under_the_noise_filter_what_runs() {
+    use gelabber_call::NoiseFilterLevels;
+    use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
+    let filter = |used, strong| {
+        Some(NoiseFilterLevels {
+            used,
+            strong,
+            ms_per_block: 6.0,
+            max_ms: 7.0,
+        })
+    };
+    let cost =
+        "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.";
+    let slow = "Desktop-App: DeepFilterNet3 zu langsam für dieses Gerät, RNNoise als Ersatz";
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.noise_filter = filter(NoiseFilterUsed::Strong, StrongFilterState::Active);
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), bar);
+    prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
+    h.run_steps(4);
+    h.get_by_label("Eingabe-Einstellungen").click();
+    h.run_steps(4);
+    let select = h.get_by_label("Rauschfilter").rect();
+    let line = h.get_by_label(cost).rect();
+    assert_eq!(line.top() - select.bottom(), 6.0 + 37.0 + 6.0);
+    assert_eq!(line.left(), select.left());
+    assert!(h.query_by_label(slow).is_none());
+
+    state.noise_filter = filter(NoiseFilterUsed::Standard, StrongFilterState::Slow);
+    call.set_state(state.clone());
+    h.run_steps(4);
+    h.get_by_label(slow);
+    assert!(h.query_by_label(cost).is_none());
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "strong");
+    // Still above the arrow that opened them.
+    let field = h.get_by_label("Rauschfilter").rect();
+    let arrow = h.get_by_label("Eingabe-Einstellungen").rect();
+    assert!(field.bottom() < arrow.top(), "{field:?} {arrow:?}");
+
+    // Without a microphone there is no capture to filter.
+    state.mic = MicStatus::Unavailable;
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label(slow).is_none());
+    assert!(h.query_by_label(cost).is_none());
+}
+
+/// GEL-169: before a call the settings keep to what fits under their gear
+/// in a small window; the noise filter comes with the call, as the level.
+#[test]
+fn before_a_call_the_settings_have_no_noise_filter() {
+    let (client, call) = offline();
+    let gear = Rect::from_min_size(pos2(600.0, 300.0), vec2(36.0, 36.0));
+    let mut h = harness(client, call, move |ui, app| {
+        let response = ui.allocate_rect(gear, egui::Sense::click());
+        quick::button(ui, app, response, gear, quick::Panel::Call);
+    });
+    quick::open_at(&h.ctx, gear);
+    h.run_steps(4);
+    for field in ["Mikrofon", "Lautsprecher", "Kamera", "Gespräche"] {
+        h.get_by_label(field);
+    }
+    assert!(h.query_by_label("Rauschfilter").is_none());
+}
+
+/// Whether the call bar's microphone carries the warning dot over its
+/// icon's corner (`.voice-control-dot`).
+fn silent_mark(h: &mut H, mute: &str) -> bool {
+    let mic = h.get_by_label(mute).rect();
+    let warning = crate::theme::Theme::of(&h.ctx).c.warning;
+    let image = h.render().expect("render");
+    let px = image.get_pixel((mic.left() + 24.0) as u32, (mic.top() + 10.0) as u32);
+    px.0[..3] == warning.to_array()[..3]
+}
+
+/// GEL-169: a microphone that sends no sound is said in a row of the bar,
+/// with the way to another one; put away, it stays away.
+#[test]
+fn a_silent_microphone_is_said_in_the_bar_with_the_way_to_another() {
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.mic_silent = true;
+    // Said before anything about a Live's sound.
+    state.live = true;
+    state.live_sound = LiveSound::Ended;
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), wide_bar);
+    h.run_steps(4);
+    let text = "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.";
+    let notice = h.get_by_label(text).rect();
+    assert!(
+        h.query_by_label_contains("Live-Ton wurde beendet")
+            .is_none()
+    );
+    let leave = h.get_by_label("Verlassen").rect();
+    let choose = h.get_by_label("Mikrofon wählen").rect();
+    let close = h.get_by_label("Hinweis schließen").rect();
+    // A row under the controls: the words, the action 12px after them
+    // (design review F8), the close at the end.
+    assert!(notice.top() >= leave.bottom() + 6.0, "{notice:?} {leave:?}");
+    assert_eq!(choose.height(), 32.0);
+    assert_eq!(
+        choose.left(),
+        notice.right() + 12.0,
+        "{notice:?} {choose:?}"
+    );
+    assert!(choose.right() <= close.left() - 8.0, "{choose:?} {close:?}");
+    assert!(choose.bottom() <= 800.0 - 8.0, "{choose:?}");
+    // The microphone carries the mark (F3).
+    assert!(silent_mark(&mut h, "Stummschalten"));
+
+    // "Mikrofon wählen" opens the call settings at the microphone's arrow.
+    let level = "Pegel, den die anderen hören";
+    assert!(h.query_by_label(level).is_none());
+    h.get_by_label("Mikrofon wählen").click();
+    h.run_steps(4);
+    let arrow = h.get_by_label("Eingabe-Einstellungen").rect();
+    let field = h.get_by_label("Rauschfilter").rect();
+    assert!(
+        field.bottom() < arrow.top() && field.right() <= arrow.right(),
+        "{field:?} {arrow:?}"
+    );
+    // The settings say which device sends nothing (F2).
+    h.get_by_label("Kein Signal von diesem Gerät.");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Rauschfilter").is_none());
+
+    // Put away, it is gone for the call, and the next notice has its turn.
+    h.get_by_label("Hinweis schließen").click();
+    h.run_steps(4);
+    assert!(call.state().mic_silent_dismissed);
+    assert!(h.query_by_label(text).is_none());
+    // The mark stays until a signal comes.
+    assert!(silent_mark(&mut h, "Stummschalten"));
+    h.get_by_label("Der Live-Ton wurde beendet. Das Video läuft weiter.");
+
+    // In English.
+    call.set_state(state.clone());
+    let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    h.run_steps(4);
+    h.get_by_label(
+        "Nobody can hear you: your microphone isn’t sending any sound. Check your headset’s mute switch or choose another one.",
+    );
+    h.get_by_label("Choose microphone");
+    h.get_by_label("Input settings");
+    h.get_by_label("Output settings");
+    // With a signal the mark goes.
+    state.mic_silent = false;
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(!silent_mark(&mut h, "Mute"));
 }
 
 /// The call bar has no settings gear; the connection's bars and word are

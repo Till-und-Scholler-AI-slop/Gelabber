@@ -1086,12 +1086,13 @@
   }
 
   /* New messages: top right on desktop, a banner under the status bar on
-     phones. */
+     phones. Over the notices under the top bar (topNotices.css, 55): a pop-up
+     goes after a few seconds, the offer to turn notifications on stays. */
   .gel-message-toasts {
     position: fixed;
     top: calc(64px + var(--lr-safe-top));
     right: calc(16px + var(--lr-safe-right));
-    z-index: 50;
+    z-index: 56;
     display: flex;
     flex-direction: column;
     gap: var(--lr-space-2);

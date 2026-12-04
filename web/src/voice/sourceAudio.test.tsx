@@ -67,12 +67,23 @@ vi.mock("./settings.ts", async (original) => {
     useMediaSettings: Object.assign(current, actual.useMediaSettings),
   };
 });
+// The same for the notice of a microphone that sends no sound.
+vi.mock("./silentMic.ts", async (original) => {
+  const actual = await original<typeof import("./silentMic.ts")>();
+  const current = (select: (state: { silent: boolean }) => unknown) =>
+    select(actual.useSilentMic.getState());
+  return {
+    ...actual,
+    useSilentMic: Object.assign(current, actual.useSilentMic),
+  };
+});
 
 import {
   LiveMenuItems,
   ShareSoundSwitch,
 } from "../components/VoiceControls.tsx";
 import { VoiceSessionControls } from "../components/VoiceSessionControls.tsx";
+import { useSilentMic } from "./silentMic.ts";
 import { dockNotices } from "./callBar.ts";
 import {
   resetMediaSettingsForTests,
@@ -119,6 +130,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   resetMediaSettingsForTests();
+  useSilentMic.setState({ silent: false });
   vi.unstubAllGlobals();
 });
 
@@ -336,6 +348,33 @@ describe("why a share has no sound", () => {
         { sharesSound: true },
       ).map((notice) => notice.text),
     ).toEqual(["Ton ab dem nächsten Live."]);
+  });
+
+  // GEL-169: nobody hears the user, which matters more than a Live's sound.
+  it("a microphone that sends no sound is said before a Live's sound", async () => {
+    await cases.desktopBrowser();
+    fixture.voice.sourceAudio = { s: "unavailable" };
+    useSilentMic.setState({ silent: true });
+    let html = session();
+    expect(html).toContain("Dein Mikrofon sendet keinen Ton.");
+    expect(html).toContain("Mikrofon wählen");
+    expect(html).not.toContain("Der Browser hat keinen Live-Ton freigegeben.");
+    expect(html.match(/voice-session-notice/g)).toHaveLength(1);
+    // Sound that the browser holds back comes first: without it the user
+    // hears nobody either.
+    Object.assign(fixture.voice, { playbackBlocked: true });
+    html = session();
+    expect(html).toContain("voice-session-playback");
+    expect(html).not.toContain("Dein Mikrofon sendet keinen Ton.");
+    // The bar of a lost call has no microphone to speak of.
+    Object.assign(fixture.voice, {
+      status: "idle",
+      playbackBlocked: false,
+      lostCall: { serverId: "a", channelId: "stage", channelName: "Stage" },
+    });
+    html = session();
+    expect(html).toContain("Verbindung verloren");
+    expect(html).not.toContain("Dein Mikrofon sendet keinen Ton.");
   });
 
   it("browser: sound switched on during a Live comes with the next one", async () => {

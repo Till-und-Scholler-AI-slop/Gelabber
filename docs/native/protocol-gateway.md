@@ -42,8 +42,8 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 
 | Item | Value | Ref |
 |---|---|---|
-| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The app opens `/ws?caps=dnd` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
-| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1; the app sends it as long as it supports v0.14.0 servers, until v0.16 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
+| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The app opens `/ws?caps=dnd,vc` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
+| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1; the app sends it as long as it supports v0.14.0 servers, until v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. To a socket of a desktop app (`User-Agent: Gelabber-Desktop/…`) opened without it, the server sends neither the message events (`e` with `c`) nor the typing (`y`) of a voice channel's topic: a v0.15 app would count them as unread without a way to read them. Its subscribe is still answered `ok`. Every other client gets them, the web client without asking. A v0.15 server does not read the query; the server stops looking at it in v0.17 | `backend/api/src/gateway/mod.rs` (`upgrade`), `backend/api/src/client_version.rs` (`knows_voice_chat`) |
 | Method | HTTP GET upgrade | `backend/api/src/gateway/mod.rs:44-46` |
 | Auth | Cookie `gelabber_session=<raw token>` (the raw token from the login/register `Set-Cookie`) | `backend/api/src/cookies.rs:8`, `backend/api/src/auth/session.rs:282` |
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
@@ -223,7 +223,7 @@ while there is input, plus the change to idle). Source:
 | Topic | Addressing | Receives | Ref |
 |---|---|---|---|
 | Server topic | `{s: serverId}` | `e` events with no `c` (kick/ban, join, leave, access, owner), `gap` for that topic | `protocol.rs:14-18,61-66` |
-| Channel topic | `{s: serverId, c: channelId}` (text **or voice** channel) | `e` message create/edit/delete for that channel, `y` typing for that channel | same |
+| Channel topic | `{s: serverId, c: channelId}` (text **or voice** channel) | `e` message create/edit/delete for that channel, `y` typing for that channel. A voice channel's are those of its chat (v0.16, GEL-211; not for a v0.15 app, see `caps` in §1.1). Both clients subscribe every channel of a server they show notifications for, voice channels included, whether or not the chat is on screen | same |
 | DM topic | `{s: dmId, c: dmId}` (s == c) | as a channel topic | `conn.rs:383-385,512-551`, `web/src/ws/useGateway.ts:51-65` |
 
 Topic key used by the client for maps: `"c:<channelId>"` if `c` present, else

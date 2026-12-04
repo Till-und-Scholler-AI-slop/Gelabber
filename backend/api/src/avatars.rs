@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, put};
 use uuid::Uuid;
 
-use crate::auth::session::CurrentUser;
+use crate::auth::session::{CurrentUser, PassiveUser};
 use crate::auth::user::{self, ProfilePatch, User};
 use crate::error::ApiError;
 use crate::limits;
@@ -316,26 +316,29 @@ pub(crate) async fn discard(state: &AppState, key: &str) {
     }
 }
 
+/// An avatar needs a session and is no use of it ([`PassiveUser`]): the
+/// service worker fetches the sender's for a push's notification while
+/// the app is closed (GEL-201).
 async fn download_avatar(
     state: State<AppState>,
-    current: CurrentUser,
+    PassiveUser(viewer): PassiveUser,
     path: Path<(String, String)>,
 ) -> Result<Response, ApiError> {
-    download(ImageKind::Avatar, state, current, path).await
+    download(ImageKind::Avatar, state, viewer, path).await
 }
 
 async fn download_banner(
     state: State<AppState>,
-    current: CurrentUser,
+    CurrentUser(viewer): CurrentUser,
     path: Path<(String, String)>,
 ) -> Result<Response, ApiError> {
-    download(ImageKind::Banner, state, current, path).await
+    download(ImageKind::Banner, state, viewer, path).await
 }
 
 async fn download(
     kind: ImageKind,
     State(state): State<AppState>,
-    CurrentUser(viewer): CurrentUser,
+    viewer: User,
     Path((user, file)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let (Ok(user), Ok(file)) = (Uuid::parse_str(&user), Uuid::parse_str(&file)) else {

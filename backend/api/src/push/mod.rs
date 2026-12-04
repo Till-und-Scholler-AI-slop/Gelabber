@@ -16,8 +16,8 @@
 //! [`SMALL_SERVER`] members only those who chose "all" themselves.
 //!
 //! Someone going live in a voice channel pushes like a message that names
-//! nobody (`voice`): a voice channel has no setting, so its server's level
-//! decides.
+//! nobody (`voice`), by its server's level: the voice channel's own setting
+//! is its chat's (GEL-211), whose messages push like a text channel's.
 //!
 //! An account in Do not disturb (#590) gets no push at all while it lasts.
 //!
@@ -344,6 +344,16 @@ impl Payload<'_> {
     /// `navigate` is where a tap leads when no worker answers it. The worker
     /// reads the payload under `notification` as well.
     fn encode(&self, navigate: &str, locale: Locale) -> serde_json::Result<Vec<u8>> {
+        self.encode_with(navigate, locale, &Extras::default())
+    }
+
+    /// As [`Payload::encode`], with what only a message's push carries.
+    fn encode_with(
+        &self,
+        navigate: &str,
+        locale: Locale,
+        extras: &Extras<'_>,
+    ) -> serde_json::Result<Vec<u8>> {
         #[derive(Serialize)]
         struct Message<'a> {
             web_push: u16,
@@ -372,6 +382,12 @@ impl Payload<'_> {
             at: chrono::DateTime<chrono::Utc>,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             recall: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            icon: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            more: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            many: Option<&'a str>,
         }
         serde_json::to_vec(&Message {
             web_push: 8030,
@@ -391,11 +407,32 @@ impl Payload<'_> {
                     message: self.message,
                     at: self.at,
                     recall: self.recall,
+                    icon: extras.icon,
+                    more: extras.more,
+                    many: extras.many,
                 },
             },
             mutable: true,
         })
     }
+}
+
+/// What a message's push carries for the worker beyond [`Payload`], in the
+/// notification's `data` (GEL-201). A worker of the release before reads
+/// neither and shows the app's icon and no count.
+#[derive(Default)]
+struct Extras<'a> {
+    /// The author's picture, as a path of this server. It needs the
+    /// session, so only the worker can load it; the declared notification
+    /// names no icon.
+    icon: Option<&'a str>,
+    /// "{count} neue Nachrichten" in the recipient's language: what the
+    /// body starts with when the notification replaces an older one of its
+    /// conversation. The worker counts those; it has no texts of its own.
+    more: Option<&'a str>,
+    /// With the content hidden, the title from the second message on
+    /// ("Neue Nachrichten von Ada"), where the title names a single one.
+    many: Option<&'a str>,
 }
 
 /// Where a tap on a declared notification leads: the page of `path` under
@@ -570,6 +607,13 @@ async fn deliver(
     let (place, path) = heading(state, message, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
+    // An uploaded picture only: a link to another host is left alone, so a
+    // notification never contacts one.
+    let icon = message
+        .author
+        .avatar_url
+        .as_deref()
+        .filter(|url| crate::avatars::parse_url(url).is_some());
     let named = if targets.iter().all(|t| t.hide_content) {
         String::new()
     } else {
@@ -609,7 +653,7 @@ async fn deliver(
                 let locale = target.locale;
                 let (title, body) = if target.hide_content {
                     (
-                        i18n::new_message_from(locale, &message.author.name),
+                        i18n::new_message_from(locale, &title_part(&message.author.name)),
                         String::new(),
                     )
                 } else {
@@ -628,7 +672,17 @@ async fn deliver(
                     at: message.created_at,
                     recall: false,
                 };
-                match payload.encode(link, locale) {
+                // Who wrote is said either way, so the picture stays with
+                // the content hidden; the count names no place either.
+                let many = target
+                    .hide_content
+                    .then(|| i18n::new_messages_from(locale, &title_part(&message.author.name)));
+                let extras = Extras {
+                    icon,
+                    more: Some(i18n::new_messages(locale)),
+                    many: many.as_deref(),
+                };
+                match payload.encode_with(link, locale, &extras) {
                     Ok(raw) => Some((target, raw)),
                     Err(err) => {
                         warn!(error = %err, "push payload not encoded");
@@ -934,7 +988,7 @@ async fn send_recall(
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         let title = if target.hide_content {
-            i18n::new_message_from(locale, &message.author.name)
+            i18n::new_message_from(locale, &title_part(&message.author.name))
         } else {
             title(locale, &message.author.name, &place)
         };
@@ -1169,10 +1223,13 @@ async fn send(
 }
 
 /// Where a message was written: a DM, or a server channel whose name may
-/// be gone by now.
+/// be gone by now, with its server's.
 enum Place {
     Dm,
-    Channel(Option<String>),
+    Channel {
+        channel: Option<String>,
+        server: Option<String>,
+    },
 }
 
 /// Where the message was written, and where a tap leads
@@ -1185,25 +1242,60 @@ async fn heading(
     let Some(server) = server else {
         return Ok((Place::Dm, format!("/d/{}", message.channel_id)));
     };
-    let channel: Option<String> = sqlx::query_scalar("SELECT name FROM channels WHERE id=$1")
-        .bind(message.channel_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let names: Option<(Option<String>, String)> = sqlx::query_as(
+        "SELECT c.name, s.name FROM servers s
+         LEFT JOIN channels c ON c.id=$1 AND c.server_id=s.id
+         WHERE s.id=$2",
+    )
+    .bind(message.channel_id)
+    .bind(server)
+    .fetch_optional(&state.db)
+    .await?;
+    let (channel, server_name) = match names {
+        Some((channel, server)) => (channel, Some(server)),
+        None => (None, None),
+    };
     Ok((
-        Place::Channel(channel),
+        Place::Channel {
+            channel,
+            server: server_name,
+        },
         format!("/s/{server}/c/{}", message.channel_id),
     ))
 }
 
-/// "Ada" for a DM, "Ada · #allgemein" for a server channel.
+/// "Ada" for a DM, "Ada · #allgemein · Runde" for a server channel: two
+/// servers may each have an #allgemein (GEL-201). Each part is cut on its
+/// own ([`title_part`]).
 fn title(locale: Locale, author: &str, place: &Place) -> String {
+    let author = title_part(author);
     match place {
-        Place::Dm => author.to_owned(),
-        Place::Channel(name) => format!(
-            "{author} · #{}",
-            name.as_deref()
-                .unwrap_or_else(|| i18n::unnamed_channel(locale))
-        ),
+        Place::Dm => author,
+        Place::Channel { channel, server } => {
+            let channel = channel
+                .as_deref()
+                .unwrap_or_else(|| i18n::unnamed_channel(locale));
+            let channel = title_part(&format!("#{channel}"));
+            match server {
+                Some(server) => format!("{author} · {channel} · {}", title_part(server)),
+                None => format!("{author} · {channel}"),
+            }
+        }
+    }
+}
+
+/// How many characters one part of a title keeps before the ellipsis.
+const TITLE_PART_MAX: usize = 20;
+
+/// One part of a title (who wrote, the channel, the server), cut after
+/// [`TITLE_PART_MAX`] characters with an ellipsis: where the system shows
+/// the title on one line, a long name does not push the parts after it out
+/// (GEL-201). The pages and the desktop app cut the same way (`titlePart`
+/// in web/src/messages/notificationPrivacy.ts).
+fn title_part(text: &str) -> String {
+    match text.char_indices().nth(TITLE_PART_MAX) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()),
+        None => text.to_owned(),
     }
 }
 
@@ -1384,6 +1476,26 @@ mod tests {
         let local = super::tests::push(&["127.0.0.1"]);
         assert!(local.audience("http://127.0.0.1:4000/x").is_some());
         assert!(push.audience("http://127.0.0.1:4000/x").is_none());
+    }
+
+    /// GEL-201 design pass: one long name does not push the others out of
+    /// a title shown on one line.
+    #[test]
+    fn each_part_of_a_title_is_cut_on_its_own() {
+        let place = Place::Channel {
+            channel: Some("ankündigungen-und-termine".into()),
+            server: Some("Die Wohnzimmer-Runde am Sonntag".into()),
+        };
+        assert_eq!(
+            title(Locale::De, "Ada", &place),
+            "Ada · #ankündigungen-und-t… · Die Wohnzimmer-Runde…"
+        );
+        assert_eq!(
+            title(Locale::De, "Maximilian Alexander Müller", &Place::Dm),
+            "Maximilian Alexander…"
+        );
+        assert_eq!(title_part("Die Runde am Montag zu"), "Die Runde am Montag…");
+        assert_eq!(title_part(&"x".repeat(20)), "x".repeat(20));
     }
 
     #[test]

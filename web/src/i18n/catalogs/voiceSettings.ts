@@ -29,6 +29,9 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus.",
     "output.muteLiveSound": "Live-Ton stummschalten",
+    "output.liveFloat": "Live auf anderen Seiten",
+    "output.liveFloatHint":
+      "Ein Live, dem du zuschaust, bleibt in einer Ecke sichtbar, während du woanders liest und schreibst.",
     "output.callSounds": "Signaltöne",
     "output.callSoundsHint":
       "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live.",
@@ -185,6 +188,8 @@ export const voiceSettings = defineCatalog(
     "micTest.allowBrowser":
       "Bitte erlaube den lokalen Mikrofonzugriff im Browser.",
     "micTest.speak": "Sprich, um den Pegel zu prüfen.",
+    "micTest.silent":
+      "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.",
     "micTest.allow": "Bitte erlaube den lokalen Mikrofonzugriff.",
     "micTest.error.noiseFilter":
       "Rauschfilter ausgefallen. Beende den Test und starte ihn erneut.",
@@ -210,6 +215,13 @@ export const voiceSettings = defineCatalog(
     "quick.noKey": "Keine Taste festgelegt. Das Mikrofon bleibt stumm.",
     "quick.allSettings": "Alle Audio-Einstellungen →",
     "quick.sendLevel": "Pegel, den die anderen hören",
+    "quick.noiseFilter": "Rauschfilter",
+    "quick.noSignal": "Kein Signal von diesem Gerät.",
+    "quick.filterHint.enhanced": "Filtert Rauschen auf diesem Gerät (RNNoise).",
+    "quick.filterHint.strong":
+      "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.",
+    "quick.filterHint.browser": "Der Rauschfilter deines Browsers.",
+    "quick.filterHint.original": "Kein Filter: Stereo, für Musik.",
   },
   {
     "diagnostics.title": "Diagnostics",
@@ -235,6 +247,9 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Live audio has its own volume. Deafen turns it off too.",
     "output.muteLiveSound": "Mute Live audio",
+    "output.liveFloat": "Live on other pages",
+    "output.liveFloatHint":
+      "A Live you watch stays in view in a corner while you read and write elsewhere.",
     "output.callSounds": "Call sounds",
     "output.callSoundsHint":
       "Sounds for join, leave, mute, deafen, camera and Live.",
@@ -390,6 +405,8 @@ export const voiceSettings = defineCatalog(
     "micTest.allowBrowser":
       "Please allow local microphone access in your browser.",
     "micTest.speak": "Speak to check the level.",
+    "micTest.silent":
+      "Your microphone isn’t sending any sound. Check the device or choose another one.",
     "micTest.allow": "Please allow local microphone access.",
     "micTest.error.noiseFilter":
       "Noise filter failed. Stop the test and start it again.",
@@ -414,5 +431,12 @@ export const voiceSettings = defineCatalog(
     "quick.noKey": "No key set. Your microphone stays muted.",
     "quick.allSettings": "All audio settings →",
     "quick.sendLevel": "Level the others hear",
+    "quick.noiseFilter": "Noise filter",
+    "quick.noSignal": "No signal from this device.",
+    "quick.filterHint.enhanced": "Filters noise on this device (RNNoise).",
+    "quick.filterHint.strong":
+      "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.",
+    "quick.filterHint.browser": "Your browser's own noise filter.",
+    "quick.filterHint.original": "No filter: stereo, for music.",
   },
 );

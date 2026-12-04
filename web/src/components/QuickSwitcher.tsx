@@ -184,13 +184,14 @@ export function SwitchIcon({
   );
 }
 
-function EntryBadge({ entry }: { entry: SwitchEntry }) {
+/** What is unread in an entry; a voice channel's is that of its chat
+ * (GEL-211), as its row in the channel list shows it. */
+export function EntryBadge({ entry }: { entry: SwitchEntry }) {
   const target = entry.target;
   if (target.kind === "server")
     return (
       <UnreadBadge serverId={target.serverId} className="shell-picker-badge" />
     );
-  if (entry.kind === "voice") return null;
   return (
     <UnreadBadge channelId={target.channelId} className="shell-picker-badge" />
   );

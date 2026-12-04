@@ -38,6 +38,8 @@ const FOLD: f32 = 32.0;
 #[derive(Clone, Debug)]
 pub enum Start {
     Channel(String),
+    /// The chat of a voice channel (GEL-211).
+    VoiceChat(String),
     Dm {
         name: String,
         avatar: Option<String>,
@@ -47,7 +49,7 @@ pub enum Start {
 impl Start {
     fn height(&self) -> f32 {
         match self {
-            Start::Channel(_) => 24.0 + 25.0 + 4.0 + 17.55 + 8.0,
+            Start::Channel(_) | Start::VoiceChat(_) => 24.0 + 25.0 + 4.0 + 17.55 + 8.0,
             Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0 + 25.0 + 4.0 + 17.55 + 8.0,
         }
     }
@@ -1090,8 +1092,13 @@ fn paint_start(ui: &Ui, start: &Start, at: egui::Pos2, images: &Images) {
     let x = at.x + 20.0;
     let mut y = at.y + 24.0;
     match start {
-        Start::Channel(name) => {
-            icons::paint(ui.painter(), Icon::Hash, pos2(x, y + 2.5), 20.0, c.muted);
+        Start::Channel(name) | Start::VoiceChat(name) => {
+            let icon = if matches!(start, Start::VoiceChat(_)) {
+                Icon::Speaker
+            } else {
+                Icon::Hash
+            };
+            icons::paint(ui.painter(), icon, pos2(x, y + 2.5), 20.0, c.muted);
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
         }
         Start::Dm { name, avatar } => {
@@ -1110,6 +1117,7 @@ fn paint_start(ui: &Ui, start: &Start, at: egui::Pos2, images: &Images) {
     y += 25.0 + 4.0;
     let label = match start {
         Start::Channel(_) => texts::list_start_of_channel(),
+        Start::VoiceChat(_) => texts::list_start_of_voice_chat(),
         Start::Dm { .. } => texts::list_start_of_dm(),
     };
     Block::single(ui, label, text::UI.weight(400.0), c.muted).paint(ui.painter(), pos2(x, y));
@@ -1257,9 +1265,11 @@ fn paint_jump(ui: &mut Ui, rect: Rect, arrived: usize) -> bool {
     let fg = if news { c.accent_ink } else { c.text };
     let block = Block::single(ui, &label, TextStyle::new(13.0, 600.0, 1.5), fg);
     let w = 1.0 + 14.0 + 15.0 + 7.0 + block.width() + 14.0 + 1.0;
+    // Beside a floating Live in a bottom corner (GEL-147).
+    let free = crate::screens::voice::floating::beside(ui.ctx(), rect);
     let pill = Rect::from_min_size(
         pos2(
-            (rect.center().x - w / 2.0).round(),
+            (free.center().x - w / 2.0).round(),
             rect.bottom() - 10.0 - 32.0,
         ),
         vec2(w.round(), 32.0),

@@ -171,7 +171,15 @@ fn header(
     );
     // Kino, then the view switch, right to left before the members.
     let ctx = ui.ctx().clone();
-    let mut end = toggle.left();
+    // The chat's button before the members' (GEL-211), where the server
+    // has a chat for the room.
+    let chat_end = toggle.left() - 10.0;
+    let has_chat = super::chat::offered(&ctx, channel);
+    let mut end = if has_chat {
+        chat_end - 32.0
+    } else {
+        toggle.left()
+    };
     if can_kino {
         let (r, pressed) = chips::kino_button(ui, end - 10.0, mid);
         if pressed {
@@ -215,6 +223,9 @@ fn header(
         hint::pill(ui, app, server, after, mid, end - 20.0);
     }
 
+    if has_chat {
+        super::chat::button(ui, app, channel, chat_end, mid);
+    }
     let on = layout::members_visible(ui.ctx());
     let label = if on {
         texts::members_hide()
@@ -245,7 +256,7 @@ fn header(
     }
     Tooltip::new(label).on_hover(&response, Side::Below);
     if response.clicked() {
-        layout::set_members_visible(ui.ctx(), !on);
+        layout::toggle_members(ui.ctx());
     }
 }
 
@@ -478,7 +489,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         .secondary()
         .icon_size(17.0),
     );
-    quick::button(ui, app, response, gear);
+    quick::button(ui, app, response, gear, quick::Panel::Call);
     top + 44.0
 }
 
@@ -858,7 +869,9 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
 /// The window's push-to-talk key while push-to-talk is the chosen input:
 /// Kino's K leaves it alone (the composer's typing only while the window
 /// follows it, `call_bar::following`).
-fn window_ptt(ctx: &egui::Context) -> Option<crate::screens::settings::media::WindowKey> {
+pub(super) fn window_ptt(
+    ctx: &egui::Context,
+) -> Option<crate::screens::settings::media::WindowKey> {
     let p = crate::screens::settings::prefs::get(ctx);
     (p.voice_input == "ptt")
         .then(|| crate::screens::settings::media::window_key(&p.ptt_key, &p.ptt_key_label))
@@ -883,7 +896,7 @@ fn fullscreen_id() -> Id {
     Id::unique("gelabber-voice-fullscreen")
 }
 
-fn fullscreen_open(ctx: &egui::Context) -> bool {
+pub(super) fn fullscreen_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Option<PicId>>(fullscreen_id()))
         .flatten()
         .is_some()
@@ -950,6 +963,9 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
             if let Some(frame) = pic.key.and_then(|k| app.call.frame(k)) {
                 if let Some(key) = pic.key {
                     video::request_fit(ui, app.call, key, screen, Some(&frame), Fit::Contain, 60);
+                }
+                if !pic.own {
+                    video::received(ui, screen);
                 }
                 video::paint(
                     ui,

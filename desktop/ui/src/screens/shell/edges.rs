@@ -16,6 +16,7 @@ use gelabber_i18n::shell as texts;
 
 use crate::icons::{self, Icon};
 use crate::screens::layout::{self, Columns, HEADER_HEIGHT, Side};
+use crate::screens::voice::chat;
 use crate::theme::{Theme, corner};
 use crate::widgets::eased;
 
@@ -35,6 +36,10 @@ fn edge_id(side: Side) -> Id {
     Id::unique(("gelabber-sidebar-edge", side))
 }
 
+fn chat_edge_id() -> Id {
+    Id::unique("gelabber-voice-chat-edge")
+}
+
 fn painting_id() -> Id {
     Id::unique("gelabber-sidebar-edges-paint")
 }
@@ -45,6 +50,7 @@ struct Paint {
     toggle: Option<ToggleLook>,
     channels: Option<EdgeLook>,
     members: Option<EdgeLook>,
+    chat: Option<EdgeLook>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -126,6 +132,92 @@ pub fn members(ui: &mut Ui, content: Rect, cols: Columns, shown: bool) {
     };
     let look = edge(ui, Side::Members, x, content.y_range(), cols.members, shown);
     record(ui, |p| p.members = look);
+}
+
+/// The left edge of the chat beside a voice channel's stage (GEL-211,
+/// `ChatEdge`), at `x`: `width` wide now, up to `max`. Dragged well under
+/// the minimum, or on Enter, the chat closes; Enter hands the focus to the
+/// stage header's Chat button.
+pub fn chat(ui: &mut Ui, x: f32, ys: egui::Rangef, width: f32, max: f32, plan: chat::Plan) {
+    let id = chat_edge_id();
+    let drag_id = id.with("drag");
+    let rect = Rect::from_x_y_ranges((x - GRAB / 2.0)..=(x + GRAB / 2.0), ys);
+    let response = ui.interact(rect, id, Sense::DRAG | Sense::FOCUSABLE);
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(
+            egui::Role::Splitter,
+            true,
+            gelabber_i18n::voice::chat_edge_label(),
+        );
+        info.value = Some(f64::from(width));
+        info
+    });
+    let near = ui
+        .ctx()
+        .pointer_hover_pos()
+        .is_some_and(|at| rect.contains(at));
+    if response.drag_started()
+        && let Some(at) = response.interact_pointer_pos()
+    {
+        ui.data_mut(|d| d.insert_temp(drag_id, Drag { x: at.x, width }));
+    }
+    if response.dragged()
+        && let Some(start) = ui.data(|d| d.get_temp::<Drag>(drag_id))
+        && let Some(at) = ui.ctx().pointer_latest_pos()
+    {
+        match layout::chat_drag_width(start.width, at.x - start.x, max) {
+            Some(next) => layout::set_chat_width(ui.ctx(), Some(next)),
+            None => {
+                ui.data_mut(|d| d.remove::<Drag>(drag_id));
+                chat::set_shown(ui.ctx(), plan, false);
+            }
+        }
+    }
+    if response.drag_stopped() || (!response.dragged() && !ui.input(|i| i.pointer.any_down())) {
+        ui.data_mut(|d| d.remove::<Drag>(drag_id));
+    }
+    if near && ui.input(|i| i.pointer.button_double_clicked(PointerButton::Primary)) {
+        layout::set_chat_width(ui.ctx(), None);
+    }
+    if response.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let keys = [
+            egui::Key::ArrowLeft,
+            egui::Key::ArrowRight,
+            egui::Key::Home,
+            egui::Key::End,
+            egui::Key::Enter,
+        ];
+        for key in keys {
+            if !ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
+                continue;
+            }
+            match layout::chat_edge_key(key, width, max) {
+                Some(Some(next)) => layout::set_chat_width(ui.ctx(), Some(next)),
+                Some(None) => {
+                    chat::set_shown(ui.ctx(), plan, false);
+                    ui.memory_mut(|m| m.request_focus(chat::toggle_id()));
+                }
+                None => {}
+            }
+        }
+    }
+    let look = EdgeLook {
+        x,
+        ys,
+        near,
+        dragged: response.dragged(),
+        focused: response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()),
+    };
+    record(ui, |p| p.chat = Some(look));
 }
 
 #[derive(Clone, Copy)]
@@ -270,17 +362,20 @@ pub fn paint(ui: &Ui) {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
     }
-    for (side, look) in [(Side::Channels, p.channels), (Side::Members, p.members)] {
+    let edges = [
+        (edge_id(Side::Channels), p.channels),
+        (edge_id(Side::Members), p.members),
+        (chat_edge_id(), p.chat),
+    ];
+    for (id, look) in edges {
         let Some(e) = look else { continue };
         // The line: lit after a short rest, at once while dragged or
         // focused from the keyboard (in the focus colour then).
         let rest = ui.input(|i| i.pointer.time_since_last_movement()) >= REST;
         let on = e.dragged || e.focused || (e.near && rest);
-        let t = ui.ctx().animate_bool_with_time(
-            edge_id(side).with("lit"),
-            on,
-            crate::theme::motion::FAST,
-        );
+        let t = ui
+            .ctx()
+            .animate_bool_with_time(id.with("lit"), on, crate::theme::motion::FAST);
         if e.near && !rest {
             ui.ctx().request_repaint_after_secs(REST);
         }

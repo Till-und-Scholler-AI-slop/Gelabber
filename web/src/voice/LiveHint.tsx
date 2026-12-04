@@ -2,16 +2,18 @@
 // banner does not wait on the server. A Live is watched in its voice
 // channel, so the hint's action, "Zuschauen", goes there (watchLive.ts).
 
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 
 import { can } from "../servers/permissions.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { useSession } from "../auth/session.ts";
 import { T, useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
+import { showFloatingLive, useFloatingLive } from "./floatingLive.ts";
 import { liveSentence, nameList, youName } from "./roomSummary.ts";
 import { EMPTY_LIVE, useVoiceRoster } from "./roster.ts";
 import { useVoice } from "./session.ts";
+import { useMediaSettings } from "./settings.ts";
 import { currentCall, joinToWatch, watchLabel } from "./watchLive.ts";
 
 export function LiveHint({
@@ -28,6 +30,11 @@ export function LiveHint({
   const call = useVoice(currentCall);
   const navigate = useNavigate();
   const allowed = can(server, "join_voice");
+  // A Live the viewer hid in the floating view comes back from here, on
+  // any page but the call's (floatingLive.ts).
+  const hidden = useFloatingLive((s) => s.hidden);
+  const floats = useMediaSettings((s) => s.liveFloat);
+  const shown = useParams({ strict: false }).channelId;
   const names = new Map(server.members.map((m) => [m.user_id, m.name]));
   const channels = new Map(server.channels.map((c) => [c.id, c]));
   const entries = Object.entries(lives).map(([channelId, people]) => {
@@ -68,7 +75,16 @@ export function LiveHint({
     });
   };
   const action = (entry: (typeof entries)[number]) =>
-    !entry.here && allowed && entry.others.length > 0 ? (
+    entry.here ? (
+      floats &&
+      hidden !== null &&
+      entry.others.includes(hidden) &&
+      shown !== entry.channelId ? (
+        <button type="button" onClick={showFloatingLive}>
+          {t("float.show")}
+        </button>
+      ) : null
+    ) : allowed && entry.others.length > 0 ? (
       <button type="button" onClick={() => come(entry)}>
         {watchLabel(call, server.id, entry.channelId)}
       </button>

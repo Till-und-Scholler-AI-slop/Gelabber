@@ -2000,6 +2000,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "gelabber-call",
  "gelabber-client",
  "gelabber-i18n",
  "gelabber-ui",
