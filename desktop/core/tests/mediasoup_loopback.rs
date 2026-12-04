@@ -887,6 +887,15 @@ fn av1_key_frames_carry_a_sequence_header() {
     run_host_test("av1_obu_test", "AV1 OBUs");
 }
 
+/// A GStreamer decoder in front of a software one that fails after it has
+/// decoded (GEL-520): desktop/native/tests/decoder_restart_test.cc runs the
+/// choice between a fresh start and the software decoder without
+/// GStreamer, on every platform.
+#[test]
+fn a_decoder_that_has_decoded_starts_afresh_once() {
+    run_host_test("decoder_restart_test", "decoder restarts");
+}
+
 /// A run that names the H264 encoder to find must not pass on a core without
 /// H264 by skipping the H264 half.
 #[test]
