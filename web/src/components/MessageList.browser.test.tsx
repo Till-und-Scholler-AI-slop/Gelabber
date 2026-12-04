@@ -99,6 +99,7 @@ function tree(items: Message[], focusRequest: FocusRequest | null = null) {
             canSend
             hasOlder={false}
             loadingOlder={false}
+            reading={false}
             onLoadOlder={() => {}}
             ready
             loadError={null}

@@ -8,17 +8,20 @@
 // the new rows are laid out and measured above it. The same must hold when
 // an edit arrives while that page is on its way, and for a reader who sits
 // scrolled up while rows below are deleted and rows above grow (#215).
-// Afterwards the reader must still be able to scroll away. A picture's
-// lightbox closes when its message is deleted. A picture's box has the
-// picture's own shape, at most its own size, and the list stays at its end
-// as it shrinks to it. With unread messages the
+// The same must hold when the history is read again (a gap) in the very
+// task that asked for the page, which cancels it: the list asks again once
+// that read ended. A page asked for again waits for such a read, so the
+// rows it brings show (GEL-507). Afterwards the reader must still be able to
+// scroll away. A picture's lightbox closes when its message is deleted. A
+// picture's box has the picture's own shape, at most its own size, and the
+// list stays at its end as it shrinks to it. With unread messages the
 // list opens at the first of them, after fetching the page it is on, and
 // marks nothing read until asked to. A file says that its download started
 // and repeated clicks save it once (#391). A toast above the composer leaves
 // the newest message and its actions uncovered (#354).
 // Run in web/: node scripts/smoke-chat-scroll.mjs
 // GELABBER_CHAT_BROWSER_EXECUTABLE names a Chromium other than Playwright's.
-/* global process, console, window, document, getComputedStyle, URL, requestAnimationFrame, setTimeout, localStorage */
+/* global process, console, window, document, getComputedStyle, URL, requestAnimationFrame, setTimeout, localStorage, MessageEvent */
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
@@ -275,12 +278,16 @@ const visibleNames = (page) =>
 
 /**
  * A fresh page on the channel. The older page waits until `releaseOlder()`;
- * `send()` pushes a chat event for the channel through the gateway.
+ * `send()` pushes a chat event for the channel through the gateway. With
+ * `reread`, the gateway reports a gap in the task in which the app asks for
+ * the first older page: the read again of the history cancels that request
+ * before a render shows it.
  */
 async function open({
   unread,
   shown = "Nachricht 99.",
   history = newest,
+  reread = false,
 } = {}) {
   const context = await browser.newContext({
     viewport: { width: 1100, height: 760 },
@@ -377,6 +384,37 @@ async function open({
         ...event,
       }),
     );
+  if (reread)
+    await context.addInitScript(
+      ({ server, channel }) => {
+        let gateway = null;
+        window.WebSocket = new Proxy(window.WebSocket, {
+          construct(Socket, args) {
+            gateway = Reflect.construct(Socket, args);
+            return gateway;
+          },
+        });
+        const fetch = window.fetch;
+        let reported = false;
+        window.fetch = function (input, init) {
+          const response = fetch.call(this, input, init);
+          if (
+            !reported &&
+            gateway &&
+            String(input?.url ?? input).includes("before=")
+          ) {
+            reported = true;
+            gateway.dispatchEvent(
+              new MessageEvent("message", {
+                data: JSON.stringify({ op: "gap", s: server, c: channel }),
+              }),
+            );
+          }
+          return response;
+        };
+      },
+      { server: SERVER, channel: TEXT },
+    );
   await context.addInitScript(() => {
     // This browser was already told about the desktop app; its one-time
     // toast would sit where the toast case puts its own.
@@ -399,7 +437,10 @@ async function open({
     problems.push(...(await page.evaluate(() => window.smokeErrors)));
     await context.close();
   };
-  return { page, asked, releaseOlder, send, close, marks, markedRead };
+  /** The gateway reports a gap: the app reads the history again. */
+  const gap = () =>
+    gateway.send(JSON.stringify({ op: "gap", s: SERVER, c: TEXT }));
+  return { page, asked, releaseOlder, send, gap, close, marks, markedRead };
 }
 
 /** An edit of message `n`: the same text (same length) or `content`. */
@@ -455,14 +496,16 @@ async function scrollsAway({ page, send }, name, label) {
 
 /**
  * Scroll up in `wheel` px steps until the older page is asked for, stop,
- * then let it arrive `hold` ms later; `whileWaiting` runs before it does.
+ * then let it arrive `hold` ms later; `whileWaiting` runs before it does,
+ * `afterwards` once the reader scrolled away.
  */
 async function olderPage(
   label,
-  { wheel = 240, hold = HOLD_MS } = {},
+  { wheel = 240, hold = HOLD_MS, reread = false, history } = {},
   whileWaiting,
+  afterwards,
 ) {
-  const opened = await open();
+  const opened = await open({ reread, history });
   const { page, asked, releaseOlder } = opened;
   let askedAt = null;
   asked.then((at) => {
@@ -503,6 +546,7 @@ async function olderPage(
     `PASS: ${label}: "${before.name}" stays at ${Math.round(before.top)}px while the older page (held ${hold} ms) is laid out and measured`,
   );
   await scrollsAway(opened, before.name, label);
+  await afterwards?.(opened);
   await opened.close();
 }
 
@@ -661,6 +705,40 @@ try {
       await frames(page, 6);
     },
   );
+  // The first request for the page is cancelled by the history's read
+  // again; the list, which the reader no longer moves, asks again.
+  await olderPage("older page while the history is read again", {
+    wheel: 500,
+    hold: 600,
+    reread: true,
+  });
+  {
+    // A gap while the page is on its way: the history read again has a
+    // message sent meanwhile, and the page asked for again must not cancel
+    // that read, or the message never shows (GEL-507).
+    const label = "older page after a gap";
+    const history = [...newest];
+    await olderPage(
+      label,
+      { wheel: 500, hold: 600, history },
+      async ({ page, gap }) => {
+        history.push(message(100));
+        gap();
+        await frames(page, 6);
+      },
+      async ({ page }) => {
+        await page.locator('[role="log"]').evaluate((log) => {
+          log.scrollTop = log.scrollHeight;
+        });
+        await page
+          .locator('[role="log"] [data-index]', { hasText: "Nachricht 100." })
+          .waitFor();
+        console.log(
+          `PASS: ${label}: the message sent during the gap is in the list`,
+        );
+      },
+    );
+  }
 
   {
     // A reader scrolled up a bit, not far enough to page, and idle.
