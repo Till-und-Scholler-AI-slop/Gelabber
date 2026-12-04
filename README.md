@@ -102,6 +102,66 @@ server should stay at most one minor version behind the newest release; see
 [Supported upgrades](deploy/README.md#supported-upgrades). Phones use the
 web app: [installing Gelabber as a PWA](docs/v0.6-pwa.md).
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+
+### What is signed
+
+The Windows release workflow signs these binaries, all built from this
+repository:
+
+- `gelabber.exe` — the main application
+- `uninstall.exe` — the uninstaller
+- `gelabber-native-windows-x64-setup.exe` — the installer
+
+`gelabber_media.dll` is not signed: it contains libwebrtc, which is not
+this project's own code. Signed installers may include unsigned third-party
+libraries.
+
+### Team roles
+
+| Role | Members |
+|---|---|
+| Committers and reviewers | [Members of Till-und-Scholler-AI-slop](https://github.com/orgs/Till-und-Scholler-AI-slop/people) |
+| Approvers | [@SilasSch](https://github.com/SilasSch), [@rafiistcool](https://github.com/rafiistcool) |
+
+All team members with signing authority use multi-factor authentication on
+their GitHub and SignPath accounts.
+
+### Build and signing process
+
+1. Every signed release is built by the GitHub Actions workflow
+   `.github/workflows/desktop-release.yml` on GitHub-hosted runners,
+   triggered by a version tag.
+2. The workflow submits the build artifacts to SignPath for signing.
+3. **Every signing request requires manual approval** by an approver in the
+   SignPath dashboard before the certificate is applied.
+4. The signed installer is published to the GitHub release only after
+   signing succeeds.
+
+Local builds, manually uploaded binaries and artifacts from forks are not
+signed.
+
+### Privacy
+
+The desktop app connects to the Gelabber server you configure. Beyond that
+server:
+
+- **Update checks:** by default the app checks
+  `https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/latest/download/latest-native.json`
+  at startup and every six hours for a newer version. You can turn this off
+  in Settings › App. The check is a plain HTTPS GET; no account data or
+  device identifier is sent.
+- **No telemetry:** the app collects no analytics and sends no crash
+  reports.
+
+The server you connect to handles your messages, calls and account. If the
+operator of that server publishes a privacy policy, it applies to data the
+server holds. This policy covers only what the desktop app itself does
+outside your chosen server.
+
 ## Documentation
 
 | Topic | Where |
