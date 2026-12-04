@@ -1071,6 +1071,11 @@ impl Gateway {
         self.connections.ensure_subscriber()
     }
 
+    /// Tests: what a Pub/Sub reconnect does to this process's sockets.
+    pub async fn resync(&self) {
+        self.connections.resync_sockets().await
+    }
+
     pub fn is_ready(&self) -> bool {
         self.connections.is_ready()
     }

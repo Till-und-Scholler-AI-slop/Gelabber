@@ -5,9 +5,11 @@
 //! sends the call's commands.
 
 pub mod call_bar;
+pub mod chat;
 pub mod chips;
 pub mod diagnostics;
 pub mod dialogs;
+pub mod floating;
 pub mod hint;
 pub mod look;
 pub mod page;
@@ -26,3 +28,5 @@ pub use page::show;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_chat;

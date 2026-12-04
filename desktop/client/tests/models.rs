@@ -257,6 +257,38 @@ fn an_invite_of_a_v0_15_server_still_reads() {
     assert_eq!(rows[0].creator_name, None);
 }
 
+/// Previews say what their link answered with (GEL-159). A server before
+/// v0.16 sends no `kind`, and a kind this app does not know, from a newer
+/// server, draws as a page card.
+#[test]
+fn previews_say_their_kind_and_older_servers_send_pages() {
+    let previews: Vec<LinkPreview> = serde_json::from_value(serde_json::json!([
+        {"url": "https://a.example/"},
+        {"url": "https://a.example/k.gif", "kind": "image",
+         "image": {"url": "/api/previews/x/y", "width": 640, "height": 360, "animated": true}},
+        {"url": "https://a.example/c.mp4", "kind": "video", "title": "c.mp4"},
+        {"url": "https://a.example/l.mp3", "kind": "audio"},
+        {"url": "https://a.example/x", "kind": "hologram"},
+        {"url": "https://a.example/s.png", "kind": "image",
+         "image": {"url": "/api/previews/x/z", "width": 2, "height": 1}},
+    ]))
+    .unwrap();
+    let kinds: Vec<PreviewKind> = previews.iter().map(|p| p.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            PreviewKind::Page,
+            PreviewKind::Image,
+            PreviewKind::Video,
+            PreviewKind::Audio,
+            PreviewKind::Page,
+            PreviewKind::Image,
+        ]
+    );
+    assert!(previews[1].image.as_ref().unwrap().animated);
+    assert!(!previews[5].image.as_ref().unwrap().animated);
+}
+
 /// A newer server: an unknown role, channel kind, status or event kind, or
 /// one element the client cannot read, costs that element at most, never
 /// the whole answer.

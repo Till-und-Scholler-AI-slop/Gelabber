@@ -169,6 +169,9 @@ pub struct MicTest {
     pub input: f64,
     pub processed: f64,
     pub clipping: bool,
+    /// The capture has delivered no signal for 8 seconds
+    /// ([`logic::SilentTestMic`]).
+    pub silent: bool,
     /// The input sensitivity gate, as the test hears it.
     pub input_gate: Option<GateLevels>,
     /// The noise filter the test hears.
@@ -232,6 +235,12 @@ pub struct CallState {
     pub input_gate: Option<GateLevels>,
     /// The noise filter of the call's microphone, while it sends.
     pub noise_filter: Option<NoiseFilterLevels>,
+    /// The open microphone has delivered no signal for 8 seconds
+    /// ([`logic::SilentMic`]): the call bar marks it until one arrives.
+    pub mic_silent: bool,
+    /// The notice of it was put away ("Hinweis schließen"): the words go,
+    /// the mark stays.
+    pub mic_silent_dismissed: bool,
     /// The call whose connection was lost, to offer joining it again.
     pub lost_call: Option<(Uuid, Uuid)>,
 }
@@ -433,6 +442,8 @@ pub(crate) struct Inner {
     joins_counted_only: AtomicBool,
     #[cfg(feature = "testing")]
     refreshes: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
+    watch_asks: Mutex<Vec<(Uuid, bool)>>,
     runtime: OnceLock<tokio::runtime::Runtime>,
     #[cfg(feature = "media")]
     media: media::Media,
@@ -629,6 +640,19 @@ pub fn fake_media() -> bool {
     std::env::var("GELABBER_FAKE_MEDIA").is_ok_and(|v| v == "1" || v == "true")
 }
 
+static FAKE_SILENT_MIC: AtomicBool = AtomicBool::new(false);
+
+/// Switches fake media's microphone off for the calls joined from now on:
+/// it delivers no signal instead of its beep, as Chromium's fake capture
+/// does with a silent file (the parity scenes with `silentMic`).
+pub fn set_fake_silent_mic(silent: bool) {
+    FAKE_SILENT_MIC.store(silent, Ordering::Release);
+}
+
+pub(crate) fn fake_silent_mic() -> bool {
+    fake_media() && FAKE_SILENT_MIC.load(Ordering::Acquire)
+}
+
 /// Whether fake media also replaces the screen picker with a test pattern;
 /// `GELABBER_FAKE_SCREEN=0` keeps the real picker (to test its failures).
 pub fn fake_screen() -> bool {
@@ -673,6 +697,8 @@ impl Call {
                 joins_counted_only: AtomicBool::new(false),
                 #[cfg(feature = "testing")]
                 refreshes: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
+                watch_asks: Mutex::new(Vec::new()),
                 runtime: OnceLock::new(),
                 #[cfg(feature = "media")]
                 media: media::Media::default(),
@@ -806,6 +832,21 @@ impl Call {
         media::retry_microphone(&self.inner);
     }
 
+    /// Puts away the notice of a microphone that sends no sound; its words
+    /// stay away for this call unless the device changes, the mark on the
+    /// microphone until a signal comes.
+    pub fn dismiss_silent_mic(&self) {
+        #[cfg(feature = "media")]
+        media::dismiss_silent_mic(&self.inner);
+        self.inner.write(|s| s.mic_silent_dismissed = s.mic_silent);
+    }
+
+    /// Tests: a picture of `key`, as its sink delivers one.
+    #[cfg(feature = "testing")]
+    pub fn show_frame(&self, key: VideoKey, frame: Frame) {
+        self.inner.frames.lock().insert(key, Arc::new(frame));
+    }
+
     /// Tests: from here on a join is counted ([`Self::join_attempts`],
     /// [`Self::last_join`]) and starts nothing: no seat, no media. For
     /// interface tests of a signed-in app. There a join starts the media
@@ -828,6 +869,12 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn last_join(&self) -> Option<(Uuid, Uuid, bool)> {
         *self.inner.last_join.lock()
+    }
+
+    /// Tests: what [`Self::watch`] was asked, in order.
+    #[cfg(feature = "testing")]
+    pub fn watch_asks(&self) -> Vec<(Uuid, bool)> {
+        self.inner.watch_asks.lock().clone()
     }
 
     /// Tests: how often [`Self::refresh_devices`] was called.
@@ -951,6 +998,8 @@ impl Call {
 
     /// Watches someone's Live in this call (`w`), or stops.
     pub fn watch(&self, user: Uuid, on: bool) {
+        #[cfg(feature = "testing")]
+        self.inner.watch_asks.lock().push((user, on));
         #[cfg(feature = "media")]
         media::watch(&self.inner, user, on);
         #[cfg(not(feature = "media"))]

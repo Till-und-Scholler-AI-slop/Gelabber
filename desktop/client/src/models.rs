@@ -1009,6 +1009,8 @@ pub struct ReplyAuthor {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LinkPreview {
     pub url: String,
+    #[serde(default, skip_serializing_if = "PreviewKind::is_page")]
+    pub kind: PreviewKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1026,6 +1028,30 @@ pub struct PreviewImage {
     pub url: String,
     pub width: u32,
     pub height: u32,
+    /// More than one frame (GIF, animated WebP); sent only when true.
+    #[serde(default)]
+    pub animated: bool,
+}
+
+/// What a link answered with (GEL-159): a page (a card with text), a
+/// picture (shown alone) or a video or audio file (a card that opens it).
+/// A server before v0.16 sends none, and a kind this app does not know
+/// draws as a page: both are the protocol's default, not compatibility.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewKind {
+    Image,
+    Video,
+    Audio,
+    #[default]
+    #[serde(other)]
+    Page,
+}
+
+impl PreviewKind {
+    pub fn is_page(&self) -> bool {
+        *self == Self::Page
+    }
 }
 
 /// A Live notice that servers v0.8.0 to v0.8.6 wrote (`live_started`, with

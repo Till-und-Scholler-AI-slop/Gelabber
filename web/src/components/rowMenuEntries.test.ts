@@ -62,6 +62,27 @@ describe("row menu entries", () => {
     ]);
   });
 
+  // The same word is the call's microphone control (GEL-211).
+  it("says that a voice channel's mute and level are its chat's", () => {
+    const voice = { ...channel, name: "Sofa", voiceChat: true };
+    expect(
+      outline(notificationEntries(voice, actions(), noReport)).map(
+        (line) => line.split(" ▸")[0],
+      ),
+    ).toEqual([
+      "Als gelesen markieren",
+      "Chat stummschalten",
+      "Chat-Benachrichtigungen",
+      "Benachrichtigungseinstellungen…",
+    ]);
+    const muted = notificationEntries(
+      voice,
+      actions({ muted: true }),
+      noReport,
+    );
+    expect(muted[1]).toMatchObject({ label: "Chat-Stummschaltung aufheben" });
+  });
+
   it("gives a server its own levels, all messages by default", () => {
     const server = { scope: "server" as const, id: "s1", name: "Wohnzimmer" };
     const entries = notificationEntries(

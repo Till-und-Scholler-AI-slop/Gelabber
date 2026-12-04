@@ -89,6 +89,9 @@ export const shell = defineCatalog(
     "rowMenu.unmute": "Stummschaltung aufheben",
     "rowMenu.mute": "Stummschalten",
     "rowMenu.notifications": "Benachrichtigungen",
+    "rowMenu.unmuteChat": "Chat-Stummschaltung aufheben",
+    "rowMenu.muteChat": "Chat stummschalten",
+    "rowMenu.chatNotifications": "Chat-Benachrichtigungen",
     "rowMenu.notificationSettings": "Benachrichtigungseinstellungen…",
     "switcher.dmDetail": "Direktnachricht",
     "switcher.serverDetail": "Server",
@@ -122,6 +125,7 @@ export const shell = defineCatalog(
     "shortcuts.deafen": "Taubschaltung ein oder aus",
     "shortcuts.pushToTalk": "Zum Sprechen gedrückt halten",
     "shortcuts.cinema": "Kino ein oder aus",
+    "shortcuts.voiceChat": "Chat ein- oder ausblenden",
     "shortcuts.fullscreenMuteKeys": "M / Leertaste",
     "shortcuts.fullscreenMute": "Im Vollbild: Stummschaltung ein oder aus",
     "switcher.title": "Wechseln zu",
@@ -148,6 +152,10 @@ export const shell = defineCatalog(
     "channels.holdHintManage":
       "Gedrückt halten für Bearbeiten, Benachrichtigungen oder Löschen.",
     "channels.holdHint": "Gedrückt halten für Benachrichtigungen.",
+    "channels.holdHintManageJoin":
+      "Gedrückt halten für Beitreten, Bearbeiten, Benachrichtigungen oder Löschen.",
+    "channels.holdHintJoin":
+      "Gedrückt halten für Beitreten oder Benachrichtigungen.",
     "channels.keyHintActions":
       "Pfeiltasten hoch und runter wechseln zwischen den Einträgen, links und rechts zwischen einem Eintrag und seinen Aktionen. Pos1 und Ende springen an den Anfang und das Ende der Zeile.",
     "channels.keyHint":
@@ -314,6 +322,9 @@ export const shell = defineCatalog(
     "rowMenu.unmute": "Unmute",
     "rowMenu.mute": "Mute",
     "rowMenu.notifications": "Notifications",
+    "rowMenu.unmuteChat": "Unmute chat",
+    "rowMenu.muteChat": "Mute chat",
+    "rowMenu.chatNotifications": "Chat notifications",
     "rowMenu.notificationSettings": "Notification settings…",
     "switcher.dmDetail": "Direct message",
     "switcher.serverDetail": "Server",
@@ -346,6 +357,7 @@ export const shell = defineCatalog(
     "shortcuts.deafen": "Deafen on or off",
     "shortcuts.pushToTalk": "Hold to talk",
     "shortcuts.cinema": "Cinema on or off",
+    "shortcuts.voiceChat": "Show or hide the chat",
     "shortcuts.fullscreenMuteKeys": "M / Space",
     "shortcuts.fullscreenMute": "In full screen: mute on or off",
     "switcher.title": "Switch to",
@@ -372,6 +384,9 @@ export const shell = defineCatalog(
     "channels.holdHintManage":
       "Press and hold to edit, set notifications or delete.",
     "channels.holdHint": "Press and hold for notifications.",
+    "channels.holdHintManageJoin":
+      "Press and hold to join, edit, set notifications or delete.",
+    "channels.holdHintJoin": "Press and hold to join or for notifications.",
     "channels.keyHintActions":
       "The up and down arrow keys move between entries, left and right between an entry and its actions. Home and End jump to the start and end of the row.",
     "channels.keyHint": "The up and down arrow keys move between entries.",

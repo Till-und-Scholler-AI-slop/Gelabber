@@ -89,6 +89,8 @@ pub struct FakeApi {
     pub origin: String,
     /// `METHOD /path` of every request, in order.
     pub seen: Arc<Mutex<Vec<String>>>,
+    /// `METHOD target` of every request as it was sent, its query included.
+    asked: Arc<Mutex<Vec<String>>>,
     /// Requests read and not yet answered.
     answering: Arc<AtomicUsize>,
     /// Its `/ws`, served when started [`FakeApi::with_gateway`]; otherwise
@@ -361,6 +363,7 @@ impl FakeApi {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let origin = format!("http://{}", listener.local_addr().expect("addr"));
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
         let state = Arc::new(Mutex::new(signed_in));
         let route: Arc<Route> = Arc::new(route);
         let answering: Arc<AtomicUsize> = Arc::default();
@@ -368,27 +371,32 @@ impl FakeApi {
             serving,
             ..Gateway::default()
         });
-        let (log, flag, count, ws) = (
+        let (log, targets, flag, count, ws) = (
             seen.clone(),
+            asked.clone(),
             state.clone(),
             answering.clone(),
             gateway.clone(),
         );
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (log, flag, route, count, ws) = (
+                let (log, targets, flag, route, count, ws) = (
                     log.clone(),
+                    targets.clone(),
                     flag.clone(),
                     route.clone(),
                     count.clone(),
                     ws.clone(),
                 );
-                std::thread::spawn(move || serve(stream, &log, &flag, &*route, &count, &ws));
+                std::thread::spawn(move || {
+                    serve(stream, (&log, &targets), &flag, &*route, &count, &ws)
+                });
             }
         });
         Self {
             origin,
             seen,
+            asked,
             answering,
             gateway,
         }
@@ -414,11 +422,17 @@ impl FakeApi {
     pub fn saw(&self, request: &str) -> bool {
         self.seen.lock().iter().any(|r| r == request)
     }
+
+    /// Whether a request was sent with exactly this target, as
+    /// `METHOD /api/path?query` (the gateway's: `GET /ws?…`).
+    pub fn asked(&self, request: &str) -> bool {
+        self.asked.lock().iter().any(|r| r == request)
+    }
 }
 
 fn serve(
     stream: TcpStream,
-    log: &Mutex<Vec<String>>,
+    (log, targets): (&Mutex<Vec<String>>, &Mutex<Vec<String>>),
     signed_in: &Mutex<bool>,
     route: &Route,
     answering: &AtomicUsize,
@@ -436,6 +450,7 @@ fn serve(
             parts.next().unwrap_or("").to_owned(),
             parts.next().unwrap_or("").to_owned(),
         );
+        targets.lock().push(format!("{method} {target}"));
         // The gateway's socket stays open for the whole test: it is no
         // request in flight (`pending` counts a gateway that is not open).
         let upgrade = gateway.serving && target.split('?').next() == Some("/ws");

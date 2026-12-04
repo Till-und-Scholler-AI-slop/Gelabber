@@ -167,6 +167,8 @@ export type MediaSettings = {
   /** Screen/Live audio, 0–2 like `outputVolume`. */
   sourceAudioVolume: number;
   sourceAudioMuted: boolean;
+  /** A watched Live stays in a small view off the call's page (GEL-147). */
+  liveFloat: boolean;
   quality: AudioQuality;
   processingMode: AudioProcessingMode;
   /** Explicit bandwidth-saving option; false means no application audio/video cap. */
@@ -185,9 +187,15 @@ export type MediaSettings = {
   /** A cue when someone else in the call mutes or unmutes. */
   otherMuteSounds: boolean;
   messageToasts: boolean;
+  /** A new message of a voice channel's closed chat shows over the stage
+   * for a moment (GEL-211). */
+  voiceChatPreview: boolean;
   desktopNotify: boolean;
-  /** A short cue with a message notification on a desktop (issue #247). */
+  /** A short cue with a message notification on a desktop (issue #247),
+   * and with the popup of a direct message or a mention (GEL-201). */
   messageSound: boolean;
+  /** The cue also for the conversation being read (GEL-201). */
+  openConversationSound: boolean;
   /** Voice activity, or push-to-talk (pushToTalk.ts). */
   voiceInput: VoiceInputMode;
   /** The push-to-talk key: a `KeyboardEvent.code`, or `Mouse4`/`Mouse5`. */
@@ -232,6 +240,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   sourceAudioApp: "",
   sourceAudioVolume: 1,
   sourceAudioMuted: false,
+  liveFloat: true,
   quality: "normal",
   processingMode: "enhanced",
   economyMode: false,
@@ -243,8 +252,10 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   callSoundVolume: 0.35,
   otherMuteSounds: true,
   messageToasts: true,
+  voiceChatPreview: true,
   desktopNotify: false,
   messageSound: true,
+  openConversationSound: false,
   voiceInput: "activity",
   pttKey: "",
   pttKeyLabel: "",
@@ -416,6 +427,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     sourceAudioApp: state.sourceAudioApp,
     sourceAudioVolume: state.sourceAudioVolume,
     sourceAudioMuted: state.sourceAudioMuted,
+    liveFloat: state.liveFloat,
     quality: state.quality,
     processingMode: state.processingMode,
     economyMode: state.economyMode,
@@ -427,8 +439,10 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     callSoundVolume: state.callSoundVolume,
     otherMuteSounds: state.otherMuteSounds,
     messageToasts: state.messageToasts,
+    voiceChatPreview: state.voiceChatPreview,
     desktopNotify: state.desktopNotify,
     messageSound: state.messageSound,
+    openConversationSound: state.openConversationSound,
     voiceInput: state.voiceInput,
     pttKey: state.pttKey,
     pttKeyLabel: state.pttKeyLabel,
@@ -491,6 +505,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
               ? clampPlaybackVolume(partial.sourceAudioVolume)
               : prev.sourceAudioVolume,
           sourceAudioMuted: partial.sourceAudioMuted ?? prev.sourceAudioMuted,
+          liveFloat: partial.liveFloat ?? prev.liveFloat,
           quality:
             partial.quality !== undefined
               ? asQuality(partial.quality)
@@ -526,11 +541,14 @@ export const useMediaSettings = create<MediaSettingsState>()(
             partial.messageToasts !== undefined
               ? partial.messageToasts
               : prev.messageToasts,
+          voiceChatPreview: partial.voiceChatPreview ?? prev.voiceChatPreview,
           desktopNotify:
             partial.desktopNotify !== undefined
               ? partial.desktopNotify
               : prev.desktopNotify,
           messageSound: partial.messageSound ?? prev.messageSound,
+          openConversationSound:
+            partial.openConversationSound ?? prev.openConversationSound,
           voiceInput:
             partial.voiceInput !== undefined
               ? asVoiceInputMode(partial.voiceInput)
@@ -587,6 +605,10 @@ export const useMediaSettings = create<MediaSettingsState>()(
               ? clampGain(stored.inputGain)
               : current.inputGain,
           messageToasts: flag(stored.messageToasts, current.messageToasts),
+          voiceChatPreview: flag(
+            stored.voiceChatPreview,
+            current.voiceChatPreview,
+          ),
           desktopNotify: flag(stored.desktopNotify, current.desktopNotify),
           quality: asQuality(stored.quality),
           processingMode:
@@ -611,6 +633,10 @@ export const useMediaSettings = create<MediaSettingsState>()(
             typeof stored.messageSound === "boolean"
               ? stored.messageSound
               : current.messageSound,
+          openConversationSound: flag(
+            stored.openConversationSound,
+            current.openConversationSound,
+          ),
           cameraProfile: asStreamProfile(
             "cameraProfile" in stored
               ? stored.cameraProfile
@@ -631,6 +657,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           outputVolume: clampPlaybackVolume(stored.outputVolume ?? 1),
           sourceAudioVolume: clampPlaybackVolume(stored.sourceAudioVolume ?? 1),
           sourceAudioMuted: stored.sourceAudioMuted === true,
+          liveFloat: flag(stored.liveFloat, current.liveFloat),
           voiceInput: asVoiceInputMode(stored.voiceInput),
           pttKey: typeof stored.pttKey === "string" ? stored.pttKey : "",
           pttKeyLabel: keptKeyLabel(stored.pttKeyLabel),

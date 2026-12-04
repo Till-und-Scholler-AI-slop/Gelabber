@@ -175,6 +175,7 @@ export function Participant({
         <VoiceTile
           stream={camera.stream}
           label={camera.name}
+          own={self}
           mirror={camera.mirror ?? false}
           speaking={camera.speaking ?? false}
           caption={false}

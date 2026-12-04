@@ -93,6 +93,23 @@ export function hidesContent(
   return state?.data?.hide_content ?? true;
 }
 
+/** How many characters one part of a notification title keeps before the
+ * ellipsis. */
+export const TITLE_PART_MAX = 20;
+
+/**
+ * One part of a notification title (who wrote, the channel, the server),
+ * cut after {@link TITLE_PART_MAX} characters with an ellipsis: where the
+ * system shows the title on one line, a long name does not push the parts
+ * after it out (GEL-201). The desktop app and the server cut the same way
+ * (`title_part`).
+ */
+export function titlePart(text: string): string {
+  const chars = Array.from(text);
+  if (chars.length <= TITLE_PART_MAX) return text;
+  return `${chars.slice(0, TITLE_PART_MAX).join("").trimEnd()}…`;
+}
+
 /**
  * Title and text of the page's own system notification for a new message
  * (`useMessageToasts`), from what the query cache knows about the switch.
@@ -103,33 +120,46 @@ export function messageNotificationText(
   message: {
     author: string;
     mentioned: boolean;
+    /** Where, its parts already cut ({@link titlePart}). */
     label: string;
     preview: string;
   },
-): { title: string; body: string } {
+): NotificationText {
+  const author = titlePart(message.author);
   return notificationText(
     hidesContent(client.getQueryState<NotificationPrivacy>(privacyKey(stamp))),
     {
       title: message.mentioned
         ? translate(chat, "notify.mentionedTitle", {
-            author: message.author,
+            author,
             label: message.label,
           })
-        : `${message.author} · ${message.label}`,
+        : `${author} · ${message.label}`,
       body: message.preview,
-      author: message.author,
+      author,
     },
   );
 }
+
+export type NotificationText = {
+  title: string;
+  body: string;
+  /** The title once the notification stands for several messages, where
+   * the one above names a single one ("Neue Nachrichten von Ada"). */
+  titleMany?: string;
+};
 
 /** Title and text of a notification, without the message when it hides it. */
 export function notificationText(
   hide: boolean,
   shown: { title: string; body: string; author: string },
-): { title: string; body: string } {
+): NotificationText {
   if (!hide) return { title: shown.title, body: shown.body };
   return {
     title: translate(chat, "notify.newMessageFrom", { author: shown.author }),
     body: "",
+    titleMany: translate(chat, "notify.newMessagesFrom", {
+      author: shown.author,
+    }),
   };
 }

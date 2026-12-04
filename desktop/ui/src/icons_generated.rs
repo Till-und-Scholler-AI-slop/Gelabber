@@ -45,6 +45,8 @@ pub enum Icon {
     Theater,
     TheaterExit,
     Layout,
+    Move,
+    Minimize,
     Download,
     Bell,
     BellOff,
@@ -65,7 +67,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 58] = [
+    pub const ALL: [Icon; 60] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -107,6 +109,8 @@ impl Icon {
         Icon::Theater,
         Icon::TheaterExit,
         Icon::Layout,
+        Icon::Move,
+        Icon::Minimize,
         Icon::Download,
         Icon::Bell,
         Icon::BellOff,
@@ -170,6 +174,8 @@ impl Icon {
             Icon::Theater => include_bytes!("../assets/icons/theater.svg"),
             Icon::TheaterExit => include_bytes!("../assets/icons/theater-exit.svg"),
             Icon::Layout => include_bytes!("../assets/icons/layout.svg"),
+            Icon::Move => include_bytes!("../assets/icons/move.svg"),
+            Icon::Minimize => include_bytes!("../assets/icons/minimize.svg"),
             Icon::Download => include_bytes!("../assets/icons/download.svg"),
             Icon::Bell => include_bytes!("../assets/icons/bell.svg"),
             Icon::BellOff => include_bytes!("../assets/icons/bell-off.svg"),

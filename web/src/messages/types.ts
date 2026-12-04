@@ -129,12 +129,22 @@ export function asReply(value: unknown): Reply | null {
  *  the image loads from the API (`/api/previews/…`), never from the site. */
 export type LinkPreview = {
   url: string;
+  /** What the link answered with (GEL-159). Absent: a page card. A picture
+   *  is the image alone; a video or audio file plays from its own host. */
+  kind?: "image" | "video" | "audio";
   title?: string;
   description?: string;
   site_name?: string;
-  image?: { url: string; width: number; height: number };
+  /** `animated`: more than one frame (GIF, animated WebP). */
+  image?: { url: string; width: number; height: number; animated?: boolean };
   youtube_id?: string;
 };
+
+const PREVIEW_KINDS: ReadonlySet<unknown> = new Set([
+  "image",
+  "video",
+  "audio",
+]);
 
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 
@@ -149,23 +159,37 @@ export function asPreviewList(value: unknown): LinkPreview[] {
     if (raw === null || typeof raw !== "object") continue;
     const p = raw as Record<string, unknown>;
     if (typeof p.url !== "string" || !/^https?:\/\//i.test(p.url)) continue;
-    const image = p.image as Record<string, unknown> | null | undefined;
+    const wire = p.image as Record<string, unknown> | null | undefined;
     const youtube = text(p.youtube_id);
+    // An unknown kind reads as a page: a newer server's card still shows.
+    const kind = PREVIEW_KINDS.has(p.kind)
+      ? (p.kind as LinkPreview["kind"])
+      : undefined;
+    const image =
+      wire &&
+      typeof wire.url === "string" &&
+      wire.url.startsWith("/api/previews/") &&
+      typeof wire.width === "number" &&
+      typeof wire.height === "number" &&
+      wire.width > 0 &&
+      wire.height > 0
+        ? {
+            url: wire.url,
+            width: wire.width,
+            height: wire.height,
+            ...(wire.animated === true ? { animated: true } : {}),
+          }
+        : undefined;
+    // A picture preview is its picture: without one there is nothing to
+    // show, and the address stays as it is.
+    if (kind === "image" && !image) continue;
     out.push({
       url: p.url,
+      ...(kind ? { kind } : {}),
       title: text(p.title),
       description: text(p.description),
       site_name: text(p.site_name),
-      image:
-        image &&
-        typeof image.url === "string" &&
-        image.url.startsWith("/api/previews/") &&
-        typeof image.width === "number" &&
-        typeof image.height === "number" &&
-        image.width > 0 &&
-        image.height > 0
-          ? { url: image.url, width: image.width, height: image.height }
-          : undefined,
+      image,
       youtube_id: youtube && YOUTUBE_ID.test(youtube) ? youtube : undefined,
     });
   }
