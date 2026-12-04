@@ -67,7 +67,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     }
     // The cue goes with the popup too (GEL-201), so it does not hang on the
     // system notifications.
-    controls::switch_row(
+    // The sound, a way to hear it, and the switch that hangs on it, drawn
+    // under it rather than as its peer (GEL-514).
+    controls::switch_row_open(
         ui,
         "message-sound",
         texts::alerts_sound(),
@@ -75,15 +77,24 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         &mut p.message_sound,
         false,
     );
+    let quiet = !p.message_sound || p.call_sound_volume == 0.0 || p.output_volume == 0.0;
+    if controls::row(ui, 0.0, 36.0, |ui| {
+        super::media::button(ui, texts::alerts_sound_listen(), false, quiet)
+    }) {
+        app.call.play_sound(gelabber_call::Sound::Message);
+    }
     let silent = !p.message_sound;
-    controls::switch_row(
-        ui,
-        "open-conversation-sound",
-        texts::alerts_open_sound(),
-        Some(texts::alerts_open_sound_hint()),
-        &mut p.open_conversation_sound,
-        silent,
-    );
+    controls::indented(ui, 24.0, |ui| {
+        controls::switch_row_open(
+            ui,
+            "open-conversation-sound",
+            texts::alerts_open_sound(),
+            Some(texts::alerts_open_sound_hint()),
+            &mut p.open_conversation_sound,
+            silent,
+        )
+    });
+    controls::group_end(ui);
     controls::switch_row(
         ui,
         "unread-dot",
@@ -202,6 +213,49 @@ mod tests {
         harness.run_steps(3);
         assert_eq!(chosen(&harness), (false, false));
         assert_eq!(shown(&harness), [false, false]);
+    }
+
+    /// GEL-514: the cue can be heard from its row, and the switch that
+    /// hangs on it is drawn under it, set in.
+    #[test]
+    fn the_cue_can_be_heard_and_the_dependent_switch_is_set_in() {
+        let _config = TempConfig::new("settings-notify-listen");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/benachrichtigungen");
+        let sound = "Ton bei neuen Nachrichten";
+        let open = "Ton für die geöffnete Unterhaltung";
+        fn row(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> Option<NodeId> {
+            h.query_all_by_role_and_label(Role::Switch, label)
+                .next()
+                .map(id_of)
+        }
+        wait_for(&mut harness, open, |h| row(h, open).is_some());
+        let left = |h: &Harness, label: &str| {
+            h.get_all_by_role_and_label(Role::Switch, label)
+                .next()
+                .expect(label)
+                .accesskit_node()
+                .bounding_box()
+                .expect("placed")
+                .x0
+        };
+        assert!(
+            left(&harness, open) >= left(&harness, sound) + 23.5,
+            "{} {}",
+            left(&harness, open),
+            left(&harness, sound)
+        );
+        let listen = |h: &Harness| {
+            h.get_by_role_and_label(Role::Button, "Anhören")
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(!listen(&harness));
+        // Without the sound there is nothing to hear.
+        click_node(&mut harness, sound, |h| row(h, sound));
+        harness.run_steps(3);
+        assert!(!super::prefs::get(&harness.ctx).message_sound);
+        assert!(listen(&harness));
     }
 
     /// GEL-201 design pass: a system without a notification service shows

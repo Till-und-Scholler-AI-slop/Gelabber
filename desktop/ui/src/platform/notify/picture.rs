@@ -13,8 +13,9 @@ use parking_lot::Mutex;
 /// pixels.
 pub const SIDE: u32 = 96;
 /// How long a notification waits for its picture before it shows without
-/// one (the web's `ICON_WAIT_MS`).
-pub const WAIT_MS: i64 = 2_000;
+/// one (the web's `ICON_WAIT_MS`, GEL-514). The fetch goes on, and the
+/// picture is kept for the next notification.
+pub const WAIT_MS: i64 = 400;
 /// Pictures kept; beyond, all make room and are fetched again when needed.
 const KEPT: usize = 64;
 /// No avatar is larger: the server scales an upload down.
