@@ -386,6 +386,12 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   line-height: 1.5;
   color: color-mix(in srgb, var(--lr-text) 90%, var(--lr-muted));
 }
+/* A message of only emoji (GEL-177): twice the text size, in the chat's
+   rows only (the community overview keeps text size). */
+.lr-message-text .lr-md-jumbo {
+  font-size: 29px;
+  line-height: 1.25;
+}
 .lr-message-edited {
   margin-left: 4px;
   font-size: 11px;
@@ -665,7 +671,7 @@ span.lr-md-codeblock {
 @media (max-width: 640px) {
   /* Phones: a thumbnail beside the title, the full image in the lightbox. */
   .lr-preview,
-  .lr-preview.is-large:not(.is-video) {
+  .lr-preview.is-large:not(.is-video):not(.is-media) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .lr-preview:has(.lr-preview-remove) {
@@ -749,6 +755,86 @@ button.lr-preview-video:focus-visible .lr-preview-play {
     opacity: 1;
   }
 }
+/* A direct picture link (GEL-159): the picture alone, in the box of a
+   single attachment (.lr-attachment-image). */
+.lr-preview-picture {
+  position: relative;
+  max-width: min(100%, 400px);
+}
+.lr-preview-picture-button {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--lr-radius);
+  background-color: var(--lr-surface);
+  box-shadow: inset 0 0 0 1px var(--lr-border);
+  cursor: zoom-in;
+}
+.lr-preview-picture-button.is-animated {
+  cursor: pointer;
+}
+.lr-preview-picture-button img,
+.lr-preview-still {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* Paused: hidden but laid out, so a lazy picture still loads; its first
+   frame lies over it. */
+.lr-preview-picture-button img.is-paused {
+  visibility: hidden;
+}
+.lr-preview-still {
+  position: absolute;
+  inset: 0;
+}
+.lr-preview-picture .lr-preview-remove {
+  background: var(--lr-panel);
+}
+.lr-preview-picture:hover .lr-preview-remove {
+  opacity: 1;
+}
+.lr-preview-picture.is-failed {
+  padding: 6px 30px 6px 0;
+  overflow-wrap: anywhere;
+}
+.lr-preview-fallback {
+  color: var(--lr-accent-text);
+}
+.lr-preview-fallback:hover {
+  text-decoration: underline;
+}
+/* A direct video or audio link: plays from its host after the click. */
+.lr-preview-note {
+  font-size: 12px;
+  color: var(--lr-muted);
+}
+.lr-preview-media-play {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+  font-size: 18px;
+}
+.lr-preview-media-play:hover,
+.lr-preview-media-play:focus-visible {
+  background: #c00;
+}
+/* The card's full width: an audio player is too narrow to use otherwise. */
+.lr-preview-media {
+  width: 100%;
+  max-width: 100%;
+}
+video.lr-preview-media {
+  max-height: 240px;
+}
 
 /* Actions float over the row's top edge and only show on hover or focus. */
 .lr-message-actions {
@@ -792,6 +878,18 @@ button.lr-preview-video:focus-visible .lr-preview-play {
 .lr-message-action[aria-expanded="true"] {
   background: var(--lr-hover);
   color: var(--lr-text);
+}
+/* Quick reactions lead the bar (GEL-177). */
+.lr-message-quick {
+  font-size: 16px;
+  line-height: 1;
+}
+.lr-message-quick.is-mine {
+  background: var(--lr-selected);
+}
+/* "Löschen" while Shift is held on an own message (GEL-177). */
+.lr-message-action.is-danger {
+  color: var(--lr-danger);
 }
 @media (pointer: coarse) {
   /* Fingers hold the message instead and get the action sheet, so a tap no
@@ -1751,6 +1849,34 @@ button.lr-preview-video:focus-visible .lr-preview-play {
 }
 .lr-composer-status:empty {
   padding: 0;
+}
+/* A text over the limit as message.txt (GEL-185): a bar in the field, like
+   the reply bar. Its buttons go below the sentence where both do not fit. */
+.lr-composer-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 8px 10px 0;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--lr-radius);
+  background: var(--lr-surface);
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.lr-composer-offer > svg {
+  flex: none;
+}
+.lr-composer-offer p {
+  flex: 1 1 16em;
+  min-width: 0;
+  color: var(--lr-text);
+}
+.lr-composer-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
 }
 /* The files left out, with a × like the reply bar's (GEL-8). */
 .lr-composer-file-error {

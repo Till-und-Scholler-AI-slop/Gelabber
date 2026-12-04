@@ -331,8 +331,8 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 - Absolute: top **-14** (continued rows **-16**), right **16**, z 2. Flex row, gap 2, padding 2, border 1px `--lr-border`, radius 7, bg `--lr-panel`, shadow `0 4px 14px rgba(0,0,0,.16)`.
 - Opacity 0 + no hit-testing until row hover/focus-within; fades 120ms.
 - Buttons `.lr-message-action`: 30x28, radius 5, centred icon, colour muted; hover or menu-open: bg `--lr-hover`, colour text. `aria-disabled` → opacity 0.5.
-- Order (each only if allowed): 1) "Reaktion hinzufügen" `SmileIcon` **16** (if can send) 2) "Antworten" `ReplyIcon` 14 3) "Nachricht bearbeiten" `PencilIcon` 14 (own, not GIF/system) 4) "Weitere Aktionen" `MoreIcon` 14 (always). Tooltips = labels.
-- Size: 4 buttons → 132x34; 3 → 100x34; 2 → 68x34. Overlaps the previous row by 14 (16) px.
+- Order (each only if allowed): 1-3) the three quick reactions (if can send; GEL-177): the emoji as text 16px, line height 1; pressed (my reaction is on the message): `aria-pressed`, bg `--lr-selected`; labels "Mit {e} reagieren" / "Reaktion {e} entfernen"; a click toggles that reaction at once. The three are the account's most used reactions on this device (GEL-181's usage, kind `reaction`), filled up from 👍 ❤️ 😂, taken once when the conversation opens so the bar never reorders under the pointer (`messages/quickReactions.ts`, `chat/row.rs` `quick_reactions`) 4) "Reaktion hinzufügen" `SmileIcon` **16** (if can send) 5) "Antworten" `ReplyIcon` 14 6) "Nachricht bearbeiten" `PencilIcon` 14 (own, not GIF/system) 7) "Löschen" `TrashIcon` 14 in `--lr-danger`, only while Shift is held on an own message that may be deleted and no message menu is open; no tab stop (`tabIndex=-1`), tooltip "Löschen (Umschalt: ohne Nachfrage)"; a click with Shift still held deletes without asking, otherwise the confirmation opens (`components/shiftHeld.ts`) 8) "Weitere Aktionen" `MoreIcon` 14 (always, always last). Tooltips = labels.
+- Size: width = n × 32 + 4: 7 buttons (own message) → 228x34; 8 (with "Löschen") → 260x34; 6 (someone else's message) → 196x34; 1 (cannot send) → 36x34. Overlaps the previous row by 14 (16) px.
 - Bar exists only when the row is not pending/editing and something is possible.
 
 ### 10.2 Menu (Popover anchored to "Weitere Aktionen", also right-click on the row)
@@ -377,7 +377,7 @@ Parser `messages/markdown.ts` (port 1:1), renderer `messages/MessageContent.tsx`
 | Code block | block, max-width 100%, margin 4 0, border 1px `--lr-border`, radius 5, bg `--lr-panel` (`chat.css:543-557`). Top bar: flex space-between, gap 8, padding 2 6 0 10, 11px muted: left = lang (or empty), right = button (inline-flex gap 4, padding 2 6, radius 5, muted; hover bg `--lr-hover` + text) with `CopyIcon` 13 + "Kopieren"; after copy: `CheckIcon` 13 in `--lr-online-text` + "Kopiert" for 1500ms; on failure "Kopieren nicht möglich" for 1500ms (`MessageContent.tsx:167-217`, `ui.css:146-172`). Body `pre`: padding 2 10 8, glyphs mono 12.76px, `white-space: pre`, horizontal scroll. **Line pitch ≈ 21.03px, not 18.5**: preflight gives `pre` itself `font-size: 1em` (14.5px mono) and `line-height: 1.45` is set on `pre`, so its strut is 14.5×1.45 = 21.03 and dominates the 12.76px `code` boxes (`chat.css:526-530,551-557`). Bar height ≈ 2 + 20.5 (button: 2+16.5+2) = 22.5; block height ≈ 2 border + 22.5 + 2 + n×21.03 + 8. |
 | Spoiler | inline, radius 5, bg mix(text 22%, bg), all text inside transparent (links not clickable). Click/Enter/Space reveals: bg alpha text 8%, normal colour. a11y label "Spoiler anzeigen" (`MessageContent.tsx:126-165`) |
 | Mention / @everyone / @here | §12 |
-| Emoji | ordinary text at 14.5px in the colour emoji font (see §20 gaps — there is no jumbo emoji) |
+| Emoji | text at 14.5px in the colour emoji font; a message of only emoji is drawn at 29px, and an emoji in the text names itself on hover (§20) |
 
 ---
 
@@ -462,6 +462,25 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 - Remove button (author/moderator): absolute top 4 right 4, 20x20 circle, muted, `CloseIcon` 12, opacity 0 until card hover; hover bg `--lr-hover` + text. Tooltip "Vorschauen entfernen".
 - Inner widths: text column = 432 - 24 - 4 - 80 - 10 = 314 (with thumbnail).
 
+### 15.1 Direct picture link (GEL-159, `kind: "image"`)
+
+`PreviewPicture` in `components/LinkPreviews.tsx`, `chat.css` `.lr-preview-picture`.
+- No card and no text: the stored picture alone in the box of a single attachment (§13, `imageFit` / `pictures::fit`): at most 400×400, shape within 1:3, never enlarged; 1200×630 → 400×210. Radius 7, 1px `--lr-border` inside, cover.
+- Name = the link's file name (`linkFileName`), else its host.
+- Still picture: a button "Bild vergrößern: {name}" (native: "{name} vergrößern", `attachment_enlarge_label`), zoom-in cursor, opens the lightbox.
+- Animated (`image.animated`, GIF or animated WebP): the GIF message's toggle (§14): label "{name}, Animation", plays unless motion is reduced, then the first frame with the "GIF" badge bottom-left, playing while hovered; a click starts or stops it for good. The web draws the first frame on a canvas from the loaded picture; native uses the first decoded frame.
+- Picture not loaded: the address as a link in its place (13px, `--lr-accent-text`), opening the link; the message text does not show it.
+- A message whose whole text is that one link, as the only preview, hides its text (`hidesLinkText` / `hides_link_text`), as an image upload does.
+
+### 15.2 Direct video or audio link (GEL-159, `kind: "video" | "audio"`)
+
+`PreviewMedia` in `components/LinkPreviews.tsx`.
+- The page card's frame (432 max, 3px accent bar, padding 10 12), single column.
+- Text: site line = host (12px muted); title = file name or host (14px / 600, accent text, opens the link); note "Lädt von {host}" (12px muted, 18 tall), 2px below the title.
+- 10px below the text: play badge 56×40, left-aligned, radius 10, bg rgba(0,0,0,.7), white "▶" 18px, hover `#cc0000`; label "Video abspielen" / "Audio abspielen" (web: with ": {title}").
+- Native height = 22 + text height + 10 + 40.
+- Web: nothing loads before the click; then `<video controls>` (max-height 240) or `<audio controls>` from the link's host, and "Wiedergabe nicht möglich." in its place when it fails. Native has no player: title and badge open the link in the system browser.
+
 ---
 
 ## 16. Reactions bar
@@ -517,9 +536,13 @@ v0.14's `MessageRow.tsx:344-378`, `messages/system.ts:33-40`, `chat.css:401-416`
 
 ---
 
-## 20. Emoji sizing — and a gap
+## 20. Emoji sizing
 
-There is no jumbo/emoji-only enlargement anywhere in `web/src` (searched for jumbo/emoji-only; none). Emoji inside messages render at the surrounding font size (14.5px body, 13px in reaction chips, 18px in menu quick reactions, 24px in the emoji picker grid). Do NOT add jumbo emoji, or screenshots will diverge.
+Emoji inside messages render at the surrounding font size (14.5px body, 13px in reaction chips, 16px in the hover bar's quick reactions, 18px in menu quick reactions, 24px in the emoji picker grid), with one exception (GEL-177):
+
+- **Emoji-only messages.** A message that is one plain paragraph of 1 to 27 emoji with nothing else but spaces, tabs and line breaks is drawn at **29px / 1.25 (36.25 per line)**: web class `lr-md-jumbo` on the paragraph's `span` (`.lr-message-text .lr-md-jumbo`), desktop `content::JUMBO` for the whole content. Any markup (`**👍**`, `` `👍` ``, `> 👍`, a spoiler, a mention, a link) or any other character keeps text size. Only in the chat's rows, not in search hits or the overview. The "(bearbeitet)" marker stays on the emoji's line.
+- **What counts as an emoji:** a fully-qualified emoji of the shipped data (Unicode 18); ZWJ sequences, skin tones, flags, keycaps and tag flags are one emoji each, a lone skin-tone modifier, a lone regional indicator or `❤` without U+FE0F are not. The desktop app takes the longest match against `emoji-data.json`; the web uses the engine's `\p{RGI_Emoji}` (regex flag `v`) without lone skin-tone modifiers, so an emoji newer than the browser's Unicode is text there, and an engine without the `v` flag finds no emoji (text size, no names). `messages/emojiText.ts`, `chat/emoji.rs`.
+- **Names on hover:** hovering an emoji in a message's plain text (also bold, italic, underline, strike and revealed spoilers; not code, links, mentions, hidden spoilers or search hits) shows its CLDR name in the interface's language as a short code: lower-cased, every run of other characters than letters and digits replaced by `_`, wrapped in colons (`:thumbs_up:`, `:daumen_hoch:`). The web loads the names on the first hover over an emoji (`messages/emojiTitles.ts`, `title` on `span.lr-emoji`); the desktop app shows a tooltip above the emoji's box (`chat/content.rs` `emoji_at`).
 
 ---
 
@@ -589,7 +612,9 @@ Tailwind notes for both pickers: bare `rounded` = `--radius` = **4px** (Tailwind
 Emoji picker (`components/EmojiPicker.tsx`, titles "Emoji einfügen" / "Reaktion auswählen"):
 - Column gap 12 (inside body). Label "Emoji suchen" 14px/500; search input radius 4, border 1px (light `#dcd6cc`, dark `#a4abb1`), padding 8, autofocus. Label "Kategorie"; select same style, first option "Alle Kategorien" then the Unicode groups from `messages/emoji-data.json`.
 - Status "{n} Emojis gefunden" 12px muted.
-- Grid (`EmojiPicker.tsx:72-90`): max-height 40% window height (320 @800, 360 @900), scroll; columns 5 / 6 (≥380px window) / **8 (≥640px window: active at both sizes)**, gap 4 → cells (462 - 7*4)/8 = **54.25 wide x 44 high**; button min 44x44, radius 4, transparent, emoji 24px (line 32) centred; hover bg light `#f4f0e9`, dark `#272b2d`. 80 emoji = 10 rows = 10*44 + 9*4 = 476 > max-height, so the grid scrolls. Shows 80, then "Weitere Emojis anzeigen" (+80; border 1px **currentColor**, radius 4, padding 8 12, 14px/20px → height 38).
+- "Häufig verwendet" / "Frequently used" (GEL-181; `messages/emojiUsage.ts`, desktop `screens/chat/emoji_usage.rs`): the emoji this account inserted or reacted with most on this device, ranked by use with a 30-day half-life, up to 16. Heading 12px/500 muted, line 16; then the cells in the grid's columns, cells and gaps; 8 px above and below the cells. It sits inside the grid's scroll box (that box, not the grid, has the max-height). Shown only with an empty search and "Alle Kategorien", and only emoji the data knows and this device draws; absent for a new user (the picker then looks as before). Taken once when the picker opens; it does not reorder while open.
+- Keys (`components/emojiGrid.ts`, desktop `grid_step` in `emoji.rs`): ArrowDown in the search field enters the grid at its first cell; arrow keys move by rows across the section and the grid (to the last cell of a shorter row); ArrowUp in the first row returns to the search field. Enter picks the focused cell; Enter in the search field picks the first cell shown (the first frequent emoji, else the first match; nothing without a match). Shift+Enter and Shift+click pick and keep the picker open, in the composer and for reactions. Esc closes. Web: one cell in the Tab order (roving `tabindex`); desktop: the focused cell draws the focus ring.
+- Grid (`EmojiPicker.tsx`): max-height 40% window height (320 @800, 360 @900), scroll; columns 5 / 6 (≥380px window) / **8 (≥640px window: active at both sizes)**, gap 4 → cells (462 - 7*4)/8 = **54.25 wide x 44 high**; button min 44x44, radius 4, transparent, emoji 24px (line 32) centred; hover bg light `#f4f0e9`, dark `#272b2d`. 80 emoji = 10 rows = 10*44 + 9*4 = 476 > max-height, so the grid scrolls. Shows 80, then "Weitere Emojis anzeigen" (+80; border 1px **currentColor**, radius 4, padding 8 12, 14px/20px → height 38).
 - Load failure (`ReactionBar.tsx:30-47`): "Die Emoji-Auswahl konnte nicht geladen werden." + button "Seite neu laden" (rounded 4, border currentColor, padding 8 12).
 - Footer link "Unicode {version} / CLDR {cldr} – Lizenz" 12px muted underlined.
 - Emoji not supported by the local emoji font are hidden. Loading text "Emoji-Auswahl wird geladen…".
@@ -676,7 +701,7 @@ Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden."
 Reactions: "Reaktionen", "{e}: {n} Reaktion(en), du hast reagiert", "du", "{a} und {b}", "und {n} weitere", "Reaktion auswählen".
 Composer: "Nachricht an #{channel}", "Nachricht an @{peer}", "Datei anhängen", "Emoji einfügen", "GIF senden", "Senden", "Antwort an {name}", " · Esc bricht ab", "Antworten abbrechen", "Loslassen zum Anhängen", "Anhänge", "{file} entfernen", "Anhang entfernen", "{n} Zeichen übrig", "{n} Zeichen zu viel", "1 Nachricht nicht gesendet", "{n} Nachrichten nicht gesendet", "Anzeigen", "Du kannst in diesem Kanal nicht schreiben.", "Erwähnen", "Alle Mitglieder", "Alle, die gerade online sind", "Nicht angehängt: {names}. {reason}".
 Typing: "{a} tippt…", "{a} und {b} tippen…", "{a}, {b} und {n} weitere tippen…", "Jemand".
-Pickers: "Emoji suchen", "Kategorie", "Alle Kategorien", "{n} Emojis gefunden", "Emoji-Auswahl", "Weitere Emojis anzeigen", "Unicode {v} / CLDR {c} – Lizenz", "Emoji-Auswahl wird geladen…", "Die Emoji-Auswahl konnte nicht geladen werden.", "Seite neu laden", "GIF suchen", "Search KLIPY", "GIF-Auswahl", "Weitere GIFs anzeigen", "Lädt …", "Powered by KLIPY", "GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.".
+Pickers: "Emoji suchen", "Kategorie", "Alle Kategorien", "{n} Emojis gefunden", "Emoji-Auswahl", "Häufig verwendet", "Weitere Emojis anzeigen", "Unicode {v} / CLDR {c} – Lizenz", "Emoji-Auswahl wird geladen…", "Die Emoji-Auswahl konnte nicht geladen werden.", "Seite neu laden", "GIF suchen", "Search KLIPY", "GIF-Auswahl", "Weitere GIFs anzeigen", "Lädt …", "Powered by KLIPY", "GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.".
 Header: "Profil von {peer}", "Online", "Abwesend", "Offline", "Benachrichtigungen", "Stummgeschaltet", "Benachrichtigungen für {name}", " (stumm)", "Mitgliederliste", "Mitgliederliste einblenden", "Mitgliederliste ausblenden", "Live", "Du", "Jemand", "{a} und {b}", "{a}, {b} und {c}", "{a}, {b} und {n} weitere", " in {channel}", " +{n}", "{names} ist live" / "sind live" / "Du bist live" / "seid live", "Zuschauen", "Zum Kanal".
 Context view: "Nachrichtenkontext", "Zurück zu den Treffern", "Zurück zum Chat", "Nachrichtenkontext wird geladen…", "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr.", "Der Nachrichtenkontext konnte nicht geladen werden.", "Erneut laden", "Gefundene Nachricht von {author}", "Zur Nachricht von {author}: {text}", "Datei".
 Search: "Nachrichten suchen", "Treffer in dieser Unterhaltung", "Zurück zum Chat", "Suche läuft…", "Die Suche konnte nicht geladen werden.", "Keine Nachrichten gefunden.", "Nachricht im Kontext öffnen", "Ältere Treffer", "Lädt…".
@@ -693,11 +718,10 @@ Page: `{messages (oldest → newest), has_more}`; older page cursor = `"{created
 
 ## 29. Gaps and implementation notes
 
-1. No jumbo emoji in the web client (§20) — match that.
-2. Font weight 650 (author name, header title) and 800 (GIF button) need a variable-font instance; egui cannot synthesize them.
-3. CSS `line-height: 1.5` places glyphs centred in a 21.75px box for 14.5px text; egui's default row height differs — set explicit row heights per §8 to keep row tops aligned (cumulative drift breaks SSIM fast).
-4. Text with `overflow-wrap: anywhere` + `pre-wrap`: wrap at any character when a word does not fit, keep author newlines.
-5. Native `<video>`/`<audio>` controls (§13.6) and the YouTube iframe (§15) have no egui equivalent; draw a poster frame/black box of the same size and open externally.
-6. Widths at 1280/1600 assume the shell columns from `index.css:146-149` (rail 64, sidebar 224, members 248); the shell spec owns those.
-7. Image/preview/avatar loading states: reserve the sizes in §13 before load so rows do not jump.
-8. `mix()` values in §1.3 apply only to the two default presets; for other themes compute them at runtime with the formulas given.
+1. Font weight 650 (author name, header title) and 800 (GIF button) need a variable-font instance; egui cannot synthesize them.
+2. CSS `line-height: 1.5` places glyphs centred in a 21.75px box for 14.5px text; egui's default row height differs — set explicit row heights per §8 to keep row tops aligned (cumulative drift breaks SSIM fast).
+3. Text with `overflow-wrap: anywhere` + `pre-wrap`: wrap at any character when a word does not fit, keep author newlines.
+4. Native `<video>`/`<audio>` controls (§13.6) and the YouTube iframe (§15) have no egui equivalent; draw a poster frame/black box of the same size and open externally.
+5. Widths at 1280/1600 assume the shell columns from `index.css:146-149` (rail 64, sidebar 224, members 248); the shell spec owns those.
+6. Image/preview/avatar loading states: reserve the sizes in §13 before load so rows do not jump.
+7. `mix()` values in §1.3 apply only to the two default presets; for other themes compute them at runtime with the formulas given.

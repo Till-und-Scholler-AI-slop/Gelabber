@@ -1,5 +1,6 @@
 ---
 name: native-parity
+disable-model-invocation: true
 description: Render the native desktop app's scenes and score them against the web client's screenshots with gelabber-parity. Use when a change touches what both clients show, or a parity scene in web/scripts/parity/scenes.json.
 ---
 

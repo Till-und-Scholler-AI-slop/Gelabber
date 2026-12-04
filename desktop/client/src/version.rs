@@ -1,7 +1,7 @@
 //! Which side has to update (GEL-283). The server names its version in the
 //! session answer (`server_version`) and in each gateway `ok` frame (`v`);
 //! a desktop app and a server may be one minor version apart either way
-//! (AGENTS.md, "Supported versions"). A server from before v0.15 names
+//! (AGENTS.md, "Judgment"). A server from before v0.15 names
 //! none: then nothing is said.
 
 /// This app's version.

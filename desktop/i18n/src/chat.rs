@@ -61,6 +61,8 @@ crate::strings! {
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     menu_copy_text = "Text kopieren" | "Copy text";
+    menu_copy_link = "Link kopieren" | "Copy link";
+    menu_open_link = "Link öffnen" | "Open link";
     menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
 
     // Composer.
@@ -78,6 +80,7 @@ crate::strings! {
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
     composer_send_gif = "GIF senden" | "Send GIF";
     composer_send = "Senden" | "Send";
+    composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
 
     // Sending.
     send_running = "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden."
@@ -129,6 +132,7 @@ crate::strings! {
     preview_remove = "Vorschauen entfernen" | "Remove previews";
     preview_youtube_title = "YouTube-Video" | "YouTube video";
     preview_play_label = "Video abspielen" | "Play video";
+    preview_play_audio_label = "Audio abspielen" | "Play audio";
 
     // Message text.
     content_show_spoiler_label = "Spoiler anzeigen" | "Show spoiler";
@@ -437,6 +441,14 @@ pub fn attachment_enlarge_label(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} vergrößern"),
         Locale::En => format!("Enlarge {name}"),
+    }
+}
+
+/// "Lädt von {host}": where a video or audio link loads from once played.
+pub fn preview_loads_from(host: &str) -> String {
+    match get() {
+        Locale::De => format!("Lädt von {host}"),
+        Locale::En => format!("Loads from {host}"),
     }
 }
 

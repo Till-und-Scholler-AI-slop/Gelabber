@@ -551,7 +551,7 @@ export async function mediaScenarios(h, f) {
             beforeStopInventory.unexpectedRtpRows === 0 &&
             beforeStopInventory.invalidBindings === 0 &&
             // A watcher in the call sends its microphone too: one receive
-            // and one send connection, as for every publisher (e2e/README.md).
+            // and one send connection, as for every publisher.
             oneSendOneReceive(activePeers(frames.last)) &&
             activePeers(frames.last).every(
               (p) =>

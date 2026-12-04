@@ -4,10 +4,11 @@
 //! markieren", "Stummschalten" (a submenu of lengths, or "Stummschaltung
 //! aufheben"), "Benachrichtigungen" (the levels as radio entries) and
 //! "Benachrichtigungseinstellungen…"; a channel adds edit and delete for
-//! those who manage channels, a category its own entries. A voice channel's
-//! menu starts with "Beitreten" for who may join it. ↑/↓/Pos1/Ende
-//! walk a menu, → and ← open and close a submenu, Esc closes the submenu
-//! first, then the menu, and focus goes back to the row.
+//! those who manage channels, a category its own entries, a server "Leute
+//! einladen" and "Server verlassen". A voice channel's menu starts with
+//! "Beitreten" for who may join it. ↑/↓/Pos1/Ende walk a menu, → and ←
+//! open and close a submenu, Esc closes the submenu first, then the menu,
+//! and focus goes back to the row.
 
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::{Category, Channel, ChannelKind, NotificationLevel, SettingScope};
@@ -159,6 +160,9 @@ enum Act {
     AddChannel,
     RenameCategory,
     DeleteCategory,
+    /// A server: "Leute einladen" and "Server verlassen".
+    Invite,
+    Leave,
     /// Entdecken: "Melden" and "Anfrage zurückziehen".
     Report,
     Withdraw,
@@ -214,6 +218,24 @@ fn danger(label: &str, act: Act) -> Entry {
         disabled: false,
         act,
     })
+}
+
+/// `serverEntries`: invite, and for everyone but the owner a separator and
+/// leave.
+fn server_entries(owner: bool) -> Vec<Entry> {
+    let mut entries = vec![item(shell::server_menu_invite(), Icon::Link, Act::Invite)];
+    if !owner {
+        entries.push(Entry::Leaf(Leaf::Separator));
+        entries.push(Entry::Leaf(Leaf::Item {
+            label: shell::server_menu_leave().to_owned(),
+            icon: Some(Icon::ArrowRight),
+            hint: None,
+            danger: true,
+            disabled: false,
+            act: Act::Leave,
+        }));
+    }
+    entries
 }
 
 /// `notificationEntries`: what the menu offers for `target` with `own` and
@@ -403,6 +425,14 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 shell::channels_delete_category_confirm(),
                 Act::DeleteCategory,
             ));
+        }
+        Owner::Server(id, _) => {
+            let owner = app.client.with_state(|s| {
+                s.server(*id)
+                    .is_some_and(|me| me.role == gelabber_client::Role::Owner)
+            });
+            out.push(Entry::Leaf(Leaf::Separator));
+            out.extend(server_entries(owner));
         }
         // `listingMenuActions`: "Melden" always, also to members, and
         // "Anfrage zurückziehen" while a request waits.
@@ -814,6 +844,12 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         (Owner::Category(server, cat), Act::DeleteCategory) => {
             super::dialogs::confirm_delete_category(ctx, *server, cat)
         }
+        (Owner::Server(server, name), Act::Invite) => {
+            super::dialogs::open_invite(ctx, *server, name)
+        }
+        (Owner::Server(server, name), Act::Leave) => {
+            overlays::ask(ctx, overlays::Question::leave(*server, name))
+        }
         (Owner::Listing(server, name, _), Act::Report) => {
             crate::screens::discover::open_report(ctx, *server, name)
         }
@@ -1098,6 +1134,36 @@ mod tests {
         assert_eq!(until_next_minute(now, later).as_secs(), 45);
         let soon = now + chrono::Duration::seconds(5);
         assert_eq!(until_next_minute(now, soon).as_secs(), 5);
+    }
+
+    /// `serverEntries` (rowMenuEntries.ts): invite for everyone; a
+    /// separator and a red "Server verlassen" for all but the owner.
+    #[test]
+    fn a_server_offers_invite_and_leave() {
+        let member = server_entries(false);
+        assert_eq!(
+            outline(&member),
+            ["Leute einladen", "—", "Server verlassen"]
+        );
+        assert!(matches!(
+            member.first(),
+            Some(Entry::Leaf(Leaf::Item {
+                icon: Some(Icon::Link),
+                danger: false,
+                act: Act::Invite,
+                ..
+            }))
+        ));
+        assert!(matches!(
+            member.last(),
+            Some(Entry::Leaf(Leaf::Item {
+                icon: Some(Icon::ArrowRight),
+                danger: true,
+                act: Act::Leave,
+                ..
+            }))
+        ));
+        assert_eq!(outline(&server_entries(true)), ["Leute einladen"]);
     }
 
     #[test]

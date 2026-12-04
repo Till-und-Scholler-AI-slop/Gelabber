@@ -1,5 +1,5 @@
-# Cargo reads this file when it runs from `backend/` or below (AGENTS.md,
-# "Commands"); `--manifest-path` from elsewhere does not see it.
+# Cargo reads this file when it runs from `backend/` or below;
+# `--manifest-path` from elsewhere does not see it.
 
 [env]
 # `cargo test` runs at most 3 tests of a binary at a time (GEL-429).

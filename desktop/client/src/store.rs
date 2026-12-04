@@ -476,6 +476,41 @@ pub struct VoiceOccupant {
     pub deafened: bool,
 }
 
+/// Names in one line of a rail tooltip; the others are counted ("+2")
+/// (`RAIL_CALL_NAMES_MAX`, web/src/voice/railCalls.ts).
+pub const RAIL_CALL_NAMES_MAX: usize = 3;
+/// Voice channels one rail tooltip lists; the others are counted.
+pub const RAIL_CALLS_MAX: usize = 2;
+
+/// One occupied voice channel of a server, as its rail tile tells of it
+/// (`RailCall`, web/src/voice/railCalls.ts).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RailCall {
+    pub channel: Uuid,
+    pub users: Vec<Uuid>,
+    /// Those of `users` who are live.
+    pub live_users: Vec<Uuid>,
+    /// Someone there is live.
+    pub live: bool,
+}
+
+/// One line of a rail tooltip: a voice channel and who is in it
+/// (`RailCallLine`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RailCallLine {
+    pub channel: String,
+    /// Those who are live there, named first, without the viewer.
+    pub live_names: Vec<String>,
+    /// The viewer is live there too: "Du" / "You" goes before `live_names`.
+    pub you_live: bool,
+    /// The others, sorted like the sidebar; with `live_names` and the
+    /// viewer at most [`RAIL_CALL_NAMES_MAX`].
+    pub names: Vec<String>,
+    /// People in the channel beyond those named.
+    pub more: usize,
+    pub live: bool,
+}
+
 /// This account's own seat as far as the gateway is concerned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VoiceSelf {
@@ -667,6 +702,9 @@ pub struct State {
     /// (or a background refetch began), for the stale refetch.
     pub(crate) servers_fetched: Option<Instant>,
     pub(crate) server_fetched: HashMap<Uuid, Instant>,
+    /// When a server's detail was last asked for only for its names
+    /// (`Client::load_server_names`).
+    pub(crate) server_names_asked: HashMap<Uuid, Instant>,
     /// Each read of a server's detail is numbered when it is sent; per
     /// server, the number of the read whose answer was written last. An
     /// answer to an earlier read is older than that one and is dropped.
@@ -1053,6 +1091,7 @@ impl State {
             .insert(server, self.server_reads_sent);
         self.ops.remove(&format!("server:{server}"));
         self.server_fetched.remove(&server);
+        self.server_names_asked.remove(&server);
         self.servers.retain(|s| s.id != server);
         if let Some(detail) = self.server_details.remove(&server) {
             for channel in detail.channels {
@@ -1417,6 +1456,81 @@ impl State {
         out
     }
 
+    /// A server's occupied voice channels as its rail tile tells of them
+    /// (`railCalls`): those with a Live first, then the fuller ones, so
+    /// the tooltip's few lines name what matters most.
+    pub fn rail_calls(&self, server: Uuid) -> Vec<RailCall> {
+        let mut by_channel: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        for (user, seat) in self.voice.get(&server).into_iter().flatten() {
+            by_channel.entry(seat.channel_id).or_default().push(*user);
+        }
+        let mut calls: Vec<RailCall> = by_channel
+            .into_iter()
+            .map(|(channel, mut users)| {
+                users.sort();
+                let live_users: Vec<Uuid> = users
+                    .iter()
+                    .copied()
+                    .filter(|u| self.is_live(server, channel, *u))
+                    .collect();
+                RailCall {
+                    channel,
+                    users,
+                    live: !live_users.is_empty(),
+                    live_users,
+                }
+            })
+            .collect();
+        calls.sort_by_key(|c| (!c.live, std::cmp::Reverse(c.users.len()), c.channel));
+        calls
+    }
+
+    /// The tooltip's lines for `calls` (`railCallLines`) and how many more
+    /// channels there are, named from the server's detail: none until it
+    /// is loaded. A channel the detail does not list (one the user may not
+    /// see) has no line; a person it does not list is only counted. Who is
+    /// live is named first; the signed-in user among them only as
+    /// `you_live`.
+    pub fn rail_call_lines(&self, server: Uuid, calls: &[RailCall]) -> (Vec<RailCallLine>, usize) {
+        let Some(detail) = self.server_details.get(&server) else {
+            return (Vec::new(), 0);
+        };
+        let me = self.me().map(|m| m.id);
+        let known = |users: &mut dyn Iterator<Item = &Uuid>| {
+            let mut names: Vec<&str> = users
+                .filter_map(|u| detail.members.iter().find(|m| m.user_id == *u))
+                .map(|m| m.name.as_str())
+                .collect();
+            names.sort_by_cached_key(|name| collation_key(name));
+            names
+        };
+        let mut lines: Vec<RailCallLine> = calls
+            .iter()
+            .filter_map(|call| {
+                let channel = detail.channels.iter().find(|c| c.id == call.channel)?;
+                let you_live = me.is_some_and(|me| call.live_users.contains(&me));
+                let mut room = RAIL_CALL_NAMES_MAX - usize::from(you_live);
+                let mut live_names = known(&mut call.live_users.iter().filter(|u| Some(**u) != me));
+                live_names.truncate(room);
+                room -= live_names.len();
+                let mut names =
+                    known(&mut call.users.iter().filter(|u| !call.live_users.contains(u)));
+                names.truncate(room);
+                Some(RailCallLine {
+                    channel: channel.name.clone(),
+                    more: call.users.len() - usize::from(you_live) - live_names.len() - names.len(),
+                    live_names: live_names.into_iter().map(str::to_owned).collect(),
+                    you_live,
+                    names: names.into_iter().map(str::to_owned).collect(),
+                    live: call.live,
+                })
+            })
+            .collect();
+        let more = lines.len().saturating_sub(RAIL_CALLS_MAX);
+        lines.truncate(RAIL_CALLS_MAX);
+        (lines, more)
+    }
+
     pub fn is_live(&self, server: Uuid, channel: Uuid, user: Uuid) -> bool {
         self.live
             .get(&server)
@@ -1428,8 +1542,8 @@ impl State {
 
     /// The gateway topics the web subscribes (`useGateway.ts`): the open
     /// server and channel, every channel of the open (or last) server (a
-    /// voice channel has a chat too, GEL-211), every DM, and the voice room
-    /// while in a call.
+    /// voice channel has a chat too, GEL-211), every DM, the voice room
+    /// while in a call, and every listed server.
     pub fn desired_topics(&self) -> Vec<Topic> {
         let mut topics = Vec::new();
         if let Some(server) = self.view.server {
@@ -1454,6 +1568,13 @@ impl State {
         if let (Some(server), Some(channel)) = (self.voice_self.server, self.voice_self.channel) {
             topics.push(Topic::server(server));
             topics.push(Topic::channel(server, channel));
+        }
+        // Every listed server (`railTopics`, GEL-173): the gateway sends a
+        // server's voice roster and Lives only to sockets subscribed to it,
+        // and the rail marks calls and Lives on every tile. A blocked
+        // server refuses the subscribe.
+        for server in self.servers.iter().filter(|s| !s.blocked) {
+            topics.push(Topic::server(server.id));
         }
         topics
     }
@@ -1575,8 +1696,18 @@ pub struct LiveStart {
 }
 
 impl State {
+    /// Whether a Live on `server` is announced (`liveNoticeServers`): on the
+    /// open or last server and on the call's. The app subscribes every
+    /// listed server for the rail's markers (GEL-173) and so hears all
+    /// their Lives; a notice stays where it was before that.
+    pub fn announces_lives(&self, server: Uuid) -> bool {
+        self.view.server.or(self.last_server) == Some(server)
+            || (self.voice_self.server == Some(server) && self.voice_self.channel.is_some())
+    }
+
     /// A gateway voice frame for the Live notices (`createLiveNotices`):
-    /// rosters and ends update what is known, a new start is queued.
+    /// rosters and ends update what is known, a new start on a server whose
+    /// Lives are announced is queued.
     pub fn live_event(&mut self, sig: &SigFrame, now_ms: i64, at: Timestamp) {
         if sig.t == SigKind::R {
             let snap = sig.snap.as_deref().unwrap_or_default();
@@ -1599,6 +1730,10 @@ impl State {
             return;
         }
         if !self.live_starts.start(sig.s, channel, user, now_ms) {
+            return;
+        }
+        // Heard for the rail's marker only: known from here on, and quiet.
+        if !self.announces_lives(sig.s) {
             return;
         }
         let seq = self.live_started.last().map_or(1, |l| l.seq + 1);
@@ -1853,6 +1988,199 @@ mod tests {
             .prepend(page(vec![message(1, 10, 1)]));
         s.apply_message(message(2, 20, 4));
         assert_eq!(ids(&s), vec![id(3)]);
+    }
+
+    /// A server with voice channels Lounge (10), Kino (11) and Werkstatt
+    /// (12) and the members Ada … Eve (1 … 5), for the rail's calls.
+    fn calls_state() -> State {
+        let mut s = State::default();
+        let member = |n: u128, name: &str| {
+            serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+                "joined_at": "2026-10-01T00:00:00Z", "role": "member", "role_ids": []})
+        };
+        let voice = |n: u128, name: &str| {
+            serde_json::json!({"id": id(n), "server_id": id(1), "limited": false,
+                "role_ids": [], "category_id": null, "name": name, "kind": "voice",
+                "created_at": "2026-10-01T00:00:00Z"})
+        };
+        let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+            "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": [], "blocked": false, "member_permissions": [],
+            "roles": [], "categories": [],
+            "channels": [voice(10, "Lounge"), voice(11, "Kino"), voice(12, "Werkstatt")],
+            "members": [member(1, "Ada"), member(2, "Bo"), member(3, "Cy"),
+                member(4, "Dee"), member(5, "Eve")],
+        }))
+        .unwrap();
+        s.servers.push(detail.server.clone());
+        s.server_details.insert(id(1), detail);
+        s
+    }
+
+    fn seat(s: &mut State, user: u128, channel: u128) {
+        s.voice.entry(id(1)).or_default().insert(
+            id(user),
+            VoiceOccupant {
+                channel_id: id(channel),
+                muted: false,
+                deafened: false,
+            },
+        );
+    }
+
+    /// `railCalls`: one per occupied channel, a Live first, then the fuller.
+    #[test]
+    fn a_servers_calls_put_a_live_first_and_then_the_fuller_channel() {
+        let mut s = calls_state();
+        assert!(s.rail_calls(id(1)).is_empty());
+        for user in 1..=3 {
+            seat(&mut s, user, 10);
+        }
+        seat(&mut s, 4, 11);
+        seat(&mut s, 5, 12);
+        s.live.entry(id(1)).or_default().insert(id(12), vec![id(5)]);
+        let calls = s.rail_calls(id(1));
+        let channels: Vec<Uuid> = calls.iter().map(|c| c.channel).collect();
+        assert_eq!(channels, [id(12), id(10), id(11)]);
+        let live: Vec<bool> = calls.iter().map(|c| c.live).collect();
+        assert_eq!(live, [true, false, false]);
+        assert_eq!(calls[1].users, [id(1), id(2), id(3)]);
+        // A Live left over from someone no longer seated marks nothing.
+        s.live.entry(id(1)).or_default().insert(id(11), vec![id(1)]);
+        assert!(!s.rail_calls(id(1))[2].live);
+        // Another server's seats are not this one's.
+        assert!(s.rail_calls(id(2)).is_empty());
+    }
+
+    /// `railCallLines`: the channel, up to three names sorted like the
+    /// sidebar, and the others counted.
+    #[test]
+    fn a_calls_line_names_three_people_and_counts_the_others() {
+        let mut s = calls_state();
+        for user in [5, 4, 3, 2, 1] {
+            seat(&mut s, user, 10);
+        }
+        let calls = s.rail_calls(id(1));
+        let (lines, more) = s.rail_call_lines(id(1), &calls);
+        assert_eq!(
+            lines,
+            [RailCallLine {
+                channel: "Lounge".into(),
+                live_names: vec![],
+                you_live: false,
+                names: vec!["Ada".into(), "Bo".into(), "Cy".into()],
+                more: 2,
+                live: false,
+            }]
+        );
+        assert_eq!(more, 0);
+    }
+
+    /// Who is live is named first, before the others (GEL-173); the
+    /// viewer only as `you_live`, which takes one of the three names.
+    #[test]
+    fn a_calls_line_names_who_is_live_first() {
+        let mut s = calls_state();
+        for user in [1, 2, 4, 5] {
+            seat(&mut s, user, 10);
+        }
+        s.live.entry(id(1)).or_default().insert(id(10), vec![id(5)]);
+        let calls = s.rail_calls(id(1));
+        assert_eq!(calls[0].live_users, [id(5)]);
+        let (lines, _) = s.rail_call_lines(id(1), &calls);
+        assert_eq!(
+            lines,
+            [RailCallLine {
+                channel: "Lounge".into(),
+                live_names: vec!["Eve".into()],
+                you_live: false,
+                names: vec!["Ada".into(), "Bo".into()],
+                more: 1,
+                live: true,
+            }]
+        );
+
+        // Bo is the one signed in, and live too.
+        s.session = Session::Authenticated(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "id": id(2), "email": "bo@example.test", "name": "Bo",
+                "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
+                "locale": "de",
+            }))
+            .unwrap(),
+        ));
+        s.live
+            .entry(id(1))
+            .or_default()
+            .insert(id(10), vec![id(2), id(5)]);
+        let calls = s.rail_calls(id(1));
+        let (lines, _) = s.rail_call_lines(id(1), &calls);
+        assert_eq!(
+            (
+                &lines[0].live_names,
+                lines[0].you_live,
+                &lines[0].names,
+                lines[0].more
+            ),
+            (&vec!["Eve".to_owned()], true, &vec!["Ada".to_owned()], 1)
+        );
+    }
+
+    #[test]
+    fn a_tooltip_lists_two_calls_and_counts_the_others() {
+        let mut s = calls_state();
+        seat(&mut s, 1, 10);
+        seat(&mut s, 2, 11);
+        seat(&mut s, 3, 12);
+        s.live.entry(id(1)).or_default().insert(id(11), vec![id(2)]);
+        let calls = s.rail_calls(id(1));
+        let (lines, more) = s.rail_call_lines(id(1), &calls);
+        let shown: Vec<(&str, bool)> = lines.iter().map(|l| (l.channel.as_str(), l.live)).collect();
+        assert_eq!(shown, [("Kino", true), ("Lounge", false)]);
+        assert_eq!(more, 1);
+    }
+
+    /// Without the server's detail there is nothing to name; a channel it
+    /// does not list has no line, a person it does not list is counted.
+    #[test]
+    fn a_calls_line_waits_for_the_detail_and_skips_what_it_does_not_list() {
+        let mut s = calls_state();
+        seat(&mut s, 1, 10);
+        seat(&mut s, 77, 10);
+        seat(&mut s, 2, 99);
+        let calls = s.rail_calls(id(1));
+        assert_eq!(calls.len(), 2);
+        let (lines, more) = s.rail_call_lines(id(1), &calls);
+        assert_eq!(
+            lines,
+            [RailCallLine {
+                channel: "Lounge".into(),
+                live_names: vec![],
+                you_live: false,
+                names: vec!["Ada".into()],
+                more: 1,
+                live: false,
+            }]
+        );
+        assert_eq!(more, 0);
+        s.server_details.clear();
+        assert_eq!(s.rail_call_lines(id(1), &calls), (Vec::new(), 0));
+    }
+
+    /// GEL-173: the gateway sends a server's voice roster only to sockets
+    /// subscribed to it, so every listed server is, also one never opened.
+    #[test]
+    fn every_listed_server_is_subscribed_for_its_calls() {
+        let mut s = calls_state();
+        let mut other = s.servers[0].clone();
+        other.id = id(2);
+        s.servers.push(other);
+        let keys: Vec<String> = s.desired_topics().iter().map(Topic::key).collect();
+        assert!(keys.contains(&Topic::server(id(1)).key()));
+        assert!(keys.contains(&Topic::server(id(2)).key()));
+        // Its server topic only: channels are subscribed where it is open.
+        assert_eq!(keys.len(), 2);
     }
 
     #[test]
@@ -2126,6 +2454,8 @@ mod tests {
             }))
             .unwrap(),
         ));
+        // The open server: its Lives are announced.
+        s.view.server = Some(srv);
         let frame = |t, u: Uuid, c: Uuid, replay| SigFrame {
             t,
             s: srv,
@@ -2172,6 +2502,68 @@ mod tests {
         );
         assert_eq!(s.live_started.len(), 2);
         assert_eq!(s.live_started[1].seq, 2);
+    }
+
+    /// The app hears the Lives of every listed server, for the rail's
+    /// markers (GEL-173). Only those of the open or last server and of the
+    /// call's server reach the queue the toast, the system notification and
+    /// the cue are made from.
+    #[test]
+    fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
+        let (open, last, call, other) = (id(1), id(11), id(12), id(13));
+        let (lounge, ada) = (id(2), id(3));
+        let start = |s: Uuid| SigFrame {
+            t: SigKind::P,
+            s,
+            c: Some(lounge),
+            u: Some(ada),
+            k: Some(TrackKind::S),
+            on: None,
+            m: None,
+            d: None,
+            snap: None,
+            replay: false,
+            w: None,
+        };
+        let stop = |s: Uuid| SigFrame {
+            t: SigKind::U,
+            ..start(s)
+        };
+        let at = chrono::Utc::now();
+        let queued = |s: &State| s.live_started.iter().map(|l| l.server).collect::<Vec<_>>();
+        let mut s = State::default();
+        s.view.server = Some(open);
+        s.last_server = Some(last);
+
+        s.live_event(&start(other), 0, at);
+        // The server last open is not the one that counts while one is open.
+        s.live_event(&start(last), 0, at);
+        assert!(s.live_started.is_empty());
+        s.live_event(&start(open), 0, at);
+        assert_eq!(queued(&s), [open]);
+
+        // In settings no server is open: the last one's Lives are announced.
+        s.view.server = None;
+        s.live_event(&start(other), 0, at);
+        assert_eq!(queued(&s), [open]);
+        s.live_event(&stop(last), MINUTE, at);
+        s.live_event(&start(last), MINUTE + LIVE_NOTICE_COOLDOWN_MS, at);
+        assert_eq!(queued(&s), [open, last]);
+
+        // And those of the server whose call I am in.
+        s.live_event(&start(call), 0, at);
+        assert_eq!(queued(&s), [open, last]);
+        s.voice_self.server = Some(call);
+        s.voice_self.channel = Some(id(5));
+        s.live_event(&stop(call), MINUTE, at);
+        s.live_event(&start(call), MINUTE + LIVE_NOTICE_COOLDOWN_MS, at);
+        assert_eq!(queued(&s), [open, last, call]);
+
+        // A Live heard while its server was quiet is no news once I open
+        // that server: it is known, as one a roster showed.
+        s.view.server = Some(other);
+        s.live_event(&start(other), 2 * MINUTE, at);
+        assert_eq!(queued(&s), [open, last, call]);
     }
 
     #[test]

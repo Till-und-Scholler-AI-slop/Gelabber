@@ -1064,7 +1064,7 @@ export async function sample({ deadlineEpochMs } = {}) {
       );
       // A Live's sound (`sa`) counts apart from the microphones: paired
       // when it shares its capture epoch with that publisher's Live video
-      // whose RTP arrives here (SOURCE_AUDIO.md, "Publish and pair").
+      // whose RTP arrives here (the produce request names its parent and capture epoch).
       const liveSound = incoming.filter((t) => t.sourceKind === "sa");
       const selected = liveSound.filter(
         (t) => t.publisher === state.expectedLivePublisher,

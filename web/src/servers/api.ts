@@ -108,6 +108,10 @@ export const deleteChannel = (id: string) =>
 export const listInvites = (serverId: string, signal?: AbortSignal) =>
   api<Invite[]>(`/servers/${serverId}/invites`, { signal });
 
+/** The caller's own links that still work, newest first; any member. */
+export const listOwnInvites = (serverId: string, signal?: AbortSignal) =>
+  api<Invite[]>(`/servers/${serverId}/invites/mine`, { signal });
+
 export const createInvite = (serverId: string, input: CreateInviteInput) =>
   api<Invite>(`/servers/${serverId}/invites`, { method: "POST", body: input });
 

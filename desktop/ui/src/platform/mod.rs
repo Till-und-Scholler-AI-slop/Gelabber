@@ -20,6 +20,7 @@ pub mod settings;
 pub mod state;
 #[cfg(target_os = "linux")]
 pub mod system_colors;
+pub mod taskbar;
 pub mod title;
 pub mod tray;
 pub mod update;
@@ -33,7 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{Context, Id, ViewportCommand};
-use gelabber_client::{Badge, Client};
+use gelabber_client::Client;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -167,6 +168,9 @@ pub struct Platform {
     in_setup: bool,
     /// Keeps the screen on while a received picture plays.
     screen: Option<inhibit::Screen>,
+    /// The unread overlay on the window's taskbar button.
+    #[cfg(windows)]
+    taskbar: Option<taskbar::Taskbar>,
     /// The unread count on the Linux launcher icon.
     #[cfg(target_os = "linux")]
     badge: Option<(tray::unity::Badge, u32)>,
@@ -201,6 +205,8 @@ impl Platform {
             title_bar: None,
             in_setup: false,
             screen: None,
+            #[cfg(windows)]
+            taskbar: None,
             #[cfg(target_os = "linux")]
             badge: None,
             wake,
@@ -227,6 +233,13 @@ impl Platform {
             Ok(RawDisplayHandle::Wayland(_))
         );
         self.window_can_hide = !wayland;
+        #[cfg(windows)]
+        {
+            use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+            if let Ok(RawWindowHandle::Win32(window)) = cc.window_handle().map(|h| h.as_raw()) {
+                self.taskbar = Some(taskbar::Taskbar::new(window.hwnd.get()));
+            }
+        }
     }
 
     fn start(&mut self, ctx: &Context) {
@@ -307,6 +320,11 @@ impl Platform {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             self.hidden = true;
+            // Its taskbar button goes, and may be back before the next tick.
+            #[cfg(windows)]
+            if let Some(taskbar) = &mut self.taskbar {
+                taskbar.hidden();
+            }
         }
         // The window's passes go on in the tray: its pictures show nobody
         // anything there, and must not keep the screen on (GEL-152).
@@ -377,6 +395,7 @@ impl Platform {
                 desktop_enabled: p.desktop_notify,
                 toasts: p.message_toasts,
                 open_sound: p.open_conversation_sound,
+                flash: p.taskbar_flash,
                 stage: crate::screens::voice::chat::closed_on_page(ctx),
                 stage_preview: p.voice_chat_preview,
                 now_ms: state::now_ms(),
@@ -435,17 +454,13 @@ impl Platform {
         if let Some(keeper) = self.keeper.lock().as_mut() {
             keeper.tick(client);
         }
+        let dot = prefs::get(ctx).unread_dot;
         let (me, unread) = client.with_state(|s| {
             let reading = s.view.channel.filter(|_| in_front);
             let now = client.http().server_now();
-            let Badge { count, dot } = s.outside_badge(reading, now);
-            let count = u32::try_from(count.max(0)).unwrap_or(u32::MAX);
             (
                 s.me().map(|u| u.id),
-                tray::Unread {
-                    count,
-                    any: count > 0 || dot,
-                },
+                tray::Unread::of(s.outside_badge(reading, now), dot),
             )
         });
         // Signed out: nothing unread (useUnreadIndicators unmounts).
@@ -460,7 +475,8 @@ impl Platform {
         self.remember(ctx, me);
     }
 
-    /// The tray's dot, the window title and the launcher's count.
+    /// The tray's dot, the window title, the taskbar's overlay and the
+    /// launcher's count.
     fn show_unread(&mut self, ctx: &Context, unread: tray::Unread, title: String) {
         if let Some(tray) = &mut self.tray {
             tray.set_unread(unread);
@@ -469,6 +485,10 @@ impl Platform {
         if self.title != title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;
+        }
+        #[cfg(windows)]
+        if let Some(taskbar) = &mut self.taskbar {
+            taskbar.show(unread);
         }
         #[cfg(target_os = "linux")]
         if let Some((badge, shown)) = &mut self.badge
@@ -715,6 +735,100 @@ mod tests {
         assert!(sent.contains(&ViewportCommand::Title(
             "Anmelden – 127.0.0.1:9 – Gelabber".into()
         )));
+    }
+
+    /// GEL-204: the window title marks plain unread messages only while the
+    /// switch is on, as the browser tab's does.
+    #[test]
+    fn the_title_marks_plain_unread_messages_only_with_the_switch_on() {
+        use crate::app::testkit::{FakeApi, Reply, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-unread-dot");
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                "channel_id": "00000000-0000-4000-8000-0000000000c3",
+                "server_id": crate::app::testkit::HOME,
+                "read_message_id": null, "read_at": null, "read_order": 0,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "unread_count": 3, "mention_count": 0, "level": "all",
+                "muted": false, "muted_until": null
+            }]))),
+            _ => workspace(method, path),
+        });
+        let ctx = Context::default();
+        let client = Client::new(&api.origin).unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        // The sign-in, as the app's own frames start it.
+        client.restore_session();
+        eventually("the unread messages", || {
+            client.with_state(|s| s.me().is_some() && !s.read.is_empty())
+        });
+        let mut title = |dot: bool| {
+            prefs::update(&ctx, |p| p.unread_dot = dot);
+            // The tick is due on this pass.
+            platform.next_tick = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(&mut app));
+            });
+            out.textures_delta.clear();
+            platform.title.clone()
+        };
+        assert_eq!(title(true), "• Gelabber");
+        assert_eq!(title(false), "Gelabber");
+        assert_eq!(title(true), "• Gelabber");
+    }
+
+    /// GEL-204: a direct message while the window is away flashes the taskbar
+    /// button only while the switch is on.
+    #[test]
+    fn a_direct_message_asks_for_attention_only_with_the_switch_on() {
+        use crate::app::testkit::{FakeApi, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-flash");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let ctx = Context::default();
+        let client = Client::new(&api.origin).unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        client.restore_session();
+        eventually("the sign-in", || client.with_state(|s| s.me().is_some()));
+        // No notification on the test machine's own desktop.
+        prefs::update(&ctx, |p| p.desktop_notify = false);
+        let tap = platform.notifier.tap(Arc::new(|| {}));
+        let mut flashes = |on: bool| {
+            prefs::update(&ctx, |p| p.taskbar_flash = on);
+            let dm = Uuid::new_v4();
+            tap(&gelabber_client::EventFrame {
+                t: gelabber_client::EventKind::C,
+                s: dm,
+                c: Some(dm),
+                n: 1,
+                ep: None,
+                i: None,
+                d: Some(serde_json::json!({
+                    "id": Uuid::new_v4(), "channel_id": dm,
+                    "author": {"id": Uuid::new_v4(), "name": "Anna", "avatar_url": null},
+                    "content": "hallo", "created_at": client.http().server_now(),
+                    "edited_at": null, "revision": 1, "created_order": 1, "mentions": [],
+                })),
+                r: None,
+            });
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .minimized = Some(true);
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(&mut app)));
+            out.textures_delta.clear();
+            out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ))
+        };
+        assert!(!flashes(false));
+        assert!(flashes(true));
     }
 
     /// Pointer input in the window counts for presence (#566): before, the

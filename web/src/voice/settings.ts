@@ -196,6 +196,9 @@ export type MediaSettings = {
   messageSound: boolean;
   /** The cue also for the conversation being read (GEL-201). */
   openConversationSound: boolean;
+  /** The tab's title and icon also mark unread messages that nothing
+   * counts (GEL-204). */
+  unreadDot: boolean;
   /** Voice activity, or push-to-talk (pushToTalk.ts). */
   voiceInput: VoiceInputMode;
   /** The push-to-talk key: a `KeyboardEvent.code`, or `Mouse4`/`Mouse5`. */
@@ -256,6 +259,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   desktopNotify: false,
   messageSound: true,
   openConversationSound: false,
+  unreadDot: true,
   voiceInput: "activity",
   pttKey: "",
   pttKeyLabel: "",
@@ -443,6 +447,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     desktopNotify: state.desktopNotify,
     messageSound: state.messageSound,
     openConversationSound: state.openConversationSound,
+    unreadDot: state.unreadDot,
     voiceInput: state.voiceInput,
     pttKey: state.pttKey,
     pttKeyLabel: state.pttKeyLabel,
@@ -549,6 +554,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           messageSound: partial.messageSound ?? prev.messageSound,
           openConversationSound:
             partial.openConversationSound ?? prev.openConversationSound,
+          unreadDot: partial.unreadDot ?? prev.unreadDot,
           voiceInput:
             partial.voiceInput !== undefined
               ? asVoiceInputMode(partial.voiceInput)
@@ -637,6 +643,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
             stored.openConversationSound,
             current.openConversationSound,
           ),
+          unreadDot: flag(stored.unreadDot, current.unreadDot),
           cameraProfile: asStreamProfile(
             "cameraProfile" in stored
               ? stored.cameraProfile

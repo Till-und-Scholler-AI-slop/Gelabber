@@ -263,6 +263,19 @@ describe("capture and explicit bandwidth preferences", () => {
     expect(useMediaSettings.getState().openConversationSound).toBe(true);
   });
 
+  it("shows the dot for unread messages until someone hides it (GEL-204)", async () => {
+    const storage = useMediaSettings.persist.getOptions().storage!;
+    // What a browser stored before the switch existed.
+    await storage.setItem("gelabber.media", {
+      state: { messageSound: true } as never,
+    });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().unreadDot).toBe(true);
+    useMediaSettings.getState().patch({ unreadDot: false });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().unreadDot).toBe(false);
+  });
+
   it("persists the new modes and independent playback/call-sound choices", async () => {
     useMediaSettings.getState().patch({
       processingMode: "original",
@@ -569,6 +582,7 @@ describe("every setting on its own", () => {
     desktopNotify: true,
     messageSound: false,
     openConversationSound: true,
+    unreadDot: false,
     voiceInput: "ptt",
     pttKey: "KeyV",
     pttKeyLabel: "V",

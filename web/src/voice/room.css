@@ -1104,7 +1104,7 @@ html[data-compact-rooms="true"] .voice-room-seat {
 }
 /* The call bar: one row against the bottom edge. Phones and pages without a
    sidebar span the screen; wide workspaces start it after the sidebar, so
-   the user panel stays in view (design-qa.md). */
+   the user panel stays in view. */
 .voice-session-dock {
   position: fixed;
   z-index: 40;

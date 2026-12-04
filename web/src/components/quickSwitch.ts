@@ -7,6 +7,8 @@ import type { Server, ServerDetail } from "../servers/types.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { presenceOf, type PresenceMap } from "../ws/live.ts";
+import type { PresenceStatus } from "../ws/protocol.ts";
 
 export type SwitchTarget =
   | { kind: "server"; serverId: string }
@@ -23,6 +25,8 @@ export type SwitchEntry = {
   badge: Badge;
   /** A direct message's picture or a server's icon. */
   avatar?: string | null;
+  /** A direct message's other person, for their presence. */
+  peerId?: string;
 };
 
 const NO_BADGE: Badge = { count: 0, dot: false };
@@ -56,6 +60,7 @@ export function switchEntries({
       target: { kind: "dm", channelId: dm.id },
       badge: badges.get(dm.id) ?? NO_BADGE,
       avatar: dm.peer.avatar_url,
+      peerId: dm.peer.id,
     });
   }
   for (const server of servers) {
@@ -87,6 +92,18 @@ export function switchEntries({
     });
   }
   return entries;
+}
+
+/**
+ * The status a person's entry shows: the one their direct message lists
+ * (GEL-164). `null` for everything that is not a person.
+ */
+export function entryPresence(
+  byServer: Record<string, PresenceMap>,
+  entry: SwitchEntry,
+): PresenceStatus | null {
+  if (entry.target.kind !== "dm" || entry.peerId === undefined) return null;
+  return presenceOf(byServer, entry.target.channelId, entry.peerId);
 }
 
 /** Lower case, without accents and a leading "#" or "@". */

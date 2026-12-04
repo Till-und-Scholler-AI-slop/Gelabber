@@ -14,7 +14,7 @@ vi.mock("../messages/UnreadBadge.tsx", () => ({
 
 import { setLocale } from "../i18n/locale.ts";
 import { Picker, type PickerOption } from "./Picker.tsx";
-import { EntryBadge, ShortcutSheet } from "./QuickSwitcher.tsx";
+import { EntryBadge, ShortcutSheet, SwitchIcon } from "./QuickSwitcher.tsx";
 import type { SwitchEntry } from "./quickSwitch.ts";
 
 // The switcher's markup: a combobox over a listbox. Node has no <dialog>
@@ -71,6 +71,38 @@ describe("quick switcher", () => {
       /role="status"[^>]*>2 matches</,
     );
     expect(picker([option("termine")])).toMatch(/role="status"[^>]*>1 match</);
+  });
+
+  it("shows a person's presence on their picture, and none on a channel", () => {
+    const person: SwitchEntry = {
+      id: "dm:d1",
+      kind: "dm",
+      label: "Mia",
+      detail: null,
+      target: { kind: "dm", channelId: "d1" },
+      badge: { count: 0, dot: false },
+      peerId: "u2",
+      avatar: null,
+    };
+    const away = renderToStaticMarkup(<SwitchIcon entry={person} status="i" />);
+    expect(away).toContain('class="gel-presence-dot gel-presence-i"');
+    expect(away).toContain('aria-label="Abwesend"');
+    const offline = renderToStaticMarkup(
+      <SwitchIcon entry={person} status="x" />,
+    );
+    expect(offline).toContain('class="gel-presence-dot gel-presence-x"');
+    expect(offline).toContain('aria-label="Offline"');
+    const channel: SwitchEntry = {
+      id: "channel:allgemein",
+      kind: "text",
+      label: "allgemein",
+      detail: "Spieleabend",
+      target: { kind: "channel", serverId: "s1", channelId: "allgemein" },
+      badge: { count: 0, dot: false },
+    };
+    expect(
+      renderToStaticMarkup(<SwitchIcon entry={channel} status={null} />),
+    ).not.toContain("gel-presence-dot");
   });
 
   it("says so when nothing matches, also to screen readers", () => {

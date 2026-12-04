@@ -562,6 +562,14 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
+    /// The caller's own links that still work, newest first
+    /// (`GET /servers/{id}/invites/mine`).
+    pub async fn own_invites(&self, server: Uuid) -> Result<Vec<Invite>> {
+        self.get(&format!("/servers/{server}/invites/mine"))
+            .await
+            .map(|Lenient(v)| v)
+    }
+
     /// The newest files of the server's text channels the user may read,
     /// newest message first (the overview's "Geteilt"); `limit` 1..=50.
     pub async fn shared_files(&self, server: Uuid, limit: u32) -> Result<Vec<SharedFile>> {

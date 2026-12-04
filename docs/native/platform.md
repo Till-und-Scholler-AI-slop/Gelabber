@@ -24,6 +24,7 @@ renamed, so a crash never leaves half a file.
 | `session.json` (0600) | `gelabber_session` cookie per server origin, only where the keyring did not take it (see Sign-in) | no |
 | `native-state.json` (0600) | per account: last place, last channel per server, last DM, drafts (7 days); window size, position, maximized | no |
 | `user-volumes.json` | per account: each person's playback volume and local mute (`screens/voice/volume.rs`) | no |
+| `emoji-usage.json` | per account: how often and how recently each emoji was inserted or given as a reaction (`screens/chat/emoji_usage.rs`) | no |
 
 Up to 0.14.0 the app took over the Tauri app's settings on its first start
 (`legacy-settings.json` or the WebView's storage) and moved the per-person
@@ -57,7 +58,7 @@ account hides content (unknown counts as hidden). Tags are
 `gelabber:<user>:<channel>`: reading the conversation, signing out and
 switching on "Inhalt verbergen" take them down. A click shows the window and
 opens `/s/…/c/…` or `/d/…`. A direct message while the window is away asks
-for attention (taskbar flash, urgent hint).
+for attention (taskbar flash, urgent hint), unless `taskbarFlash` is off.
 
 A notification that replaces an older one of its conversation starts with
 `3 neue Nachrichten` (GEL-201), counting also the messages that came within
@@ -98,6 +99,11 @@ without notifications; the settings page then shows the browser texts.
   "Gelabber öffnen" / "Beenden", a left click shows the window, a red dot
   for counted unread (mentions, DMs), a light dot for other unread, tooltip
   `Gelabber: 2 neue Nachrichten`.
+- Taskbar button on Windows (`taskbar.rs`): the same unread messages as an
+  overlay, `1` to `9`, `9+`, or a light dot. After Explorer restarts it
+  returns with the next change.
+- The device setting `unreadDot` off hides the dot for uncounted messages on
+  tray, taskbar and in the window's title; counts stay.
 - Close-to-tray: with a visible tray and `close_to_tray`, closing hides the
   window; a call keeps running. The switch "Fenster schließen minimiert in
   den Infobereich" appears in Settings › App only with a tray. Not on
@@ -228,12 +234,13 @@ gelabber-ui signed_in_after_a_restart -- --ignored` signs in against the
 seeded stack, restarts the client from the stored cookie and signs out.
 
 Only a desktop session shows: the tray icon and its menu on a real
-StatusNotifier host, a notification click raising the window (on Wayland
-the compositor may refuse focus without the activation token, which egui
-cannot pass on), close-to-tray and the window coming back, the portal's
-key dialog, the window theme and the restored position (Wayland gives
-none), and the screen staying on through a Live past its timeout and
-going dark with the window closed to the tray. The
+StatusNotifier host, the overlay on the Windows taskbar button, a
+notification click raising the window (on Wayland the compositor may refuse
+focus without the activation token, which egui cannot pass on),
+close-to-tray and the window coming back, the portal's key dialog, the
+window theme and the restored position (Wayland gives none), and the screen
+staying on through a Live past its timeout and going dark with the window
+closed to the tray. The
 Windows paths (toasts, tray-icon, keyboard hook, the
 AppUserModelID, starting the setup) come from the Tauri app's code, the
 display request (`inhibit.rs`) is new; they are

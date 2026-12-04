@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gelabber_client::{ApiError, Invite, Message, SharedFile};
 use parking_lot::Mutex;
@@ -69,6 +69,45 @@ pub struct InviteState {
     pub handed_out: bool,
     pub status: Option<(String, crate::widgets::StatusTone)>,
     pub terms_open: bool,
+    /// The caller's links from before, newest first; `None` until asked.
+    pub own: Option<Vec<Invite>>,
+    pub looking: Option<Pending<Vec<Invite>>>,
+    /// This dialog created the link shown (false: one from `own`).
+    pub made: bool,
+    /// When the dialog opened: a link from before says what is left of it
+    /// as of then (InviteDialog's `now`).
+    pub opened_at: f64,
+}
+
+impl InviteState {
+    pub fn new(server: Uuid, name: &str) -> Self {
+        Self {
+            server,
+            name: name.to_owned(),
+            terms: Terms::default(),
+            invite: None,
+            creating: None,
+            latest: Default::default(),
+            error: None,
+            handed_out: false,
+            status: None,
+            terms_open: false,
+            own: None,
+            looking: None,
+            made: false,
+            opened_at: chrono::Utc::now().timestamp_millis() as f64,
+        }
+    }
+
+    /// The dialog goes away: a link on its way revokes itself (`latest`
+    /// moves on); returns the code to revoke, if the link shown was made
+    /// here and not handed out. A link from before may be in someone's
+    /// chat already and stays.
+    pub fn leave(&self) -> Option<String> {
+        self.latest.fetch_add(1, Ordering::SeqCst);
+        let (invite, _) = self.invite.as_ref()?;
+        (self.made && !self.handed_out).then(|| invite.code.clone())
+    }
 }
 
 pub enum Dialog {

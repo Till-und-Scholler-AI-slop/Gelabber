@@ -598,12 +598,13 @@ Member list itself comes only inside `ServerDetail.members`; live changes arrive
 
 Code: 12 chars from `abcdefghjkmnpqrstuvwxyz23456789` (`backend/shared/src/ticket.rs:8-9`); input is trimmed and lower-cased before lookup; anything else → `404`. Shareable link the web shows: `${window.location.origin}/invite/${code}` (`servers/api.ts:113-115`); a native client should build `<instance origin>/invite/<code>` and accept such links (path segment after `/invite/`).
 
-`Invite`: `{code, server_id, created_by: uuid, created_at, expires_at: nullable ts, max_uses: nullable int, uses: int}`.
+`Invite`: `{code, server_id, created_by: uuid, created_at, expires_at: nullable ts, max_uses: nullable int, uses: int, creator_name: string, creator_avatar_url: nullable string}`. The two creator fields are sent from v0.16 (GEL-193); the creator's name comes from the account, so one who left the server is still named.
 `InvitePreview`: `{code, server: {id, name, icon_url: nullable, member_count: int}, expires_at: nullable ts, member: bool}`.
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
 | `GET /api/servers/{id}/invites` | `listInvites` (79) | — | `200 Invite[]` — only usable ones (not expired, uses < max), newest first | `manage_server` |
+| `GET /api/servers/{id}/invites/mine` | `listOwnInvites` | — | `200 Invite[]` — the caller's own usable ones in this server, newest first (from v0.16; the invite dialog shows one again instead of making another) | any member; `404` for others |
 | `POST /api/servers/{id}/invites` | `createInvite` (82) | `{max_uses?: 1..=10000, expires_in_hours?: 1..=8760}`; absent = unlimited / never | `201 Invite` | any member; `422 max_uses: invalid`, `expires_in_hours: invalid` |
 | `DELETE /api/invites/{code}` | `revokeInvite` (85) | — | `204` | creator, else `manage_server` |
 | `GET /api/invites/{code}` | `previewInvite` (88) | — (needs session) | `200 InvitePreview` | `401` (anonymous → web sends to login with redirect back), `403 banned`, `410 invite_invalid` (only for non-members), `404` |
@@ -782,7 +783,7 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 
 `Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif` are omitted when false. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
 
-`LinkPreview` (`previews/mod.rs:69-91`): `{url: string, title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height}, youtube_id?: 11 chars}`. Web keeps only http(s) `url`, images under `/api/previews/` with positive size, and ids matching `^[A-Za-z0-9_-]{11}$` (`messages/types.ts:145-174`).
+`LinkPreview` (`previews/mod.rs`): `{url: string, kind?: "image"|"video"|"audio", title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height, animated?: true}, youtube_id?: 11 chars}`. `kind` absent = a page card (every preview before v0.16; a kind a client does not know reads as a page). `"image"`: a link straight at a picture, with `image` only (no text), `animated` when it has more than one frame. `"video"`/`"audio"`: a link straight at a media file, with `title` = its file name and nothing else; the client loads it from the link's host only after a click (GEL-159). Web keeps only http(s) `url`, images under `/api/previews/` with positive size, ids matching `^[A-Za-z0-9_-]{11}$`, and drops an `"image"` preview without such an image (`messages/types.ts`, `asPreviewList`).
 
 `MessagePage` (`messages/mod.rs:110-114`): `{messages: Message[] (oldest → newest), has_more: bool}`. The web adds a client-only `older` cursor (`messages/pages.ts:153-157`); the server never sends it.
 
@@ -932,7 +933,7 @@ All of them are omitted when unknown: pictures from before #574 get them from th
 
 ## 10. Link preview images (`previews/mod.rs:155-158, 704-745`)
 
-`GET /api/previews/{id}/{file}`: any signed-in user; `200` image (PNG/JPEG/WebP sniffed), `Cache-Control: private, max-age=31536000, immutable`, `nosniff`; `404` when the preview is gone. Previews are created asynchronously after send/edit (rate 10 messages/min per user, 60 per server) and arrive as a message edit event; there is no REST route to request one. Links to the instance's own host get none.
+`GET /api/previews/{id}/{file}`: any signed-in user; `200` image (PNG/JPEG/WebP/GIF sniffed; a direct link's GIF is stored whole), `Cache-Control: private, max-age=31536000, immutable`, `nosniff`; `404` when the preview is gone. Previews are created asynchronously after send/edit (rate 10 messages/min per user, 60 per server) and arrive as a message edit event; there is no REST route to request one. Links to the instance's own host get none.
 
 ---
 
@@ -1062,6 +1063,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/servers/{id}/channels | yes | 4 |
 | PATCH, DELETE | /api/channels/{id} | yes | 4 |
 | GET, POST | /api/servers/{id}/invites | yes | 4.4 |
+| GET | /api/servers/{id}/invites/mine | yes | 4.4 |
 | GET, DELETE | /api/invites/{code} | yes | 4.4 |
 | POST | /api/invites/{code}/join | yes | 4.4 |
 | POST | /api/servers/{id}/kick, /api/servers/{id}/ban | yes | 4.3 |

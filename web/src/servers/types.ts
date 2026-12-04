@@ -102,6 +102,9 @@ export type Invite = {
   expires_at: string | null;
   max_uses: number | null;
   uses: number;
+  /** Who made the link; read from the account, so it stays after they left. */
+  creator_name: string;
+  creator_avatar_url: string | null;
 };
 
 export type InvitePreview = {

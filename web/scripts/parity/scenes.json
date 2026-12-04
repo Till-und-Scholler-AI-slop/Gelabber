@@ -33,6 +33,18 @@
       "user": "lena"
     },
     {
+      "name": "message-hover-bar",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "actions": [{ "hover": "Neue Runde am Freitag?" }]
+    },
+    {
+      "name": "message-emoji-only",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "actions": [{ "say": "tom spiele 🎲 🎉 👍" }, { "wait": 1500 }]
+    },
+    {
       "name": "other-server",
       "path": "/s/{evening}",
       "user": "lena"
@@ -108,7 +120,12 @@
       "name": "settings-benachrichtigungen",
       "path": "/settings/benachrichtigungen",
       "user": "lena",
-      "desktop": true
+      "desktop": true,
+      "moved": [{ "area": [328, 626, 720, 109], "by": [0, 65] }],
+      "mask": [
+        [328, 592, 664, 22],
+        [328, 735, 720, 65]
+      ]
     },
     {
       "name": "settings-app",
@@ -896,7 +913,7 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Einladen"
+          "click": "Leute einladen"
         },
         {
           "wait": 500
@@ -910,7 +927,7 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Einladen"
+          "click": "Leute einladen"
         },
         {
           "wait": 500
@@ -1324,6 +1341,28 @@
       "actions": [
         {
           "hover": "Spieleabend"
+        }
+      ]
+    },
+    {
+      "name": "rail-call",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "actions": [
+        {
+          "hover": "Wohnzimmer"
+        }
+      ]
+    },
+    {
+      "name": "rail-live",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "call": "Sofa jonas:live,mira:muted",
+      "actions": [
+        {
+          "hover": "Wohnzimmer"
         }
       ]
     },
@@ -2208,7 +2247,12 @@
       "path": "/settings/benachrichtigungen",
       "user": "lena",
       "locale": "en",
-      "desktop": true
+      "desktop": true,
+      "moved": [{ "area": [328, 626, 720, 109], "by": [0, 65] }],
+      "mask": [
+        [328, 592, 664, 22],
+        [328, 735, 720, 65]
+      ]
     },
     {
       "name": "channel-search-en",

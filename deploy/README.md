@@ -68,14 +68,14 @@ Since v0.8 it also limits where the app may load from and connect to, once the w
 - `default-src 'self'`
 - `connect-src 'self' <MinIO origin>`: the API, the gateway and media WebSockets, presigned uploads
 - `img-src 'self' data: blob: https: <MinIO origin>`: attachments, upload previews, and link avatars, which may sit on any https host
-- `media-src 'self' data: blob: <MinIO origin>`: video and audio attachments, call sounds, microphone test clips
+- `media-src 'self' data: blob: https: <MinIO origin>`: video and audio attachments, call sounds, microphone test clips, and video or audio links, which play from their own host after a click (GEL-159)
 - `style-src 'self' 'unsafe-inline'`
 
-With `ATTACHMENT_DELIVERY=proxy` (see "Attachments through the API") the web container gets the same setting and the policy names no MinIO origin at all: `connect-src 'self'`, `img-src 'self' data: blob: https:`, `media-src 'self' data: blob:`.
+With `ATTACHMENT_DELIVERY=proxy` (see "Attachments through the API") the web container gets the same setting and the policy names no MinIO origin at all: `connect-src 'self'`, `img-src 'self' data: blob: https:`, `media-src 'self' data: blob: https:`.
 
 The origin is scheme, host and port of `MINIO_PUBLIC_ENDPOINT`; the web container's log names it at startup. Without the variable, with a value no policy can name (an IPv6 address, a host with `_`) or with a web container from a `compose.yaml` before v0.8 (an update of the images alone), the policy keeps these directives out, as in v0.7.1, and the log says so. Set `MINIO_PUBLIC_ENDPOINT` in `.env`, not in the `api` service: a value only the API has breaks uploads and attachments in the browser with a Content-Security-Policy error in its console. After changing it, recreate `web` together with `api` (`docker compose up -d api web`).
 
-A policy you set for the app host on your own proxy is enforced in addition to this one: a request has to pass both. The native desktop app (since 0.9) does not load the web client, so no policy affects it. To drop the stack's policy, remove the header on your proxy: Caddy `header -Content-Security-Policy` in the app's site block, Nginx `proxy_hide_header Content-Security-Policy;`.
+A policy you set for the app host on your own proxy is enforced in addition to this one: a request has to pass both. Such a policy must allow `media-src https:` for the play button of video and audio links to work. The native desktop app (since 0.9) does not load the web client, so no policy affects it. To drop the stack's policy, remove the header on your proxy: Caddy `header -Content-Security-Policy` in the app's site block, Nginx `proxy_hide_header Content-Security-Policy;`.
 
 **Without the Compose Caddy:** the overlay publishes web/api/media (and MinIO) on loopback. Template: `deploy/compose/Caddyfile.homelab` (two active site blocks: app + MinIO).
 
@@ -226,7 +226,7 @@ A path prefix (`https://example.com/s3/…`) does not work: presigns sign host a
 
 ### Attachments through the API
 
-`ATTACHMENT_DELIVERY=proxy` (since v0.8, #348) keeps MinIO off the internet entirely: browsers upload to `PUT /api/attachments/{id}/upload` and load attachments from `GET /api/attachments/{id}` on the app's own origin, and the API streams both to and from MinIO over the internal endpoint. One domain is enough; no MinIO site in Caddy, no CORS setting, and `MINIO_PUBLIC_ENDPOINT` is not used. Membership, upload rules (only the uploader, ten minutes, signed type and size) and cache times stay the same as with presigned links (`api/STORAGE_LIFECYCLE.md`). Video seeking works: the API passes a single byte range on to MinIO.
+`ATTACHMENT_DELIVERY=proxy` (since v0.8, #348) keeps MinIO off the internet entirely: browsers upload to `PUT /api/attachments/{id}/upload` and load attachments from `GET /api/attachments/{id}` on the app's own origin, and the API streams both to and from MinIO over the internal endpoint. One domain is enough; no MinIO site in Caddy, no CORS setting, and `MINIO_PUBLIC_ENDPOINT` is not used. Membership, upload rules (only the uploader, ten minutes, signed type and size) and cache times stay the same as with presigned links. Video seeking works: the API passes a single byte range on to MinIO.
 
 The cost is traffic: every attachment byte now passes through the API and your reverse proxy instead of going to MinIO directly. For a small instance that is fine; a busy one with many large videos is better off with a MinIO host of its own.
 
@@ -254,7 +254,7 @@ Links in messages get a preview card (title, description, image; YouTube with a 
 
 The linked sites see the server's IP address. `API_LINK_PREVIEWS=false` turns previews off; links stay clickable. Authors (and moderators) can remove the previews of a message.
 
-Hosts on your own network get no preview, on purpose: a name like `wiki.example.org` that resolves to a LAN address (`192.168.x.x`, `10.x.x.x`, …) from the server is refused like any internal target, so a message cannot make the API probe the LAN. Only cards for public sites appear. The API sends a user agent that ends in `like Twitterbot`, as Telegram's preview bot does; some sites (TikTok, for example) serve their title and image only to preview bots they know. Previews appear only for messages sent or edited after the update that brought them, and only for bare links (not in code, in `||spoilers||` or in `<…>`). A PDF or other non-HTML link gets no card.
+Hosts on your own network get no preview, on purpose: a name like `wiki.example.org` that resolves to a LAN address (`192.168.x.x`, `10.x.x.x`, …) from the server is refused like any internal target, so a message cannot make the API probe the LAN. Only cards for public sites appear. The API sends a user agent that ends in `like Twitterbot`, as Telegram's preview bot does; some sites (TikTok, for example) serve their title and image only to preview bots they know. Previews appear only for messages sent or edited after the update that brought them, and only for bare links (not in code, in `||spoilers||` or in `<…>`). A link straight at a PNG, JPEG, WebP or GIF shows the picture, copied to MinIO like a card image (same 5 MiB and 4096 px limits, charged to the author's upload quota). A link straight at an mp4, webm, mp3, ogg or m4a file gets a card with a play button: the API reads none of the file, and the viewer's browser loads it from its host only after the click. A PDF or other link gets no card.
 
 When a link shows no card, the API log says why, at the default `info` level, with the host but not the full URL: `docker compose logs api | grep "link preview"`. Each line has a `reason`:
 
@@ -267,7 +267,9 @@ When a link shows no card, the API log says why, at the default `info` level, wi
 | `http` | Connection or TLS error; `detail` has the client's text. |
 | `status` | The site answered with an error status (`detail`: `Status(403)` and so on), often bot protection. |
 | `redirects` | More than three redirects. |
-| `content_type` | Not an HTML page (a PDF, an image, a download). |
+| `content_type` | Not an HTML page, picture, video or audio file of a kind previews show (a PDF, an SVG, a download). |
+| `not_an_image`, `dimensions` | A link straight at a picture whose bytes are no PNG, JPEG, WebP or GIF, or one larger than 4096 px. |
+| `quota`, `store_failed` | A link straight at a picture that could not be stored: the author's daily upload quota is used up, or MinIO failed. |
 | `too_large` | Body larger than the limit. |
 | `no_metadata` | The page has no title, description or image. |
 | `budget` | The message's 8 s were spent on its earlier links. |
@@ -850,4 +852,4 @@ No `down -v`, do not delete or rename volumes: Postgres/MinIO data stays on the 
 
 The pipeline prevents overwrites within these workflows through a shared promotion/release lock and digest checks. GHCR thereby offers no transaction-wide immutability against external maintainer pushes. With an aborted promotion, single new version tags may already exist; the run then delivers no released set, and `Release` stays locked. Rebuilds with other digests are locked as well, instead of repairing/overwriting tags. CI/artifact retention is 90 days; archive released sets permanently as well.
 
-Local check for Auftrag09: [evidence and limits](stability-09-evidence.md). Build identity is available through OCI/manifest; health responses and product source code were not changed. Compose/browser smoke tests run locally: after starting the local stack, in `web` with `npm run test:browser-smoke` or `npm run test:e2e-app`. The Compose smoke job was removed from GitHub Actions; regular CI checks Rust, frontend and deployment configuration.
+Compose and browser smoke tests run by hand against a running stack: in `web/`, `npm run test:browser-smoke` or `npm run test:e2e-app`.

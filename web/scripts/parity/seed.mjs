@@ -1,7 +1,7 @@
 // Seeds a fresh local stack with the fixed data both clients are compared on
 // (desktop/parity): people, two servers, channels, messages, a DM, and
 // roles with a channel limited to them, and, when the API runs with
-// API_OPERATOR_EMAILS=lena@example.test (desktop/README.md "Parity"), beta
+// API_OPERATOR_EMAILS=lena@example.test (desktop/README.md "Native app"), beta
 // invitations, a report and feedback for the "Betrieb" and feedback scenes. The directory
 // "Entdecken" needs API_DIRECTORY=true: listings by Ada, Mira, Tom, Jonas and
 // Lena, and Kai's request to join Lena's Wohnzimmer.
@@ -91,7 +91,7 @@ const directory = await lena.call("GET", "/directory");
 if (!directory.enabled) {
   console.error(
     "error: the directory is off; run the parity stack's API with " +
-      "API_DIRECTORY=true (desktop/README.md \"Parity\") and recreate the database",
+      "API_DIRECTORY=true (desktop/README.md \"Native app\") and recreate the database",
   );
   process.exit(1);
 }

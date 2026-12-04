@@ -4,6 +4,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+import type { Channel } from "./types.ts";
+
 type LastChannelState = {
   byUser: Record<string, Record<string, string>>;
   remember: (userId: string, serverId: string, channelId: string) => void;
@@ -66,4 +68,34 @@ export function railChannel(
   someoneInVoice: boolean,
 ): string | undefined {
   return someoneInVoice ? undefined : lastChannelId;
+}
+
+/** Where a server's rail tile leads: what its link opens and its tooltip
+ * says ("Öffnet #allgemein", GEL-173). */
+export type RailTarget =
+  | { kind: "overview" }
+  /** `name` is `null` until the server's channels are known. */
+  | { kind: "channel"; id: string; name: string | null; voice: boolean };
+
+/**
+ * [`railChannel`] with the server's `channels`, once they are known: a
+ * remembered channel that is gone leads to the overview, where its page
+ * would send the user anyway.
+ */
+export function railTarget(
+  lastChannelId: string | undefined,
+  someoneInVoice: boolean,
+  channels: readonly Pick<Channel, "id" | "name" | "kind">[] | undefined,
+): RailTarget {
+  const id = railChannel(lastChannelId, someoneInVoice);
+  if (!id) return { kind: "overview" };
+  if (!channels) return { kind: "channel", id, name: null, voice: false };
+  const channel = channels.find((c) => c.id === id);
+  if (!channel) return { kind: "overview" };
+  return {
+    kind: "channel",
+    id,
+    name: channel.name,
+    voice: channel.kind === "voice",
+  };
 }
