@@ -8,7 +8,7 @@ use crate::{Locale, get};
 
 crate::strings! {
     alerts_title = "Nachrichten" | "Messages";
-    alerts_toasts = "Popup bei neuen Nachrichten in anderen Chats" | "Pop-up for new messages in other chats";
+    alerts_toasts = "Popup bei neuen Nachrichten in anderen Unterhaltungen" | "Pop-up for new messages in other conversations";
     alerts_voice_chat = "Vorschau über der Bühne bei neuen Nachrichten im Chat des Sprachkanals"
         | "Preview over the stage for new messages in the voice channel’s chat";
     alerts_desktop = "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist"
@@ -26,6 +26,8 @@ crate::strings! {
     alerts_desktop_app_none = "Dein System bietet keinen Benachrichtigungsdienst an. Läuft einer, geht der Schalter nach einem Neustart von Gelabber wieder."
         | "Your system offers no notification service. Once one runs, the switch works again after Gelabber restarts.";
     alerts_sound = "Ton bei neuen Nachrichten" | "Sound for new messages";
+    /// Plays the message cue once (GEL-514).
+    alerts_sound_listen = "Anhören" | "Listen";
     alerts_sound_hint = "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist."
         | "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.";
     alerts_open_sound = "Ton für die geöffnete Unterhaltung" | "Sound for the open conversation";

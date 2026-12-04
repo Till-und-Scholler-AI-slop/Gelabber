@@ -12,6 +12,7 @@ import type { ServerDetail } from "../servers/types.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
 import { privacyKey } from "./notificationPrivacy.ts";
 import { settingsKey } from "./notificationSettings.ts";
+import type { MessageToast } from "./toasts.ts";
 import {
   channelLabel,
   createMessageNotices,
@@ -348,6 +349,18 @@ describe("a new message", () => {
     w.state.now += 5_000;
     await w.hear(created("dm1", "dm1"));
     expect(w.notified[3]).toMatchObject({ channelId: "dm1", missed: 0 });
+  });
+
+  // GEL-514: the popup names the server too, in the order of the
+  // notification's title.
+  it("names a channel's server in its popup", async () => {
+    const w = world();
+    await w.hear(created("srv", "spiele"));
+    await w.hear(created("srv", "lobby"));
+    await w.hear(created("dm1", "dm1"));
+    expect(
+      w.toast.mock.calls.map(([toast]) => (toast as MessageToast).channelLabel),
+    ).toEqual(["#spiele · Runde", "Chat in Lobby · Runde", "Direktnachricht"]);
   });
 
   // GEL-201: two servers may each have a #spiele.

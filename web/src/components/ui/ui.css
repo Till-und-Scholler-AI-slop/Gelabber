@@ -402,7 +402,8 @@
     translate: 16px 0;
     background: var(--lr-accent-ink);
   }
-  .ui-switch:disabled {
+  .ui-switch:disabled,
+  .ui-switch[aria-disabled="true"] {
     opacity: 0.5;
     cursor: not-allowed;
   }
@@ -459,7 +460,7 @@
   .ui-choice-row--between {
     justify-content: space-between;
   }
-  .ui-choice-row:has(:disabled) {
+  .ui-choice-row:has(:disabled, [aria-disabled="true"]) {
     cursor: not-allowed;
   }
   .ui-choice-text {

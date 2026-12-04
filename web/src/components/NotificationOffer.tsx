@@ -22,6 +22,7 @@ import {
 import { useNotificationPermission } from "../pwa/permission.ts";
 import { useVoice } from "../voice/voiceStore.ts";
 import { Button } from "./ui/Button.tsx";
+import { useLastOpen, usePresence } from "./ui/usePresence.ts";
 import "./notificationOffer.css";
 
 export function NotificationOffer({ userId }: { userId: string }) {
@@ -85,18 +86,22 @@ export function NotificationOfferView({
   const t = useT(notifications);
   const tc = useT(common);
   const card = useRef<HTMLElement>(null);
+  // It slides away instead of vanishing (GEL-514), with what it said.
+  const presence = usePresence(show, card);
   // The button that was clicked goes with the answer: the focus stays in
   // the card instead of falling back to the page.
   useEffect(() => {
     if (phase !== "offer" && document.activeElement === document.body)
       card.current?.focus();
   }, [phase]);
-  const text =
+  const [shownPhase, text] = useLastOpen(show, [
+    phase,
     phase === "on"
       ? t("offer.on")
       : phase === "blocked"
         ? t("offer.blocked")
-        : t(prompts ? "offer.text" : "offer.textAllowed");
+        : t(prompts ? "offer.text" : "offer.textAllowed"),
+  ] as const);
   const escape = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
     event.stopPropagation();
@@ -109,21 +114,23 @@ export function NotificationOfferView({
       <p role="status" className="gel-offer__announce">
         {show ? text : null}
       </p>
-      {show ? (
+      {presence.mounted ? (
         <section
           ref={card}
           tabIndex={-1}
           className="gel-offer"
+          data-state={presence.state}
+          inert={presence.state === "closed"}
           aria-label={t("offer.region")}
           onKeyDown={escape}
         >
           <p>{text}</p>
-          {failed && phase === "offer" ? (
+          {failed && shownPhase === "offer" ? (
             <p role="alert">{t("offer.failed")}</p>
           ) : null}
-          {phase === "on" ? null : (
+          {shownPhase === "on" ? null : (
             <div className="gel-offer__actions">
-              {phase === "offer" ? (
+              {shownPhase === "offer" ? (
                 <>
                   <Button size="sm" variant="ghost" onClick={onDismiss}>
                     {t("offer.dismiss")}
@@ -132,6 +139,9 @@ export function NotificationOfferView({
                     size="sm"
                     variant="primary"
                     pending={pending}
+                    // The browser's question may show elsewhere: the
+                    // button says what it waits for (GEL-514).
+                    pendingLabel={t("offer.waiting")}
                     onClick={onAccept}
                   >
                     {t("offer.accept")}

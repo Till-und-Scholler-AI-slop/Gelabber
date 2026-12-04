@@ -414,6 +414,11 @@ impl Platform {
         if let Some(path) = outcome.navigate {
             app.navigate(&path);
         }
+        // A notice waiting for its sender's picture shows when the wait
+        // ends, hidden in the tray too.
+        if let Some(ms) = outcome.wake_in_ms {
+            ctx.request_repaint_after(Duration::from_millis(ms.unsigned_abs()));
+        }
         if outcome.attention {
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
                 egui::UserAttentionType::Informational,
