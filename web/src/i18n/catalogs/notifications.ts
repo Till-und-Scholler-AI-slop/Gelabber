@@ -20,6 +20,9 @@ export const notifications = defineCatalog(
     "alerts.openSound": "Ton für die geöffnete Unterhaltung",
     "alerts.openSoundHint":
       "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.",
+    "alerts.unreadDot": "Punkt für ungelesene Nachrichten anzeigen",
+    "alerts.unreadDotHint":
+      "Im Tab-Titel und auf dem Tab-Symbol. Erwähnungen und Direktnachrichten zählen weiter.",
     "alerts.soundBlocked": "Klicke irgendwo, um Töne zu erlauben",
 
     "offer.region": "Benachrichtigungen",
@@ -115,6 +118,9 @@ export const notifications = defineCatalog(
     "alerts.openSound": "Sound for the open conversation",
     "alerts.openSoundHint":
       "Messages in the conversation you are reading play the sound too.",
+    "alerts.unreadDot": "Show a dot for unread messages",
+    "alerts.unreadDotHint":
+      "In the tab title and on the tab icon. Mentions and direct messages still count.",
     "alerts.soundBlocked": "Click anywhere to allow sounds",
 
     "offer.region": "Notifications",
