@@ -68,14 +68,14 @@ Since v0.8 it also limits where the app may load from and connect to, once the w
 - `default-src 'self'`
 - `connect-src 'self' <MinIO origin>`: the API, the gateway and media WebSockets, presigned uploads
 - `img-src 'self' data: blob: https: <MinIO origin>`: attachments, upload previews, and link avatars, which may sit on any https host
-- `media-src 'self' data: blob: <MinIO origin>`: video and audio attachments, call sounds, microphone test clips
+- `media-src 'self' data: blob: https: <MinIO origin>`: video and audio attachments, call sounds, microphone test clips, and video or audio links, which play from their own host after a click (GEL-159)
 - `style-src 'self' 'unsafe-inline'`
 
-With `ATTACHMENT_DELIVERY=proxy` (see "Attachments through the API") the web container gets the same setting and the policy names no MinIO origin at all: `connect-src 'self'`, `img-src 'self' data: blob: https:`, `media-src 'self' data: blob:`.
+With `ATTACHMENT_DELIVERY=proxy` (see "Attachments through the API") the web container gets the same setting and the policy names no MinIO origin at all: `connect-src 'self'`, `img-src 'self' data: blob: https:`, `media-src 'self' data: blob: https:`.
 
 The origin is scheme, host and port of `MINIO_PUBLIC_ENDPOINT`; the web container's log names it at startup. Without the variable, with a value no policy can name (an IPv6 address, a host with `_`) or with a web container from a `compose.yaml` before v0.8 (an update of the images alone), the policy keeps these directives out, as in v0.7.1, and the log says so. Set `MINIO_PUBLIC_ENDPOINT` in `.env`, not in the `api` service: a value only the API has breaks uploads and attachments in the browser with a Content-Security-Policy error in its console. After changing it, recreate `web` together with `api` (`docker compose up -d api web`).
 
-A policy you set for the app host on your own proxy is enforced in addition to this one: a request has to pass both. The native desktop app (since 0.9) does not load the web client, so no policy affects it. To drop the stack's policy, remove the header on your proxy: Caddy `header -Content-Security-Policy` in the app's site block, Nginx `proxy_hide_header Content-Security-Policy;`.
+A policy you set for the app host on your own proxy is enforced in addition to this one: a request has to pass both. Such a policy must allow `media-src https:` for the play button of video and audio links to work. The native desktop app (since 0.9) does not load the web client, so no policy affects it. To drop the stack's policy, remove the header on your proxy: Caddy `header -Content-Security-Policy` in the app's site block, Nginx `proxy_hide_header Content-Security-Policy;`.
 
 **Without the Compose Caddy:** the overlay publishes web/api/media (and MinIO) on loopback. Template: `deploy/compose/Caddyfile.homelab` (two active site blocks: app + MinIO).
 
@@ -254,7 +254,7 @@ Links in messages get a preview card (title, description, image; YouTube with a 
 
 The linked sites see the server's IP address. `API_LINK_PREVIEWS=false` turns previews off; links stay clickable. Authors (and moderators) can remove the previews of a message.
 
-Hosts on your own network get no preview, on purpose: a name like `wiki.example.org` that resolves to a LAN address (`192.168.x.x`, `10.x.x.x`, …) from the server is refused like any internal target, so a message cannot make the API probe the LAN. Only cards for public sites appear. The API sends a user agent that ends in `like Twitterbot`, as Telegram's preview bot does; some sites (TikTok, for example) serve their title and image only to preview bots they know. Previews appear only for messages sent or edited after the update that brought them, and only for bare links (not in code, in `||spoilers||` or in `<…>`). A PDF or other non-HTML link gets no card.
+Hosts on your own network get no preview, on purpose: a name like `wiki.example.org` that resolves to a LAN address (`192.168.x.x`, `10.x.x.x`, …) from the server is refused like any internal target, so a message cannot make the API probe the LAN. Only cards for public sites appear. The API sends a user agent that ends in `like Twitterbot`, as Telegram's preview bot does; some sites (TikTok, for example) serve their title and image only to preview bots they know. Previews appear only for messages sent or edited after the update that brought them, and only for bare links (not in code, in `||spoilers||` or in `<…>`). A link straight at a PNG, JPEG, WebP or GIF shows the picture, copied to MinIO like a card image (same 5 MiB and 4096 px limits, charged to the author's upload quota). A link straight at an mp4, webm, mp3, ogg or m4a file gets a card with a play button: the API reads none of the file, and the viewer's browser loads it from its host only after the click. A PDF or other link gets no card.
 
 When a link shows no card, the API log says why, at the default `info` level, with the host but not the full URL: `docker compose logs api | grep "link preview"`. Each line has a `reason`:
 
@@ -267,7 +267,9 @@ When a link shows no card, the API log says why, at the default `info` level, wi
 | `http` | Connection or TLS error; `detail` has the client's text. |
 | `status` | The site answered with an error status (`detail`: `Status(403)` and so on), often bot protection. |
 | `redirects` | More than three redirects. |
-| `content_type` | Not an HTML page (a PDF, an image, a download). |
+| `content_type` | Not an HTML page, picture, video or audio file of a kind previews show (a PDF, an SVG, a download). |
+| `not_an_image`, `dimensions` | A link straight at a picture whose bytes are no PNG, JPEG, WebP or GIF, or one larger than 4096 px. |
+| `quota`, `store_failed` | A link straight at a picture that could not be stored: the author's daily upload quota is used up, or MinIO failed. |
 | `too_large` | Body larger than the limit. |
 | `no_metadata` | The page has no title, description or image. |
 | `budget` | The message's 8 s were spent on its earlier links. |

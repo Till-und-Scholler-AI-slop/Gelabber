@@ -10,6 +10,13 @@
 //! site; a YouTube video loads from `youtube-nocookie.com` only once the
 //! viewer presses play.
 //!
+//! A link straight at a picture (PNG, JPEG, WebP or GIF, GEL-159) is its
+//! own preview: the picture is checked and stored like a card's image,
+//! within the same limits and the author's upload quota, and served from
+//! the same route. A link straight at a video or audio file stores only
+//! its kind and file name; nothing of the file is read, and the viewer's
+//! player loads it from its host after a click.
+//!
 //! Every link that gets no card logs why at `info`, with its host but not
 //! the URL, and counts in `gelabber_link_previews_total` (#349).
 //!
@@ -44,7 +51,7 @@ use crate::limits::{MINUTE, PREVIEW_SERVER_FACTOR};
 use crate::state::{AppState, Worker};
 use crate::storage::StoreError;
 
-use self::net::{FetchError, Fetcher, Kind, Policy};
+use self::net::{Class, FetchError, Fetcher, Kind, Policy};
 
 /// Previews older than this are fetched again when a new message links them.
 const FRESH_HOURS: i32 = 24;
@@ -69,6 +76,11 @@ const YOUTUBE_THUMBNAILS: &str = "https://i.ytimg.com";
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LinkPreview {
     pub url: String,
+    /// What the link answered with. A page is sent without it, so page
+    /// cards look as before GEL-159 and a client that does not know the
+    /// field reads every preview as a page.
+    #[serde(default, skip_serializing_if = "PreviewKind::is_page")]
+    pub kind: PreviewKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,6 +100,50 @@ pub struct PreviewImage {
     pub url: String,
     pub width: u32,
     pub height: u32,
+    /// More than one frame (a GIF or animated WebP): clients play it, or
+    /// show its first frame while motion is reduced. Sent only when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub animated: bool,
+}
+
+/// What a link answered with (GEL-159): an HTML page (a card with text),
+/// a picture (shown alone, stored like a card's image), or a video or
+/// audio file (a card whose player loads the file from its host on click).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewKind {
+    #[default]
+    Page,
+    Image,
+    Video,
+    Audio,
+}
+
+impl PreviewKind {
+    pub fn is_page(&self) -> bool {
+        *self == Self::Page
+    }
+
+    /// The column value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Page => "page",
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Audio => "audio",
+        }
+    }
+
+    /// The column's text; the check constraint allows nothing else, and
+    /// anything else would read as a page.
+    fn from_db(text: &str) -> Self {
+        match text {
+            "image" => Self::Image,
+            "video" => Self::Video,
+            "audio" => Self::Audio,
+            _ => Self::Page,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -383,12 +439,12 @@ async fn preview_for(
     }
     let previews = state.previews.as_ref().expect("previews on");
     let mut unfurled = match unfurl(&previews.inner, url).await {
-        Ok(unfurled) => {
-            state.metrics.link_preview("ok");
-            Some(unfurled)
-        }
+        Ok(unfurled) => Some(unfurled),
         Err(err) => {
             state.metrics.link_preview(err.code());
+            if let UnfurlError::Picture(reason) = err {
+                state.metrics.link_preview_image(reason);
+            }
             info!(
                 host = host_of(url),
                 reason = err.code(),
@@ -399,6 +455,11 @@ async fn preview_for(
             None
         }
     };
+    // A direct picture link is its picture: without it there is nothing to
+    // show, and the row is a failed fetch, tried again like any other.
+    let picture = unfurled
+        .as_ref()
+        .is_some_and(|u| u.kind == PreviewKind::Image);
     let id = Uuid::new_v4();
     // An image that cannot be fetched or stored costs the card its image,
     // never its text.
@@ -419,28 +480,51 @@ async fn preview_for(
             }
             Err(ApiError::QuotaExceeded) => {
                 state.metrics.link_preview_image("quota");
-                info!(
-                    host = host_of(url),
-                    "link preview: card without its image, the author's upload quota is used up"
-                );
+                if picture {
+                    state.metrics.link_preview("quota");
+                    info!(
+                        host = host_of(url),
+                        reason = "quota",
+                        "link preview: no card, the author's upload quota is used up"
+                    );
+                    unfurled = None;
+                } else {
+                    info!(
+                        host = host_of(url),
+                        "link preview: card without its image, the author's upload quota is used up"
+                    );
+                }
                 None
             }
             Err(err) => {
                 state.metrics.link_preview_image("store_failed");
-                warn!(
-                    host = host_of(url),
-                    error = ?err,
-                    "link preview image not stored; the card keeps its text"
-                );
+                if picture {
+                    state.metrics.link_preview("store_failed");
+                    warn!(
+                        host = host_of(url),
+                        error = ?err,
+                        "link preview image not stored; the picture link stays a link"
+                    );
+                    unfurled = None;
+                } else {
+                    warn!(
+                        host = host_of(url),
+                        error = ?err,
+                        "link preview image not stored; the card keeps its text"
+                    );
+                }
                 None
             }
         },
     };
+    if unfurled.is_some() {
+        state.metrics.link_preview("ok");
+    }
     let saved = save(&state.db, id, &hash, url, unfurled.as_ref(), image.as_ref()).await;
     if saved.is_err()
-        && let Some((key, _, _)) = &image
+        && let Some(stored) = &image
     {
-        discard(state, key).await;
+        discard(state, &stored.key).await;
     }
     saved?;
     Ok(if unfurled.is_some() {
@@ -451,9 +535,11 @@ async fn preview_for(
 }
 
 struct Unfurled {
+    kind: PreviewKind,
     meta: html::Meta,
     youtube_id: Option<String>,
     /// `None` when the page names no image; the error is a fixed reason.
+    /// A direct picture link's picture is always `Ok`.
     image: Option<Result<Image, &'static str>>,
 }
 
@@ -462,12 +548,25 @@ struct Image {
     content_type: &'static str,
     width: u32,
     height: u32,
+    /// More than one frame (GIF, animated WebP).
+    animated: bool,
+}
+
+/// A stored image: its object key, size and whether it moves.
+struct Stored {
+    key: String,
+    width: u32,
+    height: u32,
+    animated: bool,
 }
 
 #[derive(Debug)]
 enum UnfurlError {
     Fetch(FetchError),
     Empty,
+    /// A direct picture link whose bytes are no picture we show, with the
+    /// fixed reason ([`picture`]).
+    Picture(&'static str),
 }
 
 impl UnfurlError {
@@ -476,6 +575,7 @@ impl UnfurlError {
         match self {
             Self::Fetch(err) => err.code(),
             Self::Empty => "no_metadata",
+            Self::Picture(reason) => reason,
         }
     }
 }
@@ -486,6 +586,7 @@ impl std::fmt::Display for UnfurlError {
             // `Status(403)`, `Refused("address")`, the client's error text.
             Self::Fetch(err) => write!(f, "{err}"),
             Self::Empty => f.write_str("no title, description or image"),
+            Self::Picture(reason) => write!(f, "picture: {reason}"),
         }
     }
 }
@@ -501,9 +602,40 @@ async fn unfurl(previews: &Inner, url: &Url) -> Result<Unfurled, UnfurlError> {
     let (meta, youtube_id) = match youtube_id(url) {
         Some(id) => (youtube(previews, &id).await, Some(id)),
         None => {
-            let page = policy.get(url, Kind::Html).await?;
-            let text = html::decode(&page.body, page.charset.as_deref());
-            (html::parse(&text, &page.url), None)
+            let fetched = policy.get(url, Kind::Link).await?;
+            match net::class(&fetched.content_type) {
+                Some(Class::Image) => {
+                    let image = picture(fetched.body).map_err(UnfurlError::Picture)?;
+                    return Ok(Unfurled {
+                        kind: PreviewKind::Image,
+                        meta: html::Meta::default(),
+                        youtube_id: None,
+                        image: Some(Ok(image)),
+                    });
+                }
+                Some(Class::Page) => {
+                    let text = html::decode(&fetched.body, fetched.charset.as_deref());
+                    (html::parse(&text, &fetched.url), None)
+                }
+                // Nothing of the file was read: the card names the file of
+                // the message's own link, and the viewer's player loads it.
+                Some(class @ (Class::Video | Class::Audio)) => {
+                    return Ok(Unfurled {
+                        kind: if class == Class::Video {
+                            PreviewKind::Video
+                        } else {
+                            PreviewKind::Audio
+                        },
+                        meta: html::Meta {
+                            title: file_name(url),
+                            ..html::Meta::default()
+                        },
+                        youtube_id: None,
+                        image: None,
+                    });
+                }
+                None => return Err(FetchError::ContentType.into()),
+            }
         }
     };
     if meta.is_empty() {
@@ -514,6 +646,7 @@ async fn unfurl(previews: &Inner, url: &Url) -> Result<Unfurled, UnfurlError> {
         None => None,
     };
     Ok(Unfurled {
+        kind: PreviewKind::Page,
         meta,
         youtube_id,
         image,
@@ -537,6 +670,69 @@ async fn fetch_image(policy: &Fetcher, url: &Url) -> Result<Image, &'static str>
         content_type,
         width,
         height,
+        animated: false,
+    })
+}
+
+/// The last non-empty path segment of a link, percent-decoded (invalid
+/// UTF-8 replaced), control characters dropped, cut at
+/// [`html::TITLE_MAX`] characters and trimmed; `None` when nothing is left.
+fn file_name(url: &Url) -> Option<String> {
+    let segment = url.path_segments()?.rev().find(|s| !s.is_empty())?;
+    let raw = segment.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while at < raw.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (raw[at], raw.get(at + 1), raw.get(at + 2)) {
+            (b'%', Some(&high), Some(&low)) if hex(high).is_some() && hex(low).is_some() => {
+                bytes.push((hex(high)? * 16 + hex(low)?) as u8);
+                at += 3;
+            }
+            (byte, _, _) => {
+                bytes.push(byte);
+                at += 1;
+            }
+        }
+    }
+    let name: String = String::from_utf8_lossy(&bytes)
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(html::TITLE_MAX)
+        .collect();
+    // A name of blanks alone (`%20`) would be a title nobody can read or click.
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The type the bytes prove: PNG, JPEG, WebP or GIF. Never the response
+/// header, never SVG (it can carry script).
+fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    crate::avatars::sniff(bytes).or_else(|| {
+        (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")).then_some("image/gif")
+    })
+}
+
+/// A direct link's picture, stored whole: the type from its bytes, its
+/// size as shown (EXIF turn applied, a GIF's canvas), both edges at most
+/// [`IMAGE_MAX_EDGE`], and whether it has more than one frame.
+fn picture(bytes: Vec<u8>) -> Result<Image, &'static str> {
+    use crate::attachments::metadata;
+    let content_type = picture_type(&bytes).ok_or("not_an_image")?;
+    let (width, height) = metadata::display_size(content_type, &bytes).ok_or("not_an_image")?;
+    if width == 0 || height == 0 {
+        return Err("not_an_image");
+    }
+    if width > IMAGE_MAX_EDGE || height > IMAGE_MAX_EDGE {
+        return Err("dimensions");
+    }
+    let animated = metadata::animated(content_type, &bytes);
+    Ok(Image {
+        bytes,
+        content_type,
+        width,
+        height,
+        animated,
     })
 }
 
@@ -613,7 +809,7 @@ async fn store_image(
     author_id: Uuid,
     id: Uuid,
     image: &Image,
-) -> Result<(String, u32, u32), ApiError> {
+) -> Result<Stored, ApiError> {
     let mut db = state.db.acquire().await?;
     crate::limits::consume_upload_quota(state, &mut db, author_id, image.bytes.len() as i64)
         .await?;
@@ -632,7 +828,12 @@ async fn store_image(
         .put(&key, image.content_type, image.bytes.clone())
         .await
         .map_err(|err| ApiError::Internal(format!("object store: {err}")))?;
-    Ok((key, image.width, image.height))
+    Ok(Stored {
+        key,
+        width: image.width,
+        height: image.height,
+        animated: image.animated,
+    })
 }
 
 /// Stores one fetch as a new row and withdraws its image's pending
@@ -643,32 +844,34 @@ async fn save(
     hash: &[u8],
     url: &Url,
     unfurled: Option<&Unfurled>,
-    image: Option<&(String, u32, u32)>,
+    image: Option<&Stored>,
 ) -> Result<(), ApiError> {
     let meta = unfurled.map(|u| &u.meta);
     let mut tx = db.begin().await?;
     sqlx::query(
         "INSERT INTO link_previews \
-           (id, url_hash, url, status, title, description, site_name, youtube_id, \
-            image_key, image_width, image_height, fetched_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())",
+           (id, url_hash, url, status, kind, title, description, site_name, youtube_id, \
+            image_key, image_width, image_height, image_animated, fetched_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())",
     )
     .bind(id)
     .bind(hash)
     .bind(url.as_str())
     .bind(if unfurled.is_some() { "ok" } else { "failed" })
+    .bind(unfurled.map_or(PreviewKind::Page, |u| u.kind).as_str())
     .bind(meta.and_then(|m| m.title.clone()))
     .bind(meta.and_then(|m| m.description.clone()))
     .bind(meta.and_then(|m| m.site_name.clone()))
     .bind(unfurled.and_then(|u| u.youtube_id.clone()))
-    .bind(image.map(|i| i.0.clone()))
-    .bind(image.map(|i| i.1 as i32))
-    .bind(image.map(|i| i.2 as i32))
+    .bind(image.map(|i| i.key.clone()))
+    .bind(image.map(|i| i.width as i32))
+    .bind(image.map(|i| i.height as i32))
+    .bind(image.is_some_and(|i| i.animated))
     .execute(&mut *tx)
     .await?;
-    if let Some((key, _, _)) = image {
+    if let Some(stored) = image {
         sqlx::query("DELETE FROM storage_cleanup WHERE object_key = $1 AND attempts = 0")
-            .bind(key)
+            .bind(&stored.key)
             .execute(&mut *tx)
             .await?;
     }
@@ -725,6 +928,8 @@ struct PreviewRow {
     image_key: Option<String>,
     image_width: Option<i32>,
     image_height: Option<i32>,
+    kind: String,
+    image_animated: bool,
 }
 
 impl From<PreviewRow> for LinkPreview {
@@ -735,12 +940,14 @@ impl From<PreviewRow> for LinkPreview {
                     url: format!("/api/previews/{path}"),
                     width: width as u32,
                     height: height as u32,
+                    animated: row.image_animated,
                 })
             }
             _ => None,
         };
         Self {
             url: row.url,
+            kind: PreviewKind::from_db(&row.kind),
             title: row.title,
             description: row.description,
             site_name: row.site_name,
@@ -751,7 +958,7 @@ impl From<PreviewRow> for LinkPreview {
 }
 
 const PREVIEWS_SQL: &str = "SELECT mp.message_id, lp.url, lp.title, lp.description, lp.site_name, \
-     lp.youtube_id, lp.image_key, lp.image_width, lp.image_height \
+     lp.youtube_id, lp.image_key, lp.image_width, lp.image_height, lp.kind, lp.image_animated \
      FROM message_previews mp JOIN link_previews lp ON lp.id = mp.preview_id \
      WHERE mp.message_id = ANY($1) AND lp.status = 'ok' \
      ORDER BY mp.message_id, mp.position";
@@ -825,8 +1032,13 @@ async fn image(
         Err(err) => return Err(ApiError::Internal(format!("object store: {err}"))),
     };
     // Only what the bytes prove, never the stored header, and no sniffing.
-    let content_type = crate::avatars::sniff(&bytes).ok_or(ApiError::NotFound)?;
-    if !crate::image_size::fits(&bytes, IMAGE_MAX_EDGE, IMAGE_MAX_EDGE) {
+    let content_type = picture_type(&bytes).ok_or(ApiError::NotFound)?;
+    let size = if content_type == "image/gif" {
+        crate::attachments::sniff::gif_size(&bytes)
+    } else {
+        crate::image_size::dimensions(&bytes)
+    };
+    if !size.is_some_and(|(width, height)| width <= IMAGE_MAX_EDGE && height <= IMAGE_MAX_EDGE) {
         return Err(ApiError::NotFound);
     }
     Ok((
@@ -846,10 +1058,117 @@ async fn image(
 
 #[cfg(test)]
 mod tests {
-    use super::{request_host, youtube_id};
+    use super::{LinkPreview, PreviewImage, PreviewKind, request_host, youtube_id};
     use axum::http::HeaderMap;
     use axum::http::header::HOST;
+    use serde_json::json;
     use url::Url;
+
+    fn preview(url: &str, kind: PreviewKind) -> LinkPreview {
+        LinkPreview {
+            url: url.into(),
+            kind,
+            title: None,
+            description: None,
+            site_name: None,
+            image: None,
+            youtube_id: None,
+        }
+    }
+
+    /// Absent `kind` is a page card: rows and clients from before GEL-159
+    /// read and write the same bytes as before.
+    #[test]
+    fn a_page_preview_has_no_kind_on_the_wire() {
+        let page = LinkPreview {
+            title: Some("A".into()),
+            image: Some(PreviewImage {
+                url: "/api/previews/x/y".into(),
+                width: 10,
+                height: 5,
+                animated: false,
+            }),
+            ..preview("https://a.example/", PreviewKind::Page)
+        };
+        assert_eq!(
+            serde_json::to_value(&page).unwrap(),
+            json!({
+                "url": "https://a.example/",
+                "title": "A",
+                "image": {"url": "/api/previews/x/y", "width": 10, "height": 5}
+            })
+        );
+        let read: LinkPreview =
+            serde_json::from_value(json!({"url": "https://a.example/"})).unwrap();
+        assert_eq!(read.kind, PreviewKind::Page);
+    }
+
+    #[test]
+    fn a_picture_preview_says_its_kind_and_whether_it_moves() {
+        let gif = LinkPreview {
+            image: Some(PreviewImage {
+                url: "/api/previews/x/y".into(),
+                width: 640,
+                height: 360,
+                animated: true,
+            }),
+            ..preview("https://a.example/k.gif", PreviewKind::Image)
+        };
+        assert_eq!(
+            serde_json::to_value(&gif).unwrap(),
+            json!({
+                "url": "https://a.example/k.gif",
+                "kind": "image",
+                "image": {"url": "/api/previews/x/y", "width": 640, "height": 360, "animated": true}
+            })
+        );
+        for (kind, text) in [(PreviewKind::Video, "video"), (PreviewKind::Audio, "audio")] {
+            assert_eq!(
+                serde_json::to_value(preview("https://a.example/m", kind)).unwrap()["kind"],
+                text
+            );
+            assert_eq!(kind.as_str(), text);
+        }
+    }
+
+    /// A phone photo turned by EXIF (orientation 6) is shown upright, so
+    /// its box must have the turned size; SVG is never a picture.
+    #[test]
+    fn a_turned_photo_reports_the_size_as_shown() {
+        let mut bytes = vec![0xFF, 0xD8];
+        bytes.extend_from_slice(&[0xFF, 0xE1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00]);
+        bytes.extend_from_slice(&[
+            0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ]);
+        bytes.extend_from_slice(&crate::image_size::fixtures::jpeg(800, 600)[2..]);
+        // The EXIF reader walks the segments up to the end marker.
+        bytes.extend_from_slice(&[0xFF, 0xD9]);
+        let shown = super::picture(bytes).unwrap();
+        assert_eq!(shown.content_type, "image/jpeg");
+        assert_eq!((shown.width, shown.height), (600, 800));
+        assert!(!shown.animated);
+        assert_eq!(
+            super::picture(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec()).err(),
+            Some("not_an_image")
+        );
+    }
+
+    #[test]
+    fn the_file_name_of_a_media_link() {
+        let name = |url: &str| super::file_name(&Url::parse(url).unwrap());
+        assert_eq!(
+            name("https://a.example/media/Mein%20Clip%20%C3%BC.mp4?x=1#t").as_deref(),
+            Some("Mein Clip ü.mp4")
+        );
+        assert_eq!(name("https://a.example/"), None);
+        assert_eq!(name("https://a.example/%20"), None);
+        assert_eq!(name("https://a.example/a/b/").as_deref(), Some("b"));
+        assert_eq!(
+            name("https://a.example/%0Aclip.webm").as_deref(),
+            Some("clip.webm")
+        );
+    }
 
     #[test]
     fn request_host_drops_the_port() {

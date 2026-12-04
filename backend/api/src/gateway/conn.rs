@@ -175,8 +175,9 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, vo
     let expired = tokio::time::sleep_until(until(expires_at));
     tokio::pin!(expired);
     debug!(user_id = %user.id, "ws connected");
-    // Redis lost the manual mode (a restart): put the record's back.
-    crate::presence::restore(&state, None, user.id).await;
+    // Online on every server of the account from the start, whatever the
+    // client opens (GEL-164); the manual mode is back first (#590).
+    announce_everywhere(&state, conn, user.id).await;
 
     let mut last_client = Instant::now();
     let mut last_activity = Instant::now();
@@ -397,6 +398,11 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, vo
             frame = rx.recv() => {
                 let Some(frame) = frame else { break };
                 let Ok(batch) = take_batch(frame, &mut rx, user.id) else { break };
+                // Redis lost its state (GEL-164): announce the socket on every
+                // server again before the client reads `resync`.
+                if batch.iter().any(|(frame, _)| matches!(frame, ServerFrame::Resync)) {
+                    announce_everywhere(&state, conn, user.id).await;
+                }
                 match deliver(&state, &session, user.id, conn, &mut sink, batch, &mut rosters).await {
                     Ok(true) => checked = Instant::now(),
                     Ok(false) => {}
@@ -433,6 +439,44 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, vo
         }
     }
     detach(&state, conn, user.id).await;
+}
+
+/// Announces the socket on every server its account is a member of
+/// (GEL-164), blocked ones included: nobody can open those, and after an
+/// unblock the members are there already. Best effort, like the subscribe's
+/// announce: a failure leaves the socket standing.
+async fn announce_everywhere(state: &AppState, conn: ConnId, user_id: Uuid) {
+    // Redis lost the manual mode (a restart): put the record's back before
+    // anyone is shown a status (#590).
+    crate::presence::restore(state, None, user_id).await;
+    if let Err(err) = announce_on_servers(state, conn, user_id).await {
+        warn!(error = err.code(), "presence announce on connect failed");
+    }
+}
+
+/// The memberships are read `FOR SHARE` and held until Redis is written: a
+/// removal deletes the row, clears the presence and then commits, so it
+/// either waits for this announce or removed the row before the read (the
+/// rule the subscribe keeps with the server row). The account row comes
+/// first: a deletion holds it before it deletes the memberships.
+async fn announce_on_servers(
+    state: &AppState,
+    conn: ConnId,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    let mut tx = state.gateway_db.begin().await?;
+    if !crate::servers::account_alive(&mut tx, user_id).await? {
+        return Ok(());
+    }
+    let servers: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT server_id FROM server_members WHERE user_id = $1 ORDER BY server_id FOR SHARE",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    state.gateway.announce_servers(conn, &servers).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Lets the socket go: its presence, subscriptions and typing.
