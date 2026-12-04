@@ -79,7 +79,8 @@ describe("the rail's Entdecken tile", () => {
     const html = render();
     expect(html).toContain('data-to="/discover"');
     expect(html).toContain('aria-label="Entdecken"');
-    expect(html).toContain('title="Entdecken"');
+    // The rail's own tooltip names it, not the browser's (GEL-508).
+    expect(html).not.toContain("title=");
     expect(html).not.toContain("is-active");
   });
 

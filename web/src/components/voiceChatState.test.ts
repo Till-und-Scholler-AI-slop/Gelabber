@@ -24,6 +24,7 @@ import {
   askForVoiceChat,
   chatDragWidth,
   chatEdgeKey,
+  chatEdgeMoves,
   chatKey,
   chatShown,
   composerEscape,
@@ -182,6 +183,13 @@ describe("the chat's width", () => {
     expect(chatEdgeKey("End", 340, 500)).toBe(500);
     expect(chatEdgeKey("Enter", 340, 500)).toBe("close");
     expect(chatEdgeKey("a", 340, 500)).toBeNull();
+  });
+
+  it("has an edge only where it can move a key step (F23)", () => {
+    expect(chatEdgeMoves(CHAT_MIN + 4)).toBe(false);
+    expect(chatEdgeMoves(CHAT_MIN + 15)).toBe(false);
+    expect(chatEdgeMoves(CHAT_MIN + 16)).toBe(true);
+    expect(chatEdgeMoves(560)).toBe(true);
   });
 
   it("grows as the edge is dragged left, and closes well under the minimum", () => {

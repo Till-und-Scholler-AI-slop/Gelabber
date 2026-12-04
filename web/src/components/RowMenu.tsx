@@ -79,6 +79,7 @@ export function RowMenu({
   anchor,
   label,
   entries,
+  intro,
 }: {
   open: boolean;
   onClose: () => void;
@@ -86,6 +87,9 @@ export function RowMenu({
   /** "#allgemein", a server's or a person's name. */
   label: string;
   entries: MenuEntry[];
+  /** Shown above the entries, not one of them: what a tooltip would say,
+   * for a touch screen. Whoever opened the menu heard it from the entry. */
+  intro?: ReactNode;
 }) {
   const sheet = useMediaQuery(POPOVER_SHEET_QUERY);
   // The submenu open now, by its index in `entries`; `focus` when a key
@@ -158,6 +162,11 @@ export function RowMenu({
         return true;
       }}
     >
+      {intro ? (
+        <div className="shell-row-menu-intro" aria-hidden="true">
+          {intro}
+        </div>
+      ) : null}
       <div
         role="none"
         className="shell-row-menu-list"
@@ -355,12 +364,15 @@ export function NotificationRowMenu({
   lead = [],
   extra = [],
   onSettings,
+  intro,
 }: {
   target: NotificationTarget;
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
   lead?: MenuEntry[];
   extra?: MenuEntry[];
+  /** Above the entries (RowMenu's `intro`). */
+  intro?: ReactNode;
   /** Opens the dialog another way, e.g. after the phone drawer closed. */
   onSettings?: () => void;
 }) {
@@ -376,6 +388,7 @@ export function NotificationRowMenu({
       onClose={onClose}
       anchor={anchor}
       label={target.name}
+      intro={intro}
       entries={[
         ...lead,
         ...(lead.length > 0 ? [{ kind: "separator" as const }] : []),

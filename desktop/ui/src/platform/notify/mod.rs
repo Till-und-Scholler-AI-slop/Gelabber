@@ -194,6 +194,10 @@ pub struct Outcome {
     /// A Live notice was shown: its cue plays (`playLiveSound`), never
     /// into a deafened call.
     pub live_sound: bool,
+    /// A notice waits for its sender's picture: the next pass is due in
+    /// this many milliseconds, when the wait ends (GEL-514). Without it the
+    /// pass would come with the next repaint, up to a second later.
+    pub wake_in_ms: Option<i64>,
 }
 
 /// What a pass needs to know about the window and the app.
@@ -515,6 +519,11 @@ impl Notifier {
             }
         }
         self.live(state, me, cx, &mut out);
+        out.wake_in_ms = self
+            .waiting
+            .iter()
+            .map(|waiting| (waiting.until_ms - cx.now_ms).max(0))
+            .min();
         out
     }
 
@@ -800,26 +809,29 @@ fn label(state: &State, server: Uuid, channel: Uuid, dm: bool) -> String {
     if dm {
         return gelabber_i18n::app::notify_direct_message().into();
     }
-    state
-        .server_details
-        .get(&server)
-        .and_then(|d| {
-            let channel = d.channels.iter().find(|c| c.id == channel)?;
-            let place = if channel.kind == gelabber_client::ChannelKind::Voice {
+    let Some(d) = state.server_details.get(&server) else {
+        return gelabber_i18n::app::notify_channel().into();
+    };
+    // A channel the details do not list (yet) is "Kanal", still with its
+    // server, as the web titles it (GEL-514).
+    let place = d.channels.iter().find(|c| c.id == channel).map_or_else(
+        || gelabber_i18n::app::notify_channel().to_owned(),
+        |channel| {
+            if channel.kind == gelabber_client::ChannelKind::Voice {
                 // A voice channel's chat (GEL-211).
                 gelabber_i18n::chat::toast_voice_chat(&channel.name)
             } else {
                 format!("#{}", channel.name)
-            };
-            // Each part cut on its own: the server, added last, still shows
-            // where the system clips a long title.
-            Some(format!(
-                "{} · {}",
-                rules::title_part(&place),
-                rules::title_part(&d.server.name)
-            ))
-        })
-        .unwrap_or_else(|| gelabber_i18n::app::notify_channel().into())
+            }
+        },
+    );
+    // Each part cut on its own: the server, added last, still shows where
+    // the system clips a long title.
+    format!(
+        "{} · {}",
+        rules::title_part(&place),
+        rules::title_part(&d.server.name)
+    )
 }
 
 /// The conversation in front of the user (`viewedConversation`): the one
@@ -1120,6 +1132,36 @@ mod tests {
             notifier.targets.get(&shown[0].tag).map(|(_, p)| p.clone()),
             Some(format!("/s/{server}/c/{lounge}#chat"))
         );
+    }
+
+    /// GEL-514: a channel the server's details do not list yet is
+    /// "Kanal", with its server, as the web titles it.
+    #[test]
+    fn an_unknown_channel_still_names_its_server() {
+        let fake = Arc::new(Fake::default());
+        let backend: Arc<dyn Backend> = fake.clone();
+        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (me, anna, server, fresh) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let detail = serde_json::from_value(json!({
+            "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": [], "blocked": false, "member_permissions": [],
+            "roles": [], "categories": [], "channels": [], "members": [],
+        }))
+        .unwrap();
+        st.server_details.insert(server, detail);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, fresh, anna, "neu hier", &[]));
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].title, "Anna · Kanal · Runde");
     }
 
     #[test]
@@ -1680,10 +1722,11 @@ mod tests {
         // sender's picture counts too.
         let face = |text: &str| pictured(created(other, other, anna, text, &[]), AVATAR);
         assert_eq!(bodies(&mut notifier, 30_000, face("a")).len(), 4);
-        assert_eq!(bodies(&mut notifier, 31_000, face("b")).len(), 4);
+        // Both within the picture's wait (`picture::WAIT_MS`).
+        assert_eq!(bodies(&mut notifier, 30_200, face("b")).len(), 4);
         notifier.pictures.settle(AVATAR, Some(&png(8, 8)));
         assert_eq!(
-            bodies(&mut notifier, 31_500, created(dm, dm, me, "meins", &[]))
+            bodies(&mut notifier, 30_300, created(dm, dm, me, "meins", &[]))
                 .last()
                 .unwrap(),
             "a"
@@ -1805,6 +1848,16 @@ mod tests {
         };
         assert!(shown(&mut notifier, 0, Some("eins")).is_empty());
         assert_eq!(notifier.pictures.take_wanted(), [AVATAR]);
+        // The app wakes when the wait ends, not with its next repaint
+        // (GEL-514).
+        let out = notifier.pass(
+            &st,
+            Context {
+                now_ms: 100,
+                ..cx(false)
+            },
+        );
+        assert_eq!(out.wake_in_ms, Some(picture::WAIT_MS - 100));
         assert_eq!(
             shown(&mut notifier, picture::WAIT_MS, None),
             [("eins".to_owned(), false)]

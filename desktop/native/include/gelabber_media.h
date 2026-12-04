@@ -106,9 +106,14 @@ GM_API void gm_set_log_level(int level);
  * (GStreamer scans its plugins). */
 GM_API char* gm_video_codecs(void);
 
+/* gm_last_error() of gm_engine_new when the platform's audio device module
+ * cannot start (no sound server or card). */
+#define GM_ERROR_NO_AUDIO_DEVICE "no audio device could be opened"
+
 /* Engine: libwebrtc threads, PeerConnectionFactory, audio device module and
  * codec factories. One per process is enough.
- * options_json: {"audio":"default|dummy"} (dummy = no audio devices, for tests). */
+ * options_json: {"audio":"default|dummy"} (dummy = no audio devices, for tests).
+ * Null with GM_ERROR_NO_AUDIO_DEVICE when no audio device can be opened. */
 GM_API gm_engine* gm_engine_new(const char* options_json);
 GM_API void gm_engine_free(gm_engine* engine);
 

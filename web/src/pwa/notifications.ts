@@ -55,6 +55,7 @@ type Options = {
   tag: string;
   renotify: boolean;
   icon?: string;
+  badge?: string;
   data?: {
     path: string;
     user: string;
@@ -88,12 +89,19 @@ const shownByPage = new Map<
 >();
 
 const APP_ICON = "/icons/icon-192.png";
+// The app's mark where the system shows a small monochrome one beside the
+// picture (Android's status bar; GEL-514). As `BADGE` in public/sw.js.
+const BADGE = "/icons/badge-96.png";
 // The web client uploads 256×256 pictures of a few kilobytes. A larger one
 // would sit in the browser's notification store as text: the app's icon
 // instead.
 const ICON_MAX_BYTES = 256 * 1024;
-// A notification does not wait longer than this for its picture.
-const ICON_WAIT_MS = 2_000;
+// A picture's load ends after this long.
+const ICON_LOAD_MS = 2_000;
+// A notification waits this long for its picture, then shows with the app's
+// icon (GEL-514). The load goes on: a slow picture lands in the browser's
+// cache for the next notification.
+const ICON_WAIT_MS = 400;
 
 /**
  * The author's picture as a `data:` URL for a notification's icon. Pictures
@@ -110,7 +118,7 @@ export async function notificationIcon(
   try {
     const response = await fetch(path, {
       credentials: "same-origin",
-      signal: AbortSignal.timeout(ICON_WAIT_MS),
+      signal: AbortSignal.timeout(ICON_LOAD_MS),
     });
     if (!response.ok) return undefined;
     const type = (response.headers.get("Content-Type") ?? "")
@@ -312,8 +320,14 @@ export async function showMessageNotification(
 ): Promise<"worker" | "page" | "viewed" | "none"> {
   const api = (globalThis as { Notification?: NotificationApi }).Notification;
   if (!api || api.permission !== "granted") return "none";
-  // Loaded while the windows agree on who shows it, not while they wait.
-  const picture = notificationIcon(message.icon);
+  // Loaded while the windows agree on who shows it, not while they wait;
+  // without it after ICON_WAIT_MS.
+  const picture = Promise.race([
+    notificationIcon(message.icon),
+    new Promise<undefined>((resolve) =>
+      setTimeout(() => resolve(undefined), ICON_WAIT_MS),
+    ),
+  ]);
   return alone(message.user, async () => {
     if (await onScreen(message.user, message.channelId)) return "viewed";
     const tag = tagOf(message.user, message.channelId);
@@ -322,6 +336,7 @@ export async function showMessageNotification(
       body: message.body,
       silent: !phone,
       tag,
+      badge: BADGE,
       // Without it a newer message replaces the older one unnoticed.
       renotify: phone,
     };

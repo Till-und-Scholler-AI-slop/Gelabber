@@ -48,6 +48,21 @@
   border: 0;
   border-top: 1px solid var(--lr-border);
 }
+/* What a tooltip would say, above the entries (a server's calls on a
+   touch screen, GEL-508): the tooltip's lines, a rule under them. */
+.shell-row-menu-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 4px;
+  padding: 4px 10px 8px;
+  border-bottom: 1px solid var(--lr-border);
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
+.shell-row-menu-intro span {
+  overflow-wrap: anywhere;
+}
 /* RowMenu: entries with a second line, radios and submenus. */
 .shell-row-menu-list {
   display: flex;

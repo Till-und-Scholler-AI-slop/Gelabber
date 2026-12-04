@@ -206,6 +206,36 @@ describe("the offer to turn notifications on", () => {
     await expect.element(offer()).toBeVisible();
   });
 
+  // GEL-514: the browser's question may show where nobody looks; the
+  // button says what it waits for.
+  it("says that it waits for the browser while the browser asks", async () => {
+    const api = browser("default");
+    api.requestPermission.mockReturnValue(new Promise(() => {}));
+    await render(<NotificationOffer userId={ADA} />);
+    offerNotifications(ADA);
+    await userEvent.click(accept());
+    const waiting = page.getByRole("button", {
+      name: "Warte auf den Browser…",
+    });
+    await expect.element(waiting).toHaveAttribute("aria-busy", "true");
+    expect(accept().query()).toBeNull();
+  });
+
+  // GEL-514: it slides away instead of vanishing, keeping its words.
+  it("leaves with an exit, saying what it said", async () => {
+    browser("default");
+    await render(<NotificationOffer userId={ADA} />);
+    offerNotifications(ADA);
+    await expect.element(offer()).toBeVisible();
+    const card = offer().element();
+    const text = card.textContent;
+    await userEvent.click(notNow());
+    expect(card.getAttribute("data-state")).toBe("closed");
+    expect(card.hasAttribute("inert")).toBe(true);
+    expect(card.textContent).toBe(text);
+    await vi.waitFor(() => expect(card.isConnected).toBe(false));
+  });
+
   it("stays and says so where the browser could not ask", async () => {
     browser("default", new TypeError("no prompt here"));
     await render(<NotificationOffer userId={ADA} />);

@@ -223,3 +223,8 @@ mod floating;
 #[cfg(feature = "media")]
 #[path = "tests_live.rs"]
 mod live;
+
+// "Beitreten" without an audio device (GEL-505).
+#[cfg(all(feature = "media", target_os = "linux"))]
+#[path = "tests_no_audio.rs"]
+mod no_audio;

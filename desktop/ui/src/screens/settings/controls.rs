@@ -252,7 +252,55 @@ pub fn switch_row(
     on: &mut bool,
     disabled: bool,
 ) -> bool {
-    switch_row_ruled(ui, id, label, description, on, disabled, None)
+    switch_row_ruled(ui, id, label, description, on, disabled, Under::Rule)
+}
+
+/// A `.settings-row` switch without its hairline: one of several rows a
+/// `.settings-row-noted` group closes with [`group_end`].
+pub fn switch_row_open(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    description: Option<&str>,
+    on: &mut bool,
+    disabled: bool,
+) -> bool {
+    switch_row_ruled(ui, id, label, description, on, disabled, Under::Group)
+}
+
+/// The end of a `.settings-row-noted` group: padding-bottom 12, then the
+/// hairline.
+pub fn group_end(ui: &mut Ui) {
+    let theme = Theme::of(ui.ctx());
+    let width = ui.available_width();
+    let (gap, _) = ui.allocate_exact_size(vec2(width, 13.0), Sense::hover());
+    crate::widgets::rule_h(
+        ui.painter(),
+        theme.c.border,
+        gap.x_range(),
+        gap.bottom() - 1.0,
+    );
+}
+
+/// Content set in from the left (`margin-inline-start`), e.g. a switch that
+/// only counts while the one above it is on (GEL-514).
+pub fn indented<R>(ui: &mut Ui, indent: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let space = ui.available_rect_before_wrap();
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(Rect::from_min_max(
+                pos2(space.left() + indent, space.top()),
+                space.max,
+            ))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let out = content(&mut child);
+    let used = child.min_rect();
+    ui.advance_cursor_after_rect(Rect::from_min_max(
+        space.min,
+        pos2(space.right(), used.bottom()),
+    ));
+    out
 }
 
 /// `.settings-row-noted`: a switch row with a note boxed under it (what
@@ -267,7 +315,7 @@ pub fn switch_row_noted(
 ) -> bool {
     // The note describes the switch for screen readers too
     // (`aria-describedby` on the web).
-    let changed = switch_row_ruled(ui, id, label, None, on, disabled, Some(note));
+    let changed = switch_row_ruled(ui, id, label, None, on, disabled, Under::Note(note));
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     // `.settings-row-note`: padding 10 12, radius md, surface, meta muted.
@@ -283,6 +331,16 @@ pub fn switch_row_noted(
     changed
 }
 
+/// What comes under a switch row: its hairline, or none because a note
+/// (which also describes the switch) or the rest of its group follows and
+/// the group draws it.
+#[derive(Clone, Copy)]
+enum Under<'a> {
+    Rule,
+    Group,
+    Note(&'a str),
+}
+
 fn switch_row_ruled(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -290,9 +348,12 @@ fn switch_row_ruled(
     description: Option<&str>,
     on: &mut bool,
     disabled: bool,
-    // A noted row draws its hairline under the note, not here.
-    note: Option<&str>,
+    under: Under<'_>,
 ) -> bool {
+    let note = match under {
+        Under::Note(note) => Some(note),
+        Under::Rule | Under::Group => None,
+    };
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
@@ -329,7 +390,7 @@ fn switch_row_ruled(
             pos2(rect.left(), inner_top + label_block.height() + 4.0),
         );
     }
-    if note.is_none() {
+    if matches!(under, Under::Rule) {
         crate::widgets::rule_h(painter, c.border, rect.x_range(), rect.bottom() - 1.0);
     }
     let switch_rect = Rect::from_min_size(

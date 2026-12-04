@@ -18,6 +18,16 @@
     opacity var(--lr-dur) var(--lr-ease-enter),
     translate var(--lr-dur) var(--lr-ease-enter);
 }
+/* The sentence is prose: the body style, as the toasts' text (GEL-514). */
+.gel-offer > p {
+  font: var(--lr-type-body);
+}
+.gel-offer[data-state="closed"] {
+  opacity: 0;
+  translate: 0 -6px;
+  transition-duration: var(--lr-dur-exit);
+  transition-timing-function: var(--lr-ease-exit);
+}
 .gel-offer [role="alert"] {
   color: var(--lr-danger);
 }
