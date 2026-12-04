@@ -10,6 +10,7 @@ import { InstallApp } from "../pwa/InstallApp.tsx";
 import { ThemesPanel } from "../theme/ThemesPanel.tsx";
 import { DiagnosticsSection } from "../voice/DiagnosticsSection.tsx";
 import { MediaSettingsForm } from "../voice/VoiceSettings.tsx";
+import { AboutArea } from "./AboutArea.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
 import { ProfileArea } from "./ProfilePage.tsx";
 import { SecurityArea } from "./SecurityArea.tsx";
@@ -48,5 +49,7 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
       );
     case "app":
       return <InstallApp />;
+    case "about":
+      return <AboutArea />;
   }
 }

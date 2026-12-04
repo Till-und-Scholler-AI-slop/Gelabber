@@ -598,12 +598,13 @@ Member list itself comes only inside `ServerDetail.members`; live changes arrive
 
 Code: 12 chars from `abcdefghjkmnpqrstuvwxyz23456789` (`backend/shared/src/ticket.rs:8-9`); input is trimmed and lower-cased before lookup; anything else → `404`. Shareable link the web shows: `${window.location.origin}/invite/${code}` (`servers/api.ts:113-115`); a native client should build `<instance origin>/invite/<code>` and accept such links (path segment after `/invite/`).
 
-`Invite`: `{code, server_id, created_by: uuid, created_at, expires_at: nullable ts, max_uses: nullable int, uses: int}`.
+`Invite`: `{code, server_id, created_by: uuid, created_at, expires_at: nullable ts, max_uses: nullable int, uses: int, creator_name: string, creator_avatar_url: nullable string}`. The two creator fields are sent from v0.16 (GEL-193); the creator's name comes from the account, so one who left the server is still named.
 `InvitePreview`: `{code, server: {id, name, icon_url: nullable, member_count: int}, expires_at: nullable ts, member: bool}`.
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
 | `GET /api/servers/{id}/invites` | `listInvites` (79) | — | `200 Invite[]` — only usable ones (not expired, uses < max), newest first | `manage_server` |
+| `GET /api/servers/{id}/invites/mine` | `listOwnInvites` | — | `200 Invite[]` — the caller's own usable ones in this server, newest first (from v0.16; the invite dialog shows one again instead of making another) | any member; `404` for others |
 | `POST /api/servers/{id}/invites` | `createInvite` (82) | `{max_uses?: 1..=10000, expires_in_hours?: 1..=8760}`; absent = unlimited / never | `201 Invite` | any member; `422 max_uses: invalid`, `expires_in_hours: invalid` |
 | `DELETE /api/invites/{code}` | `revokeInvite` (85) | — | `204` | creator, else `manage_server` |
 | `GET /api/invites/{code}` | `previewInvite` (88) | — (needs session) | `200 InvitePreview` | `401` (anonymous → web sends to login with redirect back), `403 banned`, `410 invite_invalid` (only for non-members), `404` |
@@ -1062,6 +1063,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/servers/{id}/channels | yes | 4 |
 | PATCH, DELETE | /api/channels/{id} | yes | 4 |
 | GET, POST | /api/servers/{id}/invites | yes | 4.4 |
+| GET | /api/servers/{id}/invites/mine | yes | 4.4 |
 | GET, DELETE | /api/invites/{code} | yes | 4.4 |
 | POST | /api/invites/{code}/join | yes | 4.4 |
 | POST | /api/servers/{id}/kick, /api/servers/{id}/ban | yes | 4.3 |

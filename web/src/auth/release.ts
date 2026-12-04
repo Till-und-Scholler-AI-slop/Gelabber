@@ -2,6 +2,7 @@
 // interface preferences stay; account themes switch with the identity.
 
 import { bindDraftAccount } from "../messages/drafts.ts";
+import { bindEmojiUsageAccount } from "../messages/emojiUsage.ts";
 import { bindThemeAccount } from "../theme/account.ts";
 import { resetEditDrafts } from "../components/editDrafts.ts";
 import { clearToasts } from "../components/toasts.ts";
@@ -26,6 +27,7 @@ export function releaseUserScope(nextUserId: string | null): void {
   bindThemeAccount(nextUserId);
   bindDraftAccount(nextUserId);
   bindUserVolumeAccount(nextUserId);
+  bindEmojiUsageAccount(nextUserId);
   setQueryScope(nextUserId, generation);
   // Stop local media first so a still-open socket can send leave, then drop
   // topics and resume cursors so the next account cannot resume A's seq.

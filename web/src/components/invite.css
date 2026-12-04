@@ -24,8 +24,10 @@
   color: var(--lr-muted);
   font: var(--lr-type-meta);
 }
-.invite-panel > .ui-button {
-  align-self: flex-start;
+.invite-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lr-space-2);
 }
 .invite-panel__terms-editor {
   margin-top: var(--lr-space-1);
@@ -72,8 +74,8 @@
   .invite-panel__link {
     flex-direction: column;
   }
-  .invite-panel > .ui-button {
-    align-self: stretch;
+  .invite-panel__actions > .ui-button {
+    flex: 1;
   }
 }
 

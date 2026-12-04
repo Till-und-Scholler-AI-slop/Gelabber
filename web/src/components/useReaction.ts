@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { stampHolds, takeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
+import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { reactionMutationOptions } from "../messages/reactions.ts";
 import type { Message } from "../messages/types.ts";
 
@@ -29,6 +30,9 @@ export function useReaction(message: Message, canSend: boolean) {
     const scope = takeStamp();
     if (!scope || scope.userId !== userId || busy || (add && !canSend)) return;
     mutation.mutate({ emoji, add, scope });
+    // The one place a reaction is counted, for the picker's "Frequently
+    // used"; one taken back is not a use.
+    if (add) recordEmojiUse(emoji, "reaction");
     setPopped(add && !reduced ? emoji : null);
     return scope;
   };

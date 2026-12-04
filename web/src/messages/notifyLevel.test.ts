@@ -5,6 +5,7 @@ import { setLocale } from "../i18n/locale.ts";
 import {
   badgeOf,
   isMuted,
+  mentionedServers,
   outsideBadgeOf,
   sumBadges,
   unreadLabel,
@@ -137,6 +138,33 @@ describe("notification levels", () => {
     expect(
       wantsNotification({ muted: true, muted_until: earlier }, plain, NOW),
     ).toBe(true);
+  });
+});
+
+describe("servers where a mention waits", () => {
+  it("are those with a counted mention, with their count, not with plain unread messages", () => {
+    const rows = [
+      channel({ channel_id: "a", server_id: "quiet" }),
+      channel({ channel_id: "b", server_id: "asked", mention_count: 1 }),
+      channel({ channel_id: "c", server_id: "asked", mention_count: 2 }),
+      // A direct message has a number too, but is no server.
+      dm(),
+    ];
+    expect(mentionedServers(rows, null, NOW)).toEqual(new Map([["asked", 3]]));
+  });
+
+  it("leave out the channel being read and one set to nothing", () => {
+    const rows = [
+      channel({ channel_id: "open", server_id: "here", mention_count: 1 }),
+      channel({
+        channel_id: "off",
+        server_id: "silent",
+        mention_count: 1,
+        level: "none",
+      }),
+    ];
+    expect(mentionedServers(rows, "open", NOW).size).toBe(0);
+    expect(mentionedServers(rows, null, NOW)).toEqual(new Map([["here", 1]]));
   });
 });
 

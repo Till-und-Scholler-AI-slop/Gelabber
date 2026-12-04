@@ -15,6 +15,7 @@ import {
   type RefObject,
 } from "react";
 
+import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { ApiError } from "../api/client.ts";
 import {
@@ -27,6 +28,8 @@ import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { formatDate } from "../i18n/format.ts";
+import { Avatar } from "../components/Avatar.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
@@ -52,8 +55,8 @@ import {
 } from "../discover/queries.ts";
 import { inviteUrl } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
-import { inviteExpiry, inviteUses } from "../servers/inviteText.ts";
-import { useLastChannel } from "../servers/lastChannel.ts";
+import { inviteLine } from "../servers/inviteText.ts";
+import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import {
   useBans,
@@ -78,6 +81,8 @@ import {
   MemberRolePicker,
   RolesEditor,
 } from "./ServerRoles.tsx";
+import { SettingsCloseButton } from "./SettingsClose.tsx";
+import { serverSettingsFallback } from "./settingsClose.ts";
 import {
   dangerRows,
   serverSettingsSections,
@@ -251,6 +256,10 @@ function Settings({ server }: { server: ServerDetail }) {
   const [current, jump] = useCurrentSection(sections, scroller, nav);
   // Only read here: the queue in the section loads it, `jq` keeps it current.
   const { data: requestCount } = useJoinRequestCount(server.id, false);
+  const userId = useUserId();
+  const lastChannel = useLastChannel(
+    (s) => lastChannelsFor(s.byUser, userId)[server.id],
+  );
   return (
     <div className="settings-screen">
       <header className="lr-channel-header settings-header">
@@ -258,6 +267,9 @@ function Settings({ server }: { server: ServerDetail }) {
           {t("title")}
           <span className="settings-header-context"> · {server.name}</span>
         </h1>
+        <SettingsCloseButton
+          fallback={serverSettingsFallback(server.id, lastChannel)}
+        />
       </header>
       <div ref={scroller} className="settings-scroll">
         <nav
@@ -606,10 +618,19 @@ function InviteRow({
   const tc = useT(common);
   return (
     <li className="server-settings-row">
+      <Avatar
+        name={invite.creator_name}
+        url={invite.creator_avatar_url}
+        decorative
+      />
       <div className="server-settings-row__main">
         <code className="server-settings-code">{invite.code}</code>
         <span className="settings-hint">
-          {inviteUses(invite)} · {inviteExpiry(invite.expires_at, now)}
+          {t("invites.createdBy", {
+            name: invite.creator_name,
+            date: formatDate(invite.created_at, { dateStyle: "medium" }),
+          })}{" "}
+          · {inviteLine(invite, now)}
         </span>
       </div>
       <div className="server-settings-row__actions">

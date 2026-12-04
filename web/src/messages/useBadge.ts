@@ -1,6 +1,11 @@
 // Unread badges as the lists show them (notifyLevel.ts), read from the
 // read state.
-import { badgeOf, sumBadges, type Badge } from "./notifyLevel.ts";
+import {
+  badgeOf,
+  mentionedServers,
+  sumBadges,
+  type Badge,
+} from "./notifyLevel.ts";
 import { useMuteClock } from "./notificationSettings.ts";
 import { useReadState, useReadingChannel } from "./readState.ts";
 
@@ -46,4 +51,13 @@ export function useBadges(): ReadonlyMap<string, Badge> {
   return new Map(
     (data ?? []).map((row) => [row.channel_id, badgeOf(row, reading, now)]),
   );
+}
+
+/** The servers where a mention waits, with their count (notifyLevel.ts
+ * `mentionedServers`). */
+export function useMentionedServers(): ReadonlyMap<string, number> {
+  const reading = useReadingChannel();
+  const now = useMuteClock();
+  const { data } = useReadState();
+  return mentionedServers(data ?? [], reading, now);
 }

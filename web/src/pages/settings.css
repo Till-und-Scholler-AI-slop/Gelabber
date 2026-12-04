@@ -82,6 +82,10 @@
 .settings-back svg {
   rotate: 90deg;
 }
+.settings-close {
+  flex-shrink: 0;
+  margin-left: auto;
+}
 /* An area screen on a phone has its own way back to the list; the drawer
    button would only sit next to it. */
 .workspace-main:has(.settings-back) > .workspace-mobile-topbar {
@@ -833,4 +837,40 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Über: label over value, in rows like the action rows above. */
+.about-rows {
+  margin: 0 0 12px;
+}
+.about-rows > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 52px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--lr-border);
+}
+.about-rows dt {
+  font: var(--lr-type-ui);
+  font-weight: 600;
+}
+.about-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: var(--lr-type-meta);
+  line-height: 1.5;
+  color: var(--lr-muted);
+}
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--lr-type-ui);
+}
+.settings-hint + .about-links {
+  margin-top: 12px;
 }

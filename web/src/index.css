@@ -670,6 +670,97 @@ summary {
   padding: 8px 0;
   scrollbar-width: thin;
 }
+/* The server list between its edge bands. */
+.server-rail-list {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
+/* A mention or a Live on a server that scrolled out of view (GEL-173): a
+   band at that edge, under the DM line or over the rail's foot, so it lies
+   on no tile. A Live first, then the mention; each leads to the nearest. */
+.server-rail-edge {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding-block: 4px;
+}
+.server-rail-jump {
+  display: grid;
+  place-items: center;
+  border-radius: var(--lr-radius-full);
+}
+/* The face: an arrow and "@" in the count's colours and type, or the
+   on-air sign in the Live colour; never wider than a tile. */
+.server-rail-jump-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 32px;
+  max-width: 44px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--lr-radius-full);
+  font: 700 11px / 1 var(--lr-font);
+  box-shadow: var(--lr-shadow-1);
+  transition: filter var(--lr-dur-micro) var(--lr-ease-standard);
+}
+.server-rail-jump.is-mention .server-rail-jump-face {
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+.server-rail-jump.is-live .server-rail-jump-face {
+  background: var(--lr-live);
+  color: var(--lr-on-live);
+}
+.server-rail-jump:hover .server-rail-jump-face {
+  filter: brightness(1.08);
+}
+.server-rail-jump-face .is-up {
+  rotate: 180deg;
+}
+/* The focus ring keeps the rail-coloured gap around the fill. */
+.server-rail-jump:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.server-rail-jump:focus-visible .server-rail-jump-face {
+  box-shadow:
+    0 0 0 2px var(--lr-rail),
+    0 0 0 4px var(--lr-focus);
+}
+/* Rises into its band as it comes, like the chat's jump button. */
+.server-rail-jump {
+  transition:
+    opacity var(--lr-dur) var(--lr-ease-enter),
+    translate var(--lr-dur) var(--lr-ease-enter);
+}
+@starting-style {
+  .server-rail-jump {
+    opacity: 0;
+    translate: 0 4px;
+  }
+  .server-rail-edge.is-above .server-rail-jump {
+    translate: 0 -4px;
+  }
+}
+/* A finger gets 44px, the face stays small. */
+@media (pointer: coarse) {
+  .server-rail-jump {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .server-rail-edge {
+    gap: 0;
+    padding-block: 0;
+  }
+}
 .server-rail-row,
 .server-rail-placeholder {
   position: absolute;
@@ -769,6 +860,33 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   bottom: -5px;
   box-shadow: 0 0 0 2px var(--lr-rail);
 }
+/* Someone is in a voice channel of the server (GEL-173): on the tile's
+   upper corner, the count keeps the lower one; the count's size and ring,
+   the glyph cut out in the rail's colour. Others' calls in the muted grey,
+   the own call in the green the channel list gives it, a Live in its own
+   colour and shape (the LIVE tag's rounded rectangle). */
+.server-tile-call {
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-muted);
+  color: var(--lr-rail);
+  box-shadow: 0 0 0 2px var(--lr-rail);
+}
+.server-tile-call.is-own {
+  background: var(--lr-online);
+}
+.server-tile-call.is-live {
+  width: 22px;
+  border-radius: var(--lr-radius-small);
+  background: var(--lr-live);
+  color: var(--lr-on-live);
+}
 /* Name and news beside a tile, on hover and keyboard focus. */
 .server-tile-tip {
   position: fixed;
@@ -804,6 +922,24 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .server-tile-tip span {
   color: var(--lr-muted);
   font: var(--lr-type-meta);
+}
+/* A call: the speaker or the LIVE tag, then who is there, in the text
+   colour; the unread line stays muted, where the click leads is quietest. */
+.server-tile-tip .server-tile-tip-call {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lr-text);
+}
+.server-tile-tip .server-tile-tip-call > span:last-child {
+  color: inherit;
+}
+.server-tile-tip-call > svg {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}
+.server-tile-tip .server-tile-tip-target {
+  color: var(--lr-subtle);
 }
 .server-rail-footer {
   display: flex;
@@ -1122,7 +1258,8 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
     scale: 0.5;
   }
 }
-.channel-row-live {
+.channel-row-live,
+.server-tile-tip .server-tile-tip-live {
   margin-left: auto;
   flex-shrink: 0;
   padding: 1px 5px;
@@ -1133,6 +1270,10 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   font-weight: 700;
   letter-spacing: 0.4px;
   text-transform: uppercase;
+}
+.server-tile-tip .server-tile-tip-live {
+  margin-left: 0;
+  line-height: 1.4;
 }
 .sidebar-empty-category {
   padding: 0 8px;

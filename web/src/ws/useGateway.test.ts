@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { DirectMessage } from "../dms/types.ts";
-import type { ServerDetail } from "../servers/types.ts";
+import type { Server, ServerDetail } from "../servers/types.ts";
 import {
   mediaContextTopics,
   mergeTopics,
   notificationTopics,
+  liveNoticeServers,
+  sessionTopics,
   workspaceTopics,
 } from "./useGateway.ts";
 
@@ -100,6 +102,82 @@ describe("notification and media topic union", () => {
     ).toEqual([{ s: "srv" }, { s: "srv", c: "voice-1" }]);
     expect(
       mediaContextTopics({ status: "idle", serverId: null, channelId: null }),
+    ).toEqual([]);
+  });
+});
+
+describe("the rail's servers", () => {
+  const listed = [
+    { id: "srv", blocked: false },
+    { id: "other", blocked: false },
+    { id: "shut", blocked: true },
+  ] as unknown as Server[];
+  const idle = { status: "idle", serverId: null, channelId: null };
+
+  it("are subscribed too, so each tile hears of calls and Lives there", () => {
+    const topics = sessionTopics({
+      serverId: "srv",
+      channelId: "text-1",
+      server,
+      dms: [],
+      voice: idle,
+      servers: listed,
+    });
+    // A server the user is not looking at: its server topic, no channels.
+    expect(topics.filter((topic) => topic.s === "other")).toEqual([
+      { s: "other" },
+    ]);
+    // The open one is there once.
+    expect(topics.filter((topic) => topic.s === "srv" && !topic.c)).toEqual([
+      { s: "srv" },
+    ]);
+  });
+
+  it("leave out a blocked server, which refuses the subscribe", () => {
+    const topics = sessionTopics({
+      serverId: undefined,
+      channelId: undefined,
+      server: undefined,
+      dms: [],
+      voice: idle,
+      servers: listed,
+    });
+    expect(topics).toEqual([{ s: "srv" }, { s: "other" }]);
+  });
+});
+
+describe("the servers whose Lives are announced", () => {
+  const idle = { status: "idle", serverId: null, channelId: null };
+  const base = {
+    serverId: undefined,
+    channelId: undefined,
+    server: undefined,
+    dms,
+    voice: idle,
+  };
+
+  it("are the open or remembered server and the call's, as subscribed before the rail followed all", () => {
+    expect(
+      liveNoticeServers({ ...base, serverId: "srv", channelId: "text-1" }),
+    ).toEqual(["srv"]);
+    // In settings: the remembered server, once its detail is there.
+    expect(liveNoticeServers({ ...base, server })).toEqual(["srv"]);
+    expect(
+      liveNoticeServers({
+        ...base,
+        server,
+        voice: { status: "joined", serverId: "call", channelId: "lounge" },
+      }),
+    ).toEqual(["srv", "call"]);
+  });
+
+  it("leave out a DM, a call not yet joined, and a remembered server not yet read", () => {
+    expect(liveNoticeServers({ ...base, channelId: "dm-1" })).toEqual([]);
+    expect(
+      liveNoticeServers({
+        ...base,
+        voice: { status: "connecting", serverId: "call", channelId: "lounge" },
+      }),
     ).toEqual([]);
   });
 });

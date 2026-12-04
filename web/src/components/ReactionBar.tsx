@@ -11,10 +11,11 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { emoji as emojiCatalog } from "../i18n/catalogs/emoji.ts";
 
+/** `keepOpen`: picked with Shift held, the caller leaves the picker open. */
 export function EmojiPickerLoader({
   onSelect,
 }: {
-  onSelect: (emoji: string) => void;
+  onSelect: (emoji: string, keepOpen: boolean) => void;
 }) {
   const t = useT(emojiCatalog);
   return (
@@ -131,9 +132,9 @@ export function ReactionBar({
       >
         {picking && (
           <EmojiPickerLoader
-            onSelect={(emoji) => {
+            onSelect={(emoji, keepOpen) => {
               toggle(emoji);
-              setPicking(false);
+              if (!keepOpen) setPicking(false);
             }}
           />
         )}

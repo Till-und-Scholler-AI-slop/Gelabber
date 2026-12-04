@@ -1038,7 +1038,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     let previewing = s.draft.is_none() && s.picked.as_ref().is_some_and(|p| *p != active);
     if previewing {
         set_preview(&ctx, Some(chosen.clone()));
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !controls::asking(&ctx) {
+        // Consumed: the settings close with the next press.
+        if super::close::escape(&ctx) {
             s.picked = None;
             s.notice.clear();
         }
