@@ -49,6 +49,7 @@ import { EmojiPickerLoader } from "./ReactionBar.tsx";
 import { Modal } from "./Modal.tsx";
 import {
   CloseIcon,
+  FileIcon,
   PaperclipIcon,
   ReplyIcon,
   SendIcon,
@@ -66,6 +67,7 @@ import {
 import { type ComposerHandle } from "./messagePaneContext.ts";
 import { T, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { Button } from "./ui/Button.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
@@ -215,6 +217,13 @@ export function Composer({
   const error = draft.length === 0 ? null : validateContent(wire);
   const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
   const emptyText = draft.trim().length === 0;
+  // One offer at a time: the paste just held back, else the draft.
+  const offer =
+    longPaste !== null
+      ? "paste"
+      : error === "too_long" && canSendFiles
+        ? "draft"
+        : null;
   const disabled =
     !canSend ||
     !author ||
@@ -469,6 +478,29 @@ export function Composer({
               </button>
             </div>
           ) : null}
+          {offer ? (
+            <div className="lr-composer-offer">
+              <FileIcon size={14} />
+              <p role="status">
+                {offer === "paste"
+                  ? t("composer.pasteTooLong")
+                  : t("composer.draftTooLong")}
+              </p>
+              <div className="lr-composer-offer-actions">
+                {offer === "paste" ? (
+                  <Button size="sm" variant="ghost" onClick={insertPaste}>
+                    {t("composer.pasteAnyway")}
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  onClick={offer === "paste" ? pasteToFile : draftToFile}
+                >
+                  {t("composer.attachAsTextFile")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {dropping ? (
             <p className="lr-composer-drop" aria-hidden="true">
               {t("composer.dropHint")}
@@ -622,15 +654,6 @@ export function Composer({
           </div>
         </FieldShell>
         <div className="lr-composer-status" role="status">
-          {error === "too_long" && canSendFiles ? (
-            <button
-              type="button"
-              className="lr-composer-as-file"
-              onClick={draftToFile}
-            >
-              {t("composer.sendAsTextFile")}
-            </button>
-          ) : null}
           {remaining < 200 ? (
             <span
               className={remaining < 0 ? "lr-field-error" : undefined}
@@ -642,23 +665,13 @@ export function Composer({
                 : t("composer.charsLeft", { count: remaining })}
             </span>
           ) : null}
-          {error ? (
+          {/* The offer in the field says it already. */}
+          {error && offer !== "draft" ? (
             <span className="lr-field-error">
               {fieldMessage("content", error)}
             </span>
           ) : null}
         </div>
-        {longPaste !== null ? (
-          <div className="lr-composer-offer">
-            <p role="status">{t("composer.pasteTooLong")}</p>
-            <button type="button" onClick={pasteToFile}>
-              {t("composer.sendAsTextFile")}
-            </button>
-            <button type="button" onClick={insertPaste}>
-              {t("composer.pasteAnyway")}
-            </button>
-          </div>
-        ) : null}
         {fileNote.text !== null ? (
           <div className="lr-composer-file-error" {...fileNote.holdProps}>
             <p role="alert" className="lr-field-error">

@@ -1099,7 +1099,7 @@ pub fn show(
         block.paint(ui.painter(), at);
         // Over the limit the draft can go as message.txt (GEL-185).
         if left_chars < 0 && input.can_send_files {
-            let label = texts::composer_send_as_text_file();
+            let label = texts::composer_attach_as_text_file();
             let style = style.weight(600.0);
             let link = Block::single(ui, label, style, c.text);
             let r = Rect::from_min_size(pos2(at.x - 12.0 - link.width(), at.y), link.size());
@@ -1385,7 +1385,7 @@ mod tests {
         assert_eq!(state.files[0].content_type, "text/plain");
     }
 
-    const AS_FILE: &str = "Als Textdatei senden";
+    const AS_FILE: &str = "Als Textdatei anhängen";
 
     /// GEL-185: a draft over the limit becomes message.txt and the field is
     /// free for a comment.

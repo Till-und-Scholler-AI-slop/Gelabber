@@ -443,7 +443,7 @@ describe("composer on a touch device (GEL-185)", () => {
 });
 
 describe("composer long text (GEL-185)", () => {
-  const asFile = { name: "Als Textdatei senden" };
+  const asFile = { name: "Als Textdatei anhängen" };
 
   it("offers to send a draft over the limit as a text file", async () => {
     const { screen, field } = await renderComposer();
@@ -560,6 +560,28 @@ describe("composer long text (GEL-185)", () => {
     await expect.element(field).toHaveValue(`A${long}B`);
     await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", asFile)).toBeVisible();
+  });
+
+  it("makes one offer at a time: the paste held back, then the draft", async () => {
+    const { screen, field } = await renderComposer();
+    const draft = "a".repeat(2001);
+    await userEvent.fill(field, draft);
+    await expect
+      .element(screen.getByText("Der Text ist zu lang für eine Nachricht."))
+      .toBeVisible();
+    pasteText(field.element(), long);
+    await expect.element(screen.getByText(offer)).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", asFile));
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    await expect.element(list.getByText("message.txt")).toBeVisible();
+    await expect.element(field).toHaveValue(draft);
+    await expect
+      .element(screen.getByText("Der Text ist zu lang für eine Nachricht."))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", anyway))
+      .not.toBeInTheDocument();
   });
 
   it("leaves the caret after a pasted text with Windows line breaks", async () => {

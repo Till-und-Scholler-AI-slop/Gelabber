@@ -78,7 +78,7 @@ crate::strings! {
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
     composer_send_gif = "GIF senden" | "Send GIF";
     composer_send = "Senden" | "Send";
-    composer_send_as_text_file = "Als Textdatei senden" | "Send as text file";
+    composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
 
     // Sending.
     send_running = "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden."
