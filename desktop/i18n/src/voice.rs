@@ -335,8 +335,7 @@ crate::strings! {
     tile_own_window = "Eigenes Fenster" | "Own window";
     tile_more_actions = "Weitere Aktionen" | "More actions";
     // The floating view (GEL-147), as the web's `float.*`.
-    float_label = "Live in der schwebenden Ansicht" | "Live in the floating view";
-    float_back = "Zurück zum Anruf" | "Back to the call";
+    float_back_call = "Zurück zum Anruf" | "Back to the call";
     float_hide = "Ausblenden" | "Hide";
     float_hide_title = "Bild ausblenden, der Ton läuft weiter" | "Hide the picture; the sound keeps playing";
     float_show = "Bild einblenden" | "Show the picture";
@@ -615,6 +614,48 @@ pub fn hint_sentence_in(sentence: &str, channel: &str) -> String {
     match get() {
         Locale::De => format!("{sentence} in <link>{channel}</link>."),
         Locale::En => format!("{sentence} in <link>{channel}</link>."),
+    }
+}
+
+/// "Live von {name} in der schwebenden Ansicht": the floating view, named
+/// by whose Live it shows.
+pub fn float_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Live von {name} in der schwebenden Ansicht"),
+        Locale::En => format!("{name}’s Live in the floating view"),
+    }
+}
+
+/// "Zurück zu {channel}": the floating view's way back to the call.
+pub fn float_back(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Zurück zu {channel}"),
+        Locale::En => format!("Back to {channel}"),
+    }
+}
+
+/// "Verschoben: {corner}": where the floating view went, for a screen
+/// reader.
+pub fn float_moved(corner: &str) -> String {
+    match get() {
+        Locale::De => format!("Verschoben: {corner}"),
+        Locale::En => format!("Moved: {corner}"),
+    }
+}
+
+/// "Größe: {size}": the floating view's new size, for a screen reader.
+pub fn float_resized(size: &str) -> String {
+    match get() {
+        Locale::De => format!("Größe: {size}"),
+        Locale::En => format!("Size: {size}"),
+    }
+}
+
+/// "Live von {name} ist beendet": a Live that ended in the floating view.
+pub fn float_ended(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Live von {name} ist beendet"),
+        Locale::En => format!("{name}’s Live has ended"),
     }
 }
 

@@ -1,10 +1,13 @@
 //! The floating view (web voice/FloatingLive.tsx, FloatingLiveHost.tsx,
 //! floatingLive.ts and floating.css; GEL-147): while the call's page is not
 //! on screen, the Live this client watches stays in view in a corner of the
-//! main window. A bar over the picture has "Zurück zum Anruf", with several
-//! Lives the step between them, the corner and size, and "Ausblenden"; the
-//! bar is also the handle to drag the view into another corner, and a
-//! press on the picture goes back to the call.
+//! main window. A bar over the picture has "Zurück zu Sofa", whose Live it
+//! is, with several Lives the step between them, the corner and size, and
+//! "Ausblenden"; the bar's free space is the handle to drag the view into
+//! another corner, and a press on the picture goes back to the call. It
+//! comes in, glides to a new corner or size and leaves on "Ausblenden" as
+//! the web's does, at once under less motion. A Live that ends in it says
+//! so in a toast.
 //!
 //! The picture is the stage's tile ([`tile::picture`]) of the same video:
 //! it draws the call's one decoded picture of that key
@@ -32,9 +35,9 @@ use crate::route::Route;
 use crate::screens::layout::HEADER_HEIGHT;
 use crate::screens::settings::prefs;
 use crate::screens::shell::common;
-use crate::text::{self, Block};
-use crate::theme::{Theme, control, corner};
-use crate::widgets::{Button, IconButton, Popover};
+use crate::text::{self, Block, TextStyle};
+use crate::theme::{Theme, control, corner, motion};
+use crate::widgets::{IconButton, Popover};
 
 /// Where the view sits in its room (`FloatCorner`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -173,6 +176,58 @@ pub fn under_message_toasts(room: Rect, corner: Corner, bottom: Option<f32>) -> 
     }
 }
 
+/// The room of a view in `corner` clear of what else the page keeps in
+/// that corner (`floating.css`): in the top left, a voice channel's new
+/// message card (`--lr-voice-chat-preview`); in a bottom corner, a
+/// settings page's "unsaved changes" bar wherever it stands, stuck to the
+/// bottom of a long form or under a short one (`--live-float-save-bar`).
+pub fn clear_of(room: Rect, corner: Corner, preview: Option<Rect>, save_bar: Option<Rect>) -> Rect {
+    let mut room = room;
+    if corner == Corner::TopLeft
+        && let Some(card) = preview
+    {
+        room.min.y = room
+            .min
+            .y
+            .max((card.bottom() + INSET_Y).ceil())
+            .min(room.max.y);
+    }
+    if !corner.top()
+        && let Some(bar) = save_bar
+    {
+        room.max.y = room.max.y.min(bar.top() - INSET_Y).max(room.min.y);
+    }
+    room
+}
+
+fn claim_id(what: &'static str) -> Id {
+    Id::unique(("gelabber-voice-floating-claim", what))
+}
+
+fn claim(ctx: &egui::Context, what: &'static str, rect: Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(claim_id(what), (rect, pass)));
+}
+
+fn claimed(ctx: &egui::Context, what: &'static str) -> Option<Rect> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(Rect, u64)>(claim_id(what)))
+        .filter(|(_, at)| *at == pass)
+        .map(|(rect, _)| rect)
+}
+
+/// A voice channel's stage, each pass it shows a new message's card
+/// (chat.rs `preview`): a view in the top left starts under it.
+pub fn set_chat_preview(ctx: &egui::Context, card: Rect) {
+    claim(ctx, "chat-preview", card);
+}
+
+/// A settings page, each pass its "unsaved changes" bar shows (card.rs):
+/// a view in a bottom corner ends above it.
+pub fn set_save_bar(ctx: &egui::Context, bar: Rect) {
+    claim(ctx, "save-bar", bar);
+}
+
 /// Where the room ends this pass: above the typing line the page published
 /// ([`set_floor`]); else above the composer or the bottom of the page, and
 /// above the toasts there.
@@ -257,7 +312,12 @@ pub fn stepped(lives: &[Picture], current: Uuid, step: isize) -> Option<Uuid> {
     Some(lives[(at + step).rem_euclid(n) as usize].id.user)
 }
 
-#[derive(Clone, Copy, Default)]
+/// How long after a Live left the view its end still counts as the
+/// view's (web `END_GRACE_MS`): the call can say that it stopped playing
+/// before it says that it ended.
+const END_GRACE: f64 = 1.0;
+
+#[derive(Clone, Default)]
 struct Float {
     /// Whose Live the viewer hid the view on.
     hidden: Option<Uuid>,
@@ -269,6 +329,29 @@ struct Float {
     menu: bool,
     /// The keyboard focus was in the view when it last showed.
     focus: bool,
+    /// Whose Live the view showed last pass.
+    shown: Option<Shown>,
+    /// A Live that left the view and may have ended, since when.
+    left: Option<(Shown, f64)>,
+    /// Where the view was drawn last pass, in which corner and size.
+    last: Option<(Rect, Corner, Size)>,
+    /// A move to another corner or size: from where, since when.
+    glide: Option<(Rect, f64)>,
+    /// When the view came in.
+    came: Option<f64>,
+    /// When "Ausblenden" was pressed, and on whose Live: the view plays
+    /// its way out, then goes.
+    leaving: Option<(Uuid, f64)>,
+    /// Where the view went, for a screen reader.
+    said: Option<String>,
+}
+
+/// A Live in the view: in which call, whose, and their name.
+#[derive(Clone, PartialEq)]
+struct Shown {
+    channel: Uuid,
+    owner: Uuid,
+    name: String,
 }
 
 fn id() -> Id {
@@ -391,8 +474,18 @@ pub(super) fn draw(
     page: Rect,
 ) {
     let ctx = ui.ctx().clone();
+    let now = ctx.input(|i| i.time);
     let all = lives(room);
     let mut float = load(&ctx);
+    let settings = prefs::get(&ctx);
+    let reduced = settings.reduced_motion;
+    // "Ausblenden" played its way out: the picture goes for that Live.
+    if let Some((owner, at)) = float.leaving
+        && (reduced || now - at >= f64::from(motion::EXIT))
+    {
+        float.hidden = Some(owner);
+        float.leaving = None;
+    }
     // "Ausblenden" lasts until that Live ends; a step in the view until
     // the chosen Live ends.
     let plays = |owner: Uuid| all.iter().any(|p| p.id.user == owner);
@@ -403,33 +496,89 @@ pub(super) fn draw(
         float.chosen = None;
     }
     let shown: Vec<Picture> = all
-        .into_iter()
+        .iter()
         .filter(|p| !p.key.is_some_and(|k| window::is_open(&ctx, k)))
+        .cloned()
         .collect();
-    let settings = prefs::get(&ctx);
     let pic = live_of(&shown, pinned, float.chosen)
         .filter(|_| !on_call_page && settings.live_float && float.hidden.is_none());
+    let current = pic.as_ref().map(|p| Shown {
+        channel: room.channel,
+        owner: p.id.user,
+        name: room
+            .person(p.id.user)
+            .map_or_else(|| texts::people_member().to_owned(), |p| p.name.clone()),
+    });
+    end_notice(app, room, &all, &mut float, current.as_ref(), now);
+    float.shown = current;
     let Some(pic) = pic else {
         gone(&ctx, &mut float);
         store(&ctx, float);
         video::unprefer(&ctx, app.call);
         return;
     };
+    let name = float
+        .shown
+        .as_ref()
+        .map(|s| s.name.clone())
+        .unwrap_or_default();
     let at = Corner::parse(&settings.live_float_corner);
     let size = Size::parse(&settings.live_float_size);
-    let bounds = under_message_toasts(
-        room_rect(page, floor(&ctx, page)),
+    let bounds = clear_of(
+        under_message_toasts(
+            room_rect(page, floor(&ctx, page)),
+            at,
+            crate::screens::shell::overlays::message_toasts::bottom(&ctx),
+        ),
         at,
-        crate::screens::shell::overlays::message_toasts::bottom(&ctx),
+        claimed(&ctx, "chat-preview"),
+        claimed(&ctx, "save-bar"),
     );
-    let rect = place(bounds, at, size, ctx.content_rect().width())
-        .translate(float.drag.unwrap_or_default());
+    let target = place(bounds, at, size, ctx.content_rect().width());
+    // A new corner or size glides there from where the view was drawn
+    // (where a drag let go), the way the web's `useGlide` does.
+    if let Some((was, was_at, was_size)) = float.last
+        && (was_at != at || was_size != size)
+    {
+        float.glide = (!reduced).then_some((was, now));
+    }
+    if float.last.is_none() {
+        float.came = (!reduced).then_some(now);
+    }
+    let progress = |since: Option<f64>, length: f32| {
+        since.map_or(1.0, |at| ((now - at) as f32 / length).clamp(0.0, 1.0))
+    };
+    let glided = progress(float.glide.map(|g| g.1), motion::STANDARD);
+    let came = progress(float.came, motion::STANDARD);
+    let leaving = float
+        .leaving
+        .map_or(0.0, |(_, at)| progress(Some(at), motion::EXIT));
+    if glided >= 1.0 {
+        float.glide = None;
+    }
+    if came >= 1.0 {
+        float.came = None;
+    }
+    let mut rect = match float.glide {
+        Some((from, _)) => lerp_rect(from, target, ease_out(glided)),
+        None => target,
+    }
+    .translate(float.drag.unwrap_or_default());
+    float.last = Some((rect, at, size));
+    // It comes in rising and leaves sinking, as the toasts do.
+    let opacity = ease_out(came) * (1.0 - leaving);
+    rect = rect.translate(vec2(0.0, 8.0 * (1.0 - ease_out(came)) + 8.0 * leaving));
+    if float.glide.is_some() || float.came.is_some() || float.leaving.is_some() {
+        ctx.request_repaint();
+    }
     let index = shown.iter().position(|p| p.id == pic.id).unwrap_or(0);
     let total = shown.len();
     let mut back = false;
+    let mut hide = false;
     let mut corner_to = None;
     let mut size_to = None;
     let mut step = 0;
+    let said = float.said.clone();
     // Over the page and the call bar's level, under popovers, dialogs and
     // toasts (all in the foreground).
     egui::Area::new(id())
@@ -437,6 +586,7 @@ pub(super) fn draw(
         .fixed_pos(rect.min)
         .constrain(false)
         .show(&ctx, |ui| {
+            ui.multiply_opacity(opacity);
             let theme = Theme::of(ui.ctx());
             let c = theme.c;
             let painter = ui.painter().clone();
@@ -451,7 +601,7 @@ pub(super) fn draw(
             // The view takes the pointer from the page under it: the area
             // is as large as the view, and a press on it is the view's.
             ui.allocate_rect(rect, Sense::click()).widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Region, true, texts::float_label())
+                egui::WidgetInfo::labeled(egui::Role::Region, true, texts::float_label(&name))
             });
             let inner = rect.shrink(BORDER + PAD);
             let bar = Rect::from_min_size(inner.min, vec2(inner.width(), BAR));
@@ -467,14 +617,37 @@ pub(super) fn draw(
                 corner_to = Some(nearest(rect.center(), bounds));
                 float.drag = None;
             }
+            // Where the view went, said once it moved or took another size.
+            if let Some(said) = &said {
+                let node = Rect::from_min_size(bar.min, Vec2::splat(1.0));
+                let response = ui.interact(node, id().with("said"), Sense::hover());
+                crate::widgets::announce(&response, egui::Role::Status, said);
+            }
             let button =
                 |x: f32| Rect::from_center_size(pos2(x, bar.center().y), Vec2::splat(control::XS));
-            let hide = button(bar.right() - control::XS / 2.0);
-            let place_at = hide.translate(vec2(-(control::XS + 2.0), 0.0));
+            // "Zurück zu Sofa": an arrow, not the speaker, which above a
+            // picture reads as a sound control.
+            let back_at = button(bar.left() + control::XS / 2.0);
+            let back_label = if room.channel_name.is_empty() {
+                texts::float_back_call().to_owned()
+            } else {
+                texts::float_back(&room.channel_name)
+            };
+            back = ui
+                .put(
+                    back_at,
+                    IconButton::new(Icon::ArrowRight, &back_label)
+                        .size(control::XS)
+                        .icon_size(15.0)
+                        .turned(2),
+                )
+                .clicked();
+            let hide_at = button(bar.right() - control::XS / 2.0);
+            let place_at = hide_at.translate(vec2(-(control::XS + 2.0), 0.0));
             // "Ausblenden": the picture, not the watch; its tooltip says so.
             if ui
                 .put(
-                    hide,
+                    hide_at,
                     IconButton::new(Icon::Minimize, texts::float_hide())
                         .title(texts::float_hide_title())
                         .size(control::XS)
@@ -482,7 +655,7 @@ pub(super) fn draw(
                 )
                 .clicked()
             {
-                float.hidden = Some(pic.id.user);
+                hide = true;
             }
             let place_button = ui.put(
                 place_at,
@@ -506,20 +679,40 @@ pub(super) fn draw(
                 (words, control::XS * 2.0 + STEP_GAP * 2.0)
             });
             let stepper_w = stepper.as_ref().map_or(0.0, |(words, w)| words.width() + w);
-            let label = texts::float_back();
-            let back_button = Button::new(label).ghost().small().icon(Icon::Speaker);
-            let width = back_button
-                .natural_width(ui)
-                .min((place_at.left() - 12.0 - stepper_w - bar.left()).max(0.0));
-            if width > 0.0 {
-                let at = Rect::from_min_size(bar.min, vec2(width, BAR));
-                back = ui.put(at, back_button.width(width)).clicked();
-            }
+            // Whose Live it is, the bar's strongest words (`.live-float-who`):
+            // the Live tag, then the name, cut where the room ends.
+            let tag = Block::single(
+                ui,
+                &texts::live_badge().to_uppercase(),
+                TextStyle::new(10.0, 700.0, 1.3).tracking(0.04),
+                c.on_live,
+            );
+            let tag_rect = Rect::from_min_size(
+                pos2(back_at.right() + 4.0, bar.center().y - 9.0),
+                vec2(tag.width() + 12.0, 18.0),
+            );
+            painter.rect_filled(tag_rect, corner(9.0), c.live);
+            common::paint_mid(&painter, &tag, tag_rect.left() + 6.0, tag_rect.center().y);
+            let name_left = tag_rect.right() + 6.0;
+            let room_for_name = place_at.left() - GRIP_MIN - stepper_w - name_left;
+            let words = common::line(
+                ui,
+                &name,
+                text::UI.weight(600.0),
+                c.text,
+                room_for_name.max(1.0),
+            );
+            let name_w = if room_for_name > 0.0 {
+                common::paint_mid(&painter, &words, name_left, bar.center().y);
+                words.width()
+            } else {
+                0.0
+            };
+            let mut x = name_left + name_w;
             if let Some((words, _)) = stepper {
                 let gap = STEP_GAP;
-                let mut x = bar.left() + width + control::XS / 2.0;
-                let group =
-                    Rect::from_min_size(pos2(bar.left() + width, bar.top()), vec2(stepper_w, BAR));
+                let group = Rect::from_min_size(pos2(x, bar.top()), vec2(stepper_w, BAR));
+                x += control::XS / 2.0;
                 ui.interact(group, id().with("stepper"), Sense::hover())
                     .widget_info(|| {
                         egui::WidgetInfo::labeled(
@@ -555,6 +748,13 @@ pub(super) fn draw(
                 {
                     step = 1;
                 }
+                x += control::XS / 2.0;
+            }
+            // The free space is the handle: a quiet mark of two rows of
+            // three dots says so (`.live-float-grip`).
+            let free = Rect::from_min_max(pos2(x, bar.top()), pos2(place_at.left(), bar.bottom()));
+            if free.width() >= GRIP_MIN {
+                grip(&painter, free.center(), c.muted.gamma_multiply(0.7));
             }
             // The picture gives way when the room is short; the bar stays.
             let picture = Rect::from_min_max(
@@ -603,16 +803,31 @@ pub(super) fn draw(
     if step != 0 {
         float.chosen = stepped(&shown, pic.id.user, step);
     }
+    if hide && float.leaving.is_none() {
+        if reduced {
+            float.hidden = Some(pic.id.user);
+        } else {
+            float.leaving = Some((pic.id.user, now));
+            ctx.request_repaint();
+        }
+    }
+    let corner_to = corner_to.filter(|next| *next != at);
+    let size_to = size_to.filter(|next| *next != size);
+    if let Some(next) = corner_to {
+        float.said = Some(texts::float_moved(next.label()));
+    } else if let Some(next) = size_to {
+        float.said = Some(texts::float_resized(next.label()));
+    }
     if float.hidden.is_some() || back {
         gone(&ctx, &mut float);
     }
     store(&ctx, float);
     let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| d.insert_temp(shown_id(), (rect, at, pass)));
-    if let Some(next) = corner_to.filter(|next| *next != at) {
+    if let Some(next) = corner_to {
         prefs::update(&ctx, |p| p.live_float_corner = next.key().into());
     }
-    if let Some(next) = size_to.filter(|next| *next != size) {
+    if let Some(next) = size_to {
         prefs::update(&ctx, |p| p.live_float_size = next.key().into());
     }
     if back {
@@ -621,12 +836,73 @@ pub(super) fn draw(
     }
 }
 
+/// The free space a grip mark needs beside the name (`.live-float-grip`).
+const GRIP_MIN: f32 = 16.0;
+
+/// Two rows of three dots around `center`, 4px apart.
+fn grip(painter: &egui::Painter, center: Pos2, color: egui::Color32) {
+    for dx in [-4.0, 0.0, 4.0] {
+        for dy in [-2.0, 2.0] {
+            painter.circle_filled(center + vec2(dx, dy), 1.0, color);
+        }
+    }
+}
+
+/// `--lr-ease`: quick at first, settling at the end.
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+fn lerp_rect(from: Rect, to: Rect, t: f32) -> Rect {
+    Rect::from_min_max(from.min.lerp(to.min, t), from.max.lerp(to.max, t))
+}
+
+/// A Live that ends while the view shows it does not just vanish: a quiet
+/// toast says so (web `useEndNotice`). Not when the viewer hid it, went
+/// back to the call or left it, nor when it stopped playing here and still
+/// runs.
+fn end_notice(
+    app: &mut AppCtx,
+    room: &Room,
+    plays: &[Picture],
+    float: &mut Float,
+    now_shown: Option<&Shown>,
+    now: f64,
+) {
+    if let Some(was) = float.shown.take()
+        && now_shown.is_none_or(|s| s.owner != was.owner)
+        && was.channel == room.channel
+        && !plays.iter().any(|p| p.id.user == was.owner)
+    {
+        float.left = Some((was, now));
+    }
+    let Some((left, at)) = float.left.take() else {
+        return;
+    };
+    if left.channel != room.channel
+        || now_shown.is_some_and(|s| s.owner == left.owner)
+        || now - at > END_GRACE
+    {
+        return;
+    }
+    if room.shares.iter().any(|p| p.id.user == left.owner) {
+        float.left = Some((left, at));
+        return;
+    }
+    app.toasts.notify(texts::float_ended(&left.name));
+}
+
 /// The view goes (hidden, back to the call, its Live ended): a focus that
 /// was in it goes to the page's composer, as the web's goes to the page,
 /// and the view takes no space beside "Zur neuesten Nachricht".
 fn gone(ctx: &egui::Context, float: &mut Float) {
     float.menu = false;
     float.drag = None;
+    float.last = None;
+    float.glide = None;
+    float.came = None;
+    float.leaving = None;
+    float.said = None;
     ctx.data_mut(|d| d.remove::<(Rect, Corner, u64)>(shown_id()));
     if !std::mem::take(&mut float.focus) {
         return;
@@ -738,6 +1014,37 @@ mod tests {
             assert_eq!(under_message_toasts(room, corner, None), room);
             let full = under_message_toasts(room, corner, Some(900.0));
             assert!(room.contains_rect(full), "{corner:?}: {full:?}");
+        }
+    }
+
+    /// A voice channel's new message card moves only a view in the top
+    /// left down; the save bar moves a view in a bottom corner up, stuck
+    /// or higher up under a short form (GEL-513).
+    #[test]
+    fn the_view_keeps_clear_of_the_chat_card_and_the_save_bar() {
+        let page = page();
+        let room = room_rect(page, page.bottom());
+        let card = Rect::from_min_size(pos2(300.0, 64.0), vec2(320.0, 72.0));
+        for corner in Corner::ALL {
+            let moved = clear_of(room, corner, Some(card), None);
+            if corner == Corner::TopLeft {
+                assert_eq!(moved.top(), 136.0 + 12.0);
+            } else {
+                assert_eq!(moved, room, "{corner:?}");
+            }
+        }
+        let stuck = Rect::from_min_size(pos2(300.0, 744.0 - 12.0 - 58.0), vec2(600.0, 58.0));
+        let high = Rect::from_min_size(pos2(300.0, 300.0), vec2(600.0, 58.0));
+        for corner in Corner::ALL {
+            let above = clear_of(room, corner, None, Some(stuck));
+            let short = clear_of(room, corner, None, Some(high));
+            if corner.top() {
+                assert_eq!(above, room, "{corner:?}");
+                assert_eq!(short, room, "{corner:?}");
+            } else {
+                assert_eq!(above.bottom(), stuck.top() - 12.0, "{corner:?}");
+                assert_eq!(short.bottom(), high.top() - 12.0, "{corner:?}");
+            }
         }
     }
 

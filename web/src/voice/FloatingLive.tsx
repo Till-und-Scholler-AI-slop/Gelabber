@@ -1,6 +1,6 @@
-// The floating view's picture and its bar (GEL-147): "Zurück zum Anruf",
-// with several Lives the step between them, the place and size, and
-// "Ausblenden" over the same tile the stage shows. The tile plays the
+// The floating view's picture and its bar (GEL-147): "Zurück zu Sofa", whose
+// Live it is, with several Lives the step between them, the place and size,
+// and "Ausblenden" over the same tile the stage shows. The tile plays the
 // call's `MediaStream` as the stage does, so the picture is decoded once
 // however many places show it, and this view exists only while the stage
 // does not (FloatingLiveHost.tsx). In the narrow layout the view docks
@@ -17,17 +17,17 @@ import {
 } from "react";
 
 import {
+  ArrowRightIcon,
   CheckIcon,
   ChevronIcon,
   MinimizeIcon,
   MoveIcon,
-  SpeakerIcon,
 } from "../components/Icons.tsx";
-import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { pageZoom } from "../interface/zoom.ts";
 import {
   FLOAT_CORNERS,
@@ -36,6 +36,7 @@ import {
   nearestCorner,
   resizeFloatingLive,
   useFloatingLive,
+  type FloatCorner,
   type FloatingLive as Live,
   type FloatSize,
 } from "./floatingLive.ts";
@@ -45,6 +46,10 @@ import "./floating.css";
 
 /** A press that moved less than this is not a drag. */
 const DRAG_START_PX = 4;
+/** index.css `--lr-dur` and `--lr-ease-standard`: a move to another corner
+ * or size; `--lr-dur-exit` and `--lr-ease-exit`: "Ausblenden". */
+const GLIDE = { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+const LEAVE = { duration: 130, easing: "cubic-bezier(0.4, 0, 1, 1)" };
 const SIZES: readonly FloatSize[] = ["small", "large"];
 const CORNER_NAMES = {
   "top-left": "float.corner.topLeft",
@@ -57,12 +62,14 @@ type Props = {
   live: Live;
   /** The owner's name. */
   name: string;
+  /** The call's channel, for "Zurück zu Sofa"; null while unknown. */
+  channel: string | null;
   /** Which of the watched Lives this is, from 1. */
   position: { index: number; total: number };
   /** The narrow layout: a strip under the header. */
   docked: boolean;
   onStep: (by: 1 | -1) => void;
-  /** "Zurück zum Anruf", and a press on the picture. */
+  /** "Zurück zu Sofa", and a press on the picture. */
   onBack: () => void;
 };
 
@@ -77,7 +84,7 @@ export function FloatingLive(props: Props) {
 }
 
 /**
- * The view's buttons go with it ("Ausblenden", "Zurück zum Anruf", the
+ * The view's buttons go with it ("Ausblenden", "Zurück zu Sofa", the
  * Live ending): focus that was in it goes to the page instead of nowhere,
  * as when a Live's watcher list goes.
  */
@@ -100,12 +107,14 @@ function useFocusHandOff(view: { current: HTMLElement | null }) {
 function FloatingBox({
   live,
   name,
+  channel,
   position,
   onStep,
   onBack,
   view,
 }: Props & { view: { current: HTMLElement | null } }) {
   const t = useT(texts);
+  const reduced = useReducedMotion();
   const corner = useFloatingLive((state) => state.corner);
   const size = useFloatingLive((state) => state.size);
   const area = useRef<HTMLDivElement>(null);
@@ -113,6 +122,30 @@ function FloatingBox({
   const dropped = useRef(false);
   const [dragging, setDragging] = useState(false);
   useJumpShift(view, corner);
+  useSaveBarRoom(area);
+  const glideFrom = useGlide(view, corner, size, reduced);
+  const said = useMoveReport(corner, size);
+  const back = channel ? t("float.back", { channel }) : t("float.backCall");
+  /** "Ausblenden": the view leaves the way it came, then goes. */
+  const leaving = useRef(false);
+  const hide = () => {
+    const element = view.current;
+    if (reduced || !element) {
+      hideFloatingLive(live.owner);
+      return;
+    }
+    if (leaving.current) return;
+    leaving.current = true;
+    const animation = element.animate(
+      [
+        { opacity: 1 },
+        { opacity: 0, transform: "translateY(8px) scale(0.98)" },
+      ],
+      { ...LEAVE, fill: "forwards" },
+    );
+    const done = () => hideFloatingLive(live.owner);
+    animation.finished.then(done, done);
+  };
 
   // Ends a drag that is under way when the view goes.
   const stopDrag = useRef<(() => void) | null>(null);
@@ -159,13 +192,15 @@ function FloatingBox({
       if (event.type === "pointerup" && area.current) {
         move(event);
         const box = element.getBoundingClientRect();
-        moveFloatingLive(
-          nearestCorner(
-            box.left + box.width / 2,
-            box.top + box.height / 2,
-            area.current.getBoundingClientRect(),
-          ),
+        const next = nearestCorner(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+          area.current.getBoundingClientRect(),
         );
+        // A drop into another corner glides there from where it was let
+        // go; one back into its own corner keeps no origin for later.
+        if (next !== useFloatingLive.getState().corner) glideFrom(box);
+        moveFloatingLive(next);
       }
       element.style.translate = "";
       setDragging(false);
@@ -198,32 +233,32 @@ function FloatingBox({
       <section
         ref={view}
         className="live-float"
-        aria-label={t("float.label")}
+        aria-label={t("float.label", { name })}
         data-dragging={dragging || undefined}
         onPointerDown={onPointerDown}
         onClickCapture={swallowDropClick}
       >
         <div className="live-float-bar">
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<SpeakerIcon size={15} />}
+          <IconButton
+            size="xs"
+            label={back}
+            title={back}
+            icon={<ArrowRightIcon size={15} className="rotate-180" />}
             onClick={onBack}
-            aria-label={t("float.back")}
-            title={t("float.back")}
-            className="live-float-back"
-          >
-            <span className="live-float-back-label">{t("float.back")}</span>
-          </Button>
+          />
+          <p className="live-float-who">
+            <span className="lr-live-badge">{t("live.badge")}</span>
+            <span className="live-float-name">{name}</span>
+          </p>
           <Stepper position={position} onStep={onStep} />
           <span className="live-float-grip" aria-hidden="true" />
-          <PlaceMenu />
+          <PlaceMenu onBeforeChange={() => glideFrom()} />
           <IconButton
             size="xs"
             label={t("float.hide")}
             title={t("float.hideTitle")}
             icon={<MinimizeIcon size={15} />}
-            onClick={() => hideFloatingLive(live.owner)}
+            onClick={hide}
           />
         </div>
         <VoiceTile
@@ -231,18 +266,122 @@ function FloatingBox({
           stream={live.stream}
           label={t("room.liveTile", { name })}
           screen
-          liveCaption={{ name, watchers: null }}
+          // The bar says whose Live it is.
+          caption={false}
           onSelect={onBack}
-          fullscreenOnDoubleClick={false}
+          fullscreen={false}
           sourceWatch={{
             watching: true,
             toggle: () => toggleSourceWatch(live.owner, "s"),
             owner: live.owner,
           }}
         />
+        <span role="status" className="sr-only">
+          {said}
+        </span>
       </section>
     </div>
   );
+}
+
+/**
+ * A new corner or size glides there from where the view was, keeping the
+ * corner it is fixed to; with less motion it is there at once. Returns the
+ * way to say where it was: its place before the menu's choice, or where a
+ * drag let go.
+ */
+/**
+ * A settings page's "unsaved changes" bar (`.settings-save-bar.is-dirty`):
+ * a view in a bottom corner ends above it wherever it stands, stuck to the
+ * bottom of a long form or higher up under a short one. Its top, measured
+ * from the window's bottom, goes to `--live-float-save-bar`
+ * (floating.css). An anchor cannot reach it in the page's scroll
+ * container. Measured again when something scrolls, the window changes, or
+ * the form is typed in or pressed (the bar comes and goes with them).
+ */
+function useSaveBarRoom(area: { current: HTMLElement | null }): void {
+  useLayoutEffect(() => {
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const element = area.current;
+      if (!element) return;
+      const bar = document.querySelector(".settings-save-bar.is-dirty");
+      if (!bar) {
+        element.style.removeProperty("--live-float-save-bar");
+        return;
+      }
+      const above = window.innerHeight - bar.getBoundingClientRect().top;
+      element.style.setProperty(
+        "--live-float-save-bar",
+        `${Math.max(0, above) / pageZoom(element)}px`,
+      );
+    };
+    const queue = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    const events = ["scroll", "resize", "input", "click"] as const;
+    for (const event of events)
+      window.addEventListener(event, queue, { capture: true, passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      for (const event of events)
+        window.removeEventListener(event, queue, { capture: true });
+    };
+  });
+}
+
+function useGlide(
+  view: { current: HTMLElement | null },
+  corner: FloatCorner,
+  size: FloatSize,
+  reduced: boolean,
+): (at?: DOMRect) => void {
+  const from = useRef<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    const element = view.current;
+    const before = from.current;
+    from.current = null;
+    if (!element || !before || reduced) return;
+    const after = element.getBoundingClientRect();
+    const zoom = pageZoom(element);
+    const left = corner.endsWith("left");
+    const top = corner.startsWith("top");
+    const dx =
+      (left ? before.left - after.left : before.right - after.right) / zoom;
+    const dy =
+      (top ? before.top - after.top : before.bottom - after.bottom) / zoom;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && before.width === after.width)
+      return;
+    element.animate(
+      [
+        { translate: `${dx}px ${dy}px`, width: `${before.width / zoom}px` },
+        { translate: "0px 0px", width: `${after.width / zoom}px` },
+      ],
+      GLIDE,
+    );
+  }, [view, corner, size, reduced]);
+  return (at?: DOMRect) => {
+    from.current = at ?? view.current?.getBoundingClientRect() ?? null;
+  };
+}
+
+/** Where the view went, for a screen reader: said once it moved or took
+ * another size, not when it comes. */
+function useMoveReport(corner: FloatCorner, size: FloatSize): string {
+  const t = useT(texts);
+  const [said, setSaid] = useState("");
+  const [was, setWas] = useState({ corner, size });
+  if (was.corner !== corner || was.size !== size) {
+    setWas({ corner, size });
+    setSaid(
+      was.corner !== corner
+        ? t("float.moved", { corner: t(CORNER_NAMES[corner]) })
+        : t("float.resized", { size: t(`float.size.${size}`) }),
+    );
+  }
+  return said;
 }
 
 /**
@@ -278,6 +417,7 @@ function useJumpShift(view: { current: HTMLElement | null }, corner: string) {
 function DockedLive({
   live,
   name,
+  channel,
   position,
   onStep,
   onBack,
@@ -285,11 +425,12 @@ function DockedLive({
 }: Props & { view: { current: HTMLElement | null } }) {
   const t = useT(texts);
   useDockSpace(view);
+  const back = channel ? t("float.back", { channel }) : t("float.backCall");
   return (
     <section
       ref={view}
       className="live-float live-float-docked"
-      aria-label={t("float.label")}
+      aria-label={t("float.label", { name })}
     >
       <div className="live-float-dock-picture">
         <VoiceTile
@@ -299,7 +440,7 @@ function DockedLive({
           screen
           caption={false}
           onSelect={onBack}
-          fullscreenOnDoubleClick={false}
+          fullscreen={false}
         />
       </div>
       <p className="live-float-dock-name">
@@ -309,8 +450,9 @@ function DockedLive({
       <Stepper position={position} onStep={onStep} />
       <IconButton
         size="sm"
-        label={t("float.back")}
-        icon={<SpeakerIcon size={17} />}
+        label={back}
+        title={back}
+        icon={<ArrowRightIcon size={17} className="rotate-180" />}
         onClick={onBack}
       />
       <IconButton
@@ -389,7 +531,7 @@ function Stepper({
 
 /** The corner and the size, chosen from a menu: the button stays under the
  * pointer whatever is picked. */
-function PlaceMenu() {
+function PlaceMenu({ onBeforeChange }: { onBeforeChange: () => void }) {
   const t = useT(texts);
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -409,6 +551,7 @@ function PlaceMenu() {
       className="voice-menu-item"
       onClick={() => {
         setOpen(false);
+        if (!checked) onBeforeChange();
         pick();
       }}
     >

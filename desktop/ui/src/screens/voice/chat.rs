@@ -404,6 +404,7 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
         pos2(stage.left() + left, stage.top() + top),
         Vec2::new(width, height),
     );
+    super::floating::set_chat_preview(&ctx, rect);
     let card = ui.interact(rect, preview_id().with("card"), Sense::click());
     card.widget_info(|| {
         egui::WidgetInfo::labeled(
