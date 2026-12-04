@@ -206,6 +206,8 @@ pub struct Context {
     pub toasts: bool,
     /// The `openConversationSound` switch.
     pub open_sound: bool,
+    /// The `taskbarFlash` switch.
+    pub flash: bool,
     /// The voice channel on the page whose chat is closed (GEL-211): it
     /// puts no conversation in front, and its messages pop up over its
     /// stage, under the switch `voiceChatPreview` (`stage_preview`).
@@ -675,7 +677,14 @@ impl Notifier {
             return None;
         }
         let live = (cx.server_now - message.created_at).num_milliseconds() < rules::LIVE_WINDOW_MS;
-        if dm && !own && !cx.in_front && live && self.attention.take(Uuid::nil(), cx.now_ms) {
+        // Switched off, it leaves the pacing alone (GEL-204).
+        if dm
+            && !own
+            && !cx.in_front
+            && live
+            && cx.flash
+            && self.attention.take(Uuid::nil(), cx.now_ms)
+        {
             out.attention = true;
         }
         let elsewhere = rules::shown_elsewhere(&state.notifiers, channel);
@@ -989,6 +998,7 @@ mod tests {
             desktop_enabled: true,
             toasts: true,
             open_sound: false,
+            flash: true,
             stage: None,
             stage_preview: true,
             now_ms: 0,
@@ -1252,6 +1262,25 @@ mod tests {
             fake.closed.lock().last().unwrap(),
             &(format!("gelabber:{me}:"), true)
         );
+    }
+
+    /// GEL-204: with the flash switched off a direct message still notifies,
+    /// and does not use up the next one's flash.
+    #[test]
+    fn a_direct_message_flashes_the_taskbar_only_with_the_switch_on() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna) = (Uuid::new_v4(), Uuid::new_v4());
+        let st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let mut message = |flash| {
+            let dm = Uuid::new_v4();
+            tap(&created(dm, dm, anna, "hallo", &[]));
+            notifier.pass(&st, Context { flash, ..cx(false) }).attention
+        };
+        assert!(!message(false));
+        assert_eq!(fake.shown.lock().len(), 1);
+        assert!(message(true), "the same moment, switched on again");
+        assert_eq!(fake.shown.lock().len(), 2);
     }
 
     /// The author names a DM once; the place says what it is, and the

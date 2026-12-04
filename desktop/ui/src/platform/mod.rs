@@ -377,6 +377,7 @@ impl Platform {
                 desktop_enabled: p.desktop_notify,
                 toasts: p.message_toasts,
                 open_sound: p.open_conversation_sound,
+                flash: p.taskbar_flash,
                 stage: crate::screens::voice::chat::closed_on_page(ctx),
                 stage_preview: p.voice_chat_preview,
                 now_ms: state::now_ms(),
@@ -753,6 +754,58 @@ mod tests {
         assert_eq!(title(true), "• Gelabber");
         assert_eq!(title(false), "Gelabber");
         assert_eq!(title(true), "• Gelabber");
+    }
+
+    /// GEL-204: a direct message while the window is away flashes the taskbar
+    /// button only while the switch is on.
+    #[test]
+    fn a_direct_message_asks_for_attention_only_with_the_switch_on() {
+        use crate::app::testkit::{FakeApi, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-flash");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let ctx = Context::default();
+        let client = Client::new(&api.origin).unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        client.restore_session();
+        eventually("the sign-in", || client.with_state(|s| s.me().is_some()));
+        // No notification on the test machine's own desktop.
+        prefs::update(&ctx, |p| p.desktop_notify = false);
+        let tap = platform.notifier.tap(Arc::new(|| {}));
+        let mut flashes = |on: bool| {
+            prefs::update(&ctx, |p| p.taskbar_flash = on);
+            let dm = Uuid::new_v4();
+            tap(&gelabber_client::EventFrame {
+                t: gelabber_client::EventKind::C,
+                s: dm,
+                c: Some(dm),
+                n: 1,
+                ep: None,
+                i: None,
+                d: Some(serde_json::json!({
+                    "id": Uuid::new_v4(), "channel_id": dm,
+                    "author": {"id": Uuid::new_v4(), "name": "Anna", "avatar_url": null},
+                    "content": "hallo", "created_at": client.http().server_now(),
+                    "edited_at": null, "revision": 1, "created_order": 1, "mentions": [],
+                })),
+                r: None,
+            });
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .minimized = Some(true);
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(&mut app)));
+            out.textures_delta.clear();
+            out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ))
+        };
+        assert!(!flashes(false));
+        assert!(flashes(true));
     }
 
     /// Pointer input in the window counts for presence (#566): before, the
