@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{Context, Id, ViewportCommand};
-use gelabber_client::{Badge, Client};
+use gelabber_client::Client;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -435,17 +435,13 @@ impl Platform {
         if let Some(keeper) = self.keeper.lock().as_mut() {
             keeper.tick(client);
         }
+        let dot = prefs::get(ctx).unread_dot;
         let (me, unread) = client.with_state(|s| {
             let reading = s.view.channel.filter(|_| in_front);
             let now = client.http().server_now();
-            let Badge { count, dot } = s.outside_badge(reading, now);
-            let count = u32::try_from(count.max(0)).unwrap_or(u32::MAX);
             (
                 s.me().map(|u| u.id),
-                tray::Unread {
-                    count,
-                    any: count > 0 || dot,
-                },
+                tray::Unread::of(s.outside_badge(reading, now), dot),
             )
         });
         // Signed out: nothing unread (useUnreadIndicators unmounts).
@@ -715,6 +711,48 @@ mod tests {
         assert!(sent.contains(&ViewportCommand::Title(
             "Anmelden – 127.0.0.1:9 – Gelabber".into()
         )));
+    }
+
+    /// GEL-204: the window title marks plain unread messages only while the
+    /// switch is on, as the browser tab's does.
+    #[test]
+    fn the_title_marks_plain_unread_messages_only_with_the_switch_on() {
+        use crate::app::testkit::{FakeApi, Reply, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-unread-dot");
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                "channel_id": "00000000-0000-4000-8000-0000000000c3",
+                "server_id": crate::app::testkit::HOME,
+                "read_message_id": null, "read_at": null, "read_order": 0,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "unread_count": 3, "mention_count": 0, "level": "all",
+                "muted": false, "muted_until": null
+            }]))),
+            _ => workspace(method, path),
+        });
+        let ctx = Context::default();
+        let client = Client::new(&api.origin).unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        // The sign-in, as the app's own frames start it.
+        client.restore_session();
+        eventually("the unread messages", || {
+            client.with_state(|s| s.me().is_some() && !s.read.is_empty())
+        });
+        let mut title = |dot: bool| {
+            prefs::update(&ctx, |p| p.unread_dot = dot);
+            // The tick is due on this pass.
+            platform.next_tick = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(&mut app));
+            });
+            out.textures_delta.clear();
+            platform.title.clone()
+        };
+        assert_eq!(title(true), "• Gelabber");
+        assert_eq!(title(false), "Gelabber");
+        assert_eq!(title(true), "• Gelabber");
     }
 
     /// Pointer input in the window counts for presence (#566): before, the
