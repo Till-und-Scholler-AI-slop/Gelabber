@@ -4,7 +4,7 @@
 // English: emoji-names.en.json), loaded on the first hover over an emoji,
 // so nobody who never hovers downloads them.
 
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 import { loadEnglishNames } from "../components/emojiNames.ts";
 import { useCurrentLocale, type Locale } from "../i18n/locale.ts";
@@ -13,10 +13,8 @@ import { useCurrentLocale, type Locale } from "../i18n/locale.ts";
 const names: Partial<Record<Locale, Map<string, string>>> = {};
 const loading: Partial<Record<Locale, Promise<void>>> = {};
 const listeners = new Set<() => void>();
-let version = 0;
 
 function changed() {
-  version++;
   for (const listener of listeners) listener();
 }
 
@@ -68,17 +66,29 @@ function subscribe(listener: () => void) {
   return () => void listeners.delete(listener);
 }
 
-const snapshot = () => version;
-
-/** The tooltip for `emoji` in the interface's language, once its names are
- * loaded. */
-export function useEmojiTitle(emoji: string): string | undefined {
+/** The tooltips for emoji in the interface's language, once its names are
+ * loaded: one subscription per message, not one per emoji, since a message
+ * can hold thousands of them (GEL-522). */
+export function useEmojiTitles(): (emoji: string) => string | undefined {
   const locale = useCurrentLocale();
-  useSyncExternalStore(subscribe, snapshot, snapshot);
-  const label = names[locale]?.get(emoji);
-  if (label === undefined) return undefined;
-  return shortName(label) || undefined;
+  const loaded = () => names[locale];
+  const map = useSyncExternalStore(subscribe, loaded, loaded);
+  return useMemo(() => {
+    if (!map) return noTitle;
+    const titles = new Map<string, string | undefined>();
+    return (emoji: string) => {
+      if (titles.has(emoji)) return titles.get(emoji);
+      const label = map.get(emoji);
+      const title =
+        label === undefined ? undefined : shortName(label) || undefined;
+      titles.set(emoji, title);
+      return title;
+    };
+  }, [map]);
 }
+
+/** No names: for emoji in a hidden spoiler, and before the names load. */
+export const noTitle = (): undefined => undefined;
 
 export function resetEmojiTitlesForTests(): void {
   delete names.de;
