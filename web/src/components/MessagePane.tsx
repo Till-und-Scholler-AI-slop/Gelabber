@@ -73,7 +73,7 @@ import { Composer } from "./Composer.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
 import { blocks as blocksCatalog } from "../i18n/catalogs/blocks.ts";
 import { MessageRow } from "./MessageRow.tsx";
-import { clearEditDrafts, saveEdit } from "./editDrafts.ts";
+import { clearEditDrafts, editLast, saveEdit } from "./editDrafts.ts";
 import {
   AttemptActionsContext,
   JumpTo,
@@ -343,6 +343,12 @@ export function MessagePane({
     },
     [items, searchScope, setSearchText],
   );
+  // ↑ in the empty composer.
+  const editLastOwn = () => {
+    const id = canSend ? editLast(channelId, items, user?.id, members) : null;
+    if (id) jumpTo(id);
+    return id !== null;
+  };
   const overlay = searching || showingContext;
   // "Anzeigen" under the composer: to the row that was not sent, and onto
   // its first action once the list rendered it there.
@@ -672,6 +678,7 @@ export function MessagePane({
             attempts={channelAttempts}
             onSent={toLatest}
             onShowAttempt={showAttempt}
+            onEditLast={editLastOwn}
             onDraftChange={onDraftChange}
             onDraftStop={onDraftStop}
           />

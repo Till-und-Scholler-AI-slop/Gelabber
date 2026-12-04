@@ -70,6 +70,7 @@ beforeEach(() => {
 
 async function renderRow(shown: Message = message) {
   const onDelete = vi.fn();
+  const onEdit = vi.fn();
   const screen = await render(
     <QueryClientProvider client={new QueryClient()}>
       <MessageRow
@@ -78,14 +79,14 @@ async function renderRow(shown: Message = message) {
         mine
         canSend
         canDelete
-        onEdit={() => {}}
+        onEdit={onEdit}
         onDelete={onDelete}
       />
     </QueryClientProvider>,
   );
   const more = screen.getByRole("button", { name: "Weitere Aktionen" });
   const menu = page.getByRole("menu", { name: "Nachricht von Ada" });
-  return { screen, more, menu, onDelete };
+  return { screen, more, menu, onDelete, onEdit };
 }
 
 describe("message menu", () => {
@@ -134,6 +135,19 @@ describe("message menu", () => {
     const editor = screen.getByRole("combobox");
     await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
     expect(document.activeElement).toBe(editor.element());
+  });
+
+  it("opens the editor with the caret at the end, so typing adds to the text", async () => {
+    const { screen } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveFocus();
+    const field = editor.element() as HTMLTextAreaElement;
+    expect([field.selectionStart, field.selectionEnd]).toEqual([24, 24]);
+    await userEvent.keyboard(" Ja");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht? Ja");
   });
 
   it("Esc in the editor hands focus back to „Nachricht bearbeiten“", async () => {
@@ -195,6 +209,83 @@ describe("message menu", () => {
     await userEvent.click(menu.getByRole("menuitem", { name: "Löschen" }));
     await userEvent.keyboard("{/Shift}");
     expect(onDelete).toHaveBeenCalledExactlyOnceWith(true);
+  });
+});
+
+describe("the editor's emoji button (GEL-188)", () => {
+  const picker = page.getByRole("dialog", { name: "Emoji einfügen" });
+
+  async function renderEditor() {
+    const row = await renderRow();
+    await userEvent.click(
+      row.screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = row.screen.getByRole("combobox", {
+      name: "Nachricht bearbeiten",
+    });
+    await expect.element(editor).toHaveFocus();
+    const openPicker = () =>
+      userEvent.click(
+        row.screen.getByRole("button", { name: "Emoji einfügen" }),
+      );
+    return { ...row, editor, openPicker };
+  }
+
+  it("inserts the picked emoji at the caret and keeps writing there", async () => {
+    const { editor, openPicker } = await renderEditor();
+    const field = editor.element() as HTMLTextAreaElement;
+    field.setSelectionRange(7, 7);
+    await openPicker();
+    const first = picker
+      .getByLabelText("Emoji-Auswahl")
+      .getByRole("button")
+      .first();
+    await expect.element(first).toBeVisible();
+    const emoji = first.element().textContent;
+    await userEvent.click(first);
+
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect
+      .element(editor)
+      .toHaveValue(`Treffen${emoji} wir uns um acht?`);
+    await expect.element(editor).toHaveFocus();
+    expect(field.selectionStart).toBe(7 + emoji.length);
+  });
+
+  // Enter in the search picks the first match (GEL-181); it must not reach
+  // the editor's form and save the edit.
+  it("Enter in the picker's search picks and does not save the edit", async () => {
+    const { editor, openPicker, onEdit } = await renderEditor();
+    await openPicker();
+    const search = picker.getByRole("searchbox", { name: "Emoji suchen" });
+    await userEvent.type(search, "grinsendes Gesicht");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht?😀");
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it("Shift keeps the picker open, and each pick counts as a use", async () => {
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u1");
+    const { editor, openPicker } = await renderEditor();
+    (editor.element() as HTMLTextAreaElement).setSelectionRange(7, 7);
+    await openPicker();
+    const pick = (name: string, shift: boolean) =>
+      userEvent.click(
+        picker.getByRole("button", { name, exact: true }),
+        shift ? { modifiers: ["Shift"] } : {},
+      );
+    await pick("grinsendes Gesicht", true);
+    await expect.element(editor).toHaveValue("Treffen😀 wir uns um acht?");
+    await expect.element(picker).toBeVisible();
+    await pick("grinsendes Gesicht mit großen Augen", false);
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(editor).toHaveValue("Treffen😀😃 wir uns um acht?");
+    await expect.element(editor).toHaveFocus();
+    expect(useEmojiUsage.getState().usage["😀"]).toMatchObject({ insert: 1 });
+    expect(useEmojiUsage.getState().usage["😃"]).toMatchObject({ insert: 1 });
   });
 });
 

@@ -14,6 +14,7 @@ use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
 use super::list_keys::{self, Drawn, Keys, Scroll};
+use super::mentions::{Member, Suggestion};
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
 use super::time;
@@ -97,15 +98,22 @@ pub struct PaneState {
     pub unread_count: Option<i64>,
     pub opened_at_unread: bool,
     opened: bool,
+    /// Older pages the opening may still ask for.
+    seek_left: u8,
     away_from: Option<Uuid>,
     pub highlight: Option<(Uuid, f64)>,
     pub editing: Option<(Uuid, String)>,
+    pub edit_ui: row::EditUi,
     /// Why the edit cannot be saved as it is (`validateContent`).
     pub edit_error: Option<String>,
     /// An edit on its way: the message, what was typed, what was sent,
     /// and the `edit:<id>` failure count when it was sent.
     pub saving: Option<(Uuid, String, String, u64)>,
+    /// Who was picked for its names (`EditUi::picked`).
+    pub saving_picked: HashMap<String, Uuid>,
     pub menu: Option<(Uuid, Rect)>,
+    /// What the right click that opened the menu was on.
+    pub menu_target: row::MenuTarget,
     pub picker: Option<Uuid>,
     pub confirm_delete: Option<Uuid>,
     pub revealed: HashMap<Uuid, HashSet<usize>>,
@@ -141,6 +149,7 @@ pub struct PaneState {
 impl PaneState {
     pub fn start_edit(&mut self, id: Uuid, draft: String) {
         self.editing = Some((id, draft));
+        self.edit_ui = row::EditUi::default();
         self.edit_autofocus = true;
         // From the menu or the composer: back to the message afterwards.
         self.keys.forget_edit_opener();
@@ -162,6 +171,9 @@ pub struct ListInput<'a> {
     /// Fold runs of messages by people the user blocks (server channels,
     /// #565).
     pub fold: bool,
+    /// Who the editor's `@…` suggestions offer, as the composer's.
+    pub mentionable: &'a [Member],
+    pub keywords: bool,
 }
 
 /// What the list asks for once the state lock is released.
@@ -275,19 +287,71 @@ pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
     delta >= chrono::Duration::zero() && delta < chrono::Duration::minutes(5)
 }
 
-/// `unreadAnchor`: the index of the first unread row, if one is loaded.
-pub fn unread_anchor(items: &[&Message], read: Option<ReadMark>) -> Option<usize> {
-    let index = match read? {
-        ReadMark::Read { id, order } => match items.iter().position(|m| m.id == id) {
-            Some(i) => i + 1,
+/// Older pages a conversation fetches to open at its first unread row
+/// (`UNREAD_SEEK_PAGES`, web/src/messages/pages.ts).
+pub const UNREAD_SEEK_PAGES: u8 = 10;
+
+/// `UnreadAnchor`: where a conversation opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    /// Nothing unread follows a loaded row.
+    End,
+    /// The first unread row.
+    Row(usize),
+    /// The read position is not loaded yet, and older history exists.
+    Older,
+}
+
+/// `unreadAnchor`: where the conversation opens for this read mark.
+pub fn unread_anchor(items: &[&Message], read: Option<ReadMark>, has_more: bool) -> Anchor {
+    let index = match read {
+        None => None,
+        Some(ReadMark::Since(at)) => {
+            // The oldest loaded row is already past joining: older ones may
+            // be too.
+            if has_more && items.first().is_none_or(|m| m.created_at >= at) {
+                return Anchor::Older;
+            }
+            items.iter().position(|m| m.created_at >= at)
+        }
+        Some(ReadMark::Read { id, order }) => match items.iter().position(|m| m.id == id) {
+            Some(i) => Some(i + 1),
             None => {
-                let order = order?;
-                items.iter().position(|m| m.created_order > order)?
+                let reached = order.is_some_and(|o| items.iter().any(|m| m.created_order <= o));
+                if !reached && has_more {
+                    return Anchor::Older;
+                }
+                order.and_then(|o| items.iter().position(|m| m.created_order > o))
             }
         },
-        ReadMark::Since(at) => items.iter().position(|m| m.created_at >= at)?,
     };
-    (index < items.len()).then_some(index)
+    match index {
+        Some(i) if i < items.len() => Anchor::Row(i),
+        _ => Anchor::End,
+    }
+}
+
+/// What the opening does this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opening {
+    /// Ask for an older page.
+    Ask,
+    /// One is on its way.
+    Wait,
+    /// Open now: at this row, or at the end.
+    At(Option<usize>),
+}
+
+fn opening(anchor: Anchor, pages_left: u8, loading_older: bool, failed: bool) -> Opening {
+    match anchor {
+        Anchor::Row(index) => Opening::At(Some(index)),
+        Anchor::End => Opening::At(None),
+        Anchor::Older if failed => Opening::At(None),
+        // Before the count: the last page counts once it is here.
+        Anchor::Older if loading_older => Opening::Wait,
+        Anchor::Older if pages_left == 0 => Opening::At(Some(0)),
+        Anchor::Older => Opening::Ask,
+    }
 }
 
 fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Message {
@@ -334,6 +398,7 @@ struct Snap {
     revealed: HashMap<Uuid, HashSet<usize>>,
     editing: Option<(Uuid, String)>,
     edit_error: Option<String>,
+    edit_suggestions: Vec<Suggestion>,
     copied: Option<(Uuid, usize, bool, f64)>,
     highlight: Option<(Uuid, f64)>,
     empty: HashSet<usize>,
@@ -343,6 +408,7 @@ struct Snap {
 fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> RowCx<'a> {
     let m: &Message = &item.msg;
     let mine = m.author.id == input.me;
+    let edited = snap.editing.as_ref().filter(|(id, _)| *id == m.id);
     let intent = snap
         .intents
         .iter()
@@ -366,15 +432,9 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             .map(|(_, i, ok, _)| (i, ok)),
         images: input.images,
         reactions: reactions::displayed(&m.reactions, input.me, intent),
-        edit: snap
-            .editing
-            .as_ref()
-            .filter(|(id, _)| *id == m.id)
-            .map(|(_, d)| d.as_str()),
-        edit_error: snap
-            .edit_error
-            .as_deref()
-            .filter(|_| snap.editing.as_ref().is_some_and(|(id, _)| *id == m.id)),
+        edit: edited.map(|(_, d)| d.as_str()),
+        edit_error: snap.edit_error.as_deref().filter(|_| edited.is_some()),
+        edit_suggestions: edited.map_or(&[], |_| &snap.edit_suggestions),
         highlight: snap
             .highlight
             .filter(|(id, _)| *id == m.id)
@@ -417,6 +477,7 @@ fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
     // The editor wraps: its height follows the whole draft.
     cx.edit.hash(&mut h);
     cx.edit_error.is_some().hash(&mut h);
+    cx.edit_suggestions.len().hash(&mut h);
     cx.revealed.len().hash(&mut h);
     h.finish()
 }
@@ -454,6 +515,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     if pane.new_after.is_none() && (input.state.bootstrapped || read.is_some()) {
         let mark = read.and_then(ReadMark::of);
         pane.new_after = Some(mark);
+        pane.seek_left = UNREAD_SEEK_PAGES;
         pane.unread_count = mark.and(read.map(|r| r.unread_count));
     }
     if pane.unread_count.is_some() && read.is_some_and(|r| r.unread_count == 0) {
@@ -501,7 +563,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         all.push((m, Some(state), uploads));
     }
     let refs: Vec<&Message> = all.iter().map(|(m, _, _)| *m).collect();
-    let new_index = unread_anchor(&refs, pane.new_after.flatten());
+    let opens_at = unread_anchor(&refs, pane.new_after.flatten(), has_more);
+    let new_index = match opens_at {
+        Anchor::Row(index) => Some(index),
+        Anchor::End | Anchor::Older => None,
+    };
     let mut items: Vec<Item> = Vec::with_capacity(all.len());
     for (i, (m, send, uploads)) in all.iter().enumerate() {
         let previous = i.checked_sub(1).map(|p| refs[p]);
@@ -533,6 +599,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         revealed: pane.revealed.clone(),
         editing: pane.editing.clone(),
         edit_error: pane.edit_error.clone(),
+        edit_suggestions: pane.editing.as_ref().map_or_else(Vec::new, |(_, draft)| {
+            pane.edit_ui
+                .suggestions(draft, input.mentionable, input.me, input.keywords)
+        }),
         copied: pane.copied,
         highlight: pane.highlight,
         empty: HashSet::new(),
@@ -590,25 +660,45 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.stick = true;
         pane.offset = max_offset;
     }
+    // Older history is asked for once per oldest row: the client marks the
+    // page as loading only after this frame. A failure lets the next ask go
+    // again.
+    let oldest = items.first().map_or(Uuid::nil(), |it| it.msg.id);
+    if error.is_some() {
+        pane.older_asked = None;
+    }
     if !pane.opened && pane.new_after.is_some() {
-        pane.opened = true;
-        if let Some(index) = new_index {
-            let start = starts[index] - content_top;
-            if content_h - start > viewport * 2.0 / 3.0 {
-                pane.stick = false;
-                pane.offset = (starts[index] - (viewport / 3.0).round()).clamp(0.0, max_offset);
-                pane.anchor = None;
-                pane.opened_at_unread = true;
+        let loading = loading_older || pane.older_asked == Some(oldest);
+        match opening(opens_at, pane.seek_left, loading, error.is_some()) {
+            Opening::Ask => {
+                pane.older_asked = Some(oldest);
+                pane.seek_left -= 1;
+                actions.push(ListAction::LoadOlder);
+            }
+            Opening::Wait => {}
+            Opening::At(index) => {
+                pane.opened = true;
+                if let Some(at) = index.and_then(|i| starts.get(i))
+                    && content_h - (at - content_top) > viewport * 2.0 / 3.0
+                {
+                    pane.stick = false;
+                    pane.offset = (at - (viewport / 3.0).round()).clamp(0.0, max_offset);
+                    pane.anchor = None;
+                    pane.opened_at_unread = true;
+                }
             }
         }
     }
+    // Whoever goes elsewhere meanwhile stays there.
     if pane.to_latest {
         pane.to_latest = false;
         pane.stick = true;
+        pane.opened = true;
     }
     if let Some(target) = pane.focus.take()
         && let Some(i) = items.iter().position(|it| it.msg.id == target)
     {
+        pane.opened = true;
         pane.stick = false;
         pane.anchor = None;
         pane.offset = (starts[i] + heights[i] / 2.0 - viewport / 2.0).clamp(0.0, max_offset);
@@ -698,12 +788,6 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let top_in_view = first_visible.is_some_and(|first| first <= 4)
         && (!pane.stick || max_offset <= 0.0)
         || items.is_empty() && loaded;
-    // Once per oldest row: the client marks the page as loading only
-    // after this frame. A failure lets the next ask go again.
-    let oldest = items.first().map_or(Uuid::nil(), |it| it.msg.id);
-    if error.is_some() {
-        pane.older_asked = None;
-    }
     if top_in_view
         && has_more
         && !loading_older
@@ -713,7 +797,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.older_asked = Some(oldest);
         actions.push(ListAction::LoadOlder);
     }
-    if at_latest && !items.is_empty() {
+    // Not before it is settled where the conversation opens.
+    if pane.opened && at_latest && !items.is_empty() {
         let newest = refs
             .iter()
             .rev()
@@ -816,6 +901,12 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
         if item.new_divider {
             paint_new(&child, pos2(rect.left(), y), width);
+            let divider = child.interact(
+                Rect::from_min_size(pos2(rect.left(), y), vec2(width, NEW_DIVIDER)),
+                egui::Id::unique(("gelabber-new-divider", item.msg.id)),
+                egui::Sense::hover(),
+            );
+            crate::widgets::announce(&divider, egui::Role::Label, texts::list_new_divider_label());
             y += NEW_DIVIDER;
         }
         match item.fold {
@@ -879,9 +970,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             &layout,
             row_rect,
             row::Look { hovered, menu_open },
-            draft
-                .as_mut()
-                .map(|draft| row::Editing { draft, autofocus }),
+            draft.as_mut().map(|draft| row::Editing {
+                draft,
+                autofocus,
+                ui: &mut pane.edit_ui,
+            }),
         );
         if let (Some(d), Some((_, current))) = (draft, pane.editing.as_mut()) {
             *current = d;
@@ -903,11 +996,20 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         if hovered || menu_open {
             new_bar = row::bar_rect(&cx, row_rect).map(|b| (item.msg.id, b));
         }
-        // The text lies over the row: a right click on it opens the menu too.
-        if (row_resp.secondary_clicked() || painted.text_menu)
+        // The text lies over the row, and links over the text: a right click
+        // on them opens the menu too.
+        if (row_resp.secondary_clicked() || painted.text_menu || painted.link_menu.is_some())
             && let Some(anchor) = row::more_rect(&cx, row_rect)
         {
-            actions.push(ListAction::Row(RowAction::Menu(item.msg.id, anchor)));
+            let target = row::MenuTarget {
+                link: painted.link_menu,
+                selection: crate::selection::at_press(ui.ctx()),
+            };
+            actions.push(ListAction::Row(RowAction::Menu(
+                item.msg.id,
+                anchor,
+                target,
+            )));
         }
         actions.extend(painted.actions.into_iter().map(ListAction::Row));
     }
@@ -960,6 +1062,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     }
     // The jump pill.
     if !at_latest && !items.is_empty() && paint_jump(ui, rect, arrived) {
+        pane.opened = true;
         pane.stick = true;
         pane.offset = max_offset;
     }
@@ -1248,6 +1351,7 @@ fn paint_unread_bar(
     }
     if child.add(Button::new(texts::pane_jump()).small()).clicked() {
         pane.opened = false;
+        pane.seek_left = UNREAD_SEEK_PAGES;
         pane.stick = false;
     }
     out
@@ -1353,6 +1457,7 @@ pub fn context_rows(
         revealed: revealed.clone(),
         editing: None,
         edit_error: None,
+        edit_suggestions: Vec::new(),
         copied: None,
         highlight: None,
         empty: HashSet::new(),
@@ -1566,23 +1671,43 @@ mod tests {
         let rows = [message(1, 0), message(1, 1), message(2, 2)];
         let refs: Vec<&Message> = rows.iter().collect();
         let mark = |id: Uuid, order| Some(ReadMark::Read { id, order });
-        assert_eq!(unread_anchor(&refs, mark(rows[0].id, Some(0))), Some(1));
-        assert_eq!(unread_anchor(&refs, mark(rows[2].id, Some(2))), None);
+        let at = |read, has_more| unread_anchor(&refs, read, has_more);
+        assert_eq!(at(mark(rows[0].id, Some(0)), false), Anchor::Row(1));
+        assert_eq!(at(mark(rows[2].id, Some(2)), false), Anchor::End);
         // The read message was deleted: the first row after its order.
-        assert_eq!(unread_anchor(&refs, mark(Uuid::nil(), Some(1))), Some(2));
-        assert_eq!(unread_anchor(&refs, None), None);
+        assert_eq!(at(mark(Uuid::nil(), Some(1)), false), Anchor::Row(2));
+        assert_eq!(at(None, false), Anchor::End);
         // Never read since joining: the first row from then on.
         let since = |index: usize| Some(ReadMark::Since(rows[index].created_at));
-        assert_eq!(unread_anchor(&refs, since(1)), Some(1));
+        assert_eq!(at(since(1), false), Anchor::Row(1));
+        let later = rows[2].created_at + chrono::Duration::minutes(1);
+        assert_eq!(at(Some(ReadMark::Since(later)), false), Anchor::End);
+        // Its place may be in older history.
+        assert_eq!(at(mark(Uuid::nil(), Some(-1)), true), Anchor::Older);
+        assert_eq!(at(mark(Uuid::nil(), Some(-1)), false), Anchor::Row(0));
+        assert_eq!(at(mark(Uuid::nil(), Some(1)), true), Anchor::Row(2));
+        assert_eq!(at(mark(Uuid::nil(), None), true), Anchor::Older);
+        assert_eq!(at(mark(Uuid::nil(), None), false), Anchor::End);
+        assert_eq!(at(since(0), true), Anchor::Older);
+        assert_eq!(at(since(0), false), Anchor::Row(0));
+        assert_eq!(unread_anchor(&[], since(0), true), Anchor::Older);
+    }
+
+    #[test]
+    fn the_opening_asks_for_older_pages_until_it_is_settled() {
+        assert_eq!(opening(Anchor::Older, 10, false, false), Opening::Ask);
+        assert_eq!(opening(Anchor::Older, 10, true, false), Opening::Wait);
+        assert_eq!(opening(Anchor::Older, 0, true, false), Opening::Wait);
         assert_eq!(
-            unread_anchor(
-                &refs,
-                Some(ReadMark::Since(
-                    rows[2].created_at + chrono::Duration::minutes(1)
-                ))
-            ),
-            None
+            opening(Anchor::Older, 0, false, false),
+            Opening::At(Some(0))
         );
+        assert_eq!(opening(Anchor::Older, 3, false, true), Opening::At(None));
+        assert_eq!(
+            opening(Anchor::Row(7), 0, true, false),
+            Opening::At(Some(7))
+        );
+        assert_eq!(opening(Anchor::End, 10, false, false), Opening::At(None));
     }
 
     #[test]
