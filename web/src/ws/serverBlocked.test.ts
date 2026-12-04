@@ -14,6 +14,12 @@ vi.mock("../voice/session.ts", () => ({
   leaveVoice: voice.leave,
 }));
 
+import {
+  applyVoiceSnap,
+  applyVoiceWatches,
+  resetVoiceRoster,
+  useVoiceRoster,
+} from "../voice/roster.ts";
 import { applyServerBlocked } from "./useRealtime.ts";
 
 const server = (id: string, extra: Partial<Server> = {}): Server => ({
@@ -37,6 +43,7 @@ function client() {
 beforeEach(() => {
   voice.state = { status: "idle", serverId: null };
   voice.leave.mockClear();
+  resetVoiceRoster();
 });
 
 describe("err server_blocked", () => {
@@ -71,6 +78,22 @@ describe("err server_blocked", () => {
     voice.state = { status: "joined", serverId: "s1" };
     applyServerBlocked(queryClient, "user-a", 1, "s1");
     expect(voice.leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the calls it knew of there: no frame will end them", () => {
+    const queryClient = client();
+    queryClient.setQueryData(list, [server("s1"), server("s2")]);
+    applyVoiceSnap("s1", [{ u: "ada", c: "lounge", s: true, ls: 1 }]);
+    applyVoiceSnap("s2", [{ u: "bo", c: "bar" }]);
+    applyVoiceWatches("s1", "lounge", "cy", ["ada"]);
+
+    applyServerBlocked(queryClient, "user-a", 1, "s1");
+
+    const roster = useVoiceRoster.getState();
+    expect(Object.keys(roster.byServer)).toEqual(["s2"]);
+    expect(roster.byServer.s2).toMatchObject({ bo: { channelId: "bar" } });
+    expect(roster.live.s1).toBeUndefined();
+    expect(roster.watches.s1).toBeUndefined();
   });
 
   it("is news only once: a later subscribe's error changes nothing more", () => {

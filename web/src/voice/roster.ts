@@ -405,6 +405,20 @@ export function isLiveIn(live: LiveMap, userId: string): boolean {
   return Object.values(live).some((people) => Boolean(people[userId]));
 }
 
+/** A server this client hears no more (an operator blocked it): no frame
+ * will end the calls it knew of there, so they go now. */
+export function forgetVoiceServer(serverId: string): void {
+  useVoiceRoster.setState((state) => {
+    const without = <T>(map: Record<string, T>): Record<string, T> =>
+      Object.fromEntries(Object.entries(map).filter(([id]) => id !== serverId));
+    return {
+      byServer: without(state.byServer),
+      live: without(state.live),
+      watches: without(state.watches),
+    };
+  });
+}
+
 export function resetVoiceRoster(): void {
   useVoiceRoster.setState({ byServer: {}, live: {}, watches: {} });
 }

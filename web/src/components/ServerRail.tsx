@@ -1,12 +1,14 @@
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
-import { useBadge } from "../messages/useBadge.ts";
+import { useBadge, useMentionedServers } from "../messages/useBadge.ts";
 import { useServerMuted } from "../messages/notificationSettings.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,20 +29,36 @@ import { useReadState, useReadingChannel } from "../messages/readState.ts";
 import { lastDmId, useLastDm } from "../dms/lastDm.ts";
 import {
   lastChannelsFor,
-  railChannel,
+  railTarget,
   useLastChannel,
 } from "../servers/lastChannel.ts";
-import { prefetchServer, useServers } from "../servers/queries.ts";
+import {
+  prefetchServer,
+  useServerNames,
+  useServers,
+} from "../servers/queries.ts";
 import { useLeaveFromMenu } from "../servers/leave.ts";
 import type { Server } from "../servers/types.ts";
+import { railCallLines, railCalls, railMarker } from "../voice/railCalls.ts";
+import { liveSentence } from "../voice/roomSummary.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
-import { ChatIcon, CompassIcon, PlusIcon } from "./Icons.tsx";
+import { useVoice } from "../voice/session.ts";
+import { useReducedMotion } from "../interface/useReducedMotion.ts";
+import {
+  ArrowDownIcon,
+  ChatIcon,
+  CompassIcon,
+  LiveIcon,
+  PlusIcon,
+  SpeakerIcon,
+} from "./Icons.tsx";
 import { AddServerDialog } from "./ServerDialogs.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { ServerIconFace } from "./ServerIcon.tsx";
 import { tileInitials, tileTint } from "./initials.ts";
 import { useNavigationDrawer } from "./navigationDrawer.ts";
 import { InviteDialog } from "./InviteDialog.tsx";
+import { outOfView } from "./railEdges.ts";
 import { NotificationRowMenu } from "./RowMenu.tsx";
 import { serverEntries } from "./rowMenuEntries.ts";
 import { LIST_ROW, ROW_ITEM, listStop, moveWithinList } from "./rowKeys.ts";
@@ -48,8 +66,51 @@ import { useRowMenu } from "./rowMenuTrigger.ts";
 import { TIP_GRACE_MS, TIP_WARM_MS, tipDelay } from "./tooltipTiming.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { voice } from "../i18n/catalogs/voice.ts";
 
 const TILE_PX = 60;
+/** `.server-rail-scroll`'s padding above the first row. */
+const LIST_PAD_PX = 8;
+
+/** A tooltip beside a rail tile: what it is about and where it hangs. */
+type Tip<T> = { about: T; top: number; left: number };
+
+/**
+ * The tooltip of a list of rail tiles. It waits a moment on a first hover
+ * and then follows the pointer from tile to tile without waiting again
+ * (tooltipTiming.ts); keyboard focus shows it at once.
+ */
+function useRailTip<T>() {
+  const [tip, setTip] = useState<Tip<T> | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const warmUntil = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const show = (element: HTMLElement, about: T, keyboard: boolean) => {
+    window.clearTimeout(timer.current);
+    const box = element.getBoundingClientRect();
+    const next = { about, top: box.top + box.height / 2, left: box.right };
+    const delay = tipDelay({
+      showing: tip !== null,
+      warm: Date.now() < warmUntil.current,
+      keyboard,
+    });
+    if (delay === 0) setTip(next);
+    else timer.current = window.setTimeout(() => setTip(next), delay);
+  };
+  const hide = (at: "once" | "soon") => {
+    window.clearTimeout(timer.current);
+    // Only one that was up warms the next: a pointer that merely crossed
+    // the rail still waits on its next hover.
+    const shown = tip !== null;
+    const end = () => {
+      setTip(null);
+      if (shown) warmUntil.current = Date.now() + TIP_WARM_MS;
+    };
+    if (at === "once") end();
+    else timer.current = window.setTimeout(end, TIP_GRACE_MS);
+  };
+  return { tip, show, hide };
+}
 
 export function ServerRail({
   activeId,
@@ -161,6 +222,8 @@ export function UnreadDms({
   const t = useT(shell);
   const list = useRef<HTMLDivElement>(null);
   const focused = useRef<{ id: string; index: number } | null>(null);
+  // The person's name beside the avatar, as a server's beside its tile.
+  const { tip, show, hide } = useRailTip<string>();
   useEffect(() => {
     const was = focused.current;
     if (!was || dms.some(({ dm }) => dm.id === was.id)) return;
@@ -183,8 +246,14 @@ export function UnreadDms({
         role="list"
         aria-label={t("rail.unreadDms")}
         className="server-rail-dms"
+        onScroll={() => hide("once")}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !tip) return;
+          event.preventDefault();
+          hide("once");
+        }}
       >
-        {dms.map(({ dm }, index) => (
+        {dms.map(({ dm, count }, index) => (
           <div
             key={dm.id}
             role="listitem"
@@ -203,19 +272,46 @@ export function UnreadDms({
                 focused.current = null;
             }}
           >
-            <UnreadDmTile dm={dm} />
+            <UnreadDmTile
+              dm={dm}
+              count={count}
+              onTip={show}
+              onTipEnd={() => hide("soon")}
+            />
           </div>
         ))}
+        {tip ? (
+          <div
+            className="server-tile-tip"
+            aria-hidden="true"
+            style={{ top: tip.top, left: tip.left }}
+          >
+            <strong>{tip.about}</strong>
+          </div>
+        ) : null}
       </div>
       <span className="server-rail-separator" aria-hidden="true" />
     </>
   );
 }
 
-function UnreadDmTile({ dm }: { dm: DirectMessage }) {
-  const unreadId = useId();
-  // Its menu: mark read, mute, notifications, as on the DM's row.
-  const menu = useRowMenu();
+function UnreadDmTile({
+  dm,
+  count,
+  onTip,
+  onTipEnd,
+}: {
+  dm: DirectMessage;
+  count: number;
+  onTip: (element: HTMLElement, name: string, keyboard: boolean) => void;
+  onTipEnd: () => void;
+}) {
+  const t = useT(shell);
+  // Its menu (mark read, mute, notifications, as on the DM's row) takes
+  // the tooltip's place; the tooltip also ends when the finger leaves.
+  const menu = useRowMenu(onTipEnd);
+  const { onPointerLeave: endHold, ...trigger } = menu.trigger;
+  const name = dm.peer.name;
   return (
     <>
       {/* A conversation is where the drawer leads, as a DM row: it closes
@@ -223,14 +319,34 @@ function UnreadDmTile({ dm }: { dm: DirectMessage }) {
       <Link
         to="/d/$channelId"
         params={{ channelId: dm.id }}
-        title={dm.peer.name}
-        aria-label={dm.peer.name}
-        aria-describedby={unreadId}
+        // Who and how many in one name (GEL-173): an avatar says neither
+        // to a screen reader.
+        aria-label={
+          count > 99
+            ? t("rail.dmOver99Label", { name })
+            : t("rail.dmLabel", { name, count })
+        }
+        onPointerEnter={(event) => {
+          if (event.pointerType === "mouse")
+            onTip(event.currentTarget, name, false);
+        }}
+        onPointerLeave={() => {
+          onTipEnd();
+          endHold?.();
+        }}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(":focus-visible"))
+            onTip(event.currentTarget, name, true);
+        }}
+        onBlur={onTipEnd}
         className="server-tile server-dm-tile is-unread"
-        {...menu.trigger}
+        {...trigger}
       >
-        <Avatar name={dm.peer.name} url={dm.peer.avatar_url} decorative />
-        <UnreadBadge id={unreadId} channelId={dm.id} rail showDot={false} />
+        <Avatar name={name} url={dm.peer.avatar_url} decorative />
+        {/* The link's name says the count; the badge only shows it. */}
+        <span aria-hidden="true">
+          <UnreadBadge channelId={dm.id} rail showDot={false} />
+        </span>
       </Link>
       {menu.open ? (
         <NotificationRowMenu
@@ -315,18 +431,39 @@ function HomeTile({
   );
 }
 
-type Tip = { name: string; summary: string | null; top: number; left: number };
-
-function ServerList({
+export function ServerList({
   servers,
   activeId,
 }: {
   servers: Server[];
   activeId: string | undefined;
 }) {
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const t = useT(shell);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
-  const [tip, setTip] = useState<Tip | null>(null);
+  // The tooltip is about a server: its content follows what happens there.
+  const { tip, show, hide } = useRailTip<string>();
+  // The visible part of the list, for the "Neue Erwähnung" pills.
+  const [view, setView] = useState({ top: 0, height: 0 });
+  const measure = useCallback(
+    (element: HTMLElement) =>
+      setView((was) =>
+        was.top === element.scrollTop && was.height === element.clientHeight
+          ? was
+          : { top: element.scrollTop, height: element.clientHeight },
+      ),
+    [],
+  );
+  const observe = useCallback(
+    (element: HTMLDivElement | null) => {
+      scrollRef.current = element;
+      if (!element) return undefined;
+      const observer = new ResizeObserver(() => measure(element));
+      observer.observe(element);
+      return () => observer.disconnect();
+    },
+    [measure],
+  );
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: servers.length,
@@ -342,102 +479,373 @@ function ServerList({
     focused,
     activeId,
   );
-  // The tooltip waits a moment on a first hover and then follows the
-  // pointer from tile to tile without waiting again (tooltipTiming.ts).
-  const tipTimer = useRef<number | undefined>(undefined);
-  const tipWarmUntil = useRef(0);
-  useEffect(() => () => window.clearTimeout(tipTimer.current), []);
-  const showTip = (
-    element: HTMLElement,
-    name: string,
-    summary: string | null,
-    keyboard: boolean,
-  ) => {
-    window.clearTimeout(tipTimer.current);
-    const box = element.getBoundingClientRect();
-    const next = {
-      name,
-      summary,
-      top: box.top + box.height / 2,
-      left: box.right,
-    };
-    const delay = tipDelay({
-      showing: tip !== null,
-      warm: Date.now() < tipWarmUntil.current,
-      keyboard,
+  const mentioned = useMentionedServers();
+  const liveServers = useLiveServers(servers);
+  const reducedMotion = useReducedMotion();
+  const listView = {
+    count: servers.length,
+    rowPx: TILE_PX,
+    padPx: LIST_PAD_PX,
+    top: view.top,
+    height: view.height,
+  };
+  const mentions = outOfView({
+    ...listView,
+    flagged: (index) => mentioned.has(servers[index]?.id ?? ""),
+  });
+  const lives = outOfView({
+    ...listView,
+    flagged: (index) => liveServers.has(servers[index]?.id ?? ""),
+  });
+  // Activated from a band: the server to focus once the list has its tile
+  // (the button goes once that server is in view, and its focus with it),
+  // and whether a scroll there is under way.
+  const focusNext = useRef<string | null>(null);
+  const revealing = useRef(false);
+  const focusRevealed = () => {
+    if (focusNext.current === null) return;
+    const index = servers.findIndex(
+      (server) => server.id === focusNext.current,
+    );
+    if (index < 0) {
+      focusNext.current = null;
+      return;
+    }
+    const tile = scrollRef.current?.querySelector<HTMLElement>(
+      `[data-index="${index}"] a`,
+    );
+    if (!tile) return;
+    focusNext.current = null;
+    // The list scrolls there itself.
+    tile.focus({ preventScroll: true });
+  };
+  useEffect(focusRevealed);
+  const reveal = (index: number, button: HTMLElement) => {
+    if (document.activeElement === button)
+      focusNext.current = servers[index]?.id ?? null;
+    revealing.current = true;
+    virtualizer.scrollToIndex(index, {
+      align: "center",
+      behavior: reducedMotion ? "auto" : "smooth",
     });
-    if (delay === 0) setTip(next);
-    else tipTimer.current = window.setTimeout(() => setTip(next), delay);
+    focusRevealed();
   };
-  const hideTip = (at: "once" | "soon") => {
-    window.clearTimeout(tipTimer.current);
-    // Only one that was up warms the next: a pointer that merely crossed
-    // the rail still waits on its next hover.
-    const shown = tip !== null;
-    const hide = () => {
-      setTip(null);
-      if (shown) tipWarmUntil.current = Date.now() + TIP_WARM_MS;
-    };
-    if (at === "once") hide();
-    else tipTimer.current = window.setTimeout(hide, TIP_GRACE_MS);
-  };
-  return (
-    <div
-      ref={scrollRef}
-      className="server-rail-scroll"
-      onScroll={() => hideTip("once")}
-    >
+  // The band over the list takes its room from the list's top: the list
+  // scrolls by as much, so its tiles stay where they were. Not while a
+  // band's button scrolls the list: that scroll is under way.
+  const aboveRef = useRef<HTMLDivElement | null>(null);
+  const aboveHeight = useRef(0);
+  const aboveShown = mentions.above.length > 0 || lives.above.length > 0;
+  const aboveKey = `${lives.above.length > 0}|${mentions.above.length > 0}`;
+  useLayoutEffect(() => {
+    const height = aboveRef.current?.offsetHeight ?? 0;
+    const change = height - aboveHeight.current;
+    aboveHeight.current = height;
+    const list = scrollRef.current;
+    if (change === 0 || !list) return;
+    if (revealing.current) {
+      revealing.current = false;
+      return;
+    }
+    list.scrollTop += change;
+  }, [aboveKey]);
+  const band = (edge: "above" | "below") => {
+    const live = lives[edge][0];
+    const mention = mentions[edge][0];
+    if (live === undefined && mention === undefined) return null;
+    const count = mentions[edge].reduce(
+      (sum, index) => sum + (mentioned.get(servers[index]?.id ?? "") ?? 0),
+      0,
+    );
+    const up = edge === "above";
+    return (
       <div
-        role="list"
-        style={{ height: virtualizer.getTotalSize() }}
-        className="relative w-full"
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && tip) {
-            event.preventDefault();
-            hideTip("once");
-            return;
-          }
-          moveWithinList(event);
+        ref={up ? aboveRef : undefined}
+        className={`server-rail-edge is-${edge}`}
+      >
+        {/* A Live first, as everywhere the call comes first. */}
+        {live !== undefined ? (
+          <EdgeButton
+            kind="live"
+            up={up}
+            label={t(up ? "rail.liveAbove" : "rail.liveBelow")}
+            onClick={(button) => reveal(live, button)}
+          />
+        ) : null}
+        {mention !== undefined ? (
+          <EdgeButton
+            kind="mention"
+            up={up}
+            label={
+              count > 99
+                ? t(
+                    up
+                      ? "rail.mentionsAboveOver99"
+                      : "rail.mentionsBelowOver99",
+                  )
+                : t(up ? "rail.mentionsAbove" : "rail.mentionsBelow", {
+                    count,
+                  })
+            }
+            onClick={(button) => reveal(mention, button)}
+          />
+        ) : null}
+      </div>
+    );
+  };
+  const tipServer = tip
+    ? servers.find((server) => server.id === tip.about)
+    : undefined;
+  return (
+    <div className="server-rail-list">
+      {/* A mention or a Live on a server that scrolled out of view
+          (GEL-173): a band at that edge, on no tile. */}
+      {aboveShown ? band("above") : null}
+      <div
+        ref={observe}
+        className="server-rail-scroll"
+        onScroll={(event) => {
+          hide("once");
+          measure(event.currentTarget);
+        }}
+        onScrollEnd={() => {
+          revealing.current = false;
         }}
       >
-        {items.map((row) => {
-          const server = servers[row.index];
-          if (!server) return null;
-          return (
-            <div
-              key={row.key}
-              data-index={row.index}
-              role="listitem"
-              aria-setsize={servers.length}
-              aria-posinset={row.index + 1}
-              className="server-rail-row"
-              style={{ top: row.start, height: row.size }}
-              onFocus={() => setFocused(server.id)}
-              {...LIST_ROW}
-            >
-              <ServerTile
-                server={server}
-                active={server.id === activeId}
-                tabStop={server.id === stop}
-                onTip={showTip}
-                onTipEnd={() => hideTip("soon")}
-              />
-            </div>
-          );
-        })}
-      </div>
-      {/* The name and what is new, beside the tile on hover and keyboard
-          focus. Screen readers get both from the tile itself. */}
-      {tip ? (
         <div
-          className="server-tile-tip"
-          aria-hidden="true"
-          style={{ top: tip.top, left: tip.left }}
+          role="list"
+          style={{ height: virtualizer.getTotalSize() }}
+          className="relative w-full"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && tip) {
+              event.preventDefault();
+              hide("once");
+              return;
+            }
+            moveWithinList(event);
+          }}
         >
-          <strong>{tip.name}</strong>
-          {tip.summary ? <span>{tip.summary}</span> : null}
+          {items.map((row) => {
+            const server = servers[row.index];
+            if (!server) return null;
+            return (
+              <div
+                key={row.key}
+                data-index={row.index}
+                role="listitem"
+                aria-setsize={servers.length}
+                aria-posinset={row.index + 1}
+                className="server-rail-row"
+                style={{ top: row.start, height: row.size }}
+                onFocus={() => setFocused(server.id)}
+                {...LIST_ROW}
+              >
+                <ServerTile
+                  server={server}
+                  active={server.id === activeId}
+                  tabStop={server.id === stop}
+                  onTip={(element, keyboard) =>
+                    show(element, server.id, keyboard)
+                  }
+                  onTipEnd={() => hide("soon")}
+                />
+              </div>
+            );
+          })}
         </div>
-      ) : null}
+        {/* The name, who is talking, what is new and where the tile leads,
+            beside it on hover and keyboard focus. Screen readers get the
+            same from the tile itself. */}
+        {tip && tipServer ? (
+          <ServerTip server={tipServer} top={tip.top} left={tip.left} />
+        ) : null}
+      </div>
+      {band("below")}
+    </div>
+  );
+}
+
+/** The servers where someone seated in a voice channel is live, as their
+ * tiles' markers say (`railMarker`). */
+function useLiveServers(servers: readonly Server[]): ReadonlySet<string> {
+  const byServer = useVoiceRoster((s) => s.byServer);
+  const live = useVoiceRoster((s) => s.live);
+  return useMemo(
+    () =>
+      new Set(
+        servers
+          .filter(
+            (server) =>
+              !server.blocked &&
+              railMarker(railCalls(byServer[server.id], live[server.id])) ===
+                "live",
+          )
+          .map((server) => server.id),
+      ),
+    [servers, byServer, live],
+  );
+}
+
+/** One button in an edge band: an arrow to where the server lies, and "@"
+ * in the count's colours or the on-air sign in the Live colour. Its name
+ * says what and where. */
+function EdgeButton({
+  kind,
+  up,
+  label,
+  onClick,
+}: {
+  kind: "mention" | "live";
+  up: boolean;
+  label: string;
+  onClick: (button: HTMLElement) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`server-rail-jump is-${kind}`}
+      aria-label={label}
+      data-edge={up ? "above" : "below"}
+      onClick={(event) => onClick(event.currentTarget)}
+    >
+      <span className="server-rail-jump-face" aria-hidden="true">
+        <ArrowDownIcon size={12} className={up ? "is-up" : undefined} />
+        {kind === "live" ? <LiveIcon size={13} /> : "@"}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * What a server's tile tells beyond its name (GEL-173): the marker for a
+ * call or a Live, the tooltip's lines and where a click leads. The tile
+ * and its tooltip both read it, so they say the same.
+ */
+function useTileInfo(server: Server) {
+  const t = useT(shell);
+  const tVoice = useT(voice);
+  const userId = useUserId();
+  const muted = useServerMuted(server.id);
+  const badge = useBadge({ serverId: server.id });
+  const byUser = useLastChannel((s) => s.byUser);
+  const seats = useVoiceRoster((s) => s.byServer[server.id]);
+  const live = useVoiceRoster((s) => s.live[server.id]);
+  // The voice channel this device sits in, as the channel list marks it.
+  const own = useVoice((s) => s.serverId === server.id && s.channelId !== null);
+  // A blocked server sends nothing more: a call the roster still holds is
+  // stale, and its detail answers `server_blocked`.
+  const calls = useMemo(
+    () => (server.blocked ? [] : railCalls(seats, live)),
+    [server.blocked, seats, live],
+  );
+  // The names of channels and people: read for a server with a call, else
+  // only if something else loaded them (a hover prefetches the server).
+  const detail = useServerNames(server.id, calls.length > 0);
+  const target = railTarget(
+    lastChannelsFor(byUser, userId)[server.id],
+    calls.length > 0,
+    detail?.channels,
+  );
+  const { lines, more } = railCallLines(calls, detail, userId);
+  const callLines = lines.map((line) => {
+    const people =
+      line.names.length === 0
+        ? line.more > 0
+          ? t("rail.callCount", { count: line.more })
+          : null
+        : line.more > 0
+          ? t("rail.callPeopleMore", {
+              names: line.names.join(", "),
+              count: line.more,
+            })
+          : line.names.join(", ");
+    if (!line.live)
+      return {
+        live: false,
+        text: t("rail.call", { channel: line.channel, people: people ?? "" }),
+      };
+    // Who is live comes first: "Jonas ist live in Sofa, mit Mira +2".
+    if (line.liveNames.length === 0)
+      return {
+        live: true,
+        text: t("rail.callLive", {
+          channel: line.channel,
+          people: people ?? "",
+        }),
+      };
+    const sentence = tVoice("hint.in", {
+      what: liveSentence(line.liveNames, line.self),
+      channel: line.channel,
+    });
+    return {
+      live: true,
+      text:
+        people === null
+          ? sentence
+          : t("rail.callLiveWith", { live: sentence, people }),
+    };
+  });
+  const moreCalls = more > 0 ? t("rail.moreCalls", { count: more }) : null;
+  const summary =
+    badge.count > 0
+      ? badge.count > 99
+        ? t("rail.mentionsOver99")
+        : t("rail.mentions", { count: badge.count })
+      : badge.dot
+        ? t("rail.unread")
+        : muted
+          ? t("serverMenu.muted")
+          : null;
+  const leads =
+    target.kind === "overview"
+      ? t("rail.opensOverview")
+      : target.name === null
+        ? t("rail.opensLast")
+        : t(target.voice ? "rail.opensVoice" : "rail.opensChannel", {
+            channel: target.name,
+          });
+  return {
+    muted,
+    badge,
+    marker: server.blocked ? null : railMarker(calls, own),
+    callLines,
+    moreCalls,
+    summary,
+    target,
+    leads,
+  };
+}
+
+function ServerTip({
+  server,
+  top,
+  left,
+}: {
+  server: Server;
+  top: number;
+  left: number;
+}) {
+  const info = useTileInfo(server);
+  const tVoice = useT(voice);
+  return (
+    <div className="server-tile-tip" aria-hidden="true" style={{ top, left }}>
+      <strong>{server.name}</strong>
+      {/* Who is in voice, in the text colour: the speaker of a voice
+          channel or the Live badge before each line. */}
+      {info.callLines.map((line, index) => (
+        <span key={index} className="server-tile-tip-call">
+          {line.live ? (
+            <span className="server-tile-tip-live">{tVoice("live.badge")}</span>
+          ) : (
+            <SpeakerIcon size={13} />
+          )}
+          <span>{line.text}</span>
+        </span>
+      ))}
+      {info.moreCalls ? <span>{info.moreCalls}</span> : null}
+      {info.summary ? <span>{info.summary}</span> : null}
+      {/* Where a click leads: the quietest line. */}
+      <span className="server-tile-tip-target">{info.leads}</span>
     </div>
   );
 }
@@ -452,28 +860,16 @@ function ServerTile({
   server: Server;
   active: boolean;
   tabStop: boolean;
-  onTip: (
-    element: HTMLElement,
-    name: string,
-    summary: string | null,
-    keyboard: boolean,
-  ) => void;
+  onTip: (element: HTMLElement, keyboard: boolean) => void;
   onTipEnd: () => void;
 }) {
   const t = useT(shell);
   const unreadId = useId();
+  const aboutId = useId();
   const client = useQueryClient();
   const userId = useUserId();
-  const muted = useServerMuted(server.id);
-  const badge = useBadge({ serverId: server.id });
-  const byUser = useLastChannel((s) => s.byUser);
-  const someoneInVoice = useVoiceRoster(
-    (s) => Object.keys(s.byServer[server.id] ?? {}).length > 0,
-  );
-  const channelId = railChannel(
-    lastChannelsFor(byUser, userId)[server.id],
-    someoneInVoice,
-  );
+  const { muted, badge, marker, callLines, moreCalls, target, leads } =
+    useTileInfo(server);
   const drawer = useNavigationDrawer();
   const [inviting, setInviting] = useState(false);
   // Mounted from the first opening on, so closing can play out and hand
@@ -486,37 +882,45 @@ function ServerTile({
     if (drawer.open) void drawer.hide().then(open);
     else open();
   };
-  const summary =
-    badge.count > 0
-      ? badge.count > 99
-        ? t("rail.mentionsOver99")
-        : t("rail.mentions", { count: badge.count })
-      : badge.dot
-        ? t("rail.unread")
-        : muted
-          ? t("serverMenu.muted")
-          : null;
   // Its menu (mark read, mute, notifications) takes the tooltip's place;
   // the tooltip also ends when the finger leaves.
   const menu = useRowMenu(onTipEnd);
   const { onPointerLeave: endHold, ...trigger } = menu.trigger;
+  // What the marker and the tooltip show, for a screen reader.
+  const about = [
+    marker === "live"
+      ? t("rail.liveLabel")
+      : marker === "own"
+        ? t("rail.ownLabel")
+        : marker === "voice"
+          ? t("rail.voiceLabel")
+          : null,
+    ...callLines.map((line) => line.text),
+    moreCalls,
+    leads,
+  ]
+    .filter((part) => part !== null)
+    .join(". ");
   const tile = (
     <Link
-      to={channelId ? "/s/$serverId/c/$channelId" : "/s/$serverId"}
+      to={
+        target.kind === "channel" ? "/s/$serverId/c/$channelId" : "/s/$serverId"
+      }
       params={
-        channelId ? { serverId: server.id, channelId } : { serverId: server.id }
+        target.kind === "channel"
+          ? { serverId: server.id, channelId: target.id }
+          : { serverId: server.id }
       }
       // Picked inside the phone drawer: the drawer stays open on this
       // server's channels.
       state={drawer.keepOpen}
       replace={drawer.open}
       aria-label={server.name}
-      aria-describedby={unreadId}
+      aria-describedby={`${unreadId} ${aboutId}`}
       aria-current={active ? "page" : undefined}
       tabIndex={tabStop ? 0 : -1}
       onPointerEnter={(event) => {
-        if (event.pointerType === "mouse")
-          onTip(event.currentTarget, server.name, summary, false);
+        if (event.pointerType === "mouse") onTip(event.currentTarget, false);
         if (userId) prefetchServer(client, userId, server.id);
       }}
       onPointerLeave={() => {
@@ -525,7 +929,7 @@ function ServerTile({
       }}
       onFocus={(event) => {
         if (event.currentTarget.matches(":focus-visible"))
-          onTip(event.currentTarget, server.name, summary, true);
+          onTip(event.currentTarget, true);
         if (userId) prefetchServer(client, userId, server.id);
       }}
       onBlur={onTipEnd}
@@ -543,7 +947,24 @@ function ServerTile({
         url={server.icon_url}
         fallback={tileInitials(server.name)}
       />
+      {/* Someone is in a voice channel there, or live (GEL-173). */}
+      {marker ? (
+        <span
+          className={`server-tile-call is-${marker}`}
+          data-call={marker}
+          aria-hidden="true"
+        >
+          {marker === "live" ? (
+            <LiveIcon size={13} />
+          ) : (
+            <SpeakerIcon size={13} />
+          )}
+        </span>
+      ) : null}
       <UnreadBadge id={unreadId} serverId={server.id} rail showDot={false} />
+      <span id={aboutId} className="sr-only">
+        {about}
+      </span>
     </Link>
   );
   return (

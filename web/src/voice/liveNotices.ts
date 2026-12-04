@@ -230,6 +230,8 @@ export type LiveNoticeDeps = {
   ) => Pick<NotificationSetting, "level" | "muted" | "muted_until">;
   /** I sit in that voice channel, here or on another device. */
   here: (serverId: string, channelId: string) => boolean;
+  /** A Live on this server is announced (liveNoticeServers.ts). */
+  announces: (serverId: string) => boolean;
   device: () => LiveDevice & {
     mobile: boolean;
     deafened: boolean;
@@ -338,6 +340,8 @@ export function createLiveNotices(
     if (event.t !== "p" || event.k !== "s" || event.replay) return;
     const heard = deps.now();
     if (!memory.starts.start(event.s, channelId, userId, heard)) return;
+    // Heard for the rail's marker only: known from here on, and quiet.
+    if (!deps.announces(event.s)) return;
     if (deps.here(event.s, channelId)) return;
     void announce(
       { serverId: event.s, channelId, userId },
