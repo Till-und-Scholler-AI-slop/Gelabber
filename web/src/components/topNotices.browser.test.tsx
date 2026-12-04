@@ -46,7 +46,7 @@ describe("the notices under the top bar", () => {
     const pill = page
       .getByRole("button", { name: "Neu laden" })
       .element()
-      .closest("p")!
+      .closest(".gel-version__pill")!
       .getBoundingClientRect();
     expect(pill.top).toBeGreaterThan(0);
     await expect.poll(offer).toBe(pill.bottom + 8);

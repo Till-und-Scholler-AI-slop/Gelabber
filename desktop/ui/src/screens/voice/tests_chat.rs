@@ -149,16 +149,19 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
     wait_for(&mut harness, "the chat", chat_open);
     wait_until_idle(&mut harness);
     // The window is 1280 wide with both sidebars at their defaults: a
-    // page of 744, the stage at its minimum and the chat beside it.
-    let split = edge(&harness).expect("the chat's edge").center().x;
+    // page of 744, the stage at its minimum and the chat beside it. The
+    // chat could grow by 4 only, so it has no edge to drag (GEL-512).
+    assert!(edge(&harness).is_none());
+    let page_left = 1280.0 - 248.0 - 744.0;
+    let split = page_left + STAGE_MIN;
     let members = harness
         .query_by_label("Mitgliederliste ausblenden")
         .expect("the stage's members button")
         .rect();
     let toggle = button(&harness).expect("the Chat button").rect();
-    assert!(toggle.right() < members.left() && members.right() < split);
-    let page_left = 1280.0 - 248.0 - 744.0;
-    assert_eq!(split - page_left, STAGE_MIN);
+    assert!(toggle.right() < members.left());
+    // The stage ends at its minimum: its header's last button sits 12 in.
+    assert_eq!(members.right(), split - 12.0);
     let composer = harness
         .query_by_label("Nachricht an Wohnzimmer")
         .expect("the composer")
@@ -180,7 +183,6 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
     // The stage's button closes the column again; nothing is unread now.
     press_button(&mut harness);
     wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
-    assert!(edge(&harness).is_none());
     assert!(!layout::sidebars(&harness.ctx).chat_open);
     wait_for(&mut harness, "the read chat's button", |h| {
         button(h).is_some() && button_unread(h).is_none()
@@ -747,7 +749,8 @@ fn a_toast_of_the_voice_chat_opens_that_chat() {
     });
     wait_until_idle(&mut harness);
     api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
-    let toast = "Öffnen: Chat in Wohnzimmer, Jonas: Kommt noch wer?";
+    // The chat, then its server (GEL-514): both are called Wohnzimmer here.
+    let toast = "Öffnen: Chat in Wohnzimmer · Wohnzimmer, Jonas: Kommt noch wer?";
     wait_for(&mut harness, "the toast", |h| {
         h.query_by_label_contains("Chat in Wohnzimmer").is_some()
     });

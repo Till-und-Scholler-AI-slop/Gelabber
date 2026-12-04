@@ -48,6 +48,9 @@ crate::strings! {
     // The media core.
     no_media_core = "Anrufe brauchen den Medienkern der Desktop-App, der in diesem Build fehlt."
         | "Calls need the desktop app’s media core, which this build doesn’t have.";
+    // Joining without a sound server or card (GEL-505): the call is refused.
+    no_audio_device = "Kein Audiogerät konnte geöffnet werden. Schließe Kopfhörer oder Lautsprecher an oder prüfe die Audioeinstellungen deines Systems, dann tritt erneut bei."
+        | "No audio device could be opened. Connect headphones or speakers or check your system’s sound settings, then join again.";
 }
 
 /// "Der Medienkern konnte nicht starten ({reason})."

@@ -17,7 +17,7 @@ describe("notification offer", () => {
     expect(html).toMatch(/<button[^>]*>Nicht jetzt<\/button>/);
     // A named region, not a live region around the buttons.
     expect(html).toContain(
-      '<section tabindex="-1" class="gel-offer" aria-label="Benachrichtigungen">',
+      '<section tabindex="-1" class="gel-offer" data-state="open" aria-label="Benachrichtigungen">',
     );
   });
 

@@ -32,6 +32,7 @@ import {
   CHAT_MIN,
   chatDragWidth,
   chatEdgeKey,
+  chatEdgeMoves,
   chatKey,
   composerEscape,
   setVoiceChatWidth,
@@ -129,6 +130,10 @@ function VoiceChatToggle({
       onClick={() => view.setShown(!view.shown)}
     >
       <ChatIcon size={18} />
+      {/* Shown where the members button beside it shows its word (F18). */}
+      <span className="voice-chat-toggle-label" aria-hidden="true">
+        {t("chat.title")}
+      </span>
       {view.shown ? null : (
         <UnreadBadge
           id={badgeId}
@@ -156,7 +161,7 @@ function VoiceChatColumn({
   const layout = view.layout;
   return (
     <>
-      {layout.mode === "column" ? (
+      {layout.mode === "column" && chatEdgeMoves(layout.max) ? (
         <ChatEdge
           width={layout.chat}
           max={layout.max}
@@ -320,7 +325,8 @@ const NO_PREVIEWS: MessageToast[] = [];
 /** A new message of the closed chat, over the stage for a moment: a toast
  * of its own place (useMessageToasts.ts decides which), held while the
  * pointer or the focus is on it, counting a burst and sliding away as
- * the toasts do. A click opens the chat. */
+ * the toasts do. A click opens the chat. Its live region is always there,
+ * so screen readers announce each card. */
 function StageChatPreview({
   channelId,
   view,
@@ -344,7 +350,8 @@ function StageChatPreview({
     view.shown ? NO_PREVIEWS : previews,
     toastKey,
   );
-  if (entries.length === 0) return null;
+  // The live region stays mounted, as the toasts' does: one that comes
+  // with its first card is often not announced (design review F14).
   return (
     <div className="voice-chat-preview" aria-live="polite">
       {entries.map(({ key, item: preview, state }) => {

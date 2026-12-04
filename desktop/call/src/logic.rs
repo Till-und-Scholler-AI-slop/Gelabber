@@ -1398,6 +1398,10 @@ pub fn no_media_core() -> &'static str {
     texts::no_media_core()
 }
 
+pub fn no_audio_device() -> &'static str {
+    texts::no_audio_device()
+}
+
 pub fn engine_failed(reason: &str) -> String {
     texts::engine_failed(reason)
 }

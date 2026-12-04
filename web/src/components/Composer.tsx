@@ -81,6 +81,7 @@ export function Composer({
   canSend,
   canSendFiles,
   mention,
+  voice = false,
   author,
   attempts,
   onSent,
@@ -96,6 +97,9 @@ export function Composer({
   canSendFiles: boolean;
   /** Before the name in "Message to …": nothing for a voice channel's chat. */
   mention: "#" | "@" | "";
+  /** A voice channel's chat (GEL-512): its column is narrow, so the field
+   *  shows only "Message"; the label keeps the channel's name. */
+  voice?: boolean;
   author: { id: string; name: string; avatar_url: string | null } | null;
   attempts: SendAttempt[];
   /** A message left: the list shows the end, where it appears. */
@@ -628,9 +632,13 @@ export function Composer({
                 setPasted({ channelId, text });
               }}
               rows={1}
-              placeholder={t("composer.messageTo", {
-                target: `${mention}${channelName}`,
-              })}
+              placeholder={
+                voice
+                  ? t("composer.message")
+                  : t("composer.messageTo", {
+                      target: `${mention}${channelName}`,
+                    })
+              }
             />
             <button
               type="button"

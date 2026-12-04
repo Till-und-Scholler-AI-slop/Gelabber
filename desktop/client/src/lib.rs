@@ -62,6 +62,9 @@ struct Local {
     in_front: bool,
     /// The app shows system notifications for messages (its setting).
     notifies: bool,
+    /// The voice channel on the page whose chat is closed (GEL-510): it
+    /// is no conversation in front.
+    closed_chat: Option<uuid::Uuid>,
     /// The focus claim last handed to the gateway (GEL-125).
     claimed: Option<gateway::FocusClaim>,
     muted_before_deafen: bool,

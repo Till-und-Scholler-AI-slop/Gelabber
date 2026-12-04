@@ -850,9 +850,9 @@ impl Call {
     /// Tests: from here on a join is counted ([`Self::join_attempts`],
     /// [`Self::last_join`]) and starts nothing: no seat, no media. For
     /// interface tests of a signed-in app. There a join starts the media
-    /// engine in a build with `media`, and the engine ends the process on
-    /// a machine without an audio device (GEL-167). A call whose client is
-    /// signed out starts none either way.
+    /// engine in a build with `media`, which opens the machine's audio
+    /// device and asks the server for a media seat (GEL-167). A call whose
+    /// client is signed out starts none either way.
     #[cfg(feature = "testing")]
     pub fn count_joins_only(&self) {
         self.inner.joins_counted_only.store(true, Ordering::Release);

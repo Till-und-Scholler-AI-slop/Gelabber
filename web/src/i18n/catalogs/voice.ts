@@ -264,10 +264,10 @@ export const voice = defineCatalog(
     "strip.watching": "Schaut zu",
 
     "chat.title": "Chat",
-    "chat.show": "Chat einblenden (C)",
-    "chat.hide": "Chat ausblenden (C)",
+    "chat.show": "Chat öffnen (C)",
+    "chat.hide": "Chat schließen (C)",
     "chat.close": "Chat schließen",
-    "chat.region": "Chat von {channel}",
+    "chat.region": "Chat in {channel}",
     "chat.edgeLabel": "Breite des Chats",
     "chat.previewLabel": "Chat öffnen: {author}: {preview}",
     "chat.previewMentionedLabel":
@@ -527,10 +527,10 @@ export const voice = defineCatalog(
     "strip.watching": "Watching",
 
     "chat.title": "Chat",
-    "chat.show": "Show chat (C)",
-    "chat.hide": "Hide chat (C)",
+    "chat.show": "Open chat (C)",
+    "chat.hide": "Close chat (C)",
     "chat.close": "Close chat",
-    "chat.region": "Chat of {channel}",
+    "chat.region": "Chat in {channel}",
     "chat.edgeLabel": "Chat width",
     "chat.previewLabel": "Open chat: {author}: {preview}",
     "chat.previewMentionedLabel":
