@@ -2,6 +2,7 @@
 // installed app's badge (issues #239, #240, #246). One summary drives all.
 import { useEffect } from "react";
 
+import { useMediaSettings } from "../voice/settings.ts";
 import { outsideBadgeOf, sumBadges } from "./notifyLevel.ts";
 import { useMuteClock } from "./notificationSettings.ts";
 import { useReadState, useReadingChannel } from "./readState.ts";
@@ -16,16 +17,19 @@ export type UnreadMark = {
 /** What is unread, without the conversation being read right now: the
  * number counts mentions and direct messages, `any` also the conversations
  * that only show a dot (notifyLevel.ts `outsideBadgeOf`). Muted ones and
- * those on "Only @mentions" add only their mentions. */
+ * those on "Only @mentions" add only their mentions. Without `dot`
+ * (the switch `unreadDot`, GEL-204) `any` is what counts. */
 export function unreadMark(
   rows: readonly Parameters<typeof outsideBadgeOf>[0][],
   reading: string | null,
   now: number,
+  dot = true,
 ): UnreadMark {
-  const { count, dot } = sumBadges(
-    rows.map((row) => outsideBadgeOf(row, reading, now)),
-  );
-  return { count, any: count > 0 || dot };
+  const badge = sumBadges(rows.map((row) => outsideBadgeOf(row, reading, now)));
+  return {
+    count: badge.count,
+    any: badge.count > 0 || (dot && badge.dot),
+  };
 }
 
 // What this module puts in front of a title: "(3) " or "• ".
@@ -132,7 +136,8 @@ export function useUnreadIndicators(): void {
   const reading = useReadingChannel();
   const now = useMuteClock();
   const { data } = useReadState();
-  const { count, any } = unreadMark(data ?? [], reading, now);
+  const dot = useMediaSettings((settings) => settings.unreadDot);
+  const { count, any } = unreadMark(data ?? [], reading, now, dot);
   useEffect(() => {
     apply({ count, any });
   }, [count, any]);
