@@ -36,6 +36,7 @@ vi.mock("../pwa/notificationOffer.ts", () => ({
   endNotificationOffer: () => {},
 }));
 vi.mock("../pwa/push.ts", () => ({ syncPush: async () => "off" }));
+vi.mock("../voice/callSounds.ts", () => ({ playMessageSound: () => {} }));
 
 import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 
@@ -71,7 +72,9 @@ describe("message alert settings", () => {
     const html = render("denied");
     const blocked = control(html, "desktop-notify");
     expect(blocked).not.toContain("checked");
-    expect(blocked).toContain("disabled");
+    // Still in the tab order, with its reason (GEL-514).
+    expect(blocked).toContain('aria-disabled="true"');
+    expect(blocked).not.toContain(' disabled=""');
     // The state first, in a line of its own, then this device's steps.
     expect(html).toContain(
       '<span class="settings-row-note__state"><span class="settings-row-note__dot" aria-hidden="true"></span>Vom Browser blockiert.</span>',
@@ -80,7 +83,7 @@ describe("message alert settings", () => {
     // A browser without notifications here cannot be switched on either.
     const none = control(render("unsupported"), "desktop-notify");
     expect(none).not.toContain("checked");
-    expect(none).toContain("disabled");
+    expect(none).toContain('aria-disabled="true"');
   });
 
   it("reads the stored choice once the browser allows notifications or can be asked", () => {

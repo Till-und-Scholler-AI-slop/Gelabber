@@ -1,4 +1,4 @@
-/* global Response, Request, URL, AbortSignal, btoa */
+/* global Response, Request, URL, AbortSignal, btoa, setTimeout */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -89,6 +89,8 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
     URL,
     AbortSignal,
     btoa,
+    // Looked up at the call: fake timers of a test apply.
+    setTimeout: (...args) => setTimeout(...args),
     Request: class extends Request {
       constructor(path, init) {
         super(new URL(path, origin), init);
@@ -388,6 +390,7 @@ describe("PWA push", () => {
       tag: "gelabber:u1:c1",
       renotify: true,
       icon: "/icons/icon-192.png",
+      badge: "/icons/badge-96.png",
       data: {
         path: "/s/s1/c/c1",
         user: "u1",
@@ -429,6 +432,7 @@ describe("PWA push", () => {
           tag: "gelabber:u1:c1",
           silent: true,
           icon: "/icons/icon-192.png",
+          badge: "/icons/badge-96.png",
           data,
         },
       );
@@ -466,6 +470,7 @@ describe("PWA push", () => {
         tag: "gelabber:u1:c1",
         silent: true,
         icon: "/icons/icon-192.png",
+        badge: "/icons/badge-96.png",
         data: {
           path: "/s/s1/c/c1",
           user: "u1",
@@ -523,6 +528,7 @@ describe("PWA push", () => {
         tag: "gelabber:u1:c1",
         silent: true,
         icon: "/icons/icon-192.png",
+        badge: "/icons/badge-96.png",
         data,
       },
     );
@@ -561,6 +567,7 @@ describe("PWA push", () => {
       tag: "gelabber:u1:c1",
       renotify: true,
       icon: "/icons/icon-192.png",
+      badge: "/icons/badge-96.png",
       data: {
         path: "/s/s1/c/c1",
         user: "u1",
@@ -667,6 +674,24 @@ describe("PWA push: the author's picture and the count", () => {
       await w.push(pushed({ icon: AVATAR }));
       expect(w.showNotification).toHaveBeenCalledOnce();
       expect(shownOptions(w).icon).toBe("/icons/icon-192.png");
+    }
+  });
+
+  // GEL-514: a slow picture holds the notification back 400 ms at most.
+  it("waits 400 ms for a slow picture, then shows the app's icon", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const w = worker();
+      w.fetch.mockReturnValue(new Promise(() => {}));
+      const pushing = w.push(pushed({ icon: AVATAR }));
+      await vi.advanceTimersByTimeAsync(399);
+      expect(w.showNotification).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await pushing;
+      expect(w.fetch).toHaveBeenCalledOnce();
+      expect(shownOptions(w).icon).toBe("/icons/icon-192.png");
+    } finally {
+      vi.useRealTimers();
     }
   });
 

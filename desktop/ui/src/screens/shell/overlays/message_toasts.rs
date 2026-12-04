@@ -492,10 +492,11 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
                 let detail = s.detail(server);
                 let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
                 voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
-                let label = found.map_or_else(
+                let place = found.map_or_else(
                     || chat::toast_channel().to_owned(),
                     |c| channel_label(&c.name, voice_chat),
                 );
+                let label = with_server(&place, detail.map(|d| d.server.name.as_str()));
                 let names = detail
                     .map(|d| {
                         d.members
@@ -537,6 +538,18 @@ fn channel_label(name: &str, voice_chat: bool) -> String {
         chat::toast_voice_chat(name)
     } else {
         format!("#{name}")
+    }
+}
+
+/// The place with its server, as the system notification's title has them
+/// (`label` in platform/notify): two servers may each have an #allgemein
+/// (GEL-514). Each part cut on its own, so a long name leaves the server
+/// in view.
+fn with_server(place: &str, server: Option<&str>) -> String {
+    use crate::platform::notify::rules::title_part;
+    match server {
+        Some(server) => format!("{} · {}", title_part(place), title_part(server)),
+        None => title_part(place),
     }
 }
 
@@ -829,6 +842,21 @@ mod tests {
     fn a_voice_chats_message_says_where_it_landed() {
         assert_eq!(channel_label("allgemein", false), "#allgemein");
         assert_eq!(channel_label("Lounge", true), "Chat in Lounge");
+    }
+
+    /// GEL-514: the popup names the server, in the order of the system
+    /// notification's title, each part cut on its own.
+    #[test]
+    fn a_channels_popup_names_its_server() {
+        assert_eq!(
+            with_server("#allgemein", Some("Runde")),
+            "#allgemein · Runde"
+        );
+        assert_eq!(
+            with_server("Chat in Lounge", Some("Die Wohnzimmer-Runde am Sonntag")),
+            "Chat in Lounge · Die Wohnzimmer-Runde…"
+        );
+        assert_eq!(with_server("Kanal", None), "Kanal");
     }
 
     #[test]

@@ -23,6 +23,18 @@
     opacity var(--lr-dur) var(--lr-ease-enter),
     translate var(--lr-dur) var(--lr-ease-enter);
 }
+.gel-version__pill > p {
+  margin: 0;
+}
+/* Says the sentence once to a screen reader, without the button. */
+.gel-version__announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 /* With the button, which brings its own height. */
 .gel-version__pill--action {
   padding-block: 4px;

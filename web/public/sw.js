@@ -1,6 +1,6 @@
 /* Only a public offline page is cached. App assets and authenticated data
    stay on the network, so deployment updates never mix cached app versions. */
-/* global self, caches, fetch, URL, Request, Response, AbortSignal, btoa */
+/* global self, caches, fetch, URL, Request, Response, AbortSignal, btoa, setTimeout */
 const CACHE_PREFIX = "gelabber-pwa-offline-";
 // Raise with every change to offline.html: nothing else replaces the cached
 // copy. src/pwa/worker.test.mjs fails when the page changes without it.
@@ -130,12 +130,21 @@ function alone(user, change) {
 }
 
 const APP_ICON = "/icons/icon-192.png";
+// The app's mark where the system shows a small monochrome one beside the
+// picture (Android's status bar; GEL-514). As `BADGE` in
+// src/pwa/notifications.ts.
+const BADGE = "/icons/badge-96.png";
 // An uploaded picture (backend/api/src/avatars.rs), nothing else of the API.
 const AVATAR =
   /^\/api\/avatars\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-// As `ICON_MAX_BYTES` and `ICON_WAIT_MS` in src/pwa/notifications.ts.
+// As `ICON_MAX_BYTES`, `ICON_LOAD_MS` and `ICON_WAIT_MS` in
+// src/pwa/notifications.ts.
 const ICON_MAX_BYTES = 256 * 1024;
-const ICON_WAIT_MS = 2000;
+const ICON_LOAD_MS = 2000;
+// The notification waits this long for its picture, then shows with the
+// app's icon (GEL-514). The load goes on: a slow picture lands in the
+// browser's cache for the next notification.
+const ICON_WAIT_MS = 400;
 
 // The icon of a message's notification: its author's picture (`data.icon`
 // of the push, GEL-201), else the app's. Pictures need the session, and a
@@ -147,7 +156,7 @@ async function iconOf(path) {
   try {
     const response = await fetch(path, {
       credentials: "same-origin",
-      signal: AbortSignal.timeout(ICON_WAIT_MS),
+      signal: AbortSignal.timeout(ICON_LOAD_MS),
     });
     if (!response.ok) return APP_ICON;
     const type = (response.headers.get("Content-Type") || "")
@@ -168,6 +177,14 @@ async function iconOf(path) {
   } catch {
     return APP_ICON;
   }
+}
+
+// The picture, or the app's icon once the notification waited long enough.
+function iconSoon(path) {
+  return Promise.race([
+    iconOf(path),
+    new Promise((resolve) => setTimeout(() => resolve(APP_ICON), ICON_WAIT_MS)),
+  ]);
 }
 
 // How many messages the notifications on screen under a tag stand for
@@ -202,7 +219,7 @@ function counted(body, count, more) {
 async function showPushed(data) {
   const tag = `gelabber:${data.user}:${data.channel}`;
   // Loaded before the windows are made to wait.
-  const icon = await iconOf(data.icon);
+  const icon = await iconSoon(data.icon);
   await alone(data.user, async () => {
     const shown = await self.registration.getNotifications({ tag });
     // A window may have shown it already, or a newer one: show that again,
@@ -216,6 +233,7 @@ async function showPushed(data) {
         tag,
         silent: true,
         icon: current.icon || APP_ICON,
+        badge: BADGE,
         data: current.data,
       });
       return;
@@ -239,6 +257,7 @@ async function showPushed(data) {
       tag,
       renotify: true,
       icon,
+      badge: BADGE,
       data: told,
     });
   });
@@ -289,6 +308,7 @@ async function showRecalled(data) {
       tag,
       silent: true,
       icon: current.icon || APP_ICON,
+      badge: BADGE,
       data: current.data ?? told,
     });
   });
