@@ -168,7 +168,7 @@ crate::strings! {
     rail_unread = "Ungelesene Nachrichten" | "Unread messages";
     /// A server tile's marker, for a screen reader: someone is in one of
     /// its voice channels, or live there (GEL-173).
-    rail_voice_label = "Sprachkanal belegt" | "Voice channel in use";
+    rail_voice_label = "Im Sprachkanal" | "In voice";
     rail_live_label = "Live im Sprachkanal" | "Live in a voice channel";
     /// The own call's marker: this device sits in one of its voice channels.
     rail_own_label = "Du bist hier im Sprachkanal" | "You are in a voice channel here";
@@ -176,6 +176,9 @@ crate::strings! {
     rail_opens_overview = "Öffnet die Übersicht" | "Opens the overview";
     rail_opens_last = "Öffnet den zuletzt geöffneten Kanal"
         | "Opens the channel you last had open";
+    /// The same in the tooltip, short: it shows on every hover (GEL-508).
+    rail_to_overview = "→ Übersicht" | "→ Overview";
+    rail_to_last = "→ Zuletzt geöffneter Kanal" | "→ Last channel you opened";
     /// The edge bands' buttons (GEL-173): a mention or a Live on a server
     /// out of view.
     rail_mentions_above_over99 = "Mehr als 99 Erwähnungen weiter oben"
@@ -445,6 +448,19 @@ pub fn rail_opens_voice(channel: &str) -> String {
     match get() {
         Locale::De => format!("Öffnet den Sprachkanal {channel}"),
         Locale::En => format!("Opens the voice channel {channel}"),
+    }
+}
+
+/// `rail_opens_channel` in the tooltip, short (GEL-508).
+pub fn rail_to_channel(channel: &str) -> String {
+    format!("→ #{channel}")
+}
+
+/// `rail_opens_voice` in the tooltip, short (GEL-508).
+pub fn rail_to_voice(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("→ Sprachkanal {channel}"),
+        Locale::En => format!("→ Voice channel {channel}"),
     }
 }
 

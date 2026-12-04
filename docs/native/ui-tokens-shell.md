@@ -400,11 +400,14 @@ count keeps the lower one.
 | Size | 18×18 circle, the count's size; Live 22×18, radius `--lr-radius-small` (the LIVE tag's shape) |
 | Ring | `box-shadow: 0 0 0 2px --lr-rail`, as the count's |
 | Glyph | 13px; speaker, or the on-air sign for a Live |
+| Appear animation | as the count's: scale .5→1 + opacity 0→1, `--lr-dur` ease-enter, only when a call comes while the rail is on screen (not with the server's first voice snapshot) (GEL-508) |
 | Others' call | bg `--lr-muted`, glyph `--lr-rail` |
 | Own call (this device sits there) | bg `--lr-online`, glyph `--lr-rail`; the channel list marks the own call in the same green |
 | Live (wins over the own call) | bg `--lr-live`, glyph `--lr-on-live` |
 | Muted server | faded with the tile (opacity 0.6) |
 | Blocked server | none |
+| Accessible text | in the tile's description: the call lines and the target sentence; the marker's own label (`Im Sprachkanal`, `Live im Sprachkanal`) only while the lines are not known yet (the server's names not read); `Du bist hier im Sprachkanal` always for the own call (GEL-508) |
+| Touch (web) | no tooltip: the call lines (as in the tooltip, `--lr-type-meta`, wrapping anywhere) head the tile's menu, over a 1px `--lr-border` rule, padding 4px 10px 8px (`RowMenu` `intro`, `.shell-row-menu-intro`) (GEL-508) |
 | Ink contrast over the built-in themes | muted vs rail ≥ 4.5:1, online vs rail ≥ 3.7:1, on-live vs live ≥ 4.7:1 |
 
 The keyboard focus ring is drawn under the marker and the count: their rail-coloured rings
@@ -413,7 +416,8 @@ cut it, not the other way round.
 ### 4.6b Edge bands (GEL-173, `ServerRail.tsx` `ServerList`, `index.css` `.server-rail-edge`, `.server-rail-jump`)
 
 A server with a mention or a Live that scrolled out of view (`outOfView`,
-`components/railEdges.ts`: a tile is out of view once its middle is) gets a button in a band
+`components/railEdges.ts`: a tile is above once its middle has left at the top, below once
+its bottom edge is cut, since its count sits at the bottom corner; GEL-508) gets a button in a band
 at that edge of the list: under the DM line above it, over the foot's line below it. The
 band takes its room from the list, so it lies on no tile; when the upper band comes or goes,
 the list scrolls by its height and the tiles stay put, except during a scroll a band's button
@@ -440,14 +444,14 @@ started.
 |---|---|
 | Anchor | left = tile right edge + 12px, vertical centre = tile centre |
 | Box | max-width 260, padding 7px 10px, flex column gap 2px, border 1px `--lr-border`, radius `--lr-radius-sm` 5px, bg `--lr-elevated`, shadow `--lr-shadow-1`, z above everything |
-| Line 1 | server name, `--lr-type-ui` with weight 600, colour `--lr-text`, wraps anywhere |
+| Line 1 | server name, `--lr-type-ui` with weight 600, colour `--lr-text`, wraps anywhere; every other line wraps anywhere too (a long channel name, GEL-508) |
 | Call lines (GEL-173, optional) | one per occupied voice channel, at most two: `--lr-type-meta` in `--lr-text`, flex with a 6px gap after a 13px speaker in `--lr-muted`, or after the LIVE tag (`.channel-row-live`) for a channel with a Live. Text `"Sofa: Jonas, Mira +2"` (up to three names, sorted as the sidebar); with a Live who is live first: `"Jonas ist live in Sofa, mit Mira +2"`, `"Du bist live in Sofa"` |
 | More calls (optional) | `"+1 weiterer Sprachkanal"`, muted |
 | Unread line (optional) | `--lr-type-meta`, `--lr-muted`; text: `"<n> Erwähnung"` (n=1) / `"<n> Erwähnungen"` / `"Mehr als 99 Erwähnungen"`; else `"Ungelesene Nachrichten"`; else `"Stummgeschaltet"`; else none |
-| Target line (last) | where a click leads, the quietest line: `--lr-type-meta` in `--lr-subtle`; `"Öffnet die Übersicht"`, `"Öffnet #allgemein"`, `"Öffnet den Sprachkanal Kino"`, `"Öffnet den zuletzt geöffneten Kanal"` |
+| Target line (last) | where a click leads, the quietest line, short as it shows on every hover (GEL-508): `--lr-type-meta` in `--lr-subtle`; `"→ Übersicht"`, `"→ #allgemein"`, `"→ Sprachkanal Kino"`, `"→ Zuletzt geöffneter Kanal"`. The tile's description keeps the sentence: `"Öffnet die Übersicht"`, `"Öffnet #allgemein"`, `"Öffnet den Sprachkanal Kino"`, `"Öffnet den zuletzt geöffneten Kanal"` |
 | Timing | first hover waits 200ms; leaving keeps it 80ms; next tile within 400ms shows at once and the tip just moves |
 | Enter animation | opacity 0→1, translateX 8→12px, 120ms ease-enter |
-| Home button | no custom tooltip, only native title "Direktnachrichten" |
+| Name-only controls (web) | the DM button, `Server hinzufügen` and `Entdecken` show their name in this tooltip (line 1 only), with the same timing and Escape; no browser `title` on the rail (GEL-508). The last two share one, so moving between them does not wait again |
 
 ### 4.8 Tint and letter algorithms (`components/initials.ts`)
 
@@ -464,7 +468,7 @@ started.
 | Button | 44×44 circle (radius 50%), border 1px DASHED `--lr-border-strong`, bg transparent |
 | Icon | `PlusIcon` size 20, colour `--lr-online-text` (#85d69b dark / #277643 light) |
 | Hover | border becomes solid, bg `--lr-hover` |
-| Tooltip | title "Server hinzufügen" |
+| Tooltip | the rail's, "Server hinzufügen" (§4.7, GEL-508) |
 | Example | 3 servers at 1280×800: list y 52..248, footer y 248..313, button y 253..297 |
 
 ### 4.10 Entdecken (v0.10, `ServerRail.tsx` `DiscoverTile`, `index.css` `.server-discover-tile`)
@@ -477,7 +481,7 @@ Only while `GET /api/directory` answers `enabled: true` (a failed read hides it,
 | Icon | `CompassIcon` size 22, colour `--lr-muted` |
 | Hover | bg `--lr-hover`, icon `--lr-text` |
 | Active (`/discover`) | bg `--lr-selected`, icon `--lr-accent-text`; `aria-current="page"` |
-| Tooltip and name | title and `aria-label` "Entdecken" ("Discover"); a link to `/discover` without search or language |
+| Tooltip and name | the rail's tooltip (§4.7, GEL-508) and `aria-label` "Entdecken" ("Discover"); a link to `/discover` without search or language |
 | Example | 2 servers at 1280×800: add button y 193..237, tile y 249..293 |
 | Native | `screens/shell/rail.rs` `discover_tile`; the status lives in `screens/discover` (`enabled`) |
 
@@ -847,8 +851,8 @@ The file has 49 icons (`Icons.tsx:21-460`); the rest belong to other areas.
 |---|---|
 | Skip link (`AppShell.tsx:77`) | Zum Inhalt springen |
 | Rail | Server (nav label), Direktnachrichten, Server hinzufügen, Entdecken (v0.10, §4.10) |
-| Rail tooltip | `<n> Erwähnung`, `<n> Erwähnungen`, Mehr als 99 Erwähnungen, Ungelesene Nachrichten, Stummgeschaltet, `<Kanal>: <Namen>`, `<Namen> +<n>`, 1 Person, `<n> Personen`, `<Name> ist live in <Kanal>, mit <Namen>`, `+<n> weiterer Sprachkanal` / `weitere Sprachkanäle`, Öffnet die Übersicht, `Öffnet #<Kanal>`, `Öffnet den Sprachkanal <Kanal>`, Öffnet den zuletzt geöffneten Kanal |
-| Rail marker and bands (a11y) | Sprachkanal belegt, Du bist hier im Sprachkanal, Live im Sprachkanal, `<n> Erwähnung(en) weiter oben / unten`, Mehr als 99 Erwähnungen weiter oben / unten, Live weiter oben / unten |
+| Rail tooltip | `<n> Erwähnung`, `<n> Erwähnungen`, Mehr als 99 Erwähnungen, Ungelesene Nachrichten, Stummgeschaltet, `<Kanal>: <Namen>`, `<Namen> +<n>`, 1 Person, `<n> Personen`, `<Name> ist live in <Kanal>, mit <Namen>`, `+<n> weiterer Sprachkanal` / `weitere Sprachkanäle`, → Übersicht, `→ #<Kanal>`, `→ Sprachkanal <Kanal>`, → Zuletzt geöffneter Kanal (description: Öffnet die Übersicht, `Öffnet #<Kanal>`, `Öffnet den Sprachkanal <Kanal>`, Öffnet den zuletzt geöffneten Kanal) |
+| Rail marker and bands (a11y) | Im Sprachkanal, Du bist hier im Sprachkanal, Live im Sprachkanal, `<n> Erwähnung(en) weiter oben / unten`, Mehr als 99 Erwähnungen weiter oben / unten, Live weiter oben / unten |
 | Unread a11y | `<n> Benachrichtigungen`, Mehr als 99 Benachrichtigungen, Ungelesene Nachrichten |
 | Sidebar header | `Menü für <Server>`, Stummgeschaltet, (stummgeschaltet), Einladen |
 | Server menu | Einladen, Benachrichtigungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder |
