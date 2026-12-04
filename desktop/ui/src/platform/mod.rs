@@ -369,6 +369,10 @@ impl Platform {
         let client = app.client().clone();
         let me = client.with_state(|s| s.me().map(|u| u.id));
         self.restore(ctx, me);
+        // A voice channel whose chat is closed is no conversation in front
+        // (GEL-510); set before the claims below go out.
+        let stage = crate::screens::voice::chat::closed_on_page(ctx);
+        client.set_closed_voice_chat(stage);
         if self.front != Some(in_front) {
             self.front = Some(in_front);
             client.set_focused(in_front);
@@ -383,10 +387,6 @@ impl Platform {
             }
         }
         let p = prefs::get(ctx);
-        let stage = crate::screens::voice::chat::closed_on_page(ctx);
-        // A voice channel whose chat is closed is no conversation in front:
-        // the server pushes a mention there (GEL-510).
-        client.set_closed_voice_chat(stage);
         // While it notifies, the account's browser tabs stay quiet (GEL-125).
         client.set_notifies(p.desktop_notify);
         let (joined, deafened) = app

@@ -1424,8 +1424,9 @@ impl Client {
     }
 
     /// The voice channel on the page whose chat is closed, if any: the page
-    /// then shows no conversation, so a mention in that chat is pushed
-    /// (GEL-510, `useViewedConversation` on the web).
+    /// then shows no conversation (GEL-510, `useViewedConversation` on the
+    /// web), so the account's other notifiers (`nf`) do not take that chat
+    /// as read here.
     pub fn set_closed_voice_chat(&self, channel: Option<Uuid>) {
         self.inner.local.lock().closed_chat = channel;
         self.sync_focus();
