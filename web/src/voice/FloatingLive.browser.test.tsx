@@ -40,6 +40,8 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { clearToasts, useToasts } from "../components/toasts.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { NotificationOfferView } from "../components/NotificationOffer.tsx";
 import "../components/topNotices.css";
 import "../components/ui/ui.css";
@@ -47,6 +49,7 @@ import "../components/ui/ui.css";
 // composer's (`--lr-composer`) are the app's own rules.
 import "../index.css";
 import "../components/chat.css";
+import "../pages/settings.css";
 import type { ServerDetail } from "../servers/types.ts";
 import { FloatingLiveHost } from "./FloatingLiveHost.tsx";
 import { useFloatingLive } from "./floatingLive.ts";
@@ -94,6 +97,8 @@ function Shell({
   messageToast = false,
   attachMenu = false,
   notices = null,
+  chatPreview = false,
+  saveBar = false,
 }: {
   shownChannel: string | null;
   composer?: number | null;
@@ -107,6 +112,11 @@ function Shell({
   attachMenu?: boolean;
   /** The notices under the top bar (AppShell.tsx), before the page. */
   notices?: ReactNode;
+  /** A voice channel's stage with a new message of its closed chat in its
+   * top left corner (VoiceChat.tsx). */
+  chatPreview?: boolean;
+  /** A settings page's "unsaved changes" bar at the bottom of the page. */
+  saveBar?: boolean;
 }) {
   shown.set(shownChannel);
   return (
@@ -129,6 +139,11 @@ function Shell({
                 data-testid="list"
                 style={{ position: "relative", flex: 1, minHeight: 0 }}
               >
+                {chatPreview ? (
+                  <div className="voice-chat-preview" data-testid="preview">
+                    <div style={{ height: 90 }} />
+                  </div>
+                ) : null}
                 {unread ? (
                   <div className="lr-unread-bar" data-testid="unread">
                     <p>3 neue Nachrichten</p>
@@ -144,6 +159,20 @@ function Shell({
                   </button>
                 ) : null}
               </div>
+              {saveBar ? (
+                <div
+                  className="settings-save-bar is-dirty"
+                  data-testid="save-bar"
+                  // Where it sticks on a settings page, over the call bar.
+                  style={{
+                    position: "fixed",
+                    right: 120,
+                    bottom: 70,
+                    left: 400,
+                    height: 50,
+                  }}
+                />
+              ) : null}
               {composer === null ? null : (
                 <>
                   <div
@@ -280,7 +309,16 @@ function watchingJonas(): MediaStream {
 }
 
 const view = () =>
-  page.getByRole("region", { name: "Live in der schwebenden Ansicht" });
+  page.getByRole("region", { name: /in der schwebenden Ansicht$/ });
+/** The view's way back, named after the call's channel. */
+const BACK = "Zurück zu Sofa";
+
+/** Less motion, from Gelabber's own switch: the view is where it goes at
+ * once, so a test can measure it. */
+function lessMotion(on: boolean): void {
+  useInterfacePreferences.setState({ reducedMotion: on });
+  document.documentElement.dataset.reducedMotion = String(on);
+}
 const box = (testId: string) =>
   page.getByTestId(testId).element().getBoundingClientRect();
 const viewBox = () => view().element().getBoundingClientRect();
@@ -292,6 +330,7 @@ beforeAll(() => FloatingLivePart.preload());
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
+  lessMotion(true);
   dockHeight(56);
   localStorage.clear();
   navigate.mockReset();
@@ -316,6 +355,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  lessMotion(false);
+  clearToasts();
   document.documentElement.style.removeProperty("--lr-media-space");
   document.documentElement.style.removeProperty("--lr-toast-space");
   useVoiceRoster.setState({ live: {} });
@@ -361,9 +402,7 @@ describe("the floating view of a watched Live", () => {
   it("leads back to the call from its button and from a press on the picture", async () => {
     watchingJonas();
     await render(<Shell shownChannel="plaudern" />);
-    await userEvent.click(
-      view().getByRole("button", { name: "Zurück zum Anruf" }),
-    );
+    await userEvent.click(view().getByRole("button", { name: BACK }));
     expect(navigate).toHaveBeenCalledExactlyOnceWith({
       to: "/s/$serverId/c/$channelId",
       params: CALL,
@@ -594,7 +633,7 @@ describe("the floating view's place", () => {
       for (const size of ["small", "large"] as const) {
         useFloatingLive.setState({ corner, size });
         await expect
-          .element(page.getByRole("button", { name: "Zurück zum Anruf" }))
+          .element(page.getByRole("button", { name: BACK }))
           .toBeVisible();
         expectInRoom();
       }
@@ -685,7 +724,7 @@ describe("the floating view's place", () => {
       .toBe(Math.round(box("list").left + box("list").width / 2));
   });
 
-  it("is dragged into another corner from its label or its picture, and keeps it", async () => {
+  it("is dragged into another corner from its name or its picture, and keeps it", async () => {
     watchingJonas();
     const screen = await render(
       <>
@@ -714,9 +753,9 @@ describe("the floating view's place", () => {
     );
     await expect.element(view()).toBeVisible();
     const before = viewBox();
-    // A press on the label that moves is a drag, not a press of the button.
+    // A press on whose Live it is that moves is a drag.
     await userEvent.dragAndDrop(
-      view().getByRole("button", { name: "Zurück zum Anruf" }),
+      view().getByText("Jonas"),
       page.getByTestId("drop"),
     );
     await expect.poll(() => useFloatingLive.getState().corner).toBe("top-left");
@@ -774,6 +813,204 @@ describe("the floating view's place", () => {
       page.getByRole("button", { name: "Bild einblenden" }),
     );
     await expect.element(view()).toBeVisible();
+  });
+});
+
+// GEL-513: the smaller points of GEL-147's design review.
+describe("the floating view's bar, motion and reports", () => {
+  const bar = () => view().element().querySelector(".live-float-bar")!;
+
+  it("names whose Live it is and the call it leads back to", async () => {
+    watchingJonas();
+    const screen = await render(<Shell shownChannel="plaudern" />);
+    await expect
+      .element(
+        page.getByRole("region", {
+          name: "Live von Jonas in der schwebenden Ansicht",
+        }),
+      )
+      .toBeVisible();
+    const back = view().getByRole("button", { name: "Zurück zu Sofa" });
+    await expect.element(back).toHaveAttribute("title", "Zurück zu Sofa");
+    // The Live tag and the name are the bar's words, not the picture's.
+    expect(bar().textContent).toContain("Live");
+    expect(bar().textContent).toContain("Jonas");
+    expect(view().element().querySelector("figcaption")).toBeNull();
+
+    // A call whose channel is not known yet.
+    useVoice.setState({ channelName: null });
+    await screen.rerender(<Shell shownChannel="plaudern" />);
+    await expect
+      .element(view().getByRole("button", { name: "Zurück zum Anruf" }))
+      .toBeVisible();
+  });
+
+  it("offers the picture's actions the desktop app offers, without pin and large view", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await expect
+      .element(view().getByRole("button", { name: "Nicht mehr zuschauen" }))
+      .toBeInTheDocument();
+    expect(view().getByRole("button", { name: "Vollbild" }).query()).toBeNull();
+    expect(view().getByRole("button", { name: "Anheften" }).query()).toBeNull();
+  });
+
+  it("marks the bar's free space as the handle", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await expect.element(view()).toBeVisible();
+    const grip = bar().querySelector(".live-float-grip")!;
+    const mark = getComputedStyle(grip, "::before");
+    expect(mark.width).toBe("12px");
+    expect(mark.backgroundImage).toContain("radial-gradient");
+    expect(grip.getBoundingClientRect().width).toBeGreaterThanOrEqual(16);
+  });
+
+  it("says where it went after a move or a new size", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    const status = view().getByRole("status");
+    await expect.element(status).toHaveTextContent("");
+    const place = view().getByRole("button", { name: "Position und Größe" });
+    await userEvent.click(place);
+    await userEvent.click(
+      page.getByRole("menuitemradio", { name: "Unten links" }),
+    );
+    await expect.element(status).toHaveTextContent("Verschoben: Unten links");
+    await userEvent.click(place);
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Groß" }));
+    await expect.element(status).toHaveTextContent("Größe: Groß");
+  });
+
+  it("keeps its buttons' focus rings whole", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    const hide = view().getByRole("button", { name: "Ausblenden" }).element();
+    // From the keyboard, as `:focus-visible` shows the ring.
+    view()
+      .getByRole("button", { name: "Position und Größe" })
+      .element()
+      .focus();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(hide);
+    const style = getComputedStyle(hide);
+    const reach =
+      parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+    expect(reach).toBeGreaterThan(0);
+    const ring = hide.getBoundingClientRect();
+    for (
+      let parent = hide.parentElement;
+      parent && !parent.classList.contains("live-float-area");
+      parent = parent.parentElement
+    ) {
+      if (getComputedStyle(parent).overflow === "visible") continue;
+      const clip = parent.getBoundingClientRect();
+      expect(clip.top).toBeLessThanOrEqual(ring.top - reach);
+      expect(clip.right).toBeGreaterThanOrEqual(ring.right + reach);
+    }
+  });
+
+  it("says in a toast that the Live in it ended", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await expect.element(view()).toBeVisible();
+    inCall({ participants: { jonas: { pubs: ["a"] } } });
+    await expect.element(view()).not.toBeInTheDocument();
+    await expect
+      .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
+      .toEqual(["Live von Jonas ist beendet"]);
+  });
+
+  it("says nothing when the viewer stopped watching or hid it", async () => {
+    watchingJonas();
+    const screen = await render(<Shell shownChannel="plaudern" />);
+    await userEvent.click(
+      view().getByRole("button", { name: "Nicht mehr zuschauen" }),
+    );
+    await expect.element(view()).not.toBeInTheDocument();
+    // Jonas still shares: it was the viewer who stopped.
+    expect(useVoice.getState().participants.jonas?.pubs).toContain("s");
+
+    watchingJonas();
+    await screen.rerender(<Shell shownChannel="plaudern" />);
+    await userEvent.click(view().getByRole("button", { name: "Ausblenden" }));
+    await expect.element(view()).not.toBeInTheDocument();
+    inCall({ participants: { jonas: { pubs: ["a"] } } });
+    await screen.rerender(<Shell shownChannel="plaudern" />);
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("comes in, glides to a new corner and leaves, unless less motion is asked for", async () => {
+    lessMotion(false);
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await expect.element(view()).toBeInTheDocument();
+    const element = view().element();
+    expect(getComputedStyle(element).animationName).toBe("live-float-in");
+    expect(getComputedStyle(element).animationDuration).toBe("0.18s");
+    // What the view plays, however quickly the machine gets there.
+    const animate = vi.spyOn(element, "animate");
+    const played = () =>
+      animate.mock.calls.map(([keyframes, options]) => ({
+        keyframes,
+        duration: (options as KeyframeAnimationOptions).duration,
+      }));
+
+    const place = view().getByRole("button", { name: "Position und Größe" });
+    await userEvent.click(place);
+    await userEvent.click(
+      page.getByRole("menuitemradio", { name: "Unten links" }),
+    );
+    const [glide] = played();
+    expect(glide?.duration).toBe(180);
+    // From where it was, top right, to the bottom left corner.
+    const [start] = glide!.keyframes as Keyframe[];
+    expect(String(start!.translate)).toMatch(
+      /^-?\d+(\.\d+)?px -\d+(\.\d+)?px$/,
+    );
+    expect(parseFloat(String(start!.translate).split(" ")[0]!)).toBeGreaterThan(
+      0,
+    );
+
+    // "Ausblenden" plays it backwards before the view goes.
+    await userEvent.click(view().getByRole("button", { name: "Ausblenden" }));
+    expect(played()[1]?.duration).toBe(130);
+    await expect.element(view()).not.toBeInTheDocument();
+    expect(useFloatingLive.getState().hidden).toBe("jonas");
+
+    // With less motion: there at once, and gone at once.
+    lessMotion(true);
+    useFloatingLive.setState({ hidden: null });
+    await expect.element(view()).toBeVisible();
+    const still = vi.spyOn(view().element(), "animate");
+    expect(getComputedStyle(view().element()).animationName).toBe("none");
+    await userEvent.click(place);
+    await userEvent.click(
+      page.getByRole("menuitemradio", { name: "Oben rechts" }),
+    );
+    await userEvent.click(view().getByRole("button", { name: "Ausblenden" }));
+    expect(view().query()).toBeNull();
+    expect(still).not.toHaveBeenCalled();
+  });
+
+  it("starts under a voice channel's chat preview in the top left corner", async () => {
+    watchingJonas();
+    useFloatingLive.setState({ corner: "top-left" });
+    const screen = await render(<Shell shownChannel="plaudern" chatPreview />);
+    await expect.element(view()).toBeVisible();
+    expect(viewBox().top).toBe(box("preview").bottom + 12);
+    // The top right corner is clear of it.
+    useFloatingLive.setState({ corner: "top-right" });
+    await screen.rerender(<Shell shownChannel="plaudern" chatPreview />);
+    await expect.poll(() => viewBox().top).toBe(box("header").bottom + 12);
+  });
+
+  it("ends above a settings page's unsaved changes", async () => {
+    watchingJonas();
+    useFloatingLive.setState({ corner: "bottom-right" });
+    await render(<Shell shownChannel={null} composer={null} saveBar />);
+    await expect.element(view()).toBeVisible();
+    expect(viewBox().bottom).toBe(box("save-bar").top - 12);
   });
 });
 

@@ -1,11 +1,12 @@
 //! The floating view (GEL-147) drawn in egui_kittest: off the call's page
 //! the watched Live stays in view, with the way back, the step between
-//! Lives, the corner and size, and "Ausblenden".
+//! Lives, the corner and size, and "Ausblenden"; and the smaller points of
+//! its design review (GEL-513).
 
 use std::sync::{Arc, Mutex};
 
 use egui::{Rect, pos2, vec2};
-use egui_kittest::kittest::{By, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use gelabber_call::{Call, CallState, VideoKey};
 use gelabber_client::State;
 use uuid::Uuid;
@@ -23,8 +24,9 @@ use crate::screens::voice::{quick, tile, window};
 use crate::toasts::Toasts;
 use crate::widgets::IconButton;
 
-const VIEW: &str = "Live in der schwebenden Ansicht";
-const BACK: &str = "Zurück zum Anruf";
+/// The end of the view's name, "Live von Jonas in der schwebenden Ansicht".
+const VIEW: &str = "in der schwebenden Ansicht";
+const BACK: &str = "Zurück zu Sofa";
 const PLACE: &str = "Position und Größe";
 const HIDE: &str = "Ausblenden";
 const SHOW: &str = "Bild einblenden";
@@ -74,6 +76,8 @@ struct Stage {
     /// What the call was asked for Jonas's Live once the page had drawn
     /// and the view had not yet, pass by pass.
     heard: Arc<Mutex<Vec<Request>>>,
+    /// The app's toasts the view raised, in order.
+    noticed: Arc<Mutex<Vec<String>>>,
     _config: TempConfig,
 }
 
@@ -90,11 +94,11 @@ impl Stage {
     }
 
     fn shown(&self) -> bool {
-        self.h.query_by_label(VIEW).is_some()
+        self.h.query(By::new().label_contains(VIEW)).is_some()
     }
 
     fn view(&self) -> Rect {
-        self.h.get_by_label(VIEW).rect()
+        self.h.get(By::new().label_contains(VIEW)).rect()
     }
 
     fn click(&mut self, label: &str) {
@@ -137,7 +141,8 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
     }));
     let went = Arc::new(Mutex::new(None));
     let heard = Arc::new(Mutex::new(Vec::new()));
-    let (drawn, sent, asked) = (scene.clone(), went.clone(), heard.clone());
+    let noticed = Arc::new(Mutex::new(Vec::new()));
+    let (drawn, sent, asked, notes) = (scene.clone(), went.clone(), heard.clone(), noticed.clone());
     let mut toasts = Toasts::default();
     let mut message_toasts = MessageToasts::default();
     let mut draft = String::new();
@@ -175,6 +180,10 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
                 scene.pinned,
                 page(),
             );
+            notes
+                .lock()
+                .unwrap()
+                .extend(app.toasts.texts().into_iter().map(str::to_owned));
         }
         // The call bar's stream sound, after the view as in the shell.
         let sound = Rect::from_min_size(pos2(1200.0, 756.0), vec2(32.0, 32.0));
@@ -197,6 +206,9 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
             *sent.lock().unwrap() = Some(path);
         }
     });
+    // Less motion: the view is where it goes at once, so a test can measure
+    // it; `the_view_comes_glides_and_leaves` turns it back on.
+    prefs::update(&h.ctx, |p| p.reduced_motion = true);
     h.run_steps(4);
     Stage {
         h,
@@ -204,6 +216,7 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         scene,
         went,
         heard,
+        noticed,
         _config: config,
     }
 }
@@ -735,10 +748,9 @@ fn the_bar_drags_the_view_into_another_corner() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-drag", call, &s);
     let start = stage.view();
-    // The bar between "Zurück zum Anruf" and the place button.
-    let back = stage.h.get_by_label(BACK).rect();
+    // The bar's free space before the place button, where its grip is.
     let moving = stage.h.get_by_label(PLACE).rect();
-    let grip = pos2((back.right() + moving.left()) / 2.0, back.center().y);
+    let grip = pos2(moving.left() - 12.0, moving.center().y);
     stage.h.hover_at(grip);
     stage.h.run_steps(2);
     stage.h.drag_at(grip);
@@ -802,4 +814,165 @@ fn a_live_in_its_own_window_does_not_float() {
     window::toggle(&stage.h.ctx, VideoKey::live(JONAS), "Jonas — Live");
     stage.set(|_| {});
     stage.h.get_by_label("Jonas — Live");
+}
+
+/// GEL-513: the view is named by whose Live it shows, and its way back by
+/// the call; the Live tag and the name are the bar's, not the picture's,
+/// and the picture offers the web's actions: no pin, no large view, no
+/// "Weitere Aktionen".
+#[test]
+fn the_bar_says_whose_live_and_which_call() {
+    let (call, s) = jonas_live();
+    let stage = stage("float-names", call, &s);
+    let view = stage
+        .h
+        .get_by_label("Live von Jonas in der schwebenden Ansicht")
+        .rect();
+    let back = stage.h.get_by_label("Zurück zu Sofa");
+    assert_eq!(back.accesskit_node().role(), egui::accesskit::Role::Button);
+    assert!(view.contains_rect(back.rect()));
+    for gone in [
+        "Zurück zum Anruf",
+        "Anheften",
+        "Vollbild",
+        "Weitere Aktionen",
+    ] {
+        assert!(stage.h.query_by_label(gone).is_none(), "{gone}");
+    }
+    stage.h.get_by_label("Nicht mehr zuschauen");
+    stage.h.get_by_label("Bildqualität");
+}
+
+/// A screen reader hears where the view went: the menu's corner and size,
+/// and a drop into another corner.
+#[test]
+fn the_view_says_where_it_went() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-said", call, &s);
+    let status = |stage: &Stage| {
+        stage
+            .h
+            .query(By::new().role(egui::accesskit::Role::Status))
+            .and_then(|n| n.accesskit_node().label())
+    };
+    assert_eq!(status(&stage), None, "nothing to say when it comes");
+    stage.pick("Unten links");
+    assert_eq!(status(&stage).as_deref(), Some("Verschoben: Unten links"));
+    stage.pick("Groß");
+    assert_eq!(status(&stage).as_deref(), Some("Größe: Groß"));
+}
+
+/// A Live that ends in the view says so in a toast; one the viewer hid or
+/// stopped watching says nothing, as it did not end in view.
+#[test]
+fn a_live_that_ends_in_the_view_says_so() {
+    let (call, s) = jonas_live();
+    let live = room(&call, &s);
+    let mut ended = call.clone();
+    ended.participants[1].live = None;
+    ended.participants[1].watching = false;
+    let over = room(&ended, &super::state());
+    let mut stage = stage("float-ended", call.clone(), &s);
+    stage.set(|scene| scene.room = over.clone());
+    assert!(!stage.shown());
+    assert_eq!(
+        *stage.noticed.lock().unwrap(),
+        ["Live von Jonas ist beendet"]
+    );
+
+    // Hidden first: its end is no news.
+    stage.noticed.lock().unwrap().clear();
+    stage.set(|scene| scene.room = live.clone());
+    stage.click(HIDE);
+    stage.set(|scene| scene.room = over.clone());
+    // Stopped watching: Jonas is still live.
+    stage.set(|scene| scene.room = live.clone());
+    let mut stopped = call.clone();
+    stopped.participants[1].watching = false;
+    stage.set(|scene| scene.room = room(&stopped, &s));
+    assert!(!stage.shown());
+    // Its end, a while later (`END_GRACE`).
+    stage.set(|_| {});
+    stage.set(|scene| scene.room = over);
+    assert!(stage.noticed.lock().unwrap().is_empty());
+}
+
+/// One pass `dt` seconds after the last (the harness steps 0.25 s).
+fn tick(stage: &mut Stage, dt: f64) {
+    let now = stage.h.ctx.input(|i| i.time);
+    stage.h.input_mut().time = Some(now + dt);
+    stage.h.step();
+}
+
+/// It comes in rising, glides to a new corner and leaves on "Ausblenden",
+/// over about 180 ms; under less motion it is there and gone at once.
+#[test]
+fn the_view_comes_glides_and_leaves() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-motion", call, &s);
+    prefs::update(&stage.h.ctx, |p| p.reduced_motion = false);
+    let target = stage.view();
+    stage.set(|scene| scene.on_call_page = true);
+    stage.scene.lock().unwrap().on_call_page = false;
+    tick(&mut stage, 0.01);
+    tick(&mut stage, 0.05);
+    let coming = stage.view();
+    assert!(
+        coming.top() > target.top(),
+        "{coming:?} rises to {target:?}"
+    );
+    tick(&mut stage, 0.2);
+    tick(&mut stage, 0.01);
+    assert_eq!(stage.view(), target);
+
+    stage.click(PLACE);
+    stage.h.get_by_label("Unten links").click();
+    tick(&mut stage, 0.01);
+    tick(&mut stage, 0.06);
+    tick(&mut stage, 0.01);
+    let gliding = stage.view();
+    tick(&mut stage, 0.2);
+    tick(&mut stage, 0.01);
+    let there = stage.view();
+    assert!(there.top() > target.top() + 100.0, "{there:?}");
+    assert!(
+        gliding.top() > target.top() && gliding.top() < there.top(),
+        "{gliding:?} on the way from {target:?} to {there:?}"
+    );
+
+    stage.h.get_by_label(HIDE).click();
+    tick(&mut stage, 0.01);
+    tick(&mut stage, 0.05);
+    assert!(stage.shown(), "it plays its way out first");
+    tick(&mut stage, 0.2);
+    tick(&mut stage, 0.01);
+    assert!(!stage.shown());
+    assert_eq!(floating::hidden(&stage.h.ctx), Some(JONAS));
+
+    // Less motion: at once.
+    prefs::update(&stage.h.ctx, |p| p.reduced_motion = true);
+    floating::show_again(&stage.h.ctx);
+    tick(&mut stage, 0.01);
+    tick(&mut stage, 0.01);
+    assert_eq!(stage.view(), there);
+    stage.h.get_by_label(HIDE).click();
+    tick(&mut stage, 0.01);
+    tick(&mut stage, 0.01);
+    assert!(!stage.shown());
+}
+
+/// The place menu takes the focus on its first item; it shows the ring
+/// only when the menu was opened from the keyboard, as the web's
+/// `:focus-visible` does, also after the keyboard was used before.
+#[test]
+fn the_place_menu_rings_its_first_item_only_from_the_keyboard() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-menu-ring", call, &s);
+    // Tab once, somewhere earlier.
+    stage.h.key_press(egui::Key::Tab);
+    stage.h.run_steps(2);
+    // Then the pointer opens the menu.
+    stage.click(PLACE);
+    assert!(stage.h.get_by_label("Oben links").is_focused());
+    assert!(!crate::widgets::keyboard_focus(&stage.h.ctx), "no ring");
 }

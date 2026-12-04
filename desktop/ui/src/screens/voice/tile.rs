@@ -1053,7 +1053,8 @@ pub fn picture(
             rect.min + vec2(inset, inset),
             vec2(label.width() + 12.0, label.height() + 4.0),
         );
-        // On the stage and in the floating view the caption has the badge.
+        // On the stage the caption has the badge, in the floating view
+        // its bar.
         if watchers.is_none() && !float {
             painter.rect_filled(badge, corner(theme.radius.xs), c.live);
             label.paint(&painter, badge.min + vec2(6.0, 2.0));
@@ -1096,10 +1097,10 @@ pub fn picture(
         }
     }
     // The name pill, bottom left; a Live's caption on the channel's stage.
-    if !kino_focus {
+    // The floating view's bar says whose Live it is.
+    if !kino_focus && !float {
         match watchers.filter(|_| live) {
             Some(count) => live_caption(ui, &painter, rect, pic, person, strip, Some(count)),
-            None if float && live => live_caption(ui, &painter, rect, pic, person, strip, None),
             None => name_pill(ui, &painter, rect, pic, person, strip, live),
         }
     }
@@ -1174,8 +1175,9 @@ pub fn picture(
     if !float {
         buttons.push((Icon::Expand, texts::tile_fullscreen(), false, 2));
     }
-    // "Weitere Aktionen": someone else's video, which can have a window.
-    if !pic.own && pic.key.is_some() {
+    // "Weitere Aktionen": someone else's video, which can have a window;
+    // the floating view offers the web's actions only.
+    if !pic.own && pic.key.is_some() && !float {
         buttons.push((Icon::More, texts::tile_more_actions(), false, 4));
     }
     let mut x = rect.right() - right;

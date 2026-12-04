@@ -82,6 +82,37 @@
   .gel-top-notices:has(.gel-offer, .gel-version__pill, .gel-connection__pill) {
     anchor-name: --lr-top-notices;
   }
+  /* A voice channel's stage keeps a new message of its closed chat in its
+     top left corner (chat.css): a view there starts under it. */
+  .app-shell .live-float-area[data-corner="top-left"] {
+    top: calc(
+      12px +
+        max(
+          anchor(--lr-unread bottom, var(--live-float-top)),
+          anchor(--lr-message-toasts bottom, var(--live-float-top)),
+          anchor(--lr-top-notices bottom, var(--live-float-top)),
+          anchor(--lr-voice-chat-preview bottom, var(--live-float-top))
+        )
+    );
+  }
+  .voice-chat-preview:has(*) {
+    anchor-name: --lr-voice-chat-preview;
+  }
+  /* A settings page's "unsaved changes" bar sticks to the bottom of the
+     page: a view in a bottom corner ends above it. */
+  .app-shell:has(.settings-save-bar.is-dirty)
+    .live-float-area[data-corner^="bottom"] {
+    bottom: calc(
+      12px +
+        max(
+          anchor(--lr-save-bar top, 0px),
+          calc(var(--live-float-toasts) + var(--live-float-floor))
+        )
+    );
+  }
+  .settings-save-bar.is-dirty {
+    anchor-name: --lr-save-bar;
+  }
 }
 @media (min-width: 1131px) {
   /* Beside the page, the member list is not the view's room. Narrower, it
@@ -113,7 +144,8 @@
   max-width: 100%;
   max-height: 100%;
   gap: 3px;
-  overflow: hidden;
+  /* Nothing clips here: the buttons' focus rings reach past the padding,
+     and the picture clips itself (viewer.css). */
   padding: 3px;
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-lg);
@@ -125,6 +157,16 @@
   /* A finger on the view moves it, not the page. */
   touch-action: none;
   user-select: none;
+  /* It comes in as the toasts do; a move to another corner or size glides
+     there (FloatingLive.tsx `useGlide`), "Ausblenden" plays it backwards.
+     Less motion stops all three (index.css). */
+  animation: live-float-in var(--lr-dur) var(--lr-ease-enter);
+}
+@keyframes live-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
 }
 .live-float-area[data-size="large"] .live-float {
   width: clamp(240px, calc(var(--lr-100vw) * 0.5), 640px);
@@ -140,15 +182,25 @@
   gap: 2px;
   min-width: 0;
 }
-.live-float-back {
-  /* In a box narrower than its words the end of the label goes, not the
-     icon. */
-  justify-content: flex-start;
+/* Whose Live it is, the strongest words in the bar; in a box narrower than
+   them the end of the name goes. */
+.live-float-who {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
   min-width: 0;
+  margin: 0 0 0 4px;
   overflow: hidden;
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+  font-weight: 600;
   white-space: nowrap;
 }
-.live-float-back-label {
+.live-float-who .lr-live-badge {
+  flex: none;
+  margin-right: 6px;
+}
+.live-float-name {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -160,10 +212,23 @@
   font: var(--lr-type-meta);
   font-variant-numeric: tabular-nums;
 }
+/* The bar's free space is the handle: a quiet mark of two rows of three
+   dots says it can be dragged. */
 .live-float-grip {
+  display: grid;
   flex: 1;
-  min-width: 12px;
+  place-items: center;
+  min-width: 16px;
   align-self: stretch;
+}
+.live-float-grip::before {
+  width: 12px;
+  height: 8px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 0 /
+    4px 4px;
+  color: var(--lr-muted);
+  content: "";
+  opacity: 0.7;
 }
 /* The picture gives way when the box is short; the bar keeps its height. */
 .live-float > .voice-video-tile {
@@ -171,25 +236,9 @@
   min-height: 0;
   border-radius: var(--lr-radius);
 }
-/* The caption and the actions of a small picture in the stage's row
-   (room.css `.is-strip`): the Live tag and the name in a corner, the
-   picture's own actions in the other bottom corner, away from the bar's
-   "Ausblenden". */
-.live-float .voice-video-caption {
-  inset: auto auto 6px 6px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  max-width: calc(100% - 12px);
-  padding: 1px 6px;
-  border-radius: var(--lr-radius-xs);
-  background: rgb(10 12 13 / 0.62);
-  color: #fff;
-  font: var(--lr-type-caps);
-  white-space: nowrap;
-  pointer-events: none;
-}
+/* The picture's own actions ("Bildqualität", "Nicht mehr zuschauen") as on
+   a small picture in the stage's row (room.css `.is-strip`), in its bottom
+   right corner, away from the bar's "Ausblenden". */
 .live-float .voice-video-actions {
   top: auto;
   right: 4px;
@@ -207,16 +256,7 @@
   display: none;
 }
 @media (pointer: coarse) {
-  /* Finger-sized buttons leave no room for the label: the icon says it,
-     the name is on the button. */
-  .live-float-back {
-    justify-content: center;
-    width: var(--lr-control-sm);
-    padding-inline: 0;
-  }
-  .live-float-back-label {
-    display: none;
-  }
+  /* Finger-sized buttons beside the step leave the name its room. */
   .live-float:has(.live-float-stepper) {
     min-width: min(100%, 300px);
   }

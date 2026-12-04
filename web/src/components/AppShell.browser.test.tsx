@@ -26,7 +26,7 @@ import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { AppShell } from "./AppShell.tsx";
 
 const view = () =>
-  page.getByRole("region", { name: "Live in der schwebenden Ansicht" });
+  page.getByRole("region", { name: /in der schwebenden Ansicht$/ });
 
 beforeAll(() => FloatingLivePart.preload());
 
@@ -87,7 +87,7 @@ describe("the app shell", () => {
     await expect.element(view()).toBeVisible();
 
     await userEvent.click(
-      view().getByRole("button", { name: "Zurück zum Anruf" }),
+      view().getByRole("button", { name: "Zurück zu Sofa" }),
     );
     await expect
       .poll(() => router.state.location.pathname)

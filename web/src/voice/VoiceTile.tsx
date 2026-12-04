@@ -67,8 +67,9 @@ type VoiceTileProps = {
   /** A press on the picture: Fokus's row brings it to the front. */
   onSelect?: () => void;
   /** False where a press on the picture leaves it (the floating view goes
-   * back to the call): a double click would start in a view that is gone. */
-  fullscreenOnDoubleClick?: boolean;
+   * back to the call): no "Vollbild", and no double click that would start
+   * in a view that is gone. */
+  fullscreen?: boolean;
   /** False where the name is written next to the tile already. */
   caption?: boolean;
   /** Someone else's Live in the call: whether it plays here, and its
@@ -128,7 +129,7 @@ export function StreamViewer(props: VoiceTileProps & { onClose: () => void }) {
         onExit={props.onClose}
         onTogglePin={undefined}
         onSelect={undefined}
-        fullscreenOnDoubleClick
+        fullscreen
       />
     </dialog>
   );
@@ -185,7 +186,7 @@ function VideoSurface({
   pinned = false,
   onTogglePin,
   onSelect,
-  fullscreenOnDoubleClick = true,
+  fullscreen: offersFullscreen = true,
   caption = true,
   sourceWatch,
   sourceAudioNotice,
@@ -433,7 +434,7 @@ function VideoSurface({
         onEmptied={playing.onEmptied}
         onEnded={playing.onEnded}
         onDoubleClick={
-          fullscreenOnDoubleClick
+          offersFullscreen
             ? () => (immersive ? exitFullscreen() : void enterFullscreen())
             : undefined
         }
@@ -562,15 +563,17 @@ function VideoSurface({
                 className="voice-video-action"
               />
             ) : null}
-            <IconButton
-              size="sm"
-              label={t("tile.fullscreen")}
-              title={t("tile.fullscreenTitle")}
-              data-fullscreen-toggle=""
-              icon={<ExpandIcon size={16} />}
-              onClick={() => void enterFullscreen()}
-              className="voice-video-action"
-            />
+            {offersFullscreen ? (
+              <IconButton
+                size="sm"
+                label={t("tile.fullscreen")}
+                title={t("tile.fullscreenTitle")}
+                data-fullscreen-toggle=""
+                icon={<ExpandIcon size={16} />}
+                onClick={() => void enterFullscreen()}
+                className="voice-video-action"
+              />
+            ) : null}
           </div>
         </>
       )}
