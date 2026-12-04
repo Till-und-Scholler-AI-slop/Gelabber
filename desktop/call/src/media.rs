@@ -64,16 +64,25 @@ pub(crate) struct Media {
 impl Media {
     /// The engine, made on first use: blocking, so off the UI thread.
     fn engine(&self) -> Result<core::Engine, core::Error> {
+        self.engine_made_by(|| {
+            core::Engine::new(if crate::fake_media() {
+                core::Audio::Dummy
+            } else {
+                core::Audio::Default
+            })
+        })
+    }
+
+    /// [`Self::engine`], made by `make` when there is none yet.
+    fn engine_made_by(
+        &self,
+        make: impl FnOnce() -> Result<core::Engine, core::Error>,
+    ) -> Result<core::Engine, core::Error> {
         let _making = self.making.lock();
         if let Some(engine) = self.engine.lock().clone() {
             return Ok(engine);
         }
-        let audio = if crate::fake_media() {
-            core::Audio::Dummy
-        } else {
-            core::Audio::Default
-        };
-        let made = core::Engine::new(audio)?;
+        let made = make()?;
         *self.engine.lock() = Some(made.clone());
         Ok(made)
     }
@@ -4202,6 +4211,22 @@ mod tests {
 
     fn offline() -> Call {
         Call::new(Client::new("http://127.0.0.1:9").expect("client"))
+    }
+
+    /// A join that found no audio device keeps no engine, so the next one
+    /// tries again (a sound server started meanwhile, GEL-505); a made
+    /// engine is kept.
+    #[test]
+    fn an_engine_that_could_not_start_is_tried_again() {
+        let media = Media::default();
+        let refused = media.engine_made_by(|| Err(core::Error::NoAudioDevice));
+        assert!(matches!(refused, Err(core::Error::NoAudioDevice)));
+        let made = media
+            .engine_made_by(|| core::Engine::new(core::Audio::Dummy))
+            .expect("the second try makes an engine");
+        drop(made);
+        let kept = media.engine_made_by(|| panic!("a made engine is kept"));
+        assert!(kept.is_ok());
     }
 
     /// A session as `join` leaves it, without its media connection.

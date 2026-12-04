@@ -1017,6 +1017,18 @@ impl Consumer {
 mod tests {
     use super::plane_len;
 
+    /// The core says "no audio device" with the header's text, which
+    /// [`super::last_error`] turns into [`super::Error::NoAudioDevice`].
+    #[test]
+    fn the_no_audio_device_error_is_the_headers() {
+        let header = include_str!("../../native/include/gelabber_media.h");
+        let define = format!(
+            "#define GM_ERROR_NO_AUDIO_DEVICE \"{}\"",
+            super::ffi::GM_ERROR_NO_AUDIO_DEVICE
+        );
+        assert!(header.contains(&define), "gelabber_media.h lacks {define}");
+    }
+
     #[test]
     fn plane_len_ends_at_the_last_row() {
         // 3 rows of 4 bytes at a stride of 8: the last row is not padded.

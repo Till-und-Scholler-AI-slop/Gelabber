@@ -29,7 +29,7 @@ fn in_child_without_audio(test: &str) -> bool {
     let module = module_path!()
         .split_once("::")
         .map_or(module_path!(), |(_, rest)| rest);
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
         .args(["--test-threads", "1"])
         .env(CHILD, "1")
@@ -43,12 +43,20 @@ fn in_child_without_audio(test: &str) -> bool {
         .env("PIPEWIRE_RUNTIME_DIR", &empty)
         .env("PIPEWIRE_REMOTE", "no-pipewire")
         .env("ALSA_CONFIG_PATH", "/dev/null")
-        .status()
+        .output()
         .expect("the test binary runs again");
     let _ = std::fs::remove_dir_all(&empty);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    eprintln!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
     assert!(
-        status.success(),
-        "joining without an audio device ended the test process: {status}"
+        out.status.success(),
+        "joining without an audio device ended the test process: {}",
+        out.status
+    );
+    // A renamed or moved test would match nothing and pass empty.
+    assert!(
+        stdout.contains("test result: ok. 1 passed"),
+        "the child ran no test named {test}"
     );
     false
 }
