@@ -10,6 +10,7 @@ use crate::{Locale, get};
 
 crate::strings! {
     title = "Einstellungen" | "Settings";
+    close_label = "Einstellungen schließen" | "Close settings";
 
     group_konto = "Konto" | "Account";
     group_app = "App" | "App";
