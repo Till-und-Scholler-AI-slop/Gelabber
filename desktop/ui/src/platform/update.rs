@@ -28,7 +28,7 @@ use serde::Deserialize;
 
 use crate::text::{Block, TextStyle};
 
-const REPOSITORY: &str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber";
+pub(crate) const REPOSITORY: &str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber";
 /// The native app's manifest; `latest.json` is the Tauri apps'.
 pub const MANIFEST: &str = "latest-native.json";
 /// `releases/latest` leaves pre-releases out, as for the Tauri app.

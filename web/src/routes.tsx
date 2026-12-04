@@ -42,6 +42,7 @@ import {
   settingsAreaAlias,
   settingsListFirst,
 } from "./pages/settingsAreas.ts";
+import { recordSettingsOrigin } from "./pages/settingsClose.ts";
 import {
   SettingsListPage,
   UserSettingsPage,
@@ -471,8 +472,10 @@ export const router = createRouter({
   defaultErrorComponent: RouteErrorPage,
 });
 
-// "/" reopens the server or DM the user was in last.
+// "/" reopens the server or DM the user was in last, and settings close to
+// the page they were opened from.
 router.subscribe("onResolved", ({ toLocation }) => {
+  recordSettingsOrigin(toLocation.pathname, toLocation.href);
   const userId = currentUserId();
   const place = placeFromPath(toLocation.pathname);
   if (userId && place) useLastPlace.getState().remember(userId, place);

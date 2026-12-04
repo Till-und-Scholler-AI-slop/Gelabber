@@ -10,6 +10,7 @@ import { validateDiscoverSearch } from "./discover/search.ts";
 import { feedbackKeys } from "./feedback/queries.ts";
 import { OPERATOR_PAGES } from "./operator/areas.ts";
 import { SETTINGS_AREAS } from "./pages/settingsAreas.ts";
+import { settingsOrigin } from "./pages/settingsClose.ts";
 import { router, signedInTarget, validateAuthSearch } from "./routes.tsx";
 import { queryClient, setQueryScope } from "./queryClient.ts";
 
@@ -283,6 +284,21 @@ describe("settings routes", () => {
     expect(thrown).toMatchObject({
       options: { params: { area: "darstellung" }, replace: true },
     });
+  });
+});
+
+describe("settings origin", () => {
+  it("records where settings were opened from", () => {
+    for (const path of ["/d/abc", "/settings/audio"])
+      router.emit({
+        type: "onResolved",
+        fromLocation: undefined,
+        toLocation: { pathname: path, href: path },
+        pathChanged: true,
+        hrefChanged: true,
+        hashChanged: false,
+      } as never);
+    expect(settingsOrigin()).toBe("/d/abc");
   });
 });
 
