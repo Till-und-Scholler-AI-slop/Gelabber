@@ -1423,12 +1423,28 @@ impl Client {
         self.sync_focus();
     }
 
+    /// The voice channel on the page whose chat is closed, if any: the page
+    /// then shows no conversation (GEL-510, `useViewedConversation` on the
+    /// web), so the account's other notifiers (`nf`) do not take that chat
+    /// as read here.
+    pub fn set_closed_voice_chat(&self, channel: Option<Uuid>) {
+        self.inner.local.lock().closed_chat = channel;
+        self.sync_focus();
+    }
+
+    /// What [`Self::set_closed_voice_chat`] last set.
+    pub fn closed_voice_chat(&self) -> Option<Uuid> {
+        self.inner.local.lock().closed_chat
+    }
+
     /// Hands the gateway the focus claim when it changed: in front, the
-    /// conversation shown, notifications on (GEL-125).
+    /// conversation shown, notifications on (GEL-125). A voice channel
+    /// whose chat is closed shows none (GEL-510).
     fn sync_focus(&self) {
-        let channel = self.with_state(|s| s.view.channel);
+        let shown = self.with_state(|s| s.view.channel);
         let claim = {
             let mut local = self.inner.local.lock();
+            let channel = shown.filter(|c| local.closed_chat != Some(*c));
             let claim = FocusClaim {
                 on: local.in_front,
                 channel,
@@ -3030,6 +3046,31 @@ mod tests {
             let h = s.channel_mut(dm);
             h.loaded = true;
         });
+    }
+
+    /// GEL-510: the page's voice channel with its chat closed is no
+    /// conversation in front, so the server pushes a mention there; open,
+    /// it is the one in front, as on the web (`useViewedConversation`).
+    #[test]
+    fn a_voice_channel_with_its_chat_closed_is_not_claimed_as_in_front() {
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let voice = Uuid::from_u128(7);
+        client.write(|s| {
+            s.view = View {
+                server: Some(Uuid::from_u128(6)),
+                channel: Some(voice),
+            }
+        });
+        let claimed = || client.inner.local.lock().claimed.and_then(|c| c.channel);
+        client.set_focused(true);
+        assert_eq!(claimed(), Some(voice));
+        client.set_closed_voice_chat(Some(voice));
+        assert_eq!(claimed(), None);
+        // Another channel's closed chat says nothing about this one.
+        client.set_closed_voice_chat(Some(Uuid::from_u128(8)));
+        assert_eq!(claimed(), Some(voice));
+        client.set_closed_voice_chat(None);
+        assert_eq!(claimed(), Some(voice));
     }
 
     /// The visible conversation's refetch failed: it is stale, so opening
