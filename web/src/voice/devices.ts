@@ -38,8 +38,19 @@ export function defaultDeviceName(
   return null;
 }
 
-/** What a device field offers: the system's choice first ("Standard –
- * Headset"), then each device once, and a saved one that is not listed
+/** Whether the browser lists exactly one device besides its own picks
+ * ("default", and "communications" on Windows): nothing else to choose.
+ * None at all is no microphone, not "no other" (as the desktop app). */
+export function onlyDevice(options: readonly DeviceOption[]): boolean {
+  return (
+    options.filter(
+      (option) => option.id !== DEFAULT_ID && option.id !== "communications",
+    ).length === 1
+  );
+}
+
+/** What a device field offers: the system's choice first ("Headset
+ * (Standard)"), then each device once, and a saved one that is not listed
  * under its own entry. */
 export function deviceChoices(
   options: readonly DeviceOption[],

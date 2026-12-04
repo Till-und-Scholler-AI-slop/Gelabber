@@ -114,7 +114,7 @@ fn without_a_microphone_the_bar_says_why_and_retries() {
     h.get_by_label("Kein Mikrofon").click();
     h.run_steps(6);
     h.get_by_label("Mikrofon nicht gefunden oder belegt.");
-    h.get_by_label("Mikrofon wählen …");
+    h.get_by_label("Mikrofon wählen");
     h.get_by_label("Erneut versuchen").click();
     h.run_steps(6);
     assert_eq!(call.microphone_retries(), 1);
@@ -558,7 +558,7 @@ fn the_call_bar_speaks_english() {
     h.get_by_label("No microphone").click();
     h.run_steps(6);
     h.get_by_label("Microphone not found or in use.");
-    h.get_by_label("Choose microphone…");
+    h.get_by_label("Choose microphone");
     h.get_by_label("Try again");
     call.set_state(in_sofa(MicStatus::Live));
     h.run_steps(6);
@@ -574,6 +574,166 @@ fn the_microphone_test_speaks_as_the_desktop_app() {
     h.run_steps(6);
     assert_eq!(h.query_all_by_label("WebRTC-Filter").count(), 1);
     assert!(h.query_by_label("Browserfilter").is_none());
+}
+
+/// GEL-515: a microphone that delivers nothing is said under the input
+/// level it explains, with the warning mark, while the line under the
+/// filters keeps saying which filter runs.
+#[test]
+fn the_microphone_test_says_silence_under_the_input_level() {
+    use crate::screens::voice::dialogs;
+    use gelabber_call::{MicTest, MicTestPhase};
+    let (client, call) = offline();
+    let mut h = harness(client, call.clone(), dialogs::show);
+    dialogs::open_mic_test(&h.ctx);
+    h.run_steps(4);
+    call.set_mic_test(MicTest {
+        phase: MicTestPhase::Active,
+        silent: true,
+        ..MicTest::default()
+    });
+    h.run_steps(4);
+    let silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
+    // Both say what they say as it comes; the one under the filters still
+    // names the filter that runs.
+    assert_eq!(
+        h.get_by_label(silent).accesskit_node().role(),
+        egui::accesskit::Role::Status
+    );
+    assert_eq!(
+        h.get_by_label("Desktop-App: RNNoise im nativen Kern")
+            .accesskit_node()
+            .role(),
+        egui::accesskit::Role::Status
+    );
+    let line = h.get_by_label(silent).rect();
+    let input = h.get_by_label("Eingangspegel").rect();
+    let processed = h.get_by_label("Nach dem Rauschfilter").rect();
+    assert!(
+        line.top() > input.bottom() && line.bottom() < processed.top(),
+        "under the input level: {line:?} between {input:?} and {processed:?}"
+    );
+    assert_eq!(h.query_all_by_label(silent).count(), 1, "said once");
+}
+
+/// GEL-515 (F21): "Mikrofon wählen" under "Kein Mikrofon" opens the
+/// microphone's settings at its arrow, as the silent microphone's notice
+/// does, not the settings page.
+#[test]
+fn choosing_a_microphone_without_one_opens_its_settings() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Unavailable));
+    let mut h = harness(client, call, bar);
+    h.run_steps(4);
+    assert!(h.query_by_label("Mikrofonverstärkung").is_none());
+    h.get_by_label("Kein Mikrofon").click();
+    h.run_steps(4);
+    h.get_by_label("Mikrofon wählen").click();
+    h.run_steps(6);
+    let gain = h.get_by_label("Mikrofonverstärkung").rect();
+    let arrow = h.get_by_label("Eingabeeinstellungen").rect();
+    assert!(gain.bottom() < arrow.top(), "{gain:?} {arrow:?}");
+    assert!(
+        h.query_by_label("Mikrofon nicht gefunden oder belegt.")
+            .is_none()
+    );
+}
+
+/// GEL-515 (F23): the system default names its device first.
+#[test]
+fn the_system_default_names_its_device_first() {
+    use gelabber_call::Device;
+    let device = |id: &str, label: &str| Device {
+        id: id.into(),
+        label: label.into(),
+    };
+    let named = quick::device_options(&[device("", "default: Headset"), device("hs", "Headset")]);
+    assert_eq!(named[0], (String::new(), "Headset (Systemstandard)".into()));
+    let unnamed = quick::device_options(&[device("hs", "Headset")]);
+    assert_eq!(unnamed[0].1, "Systemstandard");
+    let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    assert_eq!(
+        quick::device_options(&[device("", "default: Headset")])[0].1,
+        "Headset (system default)"
+    );
+}
+
+/// GEL-515 (F24): one microphone listed says that nothing else was found;
+/// two, or none listed yet, say nothing.
+#[test]
+fn one_microphone_says_no_other_was_found() {
+    use gelabber_call::Device;
+    let device = |id: &str, label: &str| Device {
+        id: id.into(),
+        label: label.into(),
+    };
+    let note = "Kein weiteres Mikrofon gefunden.";
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.devices.inputs = vec![device("", "default: Headset"), device("hs", "Headset")];
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), bar);
+    h.run_steps(4);
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    let select = h.get_by_label("Mikrofon").rect();
+    let said = h.get_by_label(note).rect();
+    assert!(
+        said.top() > select.top(),
+        "under the select: {said:?} {select:?}"
+    );
+
+    state.devices.inputs.push(device("cam", "Webcam"));
+    call.set_state(state.clone());
+    h.run_steps(4);
+    assert!(h.query_by_label(note).is_none(), "two to choose from");
+
+    state.devices.inputs.clear();
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label(note).is_none(), "not listed yet");
+}
+
+/// GEL-515 (F18, F19): the arrow whose settings are open keeps the
+/// hover's fill; the carets are the bar's full muted colour.
+#[test]
+fn the_open_arrow_shows_its_settings_are_open() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call, bar);
+    h.run_steps(4);
+    let theme = crate::theme::Theme::of(&h.ctx);
+    let mic = h.get_by_label("Eingabeeinstellungen").rect();
+    let headset = h.get_by_label("Ausgabeeinstellungen").rect();
+    // Beside the caret, inside the arrow's rounding.
+    let fill = |h: &mut H, arrow: Rect| {
+        let image = h.render().expect("render");
+        let px = image.get_pixel((arrow.left() + 4.0) as u32, arrow.center().y as u32);
+        px.0[..3] == theme.c.hover.to_array()[..3]
+    };
+    let muted_caret = |h: &mut H, arrow: Rect| {
+        let image = h.render().expect("render");
+        let mut found = false;
+        for x in arrow.left() as u32..arrow.right() as u32 {
+            for y in arrow.top() as u32..arrow.bottom() as u32 {
+                found |= image.get_pixel(x, y).0[..3] == theme.c.muted.to_array()[..3];
+            }
+        }
+        found
+    };
+    assert!(!fill(&mut h, mic));
+    assert!(
+        muted_caret(&mut h, mic),
+        "the caret in the full muted colour"
+    );
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    // The pointer away: only being open lights it now.
+    h.hover_at(pos2(10.0, 10.0));
+    h.run_steps(4);
+    assert!(fill(&mut h, mic), "the open one");
+    assert!(!fill(&mut h, headset), "not the other");
+    assert!(muted_caret(&mut h, headset));
 }
 
 /// The bar with the window's width, as the shell lays it out.
@@ -708,9 +868,9 @@ fn popovers_open_with_the_focus_where_the_web_puts_it() {
     h.run_steps(4);
     assert_eq!(focused(&h).as_deref(), Some("Erneut versuchen"));
     // Drawn again, the popover leaves the focus where it went.
-    h.get_by_label("Mikrofon wählen …").focus();
+    h.get_by_label("Mikrofon wählen").focus();
     h.run_steps(4);
-    assert_eq!(focused(&h).as_deref(), Some("Mikrofon wählen …"));
+    assert_eq!(focused(&h).as_deref(), Some("Mikrofon wählen"));
 }
 
 /// The sidebar column's right border runs on down between the user panel
@@ -1249,8 +1409,8 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
     h.run_steps(4);
     // Each arrow pairs with its button: 2px apart, as high, 24 wide.
     for (button, arrow) in [
-        ("Stummschalten", "Eingabe-Einstellungen"),
-        ("Taubschalten", "Ausgabe-Einstellungen"),
+        ("Stummschalten", "Eingabeeinstellungen"),
+        ("Taubschalten", "Ausgabeeinstellungen"),
     ] {
         let button = h.get_by_label(button).rect();
         let arrow = h.get_by_label(arrow).rect();
@@ -1260,9 +1420,9 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
     // Microphone, its arrow, headset, its arrow, then the camera.
     let lefts = [
         "Stummschalten",
-        "Eingabe-Einstellungen",
+        "Eingabeeinstellungen",
         "Taubschalten",
-        "Ausgabe-Einstellungen",
+        "Ausgabeeinstellungen",
         "Kamera",
     ]
     .map(|label| h.get_by_label(label).rect().left());
@@ -1272,7 +1432,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
 
     // The microphone's: device, level, gain, how it opens, noise filter
     // and its test.
-    h.get_by_label("Eingabe-Einstellungen").click();
+    h.get_by_label("Eingabeeinstellungen").click();
     h.run_steps(4);
     // The level under its caption, the meter named by it.
     assert_eq!(h.query_all_by_label(level).count(), 2);
@@ -1283,7 +1443,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
         "Sprachaktivierung",
         "Rauschfilter",
         "Mikrofon testen und vergleichen",
-        "Alle Audio-Einstellungen →",
+        "Alle Audioeinstellungen →",
     ] {
         h.get_by_label(field);
     }
@@ -1293,19 +1453,19 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
         assert!(h.query_by_label(other).is_none(), "{other}");
     }
     // The same arrow closes them.
-    h.get_by_label("Eingabe-Einstellungen").click();
+    h.get_by_label("Eingabeeinstellungen").click();
     h.run_steps(4);
     assert!(h.query_by_label(level).is_none());
 
     // The headset's: speaker and the call's volumes.
-    h.get_by_label("Ausgabe-Einstellungen").click();
+    h.get_by_label("Ausgabeeinstellungen").click();
     h.run_steps(4);
     for field in [
         "Lautsprecher",
         "Gespräche",
         "Live-Ton",
         "Live-Ton stummschalten",
-        "Alle Audio-Einstellungen →",
+        "Alle Audioeinstellungen →",
     ] {
         h.get_by_label(field);
     }
@@ -1320,7 +1480,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
     call.set_state(deaf);
     h.run_steps(4);
     h.get_by_label("Taubgeschaltet.");
-    h.get_by_label("Ausgabe-Einstellungen").click();
+    h.get_by_label("Ausgabeeinstellungen").click();
     h.run_steps(4);
     assert!(h.query_by_label("Gespräche").is_none());
 
@@ -1329,7 +1489,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
     h.run_steps(4);
     let problem = h.get_by_label("Kein Mikrofon").rect();
     assert_eq!(
-        h.get_by_label("Eingabe-Einstellungen").rect().left(),
+        h.get_by_label("Eingabeeinstellungen").rect().left(),
         problem.right() + 2.0
     );
 }
@@ -1343,7 +1503,7 @@ fn the_microphones_settings_lead_to_its_test() {
     call.set_state(in_sofa(MicStatus::Live));
     let mut h = harness(client, call, bar);
     h.run_steps(4);
-    h.get_by_label("Eingabe-Einstellungen").click();
+    h.get_by_label("Eingabeeinstellungen").click();
     h.run_steps(4);
     assert!(!dialogs::open(&h.ctx));
     h.get_by_label("Mikrofon testen und vergleichen").click();
@@ -1360,20 +1520,21 @@ fn the_call_settings_choose_the_noise_filter() {
     let mut h = harness(client, call.clone(), bar);
     h.run_steps(4);
     assert_eq!(prefs::get(&h.ctx).processing_mode, "enhanced");
-    h.get_by_label("Eingabe-Einstellungen").click();
+    h.get_by_label("Eingabeeinstellungen").click();
     h.run_steps(4);
     // The select under its label: 6px apart, 37 high.
     let label = h.get_by_label("Rauschfilter").rect();
     click_at(&mut h, pos2(label.center().x, label.bottom() + 6.0 + 18.0));
     h.run_steps(4);
-    for mode in [
-        "Verbesserte Sprache: Standard",
-        "Verbesserte Sprache: Stark",
-        "WebRTC-Filter",
-    ] {
+    // One name for the setting (GEL-515): the options say only which.
+    for mode in ["Stark", "WebRTC-Filter"] {
         h.get_by_label(mode);
     }
-    h.get_by_label("Original / Musik").click();
+    assert!(
+        h.query(egui_kittest::kittest::By::new().label_contains("Verbesserte Sprache"))
+            .is_none()
+    );
+    h.get_by_label("Aus (Original / Musik)").click();
     h.run_steps(4);
     assert_eq!(prefs::get(&h.ctx).processing_mode, "original");
     // The settings stay open for the next change.
@@ -1406,7 +1567,7 @@ fn the_call_settings_say_under_the_noise_filter_what_runs() {
     let mut h = harness(client, call.clone(), bar);
     prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
     h.run_steps(4);
-    h.get_by_label("Eingabe-Einstellungen").click();
+    h.get_by_label("Eingabeeinstellungen").click();
     h.run_steps(4);
     let select = h.get_by_label("Rauschfilter").rect();
     let line = h.get_by_label(cost).rect();
@@ -1422,7 +1583,7 @@ fn the_call_settings_say_under_the_noise_filter_what_runs() {
     assert_eq!(prefs::get(&h.ctx).processing_mode, "strong");
     // Still above the arrow that opened them.
     let field = h.get_by_label("Rauschfilter").rect();
-    let arrow = h.get_by_label("Eingabe-Einstellungen").rect();
+    let arrow = h.get_by_label("Eingabeeinstellungen").rect();
     assert!(field.bottom() < arrow.top(), "{field:?} {arrow:?}");
 
     // Without a microphone there is no capture to filter.
@@ -1502,7 +1663,7 @@ fn a_silent_microphone_is_said_in_the_bar_with_the_way_to_another() {
     assert!(h.query_by_label(level).is_none());
     h.get_by_label("Mikrofon wählen").click();
     h.run_steps(4);
-    let arrow = h.get_by_label("Eingabe-Einstellungen").rect();
+    let arrow = h.get_by_label("Eingabeeinstellungen").rect();
     let field = h.get_by_label("Rauschfilter").rect();
     assert!(
         field.bottom() < arrow.top() && field.right() <= arrow.right(),
@@ -1528,7 +1689,7 @@ fn a_silent_microphone_is_said_in_the_bar_with_the_way_to_another() {
     let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
     h.run_steps(4);
     h.get_by_label(
-        "Nobody can hear you: your microphone isn’t sending any sound. Check your headset’s mute switch or choose another one.",
+        "Nobody can hear you: your microphone isn’t picking up any sound. Check your headset’s mute switch or choose another one.",
     );
     h.get_by_label("Choose microphone");
     h.get_by_label("Input settings");

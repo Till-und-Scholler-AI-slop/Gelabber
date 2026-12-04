@@ -145,7 +145,7 @@ crate::strings! {
     media_input_test_microphone = "Mikrofon testen" | "Test microphone";
     media_input_gain = "Mikrofonverstärkung" | "Microphone gain";
     media_input_gain_hint = "100 % fügt keine Verstärkung hinzu." | "100% adds no gain.";
-    media_input_filter = "Filter" | "Filter";
+    media_input_filter = "Rauschfilter" | "Noise filter";
     media_output_title = "Ausgabe" | "Output";
     media_output_speaker = "Lautsprecher" | "Speaker";
     media_output_calls = "Gespräche" | "Calls";
@@ -171,7 +171,7 @@ crate::strings! {
     media_advanced_echo = "Echo" | "Echo";
     media_advanced_echo_hint = "Echo-Unterdrückung (AEC). Bei Lautsprechern empfohlen. Für Musik mit Kopfhörern kannst du sie ausschalten."
         | "Echo cancellation (AEC). Recommended with speakers. For music on headphones, you can turn it off.";
-    media_advanced_noise = "Rauschfilter" | "Noise filter";
+    media_advanced_noise = "Rauschunterdrückung" | "Noise suppression";
     media_advanced_noise_hint = "Rauschunterdrückung von WebRTC." | "WebRTC’s noise suppression.";
     media_advanced_auto_gain = "Auto-Gain" | "Auto gain";
     media_advanced_auto_gain_hint = "Auto-Gain von WebRTC. Gleicht leise und laute Mikrofone auf einen hörbaren Pegel an."
@@ -209,15 +209,15 @@ crate::strings! {
         | "The desktop app adapts the actual bitrate to the connection. The limit is a cap, not a fixed rate.";
     media_apply_note = "Änderungen gelten beim nächsten Start und werden, soweit unterstützt, auch auf laufende Streams angewendet."
         | "Changes apply from the next start and, where supported, to running streams too.";
-    media_mode_enhanced = "Verbesserte Sprache: Standard" | "Enhanced voice: Standard";
+    media_mode_enhanced = "Standard" | "Standard";
     media_mode_enhanced_hint = "Lokale Rauschunterdrückung (RNNoise)" | "Local noise suppression (RNNoise)";
-    media_mode_strong = "Verbesserte Sprache: Stark" | "Enhanced voice: Strong";
+    media_mode_strong = "Stark" | "Strong";
     media_mode_strong_hint = "Entfernt mehr Tippen und Klicken (DeepFilterNet3). Braucht mehr Rechenleistung, 10 ms mehr Verzögerung; Standard als Ersatz"
         | "Removes more typing and clicks (DeepFilterNet3). Needs more processing power, 10 ms more delay; Standard as a fallback";
     media_mode_browser = "WebRTC-Filter" | "WebRTC filters";
     media_mode_browser_hint = "Rauschunterdrückung und Auto-Gain von WebRTC"
         | "WebRTC’s noise suppression and auto gain";
-    media_mode_original = "Original / Musik" | "Original / music";
+    media_mode_original = "Aus (Original / Musik)" | "Off (original / music)";
     media_mode_original_hint = "Stereo sofern unterstützt, ohne Rauschfilter, Auto-Gain oder Sprechpausen-Erkennung"
         | "Stereo where supported, without noise filter, auto gain or silence detection";
     media_ptt_send = "Senden" | "Send";
@@ -253,8 +253,8 @@ crate::strings! {
         | "The microphone cannot be checked right now.";
     media_gate_ptt_off = "Bei Push-to-Talk entscheidet die Taste. Die Schwelle ist dann aus."
         | "With push to talk, the key decides. The threshold is off then.";
-    media_gate_original_off = "Bei „Original / Musik“ bleibt das Mikrofon unverarbeitet. Die Schwelle ist dann aus."
-        | "With “Original / music” the microphone stays unprocessed. The threshold is off then.";
+    media_gate_original_off = "Ohne Rauschfilter („Aus“) bleibt das Mikrofon unverarbeitet. Die Schwelle ist dann aus."
+        | "With the noise filter off the microphone stays unprocessed. The threshold is off then.";
     /// The key's place in the Hyprland bind line: `bind = , <Taste>, …`.
     media_ptt_hyprland_key = "Taste" | "key";
     media_ptt_global_in_call = "Im Gespräch hört die App die Taste auch, wenn ein anderes Fenster vorne ist."

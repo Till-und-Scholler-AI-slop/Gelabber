@@ -65,12 +65,37 @@ describe("the microphone test", () => {
 
     test.callbacks!.levels(levels(true));
     await expect.element(page.getByText(SILENT)).toBeVisible();
-
-    test.callbacks!.levels(levels(false));
+    // GEL-515: under the input level it explains, between it and the
+    // filtered one, with the warning mark; the line under the filters
+    // still says which one runs.
+    const said = page.getByText(SILENT).element().getBoundingClientRect();
+    const input = (
+      page
+        .getByText("Eingangspegel", { exact: true })
+        .element() as HTMLLabelElement
+    ).control!.getBoundingClientRect();
+    const filtered = page
+      .getByText("Nach dem Rauschfilter")
+      .element()
+      .getBoundingClientRect();
+    expect(said.top).toBeGreaterThan(input.bottom);
+    expect(said.bottom).toBeLessThan(filtered.top);
+    expect(
+      page.getByText(SILENT).element().parentElement?.querySelector("svg"),
+    ).not.toBeNull();
     await expect
       .element(page.getByText("Lokale Rauschunterdrückung aktiv"))
       .toBeVisible();
-    expect(page.getByText(SILENT).query()).toBeNull();
+    // Said from the place screen readers hear it from.
+    expect(
+      page.getByText(SILENT).element().closest('[role="status"]'),
+    ).not.toBeNull();
+
+    test.callbacks!.levels(levels(false));
+    await expect.element(page.getByText(SILENT)).not.toBeInTheDocument();
+    await expect
+      .element(page.getByText("Lokale Rauschunterdrückung aktiv"))
+      .toBeVisible();
   });
 
   // Design review F26: "wähle ein anderes" can be done where it is said.

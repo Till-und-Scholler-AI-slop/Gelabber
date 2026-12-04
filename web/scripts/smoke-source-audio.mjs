@@ -1039,10 +1039,7 @@ try {
     true,
   );
   await changeMic(
-    () =>
-      owner.page
-        .getByRole("radio", { name: /Verbesserte Sprache: Standard/ })
-        .check(),
+    () => owner.page.getByRole("radio", { name: /^Standard/ }).check(),
     true,
   );
   // Back to the voice room, past the settings' two pages.

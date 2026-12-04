@@ -48,6 +48,7 @@ import { sharesSourceAudio, useMediaSettings } from "../voice/settings.ts";
 import {
   callAnnouncement,
   dockNotices,
+  fromKeyboard,
   openCallSettings,
   type CallMoment,
 } from "../voice/callBar.ts";
@@ -221,7 +222,10 @@ export function SilentMicNotice() {
     <div role="status" className="voice-session-notice has-action">
       <WarningIcon size={15} />
       <span>{t("notice.micSilent")}</span>
-      <Button size="sm" onClick={() => openCallSettings("microphone")}>
+      <Button
+        size="sm"
+        onClick={(event) => openCallSettings("microphone", fromKeyboard(event))}
+      >
         {t("notice.chooseMic")}
       </Button>
       <IconButton

@@ -905,6 +905,13 @@ impl Call {
         self.inner.mic_test.lock().clone()
     }
 
+    /// Replaces the microphone test's state, as a running test would
+    /// (interface tests).
+    #[cfg(feature = "testing")]
+    pub fn set_mic_test(&self, test: MicTest) {
+        self.inner.set_mic_test(|t| *t = test);
+    }
+
     /// Starts the microphone test (`media_audio_monitor`): capture and
     /// processing without a call, the meters polled until [`Self::stop_mic_test`].
     pub fn start_mic_test(&self) {

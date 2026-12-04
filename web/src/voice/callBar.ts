@@ -12,12 +12,25 @@ import type { VoiceState } from "./session.ts";
  * microphone's or the headset's. */
 export type CallSettingsTarget = "microphone" | "speaker";
 
-export const useCallSettings = create<{ open: CallSettingsTarget | null }>(
-  () => ({ open: null }),
-);
+export const useCallSettings = create<{
+  open: CallSettingsTarget | null;
+  /** Opened from the keyboard: the first field takes the focus and shows
+   * its ring. Opened with the pointer the panel takes it, without a ring,
+   * as the desktop app's does (GEL-515). */
+  keyboard: boolean;
+}>(() => ({ open: null, keyboard: false }));
 
-export function openCallSettings(target: CallSettingsTarget | null): void {
-  useCallSettings.setState({ open: target });
+export function openCallSettings(
+  target: CallSettingsTarget | null,
+  keyboard = false,
+): void {
+  useCallSettings.setState({ open: target, keyboard });
+}
+
+/** Whether a click came from the keyboard (Enter or Space on a button),
+ * not a pointer. */
+export function fromKeyboard(event: { detail: number }): boolean {
+  return event.detail === 0;
 }
 
 export type NoticeContext = {

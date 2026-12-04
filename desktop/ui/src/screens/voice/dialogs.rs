@@ -117,14 +117,25 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
             // The native test only meters: nothing is recorded (no A/B clips).
             controls::paragraph(ui, texts::mic_test_local_only(), text::BODY, c.muted, width);
             ui.add_space(14.0);
-            for (label, value) in [
-                (texts::mic_test_input_level(), test.input),
-                (texts::mic_test_processed(), test.processed),
+            // A microphone that delivers nothing says so under the level it
+            // explains, as in a call; the line under the filters keeps
+            // saying which one runs (GEL-515).
+            let silent = matches!(test.phase, MicTestPhase::Active) && test.silent;
+            for (label, value, first) in [
+                (texts::mic_test_input_level(), test.input, true),
+                (texts::mic_test_processed(), test.processed, false),
             ] {
                 // Each meter sits close under its label (6px), apart from the next.
                 controls::paragraph(ui, label, text::BODY, c.text, width);
                 ui.add_space(6.0);
-                let _ = meter(ui, value, width);
+                // Named by its label, as the web's `<label for>` names it.
+                meter(ui, value, width)
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Meter, true, label));
+                if first && silent {
+                    ui.add_space(6.0);
+                    // Said as it comes, as the web's `role="status"`.
+                    super::quick::warning(ui, texts::mic_test_silent(), width, egui::Role::Status);
+                }
                 ui.add_space(14.0);
             }
             // The fieldset: its legend, then the modes in a wrapping row. In
@@ -220,8 +231,6 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                 MicTestPhase::Idle if stopped => texts::mic_test_stopped().to_owned(),
                 MicTestPhase::Idle => texts::mic_test_intro().into(),
                 MicTestPhase::Pending => texts::mic_test_starting().into(),
-                // A microphone that delivers nothing says so, as in a call.
-                MicTestPhase::Active if test.silent => texts::mic_test_silent().to_owned(),
                 MicTestPhase::Active => super::diagnostics::processing_text(
                     &p.processing_mode,
                     test.noise_filter,
@@ -230,7 +239,11 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                 ),
                 MicTestPhase::Error(text) => text.clone(),
             };
-            controls::paragraph(ui, &message, text::BODY, c.text, width);
+            // A status, as the web's `<p role="status">`: it says which
+            // filter runs and how the test goes.
+            let line = controls::paragraph(ui, &message, text::BODY, c.text, width);
+            let status = ui.interact(line, Id::unique("gelabber-mic-test-status"), Sense::hover());
+            crate::widgets::announce(&status, egui::Role::Status, &message);
             if test.clipping {
                 ui.add_space(14.0);
                 controls::paragraph(ui, texts::mic_test_clipping(), text::BODY, c.text, width);

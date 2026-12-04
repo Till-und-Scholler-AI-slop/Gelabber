@@ -14,3 +14,14 @@ function markAutofocus(element: HTMLElement | null) {
 export function dialogInitialFocus(on: boolean | undefined) {
   return on ? { autoFocus: true, ref: markAutofocus } : {};
 }
+
+function clearAutofocus(element: HTMLElement | null) {
+  element?.removeAttribute("autofocus");
+}
+
+/** As `dialogInitialFocus`, for a control whose turn can pass to another
+ * while it stays mounted (a popover opened again before it went): the
+ * attribute also goes when `on` does. */
+export function dialogFocusWhen(on: boolean) {
+  return { autoFocus: on, ref: on ? markAutofocus : clearAutofocus };
+}
