@@ -1228,6 +1228,9 @@ enum Place {
     Dm,
     Channel {
         channel: Option<String>,
+        /// The chat of a voice channel (GEL-211), named "Chat in Lounge" as
+        /// the pages and the desktop app do (GEL-511).
+        voice: bool,
         server: Option<String>,
     },
 }
@@ -1242,8 +1245,8 @@ async fn heading(
     let Some(server) = server else {
         return Ok((Place::Dm, format!("/d/{}", message.channel_id)));
     };
-    let names: Option<(Option<String>, String)> = sqlx::query_as(
-        "SELECT c.name, s.name FROM servers s
+    let names: Option<(Option<String>, Option<String>, String)> = sqlx::query_as(
+        "SELECT c.name, c.kind, s.name FROM servers s
          LEFT JOIN channels c ON c.id=$1 AND c.server_id=s.id
          WHERE s.id=$2",
     )
@@ -1251,13 +1254,14 @@ async fn heading(
     .bind(server)
     .fetch_optional(&state.db)
     .await?;
-    let (channel, server_name) = match names {
-        Some((channel, server)) => (channel, Some(server)),
-        None => (None, None),
+    let (channel, kind, server_name) = match names {
+        Some((channel, kind, server)) => (channel, kind, Some(server)),
+        None => (None, None, None),
     };
     Ok((
         Place::Channel {
             channel,
+            voice: kind.as_deref() == Some("voice"),
             server: server_name,
         },
         format!("/s/{server}/c/{}", message.channel_id),
@@ -1265,17 +1269,27 @@ async fn heading(
 }
 
 /// "Ada" for a DM, "Ada · #allgemein · Runde" for a server channel: two
-/// servers may each have an #allgemein (GEL-201). Each part is cut on its
-/// own ([`title_part`]).
+/// servers may each have an #allgemein (GEL-201). A voice channel's chat is
+/// "Ada · Chat in Lounge · Runde" (GEL-511), as the pages and the desktop
+/// app title it (`channelLabel` in web/src/messages/useMessageToasts.ts).
+/// Each part is cut on its own ([`title_part`]).
 fn title(locale: Locale, author: &str, place: &Place) -> String {
     let author = title_part(author);
     match place {
         Place::Dm => author,
-        Place::Channel { channel, server } => {
+        Place::Channel {
+            channel,
+            voice,
+            server,
+        } => {
             let channel = channel
                 .as_deref()
                 .unwrap_or_else(|| i18n::unnamed_channel(locale));
-            let channel = title_part(&format!("#{channel}"));
+            let channel = if *voice {
+                title_part(&i18n::voice_chat(locale, channel))
+            } else {
+                title_part(&format!("#{channel}"))
+            };
             match server {
                 Some(server) => format!("{author} · {channel} · {}", title_part(server)),
                 None => format!("{author} · {channel}"),
@@ -1484,6 +1498,7 @@ mod tests {
     fn each_part_of_a_title_is_cut_on_its_own() {
         let place = Place::Channel {
             channel: Some("ankündigungen-und-termine".into()),
+            voice: false,
             server: Some("Die Wohnzimmer-Runde am Sonntag".into()),
         };
         assert_eq!(
@@ -1496,6 +1511,33 @@ mod tests {
         );
         assert_eq!(title_part("Die Runde am Montag zu"), "Die Runde am Montag…");
         assert_eq!(title_part(&"x".repeat(20)), "x".repeat(20));
+    }
+
+    /// GEL-511: a voice channel's chat is named as the pages and the
+    /// desktop app name it, not like a text channel.
+    #[test]
+    fn a_voice_chats_message_names_the_chat() {
+        let lounge = |server: Option<&str>| Place::Channel {
+            channel: Some("Lounge".into()),
+            voice: true,
+            server: server.map(Into::into),
+        };
+        for locale in [Locale::De, Locale::En] {
+            assert_eq!(
+                title(locale, "Ada", &lounge(Some("Runde"))),
+                "Ada · Chat in Lounge · Runde"
+            );
+            assert_eq!(title(locale, "Ada", &lounge(None)), "Ada · Chat in Lounge");
+        }
+        let long = Place::Channel {
+            channel: Some("Wohnzimmer-Sofa".into()),
+            voice: true,
+            server: Some("Runde".into()),
+        };
+        assert_eq!(
+            title(Locale::En, "Ada", &long),
+            "Ada · Chat in Wohnzimmer-S… · Runde"
+        );
     }
 
     #[test]

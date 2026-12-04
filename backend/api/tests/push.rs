@@ -1940,7 +1940,8 @@ async fn voice(client: &mut Client, server: &str, name: &str) -> String {
 
 /// A voice channel's chat (GEL-211) pushes like a text channel: a message
 /// that names nobody at "all", a mention unless the channel is muted, and a
-/// tap leads to the voice channel's page.
+/// tap leads to the voice channel's page. Its title names the chat as the
+/// pages and the desktop app do (GEL-511).
 #[sqlx::test]
 async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let World {
@@ -1962,6 +1963,7 @@ async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let hit = next(&mut hits).await;
     assert_eq!(hit.headers["urgency"], "normal");
     let payload = browser.open(&hit);
+    assert_eq!(payload["title"], "Ada · Chat in Lounge · Chat");
     assert_eq!(payload["body"], "wer kommt dazu?");
     assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}"));
     assert_eq!(payload["channel"], lounge);
