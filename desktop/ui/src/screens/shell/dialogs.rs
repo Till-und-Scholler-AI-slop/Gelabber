@@ -1186,6 +1186,7 @@ fn new_message(
             icon: RowIcon::Avatar {
                 name: name.clone(),
                 url: avatar.clone(),
+                presence: None,
             },
             badge: gelabber_client::Badge::default(),
         })

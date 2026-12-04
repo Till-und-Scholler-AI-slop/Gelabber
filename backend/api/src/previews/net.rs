@@ -4,8 +4,9 @@
 //! resolves names only through [`Fetcher`]'s resolver, which refuses a name
 //! unless every address is public. That answer is the one connected to, so
 //! a second DNS answer cannot move the connection. Only ports 80 and 443,
-//! no cookies, no proxy, small bodies and short timeouts; a host that let a
-//! request time out is skipped for a while.
+//! no cookies, no proxy, small bodies (none at all for a video or audio
+//! file) and short timeouts; a host that let a request time out is skipped
+//! for a while.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -121,6 +122,9 @@ pub enum Kind {
     Html,
     Image,
     Json,
+    /// A message's link: a page, a picture or a video or audio file
+    /// (GEL-159). The answered type decides ([`class`]).
+    Link,
 }
 
 impl Kind {
@@ -129,14 +133,26 @@ impl Kind {
             Self::Html => "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
             Self::Image => "image/webp,image/png,image/jpeg;q=0.9",
             Self::Json => "application/json",
+            Self::Link => {
+                "text/html,application/xhtml+xml;q=0.9,image/*;q=0.8,video/*;q=0.8,audio/*;q=0.8,*/*;q=0.1"
+            }
         }
     }
 
-    fn max_bytes(self) -> usize {
+    /// How much of the body is read: the limit and whether a longer body
+    /// is cut (a page: only its head matters) instead of refused. `None`:
+    /// not a byte, for a video or audio file, which a preview never
+    /// downloads and whose body may not end within the request's time.
+    fn body(self, content_type: &str) -> Option<(usize, bool)> {
         match self {
-            Self::Html => HTML_MAX_BYTES,
-            Self::Image => IMAGE_MAX_BYTES,
-            Self::Json => JSON_MAX_BYTES,
+            Self::Html => Some((HTML_MAX_BYTES, true)),
+            Self::Image => Some((IMAGE_MAX_BYTES, false)),
+            Self::Json => Some((JSON_MAX_BYTES, false)),
+            Self::Link => match class(content_type)? {
+                Class::Page => Some((HTML_MAX_BYTES, true)),
+                Class::Image => Some((IMAGE_MAX_BYTES, false)),
+                Class::Video | Class::Audio => None,
+            },
         }
     }
 
@@ -145,8 +161,31 @@ impl Kind {
             Self::Html => matches!(content_type, "text/html" | "application/xhtml+xml"),
             Self::Image => matches!(content_type, "image/png" | "image/jpeg" | "image/webp"),
             Self::Json => content_type == "application/json" || content_type.ends_with("+json"),
+            Self::Link => class(content_type).is_some(),
         }
     }
+}
+
+/// What a link's answer is to a preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    Page,
+    Image,
+    Video,
+    Audio,
+}
+
+/// What a lowercase media type without parameters is to a preview; `None`
+/// for everything else (a PDF, SVG, a download), which gets no preview.
+/// For a picture the bytes must then prove the type.
+pub fn class(content_type: &str) -> Option<Class> {
+    Some(match content_type {
+        "text/html" | "application/xhtml+xml" => Class::Page,
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif" => Class::Image,
+        "video/mp4" | "video/webm" => Class::Video,
+        "audio/mpeg" | "audio/ogg" | "audio/mp4" | "audio/x-m4a" => Class::Audio,
+        _ => return None,
+    })
 }
 
 #[derive(Debug)]
@@ -262,8 +301,16 @@ impl Fetcher {
             if !kind.allows(&content_type) {
                 return Err(FetchError::ContentType);
             }
-            let max = kind.max_bytes();
-            if kind != Kind::Html
+            let Some((max, cut)) = kind.body(&content_type) else {
+                // Dropping the response closes the connection unread.
+                return Ok(Fetched {
+                    url,
+                    content_type,
+                    charset,
+                    body: Vec::new(),
+                });
+            };
+            if !cut
                 && response
                     .content_length()
                     .is_some_and(|len| len > max as u64)
@@ -278,7 +325,7 @@ impl Fetcher {
             {
                 body.extend_from_slice(&chunk);
                 if body.len() > max {
-                    if kind == Kind::Html {
+                    if cut {
                         body.truncate(max);
                         break;
                     }

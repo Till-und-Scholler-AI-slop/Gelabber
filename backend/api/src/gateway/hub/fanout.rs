@@ -52,7 +52,7 @@ impl ConnTable {
         }
     }
 
-    pub(super) async fn resync_sockets(&self) {
+    pub(in crate::gateway) async fn resync_sockets(&self) {
         let mut sockets = self.inner.sockets.write().await;
         for socket in sockets.values_mut() {
             socket.catching_up.clear();
