@@ -95,6 +95,12 @@ pub struct Prefs {
     pub message_sound: bool,
     /// The cue also for the conversation being read (GEL-201).
     pub open_conversation_sound: bool,
+    /// The window's title, the taskbar and the tray also mark unread
+    /// messages that nothing counts (GEL-204, the web's `unreadDot`).
+    pub unread_dot: bool,
+    /// The taskbar button flashes for a direct message (GEL-204). Only this
+    /// app has it: a browser tab cannot.
+    pub taskbar_flash: bool,
     /// `activity` or `ptt`.
     pub voice_input: String,
     pub ptt_key: String,
@@ -158,6 +164,8 @@ impl Default for Prefs {
             desktop_notify: true,
             message_sound: true,
             open_conversation_sound: false,
+            unread_dot: true,
+            taskbar_flash: true,
             voice_input: "activity".into(),
             ptt_key: String::new(),
             ptt_key_label: String::new(),
@@ -229,6 +237,8 @@ impl Prefs {
             desktop_notify: b("desktopNotify", d.desktop_notify),
             message_sound: b("messageSound", d.message_sound),
             open_conversation_sound: b("openConversationSound", d.open_conversation_sound),
+            unread_dot: b("unreadDot", d.unread_dot),
+            taskbar_flash: b("taskbarFlash", d.taskbar_flash),
             voice_input: if s("voiceInput", "activity") == "ptt" {
                 "ptt".into()
             } else {
@@ -293,6 +303,8 @@ impl Prefs {
         put("desktopNotify", json!(self.desktop_notify));
         put("messageSound", json!(self.message_sound));
         put("openConversationSound", json!(self.open_conversation_sound));
+        put("unreadDot", json!(self.unread_dot));
+        put("taskbarFlash", json!(self.taskbar_flash));
         put("voiceInput", json!(self.voice_input));
         put("pttKey", json!(self.ptt_key));
         put("pttKeyLabel", json!(self.ptt_key_label));
@@ -478,6 +490,25 @@ mod tests {
         assert_eq!(partial.live_float_corner, "top-right");
         assert_eq!(partial.live_float_size, "small");
         assert!(partial.voice_chat_preview);
+    }
+
+    /// GEL-204: what an older version stored says nothing about the two
+    /// switches, which are on; each is kept on its own once it is off.
+    #[test]
+    fn the_unread_dot_and_the_taskbar_flash_are_on_until_switched_off() {
+        let kept = |stored: Value| {
+            let v = Prefs::from_json(&stored).to_json();
+            (v["unreadDot"].clone(), v["taskbarFlash"].clone())
+        };
+        assert_eq!(kept(json!({})), (json!(true), json!(true)));
+        assert_eq!(
+            kept(json!({"unreadDot": false})),
+            (json!(false), json!(true))
+        );
+        assert_eq!(
+            kept(json!({"taskbarFlash": false})),
+            (json!(true), json!(false))
+        );
     }
 
     /// GEL-492: a device whose name the media core of v0.14 cut inside a

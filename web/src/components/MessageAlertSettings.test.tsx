@@ -12,6 +12,7 @@ const page = vi.hoisted(() => ({
     desktopNotify: false,
     messageSound: true,
     openConversationSound: false,
+    unreadDot: true,
     patch: () => {},
   },
 }));
@@ -45,6 +46,7 @@ beforeEach(() => {
     desktopNotify: false,
     messageSound: true,
     openConversationSound: false,
+    unreadDot: true,
   });
 });
 
@@ -110,6 +112,14 @@ describe("message alert settings", () => {
     const off = control(render("default"), "open-conversation-sound");
     expect(off).toContain("checked");
     expect(off).toContain("disabled");
+  });
+
+  it("shows whether unread messages get a dot (GEL-204)", () => {
+    const html = render("default");
+    expect(control(html, "unread-dot")).toContain("checked");
+    expect(html).toContain("Punkt für ungelesene Nachrichten anzeigen");
+    page.settings.unreadDot = false;
+    expect(control(render("default"), "unread-dot")).not.toContain("checked");
   });
 
   // GEL-201 design pass: a phone plays no cue of its own for a

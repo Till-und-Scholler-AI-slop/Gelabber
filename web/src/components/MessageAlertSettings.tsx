@@ -90,6 +90,16 @@ export function MessageAlertSettings() {
           settings.patch({ openConversationSound: event.target.checked })
         }
       />
+      <Switch
+        id="unread-dot"
+        className="settings-row"
+        label={t("alerts.unreadDot")}
+        description={t("alerts.unreadDotHint")}
+        checked={settings.unreadDot}
+        onChange={(event) =>
+          settings.patch({ unreadDot: event.target.checked })
+        }
+      />
     </SettingsGroup>
   );
 }
