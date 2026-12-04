@@ -108,7 +108,10 @@ GM_API char* gm_video_codecs(void);
 
 /* Engine: libwebrtc threads, PeerConnectionFactory, audio device module and
  * codec factories. One per process is enough.
- * options_json: {"audio":"default|dummy"} (dummy = no audio devices, for tests). */
+ * options_json: {"audio":"default|dummy"} (dummy = no audio devices, for tests).
+ * Null with gm_last_error() GM_ERROR_NO_AUDIO_DEVICE when the platform's
+ * audio device module cannot start (no sound server or card). */
+#define GM_ERROR_NO_AUDIO_DEVICE "no audio device could be opened"
 GM_API gm_engine* gm_engine_new(const char* options_json);
 GM_API void gm_engine_free(gm_engine* engine);
 

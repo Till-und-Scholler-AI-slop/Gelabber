@@ -49,7 +49,12 @@ const QUALITY_PERIOD: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(crate) struct Media {
-    engine: OnceLock<Result<core::Engine, String>>,
+    /// Made on the first join that needs it; a failure is not kept, so a
+    /// later join tries again (a sound server started meanwhile, GEL-505).
+    engine: Mutex<Option<core::Engine>>,
+    /// Held while an engine is made, so two threads make no two engines;
+    /// `engine` itself is only held for a look.
+    making: Mutex<()>,
     session: Mutex<Option<Arc<Session>>>,
     /// AV1 decodes smoothly here; asked once (it scans GStreamer).
     av1_decoding: OnceLock<bool>,
@@ -58,17 +63,19 @@ pub(crate) struct Media {
 
 impl Media {
     /// The engine, made on first use: blocking, so off the UI thread.
-    fn engine(&self) -> Result<core::Engine, String> {
-        self.engine
-            .get_or_init(|| {
-                let audio = if crate::fake_media() {
-                    core::Audio::Dummy
-                } else {
-                    core::Audio::Default
-                };
-                core::Engine::new(audio).map_err(|e| e.to_string())
-            })
-            .clone()
+    fn engine(&self) -> Result<core::Engine, core::Error> {
+        let _making = self.making.lock();
+        if let Some(engine) = self.engine.lock().clone() {
+            return Ok(engine);
+        }
+        let audio = if crate::fake_media() {
+            core::Audio::Dummy
+        } else {
+            core::Audio::Default
+        };
+        let made = core::Engine::new(audio)?;
+        *self.engine.lock() = Some(made.clone());
+        Ok(made)
     }
 
     fn codecs(&self) -> (bool, logic::HardwareVideo) {
@@ -653,7 +660,7 @@ pub(crate) fn stop_mic_test(inner: &Arc<Inner>) {
     spawn(inner, async move {
         let _ = blocking(move || {
             let inner = call.upgrade()?;
-            let engine = inner.media.engine.get()?.as_ref().ok()?.clone();
+            let engine = inner.media.engine.lock().clone()?;
             engine.monitor_audio(None).ok()
         })
         .await;
@@ -695,12 +702,7 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
             if previous.output != next.output {
                 options["output"] = next.output.clone().into();
             }
-            let engine = inner
-                .media
-                .engine
-                .get()
-                .and_then(|e| e.as_ref().ok())
-                .cloned();
+            let engine = inner.media.engine.lock().clone();
             if let Some(engine) = engine {
                 let input = (previous.input != next.input && !crate::fake_media())
                     .then(|| next.input.clone());
@@ -929,12 +931,7 @@ impl Session {
     }
 
     fn engine(&self) -> Option<core::Engine> {
-        self.inner()?
-            .media
-            .engine
-            .get()
-            .and_then(|e| e.as_ref().ok())
-            .cloned()
+        self.inner()?.media.engine.lock().clone()
     }
 
     /// Ends the session: closes the seat and every capture.
@@ -978,7 +975,11 @@ impl Session {
             Some(Ok(engine)) => engine,
             Some(Err(e)) => {
                 tracing::warn!("media engine: {e}");
-                self.give_up(Leave::Refused(logic::engine_failed(&e)));
+                let message = match e {
+                    core::Error::NoAudioDevice => logic::no_audio_device().to_owned(),
+                    e => logic::engine_failed(&e.to_string()),
+                };
+                self.give_up(Leave::Refused(message));
                 return;
             }
             None => return,

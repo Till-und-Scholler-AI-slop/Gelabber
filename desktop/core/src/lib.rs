@@ -29,6 +29,11 @@ pub enum Error {
     Native(String),
     #[error("invalid argument: {0}")]
     Invalid(&'static str),
+    /// The platform's audio device module could not start: no sound
+    /// server or card (GEL-505). Only from [`Engine::new`] with
+    /// [`Audio::Default`].
+    #[error("no audio device could be opened")]
+    NoAudioDevice,
     #[error("native media core ABI {found}, expected {expected}")]
     Abi { found: u32, expected: u32 },
     /// The transport is in another call (a produce or consume waiting on
@@ -50,6 +55,9 @@ fn last_error() -> Error {
             CStr::from_ptr(ptr).to_string_lossy().into_owned()
         }
     };
+    if message == ffi::GM_ERROR_NO_AUDIO_DEVICE {
+        return Error::NoAudioDevice;
+    }
     Error::Native(message)
 }
 
