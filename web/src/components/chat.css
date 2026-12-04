@@ -386,6 +386,12 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   line-height: 1.5;
   color: color-mix(in srgb, var(--lr-text) 90%, var(--lr-muted));
 }
+/* A message of only emoji (GEL-177): twice the text size, in the chat's
+   rows only (the community overview keeps text size). */
+.lr-message-text .lr-md-jumbo {
+  font-size: 29px;
+  line-height: 1.25;
+}
 .lr-message-edited {
   margin-left: 4px;
   font-size: 11px;
@@ -872,6 +878,18 @@ video.lr-preview-media {
 .lr-message-action[aria-expanded="true"] {
   background: var(--lr-hover);
   color: var(--lr-text);
+}
+/* Quick reactions lead the bar (GEL-177). */
+.lr-message-quick {
+  font-size: 16px;
+  line-height: 1;
+}
+.lr-message-quick.is-mine {
+  background: var(--lr-selected);
+}
+/* "Löschen" while Shift is held on an own message (GEL-177). */
+.lr-message-action.is-danger {
+  color: var(--lr-danger);
 }
 @media (pointer: coarse) {
   /* Fingers hold the message instead and get the action sheet, so a tap no

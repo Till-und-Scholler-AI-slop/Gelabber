@@ -27,7 +27,6 @@ const ROW_PAD: f32 = 5.0 + 5.0;
 const DRAFT_MIN: f32 = 34.0;
 /// The draft's limit on phones (chat.css), the least it is beside a mouse.
 const DRAFT_MIN_CAP: f32 = 160.0;
-const SUGGESTION: f32 = 33.0;
 
 #[derive(Default)]
 pub struct ComposerState {
@@ -260,10 +259,7 @@ pub fn height(
     if !state.files.is_empty() {
         field += 10.0 + chips_height(state.chip_rows);
     }
-    let n = suggestions_for(state, input).len();
-    if n > 0 {
-        field += (8.0 + n as f32 * SUGGESTION).min(240.0) + 1.0;
-    }
+    field += mentions::list_height(suggestions_for(state, input).len());
     let mut h = field + 14.0;
     if input.unsent > 0 {
         h += 8.0 + 30.0;
@@ -748,73 +744,20 @@ pub fn show(
     // Mention suggestions, inside the field above the row.
     let list = suggestions_for(state, input);
     if !list.is_empty() {
-        let list_h = (8.0 + list.len() as f32 * SUGGESTION).min(240.0);
-        let current = state.active.min(list.len() - 1);
-        let mut pick = None;
-        for (i, s) in list.iter().enumerate() {
-            let r = Rect::from_min_size(
-                pos2(field.left() + 5.0, fy + 4.0 + i as f32 * SUGGESTION),
-                vec2(field.width() - 10.0, SUGGESTION),
-            );
-            let resp = ui.interact(r, edit_id.with(("mention", i)), Sense::click());
-            if resp.hovered() {
-                state.active = i;
-            }
-            if i == current {
-                ui.painter().rect_filled(r, corner(5.0), c.hover);
-            }
-            let style = TextStyle::new(14.0, 400.0, 1.5);
-            let label = Block::single(ui, &format!("@{}", s.word()), style, c.text);
-            label.paint(ui.painter(), pos2(r.left() + 10.0, r.top() + 6.0));
-            let note = match s {
-                Suggestion::Everyone => Some(texts::mention_everyone()),
-                Suggestion::Here => Some(texts::mention_here()),
-                Suggestion::User(_) => None,
-            };
-            if let Some(note) = note {
-                Block::single(ui, note, TextStyle::new(12.0, 400.0, 1.5), c.muted).paint(
-                    ui.painter(),
-                    pos2(r.left() + 10.0 + label.width() + 8.0, r.top() + 6.0 + 2.0),
-                );
-            }
-            if resp.clicked() {
-                pick = Some(s.clone());
-            }
-        }
-        fy += list_h;
-        crate::widgets::rule_h(
-            ui.painter(),
-            c.border,
-            field.left() + 1.0..=field.right() - 1.0,
-            fy,
+        let list_h = mentions::list_height(list.len());
+        // Inside the field's 1px border. Keys belong to the list while it
+        // is open.
+        let rect = Rect::from_min_size(
+            pos2(field.left() + 1.0, fy),
+            vec2(field.width() - 2.0, list_h),
         );
-        fy += 1.0;
-        // Keys belong to the list while it is open.
-        if had_focus {
-            let (down, up, enter, esc) = ui.input_mut(|i| {
-                (
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                    super::consume_plain(i, egui::Key::Enter)
-                        || i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
-                )
-            });
-            if down {
-                state.active = (current + 1) % list.len();
-            }
-            if up {
-                state.active = (current + list.len() - 1) % list.len();
-            }
-            if enter {
-                pick = Some(list[current].clone());
-            }
-            if esc {
-                state.dismissed = state.mention();
-                state.focus = true;
-            }
+        let took = mentions::show_list(ui, rect, edit_id, &list, &mut state.active, had_focus);
+        fy += list_h;
+        if took.dismissed {
+            state.dismissed = state.mention();
+            state.focus = true;
         }
-        if let Some(s) = pick
+        if let Some(s) = took.pick
             && let Some((start, query)) = state.mention()
         {
             let (text, caret) = mentions::insert_mention(&state.draft, start, &query, &s);
@@ -1794,6 +1737,27 @@ mod tests {
     fn typed(harness: &mut egui_kittest::Harness<'_>, text: &str) {
         harness.event(egui::Event::Text(text.into()));
         harness.run_steps(2);
+    }
+
+    /// Enter in the `@…` list picks, and does not send.
+    #[test]
+    fn a_typed_mention_is_picked_from_the_list() {
+        let members = [(1, "Tom"), (2, "Lena")].map(|(id, name)| Member {
+            id: Uuid::from_u128(id),
+            name: name.into(),
+        });
+        let state = std::cell::RefCell::new(ComposerState {
+            focus: true,
+            ..ComposerState::default()
+        });
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &members, 400.0, &covered, &sent);
+        harness.run_steps(3);
+        typed(&mut harness, "@to");
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(state.borrow().draft, "@Tom ");
+        assert_eq!(state.borrow().picked.get("Tom"), Some(&Uuid::from_u128(1)));
+        assert!(sent.borrow().is_empty());
     }
 
     /// GEL-143: Enter inside a ``` block that is still open breaks the

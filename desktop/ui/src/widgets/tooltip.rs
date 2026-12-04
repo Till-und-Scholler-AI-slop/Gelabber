@@ -95,6 +95,13 @@ impl<'a> Tooltip<'a> {
         }
     }
 
+    /// Forgets since when the widget `id` was hovered, for a widget that
+    /// is only there while the pointer is on it and so never reports that
+    /// the pointer left.
+    pub fn forget(ctx: &egui::Context, id: egui::Id) {
+        ctx.data_mut(|d| d.remove::<f64>(id.with("gelabber-tip")));
+    }
+
     /// Shows the tooltip for `response` once it has been hovered for 200ms.
     pub fn on_hover(self, response: &Response, side: Side) {
         let ctx = &response.ctx;

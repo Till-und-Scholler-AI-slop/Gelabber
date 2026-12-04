@@ -732,7 +732,7 @@ mod tests {
         press(&mut h, egui::Key::ArrowRight);
         assert_eq!(on(&h), "Link https://example.com/a");
         press(&mut h, egui::Key::ArrowRight);
-        assert_eq!(on(&h), "Button Reaktion hinzufügen");
+        assert_eq!(on(&h), "Button Mit 👍 reagieren");
         press(&mut h, egui::Key::ArrowLeft);
         assert_eq!(on(&h), "Link https://example.com/a");
         press(&mut h, egui::Key::ArrowLeft);
@@ -806,7 +806,7 @@ mod tests {
         let (_config, _api, mut h) = open("list-edit-esc", vec![mine]);
         into_list(&mut h);
         assert_eq!(on(&h), "Kommt ihr heute?");
-        for _ in 0..3 {
+        for _ in 0..6 {
             press(&mut h, egui::Key::ArrowRight);
         }
         assert_eq!(on(&h), "Button Nachricht bearbeiten");
@@ -1009,7 +1009,7 @@ mod tests {
             into_list(&mut h);
             press(&mut h, egui::Key::Home);
             assert_eq!(on(&h), "Kommt ihr heute?");
-            for _ in 0..3 {
+            for _ in 0..6 {
                 press(&mut h, egui::Key::ArrowRight);
             }
             assert_eq!(on(&h), "Button Nachricht bearbeiten");
@@ -1017,6 +1017,8 @@ mod tests {
             wait_for_label(&mut h, "Speichern");
             h.run_steps(3);
             assert!(on(&h).starts_with("MultilineTextInput"), "{}", on(&h));
+            tab(&mut h);
+            assert_eq!(on(&h), "Button Emoji einfügen");
             tab(&mut h);
             assert_eq!(on(&h), "Button Abbrechen");
             tab(&mut h);

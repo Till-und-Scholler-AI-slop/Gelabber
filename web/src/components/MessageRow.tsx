@@ -18,8 +18,14 @@ import {
   type Ref,
 } from "react";
 import { MessageContent } from "../messages/MessageContent.tsx";
+import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
-import { setEditDraft, useEditDraft } from "./editDrafts.ts";
+import {
+  setEditDraft,
+  takeEditFocus,
+  useEditDraft,
+  useEditDrafts,
+} from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
@@ -31,14 +37,18 @@ import { hidesLinkText } from "../messages/previews.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { ReactionBar } from "./ReactionBar.tsx";
+import { recordEmojiUse } from "../messages/emojiUsage.ts";
+import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
 import { useReaction } from "./useReaction.ts";
+import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
 import {
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
   ReplyIcon,
+  SmileIcon,
+  TrashIcon,
   WarningIcon,
 } from "./Icons.tsx";
 import {
@@ -46,6 +56,7 @@ import {
   type MessageActions,
 } from "./MessageActionSheet.tsx";
 import { longPressGesture, swallowNextClick } from "./longPress.ts";
+import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
 import { copyText } from "../servers/clipboard.ts";
@@ -166,7 +177,10 @@ function MessageRowContent({
   /** Whether the editor takes focus when it opens: not when the row comes
    *  back into view with its edit still open. */
   const [editFocus, setEditFocus] = useState(false);
+  /** The same, asked for from outside the row (↑ in the composer). */
+  const focusAsked = useEditDrafts((state) => state.focus === message.id);
   const editInput = useRef<HTMLTextAreaElement>(null);
+  const [editEmoji, setEditEmoji] = useState(false);
   const editSuggestions = useMentionSuggestions(draft, (text, caret) => {
     setDraft(text);
     requestAnimationFrame(() =>
@@ -208,9 +222,35 @@ function MessageRowContent({
       target?.focus({ preventScroll: true });
     }
   }, [editing]);
+  useLayoutEffect(() => {
+    if (editing && editFocus) focusAtEnd(editInput.current);
+  }, [editing, editFocus]);
+  useLayoutEffect(() => {
+    if (!editing || !focusAsked || !takeEditFocus(message.id)) return;
+    // The focus goes to the row afterwards.
+    openedFromEditButton.current = false;
+    editOpener.current = null;
+    focusAtEnd(editInput.current);
+  }, [editing, focusAsked, message.id]);
   const finishEditing = () => {
     restoreEditFocus.current = true;
+    // The next opening says anew whether it takes the keyboard.
+    setEditFocus(false);
+    setEditEmoji(false);
     setDraft(null);
+  };
+  // `keepOpen`: picked with Shift, the picker stays for the next one.
+  const insertEmoji = (emoji: string, keepOpen: boolean) => {
+    if (!keepOpen) setEditEmoji(false);
+    recordEmojiUse(emoji, "insert");
+    const input = editInput.current;
+    const start = input?.selectionStart ?? draft.length;
+    const end = input?.selectionEnd ?? draft.length;
+    setDraft(draft.slice(0, start) + emoji + draft.slice(end));
+    requestAnimationFrame(() => {
+      if (!keepOpen) input?.focus();
+      input?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
   };
 
   const startEdit = () => {
@@ -225,6 +265,7 @@ function MessageRowContent({
         ? active
         : rowRef.current;
     setEditFocus(true);
+    setEditEmoji(false);
     setDraft(fromWire(message.content, members));
   };
   const cancelEdit = finishEditing;
@@ -270,6 +311,9 @@ function MessageRowContent({
   // A `tmp:` row is being sent until its attempt says otherwise.
   const sendState = pending ? (attempt?.status ?? "sending") : null;
   const showDelete = canDelete && !pending && !editing;
+  // Shift offers "Löschen" in the bar of an own message (GEL-177); a
+  // moderator deletes others' messages from the menu.
+  const shiftDelete = useShiftHeld(mine && showDelete) && menu === null;
   const gif = asGif(message.gif);
   // A message that is only a picture link shows the picture alone, as an
   // image upload does (GEL-159); the edit form still has the address.
@@ -374,6 +418,30 @@ function MessageRowContent({
 
   const actions = hasMenu ? (
     <span className="lr-message-actions">
+      {canReact
+        ? quickReactionsFor(reaction.userId, message.channel_id).map(
+            (emoji) => {
+              const given = myReactions.includes(emoji);
+              const label = given
+                ? t("menu.removeReaction", { emoji })
+                : t("menu.reactWith", { emoji });
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  className={`lr-message-action lr-message-quick${given ? " is-mine" : ""}`}
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={given}
+                  aria-disabled={reaction.busy || undefined}
+                  onClick={() => reaction.toggle(emoji)}
+                >
+                  <span aria-hidden="true">{emoji}</span>
+                </button>
+              );
+            },
+          )
+        : null}
       <span ref={setReactionSlot} className="lr-message-reaction-slot" />
       {canReply ? (
         <IconButton
@@ -391,6 +459,20 @@ function MessageRowContent({
         >
           <PencilIcon size={14} />
         </IconButton>
+      ) : null}
+      {shiftDelete ? (
+        // No tab stop: pressing Shift (also for Shift+Tab) must not change
+        // where the keyboard is. The menu has "Löschen" for the keyboard.
+        <button
+          type="button"
+          tabIndex={-1}
+          title={t("menu.deleteHint")}
+          aria-label={tc("delete")}
+          className="lr-message-action is-danger"
+          onClick={(event) => onDelete(event.shiftKey)}
+        >
+          <TrashIcon size={14} />
+        </button>
       ) : null}
       <IconButton
         buttonRef={moreButton}
@@ -568,13 +650,20 @@ function MessageRowContent({
               }}
               rows={2}
               aria-label={t("row.editLabel")}
-              autoFocus={editFocus}
             />
             {error ? (
               <p className="lr-field-error">{fieldMessage("content", error)}</p>
             ) : null}
             <div className="lr-message-edit-actions">
               <span>{t("row.editHint")}</span>
+              <button
+                type="button"
+                title={t("composer.insertEmoji")}
+                aria-label={t("composer.insertEmoji")}
+                onClick={() => setEditEmoji(true)}
+              >
+                <SmileIcon size={16} />
+              </button>
               <button type="button" onClick={cancelEdit}>
                 {tc("cancel")}
               </button>
@@ -594,6 +683,18 @@ function MessageRowContent({
         ) : (
           !editing && editedAlone
         )}
+        {/* Outside the form: Enter in the picker's search would submit it
+            and save the half-edited message. */}
+        {editing ? (
+          <Modal
+            open={editEmoji}
+            onClose={() => setEditEmoji(false)}
+            title={t("composer.insertEmoji")}
+            wide
+          >
+            {editEmoji ? <EmojiPickerLoader onSelect={insertEmoji} /> : null}
+          </Modal>
+        ) : null}
         {!editing && gif ? <GifMessage gif={gif} /> : null}
         {!editing ? (
           <AttachmentList
@@ -626,6 +727,11 @@ function MessageRowContent({
       {sheet}
     </div>
   );
+}
+
+function focusAtEnd(input: HTMLTextAreaElement | null) {
+  input?.focus();
+  input?.setSelectionRange(input.value.length, input.value.length);
 }
 
 /** In place of the time while a message is on its way or did not arrive. */

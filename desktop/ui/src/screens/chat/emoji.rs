@@ -5,8 +5,11 @@
 //! The data is web/src/messages/emoji-data.json; in English the names,
 //! search words and categories come from emoji-names.en.json
 //! (components/emojiNames.ts), German where it has no entry.
+//! The same data finds the emoji in a message's text (GEL-177): a message
+//! of only emoji is drawn large, and each emoji names itself on hover
+//! (messages/emojiText.ts, messages/emojiTitles.ts).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
@@ -35,6 +38,10 @@ struct Data {
     entries: Vec<Entry>,
     /// Emoji → position in `entries`.
     index: HashMap<String, usize>,
+    /// The longest emoji, in chars: a lookup tries no longer prefix.
+    longest: usize,
+    /// The chars an emoji starts with: other text is passed at once.
+    starts: HashSet<char>,
 }
 
 /// The picker's data in the interface's language. The entries and groups
@@ -100,8 +107,19 @@ fn load(names: &Value) -> Data {
         .enumerate()
         .map(|(i, e)| (e.emoji.clone(), i))
         .collect();
+    let longest = entries
+        .iter()
+        .map(|e| e.emoji.chars().count())
+        .max()
+        .unwrap_or(0);
+    let starts = entries
+        .iter()
+        .filter_map(|e| e.emoji.chars().next())
+        .collect();
     Data {
         index,
+        longest,
+        starts,
         version: raw["version"].as_str().unwrap_or_default().to_owned(),
         cldr: raw["cldr"].as_str().unwrap_or_default().to_owned(),
         groups,
@@ -110,16 +128,83 @@ fn load(names: &Value) -> Data {
 }
 
 /// The emoji's name in the interface's language, if the data knows it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "GEL-177 names the menu's quick reactions with it; remove this then"
-    )
-)]
 pub(super) fn label_of(emoji: &str) -> Option<&'static str> {
     let d = data();
     d.index.get(emoji).map(|&i| d.entries[i].label.as_str())
+}
+
+/// The most emoji a message may hold and still be drawn large (web
+/// `JUMBO_MAX`).
+pub const JUMBO_MAX: usize = 27;
+
+/// The byte length of the longest emoji of the shipped data that `text`
+/// starts with. ZWJ sequences, skin tones, flags, keycaps and tag flags are
+/// one emoji each; a lone skin tone, a lone regional indicator or `❤`
+/// without U+FE0F are none (the data lists only fully-qualified emoji).
+pub(super) fn emoji_len(text: &str) -> Option<usize> {
+    let d = data();
+    if !d.starts.contains(&text.chars().next()?) {
+        return None;
+    }
+    let ends: Vec<usize> = text
+        .char_indices()
+        .skip(1)
+        .map(|(i, _)| i)
+        .chain(std::iter::once(text.len()))
+        .take(d.longest)
+        .collect();
+    ends.into_iter()
+        .rev()
+        .find(|&end| d.index.contains_key(&text[..end]))
+}
+
+/// How many emoji `text` is made of when it holds only emoji and ' ',
+/// '\n', '\r', '\t'; `None` when it holds anything else or no emoji (the
+/// web's `onlyEmojiCount`).
+pub(super) fn only_emoji(text: &str) -> Option<usize> {
+    let mut rest = text;
+    let mut count = 0;
+    while let Some(c) = rest.chars().next() {
+        let len = if matches!(c, ' ' | '\n' | '\r' | '\t') {
+            c.len_utf8()
+        } else {
+            count += 1;
+            emoji_len(rest)?
+        };
+        rest = &rest[len..];
+    }
+    (count > 0).then_some(count)
+}
+
+/// "thumbs up" → ":thumbs_up:"; "" when nothing but separators is left
+/// (the web's `shortName`).
+pub(super) fn short_name(label: &str) -> String {
+    let mut words = String::new();
+    let mut gap = false;
+    for c in label.to_lowercase().chars() {
+        if !c.is_alphanumeric() {
+            gap = true;
+            continue;
+        }
+        if gap && !words.is_empty() {
+            words.push('_');
+        }
+        gap = false;
+        words.push(c);
+    }
+    if words.is_empty() {
+        words
+    } else {
+        format!(":{words}:")
+    }
+}
+
+/// An emoji's tooltip in a message: its name in the interface's language
+/// as a short code.
+pub(super) fn title_of(emoji: &str) -> Option<String> {
+    label_of(emoji)
+        .map(short_name)
+        .filter(|name| !name.is_empty())
 }
 
 /// What the picker asks for after a frame.
@@ -896,5 +981,81 @@ mod tests {
         assert_eq!(de_label, "grinsendes Gesicht");
         assert_eq!(d.entries[0].label, "grinning face");
         assert!(d.entries[0].haystack.contains("happy"));
+    }
+
+    /// The plan's shared table (GEL-177), also run by the web
+    /// (web/src/messages/emojiText.test.ts): text and how many emoji it is
+    /// made of, `None` when it holds anything else.
+    const ONLY_EMOJI: &[(&str, Option<usize>)] = &[
+        ("👍", Some(1)),
+        ("👍 🎉\n😂", Some(3)),
+        ("  👍\t", Some(1)),
+        ("👨\u{200D}👩\u{200D}👧\u{200D}👦", Some(1)),
+        ("👍\u{1F3FD}", Some(1)),
+        ("\u{1F1E9}\u{1F1EA}\u{1F1EB}\u{1F1F7}", Some(2)),
+        ("1\u{FE0F}\u{20E3}", Some(1)),
+        (
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+            Some(1),
+        ),
+        ("\u{2764}\u{FE0F}", Some(1)),
+        ("👍 ok", None),
+        ("1", None),
+        ("", None),
+        ("   ", None),
+        ("\u{2764}", None),
+        ("\u{1F3FD}", None),
+        ("\u{1F1E9}", None),
+        ("👍\u{200D}", None),
+        ("👍\u{1F3FD}\u{1F3FD}", None),
+    ];
+
+    #[test]
+    fn a_message_of_only_emoji_is_counted() {
+        for (text, count) in ONLY_EMOJI {
+            assert_eq!(only_emoji(text), *count, "{text:?}");
+        }
+        assert_eq!(only_emoji(&"👍".repeat(27)), Some(27));
+        assert_eq!(only_emoji(&"👍".repeat(28)), Some(28));
+    }
+
+    #[test]
+    fn sequences_are_one_emoji() {
+        let family = "👨\u{200D}👩\u{200D}👧\u{200D}👦";
+        assert_eq!(emoji_len(&format!("{family} x")), Some(family.len()));
+        assert_eq!(emoji_len("👍🏽"), Some("👍🏽".len()));
+        assert_eq!(emoji_len("🇩🇪🇫🇷"), Some("🇩🇪".len()));
+        for text in ["\u{1F3FD}", "\u{1F1E9}", "1", "\u{2764}", ""] {
+            assert_eq!(emoji_len(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn names_read_as_short_codes() {
+        assert_eq!(short_name("thumbs up"), ":thumbs_up:");
+        assert_eq!(short_name("flag: Germany"), ":flag_germany:");
+        assert_eq!(
+            short_name("Gesicht mit Freudentränen"),
+            ":gesicht_mit_freudentränen:"
+        );
+        assert_eq!(short_name("keycap: 1"), ":keycap_1:");
+        assert_eq!(
+            short_name("thumbs up: medium skin tone"),
+            ":thumbs_up_medium_skin_tone:"
+        );
+        assert_eq!(short_name(""), "");
+        assert_eq!(short_name("!!!"), "");
+        let family = "👨\u{200D}👩\u{200D}👧\u{200D}👦";
+        {
+            let _german = on_this_thread(Locale::De);
+            assert_eq!(title_of("👍"), Some(":daumen_hoch:".into()));
+            assert_eq!(
+                title_of(family),
+                Some(":familie_mann_frau_mädchen_und_junge:".into())
+            );
+            assert_eq!(title_of("x"), None);
+        }
+        let _english = on_this_thread(Locale::En);
+        assert_eq!(title_of("👍"), Some(":thumbs_up:".into()));
     }
 }

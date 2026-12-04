@@ -59,11 +59,13 @@ beforeEach(() => {
 function Page({
   channelId,
   onSent = () => {},
+  onEditLast,
   height,
   canSendFiles = true,
 }: {
   channelId: string;
   onSent?: () => void;
+  onEditLast?: () => boolean;
   height?: number;
   canSendFiles?: boolean;
 }) {
@@ -94,6 +96,7 @@ function Page({
           attempts={[]}
           onSent={onSent}
           onShowAttempt={() => {}}
+          onEditLast={onEditLast}
         />
       </div>
     </QueryClientProvider>
@@ -102,13 +105,18 @@ function Page({
 let client = new QueryClient();
 const handle = createRef<ComposerHandle>();
 
-async function renderComposer(height?: number, canSendFiles?: boolean) {
+async function renderComposer(
+  height?: number,
+  canSendFiles?: boolean,
+  onEditLast?: () => boolean,
+) {
   const onSent = vi.fn();
   client = new QueryClient();
   const screen = await render(
     <Page
       channelId={`c${channel}`}
       onSent={onSent}
+      onEditLast={onEditLast}
       height={height}
       canSendFiles={canSendFiles}
     />,
@@ -368,6 +376,43 @@ describe("composer focus (GEL-143)", () => {
     } finally {
       stop();
     }
+  });
+});
+
+describe("composer ↑ (GEL-188)", () => {
+  async function renderEditing() {
+    const onEditLast = vi.fn(() => true);
+    const { field } = await renderComposer(undefined, undefined, onEditLast);
+    await userEvent.click(field);
+    return { field, onEditLast };
+  }
+
+  it("asks for the last own message on ↑ in an empty field", async () => {
+    const { onEditLast } = await renderEditing();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).toHaveBeenCalledOnce();
+  });
+
+  it("leaves ↑ to the field while it holds text", async () => {
+    const { field, onEditLast } = await renderEditing();
+    await userEvent.fill(field, "eins\nzwei");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).not.toHaveBeenCalled();
+    await userEvent.fill(field, " ");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).not.toHaveBeenCalled();
+    // Empty again, ↑ asks: the handler was listening.
+    await userEvent.fill(field, "");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).toHaveBeenCalledOnce();
+  });
+
+  it("leaves ↑ with a modifier alone", async () => {
+    const { onEditLast } = await renderEditing();
+    await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}{Alt>}{ArrowUp}{/Alt}");
+    expect(onEditLast).not.toHaveBeenCalled();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(onEditLast).toHaveBeenCalledOnce();
   });
 });
 

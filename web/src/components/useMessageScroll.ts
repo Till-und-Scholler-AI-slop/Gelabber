@@ -391,8 +391,12 @@ export function useMessageScroll({
       (message) => message.id === focusRequest.id,
     );
     if (index < 0) return;
-    // A jump into history is the reader's position, not the end's.
-    stickToBottom.current = false;
+    // A jump into history is the reader's position, not the end's. One to
+    // the newest row from the end stays there: the row may grow (its
+    // editor, GEL-188), and the list is still at its newest message.
+    const stays =
+      stickToBottom.current && index === itemsRef.current.length - 1;
+    stickToBottom.current = stays;
     hold.current = null;
     heldTop.current = null;
     opening.current = "done";

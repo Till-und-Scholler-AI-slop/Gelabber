@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -28,9 +28,11 @@ vi.mock("../messages/types.ts", async (original) => ({
 import { useSession } from "../auth/store.ts";
 import {
   bindEmojiUsageAccount,
+  recordEmojiUse,
   resetEmojiUsageForTests,
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
+import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
 import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
 import { resetEditDrafts } from "./editDrafts.ts";
@@ -68,24 +70,36 @@ beforeEach(() => {
   });
 });
 
-async function renderRow(shown: Message = message) {
-  const onDelete = vi.fn();
-  const screen = await render(
+type RowProps = { mine?: boolean; canSend?: boolean; canDelete?: boolean };
+
+function rowElement(
+  shown: Message,
+  onDelete: (skipConfirm: boolean) => void,
+  { mine = true, canSend = true, canDelete = true }: RowProps = {},
+  onEdit: () => void = () => {},
+) {
+  return (
     <QueryClientProvider client={new QueryClient()}>
       <MessageRow
         message={shown}
         continued={false}
-        mine
-        canSend
-        canDelete
-        onEdit={() => {}}
+        mine={mine}
+        canSend={canSend}
+        canDelete={canDelete}
+        onEdit={onEdit}
         onDelete={onDelete}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+async function renderRow(shown: Message = message, props: RowProps = {}) {
+  const onDelete = vi.fn();
+  const onEdit = vi.fn();
+  const screen = await render(rowElement(shown, onDelete, props, onEdit));
   const more = screen.getByRole("button", { name: "Weitere Aktionen" });
   const menu = page.getByRole("menu", { name: "Nachricht von Ada" });
-  return { screen, more, menu, onDelete };
+  return { screen, more, menu, onDelete, onEdit };
 }
 
 describe("message menu", () => {
@@ -134,6 +148,19 @@ describe("message menu", () => {
     const editor = screen.getByRole("combobox");
     await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
     expect(document.activeElement).toBe(editor.element());
+  });
+
+  it("opens the editor with the caret at the end, so typing adds to the text", async () => {
+    const { screen } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveFocus();
+    const field = editor.element() as HTMLTextAreaElement;
+    expect([field.selectionStart, field.selectionEnd]).toEqual([24, 24]);
+    await userEvent.keyboard(" Ja");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht? Ja");
   });
 
   it("Esc in the editor hands focus back to „Nachricht bearbeiten“", async () => {
@@ -195,6 +222,83 @@ describe("message menu", () => {
     await userEvent.click(menu.getByRole("menuitem", { name: "Löschen" }));
     await userEvent.keyboard("{/Shift}");
     expect(onDelete).toHaveBeenCalledExactlyOnceWith(true);
+  });
+});
+
+describe("the editor's emoji button (GEL-188)", () => {
+  const picker = page.getByRole("dialog", { name: "Emoji einfügen" });
+
+  async function renderEditor() {
+    const row = await renderRow();
+    await userEvent.click(
+      row.screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = row.screen.getByRole("combobox", {
+      name: "Nachricht bearbeiten",
+    });
+    await expect.element(editor).toHaveFocus();
+    const openPicker = () =>
+      userEvent.click(
+        row.screen.getByRole("button", { name: "Emoji einfügen" }),
+      );
+    return { ...row, editor, openPicker };
+  }
+
+  it("inserts the picked emoji at the caret and keeps writing there", async () => {
+    const { editor, openPicker } = await renderEditor();
+    const field = editor.element() as HTMLTextAreaElement;
+    field.setSelectionRange(7, 7);
+    await openPicker();
+    const first = picker
+      .getByLabelText("Emoji-Auswahl")
+      .getByRole("button")
+      .first();
+    await expect.element(first).toBeVisible();
+    const emoji = first.element().textContent;
+    await userEvent.click(first);
+
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect
+      .element(editor)
+      .toHaveValue(`Treffen${emoji} wir uns um acht?`);
+    await expect.element(editor).toHaveFocus();
+    expect(field.selectionStart).toBe(7 + emoji.length);
+  });
+
+  // Enter in the search picks the first match (GEL-181); it must not reach
+  // the editor's form and save the edit.
+  it("Enter in the picker's search picks and does not save the edit", async () => {
+    const { editor, openPicker, onEdit } = await renderEditor();
+    await openPicker();
+    const search = picker.getByRole("searchbox", { name: "Emoji suchen" });
+    await userEvent.type(search, "grinsendes Gesicht");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht?😀");
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it("Shift keeps the picker open, and each pick counts as a use", async () => {
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u1");
+    const { editor, openPicker } = await renderEditor();
+    (editor.element() as HTMLTextAreaElement).setSelectionRange(7, 7);
+    await openPicker();
+    const pick = (name: string, shift: boolean) =>
+      userEvent.click(
+        picker.getByRole("button", { name, exact: true }),
+        shift ? { modifiers: ["Shift"] } : {},
+      );
+    await pick("grinsendes Gesicht", true);
+    await expect.element(editor).toHaveValue("Treffen😀 wir uns um acht?");
+    await expect.element(picker).toBeVisible();
+    await pick("grinsendes Gesicht mit großen Augen", false);
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(editor).toHaveValue("Treffen😀😃 wir uns um acht?");
+    await expect.element(editor).toHaveFocus();
+    expect(useEmojiUsage.getState().usage["😀"]).toMatchObject({ insert: 1 });
+    expect(useEmojiUsage.getState().usage["😃"]).toMatchObject({ insert: 1 });
   });
 });
 
@@ -332,6 +436,208 @@ describe("reactions (GEL-181)", () => {
     );
     await expect.element(dialog).not.toBeInTheDocument();
     expect(sent.api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("emoji in a message", () => {
+  it("hovering an emoji loads and shows its name", async () => {
+    const { screen } = await renderRow({ ...message, content: "Hallo 👍" });
+    const text = screen.container.querySelector(".lr-message-text")!;
+    const emoji = page.elementLocator(text).getByText("👍", { exact: true });
+    await expect.element(emoji).not.toHaveAttribute("title");
+    await userEvent.hover(emoji);
+    await expect.element(emoji).toHaveAttribute("title", ":daumen_hoch:");
+  });
+});
+
+describe("hover bar", () => {
+  beforeEach(() => {
+    sent.api.mockReset();
+    // A request that stays open.
+    sent.api.mockImplementation(() => new Promise(() => {}));
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u1");
+    resetQuickReactionsForTests();
+  });
+
+  const barButtons = () => [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      ".lr-message-actions button",
+    ),
+  ];
+  const barLabels = () =>
+    barButtons().map((button) => button.getAttribute("aria-label"));
+
+  it("starts with three quick reactions", async () => {
+    const { screen, onDelete } = await renderRow();
+    expect(barLabels()).toEqual([
+      "Mit 👍 reagieren",
+      "Mit ❤️ reagieren",
+      "Mit 😂 reagieren",
+      "Reaktion hinzufügen",
+      "Antworten",
+      "Nachricht bearbeiten",
+      "Weitere Aktionen",
+    ]);
+    await screen.rerender(rowElement(message, onDelete, { canSend: false }));
+    await expect
+      .element(screen.getByRole("button", { name: "Antworten" }))
+      .not.toBeInTheDocument();
+    expect(barLabels().some((label) => label?.startsWith("Mit "))).toBe(false);
+  });
+
+  it("one click gives the reaction at once", async () => {
+    const { screen } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Mit 👍 reagieren" }),
+    );
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][0]).toMatch(/\/reactions\/%F0%9F%91%8D$/);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "PUT" });
+    expect(document.querySelector("[role=menu]")).toBeNull();
+    expect(document.querySelector("dialog[open], [role=dialog]")).toBeNull();
+  });
+
+  it("one click takes my reaction back", async () => {
+    await renderRow({
+      ...message,
+      reactions: [{ emoji: "👍", user_ids: ["u1"] }],
+    });
+    const [first] = barButtons();
+    expect(first.getAttribute("aria-label")).toBe("Reaktion 👍 entfernen");
+    expect(first.getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(first);
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "DELETE" });
+  });
+
+  it("follows the reactions used most on this device", async () => {
+    recordEmojiUse("🎉", "reaction");
+    recordEmojiUse("🎉", "reaction");
+    await renderRow();
+    expect(barLabels().slice(0, 3)).toEqual([
+      "Mit 🎉 reagieren",
+      "Mit 👍 reagieren",
+      "Mit ❤️ reagieren",
+    ]);
+  });
+
+  describe("Shift", () => {
+    afterEach(async () => {
+      await userEvent.keyboard("{/Shift}");
+    });
+
+    const deleteButton = () =>
+      barButtons().find((button) => button.ariaLabel === "Löschen");
+
+    it("shows „Löschen“ for my own message while Shift is held", async () => {
+      const { screen, onDelete } = await renderRow();
+      expect(deleteButton()).toBeUndefined();
+      await userEvent.hover(screen.getByText("Treffen wir uns um acht?"));
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      expect(barLabels().slice(-3)).toEqual([
+        "Nachricht bearbeiten",
+        "Löschen",
+        "Weitere Aktionen",
+      ]);
+      await userEvent.click(deleteButton()!);
+      expect(onDelete).toHaveBeenCalledExactlyOnceWith(true);
+      await userEvent.keyboard("{/Shift}");
+      await expect.poll(deleteButton).toBeUndefined();
+    });
+
+    it("asks first when Shift is no longer held at the click", async () => {
+      const { onDelete } = await renderRow();
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      deleteButton()!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, shiftKey: false }),
+      );
+      expect(onDelete).toHaveBeenCalledExactlyOnceWith(false);
+    });
+
+    it("not for someone else's message", async () => {
+      // Mine above, Bea's below; I may delete both (a moderator).
+      const bea: Message = {
+        ...message,
+        id: "m2",
+        author: { id: "u2", name: "Bea", avatar_url: null },
+        content: "Bis dann",
+      };
+      const screen = await render(
+        <QueryClientProvider client={new QueryClient()}>
+          {[message, bea].map((shown) => (
+            <MessageRow
+              key={shown.id}
+              message={shown}
+              continued={false}
+              mine={shown === message}
+              canSend
+              canDelete
+              onEdit={() => {}}
+              onDelete={() => {}}
+            />
+          ))}
+        </QueryClientProvider>,
+      );
+      const bars = () => [...document.querySelectorAll(".lr-message-actions")];
+      const deleteIn = (bar: Element) =>
+        [...bar.querySelectorAll("button")].some(
+          (button) => button.ariaLabel === "Löschen",
+        );
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(() => deleteIn(bars()[0])).toBe(true);
+      expect(deleteIn(bars()[1])).toBe(false);
+      await userEvent.keyboard("{/Shift}");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Weitere Aktionen" }).nth(1),
+      );
+      await expect
+        .element(
+          page
+            .getByRole("menu", { name: "Nachricht von Bea" })
+            .getByRole("menuitem", { name: "Löschen" }),
+        )
+        .toBeVisible();
+    });
+
+    it("keeps the keyboard's place when Shift goes down", async () => {
+      const { screen } = await renderRow();
+      const edit = screen
+        .getByRole("button", { name: "Nachricht bearbeiten" })
+        .element();
+      (edit as HTMLElement).focus();
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      expect(document.activeElement).toBe(edit);
+      expect(deleteButton()!.getAttribute("tabindex")).toBe("-1");
+      await userEvent.keyboard("{/Shift}");
+      await expect.poll(deleteButton).toBeUndefined();
+      expect(document.activeElement).toBe(edit);
+    });
+
+    it("forgets Shift when the window loses focus", async () => {
+      await renderRow();
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      window.dispatchEvent(new Event("blur"));
+      await expect.poll(deleteButton).toBeUndefined();
+    });
+
+    it("not while the message menu is open", async () => {
+      const { more, menu } = await renderRow();
+      await userEvent.keyboard("{Shift>}");
+      await expect.poll(deleteButton).toBeDefined();
+      await userEvent.click(more);
+      await expect.element(menu).toBeVisible();
+      // Shift is still held; the menu has its own entry.
+      await expect
+        .element(menu.getByRole("menuitem", { name: "Löschen" }))
+        .toBeVisible();
+      expect(deleteButton()).toBeUndefined();
+    });
   });
 });
 
