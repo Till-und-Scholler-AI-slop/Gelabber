@@ -515,6 +515,42 @@ impl Gateway {
             .collect())
     }
 
+    /// Which of `users` have a page in front that claims `channel_id` as
+    /// the conversation it shows (the focus claim's `c`, GEL-125), in one
+    /// round trip. Unlike [`Self::in_front_in`] a subscription is not
+    /// enough: a voice channel's page follows its channel with the chat
+    /// closed and claims it only while the chat is open (GEL-510).
+    pub async fn showing(
+        &self,
+        users: &[Uuid],
+        channel_id: Uuid,
+    ) -> Result<HashSet<Uuid>, ApiError> {
+        if users.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let claims: Vec<Vec<String>> = self
+            .with_conn(|mut conn| {
+                let mut pipe = redis::pipe();
+                for user in users {
+                    pipe.cmd("HVALS").arg(notifier_key(*user));
+                }
+                async move { pipe.query_async(&mut conn).await }
+            })
+            .await
+            .map_err(super::hub::redis_err)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        Ok(users
+            .iter()
+            .zip(claims)
+            .filter(|(_, claims)| {
+                Notifiers::of(claims.iter().map(String::as_str), now)
+                    .front
+                    .contains(&channel_id)
+            })
+            .map(|(user, _)| *user)
+            .collect())
+    }
+
     /// Mark this connection online/idle and fan-out if the user aggregate changed.
     pub async fn set_conn_status(
         &self,

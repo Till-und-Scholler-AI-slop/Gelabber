@@ -632,12 +632,20 @@ async fn deliver(
     // Someone addressed is spared the push only by a page in front that
     // follows the conversation; someone listening by any page in front: who
     // uses the app sees the channel turn unread there.
+    // A voice channel's page follows its channel while it shows the stage;
+    // its chat is read only while open, and only then does the page claim
+    // the channel as the conversation in front (GEL-510).
     // Without Redis nobody counts as in front: push anyway.
-    let mut in_front = state
-        .gateway
-        .in_front_in(&users(true), message.channel_id)
-        .await
-        .unwrap_or_default();
+    let addressed = users(true);
+    let mut in_front = if matches!(place, Place::Channel { voice: true, .. }) {
+        state.gateway.showing(&addressed, message.channel_id).await
+    } else {
+        state
+            .gateway
+            .in_front_in(&addressed, message.channel_id)
+            .await
+    }
+    .unwrap_or_default();
     in_front.extend(
         state
             .gateway
