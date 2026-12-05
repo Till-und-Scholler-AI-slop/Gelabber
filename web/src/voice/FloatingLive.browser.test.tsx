@@ -102,6 +102,7 @@ function Shell({
   messageToast = false,
   attachMenu = false,
   notices = null,
+  belowToasts = null,
   chatPreview = false,
   saveBar,
 }: {
@@ -117,6 +118,9 @@ function Shell({
   attachMenu?: boolean;
   /** The notices under the top bar (AppShell.tsx), before the page. */
   notices?: ReactNode;
+  /** What sits under the toasts over the composer: on a phone the offer
+   * to turn notifications on (AppShell.tsx, GEL-514). */
+  belowToasts?: ReactNode;
   /** A voice channel's stage with a new message of its closed chat in its
    * top right corner (VoiceChat.tsx). */
   chatPreview?: boolean;
@@ -216,13 +220,16 @@ function Shell({
           </div>
         </div>
       </div>
-      {toasts > 0 ? (
+      {toasts > 0 || belowToasts ? (
         <div className="gel-toasts">
-          <div
-            className="ui-toast"
-            data-testid="toast"
-            style={{ height: toasts }}
-          />
+          {toasts > 0 ? (
+            <div
+              className="ui-toast"
+              data-testid="toast"
+              style={{ height: toasts }}
+            />
+          ) : null}
+          {belowToasts}
         </div>
       ) : null}
       <div className="gel-message-toasts" data-testid="message-toasts">
@@ -484,7 +491,7 @@ describe("the floating view of a watched Live", () => {
     await render(<Shell shownChannel="plaudern" />);
     await userEvent.click(view().getByRole("button", { name: "Ausblenden" }));
     await userEvent.click(
-      page.getByTestId("dock").getByRole("button", { name: "Lautstärke" }),
+      page.getByTestId("dock").getByRole("button", { name: "Live-Ton" }),
     );
     await userEvent.click(
       page.getByRole("dialog").getByRole("button", { name: "Bild einblenden" }),
@@ -492,6 +499,24 @@ describe("the floating view of a watched Live", () => {
     await expect.element(view()).toBeVisible();
     // The sound's popover closed with it.
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  // GEL-515 (F20): the volumes are the headset arrow's; the stream sound
+  // keeps the Live's mute.
+  it("holds the Live's mute and no volume in the call bar's stream sound", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await userEvent.click(
+      page.getByTestId("dock").getByRole("button", { name: "Live-Ton" }),
+    );
+    const dialog = page.getByRole("dialog", { name: "Live-Ton" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.getByRole("slider").query()).toBeNull();
+    const mute = dialog.getByRole("switch", { name: "Live-Ton stummschalten" });
+    await expect.element(mute).not.toBeChecked();
+    await userEvent.click(mute);
+    expect(useMediaSettings.getState().sourceAudioMuted).toBe(true);
+    await expect.element(mute).toBeChecked();
   });
 
   it("is off for good when the voice settings say so", async () => {
@@ -502,7 +527,7 @@ describe("the floating view of a watched Live", () => {
     await expect.element(view()).not.toBeInTheDocument();
     // And nothing offers to bring it back.
     await userEvent.click(
-      page.getByTestId("dock").getByRole("button", { name: "Lautstärke" }),
+      page.getByTestId("dock").getByRole("button", { name: "Live-Ton" }),
     );
     await expect.element(page.getByRole("dialog")).toBeVisible();
     expect(
@@ -1196,31 +1221,67 @@ describe("the floating view and the notices under the top bar", () => {
     expect(apart(card(), box("message-toast"))).toBe(true);
   });
 
-  it("leaves the offer under the strip a phone docks under the header", async () => {
+  // GEL-514 (F22): on a phone the offer sits at the bottom, over the
+  // composer, away from the strip docked under the header.
+  it("leaves the offer to the bottom on a phone, clear of the docked strip", async () => {
     await page.viewport(390, 844);
     dockHeight(118);
     watchingJonas();
-    await render(<Shell shownChannel="plaudern" notices={offer} />);
+    await render(<Shell shownChannel="plaudern" belowToasts={offer} />);
     await expect.element(view()).toBeVisible();
     expect(viewBox().top).toBe(box("header").bottom);
+    await expect.poll(() => card().bottom).toBe(box("composer").top - 12);
+    expect(apart(card(), viewBox())).toBe(true);
+  });
+
+  // The offer stays until it is answered: while the paperclip's menu is
+  // open over the composer, the card steps out of its way.
+  it("lets the paperclip's menu open over the offer on a phone", async () => {
+    await page.viewport(390, 844);
+    const shell = await render(
+      <Shell shownChannel={null} belowToasts={offer} />,
+    );
+    await expect.poll(() => card().bottom).toBe(box("composer").top - 12);
+    const under = card();
+    await shell.rerender(
+      <Shell shownChannel={null} attachMenu belowToasts={offer} />,
+    );
+    const items = page.getByRole("menuitem").elements();
+    expect(items).toHaveLength(3);
+    // Where the card was, the menu is.
+    expect(
+      items.some((item) => !apart(item.getBoundingClientRect(), under)),
+    ).toBe(true);
+    for (const item of items) {
+      const at = item.getBoundingClientRect();
+      expect(
+        document.elementFromPoint(at.left + 12, at.top + at.height / 2),
+      ).toBe(item);
+    }
     await expect
-      .poll(() => card().top)
-      .toBeGreaterThanOrEqual(viewBox().bottom);
+      .element(page.getByRole("region", { name: "Benachrichtigungen" }))
+      .not.toBeInTheDocument();
+    // Closed, the card is back.
+    await shell.rerender(<Shell shownChannel={null} belowToasts={offer} />);
+    await expect
+      .element(page.getByRole("region", { name: "Benachrichtigungen" }))
+      .toBeVisible();
   });
 
   // GEL-513: on a phone a new message's pop-up runs the full width; it
-  // comes in under the header, the docked strip and the offer, none of
-  // which it hides.
-  it("lets a new message's pop-up come in under the strip and the offer on a phone", async () => {
+  // comes in under the header and the docked strip, and the offer at the
+  // bottom stays clear of it (GEL-514).
+  it("lets a new message's pop-up come in under the strip, away from the offer on a phone", async () => {
     await page.viewport(390, 844);
     dockHeight(118);
     watchingJonas();
     await render(
-      <Shell shownChannel="plaudern" messageToast notices={offer} />,
+      <Shell shownChannel="plaudern" messageToast belowToasts={offer} />,
     );
     await expect.element(view()).toBeVisible();
     const toast = () => box("message-toast");
-    await expect.poll(() => toast().top).toBe(card().bottom + 8);
+    await expect.poll(() => toast().top).toBe(viewBox().bottom + 8);
+    await expect.poll(() => card().bottom).toBe(box("composer").top - 12);
     expect(apart(toast(), box("header"))).toBe(true);
     expect(apart(toast(), viewBox())).toBe(true);
     expect(apart(toast(), card())).toBe(true);
@@ -1242,9 +1303,7 @@ describe("the floating view and the notices under the top bar", () => {
       .element(page.getByText("ist live in", { exact: false }))
       .toBeVisible();
     expect(banner().top).toBe(box("header").bottom);
-    await expect
-      .poll(() => box("message-toast").top)
-      .toBe(banner().bottom + 8);
+    await expect.poll(() => box("message-toast").top).toBe(banner().bottom + 8);
   });
 
   it("lets a new message's pop-up come in under the strip on a phone without notices", async () => {

@@ -2702,14 +2702,13 @@ impl Session {
 
     /// The own microphone, open and without a signal (`logic::SilentMic`):
     /// one look at the call as it is at `now`. `level_db` is the capture's
-    /// level as `measure` read it, `speaking` who speaks; `default` asks the
-    /// system which microphone is its default (`logic::default_input`),
-    /// called only where the answer can bring the notice back.
+    /// level as `measure` read it; `default` asks the system which
+    /// microphone is its default (`logic::default_input`), called only
+    /// where the answer can bring the notice back.
     fn note_silent_mic(
         &self,
         inner: &Inner,
         level_db: Option<f64>,
-        speaking: &HashSet<Uuid>,
         default: impl FnOnce() -> Option<String>,
         now: Instant,
     ) {
@@ -2718,14 +2717,13 @@ impl Session {
         if asks && let Some(name) = default() {
             self.st.lock().silent_mic.default_is(&name);
         }
-        let (muted, held, mic, device, alone) = inner.read(|s| {
+        let (muted, held, mic, device) = inner.read(|s| {
             (
                 s.muted || s.deafened,
                 // Push-to-talk's key is up (its gate is open otherwise).
                 !s.push_to_talk_open,
                 s.mic,
                 s.mic_input.clone(),
-                !s.participants.iter().any(|p| !p.me),
             )
         });
         let state = self.st.lock().silent_mic.note(
@@ -2735,8 +2733,6 @@ impl Session {
                 muted,
                 held,
                 mic,
-                alone,
-                others_speak: speaking.iter().any(|user| *user != self.me),
             },
             now,
         );
@@ -2745,6 +2741,7 @@ impl Session {
             inner.write(|s| {
                 s.mic_silent = state.silent;
                 s.mic_silent_dismissed = state.silent && !state.notice;
+                s.mic_back = state.back;
             });
         }
     }
@@ -2840,7 +2837,6 @@ impl Session {
         self.note_silent_mic(
             &inner,
             input_db,
-            &speaking,
             || {
                 // Windows' listing does not name the default
                 // (`logic::default_input`): nothing to ask it for.
@@ -4407,11 +4403,10 @@ mod tests {
     }
 
     /// A call for the notice of a silent microphone: in a channel with a
-    /// live microphone on `device`, alone or with `other`.
+    /// live microphone on `device`, alone or with someone else.
     struct SilentCall {
         call: Call,
         session: Arc<Session>,
-        other: Uuid,
         now: Instant,
     }
 
@@ -4438,34 +4433,25 @@ mod tests {
             Self {
                 call,
                 session,
-                other,
                 now: Instant::now(),
             }
         }
 
         /// `time` of a capture at `level`, looked at every 500 ms as
-        /// `measure` does while `speaking` speak; whether the notice shows
-        /// then. `default` answers the question for the system's default
-        /// microphone.
+        /// `measure` does; whether the notice shows then. `default` answers
+        /// the question for the system's default microphone.
         fn run(
             &mut self,
             time: Duration,
             level: f64,
-            speaking: &[Uuid],
             default: &dyn Fn() -> Option<String>,
         ) -> bool {
-            let speaking: HashSet<Uuid> = speaking.iter().copied().collect();
             let mut passed = Duration::ZERO;
             while passed < time {
                 passed += Duration::from_millis(500);
                 self.now += Duration::from_millis(500);
-                self.session.note_silent_mic(
-                    &self.call.inner,
-                    Some(level),
-                    &speaking,
-                    default,
-                    self.now,
-                );
+                self.session
+                    .note_silent_mic(&self.call.inner, Some(level), default, self.now);
             }
             self.call
                 .inner
@@ -4477,26 +4463,20 @@ mod tests {
     const NOT_ASKED: &dyn Fn() -> Option<String> = &|| panic!("the listing was asked");
     const TEN_SECONDS: Duration = Duration::from_secs(10);
 
-    /// GEL-169: what the session tells the detector about the call. Alone,
-    /// silence is missed; with others only while one of them speaks.
+    /// GEL-515 (F5): 8 seconds on the clock, alone or with others in the
+    /// call, whether anyone speaks; a signal then says so briefly.
     #[test]
-    fn a_silent_microphone_is_missed_alone_or_while_someone_else_speaks() {
-        let mut alone = SilentCall::new("headset", true);
-        assert!(!alone.run(Duration::from_secs(7), DEAD, &[], NOT_ASKED));
-        assert!(alone.run(Duration::from_secs(2), DEAD, &[], NOT_ASKED));
-
-        let mut call = SilentCall::new("headset", false);
-        let (me, other) = (call.session.me, call.other);
-        assert!(
-            !call.run(TEN_SECONDS, DEAD, &[], NOT_ASKED),
-            "nobody speaks"
-        );
-        // The own voice in the list (the fake microphone's beep) is nobody
-        // else.
-        assert!(!call.run(TEN_SECONDS, DEAD, &[me], NOT_ASKED));
-        assert!(call.run(TEN_SECONDS, DEAD, &[me, other], NOT_ASKED));
-        // A signal takes the notice away.
-        assert!(!call.run(Duration::from_secs(1), -40.0, &[other], NOT_ASKED));
+    fn a_silent_microphone_is_noticed_after_eight_seconds_whoever_speaks() {
+        for alone in [true, false] {
+            let mut call = SilentCall::new("headset", alone);
+            assert!(!call.run(Duration::from_secs(7), DEAD, NOT_ASKED));
+            assert!(call.run(Duration::from_secs(2), DEAD, NOT_ASKED));
+            // A signal takes the notice away and says it sends again.
+            assert!(!call.run(Duration::from_secs(1), -40.0, NOT_ASKED));
+            assert!(call.call.inner.read(|s| s.mic_back && !s.mic_silent));
+            assert!(!call.run(Duration::from_secs(4), -40.0, NOT_ASKED));
+            assert!(!call.call.inner.read(|s| s.mic_back), "gone after 4 s");
+        }
     }
 
     /// A microphone that is meant to be closed is not a silent one: muted,
@@ -4506,11 +4486,11 @@ mod tests {
         let closed = |close: &dyn Fn(&Call)| {
             let mut call = SilentCall::new("headset", true);
             close(&call.call);
-            let silent = call.run(TEN_SECONDS, DEAD, &[], NOT_ASKED);
+            let silent = call.run(TEN_SECONDS, DEAD, NOT_ASKED);
             // Open again, the same silence is noticed: the case above
             // differs in nothing else.
             let mut open = SilentCall::new("headset", true);
-            assert!(open.run(TEN_SECONDS, DEAD, &[], NOT_ASKED));
+            assert!(open.run(TEN_SECONDS, DEAD, NOT_ASKED));
             silent
         };
         assert!(!closed(&|call| call.inner.write(|s| s.muted = true)));
@@ -4535,28 +4515,26 @@ mod tests {
         settings.push_to_talk = true;
         settings.ptt_release_delay_ms = 0;
         call.call.set_settings(settings);
-        assert!(
-            !call.run(TEN_SECONDS, DEAD, &[], NOT_ASKED),
-            "the key is up"
-        );
+        assert!(!call.run(TEN_SECONDS, DEAD, NOT_ASKED), "the key is up");
         call.call.push_to_talk(true);
-        assert!(!call.run(Duration::from_secs(4), DEAD, &[], NOT_ASKED));
+        assert!(!call.run(Duration::from_secs(4), DEAD, NOT_ASKED));
         call.call.push_to_talk(false);
-        assert!(!call.run(TEN_SECONDS, DEAD, &[], NOT_ASKED));
+        assert!(!call.run(TEN_SECONDS, DEAD, NOT_ASKED));
         call.call.push_to_talk(true);
-        assert!(!call.run(Duration::from_secs(3), DEAD, &[], NOT_ASKED));
+        assert!(!call.run(Duration::from_secs(3), DEAD, NOT_ASKED));
         assert!(
-            call.run(Duration::from_secs(2), DEAD, &[], NOT_ASKED),
+            call.run(Duration::from_secs(2), DEAD, NOT_ASKED),
             "the holds add up"
         );
         // Let go, it stays: nothing came yet.
         call.call.push_to_talk(false);
-        assert!(call.run(TEN_SECONDS, DEAD, &[], NOT_ASKED));
+        assert!(call.run(TEN_SECONDS, DEAD, NOT_ASKED));
     }
 
     /// The capture from the system default keeps its name when the user
-    /// makes another microphone the default: the listing is asked once the
-    /// notice came, and a new name there brings the notice back.
+    /// makes another microphone the default: the listing is asked while the
+    /// notice or its mark shows, and a new name there brings a notice that
+    /// was put away back after the new default's own 8 s.
     #[test]
     fn a_new_system_default_is_another_microphone() {
         let name = Mutex::new("default: headset");
@@ -4566,26 +4544,33 @@ mod tests {
             Some((*name.lock()).to_owned())
         };
         let mut call = SilentCall::new("", true);
-        assert!(!call.run(Duration::from_secs(7), DEAD, &[], NOT_ASKED));
-        assert!(call.run(Duration::from_secs(2), DEAD, &[], &default));
-        assert!(!call.run(Duration::from_secs(1), -40.0, &[], &default));
+        assert!(!call.run(Duration::from_secs(7), DEAD, NOT_ASKED));
+        assert!(call.run(Duration::from_secs(2), DEAD, &default));
+        call.session.st.lock().silent_mic.dismiss();
         assert!(
-            !call.run(TEN_SECONDS, DEAD, &[], &default),
-            "it came and went on this microphone"
+            !call.run(Duration::from_secs(1), DEAD, &default),
+            "put away"
         );
-        let before = asked.load(Ordering::Relaxed);
-        assert!((2..=4).contains(&before), "{before} questions in 13 s");
         *name.lock() = "default: webcam";
-        assert!(!call.run(Duration::from_secs(7), DEAD, &[], &default));
+        assert!(!call.run(Duration::from_secs(7), DEAD, &default));
         assert!(
-            call.run(Duration::from_secs(7), DEAD, &[], &default),
+            call.run(Duration::from_secs(7), DEAD, &default),
             "the new default sends nothing either"
         );
+        let questions = asked.load(Ordering::Relaxed);
+        assert!(
+            (2..=4).contains(&questions),
+            "{questions} questions in 24 s"
+        );
+        // Gone with a signal, nothing is asked: a new silent stretch brings
+        // the notice back by itself.
+        assert!(!call.run(Duration::from_secs(1), -40.0, &default));
+        assert!(!call.run(Duration::from_secs(6), DEAD, NOT_ASKED));
 
         // A chosen microphone has its own name; nothing is asked.
         let mut chosen = SilentCall::new("headset", true);
-        assert!(chosen.run(TEN_SECONDS, DEAD, &[], NOT_ASKED));
-        assert!(chosen.run(TEN_SECONDS, DEAD, &[], NOT_ASKED));
+        assert!(chosen.run(TEN_SECONDS, DEAD, NOT_ASKED));
+        assert!(chosen.run(TEN_SECONDS, DEAD, NOT_ASKED));
     }
 
     /// A call that ended has put its notice away; a look that was under
@@ -4593,10 +4578,10 @@ mod tests {
     #[test]
     fn a_call_that_ended_shows_no_silent_microphone() {
         let mut call = SilentCall::new("headset", true);
-        assert!(call.run(TEN_SECONDS, DEAD, &[], NOT_ASKED));
+        assert!(call.run(TEN_SECONDS, DEAD, NOT_ASKED));
         call.session.stopped.store(true, Ordering::Release);
         call.call.inner.write(|s| s.mic_silent = false);
-        assert!(!call.run(Duration::from_secs(1), DEAD, &[], NOT_ASKED));
+        assert!(!call.run(Duration::from_secs(1), DEAD, NOT_ASKED));
     }
 
     #[test]

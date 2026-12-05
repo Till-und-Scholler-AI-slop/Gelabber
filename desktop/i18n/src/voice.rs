@@ -154,6 +154,8 @@ crate::strings! {
         | "Nobody can hear you: your microphone isn’t picking up any sound. Check your headset’s mute switch or choose another one.";
     notice_choose_mic = "Mikrofon wählen"
         | "Choose microphone";
+    notice_mic_back = "Mikrofon sendet wieder"
+        | "Microphone is sending again";
     announce_lost = "Verbindung verloren"
         | "Connection lost";
     announce_disconnected = "Getrennt"

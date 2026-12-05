@@ -570,10 +570,16 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
-    /// The newest files of the server's text channels the user may read,
-    /// newest message first (the overview's "Geteilt"); `limit` 1..=50.
+    /// The newest files of the server's text channels and voice channel
+    /// chats the user may read, newest message first (the overview's
+    /// "Geteilt"); `limit` 1..=50. `voice=1`: this app shows the chats of
+    /// voice channels (GEL-211), so their files too (GEL-512); remove in
+    /// v0.17, as for [`Self::unread`].
     pub async fn shared_files(&self, server: Uuid, limit: u32) -> Result<Vec<SharedFile>> {
-        let qs = query(&[("limit", Some(limit.to_string()))]);
+        let qs = query(&[
+            ("limit", Some(limit.to_string())),
+            ("voice", Some("1".to_owned())),
+        ]);
         self.get(&format!("/servers/{server}/attachments{qs}"))
             .await
             .map(|Lenient(v)| v)
@@ -1453,7 +1459,7 @@ mod tests {
         assert!(files[1].attachment.thumbnail);
         assert_eq!(
             seen.lock()[0].0,
-            format!("GET /api/servers/{server}/attachments?limit=12 HTTP/1.1")
+            format!("GET /api/servers/{server}/attachments?limit=12&voice=1 HTTP/1.1")
         );
     }
 

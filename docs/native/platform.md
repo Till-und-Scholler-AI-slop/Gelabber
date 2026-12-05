@@ -52,17 +52,22 @@ chat creates of others, level and mute from the unread row or the settings,
 only while the window is not in front (unfocused, minimized or in the tray),
 the device setting "desktopNotify", live messages only (30 s on the server
 clock), one per conversation in 5 s, each message once. The title is
-`Anna · #kanal · Server` (`hat dich erwähnt` for a mention; a direct message
-is `Anna · Direktnachricht`), or only `Neue Nachricht von Anna` while the
-account hides content (unknown counts as hidden). Tags are
+`Anna · #kanal · Server`; a mention's is the person only, `Anna hat dich
+erwähnt`, with `#kanal · Server` as the text's first line; a direct
+message's is `Anna` (GEL-514). While the account hides content (unknown
+counts as hidden) it is only `Neue Nachricht von Anna`, with no text. Tags are
 `gelabber:<user>:<channel>`: reading the conversation, signing out and
 switching on "Inhalt verbergen" take them down. A click shows the window and
 opens `/s/…/c/…` or `/d/…`. A direct message while the window is away asks
 for attention (taskbar flash, urgent hint), unless `taskbarFlash` is off.
 
-A notification that replaces an older one of its conversation starts with
-`3 neue Nachrichten` (GEL-201), counting also the messages that came within
-5 s of the last one and got none of their own. The count starts again once the conversation
+A notification that replaces an older one of its conversation ends with
+`3 neue Nachrichten` (GEL-201, GEL-514), counting also the messages that came
+within 5 s of the last one and got none of their own. A channel's is then
+titled by place, `#kanal · Server` (they may come from several people), its
+text `Anna: …` before the count; a direct message keeps `Anna`. With the
+content hidden the title is `Neue Nachrichten von Anna` and the text stays
+empty, without the count. The count starts again once the conversation
 is read, the notification is clicked or dismissed (`Report::Closed`), or the
 service dropped it: a service that keeps no expired notification (mako)
 counts only what arrives while one still shows.

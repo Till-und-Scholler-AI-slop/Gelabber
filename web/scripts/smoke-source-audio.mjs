@@ -541,16 +541,16 @@ async function participant(name) {
   return actor;
 }
 
-// While a Live plays, "Lautstärke" in the call bar opens both volumes and
-// the stream's mute.
+// The headset's arrow in the call bar opens both volumes and the stream's
+// mute (GEL-515: the volumes live only there).
 async function soundPanel(actor) {
   const panel = actor.page.getByRole("dialog", {
-    name: "Lautstärke",
+    name: "Ausgabeeinstellungen",
     exact: true,
   });
   if (!(await panel.isVisible()))
     await dock(actor)
-      .getByRole("button", { name: "Lautstärke", exact: true })
+      .getByRole("button", { name: "Ausgabeeinstellungen", exact: true })
       .click();
   await panel.waitFor();
   return panel;

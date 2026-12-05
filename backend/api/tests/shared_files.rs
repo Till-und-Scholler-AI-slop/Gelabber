@@ -1,8 +1,10 @@
 //! The server overview's "Geteilt" (GEL-69): the newest files of a
-//! server's text channels, as far as each channel's history shows them.
+//! server's text channels and voice channel chats (GEL-512), as far as
+//! each channel's history shows them.
 
 mod common;
 
+use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};
 use common::Client;
 use serde_json::{Value, json};
@@ -59,11 +61,15 @@ async fn new_server(client: &mut Client, name: &str) -> (String, String) {
 }
 
 async fn channel(client: &mut Client, server: &str, name: &str) -> String {
+    channel_of(client, server, name, "text").await
+}
+
+async fn channel_of(client: &mut Client, server: &str, name: &str, kind: &str) -> String {
     let res = client
         .send(
             Method::POST,
             &format!("/api/servers/{server}/channels"),
-            Some(json!({ "name": name, "kind": "text" })),
+            Some(json!({ "name": name, "kind": kind })),
         )
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
@@ -187,6 +193,39 @@ async fn only_what_the_history_shows(pool: PgPool) {
     assert_eq!(names(&body), ["hidden.pdf", "secret.pdf", "open.pdf"]);
     let (status, _) = shared(&mut bob, &other, "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A file sent in a voice channel's chat is shared as one of a text
+/// channel (GEL-512), except to a desktop app that does not ask for voice
+/// chats (v0.15), which has no place to show it. For v0.15 apps, remove in
+/// v0.17 with `knows_voice_chat`.
+#[sqlx::test]
+async fn files_of_voice_channel_chats_are_shared(pool: PgPool) {
+    let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
+    let lounge = channel_of(&mut ada, &server, "Lounge", "voice").await;
+    send_files(&pool, &mut ada, &text, "", &["text.pdf"]).await;
+    let message = send_files(&pool, &mut ada, &lounge, "", &["voice.png"]).await;
+
+    let (status, body) = shared(&mut bob, &server, "").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(names(&body), ["voice.png", "text.pdf"]);
+    assert_eq!(body[0]["channel_id"], lounge.as_str());
+    assert_eq!(body[0]["message_id"], message.as_str());
+
+    let v015 = |builder: &mut axum::http::request::Builder| {
+        let taken = std::mem::take(builder);
+        *builder = taken.header(USER_AGENT, "Gelabber-Desktop/0.15.0 (linux)");
+    };
+    let path = format!("/api/servers/{server}/attachments");
+    let old = bob.send_with(Method::GET, &path, None, v015).await;
+    assert_eq!(old.status, StatusCode::OK, "{}", old.body);
+    assert_eq!(names(&old.body), ["text.pdf"]);
+    // The app that shows them asks.
+    let new = bob
+        .send_with(Method::GET, &format!("{path}?voice=1"), None, v015)
+        .await;
+    assert_eq!(new.status, StatusCode::OK, "{}", new.body);
+    assert_eq!(names(&new.body), ["voice.png", "text.pdf"]);
 }
 
 #[sqlx::test]

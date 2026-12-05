@@ -1,10 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
-import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { compareNames } from "../i18n/format.ts";
 import { pageZoom } from "../interface/zoom.ts";
 import { can } from "../servers/permissions.ts";
@@ -18,7 +17,13 @@ import {
   type VoiceState,
 } from "../voice/session.ts";
 import { HoldToTalk, VoiceControls } from "./VoiceControls.tsx";
-import { CloseIcon, HangUpIcon, SignalIcon, WarningIcon } from "./Icons.tsx";
+import {
+  CheckIcon,
+  CloseIcon,
+  HangUpIcon,
+  SignalIcon,
+  WarningIcon,
+} from "./Icons.tsx";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { Popover } from "./ui/Popover.tsx";
@@ -29,7 +34,6 @@ import { UserVolumeControl } from "./UserVolumeControl.tsx";
 import { useCapabilities } from "../voice/capabilities.ts";
 import { useCallShortcuts } from "../voice/callShortcuts.ts";
 import { ConnectionStatus } from "../voice/ConnectionStatus.tsx";
-import { CallSound } from "../voice/QuickCallSettings.tsx";
 import { directionTotal } from "../voice/connectionSummary.ts";
 import {
   callQuality,
@@ -68,6 +72,8 @@ export function VoiceSessionControls() {
   const pushToTalk = usePushToTalk((s) => s.active);
   // The words at the bar: until put away (the microphone keeps its mark).
   const silentMic = useSilentMic((s) => s.silent && !s.dismissed);
+  // "Mikrofon sendet wieder", for a few seconds after the notice.
+  const micBack = useSilentMic((s) => s.back);
   const touch = useMediaQuery("(pointer: coarse)");
   const visible =
     session.status === "joined" ||
@@ -117,6 +123,7 @@ export function VoiceSessionControls() {
     <CallAnnouncement
       voice={session}
       micSilent={silentMic && session.status === "joined"}
+      micBack={micBack && session.status === "joined"}
     />
   );
   if (!presence.mounted) return announcement;
@@ -196,6 +203,8 @@ export function VoiceSessionControls() {
           </div>
         ) : joined && silentMic ? (
           <SilentMicNotice />
+        ) : joined && micBack ? (
+          <MicBackNotice />
         ) : notice ? (
           <div role="status" className="voice-session-notice">
             <WarningIcon size={15} />
@@ -217,8 +226,9 @@ export function VoiceSessionControls() {
 
 /** The microphone is open and delivers nothing (silentMic.ts): said before
  * anything about a Live's sound, with the way to another microphone. It
- * goes with the first signal; "Hinweis schließen" puts the words away for
- * this microphone, while its button keeps the mark until a signal comes. */
+ * goes with the first signal; "Hinweis schließen" puts the words away until
+ * a signal comes or the device changes, while its button keeps the mark
+ * until a signal comes. */
 export function SilentMicNotice() {
   const t = useT(texts);
   return (
@@ -241,20 +251,38 @@ export function SilentMicNotice() {
   );
 }
 
+/** The microphone sends again after the notice of its silence: said for a
+ * few seconds in the notice's place (silentMic.ts), without anything to
+ * do about it. */
+export function MicBackNotice() {
+  const t = useT(texts);
+  return (
+    <div role="status" className="voice-session-notice is-confirmation">
+      <CheckIcon size={15} />
+      <span>{t("notice.micBack")}</span>
+    </div>
+  );
+}
+
 /** What changed about the call, said once to a screen reader: a region
  * that is always there, so the end of a call is heard too. The notice of a
  * silent microphone is said here as well: a status inserted together with
- * its words is often not read out. */
+ * its words is often not read out, and so is its "Mikrofon sendet
+ * wieder". */
 export function CallAnnouncement({
   voice,
   micSilent,
+  micBack = false,
 }: {
   voice: VoiceState;
   micSilent: boolean;
+  /** The microphone sends again after that notice. */
+  micBack?: boolean;
 }) {
   const t = useT(texts);
   const [seen, setSeen] = useState<CallMoment>(voice);
   const [silentSeen, setSilentSeen] = useState(micSilent);
+  const [backSeen, setBackSeen] = useState(micBack);
   const [message, setMessage] = useState("");
   if (
     seen.status !== voice.status ||
@@ -268,6 +296,10 @@ export function CallAnnouncement({
   if (silentSeen !== micSilent) {
     setSilentSeen(micSilent);
     if (micSilent) setMessage(t("notice.micSilent"));
+  }
+  if (backSeen !== micBack) {
+    setBackSeen(micBack);
+    if (micBack) setMessage(t("notice.micBack"));
   }
   return (
     <p role="status" className="sr-only">
@@ -399,12 +431,10 @@ function ConnectionButton({
 }
 
 /** The "Verbindung" popover's content: the connection in short, what goes
- * out and comes in, the call's volumes (the phone's way to them without the
- * call bar's gear) and the ways to the settings and the diagnostics. */
+ * out and comes in, and the ways to the settings and the diagnostics. The
+ * call's volumes are the headset arrow's (GEL-515, F20). */
 export function ConnectionDetails({ onDone }: { onDone: () => void }) {
   const t = useT(texts);
-  const ts = useT(voiceSettings);
-  const volumeId = useId();
   const sample = useVoiceDiagnostics((s) => s.latest?.voice ?? null);
   const watch = useVoiceDiagnostics((s) => s.latest?.watch ?? null);
   const openSettings = useOpenMediaSettings();
@@ -437,10 +467,6 @@ export function ConnectionDetails({ onDone }: { onDone: () => void }) {
           <dd>{received === null ? "–" : formatBps(received)}</dd>
         </div>
       </dl>
-      <section className="connection-volume" aria-labelledby={volumeId}>
-        <h3 id={volumeId}>{ts("quick.volume")}</h3>
-        <CallSound />
-      </section>
       <div className="connection-actions">
         <Button size="sm" variant="ghost" onClick={() => show("audio")}>
           {t("quality.settings")}

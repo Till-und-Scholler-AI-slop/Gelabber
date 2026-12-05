@@ -241,6 +241,9 @@ pub struct CallState {
     /// The notice of it was put away ("Hinweis schließen"): the words go,
     /// the mark stays.
     pub mic_silent_dismissed: bool,
+    /// The microphone sends again after that notice: "Mikrofon sendet
+    /// wieder", for a few seconds ([`logic::SILENT_MIC_BACK`]).
+    pub mic_back: bool,
     /// The call whose connection was lost, to offer joining it again.
     pub lost_call: Option<(Uuid, Uuid)>,
 }
@@ -833,8 +836,8 @@ impl Call {
     }
 
     /// Puts away the notice of a microphone that sends no sound; its words
-    /// stay away for this call unless the device changes, the mark on the
-    /// microphone until a signal comes.
+    /// stay away until a signal comes or the device changes, the mark on
+    /// the microphone until a signal comes.
     pub fn dismiss_silent_mic(&self) {
         #[cfg(feature = "media")]
         media::dismiss_silent_mic(&self.inner);

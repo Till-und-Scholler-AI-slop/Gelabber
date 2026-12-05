@@ -831,14 +831,14 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
           "session-undeafen-did-not-restore-every-path",
         );
         stage = "session-volume";
-        // While a Live plays in the call, the call bar's "Lautstärke" holds
-        // the call volume ("Anrufe") beside the Live's own.
+        // The headset's arrow holds the call volume ("Anrufe") beside the
+        // Live's own (GEL-515: only there).
         await f.watcher.page
           .getByRole("region", { name: "Aktive Medien", exact: true })
-          .getByRole("button", { name: "Lautstärke", exact: true })
+          .getByRole("button", { name: "Ausgabeeinstellungen", exact: true })
           .click();
         const volume = f.watcher.page
-          .getByRole("dialog", { name: "Lautstärke", exact: true })
+          .getByRole("dialog", { name: "Ausgabeeinstellungen", exact: true })
           .getByRole("slider", { name: "Anrufe", exact: true });
         await volume.press("Home");
         for (let i = 0; i < 35; i++) await volume.press("ArrowRight");
@@ -961,14 +961,14 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         "live-sound-not-played-once-paired-to-publisher",
       );
       stage = "live-sound-volume";
-      // While a Live plays in the call, the call bar's "Lautstärke" holds
-      // the Live's own volume ("Live-Ton") beside the call volume.
+      // The headset's arrow holds the Live's own volume ("Live-Ton")
+      // beside the call volume (GEL-515: only there).
       await f.watcher.page
         .getByRole("region", { name: "Aktive Medien", exact: true })
-        .getByRole("button", { name: "Lautstärke", exact: true })
+        .getByRole("button", { name: "Ausgabeeinstellungen", exact: true })
         .click();
       const dialog = f.watcher.page.getByRole("dialog", {
-        name: "Lautstärke",
+        name: "Ausgabeeinstellungen",
         exact: true,
       });
       const volume = dialog.getByRole("slider", {
