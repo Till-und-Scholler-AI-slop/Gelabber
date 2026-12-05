@@ -536,6 +536,8 @@ mod tests {
             title: title.into(),
             body: body.into(),
             title_many: None,
+            body_many: None,
+            no_count: false,
             picture: None,
         }
     }

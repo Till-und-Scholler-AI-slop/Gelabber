@@ -1,6 +1,7 @@
 // The offer to turn notifications on (pwa/notificationOffer.ts, GEL-201): a
-// card in the notices under the top bar after the first direct message or
-// mention while they are off. It waits while a call is joined. After the
+// card in the notices under the top bar (on a phone at the bottom, over the
+// composer; GEL-514) after the first direct message or mention while they
+// are off. It waits while a call is joined. After the
 // answer it says for a moment that notifications are on, or where to allow
 // them once the browser blocked them.
 

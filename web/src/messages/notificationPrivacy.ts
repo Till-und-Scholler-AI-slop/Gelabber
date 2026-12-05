@@ -117,49 +117,79 @@ export function titlePart(text: string): string {
 export function messageNotificationText(
   client: QueryClient,
   stamp: ScopeStamp,
-  message: {
-    author: string;
-    mentioned: boolean;
-    /** Where, its parts already cut ({@link titlePart}). */
-    label: string;
-    preview: string;
-  },
+  message: Omit<ShownMessage, "author"> & { author: string },
 ): NotificationText {
-  const author = titlePart(message.author);
   return notificationText(
     hidesContent(client.getQueryState<NotificationPrivacy>(privacyKey(stamp))),
-    {
-      title: message.mentioned
-        ? translate(chat, "notify.mentionedTitle", {
-            author,
-            label: message.label,
-          })
-        : `${author} · ${message.label}`,
-      body: message.preview,
-      author,
-    },
+    { ...message, author: titlePart(message.author) },
   );
 }
 
-export type NotificationText = {
-  title: string;
-  body: string;
-  /** The title once the notification stands for several messages, where
-   * the one above names a single one ("Neue Nachrichten von Ada"). */
-  titleMany?: string;
+/** What a message's notification can say about it. */
+export type ShownMessage = {
+  /** Who wrote, cut already ({@link titlePart}). */
+  author: string;
+  /** A direct message: its author names the conversation. */
+  dm: boolean;
+  mentioned: boolean;
+  /** Where, its parts already cut ({@link titlePart}): "#allgemein ·
+   * Runde". Unused for a direct message. */
+  label: string;
+  preview: string;
 };
 
-/** Title and text of a notification, without the message when it hides it. */
+export type NotificationText = {
+  /** The title while the notification stands for one message. */
+  title: string;
+  body: string;
+  /** The title once it stands for several, where the one above names a
+   * single one: the place of a channel's messages, as they may come from
+   * several people ("#allgemein · Runde"), or "Neue Nachrichten von Ada"
+   * with the content hidden. Absent: `title` holds. */
+  titleMany?: string;
+  /** The text then, before the count that ends it: "Ada: Hallo" under a
+   * place. Absent: `body` holds. */
+  bodyMany?: string;
+  /** The count is not said: the content is hidden, the text stays empty,
+   * and the title says that several came (GEL-514, F14). */
+  noCount?: boolean;
+};
+
+/**
+ * Title and text of a message's notification (GEL-514). The desktop app
+ * (`notification_text` in desktop/ui/src/platform/notify/rules.rs) and the
+ * server's push (`texts` in backend/api/src/push) say the same.
+ *  - One message: a direct message is titled by its author, "Ada"; a
+ *    channel's by author and place, "Ada · #allgemein · Runde"; a mention
+ *    by the person only, "Ada hat dich erwähnt", with the place as the
+ *    text's first line.
+ *  - Several of a channel: titled by place, as they may come from several
+ *    people, the latest one's author before its text, the count last
+ *    (`countedBody` in pwa/notifications.ts).
+ *  - Hidden: only who wrote, no text and no count.
+ */
 export function notificationText(
   hide: boolean,
-  shown: { title: string; body: string; author: string },
+  shown: ShownMessage,
 ): NotificationText {
-  if (!hide) return { title: shown.title, body: shown.body };
-  return {
-    title: translate(chat, "notify.newMessageFrom", { author: shown.author }),
-    body: "",
-    titleMany: translate(chat, "notify.newMessagesFrom", {
-      author: shown.author,
-    }),
+  const { author, dm, mentioned, label, preview } = shown;
+  if (hide)
+    return {
+      title: translate(chat, "notify.newMessageFrom", { author }),
+      body: "",
+      titleMany: translate(chat, "notify.newMessagesFrom", { author }),
+      noCount: true,
+    };
+  if (dm) return { title: author, body: preview };
+  const many = {
+    titleMany: label,
+    bodyMany: translate(chat, "notify.byAuthor", { author, preview }),
   };
+  if (mentioned)
+    return {
+      title: translate(chat, "notify.mentionedTitle", { author }),
+      body: `${label}\n${preview}`,
+      ...many,
+    };
+  return { title: `${author} · ${label}`, body: preview, ...many };
 }

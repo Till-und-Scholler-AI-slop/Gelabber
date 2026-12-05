@@ -342,7 +342,7 @@ pub fn notify_new_messages_from(author: &str) -> String {
 }
 
 /// `notify.newCount`: what a notification that replaced older ones of its
-/// conversation starts with.
+/// conversation ends with (GEL-514).
 pub fn notify_new_count(count: u32) -> String {
     match get() {
         Locale::De => format!("{count} neue Nachrichten"),
@@ -350,12 +350,19 @@ pub fn notify_new_count(count: u32) -> String {
     }
 }
 
-/// `notify.mentionedTitle`.
-pub fn notify_mentioned_title(author: &str, label: &str) -> String {
+/// `notify.mentionedTitle`: a mention's title, the person only; the place
+/// is the first line of the text (GEL-514).
+pub fn notify_mentioned_title(author: &str) -> String {
     match get() {
-        Locale::De => format!("{author} hat dich erwähnt · {label}"),
-        Locale::En => format!("{author} mentioned you · {label}"),
+        Locale::De => format!("{author} hat dich erwähnt"),
+        Locale::En => format!("{author} mentioned you"),
     }
+}
+
+/// `notify.byAuthor`: the text under a channel's place once its notification
+/// stands for several messages (GEL-514).
+pub fn notify_by_author(author: &str, preview: &str) -> String {
+    format!("{author}: {preview}")
 }
 
 /// The portal refused a request.
