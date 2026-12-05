@@ -582,16 +582,20 @@ pub(crate) fn set_bottom(ctx: &egui::Context, bottom: Option<f32>) {
 /// A card's height: padding, the where line, the name and the preview.
 const HEIGHT: f32 = 2.0 + 24.0 + 16.8 + 2.0 + 17.55 + 2.0 + 21.0;
 
-/// Where the stack starts: 64 under the window's top, or 8 under a
-/// notice under the top bar that reaches into the column `x`.
+/// Where the stack starts: 64 under the window's top; in a narrow window
+/// (the web's phone width) 8 under what hangs under the top bar and
+/// reaches into the column `x`. Wider, it lies over those, as on the web.
 fn top(ctx: &egui::Context, screen: Rect, x: Rangef) -> f32 {
     let top = screen.top() + 64.0;
+    if !hint::narrow(ctx) {
+        return top;
+    }
     top_notices::bottom_over(ctx, x).map_or(top, |bottom| top.max(bottom + 8.0))
 }
 
-/// Paints the stack: top 64, right 16, 352 wide, newest at the bottom.
-/// Where a notice under the top bar reaches into its column, as in a
-/// narrow window, it starts 8 under that notice (GEL-513).
+/// Paints the stack: top 64, right 16, 352 wide, newest at the bottom; in
+/// a narrow window under the notices and the Live strip it would cover
+/// (GEL-513).
 pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if toasts.items.is_empty() {
         set_bottom(ui.ctx(), None);
@@ -1036,7 +1040,8 @@ mod tests {
         }
 
         /// GEL-513: in the narrowest window the stack would lie over the
-        /// pill under the top bar; it starts under it instead.
+        /// pill under the top bar; it starts under it instead, as a
+        /// phone's pop-up does on the web.
         #[test]
         fn in_a_narrow_window_the_toast_starts_under_the_connection_pill() {
             let (card, pill) = card_and_pill(vec2(480.0, 360.0));
@@ -1047,10 +1052,12 @@ mod tests {
             );
         }
 
+        /// Wider than a phone it keeps its place over the notices, as the
+        /// web's does.
         #[test]
-        fn in_a_wide_window_the_toast_keeps_its_place_beside_the_pill() {
-            let (card, pill) = card_and_pill(vec2(1280.0, 800.0));
-            assert!(pill.max.x <= card.min.x, "apart: {pill:?} {card:?}");
+        fn in_a_wider_window_the_toast_keeps_its_place_over_the_pill() {
+            let (card, pill) = card_and_pill(vec2(900.0, 600.0));
+            assert!(pill.max.x > card.min.x, "the pill reaches into the column");
             assert!((card.top() - 64.0).abs() < 0.01, "{card:?}");
         }
     }

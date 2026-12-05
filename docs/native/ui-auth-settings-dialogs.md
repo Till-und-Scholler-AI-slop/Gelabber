@@ -262,7 +262,7 @@ Missing from the shell/chat specs; shown for chat messages in a channel/DM you a
 | Property | Value |
 |---|---|
 | stack | fixed, **top 64px, right 16px**, column gap 8, width `min(100vw − 32px, 22rem)` → **352px** at 1280 and 1600; newest **last** (bottom); max **4** (oldest dropped) |
-| notices under the top bar | the stack lies over them; where one (the connection pill, the version or update notice) reaches into the stack's column, as in the app's narrowest window, the stack starts **8px under** it instead (GEL-513, native `shell::top_notices`). Web on a phone (≤800px or coarse pointer): a full-width banner (8px insets) **8px under** the header, the docked Live strip (`--lr-live-dock-space`) and the notices (`anchor(--lr-top-notices bottom)`) |
+| notices under the top bar | the stack lies over them. In a narrow window (≤800px; web also on a coarse pointer) it starts **8px under** what hangs under the top bar where that reaches into its column (GEL-513): web a full-width banner (8px insets) under the header, the docked Live strip (`--lr-live-dock-space`) or the page's Live banner (`anchor(--lr-live-hint bottom)`), and the notices (`anchor(--lr-top-notices bottom)`); native under the connection pill, the version and update notices and the chat page's Live strip (`shell::top_notices`, the places of the last pass) |
 | card | relative, flex, align start, gap 12, padding `12px 40px 12px 12px`, border 1 border, radius 10, bg elevated, shadow-2 |
 | card hover | bg `color-mix(elevated 92%, text)` → dark **`#353839`**, light **`#ebeae8`** |
 | avatar | Avatar sm **32** (initials 12px on tint) of the author |

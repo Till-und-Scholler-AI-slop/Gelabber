@@ -1230,6 +1230,27 @@ describe("the floating view and the notices under the top bar", () => {
     expect(apart(toast(), card())).toBe(true);
   });
 
+  it("lets a new message's pop-up come in under the page's Live banner on a phone", async () => {
+    await page.viewport(390, 844);
+    dockHeight(118);
+    watchingJonas();
+    useFloatingLive.setState({ hidden: "jonas" });
+    await render(<Shell shownChannel="plaudern" messageToast />);
+    const banner = () =>
+      page
+        .getByText("ist live in", { exact: false })
+        .element()
+        .closest(".lr-live-hint")!
+        .getBoundingClientRect();
+    await expect
+      .element(page.getByText("ist live in", { exact: false }))
+      .toBeVisible();
+    expect(banner().top).toBe(box("header").bottom);
+    await expect
+      .poll(() => box("message-toast").top)
+      .toBe(banner().bottom + 8);
+  });
+
   it("lets a new message's pop-up come in under the strip on a phone without notices", async () => {
     await page.viewport(390, 844);
     dockHeight(118);
