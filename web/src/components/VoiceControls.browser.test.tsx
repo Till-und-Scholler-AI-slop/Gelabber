@@ -89,7 +89,7 @@ describe("the call settings from the call bar", () => {
       .element(input().getByText("Sprachübertragung", { exact: true }))
       .toBeVisible();
     // No volumes and no camera here: they are the headset's and the page's.
-    for (const name of ["Gespräche", "Live-Ton"])
+    for (const name of ["Anrufe", "Live-Ton"])
       expect(input().getByRole("slider", { name }).query()).toBeNull();
     expect(
       input().getByRole("combobox", { name: "Kamera" }).query(),
@@ -186,7 +186,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(output().getByRole("combobox", { name: "Lautsprecher" }))
       .not.toHaveFocus();
-    for (const name of ["Gespräche", "Live-Ton"])
+    for (const name of ["Anrufe", "Live-Ton"])
       await expect
         .element(output().getByRole("slider", { name }))
         .toBeEnabled();
@@ -196,7 +196,7 @@ describe("the call settings from the call bar", () => {
     // Design review F20: the same volumes as the bar's other popovers,
     // which deafening switches off.
     useVoice.setState({ deafened: true, muted: true });
-    for (const name of ["Gespräche", "Live-Ton"])
+    for (const name of ["Anrufe", "Live-Ton"])
       await expect
         .element(output().getByRole("slider", { name }))
         .toBeDisabled();

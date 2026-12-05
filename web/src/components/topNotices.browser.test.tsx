@@ -52,10 +52,10 @@ describe("the notices under the top bar", () => {
     await expect.poll(offer).toBe(pill.bottom + 8);
   });
 
-  // A pop-up of a new message overlaps the card where the window is narrow
-  // (on a phone it runs full width from the top): it shows over the card
-  // for its few seconds, the card stays.
-  it("leave a message's pop-up over them on a phone", async () => {
+  // GEL-513: on a phone a new message's pop-up runs the full width from
+  // the top. It comes in under the card, so the card stays readable for
+  // the pop-up's few seconds.
+  it("keep a message's pop-up under them on a phone", async () => {
     await page.viewport(390, 844);
     onTestFinished(() => page.viewport(1280, 800));
     await render(
@@ -64,22 +64,45 @@ describe("the notices under the top bar", () => {
           <NotificationOfferView show onAccept={nothing} onDismiss={nothing} />
         </div>
         <div className="gel-message-toasts">
-          <div className="ui-message-toast" style={{ minHeight: 400 }}>
-            Jonas
-          </div>
+          <div className="ui-message-toast">Jonas</div>
         </div>
       </>,
     );
-    const card = page
-      .getByRole("region", { name: "Benachrichtigungen" })
-      .element()
+    const card = () =>
+      page
+        .getByRole("region", { name: "Benachrichtigungen" })
+        .element()
+        .getBoundingClientRect();
+    const toast = () =>
+      page.getByText("Jonas").element().getBoundingClientRect();
+    // The stack's own box: the card slides into it.
+    const stack = document
+      .querySelector(".gel-top-notices")!
       .getBoundingClientRect();
-    const toast = page.getByText("Jonas").element();
-    const box = toast.getBoundingClientRect();
-    const x = Math.max(card.left, box.left) + 4;
-    const y = Math.max(card.top, box.top) + 4;
-    expect(x < Math.min(card.right, box.right)).toBe(true);
-    expect(y < Math.min(card.bottom, box.bottom)).toBe(true);
-    expect(toast.contains(document.elementFromPoint(x, y))).toBe(true);
+    expect(stack.bottom).toBeGreaterThan(stack.top);
+    await expect.poll(() => toast().top).toBe(stack.bottom + 8);
+    await expect.poll(() => card().bottom).toBeLessThanOrEqual(toast().top);
+  });
+
+  it("keep a message's pop-up under the top bar on a phone without them", async () => {
+    await page.viewport(390, 844);
+    onTestFinished(() => page.viewport(1280, 800));
+    await render(
+      <>
+        <div className="gel-top-notices" />
+        <div className="gel-message-toasts">
+          <div className="ui-message-toast">Jonas</div>
+        </div>
+      </>,
+    );
+    const header = parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue(
+        "--lr-header-height",
+      ),
+    );
+    expect(header).toBeGreaterThan(0);
+    await expect
+      .poll(() => page.getByText("Jonas").element().getBoundingClientRect().top)
+      .toBe(header + 8);
   });
 });

@@ -22,7 +22,7 @@ export const voiceSettings = defineCatalog(
     "output.speaker": "Lautsprecher",
     "output.speakerUnsupported":
       "Dieser Browser kann den Lautsprecher nicht wählen. Der Ton folgt der Ausgabe deines Geräts.",
-    "output.calls": "Gespräche",
+    "output.calls": "Anrufe",
     "output.callsHint":
       "Über 100 % wird der Ton digital verstärkt. Nutze dafür Kopfhörer: Über Lautsprecher können die anderen sonst ihr eigenes Echo hören.",
     "output.liveSound": "Live-Ton",
@@ -124,7 +124,7 @@ export const voiceSettings = defineCatalog(
     "ptt.key": "Taste",
     "ptt.recording": "Taste oder Maustaste drücken … (Esc bricht ab)",
     "ptt.setKey": "Taste festlegen",
-    "ptt.noKeyHint": "Ohne Taste bleibt dein Mikrofon im Gespräch stumm.",
+    "ptt.noKeyHint": "Ohne Taste bleibt dein Mikrofon in Anrufen stumm.",
     "ptt.keyHint":
       "Im Browser wirkt die Taste nur, solange Gelabber im Vordergrund ist. Die Desktop-App hört sie auch im Hintergrund.",
     "ptt.releaseDelay": "Nachlaufzeit",
@@ -142,7 +142,7 @@ export const voiceSettings = defineCatalog(
     "gate.open": "Über der Schwelle: wird gesendet",
     "gate.closed": "Unter der Schwelle: Stille",
     "gate.idle":
-      "Den Pegel siehst du im Gespräch oder hier mit „Pegel prüfen“.",
+      "Den Pegel siehst du während eines Anrufs oder hier mit „Pegel prüfen“.",
     "gate.check": "Pegel prüfen",
     "gate.stopCheck": "Prüfen beenden",
     "gate.checkFailed": "Das Mikrofon lässt sich gerade nicht prüfen.",

@@ -22,7 +22,7 @@ export const language = defineCatalog(
     "offline.title": "Keine Verbindung · Gelabber",
     "offline.heading": "Gerade keine Verbindung",
     "offline.body":
-      "Für Nachrichten und Gespräche brauchst du eine Internetverbindung. Sobald du wieder online bist, lädt Gelabber diese Seite von selbst neu.",
+      "Für Nachrichten und Anrufe brauchst du eine Internetverbindung. Sobald du wieder online bist, lädt Gelabber diese Seite von selbst neu.",
     "offline.retry": "Erneut verbinden",
   },
   {

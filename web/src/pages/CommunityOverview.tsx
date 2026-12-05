@@ -194,7 +194,7 @@ function Alone({ server }: { server: ServerDetail }) {
 }
 
 // ---------------------------------------------------------------------------
-// Im Call
+// Im Anruf
 
 /** Who sits in which voice channel, one row each, with the way in. */
 function Calls({ server }: { server: ServerDetail }) {

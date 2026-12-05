@@ -13,6 +13,7 @@ import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
 import { TypingBar } from "../components/TypingBar.tsx";
 import { VoiceChatFrame } from "../components/VoiceChat.tsx";
+import { useVoiceChatLink } from "../components/useVoiceChatLink.ts";
 import { MainSkeleton, SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
@@ -131,6 +132,7 @@ function VoiceChannel({
   name: ReactNode;
   pill: ReactNode;
 }) {
+  useVoiceChatLink(channel.id);
   return (
     <VoiceChatFrame
       channelId={channel.id}

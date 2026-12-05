@@ -632,12 +632,20 @@ async fn deliver(
     // Someone addressed is spared the push only by a page in front that
     // follows the conversation; someone listening by any page in front: who
     // uses the app sees the channel turn unread there.
+    // A voice channel's page follows its channel while it shows the stage;
+    // its chat is read only while open, and only then does the page claim
+    // the channel as the conversation in front (GEL-510).
     // Without Redis nobody counts as in front: push anyway.
-    let mut in_front = state
-        .gateway
-        .in_front_in(&users(true), message.channel_id)
-        .await
-        .unwrap_or_default();
+    let addressed = users(true);
+    let mut in_front = if matches!(place, Place::Channel { voice: true, .. }) {
+        state.gateway.showing(&addressed, message.channel_id).await
+    } else {
+        state
+            .gateway
+            .in_front_in(&addressed, message.channel_id)
+            .await
+    }
+    .unwrap_or_default();
     in_front.extend(
         state
             .gateway
@@ -1236,7 +1244,8 @@ enum Place {
 }
 
 /// Where the message was written, and where a tap leads
-/// (`conversationPath` in web/src/messages/notify.ts).
+/// (`conversationPath` in web/src/messages/notify.ts): for a voice
+/// channel's chat its page with the chat open (`#chat`, GEL-511).
 async fn heading(
     state: &AppState,
     message: &Message,
@@ -1258,13 +1267,15 @@ async fn heading(
         Some((channel, kind, server)) => (channel, kind, Some(server)),
         None => (None, None, None),
     };
+    let voice = kind.as_deref() == Some("voice");
+    let fragment = if voice { "#chat" } else { "" };
     Ok((
         Place::Channel {
             channel,
-            voice: kind.as_deref() == Some("voice"),
+            voice,
             server: server_name,
         },
-        format!("/s/{server}/c/{}", message.channel_id),
+        format!("/s/{server}/c/{}{fragment}", message.channel_id),
     ))
 }
 
