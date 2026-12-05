@@ -143,8 +143,11 @@ function Workspace({
           />
           {kino ? <KinoStage /> : null}
           {drawer ? (
+            // As MemberPanel.tsx: an icon, the word and the count.
             <button type="button" className="member-drawer-trigger">
-              Mitglieder 5
+              <svg width="18" height="18" aria-hidden="true" />
+              <span className="member-drawer-trigger-label">Mitglieder</span>
+              <span className="member-drawer-trigger-count">5</span>
             </button>
           ) : null}
           {beside ? (
@@ -253,7 +256,10 @@ describe("the chat of a voice channel (GEL-211)", () => {
   // Design review F20 (GEL-512): beside the members drawer's button the
   // narrow column keeps its word "Chat"; the search folds away first, and
   // still opens over the title from the keys.
-  it("keeps its title beside the members drawer and folds the search first", async () => {
+  // Design review F20 (GEL-512): beside the members drawer's button a
+  // narrow column keeps its title, its search button and its bell; the
+  // members button drops its word.
+  it("keeps its title and search beside the members drawer", async () => {
     await page.viewport(1060, 800);
     const screen = await render(<Workspace members={false} drawer />);
     await userEvent.click(toggle());
@@ -264,25 +270,22 @@ describe("the chat of a voice channel (GEL-211)", () => {
     expect(getComputedStyle(word).display).not.toBe("none");
     expect(widthOf(word)).toBeGreaterThan(0);
     const search = column.querySelector<HTMLElement>(".lr-header-search")!;
-    expect(widthOf(search)).toBe(0);
-    // Nothing in the header runs under the drawer's button.
-    const bell = column.querySelector(".lr-header-icon")!;
+    expect(widthOf(search)).toBe(34);
     const trigger = screen.container.querySelector(".member-drawer-trigger")!;
-    expect(bell.getBoundingClientRect().right).toBeLessThanOrEqual(
-      trigger.getBoundingClientRect().left,
-    );
-    expect(word.getBoundingClientRect().right).toBeLessThanOrEqual(
-      bell.getBoundingClientRect().left,
-    );
-    // Reached from the keys, the search opens over the title.
-    search.querySelector("input")!.focus();
-    await expect.poll(() => widthOf(search)).toBeGreaterThan(34);
-    expect(getComputedStyle(word).display).toBe("none");
+    const label = trigger.querySelector(".member-drawer-trigger-label")!;
+    expect(getComputedStyle(label).display).toBe("none");
+    // In this order, and nothing runs under the drawer's button.
+    const bell = column.querySelector(".lr-header-icon")!;
+    const right = (element: Element) => element.getBoundingClientRect().right;
+    const left = (element: Element) => element.getBoundingClientRect().left;
+    expect(right(word)).toBeLessThanOrEqual(left(search));
+    expect(right(search)).toBeLessThanOrEqual(left(bell));
+    expect(right(bell)).toBeLessThanOrEqual(left(trigger));
   });
 
-  it("keeps the search beside the members drawer where the column has room", async () => {
+  it("keeps the members button's word where the column has room", async () => {
     await page.viewport(1130, 800);
-    await render(<Workspace members={false} drawer />);
+    const screen = await render(<Workspace members={false} drawer />);
     await userEvent.click(toggle());
     await expect.element(chat()).toBeVisible();
     const column = chat().element();
@@ -291,6 +294,13 @@ describe("the chat of a voice channel (GEL-211)", () => {
     expect(widthOf(search)).toBe(34);
     const word = column.querySelector(".voice-chat-title > span")!;
     expect(getComputedStyle(word).display).not.toBe("none");
+    const trigger = screen.container.querySelector(".member-drawer-trigger")!;
+    const label = trigger.querySelector(".member-drawer-trigger-label")!;
+    expect(getComputedStyle(label).display).not.toBe("none");
+    const bell = column.querySelector(".lr-header-icon")!;
+    expect(bell.getBoundingClientRect().right).toBeLessThanOrEqual(
+      trigger.getBoundingClientRect().left,
+    );
   });
 
   it("stays an icon in a compact stage header", async () => {

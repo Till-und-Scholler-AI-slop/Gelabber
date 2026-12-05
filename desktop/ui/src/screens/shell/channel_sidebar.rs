@@ -1663,6 +1663,43 @@ mod tests {
         assert_eq!(locks(&harness), 2);
     }
 
+    /// Design review F25 (GEL-512): spiele, limited to roles, with an
+    /// unread mention and a draft, draws the "@" and the pencil after its
+    /// name; its lock is not drawn but still read out.
+    #[test]
+    fn a_row_draws_two_marks_and_reads_out_the_third() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, SPIELE, launcher, wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use egui_kittest::kittest::Queryable;
+
+        let _config = TempConfig::new("sidebar-two-marks");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                "channel_id": SPIELE, "server_id": HOME, "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "unread_count": 1, "mention_count": 1
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut h, "musik");
+        let spiele: Uuid = SPIELE.parse().expect("an id");
+        crate::screens::chat::restore_drafts(
+            &h.ctx.clone(),
+            std::iter::once((spiele, "Hallo".to_owned())).collect(),
+        );
+        h.run_steps(4);
+        // The pencil is drawn: its "Entwurf" has a size.
+        let draft = h.get_by_label("Entwurf").rect();
+        assert!(draft.width() > 0.0, "{draft:?}");
+        // The lock is read out, at no size.
+        let lock = h.get_by_label("Nur für bestimmte Rollen").rect();
+        assert_eq!(lock.width(), 0.0, "{lock:?}");
+    }
+
     /// GEL-167: the ways into a voice channel from its row. The stand-in
     /// workspace's voice channel is "Wohnzimmer", like its server.
     mod join {

@@ -70,7 +70,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
   useNavigate: () => () => Promise.resolve(),
 }));
 
-import { ChatIcon, SpeakerIcon, UsersIcon } from "../components/Icons.tsx";
+import { ChatLinesIcon, SpeakerIcon, UsersIcon } from "../components/Icons.tsx";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 
 const server = {
@@ -110,7 +110,7 @@ const stage = (width: number) =>
           actions={
             <>
               <button type="button" className="lr-header-icon">
-                <ChatIcon size={18} />
+                <ChatLinesIcon size={18} />
               </button>
               <button type="button" className="lr-header-icon">
                 <UsersIcon size={18} />

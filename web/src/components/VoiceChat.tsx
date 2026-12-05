@@ -38,6 +38,10 @@ import {
   setVoiceChatWidth,
 } from "./voiceChatState.ts";
 
+/** Under this width the column's header has no room for the members
+ * button's word (chat.css). */
+const NARROW_COLUMN = 320;
+
 /**
  * A voice channel's page: its stage, and its chat beside it. Where the page
  * has no room for both, the open chat takes the stage's place; the stage
@@ -174,6 +178,13 @@ function VoiceChatColumn({
         className={`voice-chat-column is-${layout.mode}`}
         aria-label={t("chat.region", { channel: channelName })}
         style={layout.mode === "column" ? { width: layout.chat } : undefined}
+        // Too narrow for "Mitglieder" beside the title, the search and the
+        // bell (chat.css, design review F20).
+        data-narrow={
+          layout.mode === "column" && layout.chat < NARROW_COLUMN
+            ? ""
+            : undefined
+        }
         onKeyDown={(event) => {
           // Esc in the empty composer: back to the stage (design review F8).
           // Covering it, the chat closes; beside it, the focus goes to the

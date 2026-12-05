@@ -823,27 +823,27 @@ SVG path (e.g. with `lyon` or by rasterising via `resvg` at the target size).
 | PlusIcon | 38 | `M12 5v14M5 12h14` | add server (20), menu (16), category action (14), DM new (18) |
 | GearIcon | 46 | circle cx12 cy12 r3 + long path (see file) | user panel (21), menu (16) |
 | PencilIcon | 55 | `M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z` | draft (13), row actions (14), row menu (18) |
-| PhoneIcon | 287 | `HangUpIcon`'s path with `transform="translate(0 -2) rotate(-135 12 14)"`: the receiver picked up | voice row join (14), row menu "Beitreten" (18) |
+| PhoneIcon | 298 | `HangUpIcon`'s path with `transform="translate(0 -2) rotate(-135 12 14)"`: the receiver picked up | voice row join (14), row menu "Beitreten" (18) |
 | TrashIcon | 72 | `M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6` | row actions (14), row menu (18) |
 | LinkIcon | 80 | `M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1` + `M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1` | invite button (16), menu (16) |
 | ChatIcon | 89 | `M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z` | home/DM (27), Übersicht (20) |
 | ChatLinesIcon | 99 | `ChatIcon`'s path + `M8 9h8M8 13h5` | a voice channel's chat: its button and title (18) |
-| MicOffIcon | 106 | `M9 9v0a3 3 0 0 0 3 3m3-3V6a3 3 0 0 0-4.4-2.6` + `M19 10v1a7 7 0 0 1-9.9 6.4M5 10v1a7 7 0 0 0 4 6.3M12 18v3M4 4l16 16` | participant (13), member (14) |
-| HeadsetOffIcon | 125 | `M4 14v-2a8 8 0 0 1 12.5-6.6M20 11v3` + `M4 14a2 2 0 0 0-2 2v1a2 2 0 0 0 2 2h1v-5H4Z` + `M20 14h-1v2.5M4 4l16 16` | participant (13), member (14) |
-| LiveIcon | 155 | filled circle cx12 cy12 r3 (no stroke) + `M5 12a7 7 0 0 1 2-4.9M19 12a7 7 0 0 0-2-4.9M8.5 7.5a9 9 0 0 1 7 0M8.5 16.5a9 9 0 0 0 7 0` | participant (13), member (20) |
-| ChevronIcon | 182 | `m6 9 6 6 6-6` | server menu (16), user menu (18, rotated 180°) |
-| SearchIcon | 214 | circle cx11 cy11 r7 + `m20 20-4-4` | header search (16) |
-| SpeakerOffIcon | 273 | `M11 5 6 9H3v6h3l5 4V5Z` + `m22 9-6 6M16 9l6 6` | locally muted (16) |
-| UsersIcon | 282 | circle cx9 cy7.5 r3.5 + `M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14a6 6 0 0 1 3.5 6` | member toggle (18), menu (16) |
-| BellIcon | 364 | `M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9` + `M10.3 21a1.94 1.94 0 0 0 3.4 0` | header bell (16), menu (16) |
-| BellOffIcon | 373 | `M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7` + `M10.3 21a1.94 1.94 0 0 0 3.4 0M2 2l20 20` | muted server (15), header (16), menu (16) |
-| CheckCheckIcon | 426 | `M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16` | row menu "Als gelesen markieren" (18) |
-| MoreIcon | 390 | circles r1 at (5,12),(12,12),(19,12) | touch only |
-| CloseIcon / MenuIcon | 240 / 382 | – | phone drawer only |
+| MicOffIcon | 117 | `M9 9v0a3 3 0 0 0 3 3m3-3V6a3 3 0 0 0-4.4-2.6` + `M19 10v1a7 7 0 0 1-9.9 6.4M5 10v1a7 7 0 0 0 4 6.3M12 18v3M4 4l16 16` | participant (13), member (14) |
+| HeadsetOffIcon | 136 | `M4 14v-2a8 8 0 0 1 12.5-6.6M20 11v3` + `M4 14a2 2 0 0 0-2 2v1a2 2 0 0 0 2 2h1v-5H4Z` + `M20 14h-1v2.5M4 4l16 16` | participant (13), member (14) |
+| LiveIcon | 166 | filled circle cx12 cy12 r3 (no stroke) + `M5 12a7 7 0 0 1 2-4.9M19 12a7 7 0 0 0-2-4.9M8.5 7.5a9 9 0 0 1 7 0M8.5 16.5a9 9 0 0 0 7 0` | participant (13), member (20) |
+| ChevronIcon | 193 | `m6 9 6 6 6-6` | server menu (16), user menu (18, rotated 180°) |
+| SearchIcon | 255 | circle cx11 cy11 r7 + `m20 20-4-4` | header search (16) |
+| SpeakerOffIcon | 326 | `M11 5 6 9H3v6h3l5 4V5Z` + `m22 9-6 6M16 9l6 6` | locally muted (16) |
+| UsersIcon | 335 | circle cx9 cy7.5 r3.5 + `M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14a6 6 0 0 1 3.5 6` | member toggle (18), menu (16) |
+| BellIcon | 436 | `M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9` + `M10.3 21a1.94 1.94 0 0 0 3.4 0` | header bell (16), menu (16) |
+| BellOffIcon | 445 | `M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7` + `M10.3 21a1.94 1.94 0 0 0 3.4 0M2 2l20 20` | muted server (15), header (16), menu (16) |
+| CheckCheckIcon | 498 | `M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16` | row menu "Als gelesen markieren" (18) |
+| MoreIcon | 462 | circles r1 at (5,12),(12,12),(19,12) | touch only |
+| CloseIcon / MenuIcon | 281 / 454 | – | phone drawer only |
 
 GearIcon path (`Icons.tsx:50`): `M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z`.
 
-The file has 49 icons (`Icons.tsx:21-460`); the rest belong to other areas.
+The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 
 ---------------------------------------------------------------------------------
 
