@@ -1,6 +1,6 @@
 //! The room's buttons and chips (room.css, ui.css): "Beitreten" and its
-//! secondary buttons, the stage bar's view switch and Kino button, and
-//! Kino's exit and label chips.
+//! secondary buttons, the stage bar's view switch and Kino button (or, in
+//! a narrow header, its view menu), and Kino's exit and label chips.
 
 use egui::{Color32, Id, Rect, Response, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_i18n::voice as texts;
@@ -188,7 +188,7 @@ pub fn kino_button(ui: &mut Ui, right: f32, center_y: f32) -> (Rect, bool) {
     let label = Block::single(ui, texts::room_cinema(), text::UI, c.text);
     let w = 12.0 + 15.0 + 6.0 + label.width() + 12.0 + 2.0;
     let rect = Rect::from_min_size(pos2(right - w, center_y - 17.0), vec2(w, 34.0));
-    let response = common::click(ui, rect, Id::unique("gelabber-stage-kino"));
+    let response = common::click(ui, rect, kino_button_id());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, texts::room_cinema()));
     let response = response.on_hover_text(texts::room_cinema_title());
@@ -225,6 +225,275 @@ pub fn kino_button(ui: &mut Ui, right: f32, center_y: f32) -> (Rect, bool) {
     (rect, response.clicked())
 }
 
+/// What the view menu chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewChoice {
+    View(View),
+    Kino,
+}
+
+/// Kino's way out.
+pub fn kino_exit_id() -> Id {
+    Id::unique("gelabber-kino-exit")
+}
+
+/// The Kino button's id, where the focus comes back after Kino.
+pub fn kino_button_id() -> Id {
+    Id::unique("gelabber-stage-kino")
+}
+
+fn view_menu_id() -> Id {
+    Id::unique("gelabber-stage-view-menu")
+}
+
+/// The view menu's button's id, where the focus comes back after the menu
+/// and after Kino.
+pub fn view_menu_button_id() -> Id {
+    view_menu_id().with("button")
+}
+
+/// Whether the view menu is open: it was drawn open in this pass or the
+/// one before. A menu the header stopped drawing (Kino, the chat closed,
+/// a wider window) is closed, and does not come back by itself.
+fn view_menu_open(ctx: &egui::Context) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<u64>(view_menu_id()))
+        .is_some_and(|seen| seen + 1 >= frame)
+}
+
+fn set_view_menu(ctx: &egui::Context, open: bool) {
+    let id = view_menu_id();
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| {
+        if open {
+            d.insert_temp(id, frame);
+        } else {
+            d.remove::<u64>(id);
+        }
+    });
+}
+
+/// The view's icon and name.
+fn view_look(view: View) -> (Icon, &'static str) {
+    match view {
+        View::Raster => (Icon::Grid, texts::room_view_grid()),
+        View::Fokus => (Icon::Focus, texts::room_view_focus()),
+    }
+}
+
+/// The view menu's button (`StageViewMenu`, GEL-512): in a header 640
+/// wide or less, one button with the Kino button's look names the current
+/// view, `ChevronIcon 12` after it, and opens [`view_menu`]. `right` is
+/// its right edge.
+pub fn view_menu_button(ui: &mut Ui, right: f32, center_y: f32, view: View) -> Rect {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let (icon, name) = view_look(view);
+    let label = Block::single(ui, name, text::UI, c.text);
+    let w = 12.0 + 15.0 + 6.0 + label.width() + 6.0 + 12.0 + 12.0 + 2.0;
+    let rect = Rect::from_min_size(pos2(right - w, center_y - 17.0), vec2(w, 34.0));
+    let response = common::click(ui, rect, view_menu_button_id());
+    let open = view_menu_open(ui.ctx());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, texts::room_view_menu(name))
+    });
+    let response = response.on_hover_text(texts::room_view_label());
+    let fill = eased(
+        ui.ctx(),
+        response.id.with("hover"),
+        response.hovered() || open,
+        Color32::TRANSPARENT,
+        c.hover,
+    );
+    ui.painter().rect(
+        rect,
+        corner(theme.radius.md),
+        fill,
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
+    );
+    icons::paint(
+        ui.painter(),
+        icon,
+        pos2(rect.left() + 13.0, center_y - 7.5),
+        15.0,
+        c.text,
+    );
+    let x = rect.left() + 13.0 + 15.0 + 6.0;
+    paint_mid(ui.painter(), &label, x, center_y);
+    icons::paint(
+        ui.painter(),
+        Icon::Chevron,
+        pos2(x + label.width() + 6.0, center_y - 6.0),
+        12.0,
+        c.muted,
+    );
+    if response.has_focus() && keyboard_focus(ui.ctx()) {
+        focus_ring(ui.painter(), rect, theme.radius.md, &theme);
+    }
+    let open = if response.clicked() { !open } else { open };
+    if response.clicked() {
+        set_view_menu(ui.ctx(), open);
+    }
+    // `aria-haspopup="menu"` and `aria-expanded`, as on the web.
+    ui.ctx().accesskit_node_builder(response.id, |n| {
+        n.set_has_popup(egui::accesskit::HasPopup::Menu);
+        n.set_expanded(open);
+    });
+    rect
+}
+
+/// The view menu under its button (`anchor`): "Raster" and "Fokus" as
+/// radio entries, the current one checked at the end, and "Kino" with its
+/// key where `kino` offers it. Returns the choice once made; a choice, Esc
+/// or a press outside closes it, and a choice or Esc gives the focus back
+/// to the button. ↑ ↓ Home End walk the entries.
+pub fn view_menu(ui: &mut Ui, anchor: Rect, view: View, kino: bool) -> Option<ViewChoice> {
+    let ctx = ui.ctx().clone();
+    let id = view_menu_id();
+    if !view_menu_open(&ctx) {
+        return None;
+    }
+    const WIDTH: f32 = 200.0;
+    let shown = crate::widgets::popover::Popover::new("voice-stage-view-menu", anchor)
+        .align_end()
+        .min_width(WIDTH)
+        .show(&ctx, |ui| {
+            let theme = Theme::of(ui.ctx());
+            let c = theme.c;
+            let width = WIDTH - 18.0;
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let mut chosen = None;
+            let mut entries: Vec<(Option<View>, Icon, &str)> = [View::Raster, View::Fokus]
+                .into_iter()
+                .map(|v| {
+                    let (icon, name) = view_look(v);
+                    (Some(v), icon, name)
+                })
+                .collect();
+            if kino {
+                entries.push((None, Icon::Theater, texts::room_cinema()));
+            }
+            let last = entries.len() - 1;
+            for (i, (entry, icon, name)) in entries.into_iter().enumerate() {
+                let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), egui::Sense::hover());
+                let response = ui.interact(row, id.with(("entry", i)), egui::Sense::click());
+                let checked = entry == Some(view);
+                response.widget_info(|| match entry {
+                    Some(_) => {
+                        egui::WidgetInfo::selected(egui::Role::MenuItemRadio, true, checked, name)
+                    }
+                    None => egui::WidgetInfo::labeled(egui::Role::MenuItem, true, name),
+                });
+                if i == 0 {
+                    crate::widgets::popover::focus_first(&response);
+                }
+                if response.hovered() || (response.has_focus() && keyboard_focus(ui.ctx())) {
+                    ui.painter()
+                        .rect_filled(row, corner(theme.radius.sm), c.hover);
+                }
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let cy = row.center().y;
+                icons::paint(
+                    ui.painter(),
+                    icon,
+                    pos2(row.left() + 10.0, cy - 8.5),
+                    17.0,
+                    c.muted,
+                );
+                let block = Block::single(ui, name, text::UI, c.text);
+                paint_mid(ui.painter(), &block, row.left() + 10.0 + 17.0 + 10.0, cy);
+                if checked {
+                    icons::paint(
+                        ui.painter(),
+                        Icon::Check,
+                        pos2(row.right() - 10.0 - 17.0, cy - 8.5),
+                        17.0,
+                        c.text,
+                    );
+                } else if entry.is_none() {
+                    let key = Block::single(ui, "K", text::META, c.muted);
+                    let r = Rect::from_min_size(
+                        pos2(row.right() - 10.0 - key.width() - 12.0, cy - 9.0),
+                        vec2(key.width() + 12.0, 18.0),
+                    );
+                    ui.painter().rect(
+                        r,
+                        corner(theme.radius.sm),
+                        Color32::TRANSPARENT,
+                        Stroke::new(1.0, c.border),
+                        StrokeKind::Inside,
+                    );
+                    paint_mid(ui.painter(), &key, r.left() + 6.0, cy);
+                }
+                if response.clicked() {
+                    chosen = Some(entry.map_or(ViewChoice::Kino, ViewChoice::View));
+                }
+                // ↑ ↓ Home End walk the entries, as in any menu.
+                if response.has_focus() {
+                    // The menu's own arrows, not egui's move to the nearest
+                    // widget (as `row_menu`).
+                    ui.memory_mut(|m| {
+                        m.set_focus_lock_filter(
+                            response.id,
+                            egui::EventFilter {
+                                horizontal_arrows: true,
+                                vertical_arrows: true,
+                                ..Default::default()
+                            },
+                        )
+                    });
+                    let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+                    let to = if key(egui::Key::ArrowDown) {
+                        Some(if i == last { 0 } else { i + 1 })
+                    } else if key(egui::Key::ArrowUp) {
+                        Some(if i == 0 { last } else { i - 1 })
+                    } else if key(egui::Key::Home) {
+                        Some(0)
+                    } else if key(egui::Key::End) {
+                        Some(last)
+                    } else {
+                        None
+                    };
+                    if let Some(to) = to {
+                        ui.memory_mut(|m| m.request_focus(id.with(("entry", to))));
+                        crate::widgets::set_keyboard_focus(ui.ctx(), true);
+                    }
+                }
+                if i < last {
+                    ui.add_space(2.0);
+                }
+            }
+            chosen
+        });
+    // Closed by a choice or Esc, the focus goes back to the button (egui
+    // has let go of it on Esc already); a press outside goes where it
+    // pressed.
+    let back = |ctx: &egui::Context| {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            ctx.memory_mut(|m| m.request_focus(view_menu_button_id()));
+        }
+    };
+    match shown {
+        Some(None) => {
+            set_view_menu(&ctx, true);
+            None
+        }
+        Some(Some(choice)) => {
+            set_view_menu(&ctx, false);
+            ctx.memory_mut(|m| m.request_focus(view_menu_button_id()));
+            Some(choice)
+        }
+        None => {
+            set_view_menu(&ctx, false);
+            back(&ctx);
+            None
+        }
+    }
+}
+
 /// Kino's bar, top 24 left 16: "Kino verlassen Esc" and the label of the
 /// picture in front. Returns whether the exit was pressed.
 pub fn kino_bar(ui: &mut Ui, room: Rect, label: Option<(bool, String, String)>) -> bool {
@@ -244,7 +513,7 @@ pub fn kino_bar(ui: &mut Ui, room: Rect, label: Option<(bool, String, String)>) 
     let kbd_w = kbd.width() + 10.0 + 2.0;
     let w = 12.0 + 15.0 + 8.0 + text_s.width() + 8.0 + kbd_w + 12.0;
     let exit = Rect::from_min_size(pos2(room.left() + 16.0, top), vec2(w, 34.0));
-    let response = common::click(ui, exit, Id::unique("gelabber-kino-exit"));
+    let response = common::click(ui, exit, kino_exit_id());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, texts::room_leave_cinema())
     });

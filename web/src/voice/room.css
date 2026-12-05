@@ -53,15 +53,27 @@
 .lr-channel-header > .voice-stage-kino {
   flex: none;
 }
-/* A stage as narrow as a phone's beside the chat: the view and Kino by
-   their icons, so the channel keeps its name (VoiceRoom.tsx). */
-.lr-channel-header.is-compact .voice-stage-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+/* A stage as narrow as a phone's beside the chat: the view and Kino as
+   one menu, named after the view (StageViewMenu.tsx, GEL-512). */
+.voice-stage-view-menu > svg:last-child {
+  color: var(--lr-muted);
+}
+.ui-popover.voice-stage-view-popover {
+  width: 200px;
+}
+.voice-stage-view-popover .voice-menu-item > span {
+  flex: 1;
+}
+.voice-stage-view-popover .voice-menu-item > .voice-stage-view-check {
+  color: var(--lr-text);
+}
+.voice-stage-view-key {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
 }
 .voice-stage {
   position: relative;

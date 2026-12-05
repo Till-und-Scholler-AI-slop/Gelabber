@@ -2097,3 +2097,135 @@ fn without_the_permission_the_room_has_no_seats() {
     assert!(h.ctx.read_response(page::seat_id(kino, 0)).is_none());
     assert!(h.query_by_label("Beitreten").is_none());
 }
+
+/// GEL-512: a stage header 640 wide or less (beside the chat) shows the
+/// view and Kino as one menu, its button named after the view; a wider one
+/// keeps the view switch and the Kino button.
+#[test]
+fn a_narrow_stage_header_has_one_view_menu() {
+    use crate::screens::voice::session::Room;
+    use crate::screens::voice::{page, stage};
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+
+    let draw = |width: f32| {
+        let (jonas, camera) = jonas_camera();
+        let room = Room {
+            server: SERVER,
+            channel: SOFA,
+            channel_name: "Sofa".into(),
+            here: true,
+            allowed: true,
+            me: Some(LENA),
+            occupants: vec![lena(), jonas],
+            cameras: vec![camera],
+            ..Room::default()
+        };
+        let (client, call) = offline();
+        call.set_state(in_sofa(MicStatus::Live));
+        harness(client, call, move |ui, app| {
+            let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(width, 600.0));
+            page::draw(ui, app, &room, rect);
+        })
+    };
+    let expanded = |h: &H| {
+        h.get_by_label("Ansicht: Fokus")
+            .accesskit_node()
+            .data()
+            .is_expanded()
+    };
+
+    let mut h = draw(900.0);
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::RadioButton, "Raster");
+    h.get_by_role_and_label(Role::Button, "Kino").click();
+    h.run_steps(4);
+    assert!(stage::kino(&h.ctx));
+    // Out of Kino, the focus is back on its button.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!stage::kino(&h.ctx));
+    assert_eq!(focused(&h).as_deref(), Some("Kino"));
+    assert!(h.query_by_label("Ansicht: Raster").is_none());
+
+    let mut h = draw(468.0);
+    h.run_steps(4);
+    assert!(
+        h.query_by_role_and_label(Role::RadioButton, "Raster")
+            .is_none()
+    );
+    assert!(h.query_by_role_and_label(Role::Button, "Kino").is_none());
+    h.get_by_label("Ansicht: Raster").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.get_by_role_and_label(Role::MenuItemRadio, "Raster")
+            .accesskit_node()
+            .toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    let button = h.get_by_label("Ansicht: Raster").accesskit_node();
+    assert_eq!(
+        button.data().has_popup(),
+        Some(egui::accesskit::HasPopup::Menu)
+    );
+    assert_eq!(button.data().is_expanded(), Some(true));
+    // ↑ ↓ Home End walk the entries; the first has the focus.
+    assert_eq!(focused(&h).as_deref(), Some("Raster"));
+    for (key, to) in [
+        (egui::Key::ArrowDown, "Fokus"),
+        (egui::Key::End, "Kino"),
+        (egui::Key::ArrowDown, "Raster"),
+        (egui::Key::ArrowUp, "Kino"),
+        (egui::Key::Home, "Raster"),
+        (egui::Key::ArrowDown, "Fokus"),
+    ] {
+        h.key_press(key);
+        h.run_steps(2);
+        assert_eq!(focused(&h).as_deref(), Some(to), "{key:?}");
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    // Chosen, the menu closes, its button names the new view and has the
+    // focus again.
+    assert!(h.query_by_role(Role::MenuItemRadio).is_none());
+    assert_eq!(
+        stage::choices(&h.ctx, (SERVER, SOFA), Some((SERVER, SOFA))).view,
+        Some(stage::View::Fokus)
+    );
+    assert_eq!(focused(&h).as_deref(), Some("Ansicht: Fokus"));
+    assert_eq!(expanded(&h), Some(false));
+    // Esc closes it too, and gives the focus back.
+    h.get_by_label("Ansicht: Fokus").click();
+    h.run_steps(4);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_role(Role::MenuItemRadio).is_none());
+    assert_eq!(focused(&h).as_deref(), Some("Ansicht: Fokus"));
+    // Kino from the menu; out of it, the focus is on the menu's button and
+    // the menu stays closed.
+    h.get_by_label("Ansicht: Fokus").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::MenuItem, "Kino").click();
+    h.run_steps(4);
+    assert!(stage::kino(&h.ctx));
+    assert!(h.query_by_role(Role::MenuItem).is_none());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!stage::kino(&h.ctx));
+    assert_eq!(focused(&h).as_deref(), Some("Ansicht: Fokus"));
+    // K in the open menu is the menu's, as any control with the focus
+    // keeps its keys from Kino.
+    h.get_by_label("Ansicht: Fokus").click();
+    h.run_steps(4);
+    h.key_press(egui::Key::K);
+    h.run_steps(4);
+    assert!(!stage::kino(&h.ctx));
+    assert!(h.query_by_role(Role::MenuItem).is_some());
+    // A menu the header stops drawing (Kino from elsewhere) is closed after.
+    stage::set_kino(&h.ctx, true);
+    h.run_steps(4);
+    stage::set_kino(&h.ctx, false);
+    h.run_steps(4);
+    assert!(h.query_by_role(Role::MenuItem).is_none());
+    assert_eq!(expanded(&h), Some(false));
+}

@@ -5,7 +5,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import "../index.css";
@@ -71,6 +71,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 }));
 
 import { ChatLinesIcon, SpeakerIcon, UsersIcon } from "../components/Icons.tsx";
+import { useStageChoices } from "./stageView.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 
 const server = {
@@ -127,7 +128,13 @@ const fits = (element: HTMLElement) =>
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
+  // The view as nobody chose one: Fokus, as someone else is live.
+  useStageChoices.setState({ call: null, view: null, pinned: null });
 });
+
+const focused = () =>
+  document.activeElement?.getAttribute("aria-label") ??
+  document.activeElement?.textContent;
 
 describe("the stage's header in a call", () => {
   it("keeps the channel's name on a stage beside the chat", async () => {
@@ -137,16 +144,98 @@ describe("the stage's header in a call", () => {
     });
     await expect.element(name).toBeVisible();
     await expect.poll(() => fits(name.element() as HTMLElement)).toBe(true);
-    // The view and Kino by their icons, still named and with a tooltip.
-    const grid = screen.getByRole("radio", { name: "Raster" });
-    await expect.element(grid).toHaveAttribute("title", "Raster");
-    await expect
-      .element(screen.getByRole("button", { name: "Kino" }))
-      .toBeVisible();
+    // The view and Kino as one menu, its button named after the view
+    // (GEL-512; Fokus, as someone else is live); no buttons of their own.
+    expect(screen.container.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(
+      screen.container.querySelector("header .voice-stage-label"),
+    ).toBeNull();
+    const menu = screen.getByRole("button", { name: "Ansicht: Fokus" });
+    await expect.element(menu).toHaveTextContent("Fokus");
+    await expect.element(menu).toHaveAttribute("aria-haspopup", "menu");
+    const button = menu.element() as HTMLElement;
+    expect(button.scrollWidth).toBeLessThanOrEqual(button.clientWidth + 2);
     // The facts under the header, as on a phone.
     const header = screen.container.querySelector("header")!;
     expect(header.querySelector(".voice-header-facts")).toBeNull();
     await expect.element(screen.getByText("2 im Kanal · 1 Live")).toBeVisible();
+  });
+
+  it("chooses the view and Kino from the one menu beside the chat", async () => {
+    const screen = await stage(468);
+    await screen.getByRole("button", { name: "Ansicht: Fokus" }).click();
+    const focus = screen.getByRole("menuitemradio", { name: "Fokus" });
+    await expect.element(focus).toHaveAttribute("aria-checked", "true");
+    await expect
+      .element(screen.getByRole("menuitemradio", { name: "Raster" }))
+      .toHaveAttribute("aria-checked", "false");
+    await screen.getByRole("menuitemradio", { name: "Raster" }).click();
+    // Chosen, the menu closes and its button names the new view.
+    await expect
+      .element(screen.getByRole("button", { name: "Ansicht: Raster" }))
+      .toBeVisible();
+    await expect.poll(() => document.querySelector('[role="menu"]')).toBeNull();
+
+    await screen.getByRole("button", { name: "Ansicht: Raster" }).click();
+    await screen.getByRole("menuitem", { name: "Kino" }).click();
+    await expect.poll(() => document.documentElement.dataset.kino).toBe("");
+    // Its way out, then the focus back on the menu's button.
+    await screen.getByRole("button", { name: /Kino verlassen/ }).click();
+    await expect
+      .poll(() => document.activeElement?.getAttribute("aria-label"))
+      .toBe("Ansicht: Raster");
+  });
+
+  it("walks the menu by keys and gives the focus back to its button", async () => {
+    const screen = await stage(468);
+    await screen.getByRole("button", { name: "Ansicht: Fokus" }).click();
+    const item = (name: string) =>
+      screen.getByRole(name === "Kino" ? "menuitem" : "menuitemradio", {
+        name,
+      });
+    (item("Raster").element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(focused()).toBe("Fokus");
+    await userEvent.keyboard("{End}");
+    expect(focused()).toBe("KinoK");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(focused()).toBe("Raster");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(focused()).toBe("KinoK");
+    await userEvent.keyboard("{Home}");
+    expect(focused()).toBe("Raster");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => document.querySelector('[role="menu"]')).toBeNull();
+    await expect.poll(focused).toBe("Ansicht: Fokus");
+  });
+
+  it("closes the menu when K starts Kino, and Esc leaves it at once", async () => {
+    const screen = await stage(468);
+    await screen.getByRole("button", { name: "Ansicht: Fokus" }).click();
+    (
+      screen
+        .getByRole("menuitemradio", { name: "Raster" })
+        .element() as HTMLElement
+    ).focus();
+    await userEvent.keyboard("k");
+    await expect.poll(() => document.documentElement.dataset.kino).toBe("");
+    await expect.poll(() => document.querySelector('[role="menu"]')).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .poll(() => document.documentElement.dataset.kino)
+      .toBeUndefined();
+    await expect.poll(focused).toBe("Ansicht: Fokus");
+  });
+
+  it("gives the focus back to the Kino button where the stage has room", async () => {
+    const screen = await stage(900);
+    await screen.getByRole("button", { name: "Kino" }).click();
+    await expect.poll(() => document.documentElement.dataset.kino).toBe("");
+    await screen.getByRole("button", { name: /Kino verlassen/ }).click();
+    await expect
+      .poll(() => document.documentElement.dataset.kino)
+      .toBeUndefined();
+    await expect.poll(focused).toBe("Kino");
   });
 
   it("names the view and Kino in words where the stage has room", async () => {
@@ -158,6 +247,10 @@ describe("the stage's header in a call", () => {
         .offsetWidth,
     ).toBeGreaterThan(1);
     await expect.element(grid).not.toHaveAttribute("title");
+    await expect
+      .element(screen.getByRole("button", { name: "Kino" }))
+      .toBeVisible();
+    expect(screen.container.querySelector(".voice-stage-view-menu")).toBeNull();
     const header = screen.container.querySelector("header")!;
     await expect
       .element(page.elementLocator(header).getByText("2 im Kanal · 1 Live"))

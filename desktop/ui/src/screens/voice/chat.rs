@@ -397,6 +397,55 @@ fn hold_preview(ctx: &egui::Context, held: bool, now: f64) {
     }
 }
 
+/// "Jonas · 2 neu" for a burst, as a toast counts it.
+fn preview_who(preview: &Preview, count: u32) -> String {
+    if count > 1 {
+        chat_texts::toast_new_count(&preview.author, u64::from(count))
+    } else {
+        preview.author.clone()
+    }
+}
+
+/// The card's name: "Chat öffnen: {author}: {preview}".
+fn preview_label(preview: &Preview, count: u32) -> String {
+    let who = preview_who(preview, count);
+    if preview.mentioned {
+        texts::chat_preview_mentioned_label(&who, &preview.text)
+    } else {
+        texts::chat_preview_label(&who, &preview.text)
+    }
+}
+
+/// The preview's live region (`aria-live="polite"` on the web, design
+/// review F14): a status node over the stage's corner that is there while
+/// the closed chat can show a preview, before any message, and says the
+/// card on screen ("Jonas: Kommt noch wer?"), so a screen reader announces
+/// each new one. AccessKit
+/// announces a node only once `live` is set on it.
+fn announce_preview(ui: &Ui, stage: Rect, shown: Option<&(Preview, u32)>) {
+    let rect = Rect::from_min_size(pos2(stage.right() - 1.0, stage.top()), Vec2::splat(1.0));
+    let id = preview_id().with("live");
+    let response = ui.interact(rect, id, Sense::hover());
+    // What the card says, without the button's "Chat öffnen:".
+    let said = shown
+        .map(|(preview, count)| {
+            let who = preview_who(preview, *count);
+            if preview.mentioned {
+                format!(
+                    "{who} {}: {}",
+                    texts::chat_preview_mentioned(),
+                    preview.text
+                )
+            } else {
+                format!("{who}: {}", preview.text)
+            }
+        })
+        .unwrap_or_default();
+    crate::widgets::announce(&response, egui::Role::Status, &said);
+    ui.ctx()
+        .accesskit_node_builder(id, |n| n.set_live(egui::accesskit::Live::Polite));
+}
+
 const WHO: TextStyle = text::UI.weight(600.0);
 /// "Vorschau ausschalten": a small ghost button.
 const OFF_HEIGHT: f32 = 32.0;
@@ -413,15 +462,12 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32)
         return;
     };
     let now = ctx.input(|i| i.time);
-    let Some((preview, count)) = preview_at(&ctx, plan.channel, now) else {
+    let shown = preview_at(&ctx, plan.channel, now);
+    announce_preview(ui, stage, shown.as_ref());
+    let Some((preview, count)) = shown else {
         return;
     };
-    // "Jonas · 2 neu" for a burst, as a toast counts it.
-    let who_text = if count > 1 {
-        chat_texts::toast_new_count(&preview.author, u64::from(count))
-    } else {
-        preview.author.clone()
-    };
+    let who_text = preview_who(&preview, count);
     let theme = Theme::of(&ctx);
     let c = theme.c;
     let width = 320.0_f32.min(stage.width() - 2.0 * right);
@@ -440,15 +486,7 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32)
     super::floating::set_chat_preview(&ctx, rect);
     let card = ui.interact(rect, preview_id().with("card"), Sense::click());
     card.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            true,
-            if preview.mentioned {
-                texts::chat_preview_mentioned_label(&who_text, &preview.text)
-            } else {
-                texts::chat_preview_label(&who_text, &preview.text)
-            },
-        )
+        egui::WidgetInfo::labeled(egui::Role::Button, true, preview_label(&preview, count))
     });
     let hover = ui.rect_contains_pointer(rect);
     if hover {
