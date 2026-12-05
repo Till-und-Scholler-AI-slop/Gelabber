@@ -2050,3 +2050,71 @@ fn without_the_permission_the_room_has_no_seats() {
     assert!(h.ctx.read_response(page::seat_id(kino, 0)).is_none());
     assert!(h.query_by_label("Beitreten").is_none());
 }
+
+/// GEL-512: a stage header 640 wide or less (beside the chat) shows the
+/// view and Kino as one menu, its button named after the view; a wider one
+/// keeps the view switch and the Kino button.
+#[test]
+fn a_narrow_stage_header_has_one_view_menu() {
+    use crate::screens::voice::session::Room;
+    use crate::screens::voice::{page, stage};
+    use egui::accesskit::Role;
+
+    let draw = |width: f32| {
+        let (jonas, camera) = jonas_camera();
+        let room = Room {
+            server: SERVER,
+            channel: SOFA,
+            channel_name: "Sofa".into(),
+            here: true,
+            allowed: true,
+            me: Some(LENA),
+            occupants: vec![lena(), jonas],
+            cameras: vec![camera],
+            ..Room::default()
+        };
+        let (client, call) = offline();
+        harness(client, call, move |ui, app| {
+            let choices = stage::choices(ui.ctx(), (SERVER, SOFA), None);
+            let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(width, 600.0));
+            page::header(ui, app, rect, &room, choices, true);
+        })
+    };
+
+    let mut h = draw(900.0);
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::RadioButton, "Raster");
+    h.get_by_role_and_label(Role::Button, "Kino");
+    assert!(h.query_by_label("Ansicht: Raster").is_none());
+
+    let mut h = draw(468.0);
+    h.run_steps(4);
+    assert!(
+        h.query_by_role_and_label(Role::RadioButton, "Raster")
+            .is_none()
+    );
+    assert!(h.query_by_role_and_label(Role::Button, "Kino").is_none());
+    h.get_by_label("Ansicht: Raster").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.get_by_role_and_label(Role::MenuItemRadio, "Raster")
+            .accesskit_node()
+            .toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    h.get_by_role_and_label(Role::MenuItemRadio, "Fokus")
+        .click();
+    h.run_steps(4);
+    // Chosen, the menu closes and its button names the new view.
+    assert!(h.query_by_role(Role::MenuItemRadio).is_none());
+    assert_eq!(
+        stage::choices(&h.ctx, (SERVER, SOFA), None).view,
+        Some(stage::View::Fokus)
+    );
+    h.get_by_label("Ansicht: Fokus").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::MenuItem, "Kino").click();
+    h.run_steps(4);
+    assert!(stage::kino(&h.ctx));
+    assert!(h.query_by_role(Role::MenuItem).is_none());
+}

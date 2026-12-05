@@ -678,9 +678,19 @@ fn a_new_message_shows_over_the_stage_and_opens_the_chat() {
         api.gateway.subscribed(HOME, Some(LOUNGE))
     });
     wait_until_idle(&mut harness);
+    // The preview's live region is there before any message (design
+    // review F14, GEL-512): a polite status node that says nothing yet.
+    let live = |h: &H| {
+        h.query_all_by_role(Role::Status)
+            .find(|n| n.accesskit_node().live() == egui::accesskit::Live::Polite)
+            .map(|n| n.accesskit_node().label().unwrap_or_default())
+    };
+    assert_eq!(live(&harness).as_deref(), Some(""));
     *rows.lock() = json!([chat_row(1, 0)]);
     api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
     wait_for_label(&mut harness, "Chat öffnen: Jonas: Kommt noch wer?");
+    // The same node says the card, so a screen reader announces it.
+    assert_eq!(live(&harness).as_deref(), Some("Jonas: Kommt noch wer?"));
     // Over the stage's top right corner, under its header and the Chat
     // button (design review F17). No toast beside it.
     let card = harness

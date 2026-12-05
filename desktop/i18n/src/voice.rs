@@ -386,6 +386,14 @@ crate::strings! {
         | "Watching";
 }
 
+/// The stage header's view menu button (GEL-512): "Ansicht: Raster".
+pub fn room_view_menu(view: &str) -> String {
+    match get() {
+        Locale::De => format!("Ansicht: {view}"),
+        Locale::En => format!("View: {view}"),
+    }
+}
+
 /// "{percent} %".
 pub fn percent(percent: &str) -> String {
     match get() {

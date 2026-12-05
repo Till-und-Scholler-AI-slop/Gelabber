@@ -50,6 +50,10 @@ pub fn kino(ctx: &egui::Context, app: &AppCtx, server: Uuid, channel: Uuid) -> b
         && session::room(app, server, channel).is_some_and(|r| r.staged() && r.here)
 }
 
+/// `COMPACT_HEADER`: a stage header this wide or narrower shows the view
+/// and Kino as one menu (GEL-512).
+pub(super) const COMPACT_HEADER: f32 = 640.0;
+
 /// `narrow` (640px): a phone's column of pictures, always Raster.
 fn narrow(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() <= 640.0
@@ -140,7 +144,7 @@ pub(super) fn facts(room: &Room) -> Option<String> {
 /// The header (`.lr-channel-header`): the speaker and the name, in the
 /// call the room's facts after it (else the Live pill), the view switch
 /// while pictures run and Kino, the members toggle at the end; gap 10.
-fn header(
+pub(super) fn header(
     ui: &mut Ui,
     app: &mut AppCtx,
     page: Rect,
@@ -180,7 +184,20 @@ fn header(
     } else {
         toggle.left()
     };
-    if can_kino {
+    // A header 640 wide or less, as beside the chat, shows the view and
+    // Kino as one menu named after the view (`StageViewMenu`, GEL-512).
+    let compact = rect.width() <= COMPACT_HEADER && !narrow(&ctx);
+    if compact && room.staged() {
+        let view = view_of(&ctx, room, choices.view);
+        let button = chips::view_menu_button(ui, end - 10.0, mid, view);
+        match chips::view_menu(ui, button, view, can_kino) {
+            Some(chips::ViewChoice::View(v)) => stage::choose_view(&ctx, (server, channel), v),
+            Some(chips::ViewChoice::Kino) => stage::set_kino(&ctx, true),
+            None => {}
+        }
+        end = button.left();
+    }
+    if can_kino && !compact {
         let (r, pressed) = chips::kino_button(ui, end - 10.0, mid);
         if pressed {
             stage::set_kino(&ctx, true);
@@ -188,7 +205,7 @@ fn header(
         end = r.left();
     }
     // A phone keeps its column of pictures (`narrow`, 640px).
-    if room.staged() && !narrow(&ctx) {
+    if room.staged() && !narrow(&ctx) && !compact {
         let view = view_of(&ctx, room, choices.view);
         let (frame, chosen) = chips::view_switch(ui, end - 10.0, mid, view);
         if let Some(v) = chosen {

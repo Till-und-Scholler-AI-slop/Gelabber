@@ -70,6 +70,7 @@ import { Participant } from "./Participant.tsx";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
 import { QuickCallSettingsButton } from "./QuickCallSettings.tsx";
 import { roomSummary, stageFacts } from "./roomSummary.ts";
+import { StageViewMenu } from "./StageViewMenu.tsx";
 import {
   focusOf,
   focusRects,
@@ -288,8 +289,8 @@ export function VoiceRoom({
   const [stageRef, stageSize] = useBoxSize<HTMLUListElement>(staged);
   // Beside the chat the stage can be as narrow as a phone's while the
   // window is not (design review F16): its header measures itself and,
-  // as narrow, shows the view and Kino by their icons, and the facts
-  // under it.
+  // as narrow, shows the view and Kino as one menu named after the view
+  // (GEL-512), and the facts under it.
   const [headerRef, headerSize] = useBoxSize<HTMLElement>(staged);
   const shrunk =
     !narrow && headerSize !== null && headerSize.width <= COMPACT_HEADER;
@@ -767,7 +768,15 @@ export function VoiceRoom({
           <p className="voice-header-facts">{facts}</p>
         ) : null}
         <span className="lr-channel-header-spacer" />
-        {staged && !narrow ? (
+        {staged && shrunk ? (
+          <StageViewMenu
+            view={view}
+            onView={(next) => chooseView(roomKey, next)}
+            onKino={canKino ? () => enterKino(true) : null}
+            button={kinoButton}
+          />
+        ) : null}
+        {staged && !narrow && !shrunk ? (
           <ChipGroup
             label={t("room.viewLabel")}
             className="voice-stage-views"
@@ -776,7 +785,6 @@ export function VoiceRoom({
             options={[
               {
                 value: "raster",
-                title: compact ? t("room.viewGrid") : undefined,
                 label: (
                   <>
                     <GridIcon size={15} />
@@ -788,7 +796,6 @@ export function VoiceRoom({
               },
               {
                 value: "fokus",
-                title: compact ? t("room.viewFocus") : undefined,
                 label: (
                   <>
                     <FocusIcon size={15} />
@@ -801,7 +808,7 @@ export function VoiceRoom({
             ]}
           />
         ) : null}
-        {canKino ? (
+        {canKino && !shrunk ? (
           <button
             ref={kinoButton}
             type="button"
@@ -821,9 +828,9 @@ export function VoiceRoom({
   );
 }
 
-/** A stage header this wide or narrower shows its view and Kino by their
- * icons, and the facts under it: the phone's breakpoint, for a stage that
- * the chat beside it makes as narrow. */
+/** A stage header this wide or narrower shows its view and Kino as one
+ * menu (`StageViewMenu`), and the facts under it: the phone's breakpoint,
+ * for a stage that the chat beside it makes as narrow. */
 const COMPACT_HEADER = 640;
 
 /** The element's size in CSS pixels while `active`, followed as it
