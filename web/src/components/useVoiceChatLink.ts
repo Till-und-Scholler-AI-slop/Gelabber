@@ -1,6 +1,7 @@
 // A voice channel's address with `#chat` opens its chat (GEL-511): where a
-// tap on a notification of the chat's message leads, from the service
-// worker (public/sw.js) or a push the browser shows itself.
+// tap on a notification of the chat's message leads when it opens the app,
+// from the service worker (public/sw.js) or a push the browser shows
+// itself. The running app is led there by pwa/start.ts.
 
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -21,7 +22,11 @@ export function useVoiceChatLink(channelId: string): void {
   const navigate = useNavigate();
   useEffect(() => {
     if (linked === null) return;
-    askForVoiceChat(channelId);
-    void navigate({ href: linked, replace: true, resetScroll: false });
+    // The chat opens once the router has written the address: where it
+    // covers the stage it adds a step of its own to the history
+    // (useVoiceChat.ts), which the replace must not overwrite.
+    void navigate({ href: linked, replace: true, resetScroll: false }).then(
+      () => askForVoiceChat(channelId),
+    );
   }, [linked, channelId, navigate]);
 }

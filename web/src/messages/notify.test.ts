@@ -12,6 +12,7 @@ import {
   previewText,
   shouldToastMessage,
   stackOnto,
+  voiceChatTarget,
 } from "./notify.ts";
 
 describe("message toast rules", () => {
@@ -193,6 +194,16 @@ describe("message toast rules", () => {
     const voiceChat = conversationPath(false, "srv-1", "v-1", true);
     expect(voiceChat).toBe("/s/srv-1/c/v-1#chat");
     expect(isConversationPath(voiceChat)).toBe(true);
+    // The running app goes to the page and asks for the chat itself.
+    expect(voiceChatTarget(voiceChat)).toEqual({
+      page: "/s/srv-1/c/v-1",
+      channelId: "v-1",
+    });
+    expect(voiceChatTarget(conversationPath(false, "s", "a b", true))).toEqual(
+      { page: "/s/s/c/a%20b", channelId: "a b" },
+    );
+    for (const other of [channel, dm, "/d/dm-1#chat", "/s/s/c/%E0%A4%A#chat"])
+      expect(voiceChatTarget(other)).toBe(null);
     for (const other of [
       "/d/dm-1#chat",
       "/s/srv-1/c/c-1#other",

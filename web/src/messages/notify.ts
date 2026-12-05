@@ -142,6 +142,23 @@ export function isConversationPath(value: unknown): value is string {
   );
 }
 
+/**
+ * A conversation's address that asks for a voice channel's chat: the
+ * channel's page without the fragment, and the channel; `null` for any
+ * other address.
+ */
+export function voiceChatTarget(
+  path: string,
+): { page: string; channelId: string } | null {
+  const match = /^(\/s\/[^/?#]+\/c\/([^/?#]+))#chat$/.exec(path);
+  if (!match) return null;
+  try {
+    return { page: match[1], channelId: decodeURIComponent(match[2]) };
+  } catch {
+    return null;
+  }
+}
+
 export type NotificationPermissionState =
   "granted" | "denied" | "default" | "unsupported";
 

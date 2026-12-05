@@ -2,6 +2,7 @@
 // channel's page with `#chat` (GEL-511): with the real router and the voice
 // page's own chat state, the chat opens and the address drops the fragment.
 import {
+  createBrowserHistory,
   createMemoryHistory,
   createRootRoute,
   createRoute,
@@ -9,7 +10,7 @@ import {
   RouterProvider,
   useParams,
 } from "@tanstack/react-router";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -56,8 +57,15 @@ function ChannelPage() {
   );
 }
 
-async function mount(at: string) {
+const testPage = window.location.href;
+afterEach(() => {
+  window.history.replaceState(null, "", testPage);
+});
+
+/** At `at`, in memory or, as on a phone, in the browser's own history. */
+async function mount(at: string, browserHistory = false) {
   const root = createRootRoute();
+  if (browserHistory) window.history.replaceState(null, "", at);
   const router = createRouter({
     routeTree: root.addChildren([
       createRoute({
@@ -66,7 +74,9 @@ async function mount(at: string) {
         component: ChannelPage,
       }),
     ]),
-    history: createMemoryHistory({ initialEntries: [at] }),
+    history: browserHistory
+      ? createBrowserHistory()
+      : createMemoryHistory({ initialEntries: [at] }),
   });
   await router.load();
   await render(<RouterProvider router={router} />);
@@ -100,6 +110,23 @@ describe("a voice channel's address that asks for its chat", () => {
     await router.navigate({ href: "/s/s1/c/sofa#chat" });
     await expect.element(chatButton()).toHaveAttribute("aria-pressed", "true");
     await expect.poll(() => address(router)).toBe("/s/s1/c/sofa");
+  });
+
+  // Where the chat covers the stage it takes a step in the history, so
+  // that back closes it (useVoiceChat.ts). The address without the
+  // fragment must not overwrite that step.
+  it("closes the chat with the back button on a phone, and keeps the address without the fragment", async () => {
+    await page.viewport(600, 800);
+    await mount("/s/s1/c/sofa#chat", true);
+    await expect.element(chatButton()).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => window.history.state?.voiceChat).toBe(true);
+    expect(window.location.hash).toBe("");
+
+    window.history.back();
+    await expect.element(chatButton()).toHaveAttribute("aria-pressed", "false");
+    expect(window.location.pathname).toBe("/s/s1/c/sofa");
+    expect(window.location.hash).toBe("");
+    expect(window.history.state?.voiceChat).toBeUndefined();
   });
 
   it("leaves the chat closed without the fragment", async () => {
