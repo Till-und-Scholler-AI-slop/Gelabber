@@ -1212,6 +1212,51 @@ mod tests {
         });
     }
 
+    /// GEL-513: in a narrow window a channel's page says who is live in a
+    /// strip under its header, and tells the toasts where it ends, so a
+    /// new message's toast starts under it, as a phone's pop-up does.
+    #[test]
+    fn a_narrow_channel_page_keeps_the_toasts_under_its_live_strip() {
+        use egui_kittest::kittest::Queryable;
+        use testkit::{ALLGEMEIN, FakeApi, HOME, launcher, wait_for, workspace};
+        const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-narrow-live-strip");
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/");
+        harness.set_size(egui::vec2(480.0, 700.0));
+        wait_for(
+            &mut harness,
+            "the shell and its server's voice topic",
+            |h| {
+                h.query_all_by_label("Wohnzimmer").next().is_some()
+                    && api.gateway.subscribed(HOME, None)
+            },
+        );
+        let app = harness.state_mut().app().expect("app");
+        app.navigate(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        // Another member is live in Wohnzimmer.
+        api.gateway.push(
+            serde_json::json!({"op": "sig", "t": "r", "s": HOME, "snap": [
+                {"u": uuid::Uuid::from_u128(0x38), "c": SOFA, "s": true},
+            ]}),
+        );
+        wait_for(&mut harness, "the strip under the header", |h| {
+            h.query_by_label("Zuschauen").is_some()
+        });
+        harness.run_steps(2);
+        let watch = harness.get_by_label("Zuschauen").rect();
+        let under = crate::screens::shell::top_notices::bottom_over(
+            &harness.ctx,
+            egui::Rangef::new(0.0, 480.0),
+        )
+        .expect("the strip says where it is");
+        assert!(
+            under >= watch.bottom() && under < watch.bottom() + 16.0,
+            "the strip ends at {under}, its button at {watch:?}"
+        );
+    }
+
     /// A call goes on outside the workspace, and its bar with it, as the
     /// web mounts its dock for every signed-in user (GEL-487): on the
     /// invite page the page's end scrolls clear of the bar, on the

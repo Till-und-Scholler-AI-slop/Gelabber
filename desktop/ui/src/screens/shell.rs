@@ -23,6 +23,7 @@ pub(crate) mod overview;
 mod rail;
 pub(crate) mod row_menu;
 mod state;
+pub mod top_notices;
 pub(crate) mod user_panel;
 pub mod version_notice;
 

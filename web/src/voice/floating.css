@@ -83,9 +83,6 @@
   .gel-message-toasts:has(.ui-message-toast) {
     anchor-name: --lr-message-toasts;
   }
-  .gel-top-notices:has(.gel-offer, .gel-version__pill, .gel-connection__pill) {
-    anchor-name: --lr-top-notices;
-  }
   /* A voice channel's stage keeps a new message of its closed chat in its
      top left corner (chat.css): a view there starts under it. */
   .app-shell .live-float-area[data-corner="top-left"] {

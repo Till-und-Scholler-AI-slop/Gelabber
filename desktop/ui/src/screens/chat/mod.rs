@@ -619,6 +619,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             let h = crate::screens::voice::hint::strip_height(app, server);
             let strip = Rect::from_min_size(pos2(page.left(), top), vec2(page.width(), h));
             crate::screens::voice::hint::strip(ui, app, server, strip);
+            if h > 0.0 {
+                // A new message's toast starts under it (GEL-513).
+                crate::screens::shell::top_notices::report(ui.ctx(), "gelabber-live-hint", strip);
+            }
             top += h;
         }
     }
