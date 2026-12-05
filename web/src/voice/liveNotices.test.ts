@@ -9,6 +9,7 @@ import {
   createLiveNotices,
   createLiveStarts,
   liveNoticeDecision,
+  liveNoticeSetting,
   liveNotificationText,
   liveSoundWanted,
   liveText,
@@ -262,7 +263,7 @@ describe("whether a new Live is announced", () => {
     });
   });
 
-  it("follows the server's mute and level: only 'all' announces a Live", () => {
+  it("follows the mute and level it is given: only 'all' announces a Live", () => {
     const decide = (setting: Partial<NotificationSetting>) =>
       liveNoticeDecision({
         ...base,
@@ -280,6 +281,61 @@ describe("whether a new Live is announced", () => {
     expect(
       decide({ muted: true, muted_until: "2026-10-29T11:00:00Z" }).toast,
     ).toBe(true);
+  });
+
+  it("follows the voice channel's level and mute, else the server's (GEL-512)", () => {
+    const now = Date.parse("2026-10-29T12:00:00Z");
+    const row = (
+      scope: "server" | "channel",
+      id: string,
+      setting: Partial<NotificationSetting>,
+    ): NotificationSetting => ({ ...unset, scope, id, ...setting });
+    const announced = (settings: NotificationSetting[] | undefined) =>
+      liveNoticeDecision({
+        ...base,
+        now,
+        setting: liveNoticeSetting(settings, "srv", "lounge", now),
+      }).toast;
+    // Nothing set, or not loaded yet: announced.
+    expect(announced([])).toBe(true);
+    expect(announced(undefined)).toBe(true);
+    // The voice channel's level wins over the server's, either way.
+    expect(
+      announced([
+        row("server", "srv", { level: "all" }),
+        row("channel", "lounge", { level: "none" }),
+      ]),
+    ).toBe(false);
+    expect(
+      announced([
+        row("server", "srv", { level: "all" }),
+        row("channel", "lounge", { level: "mentions" }),
+      ]),
+    ).toBe(false);
+    expect(
+      announced([
+        row("server", "srv", { level: "mentions" }),
+        row("channel", "lounge", { level: "all" }),
+      ]),
+    ).toBe(true);
+    // Without one of the channel's own, the server's level decides.
+    expect(announced([row("server", "srv", { level: "mentions" })])).toBe(
+      false,
+    );
+    // A mute of the voice channel holds as one of the server's does.
+    expect(
+      announced([row("channel", "lounge", { level: "all", muted: true })]),
+    ).toBe(false);
+    expect(announced([row("server", "srv", { muted: true })])).toBe(false);
+    // Another channel's setting is not this one's.
+    expect(announced([row("channel", "other", { level: "none" })])).toBe(true);
+  });
+
+  it("asks for the setting of the voice channel the Live is in", async () => {
+    const setting = vi.fn<LiveNoticeDeps["setting"]>(() => unset);
+    const h = harness({ setting });
+    await h.send(start());
+    expect(setting).toHaveBeenCalledWith("srv", "lounge");
   });
 
   it("needs a voice channel of the server I may join", () => {

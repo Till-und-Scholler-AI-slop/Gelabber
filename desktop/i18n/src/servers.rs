@@ -238,11 +238,12 @@ pub fn overview_more_channels(count: u64) -> String {
     }
 }
 
-/// The first card's reply field: "Antworten in #{channel}".
+/// The first card's reply field: "Antworten in {channel}", the channel as
+/// the overview names it ("#allgemein", a voice channel's name alone).
 pub fn overview_reply(channel: &str) -> String {
     match get() {
-        Locale::De => format!("Antworten in #{channel}"),
-        Locale::En => format!("Reply in #{channel}"),
+        Locale::De => format!("Antworten in {channel}"),
+        Locale::En => format!("Reply in {channel}"),
     }
 }
 
@@ -296,7 +297,8 @@ mod tests {
         assert_eq!(overview_more_channels(1), "1 weiterer Kanal");
         assert_eq!(overview_more_channels(3), "3 weitere Kanäle");
         assert_eq!(overview_older(2), "2 ältere anzeigen");
-        assert_eq!(overview_reply("allgemein"), "Antworten in #allgemein");
+        assert_eq!(overview_reply("#allgemein"), "Antworten in #allgemein");
+        assert_eq!(overview_reply("Sofa"), "Antworten in Sofa");
         let _en = crate::on_this_thread(Locale::En);
         assert_eq!(overview_more_channels(1), "1 more channel");
         assert_eq!(overview_older(2), "Show 2 older");

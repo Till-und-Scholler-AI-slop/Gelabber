@@ -2,12 +2,12 @@
 //!
 //! **Live.** The pages announce someone going live with a notice
 //! (`web/src/voice/liveNotices.ts`); with the app closed nobody heard of it.
-//! A Live pushes by the same rule: a voice channel has no notification
-//! setting, so its server's decides, and a Live names nobody, so it reaches
-//! the members at "all", as an ordinary message does (in a server with more
-//! than `SMALL_SERVER` members only those who chose "all" themselves). Not
-//! the people in a voice channel of that server, whose app shows it, and
-//! nobody who uses the app right now. Once per person and voice channel in
+//! A Live pushes by the same rule: the voice channel's level and mute
+//! decide, as for a message of its chat (GEL-512), else its server's; a Live
+//! names nobody, so it reaches the members at "all", as an ordinary message
+//! does (in a server with more than `SMALL_SERVER` members only those who
+//! chose "all" themselves). Not the people in a voice channel of that
+//! server, whose app shows it, and nobody who uses the app right now. Once per person and voice channel in
 //! [`LIVE_COOLDOWN`], and the push service keeps it no longer than that: a
 //! Live heard of an hour late is over.
 //!
@@ -120,8 +120,10 @@ async fn deliver(
     else {
         return Ok(());
     };
-    // Members who see the voice channel and may join it and do not mute the
-    // server: for a Live those at "all", for a call those who asked. Live
+    // Members who see the voice channel and may join it: for a Live those
+    // at "all" who mute neither the channel nor the server, the channel's
+    // level winning over the server's (GEL-512); for a call those who asked
+    // on the server's setting and do not mute the server. Live
     // sessions only, not from someone the recipient blocks (#565), not in Do
     // not disturb (#590). More than `MAX_RECIPIENTS` of them are a crowd,
     // as for `@everyone`, and nobody is paged.
@@ -132,11 +134,17 @@ async fn deliver(
             JOIN users u ON u.id=m.user_id
             LEFT JOIN notification_settings ss ON ss.user_id=m.user_id
               AND ss.scope_kind='server' AND ss.scope_id=m.server_id
+            LEFT JOIN notification_settings cs ON cs.user_id=m.user_id
+              AND cs.scope_kind='channel' AND cs.scope_id=$3
             WHERE m.server_id=$1 AND m.user_id<>$2
               AND channel_visible_to($3, m.user_id)
               AND (m.user_id=sv.owner_id
                    OR server_member_bits(m.server_id, m.user_id) & $4 <> 0)
-              AND CASE WHEN $6 THEN ss.voice IS TRUE ELSE COALESCE(ss.level, $5)='all' END
+              AND CASE WHEN $6 THEN ss.voice IS TRUE
+                  ELSE COALESCE(cs.level, ss.level, $5)='all'
+                       AND NOT (cs.muted IS TRUE
+                                AND (cs.muted_until IS NULL OR cs.muted_until>now()))
+                  END
               AND NOT (ss.muted IS TRUE AND (ss.muted_until IS NULL OR ss.muted_until>now()))
               AND NOT EXISTS (SELECT 1 FROM user_blocks b
                               WHERE b.blocker_id=m.user_id AND b.blocked_id=$2)
