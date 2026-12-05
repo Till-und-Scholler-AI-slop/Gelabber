@@ -1631,7 +1631,7 @@ mod tests {
         // Outside a call nothing is bound yet: what the key will do.
         assert!(
             global_key_note(None, false, false)
-                .starts_with("Im Gespräch hört die App die Taste auch")
+                .starts_with("Während eines Anrufs hört die App die Taste auch")
         );
     }
 

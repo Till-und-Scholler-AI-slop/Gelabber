@@ -18,3 +18,11 @@
   align-items: center;
   pointer-events: none;
 }
+/* Where the notices end, while one is up: the floating Live's room
+   (floating.css) and, on a phone, a new message's pop-up (ui.css) start
+   under it. */
+@supports (anchor-name: --lr-top-notices) {
+  .gel-top-notices:has(.gel-offer, .gel-version__pill, .gel-connection__pill) {
+    anchor-name: --lr-top-notices;
+  }
+}

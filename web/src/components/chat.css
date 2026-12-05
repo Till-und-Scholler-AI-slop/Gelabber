@@ -1948,6 +1948,12 @@ video.lr-preview-media {
   background: color-mix(in srgb, var(--lr-live) 9%, var(--lr-bg));
   font-size: 13px;
 }
+/* On a phone a new message's pop-up starts under it (ui.css). */
+@supports (anchor-name: --lr-live-hint) {
+  .lr-live-hint {
+    anchor-name: --lr-live-hint;
+  }
+}
 .lr-live-hint > div {
   display: flex;
   align-items: center;

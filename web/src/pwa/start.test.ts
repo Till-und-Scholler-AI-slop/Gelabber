@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { useVoiceChatState } from "../components/voiceChatState.ts";
 import { NOTIFICATION_OPEN } from "./notifications.ts";
 import { startPwa } from "./start.ts";
 
@@ -19,14 +20,10 @@ function browser() {
   vi.stubGlobal("document", { readyState: "complete" });
   vi.stubGlobal("navigator", { serviceWorker });
   const navigate = vi.fn();
-  const tap = () =>
+  const tap = (path = "/s/srv/c/chan") =>
     serviceWorker.dispatchEvent(
       new MessageEvent("message", {
-        data: {
-          type: NOTIFICATION_OPEN,
-          path: "/s/srv/c/chan",
-          user: "user-1",
-        },
+        data: { type: NOTIFICATION_OPEN, path, user: "user-1" },
       }),
     );
   return { register, navigate, tap };
@@ -43,6 +40,30 @@ describe("what the production build starts in a browser", () => {
     });
     tap();
     expect(navigate.mock.calls).toEqual([[{ href: "/s/srv/c/chan" }]]);
+  });
+
+  // GEL-511: a voice channel's chat message leads to its page, where the
+  // chat opens once the router is there. Without the fragment, a tap on
+  // the page already shown adds no step to the history.
+  it("opens a voice channel's chat after the router has taken the app to its page", async () => {
+    vi.stubEnv("PROD", true);
+    const { navigate, tap } = browser();
+    useVoiceChatState.setState({ asked: null });
+    let arrive = () => {};
+    navigate.mockReturnValue(
+      new Promise<void>((resolve) => {
+        arrive = resolve;
+      }),
+    );
+    startPwa({ user: () => "user-1", navigate });
+    tap("/s/srv/c/lounge#chat");
+    expect(navigate.mock.calls).toEqual([[{ href: "/s/srv/c/lounge" }]]);
+    await Promise.resolve();
+    expect(useVoiceChatState.getState().asked).toBe(null);
+    arrive();
+    await vi.waitFor(() =>
+      expect(useVoiceChatState.getState().asked).toBe("lounge"),
+    );
   });
 
   it("starts neither under Vite's dev server", () => {

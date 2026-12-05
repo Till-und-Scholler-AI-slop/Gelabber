@@ -117,7 +117,7 @@ export const servers = defineCatalog(
     "overview.alone": "Noch keine weiteren Mitglieder.",
     "overview.invite": "Einladen",
     "overview.you": "Du",
-    "overview.calls": "Im Call",
+    "overview.calls": "Im Anruf",
     "overview.callPeople": { one: "{count} Person", other: "{count} Personen" },
     "overview.callMore": "+{count}",
     "overview.join": "Beitreten",

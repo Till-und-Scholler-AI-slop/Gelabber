@@ -832,14 +832,14 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         );
         stage = "session-volume";
         // While a Live plays in the call, the call bar's "Lautstärke" holds
-        // the call volume ("Gespräche") beside the Live's own.
+        // the call volume ("Anrufe") beside the Live's own.
         await f.watcher.page
           .getByRole("region", { name: "Aktive Medien", exact: true })
           .getByRole("button", { name: "Lautstärke", exact: true })
           .click();
         const volume = f.watcher.page
           .getByRole("dialog", { name: "Lautstärke", exact: true })
-          .getByRole("slider", { name: "Gespräche", exact: true });
+          .getByRole("slider", { name: "Anrufe", exact: true });
         await volume.press("Home");
         for (let i = 0; i < 35; i++) await volume.press("ArrowRight");
         const lower = await until(

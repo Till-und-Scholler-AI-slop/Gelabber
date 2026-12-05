@@ -707,11 +707,21 @@ async fn handle_text(
             super::signal::handle(state, db, user, conn, frame, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)
         }
-        ClientFrame::Focus { on, c, n } => Ok(FrameEffect::Focus {
-            on,
-            channel: c,
-            native: n,
-        }),
+        ClientFrame::Focus { on, c, n } => {
+            // A v0.15 app gets no voice chat (`client_version::knows_voice_chat`)
+            // but claims the voice channel on its page: the chat there is not
+            // read on it, and its mentions are pushed (GEL-510).
+            // For v0.15 apps, remove in v0.17.
+            let channel = match c {
+                Some(channel) if !voice_chat && is_voice(db, channel).await? => None,
+                other => other,
+            };
+            Ok(FrameEffect::Focus {
+                on,
+                channel,
+                native: n,
+            })
+        }
         ClientFrame::Presence { st } => Ok(match st {
             Some(PresenceStatus::Idle) => FrameEffect::Idle,
             _ => FrameEffect::Activity,
@@ -721,6 +731,16 @@ async fn handle_text(
             Ok(FrameEffect::Activity)
         }
     }
+}
+
+/// Whether `channel_id` is a voice channel.
+async fn is_voice(db: &mut sqlx::PgConnection, channel_id: Uuid) -> Result<bool, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels WHERE id=$1 AND kind='voice')")
+            .bind(channel_id)
+            .fetch_one(db)
+            .await?,
+    )
 }
 
 /// Check and register a subscribe and read everything it sends, under the

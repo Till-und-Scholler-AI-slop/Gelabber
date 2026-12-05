@@ -959,7 +959,7 @@ describe("active media UI", () => {
   it("holds the call's volumes in the connection popover", () => {
     const html = renderToStaticMarkup(<ConnectionDetails onDone={() => {}} />);
     expect(html).toMatch(/<h3 id="[^"]+">Lautstärke<\/h3>/);
-    expect(html).toContain(">Gespräche</label>");
+    expect(html).toContain(">Anrufe</label>");
     expect(html).toContain(">Live-Ton</label>");
     expect(control(html, "Live-Ton stummschalten")).not.toBeNull();
     // Totals first, then the volumes, then the ways on.

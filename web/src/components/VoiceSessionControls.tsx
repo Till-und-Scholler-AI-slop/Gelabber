@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -80,13 +80,16 @@ export function VoiceSessionControls() {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   useCallShortcuts(session.status === "joined");
   const lost = voice.status !== "joined" ? voice.lostCall : null;
-  useEffect(() => {
+  // Before the first paint: the user panel beside the bar takes its height
+  // (index.css), and would show the 64px default for a frame. Rounded up,
+  // but not for a zoom's float noise (56.0001px stays 56px).
+  useLayoutEffect(() => {
     const dock = dockRef.current;
     if (!visible || !dock) return;
     const update = () =>
       document.documentElement.style.setProperty(
         "--lr-media-space",
-        `${Math.ceil(dock.getBoundingClientRect().height / pageZoom(dock))}px`,
+        `${Math.ceil(dock.getBoundingClientRect().height / pageZoom(dock) - 0.01)}px`,
       );
     update();
     const observer = new ResizeObserver(update);

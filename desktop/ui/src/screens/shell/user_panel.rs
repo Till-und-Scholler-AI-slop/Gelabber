@@ -43,7 +43,8 @@ pub(super) fn switch_account(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<StatusDraft>(draft_id()));
 }
 
-/// `rect` is the 56px strip at the bottom of the sidebar column; `context`
+/// `rect` is the 56px strip at the bottom of the sidebar column (taller
+/// beside a call bar with a notice: the row stays in its first 56px); `context`
 /// the server or DM whose presence counts (`ownPresence`). A rect as narrow
 /// as the rail is the folded channel list's (GEL-34, `.is-nav-collapsed
 /// .user-panel`): the avatar at the rail's foot, the gear above it, the
@@ -107,7 +108,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     };
 
     let inner_top = rect.top() + 1.0;
-    let center_y = inner_top + (rect.bottom() - inner_top) / 2.0;
+    // Taller beside a call bar with a notice (GEL-515), its row stays in
+    // the strip's first 56px, beside the bar's controls.
+    let row_bottom = if compact {
+        rect.bottom()
+    } else {
+        rect.bottom()
+            .min(rect.top() + crate::theme::layout::DOCK_HEIGHT)
+    };
+    let center_y = inner_top + (row_bottom - inner_top) / 2.0;
     let right = rect.right() - 1.0 - 8.0;
     let (gear, profile) = if compact {
         // Column, from the bottom: 10, the 40px avatar button, 6, the gear.

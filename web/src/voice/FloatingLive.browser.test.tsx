@@ -1211,4 +1211,55 @@ describe("the floating view and the notices under the top bar", () => {
       .poll(() => card().top)
       .toBeGreaterThanOrEqual(viewBox().bottom);
   });
+
+  // GEL-513: on a phone a new message's pop-up runs the full width; it
+  // comes in under the header, the docked strip and the offer, none of
+  // which it hides.
+  it("lets a new message's pop-up come in under the strip and the offer on a phone", async () => {
+    await page.viewport(390, 844);
+    dockHeight(118);
+    watchingJonas();
+    await render(
+      <Shell shownChannel="plaudern" messageToast notices={offer} />,
+    );
+    await expect.element(view()).toBeVisible();
+    const toast = () => box("message-toast");
+    await expect.poll(() => toast().top).toBe(card().bottom + 8);
+    expect(apart(toast(), box("header"))).toBe(true);
+    expect(apart(toast(), viewBox())).toBe(true);
+    expect(apart(toast(), card())).toBe(true);
+  });
+
+  it("lets a new message's pop-up come in under the page's Live banner on a phone", async () => {
+    await page.viewport(390, 844);
+    dockHeight(118);
+    watchingJonas();
+    useFloatingLive.setState({ hidden: "jonas" });
+    await render(<Shell shownChannel="plaudern" messageToast />);
+    const banner = () =>
+      page
+        .getByText("ist live in", { exact: false })
+        .element()
+        .closest(".lr-live-hint")!
+        .getBoundingClientRect();
+    await expect
+      .element(page.getByText("ist live in", { exact: false }))
+      .toBeVisible();
+    expect(banner().top).toBe(box("header").bottom);
+    await expect
+      .poll(() => box("message-toast").top)
+      .toBe(banner().bottom + 8);
+  });
+
+  it("lets a new message's pop-up come in under the strip on a phone without notices", async () => {
+    await page.viewport(390, 844);
+    dockHeight(118);
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" messageToast />);
+    await expect.element(view()).toBeVisible();
+    await expect
+      .poll(() => box("message-toast").top)
+      .toBe(viewBox().bottom + 8);
+    expect(apart(box("message-toast"), box("header"))).toBe(true);
+  });
 });
