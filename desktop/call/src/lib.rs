@@ -298,7 +298,7 @@ pub struct CallSettings {
     pub input: String,
     pub output: String,
     pub camera: String,
-    /// "Gespräche", up to 4.0.
+    /// "Anrufe", up to 4.0.
     pub output_volume: f64,
     /// "Stream-Ton".
     pub stream_volume: f64,

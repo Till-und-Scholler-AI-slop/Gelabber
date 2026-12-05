@@ -56,7 +56,7 @@ describe("stream settings form", () => {
     for (const [id, name] of [
       ["audio-input", "Mikrofon"],
       ["input-gain", "Mikrofonverstärkung"],
-      ["output-volume", "Gespräche"],
+      ["output-volume", "Anrufe"],
       ["source-audio-volume", "Live-Ton"],
       ["call-sounds", "Signaltöne"],
     ])
@@ -100,7 +100,7 @@ describe("source-audio form", () => {
     expect(html).toContain('aria-label="Ton im Live"');
     expect(html).toContain("im Browserdialog aus");
     expect(html).toContain('id="source-audio-volume"');
-    expect(html).toContain("Gespräche");
+    expect(html).toContain("Anrufe");
     expect(html).toContain("Live-Ton stummschalten");
   });
 });
@@ -146,7 +146,7 @@ describe("quick call settings", () => {
     // The noise filter comes in a call (VoiceControls.browser.test.tsx).
     expect(html).not.toContain("Rauschfilter");
     expect(html).toContain(">Kamera</label>");
-    expect(html).toContain(">Gespräche</label>");
+    expect(html).toContain(">Anrufe</label>");
     expect(html).toContain(">Live-Ton</label>");
     expect(html).toContain('role="radiogroup" aria-label="Sprachübertragung"');
     expect(html).toContain("Alle Audioeinstellungen →");
@@ -160,7 +160,7 @@ describe("quick call settings", () => {
 describe("call sound", () => {
   it("holds both volumes and the stream's mute", () => {
     const html = renderToStaticMarkup(<CallSound />);
-    expect(html).toContain(">Gespräche</label>");
+    expect(html).toContain(">Anrufe</label>");
     expect(html).toContain(">Live-Ton</label>");
     expect(html).toMatch(
       /<button[^>]*aria-pressed="false"[^>]*aria-label="Live-Ton stummschalten"/,

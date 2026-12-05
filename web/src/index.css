@@ -1458,6 +1458,23 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   border-top: 1px solid var(--lr-border);
   background: var(--lr-panel);
 }
+/* A call bar taller than the strip (the silent microphone's notice in a
+   row of its own, GEL-515): the panel grows with it, so their top lines
+   still meet. Its own row stays in the strip's first 56px, beside the
+   bar's controls. `--lr-media-space` is the bar's measured height
+   (VoiceSessionControls). */
+@media (min-width: 801px) {
+  .has-active-media .workspace:not(.is-nav-collapsed) .user-panel {
+    min-height: max(
+      calc(var(--lr-dock-height) + var(--lr-safe-bottom)),
+      var(--lr-media-space)
+    );
+    padding-bottom: max(
+      var(--lr-safe-bottom),
+      calc(var(--lr-media-space) - var(--lr-dock-height))
+    );
+  }
+}
 .user-panel-profile {
   display: flex;
   align-items: center;

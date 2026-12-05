@@ -30,7 +30,7 @@ crate::strings! {
         | "Speaker";
     output_speaker_unsupported = "Dieser Browser kann den Lautsprecher nicht wählen. Der Ton folgt der Ausgabe deines Geräts."
         | "This browser can’t choose the speaker. Sound follows your device’s output.";
-    output_calls = "Gespräche"
+    output_calls = "Anrufe"
         | "Calls";
     output_calls_hint = "Über 100 % wird der Ton digital verstärkt. Nutze dafür Kopfhörer: Über Lautsprecher können die anderen sonst ihr eigenes Echo hören."
         | "Above 100%, sound is boosted digitally. Use headphones for that: through speakers, the others may hear their own echo.";
@@ -174,7 +174,7 @@ crate::strings! {
         | "Press a key or mouse button… (Esc cancels)";
     ptt_set_key = "Taste festlegen"
         | "Set key";
-    ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon im Gespräch stumm."
+    ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon im Anruf stumm."
         | "Without a key, your microphone stays muted in calls.";
     ptt_key_hint = "Im Browser wirkt die Taste nur, solange Gelabber im Vordergrund ist. Die Desktop-App hört sie auch im Hintergrund."
         | "In the browser, the key only works while Gelabber is in the foreground. The desktop app hears it in the background too.";

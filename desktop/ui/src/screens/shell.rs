@@ -186,10 +186,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         pos2(rail.right(), screen.top()),
         pos2(rail.right() + cols.sidebar, screen.bottom()),
     );
-    // The sidebar's own part ends where the user panel starts.
+    // The sidebar's own part ends where the user panel starts. The panel
+    // is one strip with the call bar: a bar taller with a notice in its own
+    // row makes it as tall, so their top lines meet (GEL-515).
+    let panel_height = if folded || kino {
+        DOCK_HEIGHT
+    } else {
+        bar.max(DOCK_HEIGHT)
+    };
     let sidebar = Rect::from_min_max(
         column.min,
-        pos2(column.right(), column.bottom() - DOCK_HEIGHT),
+        pos2(column.right(), column.bottom() - panel_height),
     );
     let dock = if folded {
         Rect::from_min_max(pos2(rail.left(), rail.bottom()), rail_full.max)

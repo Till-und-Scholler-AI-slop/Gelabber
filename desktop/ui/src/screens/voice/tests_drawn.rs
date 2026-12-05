@@ -909,6 +909,40 @@ fn separators_run_through_the_bottom_strip_one_device_pixel_wide() {
     }
 }
 
+/// GEL-515 (F9): the silent microphone's notice makes the bar taller; the
+/// user panel beside it grows along, so the strip's top line runs on over
+/// both, and the panel's row stays beside the bar's controls.
+#[test]
+fn the_user_panel_grows_with_a_bar_that_holds_a_notice() {
+    let border = crate::theme::Theme::dark().c.border;
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.mic_silent = true;
+    call.set_state(state);
+    let mut h = harness_at(1.0, client, call, crate::screens::shell::show);
+    h.run_steps(6);
+    h.get_by_label("Mikrofon wählen");
+    let leave = h.get_by_label("Verlassen").rect();
+    // The bar's line, its 8px padding, then the controls.
+    let top = leave.top() - 8.0 - 1.0;
+    assert!(top < 800.0 - 56.0 - 20.0, "the bar grew: {top}");
+    let image = h.render().expect("render");
+    let is_border = |x: u32, y: f32| image.get_pixel(x, y as u32).0[..3] == border.to_array()[..3];
+    for x in [150, 600] {
+        assert!(is_border(x, top), "line at {x},{top}");
+    }
+    // Under the line the panel, not the channel list's end.
+    assert!(
+        !is_border(150, 800.0 - 56.0),
+        "no line left at the old place"
+    );
+    let gear = h.get_by_label("Einstellungen").rect();
+    assert!(
+        (gear.center().y - leave.center().y).abs() <= 2.0,
+        "{gear:?} beside {leave:?}"
+    );
+}
+
 /// "Zuschauen" from the hint or a live toast (`joinToWatch`): outside a
 /// call it joins; in that call it does not join again; in another call it
 /// only opens the channel, and the button says so.
@@ -1449,7 +1483,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
     }
     // No camera either: "Kamera" is only the bar's button.
     assert_eq!(h.query_all_by_label("Kamera").count(), 1);
-    for other in ["Lautsprecher", "Gespräche", "Live-Ton"] {
+    for other in ["Lautsprecher", "Anrufe", "Live-Ton"] {
         assert!(h.query_by_label(other).is_none(), "{other}");
     }
     // The same arrow closes them.
@@ -1462,7 +1496,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
     h.run_steps(4);
     for field in [
         "Lautsprecher",
-        "Gespräche",
+        "Anrufe",
         "Live-Ton",
         "Live-Ton stummschalten",
         "Alle Audioeinstellungen →",
@@ -1482,7 +1516,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
     h.get_by_label("Taubgeschaltet.");
     h.get_by_label("Ausgabeeinstellungen").click();
     h.run_steps(4);
-    assert!(h.query_by_label("Gespräche").is_none());
+    assert!(h.query_by_label("Anrufe").is_none());
 
     // Without a microphone the way to another one stays.
     call.set_state(in_sofa(MicStatus::Unavailable));
@@ -1606,7 +1640,7 @@ fn before_a_call_the_settings_have_no_noise_filter() {
     });
     quick::open_at(&h.ctx, gear);
     h.run_steps(4);
-    for field in ["Mikrofon", "Lautsprecher", "Kamera", "Gespräche"] {
+    for field in ["Mikrofon", "Lautsprecher", "Kamera", "Anrufe"] {
         h.get_by_label(field);
     }
     assert!(h.query_by_label("Rauschfilter").is_none());
@@ -1717,7 +1751,7 @@ fn the_bar_has_no_gear_and_its_status_opens_the_volumes() {
     h.get_by_label(label).click();
     h.run_steps(4);
     h.get_by_label("Lautstärke");
-    h.get_by_label("Gespräche");
+    h.get_by_label("Anrufe");
     h.get_by_label("Live-Ton");
     h.get_by_label("Live-Ton stummschalten");
     h.get_by_label("Alle Details");
