@@ -206,7 +206,6 @@ export const voiceSettings = defineCatalog(
     "micTest.recordingUnsupportedHere":
       "Lokale Aufnahme wird hier nicht unterstützt.",
     "quick.callSettings": "Anrufeinstellungen",
-    "quick.volume": "Lautstärke",
     "quick.unmuteLiveSound": "Live-Ton wieder einschalten",
     "quick.deafened": "Taubgeschaltet.",
     "quick.micDenied": "Kein Zugriff aufs Mikrofon.",
@@ -423,7 +422,6 @@ export const voiceSettings = defineCatalog(
       "Recording failed; the microphone test keeps running.",
     "micTest.recordingUnsupportedHere": "Local recording isn’t supported here.",
     "quick.callSettings": "Call settings",
-    "quick.volume": "Volume",
     "quick.unmuteLiveSound": "Unmute Live audio",
     "quick.deafened": "Deafened.",
     "quick.micDenied": "No access to the microphone.",

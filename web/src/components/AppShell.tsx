@@ -32,6 +32,7 @@ import { RouteErrorPage } from "../pages/RouteErrorPage.tsx";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { ConnectionNotice } from "./ConnectionNotice.tsx";
 import { NotificationOffer } from "./NotificationOffer.tsx";
+import { useOfferAtBottom } from "./offerPlacement.ts";
 import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
 import "./topNotices.css";
 import { InvitePromptHost } from "./InviteDialog.tsx";
@@ -88,6 +89,9 @@ export function AppShell() {
   useMessageToastsBridge();
   useLiveNotices();
   useCallWakeLock(useVoice((state) => state.status === "joined"));
+  // On a phone the offer sits at the bottom, with the toasts (GEL-514).
+  const offerAtBottom = useOfferAtBottom();
+  const offer = user ? <NotificationOffer userId={user.id} /> : null;
 
   return (
     <div
@@ -123,7 +127,7 @@ export function AppShell() {
       <div className="gel-top-notices">
         {user ? <ConnectionNotice /> : null}
         <VersionNotice />
-        {user ? <NotificationOffer userId={user.id} /> : null}
+        {offerAtBottom ? null : offer}
       </div>
       <div id="app-content" tabIndex={workspace ? undefined : -1}>
         {/* A page that throws leaves the call controls and toasts in place. */}
@@ -139,7 +143,7 @@ export function AppShell() {
         </CatchBoundary>
       </div>
       {user ? <AuthenticatedRealtime key={user.id} /> : null}
-      <Toasts />
+      <Toasts>{offerAtBottom ? offer : null}</Toasts>
       <MessageToasts />
       <ConfirmHost />
       {user ? (

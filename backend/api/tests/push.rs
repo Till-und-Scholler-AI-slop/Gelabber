@@ -457,7 +457,7 @@ async fn a_push_declares_its_notification(pool: PgPool) {
                 "channel": dm,
                 "message": id,
                 "at": message["created_at"],
-                // What the worker starts the text with when this replaces
+                // What the worker ends the text with when this replaces
                 // an older notification of the conversation.
                 "more": "{count} neue Nachrichten",
             },
@@ -529,6 +529,10 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     let payload = browser.open(&hit);
     assert_eq!(payload["title"], "Ada · #allgemein · Chat");
     assert_eq!(payload["body"], "plain");
+    // GEL-514 (F13): from the second on titled by place, the author
+    // before the text.
+    assert_eq!(payload["many_title"], "#allgemein · Chat");
+    assert_eq!(payload["many_body"], "Ada: plain");
     assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
 
     // At "mentions" it does not. The DM after it is the next to arrive.
@@ -551,12 +555,14 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     // A mention wakes the phone, as a direct message does.
     assert_eq!(hit.headers["urgency"], "high");
     let payload = browser.open(&hit);
-    assert_eq!(payload["title"], "Ada · #allgemein · Chat");
+    // GEL-514 (F12): titled by the person, the place first in the text.
+    assert_eq!(payload["title"], "Ada hat dich erwähnt");
+    assert_eq!(payload["body"], "#allgemein · Chat\n@Bob schau mal");
     assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
     post(&mut a, &channel, "@everyone Essen").await;
     assert_eq!(
         browser.open(&next(&mut hits).await)["body"],
-        "@everyone Essen"
+        "#allgemein · Chat\n@everyone Essen"
     );
 
     // Muted channel, then a server set to nothing: no push.
@@ -690,7 +696,14 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     let message = post(&mut a, &channel, &format!("<@{bob}> schau mal")).await;
     let id = message["id"].as_str().unwrap();
     let declared = browser.message(&next(&mut hits).await)["notification"].clone();
-    assert_eq!(declared["title"], "Ada · #allgemein · Chat");
+    // GEL-514: a mention's title is the person, the place the text's
+    // first line (F12); several are titled by place, the author before
+    // the text (F13).
+    assert_eq!(declared["title"], "Ada hat dich erwähnt");
+    assert_eq!(declared["body"], "#allgemein · Chat\n@Bob schau mal");
+    assert_eq!(declared["data"]["many_title"], "#allgemein · Chat");
+    assert!(declared["data"].get("many").is_none(), "{declared}");
+    assert_eq!(declared["data"]["many_body"], "Ada: @Bob schau mal");
     assert_eq!(declared["data"]["icon"], picture);
     // The picture needs the session: only the worker can load it, so the
     // notification a browser shows by itself declares none.
@@ -703,13 +716,17 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
     let recalled = browser.open(&next(&mut hits).await);
     assert_eq!(recalled["recall"], true);
-    assert_eq!(recalled["title"], "Ada · #allgemein · Chat");
+    assert_eq!(recalled["title"], "Ada hat dich erwähnt");
 
-    // A direct message stays under its author's name alone.
+    // A direct message stays under its author's name alone, also with a
+    // count.
     post(&mut a, &dm, "hallo").await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["title"], "Ada");
     assert_eq!(payload["icon"], picture);
+    assert!(payload.get("many").is_none(), "{payload}");
+    assert!(payload.get("many_title").is_none(), "{payload}");
+    assert!(payload.get("many_body").is_none(), "{payload}");
 
     // With the content hidden the place stays out, the server's name
     // included; who wrote is said, so their picture stays.
@@ -723,10 +740,12 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     assert_eq!(payload["title"], "Neue Nachricht von Ada");
     assert_eq!(payload["body"], "");
     assert_eq!(payload["icon"], picture);
-    assert_eq!(payload["more"], "{count} neue Nachrichten");
-    // GEL-201 design pass: the title from the second message on, which the
-    // worker shows with the count.
+    // GEL-514 (F14): the worker counts on, but says no count: the text
+    // stays empty, and the title from the second message on says it.
+    assert_eq!(payload["more"], "");
     assert_eq!(payload["many"], "Neue Nachrichten von Ada");
+    assert!(payload.get("many_title").is_none(), "{payload}");
+    assert!(payload.get("many_body").is_none(), "{payload}");
 
     // A picture linked from another host is not handed on: a notification
     // contacts no foreign host. No picture, no icon.
@@ -984,7 +1003,10 @@ async fn a_lively_channel_pushes_once_in_a_while(pool: PgPool) {
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
     // A mention is not held back by the lines before it.
     post(&mut a, &channel, &format!("<@{bob}> vier")).await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob vier");
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "#allgemein · Chat\n@Bob vier"
+    );
 }
 
 /// Adds members to the server until it has `total`, without accounts
@@ -1038,7 +1060,10 @@ async fn a_large_server_pushes_ordinary_messages_only_where_someone_chose_all(po
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
     // A mention still does.
     post(&mut a, &second, &format!("<@{bob}> du")).await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob du");
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "#zwei · Chat\n@Bob du"
+    );
 
     // Bob's own "all" for the server brings them back, but not into a
     // channel he set to "mentions".
@@ -1137,7 +1162,10 @@ async fn a_page_in_front_holds_pushes_back(pool: PgPool) {
     post(&mut a, &channel, "nebenbei").await;
     let bob = b.user_id().to_owned();
     post(&mut a, &channel, &format!("<@{bob}> doch")).await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob doch");
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "#allgemein · Chat\n@Bob doch"
+    );
     drop(ws);
     focus_is(&state, b.user_id(), false).await;
 }
@@ -1290,7 +1318,8 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     let payload = bob_browser.open(&hit);
     assert_eq!(payload["title"], "New message from Ada");
     assert_eq!(payload["body"], "");
-    assert_eq!(payload["more"], "{count} new messages");
+    // GEL-514 (F14): no count is said with the content hidden.
+    assert_eq!(payload["more"], "");
     assert_eq!(payload["many"], "New messages from Ada");
     receipts_are(&pool, id, 1).await;
     let r = a
@@ -1473,7 +1502,7 @@ async fn nothing_pushes_from_someone_blocked(pool: PgPool) {
     settled(&state).await;
     post(&mut c, &channel, &format!("<@{bob}> marker")).await;
     let payload = browser.open(&next(&mut hits).await);
-    assert_eq!(payload["body"], "@Bob marker");
+    assert_eq!(payload["body"], "#allgemein · Chat\n@Bob marker");
     settled(&state).await;
     assert!(hits.try_recv().is_err(), "nothing from Ada");
 }
@@ -1604,7 +1633,7 @@ async fn here_pushes_to_an_invisible_member(pool: PgPool) {
     assert_eq!(message["mentions"], json!([]));
     let hit = next(&mut hits).await;
     assert_eq!(hit.path, "sub/bob");
-    assert_eq!(browser.open(&hit)["body"], "@here kurz?");
+    assert_eq!(browser.open(&hit)["body"], "#allgemein · Chat\n@here kurz?");
     drop(ws);
 }
 
@@ -1993,7 +2022,10 @@ async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     post(&mut a, &second, &format!("<@{bob}> schau mal")).await;
     let hit = next(&mut hits).await;
     assert_eq!(hit.headers["urgency"], "high");
-    assert_eq!(browser.open(&hit)["body"], "@Bob schau mal");
+    assert_eq!(
+        browser.open(&hit)["body"],
+        "Chat in Zwei · Chat\n@Bob schau mal"
+    );
 
     // Muted: not even a mention. The DM after it is the next to arrive.
     let r = b
@@ -2068,7 +2100,10 @@ async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
     ws::send(&mut ws, json!({"op":"f","on":true})).await;
     focus_is(&state, b.user_id(), true).await;
     post(&mut a, &lounge, &format!("<@{bob}> zu")).await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob zu");
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Chat in Lounge · Chat\n@Bob zu"
+    );
     // A mention in a text channel it follows stays off the phone.
     post(&mut a, &channel, &format!("<@{bob}> nebenan")).await;
     settled(&state).await;
@@ -2082,7 +2117,10 @@ async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
     post(&mut a, &channel, &format!("<@{bob}> hier")).await;
     settled(&state).await;
     post(&mut a, &lounge, &format!("<@{bob}> drüben")).await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob drüben");
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Chat in Lounge · Chat\n@Bob drüben"
+    );
 
     // The chat open: the page claims the voice channel.
     ws::send(&mut ws, json!({"op":"f","on":true,"c":lounge})).await;
@@ -2096,7 +2134,10 @@ async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
     ws::send(&mut ws, json!({"op":"f","on":false,"c":lounge})).await;
     shown_is(&state, b.user_id(), &lounge, false).await;
     post(&mut a, &lounge, &format!("<@{bob}> weg")).await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob weg");
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Chat in Lounge · Chat\n@Bob weg"
+    );
     drop(ws);
 
     // A v0.15 app gets no voice chat: its claim of the voice channel on its
@@ -2108,7 +2149,10 @@ async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
     ws::until(&mut old_app, |f| f["op"] == "ok").await;
     focus_is(&state, b.user_id(), true).await;
     post(&mut a, &lounge, &format!("<@{bob}> alt")).await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob alt");
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Chat in Lounge · Chat\n@Bob alt"
+    );
 }
 
 /// Sends a voice frame and waits until the socket hears it back: the server
@@ -2545,7 +2589,10 @@ async fn an_ordinary_message_pages_no_crowd(pool: PgPool) {
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
     post(&mut a, &first, &format!("<@{bob}> du")).await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob du");
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "#eins · Chat\n@Bob du"
+    );
 
     // 500 are still pushed to.
     crowd_settings_left(&pool, &server, 500).await;

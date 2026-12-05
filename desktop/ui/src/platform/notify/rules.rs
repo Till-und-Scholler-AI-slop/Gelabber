@@ -200,19 +200,32 @@ pub fn title_part(text: &str) -> String {
 /// What a message's notification says.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotificationText {
+    /// The title while it stands for one message.
     pub title: String,
     pub body: String,
-    /// The title once it stands for several messages, where `title` names a
-    /// single one (with the content hidden, "Neue Nachrichten von Anna").
+    /// The title once it stands for several, where `title` names a single
+    /// one: a channel's place, as they may come from several people
+    /// ("#allgemein · Runde"), or with the content hidden "Neue Nachrichten
+    /// von Anna". None: `title` holds.
     pub title_many: Option<String>,
+    /// The text then, before the count that ends it: "Anna: hi" under a
+    /// place. None: `body` holds.
+    pub body_many: Option<String>,
+    /// The count is not said: the content is hidden, the text stays empty,
+    /// and the title says that several came (GEL-514, F14).
+    pub no_count: bool,
 }
 
-/// `messageNotificationText` / `notificationText`: only who wrote when the
-/// account hides the message (#268). `label`'s parts are cut already
-/// ([`title_part`]).
+/// `messageNotificationText` / `notificationText` (GEL-514): only who wrote
+/// when the account hides the message (#268). A direct message is titled by
+/// its author alone, a channel's message by author and place, a mention by
+/// the person ("Anna hat dich erwähnt") with the place as the text's first
+/// line; several of a channel by place. `label`'s parts are cut already
+/// ([`title_part`]); a direct message's is not used.
 pub fn notification_text(
     hide: bool,
     author: &str,
+    dm: bool,
     mentioned: bool,
     label: &str,
     preview: &str,
@@ -223,17 +236,34 @@ pub fn notification_text(
             title: gelabber_i18n::app::notify_new_message_from(&author),
             body: String::new(),
             title_many: Some(gelabber_i18n::app::notify_new_messages_from(&author)),
+            body_many: None,
+            no_count: true,
         };
     }
-    let title = if mentioned {
-        gelabber_i18n::app::notify_mentioned_title(&author, label)
+    if dm {
+        return NotificationText {
+            title: author,
+            body: preview.to_owned(),
+            title_many: None,
+            body_many: None,
+            no_count: false,
+        };
+    }
+    let body_many = Some(gelabber_i18n::app::notify_by_author(&author, preview));
+    let (title, body) = if mentioned {
+        (
+            gelabber_i18n::app::notify_mentioned_title(&author),
+            format!("{label}\n{preview}"),
+        )
     } else {
-        format!("{author} · {label}")
+        (format!("{author} · {label}"), preview.to_owned())
     };
     NotificationText {
         title,
-        body: preview.to_owned(),
-        title_many: None,
+        body,
+        title_many: Some(label.to_owned()),
+        body_many,
+        no_count: false,
     }
 }
 
@@ -705,34 +735,66 @@ mod tests {
         let cut = preview_text(&long, false, false);
         assert_eq!(cut.chars().count(), 138);
         assert!(cut.ends_with('…'));
+        // GEL-514, Rafi's decisions: a mention's title is the person, the
+        // place the text's first line (F12); several of a channel are
+        // titled by place, the author before the text (F13).
         assert_eq!(
-            notification_text(false, "Anna", true, "#allgemein", "hi"),
+            notification_text(false, "Anna", false, true, "#allgemein · Runde", "hi"),
             NotificationText {
-                title: "Anna hat dich erwähnt · #allgemein".into(),
+                title: "Anna hat dich erwähnt".into(),
+                body: "#allgemein · Runde\nhi".into(),
+                title_many: Some("#allgemein · Runde".into()),
+                body_many: Some("Anna: hi".into()),
+                no_count: false,
+            }
+        );
+        assert_eq!(
+            notification_text(false, "Anna", false, false, "#allgemein · Runde", "hi"),
+            NotificationText {
+                title: "Anna · #allgemein · Runde".into(),
+                body: "hi".into(),
+                title_many: Some("#allgemein · Runde".into()),
+                body_many: Some("Anna: hi".into()),
+                no_count: false,
+            }
+        );
+        // A direct message: its author alone, also with a count.
+        assert_eq!(
+            notification_text(false, "Anna", true, false, "Direktnachricht", "hi"),
+            NotificationText {
+                title: "Anna".into(),
                 body: "hi".into(),
                 title_many: None,
+                body_many: None,
+                no_count: false,
             }
         );
-        assert_eq!(
-            notification_text(true, "Anna", true, "#allgemein", "hi"),
-            NotificationText {
-                title: "Neue Nachricht von Anna".into(),
-                body: String::new(),
-                // GEL-201 design pass: once it stands for several messages.
-                title_many: Some("Neue Nachrichten von Anna".into()),
-            }
-        );
+        // F14: hidden, only who wrote, no text and no count.
+        for dm in [false, true] {
+            assert_eq!(
+                notification_text(true, "Anna", dm, true, "#allgemein", "hi"),
+                NotificationText {
+                    title: "Neue Nachricht von Anna".into(),
+                    body: String::new(),
+                    // GEL-201 design pass: once it stands for several messages.
+                    title_many: Some("Neue Nachrichten von Anna".into()),
+                    body_many: None,
+                    no_count: true,
+                }
+            );
+        }
         // GEL-201 design pass: a long name is cut, the others stay.
         assert_eq!(
             notification_text(
                 false,
                 "Maximilian Alexander Müller",
+                false,
                 true,
                 "#allgemein",
                 "hi"
             )
             .title,
-            "Maximilian Alexander… hat dich erwähnt · #allgemein"
+            "Maximilian Alexander… hat dich erwähnt"
         );
         let (s, c) = (Uuid::nil(), Uuid::max());
         assert_eq!(conversation_path(true, c, c), format!("/d/{c}"));

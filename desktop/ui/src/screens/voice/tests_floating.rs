@@ -30,7 +30,8 @@ const BACK: &str = "Zurück zu Sofa";
 const PLACE: &str = "Position und Größe";
 const HIDE: &str = "Ausblenden";
 const SHOW: &str = "Bild einblenden";
-const SOUND: &str = "Lautstärke";
+const SOUND: &str = "Live-Ton";
+const MUTE: &str = "Live-Ton stummschalten";
 
 /// The text channel on screen, whose composer takes the view's focus.
 const ALLGEMEIN: Uuid = Uuid::from_u128(0x30);
@@ -188,7 +189,7 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         // The call bar's stream sound, after the view as in the shell.
         let sound = Rect::from_min_size(pos2(1200.0, 756.0), vec2(32.0, 32.0));
         let response = ui.put(sound, IconButton::new(crate::icons::Icon::Speaker, SOUND));
-        quick::sound_button(ui, response, sound, false);
+        quick::sound_button(ui, response, sound);
         // The toasts last, over the call bar's top.
         if scene.toast && toasts.texts().is_empty() {
             toasts.notify("Link kopiert");
@@ -527,10 +528,34 @@ fn the_stream_sound_shows_the_picture_again() {
     stage.click(SHOW);
     assert!(stage.shown());
     assert!(stage.h.query_by_label(SHOW).is_none());
+    assert!(stage.h.query_by_label(MUTE).is_none(), "the popover closed");
+}
+
+/// GEL-515 (F20): the volumes are the headset arrow's; the stream sound
+/// keeps the Live sound's mute, the whole row a switch.
+#[test]
+fn the_stream_sound_holds_the_mute_and_no_volume() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-sound", call, &s);
+    stage.click(SOUND);
+    assert!(stage.h.query_by_label("Anrufe").is_none());
     assert!(
-        stage.h.query_by_label("Live-Ton").is_none(),
-        "the popover closed"
+        stage
+            .h
+            .query_by_role_and_label(egui::accesskit::Role::Slider, "Live-Ton")
+            .is_none()
     );
+    let mute = stage
+        .h
+        .query_by_role_and_label(egui::accesskit::Role::Switch, MUTE)
+        .expect("the mute switch")
+        .rect();
+    assert_eq!(mute.height(), 36.0);
+    assert!(!prefs::get(&stage.h.ctx).source_audio_muted);
+    stage.click(MUTE);
+    assert!(prefs::get(&stage.h.ctx).source_audio_muted);
+    stage.click(MUTE);
+    assert!(!prefs::get(&stage.h.ctx).source_audio_muted);
 }
 
 /// The voice settings turn the view off: no view, and nothing offers it.

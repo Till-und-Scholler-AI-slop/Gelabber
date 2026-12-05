@@ -1735,10 +1735,57 @@ fn a_silent_microphone_is_said_in_the_bar_with_the_way_to_another() {
     assert!(!silent_mark(&mut h, "Mute"));
 }
 
-/// The call bar has no settings gear; the connection's bars and word are
-/// one button, and its "Verbindung" carries the call's volumes.
+/// GEL-515 (F4): once the microphone sends again, the bar says so for a
+/// few seconds in the notice's place, at its height, as a status and with
+/// nothing to put away.
 #[test]
-fn the_bar_has_no_gear_and_its_status_opens_the_volumes() {
+fn a_microphone_that_sends_again_is_said_briefly() {
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), wide_bar);
+    h.run_steps(4);
+    let plain = h.get_by_label("Verlassen").rect();
+    state.mic_silent = true;
+    call.set_state(state.clone());
+    h.run_steps(4);
+    let with_notice = h.get_by_label("Verlassen").rect();
+    assert!(with_notice.top() < plain.top() - 10.0, "{with_notice:?}");
+
+    state.mic_silent = false;
+    state.mic_back = true;
+    call.set_state(state.clone());
+    h.run_steps(4);
+    let back = h
+        .query_by_role_and_label(egui::accesskit::Role::Status, "Mikrofon sendet wieder")
+        .expect("said as a status")
+        .rect();
+    assert!(back.top() >= with_notice.bottom() + 6.0, "{back:?}");
+    assert_eq!(h.get_by_label("Verlassen").rect(), with_notice, "no jump");
+    assert!(h.query_by_label("Hinweis schließen").is_none());
+    assert!(h.query_by_label("Mikrofon wählen").is_none());
+    assert!(!silent_mark(&mut h, "Stummschalten"));
+
+    // In English.
+    {
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        h.run_steps(4);
+        h.get_by_label("Microphone is sending again");
+    }
+
+    // Gone, the bar is as before.
+    state.mic_back = false;
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label("Mikrofon sendet wieder").is_none());
+    assert_eq!(h.get_by_label("Verlassen").rect(), plain);
+}
+
+/// The call bar has no settings gear; the connection's bars and word are
+/// one button. Its "Verbindung" leaves the call's volumes to the headset's
+/// arrow (GEL-515, F20).
+#[test]
+fn the_bar_has_no_gear_and_its_status_opens_the_connection() {
     let (client, call) = offline();
     call.set_state(in_sofa(MicStatus::Live));
     let mut h = harness(client, call, bar);
@@ -1750,11 +1797,11 @@ fn the_bar_has_no_gear_and_its_status_opens_the_volumes() {
     assert!(status.width() > 36.0 + 8.0 + 50.0, "{status:?}");
     h.get_by_label(label).click();
     h.run_steps(4);
-    h.get_by_label("Lautstärke");
-    h.get_by_label("Anrufe");
-    h.get_by_label("Live-Ton");
-    h.get_by_label("Live-Ton stummschalten");
     h.get_by_label("Alle Details");
+    h.get_by_label("Einstellungen");
+    for volume in ["Lautstärke", "Anrufe", "Live-Ton", "Live-Ton stummschalten"] {
+        assert!(h.query_by_label(volume).is_none(), "{volume}");
+    }
 }
 
 /// #570: the user panel's gear is the way to the settings, in a call too;

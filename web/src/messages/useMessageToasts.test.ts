@@ -370,17 +370,28 @@ describe("a new message", () => {
     expect(w.notified[0]).toMatchObject({
       title: "Ada · #spiele · Runde",
       body: "wer spielt?",
+      // GEL-514 (F13): several are titled by place.
+      titleMany: "#spiele · Runde",
+      bodyMany: "Ada: wer spielt?",
       channelId: "spiele",
       path: "/s/srv/c/spiele",
       icon: AVATAR,
       counted: true,
     });
     w.state.now += 5_000;
-    await w.hear(created("srv", "spiele", { mentions: ["me"] }));
-    expect(w.notified[1].title).toBe("Ada hat dich erwähnt · #spiele · Runde");
-    // A direct message has no server: its title is as before.
-    await w.hear(created("dm1", "dm1"));
-    expect(w.notified[2].title).toBe("Ada · Direktnachricht");
+    await w.hear(
+      created("srv", "spiele", { mentions: ["me"], content: "du?" }),
+    );
+    // GEL-514 (F12): a mention's title is the person, the place the
+    // text's first line.
+    expect(w.notified[1]).toMatchObject({
+      title: "Ada hat dich erwähnt",
+      body: "#spiele · Runde\ndu?",
+    });
+    // GEL-514: a direct message is titled by its author alone.
+    await w.hear(created("dm1", "dm1", { content: "hallo" }));
+    expect(w.notified[2]).toMatchObject({ title: "Ada", body: "hallo" });
+    expect(w.notified[2]).not.toHaveProperty("titleMany");
   });
 
   // GEL-211 with GEL-201: a voice channel's chat announces as GEL-211 says
@@ -440,8 +451,12 @@ describe("a new message", () => {
       members: [],
     } as unknown as ServerDetail);
     await w.hear(created("srv", "spiele", { mentions: ["me"] }));
-    expect(w.notified[0].title).toBe(
-      "Ada hat dich erwähnt · #ankündigungen-und-t… · Die Wohnzimmer-Runde…",
+    expect(w.notified[0]).toMatchObject({
+      title: "Ada hat dich erwähnt",
+      titleMany: "#ankündigungen-und-t… · Die Wohnzimmer-Runde…",
+    });
+    expect(w.notified[0].body.split("\n")[0]).toBe(
+      "#ankündigungen-und-t… · Die Wohnzimmer-Runde…",
     );
   });
 
@@ -455,7 +470,9 @@ describe("a new message", () => {
       title: "Neue Nachricht von Ada",
       body: "",
       titleMany: "Neue Nachrichten von Ada",
+      noCount: true,
     });
+    expect(w.notified[0]).not.toHaveProperty("bodyMany");
   });
 
   // GEL-201: the moment to offer notifications (pwa/notificationOffer.ts).

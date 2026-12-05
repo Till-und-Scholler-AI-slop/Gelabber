@@ -1895,6 +1895,17 @@ a.voice-session-link:hover > span {
 .voice-session-notice.has-action > .ui-button + * {
   margin-left: auto;
 }
+/* "Mikrofon sendet wieder": for a few seconds in the silent microphone's
+   place, at its size and height, so the bar keeps its height until it goes;
+   the check in the online colour as text uses it. */
+.voice-session-notice.is-confirmation {
+  min-height: var(--lr-control-sm);
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.voice-session-notice.is-confirmation > svg {
+  color: var(--lr-online-text);
+}
 /* Mute and deafen marks next to names in lists and rooms. */
 .voice-state-icons {
   color: var(--lr-muted);

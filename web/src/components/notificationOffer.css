@@ -1,5 +1,6 @@
 /* The offer to turn notifications on: a card in the notices under the top
-   bar (topNotices.css), over the page. */
+   bar (topNotices.css), over the page; on a phone at the bottom, under the
+   toasts over the composer (ui.css `.gel-toasts`; GEL-514). */
 .gel-offer {
   display: flex;
   max-width: min(100%, 420px);
@@ -41,6 +42,25 @@
   .gel-offer {
     opacity: 0;
     translate: 0 -6px;
+  }
+}
+/* At the bottom it comes up from there and goes down again. */
+.gel-toasts .gel-offer {
+  width: 100%;
+  margin-top: 0;
+}
+.gel-toasts .gel-offer[data-state="closed"] {
+  translate: 0 6px;
+}
+/* It stays until answered: while the paperclip's menu is open over the
+   composer (chat.css), the card steps out of its way and comes back when
+   the menu closes. */
+.app-shell:has(.lr-composer-attach-menu) .gel-toasts .gel-offer {
+  visibility: hidden;
+}
+@starting-style {
+  .gel-toasts .gel-offer {
+    translate: 0 6px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

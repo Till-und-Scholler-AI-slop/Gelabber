@@ -206,14 +206,18 @@ function standing(shown) {
 }
 
 // The text of a notification that stands for `count` messages: from the
-// second on it starts with how many, in the words the push brought
-// (`data.more`, "{count} neue Nachrichten"; `countedBody` on the pages).
-function counted(body, count, more) {
-  if (count < 2 || typeof more !== "string" || !more.includes("{count}")) {
-    return body;
-  }
-  const head = more.replace("{count}", String(count));
-  return body ? `${head}\n${body}` : head;
+// second on the message first (`data.many_body` where the push brings one,
+// "Ada: Hallo" under a channel's place) and how many last, in the words the
+// push brought (`data.more`, "{count} neue Nachrichten"; `countedBody` on
+// the pages; GEL-514). Words without a number say no count: the content is
+// hidden, and so is the text.
+function counted(data, count) {
+  if (count < 2) return data.body;
+  const body = typeof data.many_body === "string" ? data.many_body : data.body;
+  const more = data.more;
+  if (typeof more !== "string" || !more.includes("{count}")) return body;
+  const tail = more.replace("{count}", String(count));
+  return body ? `${body}\n${tail}` : tail;
 }
 
 // Every message push shows a notification: a browser takes one that shows
@@ -253,12 +257,14 @@ async function showPushed(data) {
       at: data.at,
     };
     if (count) told.count = count;
-    // With the content hidden the title names one message: from the
-    // second on the push's plural one (`data.many`).
-    const title =
-      count >= 2 && typeof data.many === "string" ? data.many : data.title;
+    // From the second on the push's title for several: a channel's place
+    // (`data.many_title`), or with the content hidden the plural one
+    // (`data.many`).
+    const many =
+      typeof data.many_title === "string" ? data.many_title : data.many;
+    const title = count >= 2 && typeof many === "string" ? many : data.title;
     await self.registration.showNotification(title, {
-      body: counted(data.body, count, data.more),
+      body: counted(data, count),
       tag,
       renotify: true,
       icon,

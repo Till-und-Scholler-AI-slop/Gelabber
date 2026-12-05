@@ -100,7 +100,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   delete document.documentElement.dataset.reducedMotion;
-  useSilentMic.setState({ silent: false, dismissed: false });
+  useSilentMic.setState({ silent: false, dismissed: false, back: false });
   useVoice.setState(IDLE_VOICE);
 });
 
@@ -126,6 +126,33 @@ describe("the call bar and the user panel", () => {
     // The panel's own row stays beside the bar's controls (which move up
     // 1.5px, as the bar no longer centres them in spare room).
     expect(Math.abs(middle(profile()) - middle(mute()))).toBeLessThanOrEqual(2);
+  });
+
+  // GEL-515 (F4): "Mikrofon sendet wieder" takes the notice's place at its
+  // height, so the bar does not jump twice.
+  it("keep the notice's height while it says the microphone sends again", async () => {
+    await render(<Strip />);
+    const before = top(bar());
+    useSilentMic.setState({ silent: true });
+    await expect
+      .element(page.getByRole("button", { name: "Mikrofon wählen" }))
+      .toBeVisible();
+    await expect.poll(() => top(bar())).toBeLessThan(before - 20);
+    const withNotice = top(bar());
+    useSilentMic.setState({ silent: false, back: true });
+    await expect
+      .element(
+        page
+          .getByRole("region", { name: "Aktive Medien" })
+          .getByText("Mikrofon sendet wieder"),
+      )
+      .toBeVisible();
+    expect(
+      page.getByRole("button", { name: "Hinweis schließen" }).query(),
+    ).toBeNull();
+    await expect.poll(() => top(bar())).toBe(withNotice);
+    useSilentMic.setState({ back: false });
+    await expect.poll(() => top(bar())).toBe(before);
   });
 
   it("leave the folded panel at the rail's foot as it was", async () => {

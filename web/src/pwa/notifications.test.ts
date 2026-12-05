@@ -385,16 +385,17 @@ describe("what a message's notification says and shows", () => {
     counted: true,
   });
 
-  it("starts with how many messages came once it replaces an older one", async () => {
+  // GEL-514: the message first, how many last.
+  it("ends with how many messages came once it replaces an older one", async () => {
     pageApi();
     const { onScreen } = screen();
     await showMessageNotification(nth(1, "Hallo"), vi.fn());
     expect(onScreen[0].body).toBe("Hallo");
     await showMessageNotification(nth(2, "Noch da?"), vi.fn());
-    expect(onScreen[0].body).toBe("2 neue Nachrichten\nNoch da?");
+    expect(onScreen[0].body).toBe("Noch da?\n2 neue Nachrichten");
     await showMessageNotification(nth(3, "Huhu"), vi.fn());
     expect(onScreen).toHaveLength(1);
-    expect(onScreen[0].body).toBe("3 neue Nachrichten\nHuhu");
+    expect(onScreen[0].body).toBe("Huhu\n3 neue Nachrichten");
     // Another conversation counts for itself.
     await showMessageNotification(
       { ...nth(4, "Privat"), channelId: "dm" },
@@ -418,7 +419,7 @@ describe("what a message's notification says and shows", () => {
       { ...nth(4, "Bist du da?"), missed: 2 },
       vi.fn(),
     );
-    expect(onScreen[0].body).toBe("4 neue Nachrichten\nBist du da?");
+    expect(onScreen[0].body).toBe("Bist du da?\n4 neue Nachrichten");
     expect(onScreen[0].data).toMatchObject({ count: 4 });
     // Read or dismissed meanwhile, nothing stands: the count starts again.
     await closeMessageNotifications({ user: "user-1", channelId: "chan" });
@@ -431,7 +432,7 @@ describe("what a message's notification says and shows", () => {
     registration.mockResolvedValue(undefined);
     await showMessageNotification(nth(8, "Eins"), vi.fn());
     await showMessageNotification({ ...nth(9, "Vier"), missed: 2 }, vi.fn());
-    expect(created[1].options.body).toBe("4 neue Nachrichten\nVier");
+    expect(created[1].options.body).toBe("Vier\n4 neue Nachrichten");
   });
 
   // GEL-201 design pass: "Neue Nachricht von Ada" over "2 neue Nachrichten"
@@ -449,6 +450,7 @@ describe("what a message's notification says and shows", () => {
       ...nth(n, ""),
       title: "Neue Nachricht von Ada",
       titleMany: "Neue Nachrichten von Ada",
+      noCount: true,
     });
     await showMessageNotification(hidden(1), vi.fn());
     await showMessageNotification(hidden(2), vi.fn());
@@ -456,6 +458,14 @@ describe("what a message's notification says and shows", () => {
       "Neue Nachricht von Ada",
       "Neue Nachrichten von Ada",
     ]);
+    // GEL-514 (F14): the title says it; the text stays empty.
+    expect(active.showNotification.mock.calls.map(([, o]) => o.body)).toEqual([
+      "",
+      "",
+    ]);
+    expect(active.showNotification.mock.calls[1][1].data).toMatchObject({
+      count: 2,
+    });
     // The same where the page shows the notifications itself.
     await closeMessageNotifications({ user: "user-1", channelId: "chan" });
     registration.mockResolvedValue(undefined);
@@ -464,6 +474,37 @@ describe("what a message's notification says and shows", () => {
     expect(created.map((one) => one.title)).toEqual([
       "Neue Nachricht von Ada",
       "Neue Nachrichten von Ada",
+    ]);
+    expect(created.map((one) => one.options.body)).toEqual(["", ""]);
+  });
+
+  // GEL-514 (F13): several messages of a channel may come from several
+  // people. Titled by place, the latest one's author before its text.
+  it("titles several messages of a channel by place, the author before the text", async () => {
+    const created = pageApi();
+    const { active } = screen();
+    const channel = (n: number, text: string) => ({
+      ...nth(n, text),
+      title: "Ada · #allgemein · Runde",
+      titleMany: "#allgemein · Runde",
+      bodyMany: `Ada: ${text}`,
+    });
+    await showMessageNotification(channel(1, "Hallo"), vi.fn());
+    await showMessageNotification(channel(2, "Noch da?"), vi.fn());
+    expect(
+      active.showNotification.mock.calls.map(([title, o]) => [title, o.body]),
+    ).toEqual([
+      ["Ada · #allgemein · Runde", "Hallo"],
+      ["#allgemein · Runde", "Ada: Noch da?\n2 neue Nachrichten"],
+    ]);
+    // The same where the page shows the notifications itself.
+    await closeMessageNotifications({ user: "user-1", channelId: "chan" });
+    registration.mockResolvedValue(undefined);
+    await showMessageNotification(channel(3, "Eins"), vi.fn());
+    await showMessageNotification(channel(4, "Zwei"), vi.fn());
+    expect(created.map((one) => [one.title, one.options.body])).toEqual([
+      ["Ada · #allgemein · Runde", "Eins"],
+      ["#allgemein · Runde", "Ada: Zwei\n2 neue Nachrichten"],
     ]);
   });
 
@@ -477,8 +518,8 @@ describe("what a message's notification says and shows", () => {
         close: vi.fn(),
       },
     ]);
-    await showMessageNotification(nth(1, ""), vi.fn());
-    expect(onScreen[0].body).toBe("3 neue Nachrichten");
+    await showMessageNotification({ ...nth(1, ""), noCount: true }, vi.fn());
+    expect(onScreen[0].body).toBe("");
     expect(onScreen[0].data).toMatchObject({ message: "msg-1", count: 3 });
   });
 
@@ -514,7 +555,7 @@ describe("what a message's notification says and shows", () => {
     await showMessageNotification(nth(2, "Noch da?"), vi.fn());
     expect(created.map((one) => one.options.body)).toEqual([
       "Hallo",
-      "2 neue Nachrichten\nNoch da?",
+      "Noch da?\n2 neue Nachrichten",
     ]);
     // The browser reports the one on screen as closed by the user.
     (created[1] as unknown as { onclose: () => void }).onclose();

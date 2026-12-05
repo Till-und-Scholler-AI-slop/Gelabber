@@ -252,8 +252,6 @@ crate::strings! {
         | "Local recording isn’t supported here.";
     quick_call_settings = "Anrufeinstellungen"
         | "Call settings";
-    quick_volume = "Lautstärke"
-        | "Volume";
     quick_unmute_live_sound = "Live-Ton wieder einschalten"
         | "Unmute Live audio";
     quick_deafened = "Taubgeschaltet."
