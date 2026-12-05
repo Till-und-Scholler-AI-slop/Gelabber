@@ -22,9 +22,9 @@ const appPages = [
 const origin = "https://gelabber.example";
 // The cache name under which browsers keep their copy of offline.html, and
 // the page it was last raised for. See the test at the end of this file.
-const OFFLINE_CACHE = "gelabber-pwa-offline-v3";
+const OFFLINE_CACHE = "gelabber-pwa-offline-v4";
 const OFFLINE_PAGE_SHA256 =
-  "45310a5cee3af35d3a795de506f11160a2da1abc514be758b5e068a612de1a63";
+  "814eabd943459f9824abead24ac6b6ababa83973d948df51819e172dc65ebed3";
 
 function appWindow(path, state = {}) {
   const client = {

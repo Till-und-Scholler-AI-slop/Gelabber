@@ -141,7 +141,7 @@ export function sharedShown<T extends { message_id: string }>(
     .slice(0, max);
 }
 
-/** "Im Call": at most this many people per voice channel, then "+n". */
+/** "Im Anruf": at most this many people per voice channel, then "+n". */
 export const CALL_PEOPLE_SHOWN = 6;
 
 export type CallRoom = {
@@ -154,7 +154,7 @@ export type CallRoom = {
   mine: boolean;
 };
 
-/** The voice channels someone sits in, for "Im Call" (GEL-75): the user's
+/** The voice channels someone sits in, for "Im Anruf" (GEL-75): the user's
  * own call first, then the fullest, then the sidebar's order. `order` is the
  * sidebar's channels, `seats` user → their seat, `live` channel → user →
  * what they share, `mine` the channel of the user's call here or null. */

@@ -202,7 +202,7 @@ Focus ring (keyboard only, `index.css:235-240`): 2px solid `--lr-focus` outline 
 | `max-width: 1130px` | member list becomes a drawer + "Mitglieder" button (`index.css:1618-1717`, `chat.css:1996-2006`) | not active | not active |
 | `min-width: 1131px` | toggled-off member panel is `display:none` (`chat.css:2002-2006`) | active | active |
 | `max-width: 1023px` | call-bar hides button words (`room.css:1243-1251`) | not active | not active |
-| `min-width: 801px` | call bar starts at x=288 and shares the 56px strip with the user panel (`room.css:980-996`) | active | active |
+| `min-width: 801px` | call bar starts at x=288 and shares the 56px strip with the user panel, which grows with a taller bar (`room.css:980-996`, `index.css` `.has-active-media .user-panel`) | active | active |
 | `max-width: 800px` | navigation (rail+sidebar) becomes a left drawer, mobile top bar (`index.css:1718-1915`) | not active | not active |
 | `max-width: 640px / 480px / 370px` | phone tweaks | not active | not active |
 | `pointer: coarse` | 44px targets | never (desktop) | never |
@@ -303,7 +303,9 @@ While a call runs, `.workspace-content` gets `padding-bottom: --lr-media-space` 
 (`index.css:392-395`), so main column AND member panel end at y=744 (1280×800) and
 the call bar sits under both of them. The channel sidebar and the rail are NOT
 shortened: the user panel (x64..287) and the call bar (x288..1280) form one
-continuous 56px strip with the same top line and colour. The rail column keeps
+continuous 56px strip with the same top line and colour. A call bar taller with a
+notice in a row of its own makes the user panel as tall, its row kept in the first
+56px (GEL-515, `ui-voice.md` § call bar). The rail column keeps
 running to the bottom edge (the rail has no bottom strip).
 
 ---------------------------------------------------------------------------------

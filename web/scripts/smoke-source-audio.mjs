@@ -648,7 +648,7 @@ async function watch(receiver, kind) {
 
 async function playbackControls(receiver, publisher, kind) {
   const audioKind = `${kind}a`;
-  await setVolume(receiver, "Gespräche", 25);
+  await setVolume(receiver, "Anrufe", 25);
   await setVolume(receiver, "Live-Ton", 65);
   const expected = (state, muted = false, deafened = false) =>
     sourcePlayback(state, kind).length === 1 &&
