@@ -1,10 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
-import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { compareNames } from "../i18n/format.ts";
 import { pageZoom } from "../interface/zoom.ts";
 import { can } from "../servers/permissions.ts";
@@ -35,7 +34,6 @@ import { UserVolumeControl } from "./UserVolumeControl.tsx";
 import { useCapabilities } from "../voice/capabilities.ts";
 import { useCallShortcuts } from "../voice/callShortcuts.ts";
 import { ConnectionStatus } from "../voice/ConnectionStatus.tsx";
-import { CallSound } from "../voice/QuickCallSettings.tsx";
 import { directionTotal } from "../voice/connectionSummary.ts";
 import {
   callQuality,
@@ -228,8 +226,9 @@ export function VoiceSessionControls() {
 
 /** The microphone is open and delivers nothing (silentMic.ts): said before
  * anything about a Live's sound, with the way to another microphone. It
- * goes with the first signal; "Hinweis schließen" puts the words away for
- * this microphone, while its button keeps the mark until a signal comes. */
+ * goes with the first signal; "Hinweis schließen" puts the words away until
+ * a signal comes or the device changes, while its button keeps the mark
+ * until a signal comes. */
 export function SilentMicNotice() {
   const t = useT(texts);
   return (
@@ -432,12 +431,10 @@ function ConnectionButton({
 }
 
 /** The "Verbindung" popover's content: the connection in short, what goes
- * out and comes in, the call's volumes (the phone's way to them without the
- * call bar's gear) and the ways to the settings and the diagnostics. */
+ * out and comes in, and the ways to the settings and the diagnostics. The
+ * call's volumes are the headset arrow's (GEL-515, F20). */
 export function ConnectionDetails({ onDone }: { onDone: () => void }) {
   const t = useT(texts);
-  const ts = useT(voiceSettings);
-  const volumeId = useId();
   const sample = useVoiceDiagnostics((s) => s.latest?.voice ?? null);
   const watch = useVoiceDiagnostics((s) => s.latest?.watch ?? null);
   const openSettings = useOpenMediaSettings();
@@ -470,10 +467,6 @@ export function ConnectionDetails({ onDone }: { onDone: () => void }) {
           <dd>{received === null ? "–" : formatBps(received)}</dd>
         </div>
       </dl>
-      <section className="connection-volume" aria-labelledby={volumeId}>
-        <h3 id={volumeId}>{ts("quick.volume")}</h3>
-        <CallSound />
-      </section>
       <div className="connection-actions">
         <Button size="sm" variant="ghost" onClick={() => show("audio")}>
           {t("quality.settings")}

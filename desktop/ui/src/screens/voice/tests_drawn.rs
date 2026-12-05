@@ -1782,9 +1782,10 @@ fn a_microphone_that_sends_again_is_said_briefly() {
 }
 
 /// The call bar has no settings gear; the connection's bars and word are
-/// one button, and its "Verbindung" carries the call's volumes.
+/// one button. Its "Verbindung" leaves the call's volumes to the headset's
+/// arrow (GEL-515, F20).
 #[test]
-fn the_bar_has_no_gear_and_its_status_opens_the_volumes() {
+fn the_bar_has_no_gear_and_its_status_opens_the_connection() {
     let (client, call) = offline();
     call.set_state(in_sofa(MicStatus::Live));
     let mut h = harness(client, call, bar);
@@ -1796,11 +1797,11 @@ fn the_bar_has_no_gear_and_its_status_opens_the_volumes() {
     assert!(status.width() > 36.0 + 8.0 + 50.0, "{status:?}");
     h.get_by_label(label).click();
     h.run_steps(4);
-    h.get_by_label("Lautstärke");
-    h.get_by_label("Anrufe");
-    h.get_by_label("Live-Ton");
-    h.get_by_label("Live-Ton stummschalten");
     h.get_by_label("Alle Details");
+    h.get_by_label("Einstellungen");
+    for volume in ["Lautstärke", "Anrufe", "Live-Ton", "Live-Ton stummschalten"] {
+        assert!(h.query_by_label(volume).is_none(), "{volume}");
+    }
 }
 
 /// #570: the user panel's gear is the way to the settings, in a call too;

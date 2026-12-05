@@ -956,14 +956,14 @@ describe("active media UI", () => {
     for (const label of ["Stummschalten", "Taubschalten", "Verlassen"])
       expect(control(html, label)).not.toBeNull();
   });
-  it("holds the call's volumes in the connection popover", () => {
+  // GEL-515 (F20): the volumes are the headset arrow's alone.
+  it("leaves the call's volumes out of the connection popover", () => {
     const html = renderToStaticMarkup(<ConnectionDetails onDone={() => {}} />);
-    expect(html).toMatch(/<h3 id="[^"]+">Lautstärke<\/h3>/);
-    expect(html).toContain(">Anrufe</label>");
-    expect(html).toContain(">Live-Ton</label>");
-    expect(control(html, "Live-Ton stummschalten")).not.toBeNull();
-    // Totals first, then the volumes, then the ways on.
-    const order = ["Du sendest", "Lautstärke", "Einstellungen", "Alle Details"];
+    expect(html).not.toContain("Lautstärke");
+    expect(html).not.toContain('type="range"');
+    expect(control(html, "Live-Ton stummschalten")).toBeNull();
+    // Totals first, then the ways on.
+    const order = ["Du sendest", "Einstellungen", "Alle Details"];
     const at = order.map((text) => html.indexOf(text));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);

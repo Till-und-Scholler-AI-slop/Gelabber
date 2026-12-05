@@ -1344,29 +1344,8 @@ fn connection_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, st
                 hairline_h(ui.painter(), &theme, row.x_range(), row.bottom());
                 ui.add_space(1.0);
             }
-            // "Lautstärke": the call's volumes, as the headset's arrow has
-            // them (`.connection-volume`).
-            ui.add_space(14.0);
-            let caps = line(
-                ui,
-                &gelabber_i18n::voice_settings::quick_volume().to_uppercase(),
-                text::CAPS,
-                c.subtle,
-                width,
-            );
-            let (r, response) = ui.allocate_exact_size(vec2(width, caps.height()), Sense::hover());
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::Role::Heading,
-                    true,
-                    gelabber_i18n::voice_settings::quick_volume(),
-                )
-            });
-            caps.paint(ui.painter(), r.min);
-            ui.add_space(10.0);
-            let area = Rect::from_min_size(ui.cursor().min, vec2(width, 400.0));
-            let used = quick::call_sound(ui, area, state.deafened);
-            ui.allocate_exact_size(vec2(width, used.height()), Sense::hover());
+            // The call's volumes are the headset arrow's alone (GEL-515,
+            // F20).
             ui.add_space(14.0);
             let top = ui.cursor().min;
             let w1 = Block::single(
