@@ -257,10 +257,12 @@ async function showPushed(data) {
       at: data.at,
     };
     if (count) told.count = count;
-    // From the second on the push's title for several (`data.many`): a
-    // channel's place, or with the content hidden the plural one.
-    const title =
-      count >= 2 && typeof data.many === "string" ? data.many : data.title;
+    // From the second on the push's title for several: a channel's place
+    // (`data.many_title`), or with the content hidden the plural one
+    // (`data.many`).
+    const many =
+      typeof data.many_title === "string" ? data.many_title : data.many;
+    const title = count >= 2 && typeof many === "string" ? many : data.title;
     await self.registration.showNotification(title, {
       body: counted(data, count),
       tag,

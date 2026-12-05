@@ -459,9 +459,10 @@ describe("what a message's notification says and shows", () => {
       "Neue Nachrichten von Ada",
     ]);
     // GEL-514 (F14): the title says it; the text stays empty.
-    expect(active.showNotification.mock.calls.map(([, o]) => o.body)).toEqual(
-      ["", ""],
-    );
+    expect(active.showNotification.mock.calls.map(([, o]) => o.body)).toEqual([
+      "",
+      "",
+    ]);
     expect(active.showNotification.mock.calls[1][1].data).toMatchObject({
       count: 2,
     });

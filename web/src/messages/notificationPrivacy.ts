@@ -158,7 +158,7 @@ export type NotificationText = {
 /**
  * Title and text of a message's notification (GEL-514). The desktop app
  * (`notification_text` in desktop/ui/src/platform/notify/rules.rs) and the
- * server's push (`texts` in backend/api/src/push) say the same.
+ * server's push (`Texts::of` in backend/api/src/push) say the same.
  *  - One message: a direct message is titled by its author, "Ada"; a
  *    channel's by author and place, "Ada · #allgemein · Runde"; a mention
  *    by the person only, "Ada hat dich erwähnt", with the place as the

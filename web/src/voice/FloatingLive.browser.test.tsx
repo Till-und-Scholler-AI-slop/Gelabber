@@ -1216,6 +1216,40 @@ describe("the floating view and the notices under the top bar", () => {
     expect(apart(card(), viewBox())).toBe(true);
   });
 
+  // The offer stays until it is answered: while the paperclip's menu is
+  // open over the composer, the card steps out of its way.
+  it("lets the paperclip's menu open over the offer on a phone", async () => {
+    await page.viewport(390, 844);
+    const shell = await render(
+      <Shell shownChannel={null} belowToasts={offer} />,
+    );
+    await expect.poll(() => card().bottom).toBe(box("composer").top - 12);
+    const under = card();
+    await shell.rerender(
+      <Shell shownChannel={null} attachMenu belowToasts={offer} />,
+    );
+    const items = page.getByRole("menuitem").elements();
+    expect(items).toHaveLength(3);
+    // Where the card was, the menu is.
+    expect(
+      items.some((item) => !apart(item.getBoundingClientRect(), under)),
+    ).toBe(true);
+    for (const item of items) {
+      const at = item.getBoundingClientRect();
+      expect(
+        document.elementFromPoint(at.left + 12, at.top + at.height / 2),
+      ).toBe(item);
+    }
+    await expect
+      .element(page.getByRole("region", { name: "Benachrichtigungen" }))
+      .not.toBeInTheDocument();
+    // Closed, the card is back.
+    await shell.rerender(<Shell shownChannel={null} belowToasts={offer} />);
+    await expect
+      .element(page.getByRole("region", { name: "Benachrichtigungen" }))
+      .toBeVisible();
+  });
+
   // GEL-513: on a phone a new message's pop-up runs the full width; it
   // comes in under the header and the docked strip, and the offer at the
   // bottom stays clear of it (GEL-514).

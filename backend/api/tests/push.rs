@@ -531,7 +531,7 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     assert_eq!(payload["body"], "plain");
     // GEL-514 (F13): from the second on titled by place, the author
     // before the text.
-    assert_eq!(payload["many"], "#allgemein · Chat");
+    assert_eq!(payload["many_title"], "#allgemein · Chat");
     assert_eq!(payload["many_body"], "Ada: plain");
     assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
 
@@ -701,7 +701,8 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     // the text (F13).
     assert_eq!(declared["title"], "Ada hat dich erwähnt");
     assert_eq!(declared["body"], "#allgemein · Chat\n@Bob schau mal");
-    assert_eq!(declared["data"]["many"], "#allgemein · Chat");
+    assert_eq!(declared["data"]["many_title"], "#allgemein · Chat");
+    assert!(declared["data"].get("many").is_none(), "{declared}");
     assert_eq!(declared["data"]["many_body"], "Ada: @Bob schau mal");
     assert_eq!(declared["data"]["icon"], picture);
     // The picture needs the session: only the worker can load it, so the
@@ -724,6 +725,7 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     assert_eq!(payload["title"], "Ada");
     assert_eq!(payload["icon"], picture);
     assert!(payload.get("many").is_none(), "{payload}");
+    assert!(payload.get("many_title").is_none(), "{payload}");
     assert!(payload.get("many_body").is_none(), "{payload}");
 
     // With the content hidden the place stays out, the server's name
@@ -742,6 +744,7 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     // stays empty, and the title from the second message on says it.
     assert_eq!(payload["more"], "");
     assert_eq!(payload["many"], "Neue Nachrichten von Ada");
+    assert!(payload.get("many_title").is_none(), "{payload}");
     assert!(payload.get("many_body").is_none(), "{payload}");
 
     // A picture linked from another host is not handed on: a notification

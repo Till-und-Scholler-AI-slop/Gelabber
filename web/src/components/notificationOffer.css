@@ -52,6 +52,12 @@
 .gel-toasts .gel-offer[data-state="closed"] {
   translate: 0 6px;
 }
+/* It stays until answered: while the paperclip's menu is open over the
+   composer (chat.css), the card steps out of its way and comes back when
+   the menu closes. */
+.app-shell:has(.lr-composer-attach-menu) .gel-toasts .gel-offer {
+  visibility: hidden;
+}
 @starting-style {
   .gel-toasts .gel-offer {
     translate: 0 6px;

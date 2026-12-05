@@ -739,7 +739,7 @@ describe("PWA push: the author's picture and the count", () => {
   // titled by place, the latest one's author before its text, the count
   // last.
   const channelMany = {
-    many: "#allgemein · Runde",
+    many_title: "#allgemein · Runde",
     many_body: "Ada: @Bob schau mal",
   };
 

@@ -389,6 +389,8 @@ impl Payload<'_> {
             #[serde(skip_serializing_if = "Option::is_none")]
             many: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
+            many_title: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             many_body: Option<&'a str>,
         }
         serde_json::to_vec(&Message {
@@ -412,6 +414,7 @@ impl Payload<'_> {
                     icon: extras.icon,
                     more: extras.more,
                     many: extras.many,
+                    many_title: extras.many_title,
                     many_body: extras.many_body,
                 },
             },
@@ -434,11 +437,14 @@ struct Extras<'a> {
     /// conversation (GEL-514). The worker counts those; it has no texts of
     /// its own. Empty with the content hidden: no count is said (F14).
     more: Option<&'a str>,
-    /// The title from the second message on, where the title names a
-    /// single one: a channel's place, "#allgemein · Runde", as several may
-    /// come from several people (F13); with the content hidden "Neue
-    /// Nachrichten von Ada".
+    /// With the content hidden, the title from the second message on
+    /// ("Neue Nachrichten von Ada"), where the title names a single one.
     many: Option<&'a str>,
+    /// Otherwise the title from the second message on of a channel: its
+    /// place, "#allgemein · Runde", as several may come from several
+    /// people (F13). Not `many`: a worker of the release before would show
+    /// it without the author's name and with the count first.
+    many_title: Option<&'a str>,
     /// The body from the second message on, before the count: "Ada: hallo"
     /// under a channel's place. None: the body holds.
     many_body: Option<&'a str>,
@@ -672,8 +678,7 @@ async fn deliver(
                     locale,
                     &message.author.name,
                     &place,
-                    // In a channel, someone addressed is someone mentioned.
-                    target.addressed,
+                    mentions(message, target.user_id),
                     (!target.hide_content).then(|| preview(locale, message, &named)),
                 );
                 let payload = Payload {
@@ -695,7 +700,8 @@ async fn deliver(
                     } else {
                         i18n::new_messages(locale)
                     }),
-                    many: shown.many.as_deref(),
+                    many: shown.many.as_deref().filter(|_| target.hide_content),
+                    many_title: shown.many.as_deref().filter(|_| !target.hide_content),
                     many_body: shown.many_body.as_deref(),
                 };
                 match payload.encode_with(link, locale, &extras) {
@@ -1001,17 +1007,14 @@ async fn send_recall(
     let (place, path) = heading(state, message, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
-    // Whom it named: their push was titled as a mention.
-    let named = message.mentioned();
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         // Titled as the message's own push was.
-        let mentioned = message.mention_everyone || named.contains(&target.user_id);
         let title = Texts::of(
             locale,
             &message.author.name,
             &place,
-            mentioned,
+            mentions(message, target.user_id),
             (!target.hide_content).then(String::new),
         )
         .title;
@@ -1355,6 +1358,14 @@ impl Texts {
             many_body,
         }
     }
+}
+
+/// Whether a message's notification is titled as a mention for `user`
+/// (F12): it names them, or everyone, as the pages (`mentionsMe`) and the
+/// desktop app decide. Not whether it was pushed as one: @everyone in a
+/// large server pushes only to those it names.
+fn mentions(message: &Message, user: Uuid) -> bool {
+    message.mention_everyone || message.mentioned().contains(&user)
 }
 
 /// A channel's place, "#allgemein · Runde"; a voice channel's chat "Chat in
