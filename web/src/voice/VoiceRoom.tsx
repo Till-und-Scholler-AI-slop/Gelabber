@@ -773,6 +773,7 @@ export function VoiceRoom({
             view={view}
             onView={(next) => chooseView(roomKey, next)}
             onKino={canKino ? () => enterKino(true) : null}
+            kino={kino}
             button={kinoButton}
           />
         ) : null}
@@ -888,6 +889,9 @@ function useBoxSize<T extends HTMLElement>(
         // Client sizes are CSS pixels, whatever the Textgröße zooms.
         const width = element.clientWidth;
         const height = element.clientHeight;
+        // Hidden (the header in Kino) it measures nothing: it keeps the
+        // size it will have again, so what it holds does not change.
+        if (width === 0 && height === 0) return current;
         return current?.width === width && current.height === height
           ? current
           : { width, height };

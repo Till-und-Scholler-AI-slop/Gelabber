@@ -100,6 +100,8 @@ pub(super) fn draw(ui: &mut Ui, app: &mut AppCtx, room: &Room, page: Rect) {
         kino_keys(ui, kino);
     }
     if kino {
+        // Once it ends, the focus goes back to the header's button.
+        ui.ctx().data_mut(|d| d.insert_temp(kino_return_id(), true));
         let body = page;
         stage_room(ui, app, room, body, choices, true);
     } else {
@@ -187,6 +189,19 @@ pub(super) fn header(
     // A header 640 wide or less, as beside the chat, shows the view and
     // Kino as one menu named after the view (`StageViewMenu`, GEL-512).
     let compact = rect.width() <= COMPACT_HEADER && !narrow(&ctx);
+    // Back from Kino, the focus goes to the button that offers it again,
+    // where Kino's way out had it or nothing has (the chat's composer, opened
+    // from Kino, keeps it).
+    let back_from_kino = ctx.data_mut(|d| d.remove_temp::<bool>(kino_return_id())) == Some(true)
+        && ctx.memory(|m| m.focused().is_none_or(|f| f == chips::kino_exit_id()));
+    let opener = if compact && room.staged() {
+        chips::view_menu_button_id()
+    } else {
+        chips::kino_button_id()
+    };
+    if back_from_kino {
+        ctx.memory_mut(|m| m.request_focus(opener));
+    }
     if compact && room.staged() {
         let view = view_of(&ctx, room, choices.view);
         let button = chips::view_menu_button(ui, end - 10.0, mid, view);
@@ -883,6 +898,11 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
         Some(KinoKey::Toggle) => stage::set_kino(ctx, !kino),
         None => {}
     }
+}
+
+/// Set while Kino shows: the header that follows hands the focus back.
+fn kino_return_id() -> egui::Id {
+    egui::Id::unique("gelabber-kino-return")
 }
 
 /// The window's push-to-talk key while push-to-talk is the chosen input:

@@ -29,20 +29,25 @@ const VIEWS = [
 
 /** One button "Raster ▾" (the current view) and its menu: Raster and
  * Fokus to choose from, Kino where `onKino` is given. `button` is the
- * button's ref, where the focus comes back after Kino. */
+ * button's ref, where the focus comes back after Kino. `kino`: Kino is
+ * on (K starts it too), and the menu closes. */
 export function StageViewMenu({
   view,
   onView,
   onKino,
+  kino,
   button,
 }: {
   view: StageView;
   onView: (next: StageView) => void;
   onKino: (() => void) | null;
+  kino: boolean;
   button: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT(voice);
   const [open, setOpen] = useState(false);
+  // Kino hides the header the menu hangs from.
+  if (kino && open) setOpen(false);
   const current = VIEWS.find((each) => each.view === view) ?? VIEWS[0];
   const name = t(current.label);
   return (
@@ -128,12 +133,18 @@ function walkItems(event: KeyboardEvent<HTMLElement>): void {
   ];
   event.preventDefault();
   const at = items.indexOf(document.activeElement as HTMLElement);
+  const down = event.key === "ArrowDown";
+  // From outside the entries (a sheet's title) ↓ goes to the first, ↑ to
+  // the last.
   const next =
     event.key === "Home"
       ? 0
       : event.key === "End"
         ? items.length - 1
-        : (at + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
-          items.length;
+        : at === -1
+          ? down
+            ? 0
+            : items.length - 1
+          : (at + (down ? 1 : -1) + items.length) % items.length;
   items[next]?.focus();
 }

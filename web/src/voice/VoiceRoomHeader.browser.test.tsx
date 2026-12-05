@@ -5,7 +5,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import "../index.css";
@@ -71,6 +71,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 }));
 
 import { ChatLinesIcon, SpeakerIcon, UsersIcon } from "../components/Icons.tsx";
+import { useStageChoices } from "./stageView.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 
 const server = {
@@ -127,7 +128,13 @@ const fits = (element: HTMLElement) =>
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
+  // The view as nobody chose one: Fokus, as someone else is live.
+  useStageChoices.setState({ call: null, view: null, pinned: null });
 });
+
+const focused = () =>
+  document.activeElement?.getAttribute("aria-label") ??
+  document.activeElement?.textContent;
 
 describe("the stage's header in a call", () => {
   it("keeps the channel's name on a stage beside the chat", async () => {
@@ -177,9 +184,58 @@ describe("the stage's header in a call", () => {
     await expect
       .poll(() => document.activeElement?.getAttribute("aria-label"))
       .toBe("Ansicht: Raster");
-    // Back to Fokus for the other tests.
-    await screen.getByRole("button", { name: "Ansicht: Raster" }).click();
-    await screen.getByRole("menuitemradio", { name: "Fokus" }).click();
+  });
+
+  it("walks the menu by keys and gives the focus back to its button", async () => {
+    const screen = await stage(468);
+    await screen.getByRole("button", { name: "Ansicht: Fokus" }).click();
+    const item = (name: string) =>
+      screen.getByRole(name === "Kino" ? "menuitem" : "menuitemradio", {
+        name,
+      });
+    (item("Raster").element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(focused()).toBe("Fokus");
+    await userEvent.keyboard("{End}");
+    expect(focused()).toBe("KinoK");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(focused()).toBe("Raster");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(focused()).toBe("KinoK");
+    await userEvent.keyboard("{Home}");
+    expect(focused()).toBe("Raster");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => document.querySelector('[role="menu"]')).toBeNull();
+    await expect.poll(focused).toBe("Ansicht: Fokus");
+  });
+
+  it("closes the menu when K starts Kino, and Esc leaves it at once", async () => {
+    const screen = await stage(468);
+    await screen.getByRole("button", { name: "Ansicht: Fokus" }).click();
+    (
+      screen
+        .getByRole("menuitemradio", { name: "Raster" })
+        .element() as HTMLElement
+    ).focus();
+    await userEvent.keyboard("k");
+    await expect.poll(() => document.documentElement.dataset.kino).toBe("");
+    await expect.poll(() => document.querySelector('[role="menu"]')).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .poll(() => document.documentElement.dataset.kino)
+      .toBeUndefined();
+    await expect.poll(focused).toBe("Ansicht: Fokus");
+  });
+
+  it("gives the focus back to the Kino button where the stage has room", async () => {
+    const screen = await stage(900);
+    await screen.getByRole("button", { name: "Kino" }).click();
+    await expect.poll(() => document.documentElement.dataset.kino).toBe("");
+    await screen.getByRole("button", { name: /Kino verlassen/ }).click();
+    await expect
+      .poll(() => document.documentElement.dataset.kino)
+      .toBeUndefined();
+    await expect.poll(focused).toBe("Kino");
   });
 
   it("names the view and Kino in words where the stage has room", async () => {
