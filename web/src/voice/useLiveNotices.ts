@@ -40,7 +40,8 @@ import { useVoice } from "./voiceStore.ts";
 
 export function useLiveNotices(): void {
   const client = useQueryClient();
-  // The server's mute and level, and whether notifications show content.
+  // The levels and mutes of voice channels and servers, and whether
+  // notifications show content.
   useNotificationSettings();
   useNotificationPrivacy();
   const navigate = useNavigate();

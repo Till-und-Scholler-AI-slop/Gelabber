@@ -8,6 +8,7 @@ import {
   callRooms,
   CARDS_MAX,
   channelTag,
+  chatHash,
   greetingKey,
   hasChat,
   isPicture,
@@ -15,6 +16,7 @@ import {
   missedCards,
   sharedShown,
   shownCount,
+  tagsChannels,
   unreadTail,
 } from "./overview.ts";
 
@@ -57,6 +59,20 @@ describe("channels with a chat (GEL-512)", () => {
     expect(hasChat(voice)).toBe(true);
     expect(channelTag(text("a", "allgemein"))).toBe("#allgemein");
     expect(channelTag(voice)).toBe("Sofa");
+  });
+
+  it("links a voice channel's card and files to its chat, a text channel's to its page", () => {
+    expect(chatHash({ kind: "voice" })).toBe("chat");
+    expect(chatHash({ kind: "text" })).toBeUndefined();
+    expect(chatHash(undefined)).toBeUndefined();
+  });
+
+  it("names the channels in Geteilt only where the files come from more than one", () => {
+    const from = (...ids: string[]) =>
+      ids.map((channel_id) => ({ channel_id }));
+    expect(tagsChannels(from("allgemein", "allgemein"))).toBe(false);
+    expect(tagsChannels(from("allgemein", "sofa"))).toBe(true);
+    expect(tagsChannels([])).toBe(false);
   });
 });
 

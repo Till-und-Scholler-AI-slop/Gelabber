@@ -3,13 +3,14 @@
 //! **Live.** The pages announce someone going live with a notice
 //! (`web/src/voice/liveNotices.ts`); with the app closed nobody heard of it.
 //! A Live pushes by the same rule: the voice channel's level and mute
-//! decide, as for a message of its chat (GEL-512), else its server's; a Live
-//! names nobody, so it reaches the members at "all", as an ordinary message
-//! does (in a server with more than `SMALL_SERVER` members only those who
-//! chose "all" themselves). Not the people in a voice channel of that
-//! server, whose app shows it, and nobody who uses the app right now. Once per person and voice channel in
-//! [`LIVE_COOLDOWN`], and the push service keeps it no longer than that: a
-//! Live heard of an hour late is over.
+//! decide, as for a message of its chat (GEL-512), else its server's; a
+//! Live names nobody, so it reaches the members at "all", as an ordinary
+//! message does (in a server with more than `SMALL_SERVER` members only
+//! those who chose "all" themselves). Not the people in a voice channel of
+//! that server, whose app shows it, and nobody who uses the app right now.
+//! Once per person and voice channel in [`LIVE_COOLDOWN`], and the push
+//! service keeps it no longer than that: a Live heard of an hour late is
+//! over.
 //!
 //! **A call begins.** Someone sits down in a voice channel nobody was in.
 //! The pages have no notice for that (the channel list shows it), so this

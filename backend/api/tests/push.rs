@@ -2284,6 +2284,28 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["body"], "Ada ist live in Laut.");
     assert_eq!(payload["channel"], loud);
+
+    // A voice channel's mute that ran out holds no longer.
+    let back = voice(&mut a, &server, "Wieder laut").await;
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{back}/notification-settings"),
+            Some(json!({"level": "all", "muted": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    sqlx::query(
+        "UPDATE notification_settings SET muted_until = now() - interval '1 minute' \
+         WHERE scope_kind = 'channel' AND scope_id = $1::uuid",
+    )
+    .bind(back.as_str())
+    .execute(&pool)
+    .await
+    .unwrap();
+    go_live(&mut ada, &server, &back).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["body"], "Ada ist live in Wieder laut.");
     assert!(hits.try_recv().is_err());
 }
 

@@ -2050,11 +2050,17 @@ fn fetch_shared(app: &AppCtx, server: Uuid) -> Pending<Option<Vec<SharedFile>>> 
     })
 }
 
+/// Whether "Geteilt" names each file's channel: only where the files shown
+/// come from more than one.
+fn tags_channels(files: &[SharedFile]) -> bool {
+    files.iter().any(|f| f.channel_id != files[0].channel_id)
+}
+
 /// "Geteilt" (GEL-75): tiles of [`TILE`] for pictures and files alike,
 /// as many per row as fit (`repeat(auto-fill, 160px)`, gap 14 12), never
 /// stretched; under each the sender's avatar 18, name and time. A picture
-/// carries the channel top right when the server has more than one text
-/// channel or voice channel chat; a file shows its icon, name and size. A
+/// carries the channel top right where the files come from more than one
+/// channel (`tags_channels`); a file shows its icon, name and size. A
 /// click opens the channel at the message. Returns the bottom.
 #[allow(clippy::too_many_arguments)]
 fn shared_column(
@@ -2078,7 +2084,7 @@ fn shared_column(
         .filter(|ch| has_chat(ch.kind))
         .map(|ch| (ch.id, channel_tag(&ch.name, ch.kind == ChannelKind::Voice)))
         .collect();
-    let several = chats.len() > 1;
+    let several = tags_channels(files);
     let channel_name = |id: Uuid| {
         chats
             .iter()
@@ -2490,5 +2496,14 @@ mod tests {
             .map(|f| f.attachment.id.as_u128())
             .collect();
         assert_eq!(ids, [2, 4, 5, 6]);
+    }
+
+    #[test]
+    fn shared_names_the_channels_only_where_the_files_come_from_several() {
+        let mut files: Vec<SharedFile> = (1..=2).map(|n| file(n, 100 + n)).collect();
+        assert!(!tags_channels(&files));
+        assert!(!tags_channels(&[]));
+        files[1].channel_id = Uuid::from_u128(2);
+        assert!(tags_channels(&files));
     }
 }

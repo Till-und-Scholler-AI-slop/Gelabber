@@ -33,7 +33,6 @@ import {
 import { formatFull, formatWhen } from "../components/messageTime.ts";
 import { isMac, keyNames } from "../components/shellShortcuts.ts";
 import { openSwitcher } from "../components/switcherOpen.ts";
-import { askForVoiceChat } from "../components/voiceChatState.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { FieldShell } from "../components/ui/FieldShell.tsx";
 import { Input } from "../components/ui/Input.tsx";
@@ -61,6 +60,7 @@ import {
   CALL_PEOPLE_SHOWN,
   callRooms,
   channelTag,
+  chatHash,
   greetingKey,
   hasChat,
   isPicture,
@@ -69,6 +69,7 @@ import {
   SHARED_ASKED,
   sharedShown,
   shownCount,
+  tagsChannels,
   unreadTail,
   type CallRoom,
   type MissedCard,
@@ -662,7 +663,7 @@ function MissedChannel({
   const to = {
     to: "/s/$serverId/c/$channelId",
     params: { serverId: server.id, channelId: channel.id },
-    onClick: voice ? () => askForVoiceChat(channel.id) : undefined,
+    hash: chatHash(channel),
   } as const;
   // Until the messages are there, how many more is not known yet.
   const more = messages ? Math.max(0, card.unread - messages.length) : 0;
@@ -823,7 +824,7 @@ function OverviewMessage({
   );
 }
 
-/** "Antworten in #kanal": Enter sends, as in the chat. */
+/** "Antworten in #kanal" (or a voice channel's name): Enter sends, as in the chat. */
 function ReplyField({
   channelId,
   channelName,
@@ -912,9 +913,10 @@ function Shared({
     shownMessages,
   );
   if (files.length === 0) return null;
-  const chats = server.channels.filter(hasChat);
-  const tags = new Map(chats.map((c) => [c.id, channelTag(c)]));
-  const several = chats.length > 1;
+  const tags = new Map(
+    server.channels.filter(hasChat).map((c) => [c.id, channelTag(c)]),
+  );
+  const several = tagsChannels(files);
   return (
     <aside className="overview-shared" aria-labelledby={heading}>
       <h2 id={heading} className="overview-heading">
@@ -942,7 +944,7 @@ function SharedItem({
 }: {
   server: ServerDetail;
   file: SharedFile;
-  /** The channel's `channelTag`, where the server has more than one. */
+  /** The channel's `channelTag`, where the files come from more than one. */
   channel: string | null;
 }) {
   const t = useT(servers);
@@ -952,9 +954,11 @@ function SharedItem({
       channelId: file.channel_id,
       messageId: file.message_id,
     });
+    // A voice channel's file opens in its chat (GEL-512).
     void navigate({
       to: "/s/$serverId/c/$channelId",
       params: { serverId: server.id, channelId: file.channel_id },
+      hash: chatHash(server.channels.find((c) => c.id === file.channel_id)),
     });
   };
   // One size for pictures and files (GEL-75): 160 × 100, never stretched,

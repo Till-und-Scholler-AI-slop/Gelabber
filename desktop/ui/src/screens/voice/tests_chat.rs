@@ -537,6 +537,39 @@ fn the_overview_counts_an_unread_voice_chat_and_opens_it() {
     assert!(layout::sidebars(&harness.ctx).chat_open);
 }
 
+/// GEL-512: "Geteilt" holds a file of the voice channel's chat; a click on
+/// it opens the page with the chat open at the file's message.
+#[test]
+fn a_voice_chats_file_in_shared_opens_the_chat() {
+    let _config = TempConfig::new("voice-chat-overview-file");
+    let rows = unread(json!([chat_row(0, 0)]));
+    let chat = replies(&rows);
+    let api = FakeApi::with_gateway(true, move |method, path, body| {
+        if method == "GET" && path == format!("/servers/{HOME}/attachments") {
+            return Some(Reply::json(json!([{
+                "id": "00000000-0000-4000-8000-0000000003f1",
+                "filename": "plan.pdf", "content_type": "application/pdf", "size": 2048,
+                "message_id": "00000000-0000-4000-8000-0000000002e1",
+                "channel_id": LOUNGE,
+                "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
+                "created_at": "2026-11-05T16:21:00Z",
+            }])));
+        }
+        chat(method, path, body)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}"));
+    wait_for_label(&mut harness, "plan.pdf");
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Button, "plan.pdf");
+    wait_for(&mut harness, "the chat", chat_open);
+    // At the file's message: the chat asks for the messages around it.
+    wait_for(&mut harness, "the message's context", |_| {
+        api.saw(&format!(
+            "GET /channels/{LOUNGE}/messages/00000000-0000-4000-8000-0000000002e1/context"
+        ))
+    });
+}
+
 /// Design review F8: C shows and hides the chat, but not while typing.
 #[test]
 fn c_shows_and_hides_the_chat_but_not_while_typing() {

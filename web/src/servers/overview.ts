@@ -1,6 +1,7 @@
 // The server overview's choices (GEL-69, GEL-75): who is online is the
 // member list's; the overview has who is in which call with the way in, the
 // Lives, what was missed and what was shared.
+import { VOICE_CHAT_FRAGMENT } from "../messages/notify.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
 import type { Message } from "../messages/types.ts";
@@ -16,6 +17,14 @@ export function hasChat(channel: Pick<Channel, "kind">): boolean {
  * voice channel by its name alone, as the sidebar shows it. */
 export function channelTag(channel: Pick<Channel, "kind" | "name">): string {
   return channel.kind === "voice" ? channel.name : `#${channel.name}`;
+}
+
+/** The fragment of a link to the channel's chat: a voice channel's page
+ * opens its chat with `#chat` (GEL-511), as a new tab does too. */
+export function chatHash(
+  channel: Pick<Channel, "kind"> | undefined,
+): string | undefined {
+  return channel?.kind === "voice" ? VOICE_CHAT_FRAGMENT : undefined;
 }
 
 /** The greeting's key by the local hour: morning from 5, day from 11,
@@ -151,6 +160,14 @@ export function sharedShown<T extends { message_id: string }>(
   return files
     .filter((file) => !shownMessages.has(file.message_id))
     .slice(0, max);
+}
+
+/** Whether "Geteilt" names each file's channel: only where the files
+ * shown come from more than one. */
+export function tagsChannels(
+  files: readonly { channel_id: string }[],
+): boolean {
+  return new Set(files.map((file) => file.channel_id)).size > 1;
 }
 
 /** "Im Anruf": at most this many people per voice channel, then "+n". */
