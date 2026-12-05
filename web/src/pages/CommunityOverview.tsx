@@ -33,6 +33,7 @@ import {
 import { formatFull, formatWhen } from "../components/messageTime.ts";
 import { isMac, keyNames } from "../components/shellShortcuts.ts";
 import { openSwitcher } from "../components/switcherOpen.ts";
+import { askForVoiceChat } from "../components/voiceChatState.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { FieldShell } from "../components/ui/FieldShell.tsx";
 import { Input } from "../components/ui/Input.tsx";
@@ -59,7 +60,9 @@ import { useBadges } from "../messages/useBadge.ts";
 import {
   CALL_PEOPLE_SHOWN,
   callRooms,
+  channelTag,
   greetingKey,
+  hasChat,
   isPicture,
   mentionsMe,
   missedCards,
@@ -654,15 +657,18 @@ function MissedChannel({
   const markRead = useMarkManyRead();
   const heading = useId();
   const { channel } = card;
+  const voice = channel.kind === "voice";
+  // A voice channel's card leads to its chat, beside the stage (GEL-512).
   const to = {
     to: "/s/$serverId/c/$channelId",
     params: { serverId: server.id, channelId: channel.id },
+    onClick: voice ? () => askForVoiceChat(channel.id) : undefined,
   } as const;
   // Until the messages are there, how many more is not known yet.
   const more = messages ? Math.max(0, card.unread - messages.length) : 0;
   const name = (
     <Link {...to} id={heading} className="overview-card__name">
-      <HashIcon size={16} />
+      {voice ? <SpeakerIcon size={16} /> : <HashIcon size={16} />}
       <span>{channel.name}</span>
     </Link>
   );
@@ -748,7 +754,7 @@ function MissedChannel({
       {reply && can(server, "send_messages") ? (
         <ReplyField
           channelId={channel.id}
-          channelName={channel.name}
+          channelName={channelTag(channel)}
           members={members}
           text={reply.text}
           setText={reply.setText}
@@ -826,6 +832,7 @@ function ReplyField({
   setText,
 }: {
   channelId: string;
+  /** `channelTag`: "#allgemein", or a voice channel's name. */
   channelName: string;
   members: readonly MentionMember[];
   text: string;
@@ -873,8 +880,8 @@ function ReplyField({
 // ---------------------------------------------------------------------------
 // Geteilt
 
-/** Files sent in the server's text channels, newest first, leaving out
- * what "Verpasst" already shows. */
+/** Files sent in the server's text channels and voice channel chats,
+ * newest first, leaving out what "Verpasst" already shows. */
 function Shared({
   server,
   shownMessages,
@@ -905,9 +912,9 @@ function Shared({
     shownMessages,
   );
   if (files.length === 0) return null;
-  const textChannels = server.channels.filter((c) => c.kind === "text");
-  const names = new Map(server.channels.map((c) => [c.id, c.name]));
-  const several = textChannels.length > 1;
+  const chats = server.channels.filter(hasChat);
+  const tags = new Map(chats.map((c) => [c.id, channelTag(c)]));
+  const several = chats.length > 1;
   return (
     <aside className="overview-shared" aria-labelledby={heading}>
       <h2 id={heading} className="overview-heading">
@@ -919,7 +926,7 @@ function Shared({
             <SharedItem
               server={server}
               file={file}
-              channel={several ? (names.get(file.channel_id) ?? null) : null}
+              channel={several ? (tags.get(file.channel_id) ?? null) : null}
             />
           </li>
         ))}
@@ -935,7 +942,7 @@ function SharedItem({
 }: {
   server: ServerDetail;
   file: SharedFile;
-  /** The channel's name, where the server has more than one. */
+  /** The channel's `channelTag`, where the server has more than one. */
   channel: string | null;
 }) {
   const t = useT(servers);
@@ -972,7 +979,7 @@ function SharedItem({
             loading="lazy"
           />
           {channel ? (
-            <span className="overview-shared__tag">#{channel}</span>
+            <span className="overview-shared__tag">{channel}</span>
           ) : null}
         </span>
       ) : (
@@ -983,7 +990,7 @@ function SharedItem({
             <span className="overview-shared__meta">
               {channel
                 ? t("overview.fileMeta", {
-                    name: `#${channel}`,
+                    name: channel,
                     detail: formatSize(file.size),
                   })
                 : formatSize(file.size)}

@@ -6,6 +6,18 @@ import type { Badge } from "../messages/notifyLevel.ts";
 import type { Message } from "../messages/types.ts";
 import type { Channel } from "./types.ts";
 
+/** A channel with a chat: a text channel, or a voice channel's beside its
+ * stage (GEL-211). */
+export function hasChat(channel: Pick<Channel, "kind">): boolean {
+  return channel.kind === "text" || channel.kind === "voice";
+}
+
+/** How the overview names a channel: "#allgemein" for a text channel, a
+ * voice channel by its name alone, as the sidebar shows it. */
+export function channelTag(channel: Pick<Channel, "kind" | "name">): string {
+  return channel.kind === "voice" ? channel.name : `#${channel.name}`;
+}
+
 /** The greeting's key by the local hour: morning from 5, day from 11,
  * evening from 18 and through the night. */
 export function greetingKey(
@@ -43,7 +55,8 @@ export type MissedCard = {
   busy: boolean;
 };
 
-/** Text channels with something unread, as the sidebar marks them: the ones
+/** Text channels and voice channel chats (GEL-512) with something unread,
+ * as the sidebar marks them: the ones
  * that mention me first, then the newest message, then the sidebar's order.
  * The first `CARDS_MAX` become cards; `hidden` counts the rest. */
 export function missedCards(
@@ -54,8 +67,7 @@ export function missedCards(
   const all = channels
     .map((channel, index) => ({ channel, index }))
     .filter(({ channel }) => {
-      if (channel.kind !== "text" || channel.id.startsWith("tmp:"))
-        return false;
+      if (!hasChat(channel) || channel.id.startsWith("tmp:")) return false;
       const badge = badges.get(channel.id);
       return Boolean(badge && (badge.count > 0 || badge.dot));
     })
