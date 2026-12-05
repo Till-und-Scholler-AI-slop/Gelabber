@@ -113,7 +113,10 @@ mod tests {
                 })
             })
             .collect::<Vec<_>>();
-        assert!(!steady[3], "the same places ask for no other pass: {steady:?}");
+        assert!(
+            !steady[3],
+            "the same places ask for no other pass: {steady:?}"
+        );
         // The pill goes too: the pass says so, and the next has nothing.
         assert!(pass(&ctx, |_| {}));
         pass(&ctx, |ui| assert_eq!(over(ui.ctx(), 250.0), None));
