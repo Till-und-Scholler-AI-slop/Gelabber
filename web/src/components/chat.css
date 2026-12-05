@@ -2743,10 +2743,22 @@ html[data-kino] .voice-chat-preview {
     .lr-channel-header {
     padding-right: 156px;
   }
-  .voice-chat-column.is-column:has(~ .member-drawer-trigger)
-    .voice-chat-title
-    > span {
+}
+/* Beside the members drawer's button (fixed over the column's header end)
+   a column under 320 wide (VoiceChat.tsx `data-narrow`) has no room for
+   "Mitglieder" next to its title, search and bell: the button keeps its
+   icon and count, as on a phone, and the header keeps all three (design
+   review F20, GEL-512). */
+@media (min-width: 801px) and (max-width: 1130px) {
+  .voice-chat-column[data-narrow]
+    ~ .member-drawer-trigger
+    .member-drawer-trigger-label {
     display: none;
+  }
+  .workspace-main
+    .voice-chat-column[data-narrow]:has(~ .member-drawer-trigger)
+    .lr-channel-header {
+    padding-right: 84px;
   }
 }
 @media (max-width: 800px) {

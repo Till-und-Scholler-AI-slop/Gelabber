@@ -110,6 +110,7 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { compareNames } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
+import { trailingMarks } from "./channelRowMarks.ts";
 
 type ParticipantRow = {
   kind: "participant";
@@ -1055,20 +1056,32 @@ export function ChannelRow({
   // The open conversation shows its draft in the composer already.
   const draft = useHasDraft(useUserId(), channel.id) && !active;
   const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
+  // At most two marks after the name, so a long one keeps its room
+  // (design review F25): the others are only read out.
+  const marks = trailingMarks({
+    mention: badge.count > 0,
+    live: live.length > 0,
+    draft,
+    lock: Boolean(channel.limited),
+  });
   const body = (
     <>
       <Icon size={25} className="channel-row-icon" />
       <span className="channel-row-name">{channel.name}</span>
       {draft ? (
-        <span className="channel-row-draft" title={t("channel.draft")}>
-          <PencilIcon size={13} />
+        marks.draft ? (
+          <span className="channel-row-draft" title={t("channel.draft")}>
+            <PencilIcon size={13} />
+            <span className="sr-only">{t("channel.draft")}</span>
+          </span>
+        ) : (
           <span className="sr-only">{t("channel.draft")}</span>
-        </span>
+        )
       ) : null}
       {channel.limited ? (
         // The hover actions lie over it while they show (index.css).
         <span
-          className="channel-row-lock"
+          className={marks.lock ? "channel-row-lock" : "sr-only"}
           role="img"
           aria-label={tr("limitedLabel")}
         >

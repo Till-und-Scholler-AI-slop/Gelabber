@@ -86,14 +86,15 @@ export function notificationEntries(
     },
   ];
   if (target.allDms) return entries;
+  if (target.voiceChat) {
+    entries.push(voiceChatNotifications(target, actions, saving));
+    return entries;
+  }
   entries.push(
     actions.muted
       ? {
           kind: "item",
-          label: translate(
-            shell,
-            target.voiceChat ? "rowMenu.unmuteChat" : "rowMenu.unmute",
-          ),
+          label: translate(shell, "rowMenu.unmute"),
           hint: mutedLine(actions.own.muted_until),
           // Where "Stummschalten" was, with its icon: the levels keep the
           // bell.
@@ -102,10 +103,7 @@ export function notificationEntries(
         }
       : {
           kind: "submenu",
-          label: translate(
-            shell,
-            target.voiceChat ? "rowMenu.muteChat" : "rowMenu.mute",
-          ),
+          label: translate(shell, "rowMenu.mute"),
           icon: "bell-off",
           entries: MUTES.map((mute) => ({
             kind: "item",
@@ -118,33 +116,9 @@ export function notificationEntries(
   if (!target.dm)
     entries.push({
       kind: "submenu",
-      label: translate(
-        shell,
-        target.voiceChat
-          ? "rowMenu.chatNotifications"
-          : "rowMenu.notifications",
-      ),
+      label: translate(shell, "rowMenu.notifications"),
       icon: "bell",
-      entries: [
-        ...(target.serverId
-          ? [
-              {
-                kind: "radio" as const,
-                label: translate(notifications, "level.inherit", {
-                  level: levelName(actions.inherited),
-                }),
-                checked: actions.isLevel(null),
-                onSelect: () => saving(actions.setLevel(null)),
-              },
-            ]
-          : []),
-        ...LEVELS.map((row) => ({
-          kind: "radio" as const,
-          label: row.label,
-          checked: actions.isLevel(row.level),
-          onSelect: () => saving(actions.setLevel(row.level)),
-        })),
-      ],
+      entries: levelEntries(Boolean(target.serverId), actions, saving),
     });
   entries.push({
     kind: "item",
@@ -153,6 +127,80 @@ export function notificationEntries(
     onSelect: actions.openSettings,
   });
   return entries;
+}
+
+/** The level choices: the server's ("Wie der Server (…)") where there is
+ * one, then each level. */
+function levelEntries(
+  inherits: boolean,
+  actions: NotificationMenuActions,
+  saving: (promise: Promise<unknown>) => void,
+): LeafEntry[] {
+  return [
+    ...(inherits
+      ? [
+          {
+            kind: "radio" as const,
+            label: translate(notifications, "level.inherit", {
+              level: levelName(actions.inherited),
+            }),
+            checked: actions.isLevel(null),
+            onSelect: () => saving(actions.setLevel(null)),
+          },
+        ]
+      : []),
+    ...LEVELS.map((row) => ({
+      kind: "radio" as const,
+      label: row.label,
+      checked: actions.isLevel(row.level),
+      onSelect: () => saving(actions.setLevel(row.level)),
+    })),
+  ];
+}
+
+/**
+ * A voice channel's chat (GEL-211) in one submenu, "Chat-Benachrichtigungen"
+ * (design review F22): its level, its mute and the dialog, so the row's
+ * menu keeps "Beitreten" and the channel's own entries in sight. A submenu
+ * holds no submenu: "Chat stummschalten" here holds until it is lifted,
+ * and the dialog keeps the timed mutes. The entries name the chat: on a
+ * voice channel "Stummschalten" would read as the microphone (F6).
+ */
+function voiceChatNotifications(
+  target: NotificationTarget,
+  actions: NotificationMenuActions,
+  saving: (promise: Promise<unknown>) => void,
+): MenuEntry {
+  return {
+    kind: "submenu",
+    label: translate(shell, "rowMenu.chatNotifications"),
+    icon: "bell",
+    entries: [
+      ...levelEntries(Boolean(target.serverId), actions, saving),
+      { kind: "separator" },
+      actions.muted
+        ? {
+            kind: "item",
+            label: translate(shell, "rowMenu.unmuteChat"),
+            hint: mutedLine(actions.own.muted_until),
+            icon: "bell-off",
+            onSelect: () => saving(actions.unmute()),
+          }
+        : {
+            kind: "item",
+            label: translate(shell, "rowMenu.muteChat"),
+            icon: "bell-off",
+            onSelect: () => saving(actions.mute()),
+          },
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: translate(shell, "rowMenu.notificationSettings"),
+        icon: "gear",
+        onSelect: actions.openSettings,
+      },
+    ],
+  };
 }
 
 /** What a server's own entries do. */

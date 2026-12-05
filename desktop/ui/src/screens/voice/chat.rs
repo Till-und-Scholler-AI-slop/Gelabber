@@ -297,7 +297,7 @@ pub fn button(ui: &mut Ui, app: &AppCtx, channel: Uuid, right: f32, mid: f32) {
     }
     icons::paint_centered(
         ui.painter(),
-        Icon::Chat,
+        Icon::ChatLines,
         rect,
         18.0,
         if lit { c.text } else { c.muted },

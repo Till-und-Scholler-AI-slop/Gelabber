@@ -35,7 +35,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui,
         "voice-chat-preview",
         texts::alerts_voice_chat(),
-        None,
+        Some(texts::alerts_voice_chat_hint()),
         &mut p.voice_chat_preview,
         false,
     );

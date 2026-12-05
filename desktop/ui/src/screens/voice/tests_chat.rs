@@ -179,6 +179,13 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
     wait_for_label(&mut harness, "Wer kommt heute?");
     wait_for(&mut harness, "the read mark", |_| api.saw(&read));
     assert!(layout::sidebars(&harness.ctx).chat_open);
+    // The web's insets in the narrow column (design review F12): rows 16
+    // in (the text after the avatar 36 and the gap 12), the composer's
+    // field 12 from the sides (its text 6 further in) and the bottom.
+    let text = harness.get_by_label("Wer kommt heute?").rect();
+    assert_eq!(text.left() - split, 16.0 + 36.0 + 12.0);
+    assert_eq!(composer.left() - split, 12.0 + 6.0);
+    assert_eq!(800.0 - composer.bottom(), 12.0 + 4.0);
 
     // The stage's button closes the column again; nothing is unread now.
     press_button(&mut harness);

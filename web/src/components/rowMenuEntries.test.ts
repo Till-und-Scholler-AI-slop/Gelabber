@@ -62,25 +62,32 @@ describe("row menu entries", () => {
     ]);
   });
 
-  // The same word is the call's microphone control (GEL-211).
-  it("says that a voice channel's mute and level are its chat's", () => {
+  // The same word is the call's microphone control (GEL-211). One submenu
+  // holds the chat's level, mute and dialog (design review F22, GEL-512).
+  it("puts a voice channel's chat notifications in one submenu", () => {
     const voice = { ...channel, name: "Sofa", voiceChat: true };
-    expect(
-      outline(notificationEntries(voice, actions(), noReport)).map(
-        (line) => line.split(" ▸")[0],
-      ),
-    ).toEqual([
+    const given = actions();
+    const entries = notificationEntries(voice, given, noReport);
+    expect(outline(entries)).toEqual([
       "Als gelesen markieren",
-      "Chat stummschalten",
-      "Chat-Benachrichtigungen",
-      "Benachrichtigungseinstellungen…",
+      "Chat-Benachrichtigungen ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts | — | Chat stummschalten | — | Benachrichtigungseinstellungen…",
     ]);
+    // Muted until it is lifted; the dialog has the timed mutes.
+    const chat = entries[1];
+    if (chat?.kind === "submenu") {
+      const item = chat.entries.find(
+        (entry) =>
+          entry.kind === "item" && entry.label === "Chat stummschalten",
+      );
+      if (item?.kind === "item") item.onSelect();
+    }
+    expect(given.mute).toHaveBeenCalledWith();
     const muted = notificationEntries(
       voice,
       actions({ muted: true }),
       noReport,
     );
-    expect(muted[1]).toMatchObject({ label: "Chat-Stummschaltung aufheben" });
+    expect(outline(muted)[1]).toContain("— | Chat-Stummschaltung aufheben | —");
   });
 
   it("gives a server its own levels, all messages by default", () => {

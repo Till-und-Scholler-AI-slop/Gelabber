@@ -13,6 +13,7 @@ pub enum Icon {
     Trash,
     Link,
     Chat,
+    ChatLines,
     Mic,
     MicOff,
     Headset,
@@ -67,7 +68,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 60] = [
+    pub const ALL: [Icon; 61] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -77,6 +78,7 @@ impl Icon {
         Icon::Trash,
         Icon::Link,
         Icon::Chat,
+        Icon::ChatLines,
         Icon::Mic,
         Icon::MicOff,
         Icon::Headset,
@@ -142,6 +144,7 @@ impl Icon {
             Icon::Trash => include_bytes!("../assets/icons/trash.svg"),
             Icon::Link => include_bytes!("../assets/icons/link.svg"),
             Icon::Chat => include_bytes!("../assets/icons/chat.svg"),
+            Icon::ChatLines => include_bytes!("../assets/icons/chat-lines.svg"),
             Icon::Mic => include_bytes!("../assets/icons/mic.svg"),
             Icon::MicOff => include_bytes!("../assets/icons/mic-off.svg"),
             Icon::Headset => include_bytes!("../assets/icons/headset.svg"),

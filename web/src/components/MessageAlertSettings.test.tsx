@@ -125,6 +125,17 @@ describe("message alert settings", () => {
     expect(control(render("default"), "unread-dot")).not.toContain("checked");
   });
 
+  // Design review F9 (GEL-512): a short label, and a hint that says when
+  // the preview shows.
+  it("names the voice chat's preview shortly and says when it shows", () => {
+    const html = render("default");
+    expect(html).toContain("Chat-Vorschau im Sprachkanal");
+    expect(html).toContain(
+      "Zeigt neue Nachrichten kurz auf der Seite des Sprachkanals, solange sein Chat geschlossen ist.",
+    );
+    expect(html).not.toContain("Bühne");
+  });
+
   // GEL-201 design pass: a phone plays no cue of its own for a
   // notification, so the hint says what sounds there.
   it("says what sounds on this device", () => {

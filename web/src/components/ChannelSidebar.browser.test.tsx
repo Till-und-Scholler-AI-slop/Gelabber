@@ -239,6 +239,30 @@ describe("channel row, as read out", () => {
       .element(plain.getByRole("img", { name: "Nur für bestimmte Rollen" }))
       .not.toBeInTheDocument();
   });
+
+  // Design review F25 (GEL-512): at most two marks after the name, so a
+  // long one keeps its room; the others are still read out.
+  it("shows two marks after the name at most and reads out the rest", async () => {
+    fixture.badges = { termine: { count: 1, dot: false } };
+    fixture.drafts = ["termine"];
+    const screen = await renderRow(
+      { kind: "voice", limited: true, role_ids: ["r-mod"] },
+      { live: ["Mia"] },
+    );
+    const row = screen.getByRole("link").element();
+    expect(row.querySelector(".channel-row-live")).not.toBeNull();
+    expect(row.querySelector(".channel-row-draft")).toBeNull();
+    expect(row.querySelector(".channel-row-lock")).toBeNull();
+    const lock = screen
+      .getByRole("link")
+      .getByRole("img", { name: "Nur für bestimmte Rollen" });
+    await expect.element(lock).toBeInTheDocument();
+    // Hidden but read out.
+    expect(lock.element().classList.contains("sr-only")).toBe(true);
+    await expect
+      .element(screen.getByRole("link"))
+      .toHaveAccessibleName(/Entwurf/);
+  });
 });
 
 const participant = {

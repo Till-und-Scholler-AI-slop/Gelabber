@@ -264,24 +264,46 @@ fn notification_entries(
     if target.all_dms {
         return entries;
     }
-    // A voice channel's mute and level are its chat's, not the microphone's
-    // (design review F6).
-    let (unmute, mute, levels_label) = if target.voice_chat {
-        (
-            shell::row_menu_unmute_chat(),
-            shell::row_menu_mute_chat(),
-            shell::row_menu_chat_notifications(),
-        )
-    } else {
-        (
-            shell::row_menu_unmute(),
-            shell::row_menu_mute(),
-            shell::row_menu_notifications(),
-        )
-    };
-    entries.push(if own.is_muted(now) {
+    let muted = own.is_muted(now);
+    // A voice channel's chat in one submenu (design review F22): its level,
+    // its mute and the dialog; a submenu holds no submenu, so the mute here
+    // holds until it is lifted and the dialog keeps the timed ones. The
+    // entries name the chat, not the microphone (design review F6).
+    if target.voice_chat {
+        let mut sub = levels(own, server);
+        sub.push(Leaf::Separator);
+        sub.push(Leaf::Item {
+            label: if muted {
+                shell::row_menu_unmute_chat()
+            } else {
+                shell::row_menu_mute_chat()
+            }
+            .to_owned(),
+            icon: Some(Icon::BellOff),
+            hint: muted.then(|| notify::muted_line(own.until)),
+            danger: false,
+            disabled: false,
+            act: if muted { Act::Unmute } else { Act::Mute(None) },
+        });
+        sub.push(Leaf::Separator);
+        sub.push(Leaf::Item {
+            label: shell::row_menu_notification_settings().to_owned(),
+            icon: Some(Icon::Gear),
+            hint: None,
+            danger: false,
+            disabled: false,
+            act: Act::Settings,
+        });
+        entries.push(Entry::Sub {
+            label: shell::row_menu_chat_notifications(),
+            icon: Icon::Bell,
+            entries: sub,
+        });
+        return entries;
+    }
+    entries.push(if muted {
         Entry::Leaf(Leaf::Item {
-            label: unmute.into(),
+            label: shell::row_menu_unmute().into(),
             // Where "Stummschalten" was, with its icon: the levels keep
             // the bell.
             icon: Some(Icon::BellOff),
@@ -292,7 +314,7 @@ fn notification_entries(
         })
     } else {
         Entry::Sub {
-            label: mute,
+            label: shell::row_menu_mute(),
             icon: Icon::BellOff,
             entries: notify::MUTES
                 .iter()
@@ -309,31 +331,10 @@ fn notification_entries(
     });
     // A conversation has no level of its own: every message is for you.
     if !target.dm {
-        let mut levels = Vec::new();
-        if let Some(server) = server {
-            levels.push(Leaf::Radio {
-                label: notifications::level_inherit(notify::level_name(
-                    server.level.unwrap_or_default(),
-                )),
-                checked: own.level.is_none(),
-                act: Act::Level(None),
-            });
-        }
-        for (level, label, _) in notify::LEVELS {
-            levels.push(Leaf::Radio {
-                label: label().to_owned(),
-                checked: if server.is_some() {
-                    own.level == Some(level)
-                } else {
-                    own.level.unwrap_or_default() == level
-                },
-                act: Act::Level(Some(level)),
-            });
-        }
         entries.push(Entry::Sub {
-            label: levels_label,
+            label: shell::row_menu_notifications(),
             icon: Icon::Bell,
-            entries: levels,
+            entries: levels(own, server),
         });
     }
     entries.push(item(
@@ -342,6 +343,33 @@ fn notification_entries(
         Act::Settings,
     ));
     entries
+}
+
+/// The level choices (`levelEntries`): the server's where there is one,
+/// then each level.
+fn levels(own: notify::Setting, server: Option<notify::Setting>) -> Vec<Leaf> {
+    let mut levels = Vec::new();
+    if let Some(server) = server {
+        levels.push(Leaf::Radio {
+            label: notifications::level_inherit(notify::level_name(
+                server.level.unwrap_or_default(),
+            )),
+            checked: own.level.is_none(),
+            act: Act::Level(None),
+        });
+    }
+    for (level, label, _) in notify::LEVELS {
+        levels.push(Leaf::Radio {
+            label: label().to_owned(),
+            checked: if server.is_some() {
+                own.level == Some(level)
+            } else {
+                own.level.unwrap_or_default() == level
+            },
+            act: Act::Level(Some(level)),
+        });
+    }
+    levels
 }
 
 /// How long until `owner`'s timed mute ends or the next minute starts,
@@ -1091,35 +1119,46 @@ mod tests {
             .collect()
     }
 
-    /// Design review F6: a voice channel's mute and level are its chat's,
-    /// as the web's rowMenuEntries.test.ts says.
+    /// Design review F6 and F22 (GEL-512): a voice channel's mute and level
+    /// are its chat's, in one submenu with the dialog, as the web's
+    /// rowMenuEntries.test.ts says.
     #[test]
-    fn a_voice_channels_mute_and_level_are_its_chats() {
+    fn a_voice_channels_chat_notifications_are_one_submenu() {
         let now = chrono::Utc::now();
         let sofa =
             Target::channel(Uuid::from_u128(2), Uuid::from_u128(1), "Sofa".into()).voice_chat();
-        let entries = outline(&notification_entries(
+        let entries = notification_entries(
             &sofa,
             notify::Setting::default(),
             Some(notify::Setting::default()),
             true,
             now,
-        ));
-        assert!(
-            entries[1].starts_with("Chat stummschalten ▸ "),
-            "{entries:?}"
         );
-        assert!(
-            entries[2].starts_with("Chat-Benachrichtigungen ▸ "),
-            "{entries:?}"
+        assert_eq!(
+            outline(&entries),
+            [
+                "Als gelesen markieren",
+                "Chat-Benachrichtigungen ▸ (•) Wie der Server (Alle Nachrichten) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts | — | Chat stummschalten | — | Benachrichtigungseinstellungen…",
+            ]
         );
+        // Muted until it is lifted: the dialog has the timed mutes.
+        let Entry::Sub { entries: sub, .. } = &entries[1] else {
+            panic!("a submenu");
+        };
+        assert!(sub.iter().any(|l| matches!(
+            l,
+            Leaf::Item {
+                act: Act::Mute(None),
+                ..
+            }
+        )));
         let muted = notify::Setting {
             muted: true,
             ..Default::default()
         };
-        assert_eq!(
-            outline(&notification_entries(&sofa, muted, None, true, now))[1],
-            "Chat-Stummschaltung aufheben"
+        assert!(
+            outline(&notification_entries(&sofa, muted, None, true, now))[1]
+                .contains("— | Chat-Stummschaltung aufheben | —")
         );
     }
 

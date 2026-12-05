@@ -21,7 +21,7 @@ import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { useShallow } from "zustand/react/shallow";
 import { usePresenceList } from "./ui/usePresence.ts";
 import { Avatar } from "./Avatar.tsx";
-import { ChatIcon, CloseIcon, SpeakerIcon } from "./Icons.tsx";
+import { ChatLinesIcon, CloseIcon, SpeakerIcon } from "./Icons.tsx";
 import { MemberPanelToggle } from "./MemberPanel.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import "./ui/ui.css";
@@ -37,6 +37,10 @@ import {
   composerEscape,
   setVoiceChatWidth,
 } from "./voiceChatState.ts";
+
+/** Under this width the column's header has no room for the members
+ * button's word (chat.css). */
+const NARROW_COLUMN = 320;
 
 /**
  * A voice channel's page: its stage, and its chat beside it. Where the page
@@ -129,7 +133,7 @@ function VoiceChatToggle({
       title={view.shown ? t("chat.hide") : t("chat.show")}
       onClick={() => view.setShown(!view.shown)}
     >
-      <ChatIcon size={18} />
+      <ChatLinesIcon size={18} />
       {/* Shown where the members button beside it shows its word (F18). */}
       <span className="voice-chat-toggle-label" aria-hidden="true">
         {t("chat.title")}
@@ -174,6 +178,13 @@ function VoiceChatColumn({
         className={`voice-chat-column is-${layout.mode}`}
         aria-label={t("chat.region", { channel: channelName })}
         style={layout.mode === "column" ? { width: layout.chat } : undefined}
+        // Too narrow for "Mitglieder" beside the title, the search and the
+        // bell (chat.css, design review F20).
+        data-narrow={
+          layout.mode === "column" && layout.chat < NARROW_COLUMN
+            ? ""
+            : undefined
+        }
         onKeyDown={(event) => {
           // Esc in the empty composer: back to the stage (design review F8).
           // Covering it, the chat closes; beside it, the focus goes to the
@@ -212,7 +223,7 @@ export function VoiceChatTitle({ channelName }: { channelName?: string }) {
   if (channelName === undefined)
     return (
       <h2 className="voice-chat-title">
-        <ChatIcon size={18} />
+        <ChatLinesIcon size={18} />
         <span>{t("chat.title")}</span>
       </h2>
     );
