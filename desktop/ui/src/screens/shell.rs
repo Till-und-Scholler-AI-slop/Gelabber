@@ -189,7 +189,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // The sidebar's own part ends where the user panel starts. The panel
     // is one strip with the call bar: a bar taller with a notice in its own
     // row makes it as tall, so their top lines meet (GEL-515).
-    let panel_height = if folded || kino {
+    let panel_height = if folded {
         DOCK_HEIGHT
     } else {
         bar.max(DOCK_HEIGHT)

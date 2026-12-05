@@ -82,9 +82,9 @@ crate::strings! {
     overview_watch_short = "Zuschauen" | "Watch";
     /// The own stream's name and the own messages' author.
     overview_you = "Du" | "You";
-    /// "Im Call": who sits in which voice channel.
-    overview_calls = "Im Call" | "In a call";
-    /// A voice channel's row in "Im Call": into that call.
+    /// "Im Anruf": who sits in which voice channel.
+    overview_calls = "Im Anruf" | "In a call";
+    /// A voice channel's row in "Im Anruf": into that call.
     overview_join = "Beitreten" | "Join";
     /// The row of the call the user is in.
     overview_call_here = "Du bist hier" | "You’re here";
@@ -254,7 +254,7 @@ pub fn overview_watch(name: &str) -> String {
     }
 }
 
-/// A voice channel's row in "Im Call": "{count} Personen".
+/// A voice channel's row in "Im Anruf": "{count} Personen".
 pub fn overview_call_people(count: u64) -> String {
     let n = crate::intl::count(count);
     match get() {

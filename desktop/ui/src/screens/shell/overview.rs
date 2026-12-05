@@ -52,7 +52,7 @@ const STREAM_GAP: f32 = 12.0;
 const TILE: Vec2 = vec2(160.0, 100.0);
 const TILE_GAP_X: f32 = 12.0;
 const TILE_GAP_Y: f32 = 14.0;
-/// `.overview-call`: a row of "Im Call", at least 52 high; at most this
+/// `.overview-call`: a row of "Im Anruf", at least 52 high; at most this
 /// many people per row, then "+n".
 const CALL_ROW_H: f32 = 52.0;
 const CALL_SHOWN: usize = 6;
@@ -533,7 +533,7 @@ fn alone(
 
 // --------------------------------------------------------------- im call
 
-/// A voice channel with someone in it, for "Im Call".
+/// A voice channel with someone in it, for "Im Anruf".
 struct CallRoom {
     channel: Uuid,
     name: String,
@@ -549,7 +549,7 @@ struct CallRoom {
     allowed: bool,
 }
 
-/// "Im Call"'s order (`callRooms`, overview.ts): the user's own call first,
+/// "Im Anruf"'s order (`callRooms`, overview.ts): the user's own call first,
 /// then the fullest, then the sidebar's order. `rooms` holds per room in
 /// the sidebar's order whether it is the own call and how many sit there;
 /// returns their indices.
@@ -625,7 +625,7 @@ struct CallLayout {
     height: f32,
 }
 
-/// `.overview-calls` (GEL-75): "Im Call" and one card, a row per voice
+/// `.overview-calls` (GEL-75): "Im Anruf" and one card, a row per voice
 /// channel: the speaker and the channel (≤ 240 wide), LIVE, the count; who
 /// sits there (24 px avatars, at most [`CALL_SHOWN`], wrapping); on the
 /// right "Beitreten" ("Hierher wechseln" from another call), "Du bist hier"

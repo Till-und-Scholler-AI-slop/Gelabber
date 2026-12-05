@@ -231,7 +231,7 @@ crate::strings! {
     media_ptt_recording = "Taste oder Maustaste drücken … (Esc bricht ab)"
         | "Press a key or mouse button… (Esc cancels)";
     media_ptt_set_key = "Taste festlegen" | "Set key";
-    media_ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon im Anruf stumm."
+    media_ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon in Anrufen stumm."
         | "Without a key, your microphone stays muted in calls.";
     media_ptt_release_delay = "Nachlaufzeit" | "Release delay";
     media_ptt_release_delay_hint = "So lange sendet das Mikrofon nach dem Loslassen weiter."
@@ -245,7 +245,7 @@ crate::strings! {
         | "Below this threshold your microphone sends silence. Speak and type: the bar should cross the line when you speak, not when you type.";
     media_gate_open = "Über der Schwelle: wird gesendet" | "Above the threshold: sending";
     media_gate_closed = "Unter der Schwelle: Stille" | "Below the threshold: silence";
-    media_gate_idle = "Den Pegel siehst du im Anruf oder hier mit „Pegel prüfen“."
+    media_gate_idle = "Den Pegel siehst du während eines Anrufs oder hier mit „Pegel prüfen“."
         | "You see the level in a call, or here with “Check level”.";
     media_gate_check = "Pegel prüfen" | "Check level";
     media_gate_stop_check = "Prüfen beenden" | "Stop checking";
@@ -257,7 +257,7 @@ crate::strings! {
         | "With the noise filter off the microphone stays unprocessed. The threshold is off then.";
     /// The key's place in the Hyprland bind line: `bind = , <Taste>, …`.
     media_ptt_hyprland_key = "Taste" | "key";
-    media_ptt_global_in_call = "Im Anruf hört die App die Taste auch, wenn ein anderes Fenster vorne ist."
+    media_ptt_global_in_call = "Während eines Anrufs hört die App die Taste auch, wenn ein anderes Fenster vorne ist."
         | "In a call, the app hears the key even when another window is in front.";
     media_ptt_global_setting_up = "Die globale Taste wird eingerichtet …" | "Setting up the global key…";
     media_ptt_global_active_windows = "Global aktiv, auch wenn ein anderes Fenster vorne ist."

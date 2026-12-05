@@ -125,8 +125,24 @@ describe("the call bar and the user panel", () => {
     await expect.poll(() => top(panel())).toBe(top(bar()));
     // The panel's own row stays beside the bar's controls (which move up
     // 1.5px, as the bar no longer centres them in spare room).
-    expect(Math.abs(middle(profile()) - middle(mute()))).toBeLessThanOrEqual(
-      2,
-    );
+    expect(Math.abs(middle(profile()) - middle(mute()))).toBeLessThanOrEqual(2);
+  });
+
+  it("leave the folded panel at the rail's foot as it was", async () => {
+    await render(<Strip collapsed />);
+    await expect.poll(() => top(bar())).toBeGreaterThan(0);
+    const before = top(bar());
+    const height = panel().getBoundingClientRect().height;
+    useSilentMic.setState({ silent: true });
+    // Once the bar grew and its height was measured.
+    await expect.poll(() => top(bar())).toBeLessThan(before - 20);
+    await expect
+      .poll(() =>
+        getComputedStyle(document.documentElement).getPropertyValue(
+          "--lr-media-space",
+        ),
+      )
+      .toBe(`${Math.round(800 - top(bar()))}px`);
+    expect(panel().getBoundingClientRect().height).toBe(height);
   });
 });

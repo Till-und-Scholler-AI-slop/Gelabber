@@ -174,7 +174,7 @@ crate::strings! {
         | "Press a key or mouse button… (Esc cancels)";
     ptt_set_key = "Taste festlegen"
         | "Set key";
-    ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon im Anruf stumm."
+    ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon in Anrufen stumm."
         | "Without a key, your microphone stays muted in calls.";
     ptt_key_hint = "Im Browser wirkt die Taste nur, solange Gelabber im Vordergrund ist. Die Desktop-App hört sie auch im Hintergrund."
         | "In the browser, the key only works while Gelabber is in the foreground. The desktop app hears it in the background too.";
