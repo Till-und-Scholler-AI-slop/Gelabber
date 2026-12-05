@@ -2260,6 +2260,99 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     assert!(hits.try_recv().is_err());
 }
 
+/// A Live follows its voice channel's level and mute, as the chat there
+/// does (GEL-512): the channel's level wins over the server's, and a mute of
+/// the channel keeps it quiet.
+#[sqlx::test]
+async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app(state.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    state
+        .gateway
+        .wait_ready(Duration::from_secs(2))
+        .await
+        .unwrap();
+    let mut ada = ws::connect(addr, &a).await;
+
+    // "Nothing" on the voice channel: its Live stays quiet although the
+    // server is at "all".
+    let quiet = voice(&mut a, &server, "Leise").await;
+    level(&mut b, "channels", &quiet, json!("none")).await;
+    go_live(&mut ada, &server, &quiet).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker 1").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
+
+    // "Mentions" on the voice channel, which a Live never is.
+    let mentions = voice(&mut a, &server, "Nur Erwähnungen").await;
+    level(&mut b, "channels", &mentions, json!("mentions")).await;
+    go_live(&mut ada, &server, &mentions).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker 2").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
+
+    // A muted voice channel at "all".
+    let muted = voice(&mut a, &server, "Stumm").await;
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{muted}/notification-settings"),
+            Some(json!({"level": "all", "muted": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    go_live(&mut ada, &server, &muted).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker 3").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 3");
+
+    // "All" on the voice channel wins over the server's "mentions".
+    level(&mut b, "servers", &server, json!("mentions")).await;
+    let loud = voice(&mut a, &server, "Laut").await;
+    level(&mut b, "channels", &loud, json!("all")).await;
+    go_live(&mut ada, &server, &loud).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["body"], "Ada ist live in Laut.");
+    assert_eq!(payload["channel"], loud);
+
+    // A voice channel's mute that ran out holds no longer.
+    let back = voice(&mut a, &server, "Wieder laut").await;
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{back}/notification-settings"),
+            Some(json!({"level": "all", "muted": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    sqlx::query(
+        "UPDATE notification_settings SET muted_until = now() - interval '1 minute' \
+         WHERE scope_kind = 'channel' AND scope_id = $1::uuid",
+    )
+    .bind(back.as_str())
+    .execute(&pool)
+    .await
+    .unwrap();
+    go_live(&mut ada, &server, &back).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["body"], "Ada ist live in Wieder laut.");
+    assert!(hits.try_recv().is_err());
+}
+
 /// Someone sits down in an empty voice channel (#616): a push for those who
 /// asked for it on the server's setting, and it wakes the phone.
 #[sqlx::test]

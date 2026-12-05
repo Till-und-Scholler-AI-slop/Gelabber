@@ -351,8 +351,10 @@ pub struct LiveDevice {
 
 /// `liveNoticeDecision`: (toast, system notification) for a new Live. Not
 /// my own, not in the voice channel I sit in (`here`), only in a voice
-/// channel of a server I may join, and only at the server's level "all"
-/// (a Live mentions nobody); then as a message in that channel would be.
+/// channel of a server I may join, and only at the level "all" (a Live
+/// mentions nobody) of that voice channel, else of its server, and while
+/// neither mute holds (`liveNoticeSetting`, GEL-512); then as a message in
+/// that channel would be.
 pub fn live_decision(
     state: &gelabber_client::State,
     start: &gelabber_client::store::LiveStart,
@@ -376,16 +378,13 @@ pub fn live_decision(
     if !voice || !may_join {
         return none;
     }
-    let setting = state
-        .notification_settings
-        .iter()
-        .find(|s| s.scope == SettingScope::Server && s.id == start.server)
-        .map(|s| Setting {
-            level: s.level.unwrap_or_default(),
-            muted: s.muted,
-            muted_until: s.muted_until,
-        });
-    if !wants_notification(setting, false, false, now) {
+    let setting = conversation_setting(
+        &state.notification_settings,
+        start.channel,
+        Some(start.server),
+        now,
+    );
+    if !wants_notification(Some(setting), false, false, now) {
         return none;
     }
     (
@@ -529,6 +528,50 @@ mod tests {
             assert!(!decide(None, true, Some("2026-10-29T13:00:00Z")));
             // A mute that has run out is over.
             assert!(decide(None, true, Some("2026-10-29T11:00:00Z")));
+        }
+
+        // liveNotices.test.ts "follows the voice channel's level and mute,
+        // else the server's (GEL-512)".
+        #[test]
+        fn the_voice_channels_level_and_mute_win_over_the_servers() {
+            let now = at("2026-10-29T12:00:00Z");
+            let row = |scope: SettingScope, n: u128, level: Option<NotificationLevel>, muted| {
+                NotificationSetting {
+                    scope,
+                    id: id(n),
+                    level,
+                    muted,
+                    muted_until: None,
+                    voice: false,
+                }
+            };
+            let decide = |rows: Vec<NotificationSetting>| {
+                let mut s = state("member", &["join_voice"]);
+                s.notification_settings = rows;
+                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
+            };
+            use NotificationLevel::{All, Mentions, None as Nothing};
+            use SettingScope::{Channel, Server};
+            assert!(decide(vec![]));
+            assert!(!decide(vec![
+                row(Server, SRV, Some(All), false),
+                row(Channel, LOUNGE, Some(Nothing), false),
+            ]));
+            assert!(!decide(vec![
+                row(Server, SRV, Some(All), false),
+                row(Channel, LOUNGE, Some(Mentions), false),
+            ]));
+            assert!(decide(vec![
+                row(Server, SRV, Some(Mentions), false),
+                row(Channel, LOUNGE, Some(All), false),
+            ]));
+            // Without one of the channel's own, the server's level decides.
+            assert!(!decide(vec![row(Server, SRV, Some(Mentions), false)]));
+            // A mute of the voice channel holds as one of the server's does.
+            assert!(!decide(vec![row(Channel, LOUNGE, Some(All), true)]));
+            assert!(!decide(vec![row(Server, SRV, None, true)]));
+            // Another channel's setting is not this one's.
+            assert!(decide(vec![row(Channel, CHAT, Some(Nothing), false)]));
         }
 
         #[test]

@@ -16,7 +16,6 @@ import {
   type NotificationPrivacy,
 } from "../messages/notificationPrivacy.ts";
 import {
-  settingOf,
   settingsKey,
   useNotificationSettings,
   type NotificationSetting,
@@ -31,6 +30,7 @@ import { isDoNotDisturb } from "../presence/mode.ts";
 import {
   createLiveNoticeMemory,
   createLiveNotices,
+  liveNoticeSetting,
   type LiveNoticeMemory,
 } from "./liveNotices.ts";
 import { announcesLives } from "./liveNoticeServers.ts";
@@ -40,7 +40,8 @@ import { useVoice } from "./voiceStore.ts";
 
 export function useLiveNotices(): void {
   const client = useQueryClient();
-  // The server's mute and level, and whether notifications show content.
+  // The levels and mutes of voice channels and servers, and whether
+  // notifications show content.
   useNotificationSettings();
   useNotificationPrivacy();
   const navigate = useNavigate();
@@ -79,11 +80,12 @@ export function useLiveNotices(): void {
         now: Date.now,
         serverNow,
         server: (serverId) => ensureServer(client, stamp, serverId),
-        setting: (serverId) =>
-          settingOf(
+        setting: (serverId, channelId) =>
+          liveNoticeSetting(
             client.getQueryData<NotificationSetting[]>(settingsKey(stamp)),
-            "server",
             serverId,
+            channelId,
+            serverNow(),
           ),
         here: (serverId, channelId) => {
           const call = useVoice.getState();
