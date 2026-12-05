@@ -29,6 +29,7 @@ vi.mock("./session.ts", async () => {
 import { useVoice } from "./session.ts";
 import { useMediaSettings } from "./settings.ts";
 import {
+  SILENT_MIC_BACK_MS,
   SILENT_MIC_LEVEL,
   SILENT_MIC_MS,
   dismissSilentMic,
@@ -401,6 +402,8 @@ describe("watchSpeaking", () => {
     const silent = () => useSilentMic.getState().silent;
     /** The words at the call bar: silent and not put away. */
     const notice = () => silent() && !useSilentMic.getState().dismissed;
+    /** "Mikrofon sendet wieder". */
+    const back = () => useSilentMic.getState().back;
     const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
     beforeEach(() => {
@@ -452,10 +455,19 @@ describe("watchSpeaking", () => {
       captured = SILENT_MIC_LEVEL * 10;
       await poll();
       expect(silent()).toBe(false);
-      // Not again in this call on this microphone.
+      // GEL-515: said briefly, then gone.
+      expect(back()).toBe(true);
+      await pass(SILENT_MIC_BACK_MS + 500);
+      expect(back()).toBe(false);
+      // A new silent stretch on the same microphone: said again.
       captured = 0;
-      await pass(3 * SILENT_MIC_MS);
+      await pass(SILENT_MIC_MS - 1_000);
       expect(silent()).toBe(false);
+      await pass(1_500);
+      expect(silent()).toBe(true);
+      captured = SILENT_MIC_LEVEL * 10;
+      await poll();
+      captured = 0;
 
       // Another microphone, also dead: said again.
       fixture.microphones.capture = microphone("webcam");
@@ -480,15 +492,14 @@ describe("watchSpeaking", () => {
       expect(notice()).toBe(false);
     });
 
-    it("waits with others in the call until one of them speaks", async () => {
-      let level = 0.001;
-      fixture.microphones.received = [remote("u1", () => level)];
+    // GEL-515 (F5): 8 seconds on the clock, whether anyone else speaks.
+    it("is noticed after 8 seconds with others in the call, though nobody speaks", async () => {
+      fixture.microphones.received = [remote("u1", () => 0.001)];
       stop = watchSpeaking();
       join({ participants: { self: {}, u1: {} } });
-      await pass(3 * SILENT_MIC_MS);
+      await pass(SILENT_MIC_MS - 500);
       expect(silent()).toBe(false);
-      level = 0.3;
-      await pass(SILENT_MIC_MS + 500);
+      await pass(1_000);
       expect(silent()).toBe(true);
     });
 

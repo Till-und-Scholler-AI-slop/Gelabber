@@ -98,6 +98,7 @@ export const voice = defineCatalog(
     "notice.micSilent":
       "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
     "notice.chooseMic": "Mikrofon wählen",
+    "notice.micBack": "Mikrofon sendet wieder",
     "announce.lost": "Verbindung verloren",
     "announce.disconnected": "Getrennt",
     "announce.restored": "Verbindung wiederhergestellt",
@@ -374,6 +375,7 @@ export const voice = defineCatalog(
     "notice.micSilent":
       "Nobody can hear you: your microphone isn’t picking up any sound. Check your headset’s mute switch or choose another one.",
     "notice.chooseMic": "Choose microphone",
+    "notice.micBack": "Microphone is sending again",
     "announce.lost": "Connection lost",
     "announce.disconnected": "Disconnected",
     "announce.restored": "Reconnected",

@@ -4,7 +4,9 @@
 // open what belongs to each: the microphone's settings with its level,
 // gain, noise filter and test, and the speaker with the volumes.
 // Everything else stays in the full settings, linked at the bottom. While
-// a Live plays, the call bar adds a speaker with just the volumes.
+// a Live plays, the call bar adds a speaker for the Live's sound: its mute
+// and the way back to a hidden floating view. The volumes live only in the
+// headset's arrow (GEL-515, F20).
 
 import {
   useEffect,
@@ -31,6 +33,7 @@ import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
 import { Select } from "../components/ui/Select.tsx";
+import { Switch } from "../components/ui/Switch.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -103,20 +106,21 @@ export function QuickCallSettingsButton({
   );
 }
 
-/** The speaker in the call bar while someone's Live plays here: both
- * volumes and the stream's mute, without the rest of the settings. */
+/** The speaker in the call bar while someone's Live plays here: the Live
+ * sound's mute and, while the viewer hid the floating view, the way back.
+ * The volumes are the headset arrow's (OutputSettings). */
 export function CallSoundButton({ className }: { className?: string }) {
   const t = useT(voiceSettings);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const muted = useMediaSettings((s) => s.sourceAudioMuted);
-  const tip = useTooltip({ label: t("quick.volume"), disabled: open });
+  const tip = useTooltip({ label: t("output.liveSound"), disabled: open });
   return (
     <>
       <IconButton
         {...tip.trigger}
         ref={anchor}
-        label={t("quick.volume")}
+        label={t("output.liveSound")}
         title={false}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -129,11 +133,21 @@ export function CallSoundButton({ className }: { className?: string }) {
         open={open}
         onClose={() => setOpen(false)}
         anchor={anchor}
-        label={t("quick.volume")}
+        label={t("output.liveSound")}
         placement="top-end"
         className="voice-quick-settings voice-quick-sound"
       >
-        <CallSound />
+        <div className="voice-quick">
+          <Switch
+            label={t("output.muteLiveSound")}
+            checked={muted}
+            onChange={(event) =>
+              useMediaSettings
+                .getState()
+                .patch({ sourceAudioMuted: event.target.checked })
+            }
+          />
+        </div>
         <ShowFloatingLive onShow={() => setOpen(false)} />
       </Popover>
     </>

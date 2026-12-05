@@ -45,7 +45,7 @@ describe("the call settings from the call bar", () => {
   afterEach(() => {
     openCallSettings(null);
     noteAudioProcessing(null);
-    useSilentMic.setState({ silent: false, dismissed: false });
+    useSilentMic.setState({ silent: false, dismissed: false, back: false });
     useVoice.setState({ ...IDLE_VOICE });
     useMediaSettings.getState().patch({ processingMode: "enhanced" });
   });
@@ -257,6 +257,28 @@ describe("the call settings from the call bar", () => {
       .toHaveTextContent(
         "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
       );
+  });
+
+  // GEL-515 (F4): the microphone sending again is said as well.
+  it("say to a screen reader that the microphone sends again", async () => {
+    function Announcer() {
+      const voice = useVoice();
+      const silent = useSilentMic((s) => s.silent && !s.dismissed);
+      const back = useSilentMic((s) => s.back);
+      return (
+        <CallAnnouncement voice={voice} micSilent={silent} micBack={back} />
+      );
+    }
+    await render(<Announcer />);
+    const region = page.getByRole("status");
+    useSilentMic.setState({ silent: true });
+    await expect
+      .element(region)
+      .toHaveTextContent(
+        "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
+      );
+    useSilentMic.setState({ silent: false, back: true });
+    await expect.element(region).toHaveTextContent("Mikrofon sendet wieder");
   });
 
   // GEL-515 (F30): from the keyboard the first field takes the focus and
