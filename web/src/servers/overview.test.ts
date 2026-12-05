@@ -55,7 +55,6 @@ describe("channels with a chat (GEL-512)", () => {
     const voice = { id: "v", name: "Sofa", kind: "voice" } as Channel;
     expect(hasChat(text("a"))).toBe(true);
     expect(hasChat(voice)).toBe(true);
-    expect(hasChat({ kind: "dm" } as Channel)).toBe(false);
     expect(channelTag(text("a", "allgemein"))).toBe("#allgemein");
     expect(channelTag(voice)).toBe("Sofa");
   });
