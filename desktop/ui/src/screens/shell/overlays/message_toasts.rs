@@ -4,7 +4,7 @@
 //! and mute allow it. A burst in one channel stacks onto one card. Also
 //! hands the client's other notices (kicked, banned, errors) to the toasts.
 
-use egui::{Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{ChannelKind, Message, Notice, NotificationLevel, SettingScope};
 use gelabber_i18n::{chat, shell};
 use uuid::Uuid;
@@ -14,6 +14,7 @@ use crate::icons::Icon;
 use crate::route::Route;
 use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
+use crate::screens::shell::top_notices;
 use crate::screens::voice::{chat as chat_panel, hint, session};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
@@ -578,7 +579,19 @@ pub(crate) fn set_bottom(ctx: &egui::Context, bottom: Option<f32>) {
     ctx.data_mut(|d| d.insert_temp(bottom_id(), bottom));
 }
 
+/// A card's height: padding, the where line, the name and the preview.
+const HEIGHT: f32 = 2.0 + 24.0 + 16.8 + 2.0 + 17.55 + 2.0 + 21.0;
+
+/// Where the stack starts: 64 under the window's top, or 8 under a
+/// notice under the top bar that reaches into the column `x`.
+fn top(ctx: &egui::Context, screen: Rect, x: Rangef) -> f32 {
+    let top = screen.top() + 64.0;
+    top_notices::bottom_over(ctx, x).map_or(top, |bottom| top.max(bottom + 8.0))
+}
+
 /// Paints the stack: top 64, right 16, 352 wide, newest at the bottom.
+/// Where a notice under the top bar reaches into its column, as in a
+/// narrow window, it starts 8 under that notice (GEL-513).
 pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if toasts.items.is_empty() {
         set_bottom(ui.ctx(), None);
@@ -602,10 +615,9 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
         .order(Order::Foreground)
         .fixed_pos(screen.min)
         .show(&ctx, |ui| {
-            let mut y = screen.top() + 64.0;
+            let mut y = top(&ctx, screen, Rangef::new(right - width, right));
             for toast in &toasts.items {
-                let height = 2.0 + 24.0 + 16.8 + 2.0 + 17.55 + 2.0 + 21.0;
-                let rect = Rect::from_min_size(pos2(right - width, y), Vec2::new(width, height));
+                let rect = Rect::from_min_size(pos2(right - width, y), Vec2::new(width, HEIGHT));
                 y = rect.bottom() + 8.0;
                 stack_bottom = Some(rect.bottom());
                 let card = ui.interact(
@@ -884,10 +896,10 @@ mod tests {
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
         use gelabber_call::{Call, CallState, CallStatus};
-        use gelabber_client::Client;
+        use gelabber_client::{Client, GatewayStatus};
         use uuid::Uuid;
 
-        use super::super::{Incoming, LiveToast, MessageToasts, show};
+        use super::super::{HEIGHT, Incoming, LiveToast, MessageToasts, bottom, show};
         use crate::app::{AppCtx, Nav, Session};
         use crate::images::Images;
         use crate::toasts::Toasts;
@@ -907,6 +919,16 @@ mod tests {
 
         /// Jonas went live in Sofa; the toast stack drawn each frame.
         fn harness(call: Call) -> Harness<'static, Probe> {
+            harness_with(call, vec2(1280.0, 800.0), None)
+        }
+
+        /// As [`harness`], in a window of `size`, and with the connection
+        /// pill saying the server turned the connection down for `refused`.
+        fn harness_with(
+            call: Call,
+            size: egui::Vec2,
+            refused: Option<&'static str>,
+        ) -> Harness<'static, Probe> {
             let client = call.client().clone();
             let images = Images::new(client.clone());
             let mut toasts = MessageToasts::default();
@@ -929,7 +951,8 @@ mod tests {
                 0.0,
             );
             Harness::builder()
-                .with_size(vec2(1280.0, 800.0))
+                .with_size(size)
+                .with_step_dt(0.05)
                 .build_eframe(move |cc| {
                     crate::fonts::install(&cc.egui_ctx);
                     crate::theme::set(&cc.egui_ctx, crate::theme::Theme::dark());
@@ -948,6 +971,14 @@ mod tests {
                             public_pages: None,
                         };
                         show(ui, &mut app, &mut toasts);
+                        // After the page, as the app draws it.
+                        if let Some(reason) = refused {
+                            crate::screens::shell::connection::show(
+                                ui,
+                                GatewayStatus::Reconnecting,
+                                Some(reason),
+                            );
+                        }
                     }))
                 })
         }
@@ -983,6 +1014,44 @@ mod tests {
             h.get_by_label("Zum Kanal").click();
             h.run_steps(4);
             assert_eq!(call.join_attempts(), 0, "the room asks before it switches");
+        }
+
+        /// The toast's card and the connection pill, once both have settled.
+        fn card_and_pill(size: egui::Vec2) -> (egui::Rect, egui::Rect) {
+            let mut h = harness_with(offline(), size, Some("HTTP 503"));
+            // A second: the pill has faded in, the toast (6 s) still shows.
+            h.run_steps(60);
+            let pill = h
+                .get_by_label("Keine Verbindung – vom Server abgelehnt (HTTP 503)")
+                .rect();
+            let bottom = bottom(&h.ctx).expect("a toast");
+            let card = egui::Rect::from_min_max(
+                egui::pos2(
+                    size.x - 16.0 - 352.0_f32.min(size.x - 32.0),
+                    bottom - HEIGHT,
+                ),
+                egui::pos2(size.x - 16.0, bottom),
+            );
+            (card, pill)
+        }
+
+        /// GEL-513: in the narrowest window the stack would lie over the
+        /// pill under the top bar; it starts under it instead.
+        #[test]
+        fn in_a_narrow_window_the_toast_starts_under_the_connection_pill() {
+            let (card, pill) = card_and_pill(vec2(480.0, 360.0));
+            assert!(pill.max.x > card.min.x, "the pill reaches into the column");
+            assert!(
+                (card.top() - (pill.bottom() + 8.0)).abs() < 0.01,
+                "{pill:?} {card:?}"
+            );
+        }
+
+        #[test]
+        fn in_a_wide_window_the_toast_keeps_its_place_beside_the_pill() {
+            let (card, pill) = card_and_pill(vec2(1280.0, 800.0));
+            assert!(pill.max.x <= card.min.x, "apart: {pill:?} {card:?}");
+            assert!((card.top() - 64.0).abs() < 0.01, "{card:?}");
         }
     }
 }

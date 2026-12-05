@@ -1086,9 +1086,11 @@
     margin-block: -6px;
   }
 
-  /* New messages: top right on desktop, a banner under the status bar on
-     phones. Over the notices under the top bar (topNotices.css, 55): a pop-up
-     goes after a few seconds, the offer to turn notifications on stays. */
+  /* New messages: top right on desktop, over the notices under the top bar
+     (topNotices.css, 55): a pop-up goes after a few seconds, the offer to
+     turn notifications on stays. On phones a banner under the header, the
+     docked Live strip and those notices (GEL-513): there it runs the full
+     width, so over them it would hide what they say. */
   .gel-message-toasts {
     position: fixed;
     top: calc(64px + var(--lr-safe-top));
@@ -1224,10 +1226,27 @@
       }
     }
     .gel-message-toasts {
-      top: calc(8px + var(--lr-safe-top));
+      top: calc(
+        8px + var(--lr-safe-top) + var(--lr-header-height) +
+          var(--lr-live-dock-space, 0px)
+      );
       right: calc(8px + var(--lr-safe-right));
       left: calc(8px + var(--lr-safe-left));
       width: auto;
+    }
+    @supports (anchor-name: --lr-top-notices) {
+      .gel-message-toasts {
+        top: calc(
+          8px +
+            anchor(
+              --lr-top-notices bottom,
+              calc(
+                var(--lr-safe-top) + var(--lr-header-height) +
+                  var(--lr-live-dock-space, 0px)
+              )
+            )
+        );
+      }
     }
   }
 }

@@ -816,6 +816,7 @@ pub fn paint_notice(
             );
             let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
             crate::widgets::announce(&response, egui::Role::Status, text);
+            crate::screens::shell::top_notices::report(ctx, key, rect);
             let painter = ui.painter();
             // box-shadow: 0 6px 24px rgba(0,0,0,.35).
             painter.add(
