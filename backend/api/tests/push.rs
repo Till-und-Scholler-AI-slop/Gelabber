@@ -1940,8 +1940,8 @@ async fn voice(client: &mut Client, server: &str, name: &str) -> String {
 
 /// A voice channel's chat (GEL-211) pushes like a text channel: a message
 /// that names nobody at "all", a mention unless the channel is muted, and a
-/// tap leads to the voice channel's page. Its title names the chat as the
-/// pages and the desktop app do (GEL-511).
+/// tap leads to the voice channel's page with the chat open. Its title names
+/// the chat as the pages and the desktop app do (GEL-511).
 #[sqlx::test]
 async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let db = pool.clone();
@@ -1966,7 +1966,12 @@ async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let payload = browser.open(&hit);
     assert_eq!(payload["title"], "Ada · Chat in Lounge · Chat");
     assert_eq!(payload["body"], "wer kommt dazu?");
-    assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}"));
+    assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}#chat"));
+    // A browser that shows the declared notification itself opens it too.
+    assert_eq!(
+        browser.message(&hit)["notification"]["navigate"],
+        format!("/s/{server}/c/{lounge}#chat")
+    );
     assert_eq!(payload["channel"], lounge);
     // What replaces it after a delete names the chat the same way.
     let id = sent["id"].as_str().unwrap();
@@ -1978,6 +1983,7 @@ async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let recalled = browser.open(&next(&mut hits).await);
     assert_eq!(recalled["recall"], true);
     assert_eq!(recalled["title"], "Ada · Chat in Lounge · Chat");
+    assert_eq!(recalled["path"], format!("/s/{server}/c/{lounge}#chat"));
 
     // The voice channel's own level: at "mentions" only who is named.
     let second = voice(&mut a, &server, "Zwei").await;
@@ -2002,6 +2008,107 @@ async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     settled(&state).await;
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+}
+
+/// Until a page of `user` in front claims `channel` (`shown`) or none does.
+async fn shown_is(state: &AppState, user: &str, channel: &str, shown: bool) {
+    let user = Uuid::parse_str(user).unwrap();
+    let channel = Uuid::parse_str(channel).unwrap();
+    for _ in 0..100 {
+        let front = state.gateway.notifiers(user).await.unwrap().front;
+        if front.contains(&channel) == shown {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{channel} shown in front never became {shown}");
+}
+
+/// A voice channel's page in front spares a mention in its chat only while
+/// the chat is open, when the page claims the channel as the conversation
+/// in front (GEL-510): with the chat closed it shows the stage, and the
+/// mention goes to the phone. A text channel of the server in front is
+/// followed as before, and a page in front showing no conversation or
+/// another one spares no mention in the voice channel's chat.
+#[sqlx::test]
+async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app(state.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    state
+        .gateway
+        .wait_ready(Duration::from_secs(2))
+        .await
+        .unwrap();
+
+    // The page follows both channels of the server, as the clients do.
+    let mut ws = ws::connect(addr, &b).await;
+    for followed in [&channel, &lounge] {
+        ws::send(&mut ws, json!({"op":"s","s":server,"c":followed})).await;
+        ws::until(&mut ws, |f| f["op"] == "ok").await;
+    }
+
+    // The voice channel's page with the chat closed claims no conversation.
+    ws::send(&mut ws, json!({"op":"f","on":true})).await;
+    focus_is(&state, b.user_id(), true).await;
+    post(&mut a, &lounge, &format!("<@{bob}> zu")).await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob zu");
+    // A mention in a text channel it follows stays off the phone.
+    post(&mut a, &channel, &format!("<@{bob}> nebenan")).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+
+    // The text channel in front: its mentions stay off the phone, the voice
+    // channel's do not.
+    ws::send(&mut ws, json!({"op":"f","on":true,"c":channel})).await;
+    shown_is(&state, b.user_id(), &channel, true).await;
+    post(&mut a, &channel, &format!("<@{bob}> hier")).await;
+    settled(&state).await;
+    post(&mut a, &lounge, &format!("<@{bob}> drüben")).await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob drüben");
+
+    // The chat open: the page claims the voice channel.
+    ws::send(&mut ws, json!({"op":"f","on":true,"c":lounge})).await;
+    shown_is(&state, b.user_id(), &lounge, true).await;
+    post(&mut a, &lounge, &format!("<@{bob}> offen")).await;
+    settled(&state).await;
+    post(&mut a, &dm, "danach").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "danach");
+
+    // Not in front: the open chat spares nothing.
+    ws::send(&mut ws, json!({"op":"f","on":false,"c":lounge})).await;
+    shown_is(&state, b.user_id(), &lounge, false).await;
+    post(&mut a, &lounge, &format!("<@{bob}> weg")).await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob weg");
+    drop(ws);
+
+    // A v0.15 app gets no voice chat: its claim of the voice channel on its
+    // page spares nothing. The answer to the subscribe after the claim
+    // comes once the claim is stored.
+    let mut old_app = ws::connect_app(addr, "/ws?caps=dnd", &b, "0.15.0").await;
+    ws::send(&mut old_app, json!({"op":"f","on":true,"c":lounge})).await;
+    ws::send(&mut old_app, json!({"op":"s","s":server,"c":lounge})).await;
+    ws::until(&mut old_app, |f| f["op"] == "ok").await;
+    focus_is(&state, b.user_id(), true).await;
+    post(&mut a, &lounge, &format!("<@{bob}> alt")).await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob alt");
 }
 
 /// Sends a voice frame and waits until the socket hears it back: the server
