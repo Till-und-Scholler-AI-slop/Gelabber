@@ -64,11 +64,16 @@ self.addEventListener("fetch", (event) => {
 // (src/pwa/notifications.ts), because phones do not let a page create one
 // itself. While the app is closed, messages arrive here as Web Push
 // (src/pwa/push.ts, backend/api/src/push).
+// A voice channel's page with its chat open (GEL-511): the one fragment a
+// tap keeps (`VOICE_CHAT_FRAGMENT` in src/messages/notify.ts).
+const VOICE_CHAT = /^\/s\/[^/]+\/c\/[^/]+$/;
 function notificationTarget(data) {
   try {
     const url = new URL(data.path, self.location.origin);
     if (url.origin === self.location.origin && APP_PAGE.test(url.pathname)) {
-      return url.pathname;
+      return url.hash === "#chat" && VOICE_CHAT.test(url.pathname)
+        ? `${url.pathname}#chat`
+        : url.pathname;
     }
   } catch {
     // No usable address on the notification.

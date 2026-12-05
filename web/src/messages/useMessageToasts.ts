@@ -371,7 +371,7 @@ export function createMessageNotices(
           channelId,
           messageId: message.id,
           createdAt: message.created_at,
-          path: conversationPath(dm, event.s, channelId),
+          path: conversationPath(dm, event.s, channelId, voiceChat),
           user: userId,
           icon: message.author.avatar_url ?? null,
           counted: true,

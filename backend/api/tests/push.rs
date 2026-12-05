@@ -1940,8 +1940,8 @@ async fn voice(client: &mut Client, server: &str, name: &str) -> String {
 
 /// A voice channel's chat (GEL-211) pushes like a text channel: a message
 /// that names nobody at "all", a mention unless the channel is muted, and a
-/// tap leads to the voice channel's page. Its title names the chat as the
-/// pages and the desktop app do (GEL-511).
+/// tap leads to the voice channel's page with the chat open. Its title names
+/// the chat as the pages and the desktop app do (GEL-511).
 #[sqlx::test]
 async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let db = pool.clone();
@@ -1966,7 +1966,12 @@ async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let payload = browser.open(&hit);
     assert_eq!(payload["title"], "Ada · Chat in Lounge · Chat");
     assert_eq!(payload["body"], "wer kommt dazu?");
-    assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}"));
+    assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}#chat"));
+    // A browser that shows the declared notification itself opens it too.
+    assert_eq!(
+        browser.message(&hit)["notification"]["navigate"],
+        format!("/s/{server}/c/{lounge}#chat")
+    );
     assert_eq!(payload["channel"], lounge);
     // What replaces it after a delete names the chat the same way.
     let id = sent["id"].as_str().unwrap();
@@ -1978,6 +1983,7 @@ async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let recalled = browser.open(&next(&mut hits).await);
     assert_eq!(recalled["recall"], true);
     assert_eq!(recalled["title"], "Ada · Chat in Lounge · Chat");
+    assert_eq!(recalled["path"], format!("/s/{server}/c/{lounge}#chat"));
 
     // The voice channel's own level: at "mentions" only who is named.
     let second = voice(&mut a, &server, "Zwei").await;
