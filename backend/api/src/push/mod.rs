@@ -388,6 +388,8 @@ impl Payload<'_> {
             more: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             many: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            many_body: Option<&'a str>,
         }
         serde_json::to_vec(&Message {
             web_push: 8030,
@@ -410,6 +412,7 @@ impl Payload<'_> {
                     icon: extras.icon,
                     more: extras.more,
                     many: extras.many,
+                    many_body: extras.many_body,
                 },
             },
             mutable: true,
@@ -427,12 +430,18 @@ struct Extras<'a> {
     /// names no icon.
     icon: Option<&'a str>,
     /// "{count} neue Nachrichten" in the recipient's language: what the
-    /// body starts with when the notification replaces an older one of its
-    /// conversation. The worker counts those; it has no texts of its own.
+    /// body ends with when the notification replaces an older one of its
+    /// conversation (GEL-514). The worker counts those; it has no texts of
+    /// its own. Empty with the content hidden: no count is said (F14).
     more: Option<&'a str>,
-    /// With the content hidden, the title from the second message on
-    /// ("Neue Nachrichten von Ada"), where the title names a single one.
+    /// The title from the second message on, where the title names a
+    /// single one: a channel's place, "#allgemein · Runde", as several may
+    /// come from several people (F13); with the content hidden "Neue
+    /// Nachrichten von Ada".
     many: Option<&'a str>,
+    /// The body from the second message on, before the count: "Ada: hallo"
+    /// under a channel's place. None: the body holds.
+    many_body: Option<&'a str>,
 }
 
 /// Where a tap on a declared notification leads: the page of `path` under
@@ -659,20 +668,17 @@ async fn deliver(
             .filter(|target| !in_front.contains(&target.user_id))
             .filter_map(|target| {
                 let locale = target.locale;
-                let (title, body) = if target.hide_content {
-                    (
-                        i18n::new_message_from(locale, &title_part(&message.author.name)),
-                        String::new(),
-                    )
-                } else {
-                    (
-                        title(locale, &message.author.name, &place),
-                        preview(locale, message, &named),
-                    )
-                };
+                let shown = Texts::of(
+                    locale,
+                    &message.author.name,
+                    &place,
+                    // In a channel, someone addressed is someone mentioned.
+                    target.addressed,
+                    (!target.hide_content).then(|| preview(locale, message, &named)),
+                );
                 let payload = Payload {
-                    title: &title,
-                    body: &body,
+                    title: &shown.title,
+                    body: &shown.body,
                     path: &path,
                     user: target.user_id,
                     channel: message.channel_id,
@@ -681,14 +687,16 @@ async fn deliver(
                     recall: false,
                 };
                 // Who wrote is said either way, so the picture stays with
-                // the content hidden; the count names no place either.
-                let many = target
-                    .hide_content
-                    .then(|| i18n::new_messages_from(locale, &title_part(&message.author.name)));
+                // the content hidden.
                 let extras = Extras {
                     icon,
-                    more: Some(i18n::new_messages(locale)),
-                    many: many.as_deref(),
+                    more: Some(if target.hide_content {
+                        ""
+                    } else {
+                        i18n::new_messages(locale)
+                    }),
+                    many: shown.many.as_deref(),
+                    many_body: shown.many_body.as_deref(),
                 };
                 match payload.encode_with(link, locale, &extras) {
                     Ok(raw) => Some((target, raw)),
@@ -993,13 +1001,20 @@ async fn send_recall(
     let (place, path) = heading(state, message, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
+    // Whom it named: their push was titled as a mention.
+    let named = message.mentioned();
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
-        let title = if target.hide_content {
-            i18n::new_message_from(locale, &title_part(&message.author.name))
-        } else {
-            title(locale, &message.author.name, &place)
-        };
+        // Titled as the message's own push was.
+        let mentioned = message.mention_everyone || named.contains(&target.user_id);
+        let title = Texts::of(
+            locale,
+            &message.author.name,
+            &place,
+            mentioned,
+            (!target.hide_content).then(String::new),
+        )
+        .title;
         let payload = Payload {
             title: &title,
             body: i18n::message_deleted(locale),
@@ -1279,34 +1294,94 @@ async fn heading(
     ))
 }
 
-/// "Ada" for a DM, "Ada · #allgemein · Runde" for a server channel: two
-/// servers may each have an #allgemein (GEL-201). A voice channel's chat is
-/// "Ada · Chat in Lounge · Runde" (GEL-511), as the pages and the desktop
-/// app title it (`channelLabel` in web/src/messages/useMessageToasts.ts).
-/// Each part is cut on its own ([`title_part`]).
-fn title(locale: Locale, author: &str, place: &Place) -> String {
-    let author = title_part(author);
-    match place {
-        Place::Dm => author,
-        Place::Channel {
-            channel,
-            voice,
-            server,
-        } => {
-            let channel = channel
-                .as_deref()
-                .unwrap_or_else(|| i18n::unnamed_channel(locale));
-            let channel = if *voice {
-                title_part(&i18n::voice_chat(locale, channel))
-            } else {
-                title_part(&format!("#{channel}"))
+/// What a message's notification says (GEL-514), as the pages
+/// (`notificationText` in web/src/messages/notificationPrivacy.ts) and the
+/// desktop app (`notification_text`) say it.
+struct Texts {
+    title: String,
+    body: String,
+    /// See [`Extras::many`].
+    many: Option<String>,
+    /// See [`Extras::many_body`].
+    many_body: Option<String>,
+}
+
+impl Texts {
+    /// `preview` is None with the content hidden: then only who wrote, no
+    /// place and no text (#268).
+    ///  - A DM: "Ada", its text.
+    ///  - A channel's message: "Ada · #allgemein · Runde", its text; two
+    ///    servers may each have an #allgemein (GEL-201).
+    ///  - A mention (F12): "Ada hat dich erwähnt", the place as the first
+    ///    line of the text.
+    ///  - Several of a channel (F13): titled by place, "Ada: hallo".
+    fn of(
+        locale: Locale,
+        author: &str,
+        place: &Place,
+        mentioned: bool,
+        preview: Option<String>,
+    ) -> Self {
+        let author = title_part(author);
+        let Some(preview) = preview else {
+            return Self {
+                title: i18n::new_message_from(locale, &author),
+                body: String::new(),
+                many: Some(i18n::new_messages_from(locale, &author)),
+                many_body: None,
             };
-            match server {
-                Some(server) => format!("{author} · {channel} · {}", title_part(server)),
-                None => format!("{author} · {channel}"),
-            }
+        };
+        let Some(label) = label(locale, place) else {
+            return Self {
+                title: author,
+                body: preview,
+                many: None,
+                many_body: None,
+            };
+        };
+        let many_body = Some(i18n::by_author(&author, &preview));
+        let (title, body) = if mentioned {
+            (
+                i18n::mentioned_you(locale, &author),
+                format!("{label}\n{preview}"),
+            )
+        } else {
+            (format!("{author} · {label}"), preview)
+        };
+        Self {
+            title,
+            body,
+            many: Some(label),
+            many_body,
         }
     }
+}
+
+/// A channel's place, "#allgemein · Runde"; a voice channel's chat "Chat in
+/// Lounge · Runde" (GEL-511), as the pages and the desktop app name it
+/// (`channelLabel` in web/src/messages/useMessageToasts.ts). Each part is
+/// cut on its own ([`title_part`]). None for a DM: its author names it.
+fn label(locale: Locale, place: &Place) -> Option<String> {
+    let Place::Channel {
+        channel,
+        voice,
+        server,
+    } = place
+    else {
+        return None;
+    };
+    let channel = channel
+        .as_deref()
+        .unwrap_or_else(|| i18n::unnamed_channel(locale));
+    let channel = if *voice {
+        title_part(&i18n::voice_chat(locale, channel))
+    } else {
+        title_part(&format!("#{channel}"))
+    };
+    Some(match server {
+        Some(server) => format!("{channel} · {}", title_part(server)),
+        None => channel,
+    })
 }
 
 /// How many characters one part of a title keeps before the ellipsis.
@@ -1503,6 +1578,19 @@ mod tests {
         assert!(push.audience("http://127.0.0.1:4000/x").is_none());
     }
 
+    /// The title of one ordinary message.
+    fn title(locale: Locale, author: &str, place: &Place) -> String {
+        Texts::of(locale, author, place, false, Some(String::new())).title
+    }
+
+    fn runde() -> Place {
+        Place::Channel {
+            channel: Some("allgemein".into()),
+            voice: false,
+            server: Some("Runde".into()),
+        }
+    }
+
     /// GEL-201 design pass: one long name does not push the others out of
     /// a title shown on one line.
     #[test]
@@ -1549,6 +1637,55 @@ mod tests {
             title(Locale::En, "Ada", &long),
             "Ada · Chat in Wohnzimmer-S… · Runde"
         );
+    }
+
+    /// GEL-514, Rafi's decisions: a mention's title is the person, the
+    /// place the text's first line (F12); several of a channel are titled
+    /// by place, the author before the text (F13); a DM by its author.
+    #[test]
+    fn a_notification_says_who_and_where_as_decided() {
+        let text = |place: &Place, mentioned: bool| {
+            let t = Texts::of(Locale::De, "Ada", place, mentioned, Some("hallo".into()));
+            (t.title, t.body, t.many, t.many_body)
+        };
+        assert_eq!(
+            text(&runde(), true),
+            (
+                "Ada hat dich erwähnt".into(),
+                "#allgemein · Runde\nhallo".into(),
+                Some("#allgemein · Runde".into()),
+                Some("Ada: hallo".into()),
+            )
+        );
+        assert_eq!(
+            text(&runde(), false),
+            (
+                "Ada · #allgemein · Runde".into(),
+                "hallo".into(),
+                Some("#allgemein · Runde".into()),
+                Some("Ada: hallo".into()),
+            )
+        );
+        // A DM's other side is addressed, but nobody is mentioned.
+        assert_eq!(
+            text(&Place::Dm, true),
+            ("Ada".into(), "hallo".into(), None, None)
+        );
+        let en = Texts::of(Locale::En, "Ada", &runde(), true, Some("hi".into()));
+        assert_eq!(en.title, "Ada mentioned you");
+    }
+
+    /// F14: with the content hidden only who wrote, in the singular or the
+    /// plural, and never a place or a text.
+    #[test]
+    fn a_hidden_notification_names_only_who_wrote() {
+        for (place, mentioned) in [(runde(), true), (runde(), false), (Place::Dm, true)] {
+            let t = Texts::of(Locale::De, "Ada", &place, mentioned, None);
+            assert_eq!(t.title, "Neue Nachricht von Ada");
+            assert_eq!(t.body, "");
+            assert_eq!(t.many.as_deref(), Some("Neue Nachrichten von Ada"));
+            assert_eq!(t.many_body, None);
+        }
     }
 
     #[test]

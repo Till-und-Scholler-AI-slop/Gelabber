@@ -102,6 +102,7 @@ function Shell({
   messageToast = false,
   attachMenu = false,
   notices = null,
+  belowToasts = null,
   chatPreview = false,
   saveBar,
 }: {
@@ -117,6 +118,9 @@ function Shell({
   attachMenu?: boolean;
   /** The notices under the top bar (AppShell.tsx), before the page. */
   notices?: ReactNode;
+  /** What sits under the toasts over the composer: on a phone the offer
+   * to turn notifications on (AppShell.tsx, GEL-514). */
+  belowToasts?: ReactNode;
   /** A voice channel's stage with a new message of its closed chat in its
    * top right corner (VoiceChat.tsx). */
   chatPreview?: boolean;
@@ -216,13 +220,16 @@ function Shell({
           </div>
         </div>
       </div>
-      {toasts > 0 ? (
+      {toasts > 0 || belowToasts ? (
         <div className="gel-toasts">
-          <div
-            className="ui-toast"
-            data-testid="toast"
-            style={{ height: toasts }}
-          />
+          {toasts > 0 ? (
+            <div
+              className="ui-toast"
+              data-testid="toast"
+              style={{ height: toasts }}
+            />
+          ) : null}
+          {belowToasts}
         </div>
       ) : null}
       <div className="gel-message-toasts" data-testid="message-toasts">
@@ -1196,31 +1203,33 @@ describe("the floating view and the notices under the top bar", () => {
     expect(apart(card(), box("message-toast"))).toBe(true);
   });
 
-  it("leaves the offer under the strip a phone docks under the header", async () => {
+  // GEL-514 (F22): on a phone the offer sits at the bottom, over the
+  // composer, away from the strip docked under the header.
+  it("leaves the offer to the bottom on a phone, clear of the docked strip", async () => {
     await page.viewport(390, 844);
     dockHeight(118);
     watchingJonas();
-    await render(<Shell shownChannel="plaudern" notices={offer} />);
+    await render(<Shell shownChannel="plaudern" belowToasts={offer} />);
     await expect.element(view()).toBeVisible();
     expect(viewBox().top).toBe(box("header").bottom);
-    await expect
-      .poll(() => card().top)
-      .toBeGreaterThanOrEqual(viewBox().bottom);
+    await expect.poll(() => card().bottom).toBe(box("composer").top - 12);
+    expect(apart(card(), viewBox())).toBe(true);
   });
 
   // GEL-513: on a phone a new message's pop-up runs the full width; it
-  // comes in under the header, the docked strip and the offer, none of
-  // which it hides.
-  it("lets a new message's pop-up come in under the strip and the offer on a phone", async () => {
+  // comes in under the header and the docked strip, and the offer at the
+  // bottom stays clear of it (GEL-514).
+  it("lets a new message's pop-up come in under the strip, away from the offer on a phone", async () => {
     await page.viewport(390, 844);
     dockHeight(118);
     watchingJonas();
     await render(
-      <Shell shownChannel="plaudern" messageToast notices={offer} />,
+      <Shell shownChannel="plaudern" messageToast belowToasts={offer} />,
     );
     await expect.element(view()).toBeVisible();
     const toast = () => box("message-toast");
-    await expect.poll(() => toast().top).toBe(card().bottom + 8);
+    await expect.poll(() => toast().top).toBe(viewBox().bottom + 8);
+    await expect.poll(() => card().bottom).toBe(box("composer").top - 12);
     expect(apart(toast(), box("header"))).toBe(true);
     expect(apart(toast(), viewBox())).toBe(true);
     expect(apart(toast(), card())).toBe(true);
@@ -1242,9 +1251,7 @@ describe("the floating view and the notices under the top bar", () => {
       .element(page.getByText("ist live in", { exact: false }))
       .toBeVisible();
     expect(banner().top).toBe(box("header").bottom);
-    await expect
-      .poll(() => box("message-toast").top)
-      .toBe(banner().bottom + 8);
+    await expect.poll(() => box("message-toast").top).toBe(banner().bottom + 8);
   });
 
   it("lets a new message's pop-up come in under the strip on a phone without notices", async () => {

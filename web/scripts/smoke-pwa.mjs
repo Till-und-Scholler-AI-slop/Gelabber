@@ -895,14 +895,15 @@ async function messageNotifications() {
   // On a phone (this is one, by its user agent) the notification sounds and
   // vibrates as the device is set, and again for a later message of the
   // conversation: nothing else tells of a message while the app is not in
-  // front. Each one says how many messages it stands for (GEL-201).
+  // front. Each one says how many messages it stands for (GEL-201), after
+  // the message; a direct message is titled by its author (GEL-514).
   await page.evaluate(() => window.pwaBackground(true));
   const hallo = gateway.message(ADA, "Hallo");
   const nochDa = gateway.message(GRACE, "Noch da?");
   await left(2);
   assert.deepEqual(await shown(), [
     {
-      title: "Ada · Direktnachricht",
+      title: "Ada",
       body: "Hallo",
       tag: `gelabber:${USER}:${ADA.id}`,
       data: {
@@ -916,7 +917,7 @@ async function messageNotifications() {
       renotify: true,
     },
     {
-      title: "Grace · Direktnachricht",
+      title: "Grace",
       body: "Noch da?",
       tag: `gelabber:${USER}:${GRACE.id}`,
       data: {
@@ -983,8 +984,8 @@ async function messageNotifications() {
     await shown(),
     [
       {
-        title: "Grace · Direktnachricht",
-        body: "2 neue Nachrichten\nUnd du?",
+        title: "Grace",
+        body: "Und du?\n2 neue Nachrichten",
         tag: `gelabber:${USER}:${GRACE.id}`,
         data: {
           path: `/d/${GRACE.id}`,

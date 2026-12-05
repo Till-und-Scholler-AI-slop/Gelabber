@@ -34,8 +34,12 @@ pub struct Notice {
     pub body: String,
     /// The title once the notice stands for several messages, where `title`
     /// names a single one ([`rules::NotificationText::title_many`]); the
-    /// services never see it.
+    /// services never see it, nor the two below.
     pub title_many: Option<String>,
+    /// The text then, before the count ([`rules::NotificationText::body_many`]).
+    pub body_many: Option<String>,
+    /// No count is said ([`rules::NotificationText::no_count`]).
+    pub no_count: bool,
     /// The sender's avatar, where the service shows one (GEL-201).
     pub picture: Option<Arc<Picture>>,
 }
@@ -54,6 +58,8 @@ impl Notice {
             title: cut(title),
             body: cut(body),
             title_many: None,
+            body_many: None,
+            no_count: false,
             picture: None,
         })
     }
@@ -528,8 +534,8 @@ impl Notifier {
     }
 
     /// Shows a message's notice. One that replaces older ones of its
-    /// conversation starts with how many messages it stands for, as the
-    /// web's (pwa/notifications.ts `countOn`, `countedBody`).
+    /// conversation ends with how many messages it stands for, as the
+    /// web's (pwa/notifications.ts `countOn`, `countedBody`; GEL-514).
     fn show(&mut self, me: Uuid, mut notice: Notice, shown: Shown, cx: Context, out: &mut Outcome) {
         let Shown {
             path,
@@ -547,12 +553,17 @@ impl Notifier {
             if let Some(many) = notice.title_many.take() {
                 notice.title = many;
             }
-            let more = gelabber_i18n::app::notify_new_count(count);
-            notice.body = if notice.body.is_empty() {
-                more
-            } else {
-                format!("{more}\n{}", notice.body)
-            };
+            if let Some(body) = notice.body_many.take() {
+                notice.body = body;
+            }
+            if !notice.no_count {
+                let more = gelabber_i18n::app::notify_new_count(count);
+                notice.body = if notice.body.is_empty() {
+                    more
+                } else {
+                    format!("{}\n{more}", notice.body)
+                };
+            }
         }
         if let Lookup::Ready(picture) = picture {
             notice.picture = Some(picture);
@@ -747,6 +758,7 @@ impl Notifier {
         let text = rules::notification_text(
             hides_content(state),
             &message.author.name,
+            dm,
             mentioned,
             &label,
             &preview,
@@ -760,6 +772,8 @@ impl Notifier {
         Notice::new(tag, text.title, text.body).map(|mut notice| Decided {
             notice: {
                 notice.title_many = text.title_many;
+                notice.body_many = text.body_many;
+                notice.no_count = text.no_count;
                 notice
             },
             path,
@@ -1201,8 +1215,10 @@ mod tests {
         let out = notifier.pass(&st, cx(false));
         let shown = fake.shown.lock().clone();
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].title, "Anna hat dich erwähnt · Kanal");
-        assert_eq!(shown[0].body, "noch mal");
+        // GEL-514 (F12): a mention's title is the person, the place the
+        // text's first line.
+        assert_eq!(shown[0].title, "Anna hat dich erwähnt");
+        assert_eq!(shown[0].body, "Kanal\nnoch mal");
         assert_eq!(shown[0].tag, format!("gelabber:{me}:{channel}"));
         assert!(out.sound && !out.attention);
         // Five seconds per conversation; own messages never.
@@ -1325,8 +1341,8 @@ mod tests {
         assert_eq!(fake.shown.lock().len(), 2);
     }
 
-    /// The author names a DM once; the place says what it is, and the
-    /// preview is plain text.
+    /// The author alone names a DM (GEL-514), and the preview is plain
+    /// text.
     #[test]
     fn a_direct_message_names_its_author_once() {
         let fake = Arc::new(Fake::default());
@@ -1339,7 +1355,7 @@ mod tests {
         notifier.pass(&st, cx(false));
         let shown = fake.shown.lock().clone();
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].title, "Anna · Direktnachricht");
+        assert_eq!(shown[0].title, "Anna");
         assert_eq!(shown[0].body, "Film oder ▒▒▒?");
     }
 
@@ -1366,15 +1382,27 @@ mod tests {
                 ..cx(false)
             },
         );
-        let titles: Vec<String> = fake.shown.lock().iter().map(|n| n.title.clone()).collect();
+        let shown: Vec<(String, String)> = fake
+            .shown
+            .lock()
+            .iter()
+            .map(|n| (n.title.clone(), n.body.clone()))
+            .collect();
+        // GEL-514 (F13): the second, which replaces the first, may come
+        // from someone else: titled by place, the author before the text,
+        // the count last.
         assert_eq!(
-            titles,
+            shown,
             [
-                "Anna · #allgemein · Runde",
-                "Anna hat dich erwähnt · #allgemein · Runde"
+                ("Anna · #allgemein · Runde".into(), "hallo".into()),
+                (
+                    "#allgemein · Runde".into(),
+                    "Anna: du da\n2 neue Nachrichten".into()
+                ),
             ]
         );
         // With the content hidden, neither the channel nor the server.
+        // Switching that on took the standing notification down.
         st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
         tap(&created(server, channel, anna, "geheim", &[]));
         notifier.pass(
@@ -1384,9 +1412,10 @@ mod tests {
                 ..cx(false)
             },
         );
+        let last = fake.shown.lock().last().unwrap().clone();
         assert_eq!(
-            fake.shown.lock().last().unwrap().title,
-            "Neue Nachricht von Anna"
+            (last.title.as_str(), last.body.as_str()),
+            ("Neue Nachricht von Anna", "")
         );
         // GEL-201 design pass: each part is cut on its own, so a long name
         // does not push the server out of a title shown on one line.
@@ -1397,6 +1426,10 @@ mod tests {
         long.server.name = "Die Wohnzimmer-Runde am Sonntag".into();
         long.channels[0].name = "ankündigungen-und-termine".into();
         st.server_details.insert(server, long);
+        // Read meanwhile: the next is one message again.
+        st.view.channel = Some(channel);
+        notifier.pass(&st, cx(true));
+        st.view.channel = None;
         tap(&created(server, channel, anna, "lang", &[me]));
         notifier.pass(
             &st,
@@ -1405,9 +1438,11 @@ mod tests {
                 ..cx(false)
             },
         );
+        let last = fake.shown.lock().last().unwrap().clone();
+        assert_eq!(last.title, "Anna hat dich erwähnt");
         assert_eq!(
-            fake.shown.lock().last().unwrap().title,
-            "Anna hat dich erwähnt · #ankündigungen-und-t… · Die Wohnzimmer-Runde…"
+            last.body,
+            "#ankündigungen-und-t… · Die Wohnzimmer-Runde…\nlang"
         );
     }
 
@@ -1601,13 +1636,13 @@ mod tests {
         assert_eq!(body(&mut notifier, &st, channel, "eins"), "eins");
         assert_eq!(
             body(&mut notifier, &st, channel, "zwei"),
-            "2 neue Nachrichten\nzwei"
+            "Anna: zwei\n2 neue Nachrichten"
         );
         // Each conversation counts its own.
         assert_eq!(body(&mut notifier, &st, other, "nebenan"), "nebenan");
         assert_eq!(
             body(&mut notifier, &st, channel, "drei"),
-            "3 neue Nachrichten\ndrei"
+            "Anna: drei\n3 neue Nachrichten"
         );
         // Dismissed, the next one replaces nothing.
         let report = reports.lock().clone().unwrap();
@@ -1617,7 +1652,7 @@ mod tests {
         assert_eq!(body(&mut notifier, &st, channel, "vier"), "vier");
         assert_eq!(
             body(&mut notifier, &st, channel, "fünf"),
-            "2 neue Nachrichten\nfünf"
+            "Anna: fünf\n2 neue Nachrichten"
         );
         // Read, the count starts again.
         st.view.channel = Some(channel);
@@ -1630,14 +1665,12 @@ mod tests {
             activation: None,
         });
         assert_eq!(body(&mut notifier, &st, channel, "sieben"), "sieben");
-        // With the content hidden the number is all the text says. Switching
-        // that on took the standing notifications down.
+        // GEL-514 (F14): with the content hidden the text stays empty, no
+        // count either. Switching that on took the standing notifications
+        // down.
         st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
         assert_eq!(body(&mut notifier, &st, channel, "acht"), "");
-        assert_eq!(
-            body(&mut notifier, &st, channel, "neun"),
-            "2 neue Nachrichten"
-        );
+        assert_eq!(body(&mut notifier, &st, channel, "neun"), "");
         // GEL-201 design pass: and the title names several messages.
         let titles: Vec<String> = fake
             .shown
@@ -1697,7 +1730,7 @@ mod tests {
         assert_eq!(bodies(&mut notifier, 4_000, direct("drei")), ["eins"]);
         assert_eq!(
             bodies(&mut notifier, 6_000, direct("vier")).last().unwrap(),
-            "4 neue Nachrichten\nvier"
+            "vier\n4 neue Nachrichten"
         );
         // Dismissed, nothing stands: what comes too fast after that is not
         // counted on, and the count starts again.
@@ -1716,7 +1749,7 @@ mod tests {
             bodies(&mut notifier, 18_000, direct("sieben"))
                 .last()
                 .unwrap(),
-            "2 neue Nachrichten\nsieben"
+            "sieben\n2 neue Nachrichten"
         );
         // A message that came while the first one still waited for its
         // sender's picture counts too.
@@ -1733,7 +1766,7 @@ mod tests {
         );
         assert_eq!(
             bodies(&mut notifier, 36_000, face("c")).last().unwrap(),
-            "3 neue Nachrichten\nc"
+            "c\n3 neue Nachrichten"
         );
     }
 
@@ -1866,14 +1899,14 @@ mod tests {
         // asked for a second time.
         assert_eq!(
             shown(&mut notifier, 10_000, Some("zwei")).last().unwrap(),
-            &("2 neue Nachrichten\nzwei".to_owned(), false)
+            &("zwei\n2 neue Nachrichten".to_owned(), false)
         );
         assert!(notifier.pictures.take_wanted().is_empty());
         // Once it has come, it shows.
         notifier.pictures.settle(AVATAR, Some(&png(8, 8)));
         assert_eq!(
             shown(&mut notifier, 20_000, Some("drei")).last().unwrap(),
-            &("3 neue Nachrichten\ndrei".to_owned(), true)
+            &("drei\n3 neue Nachrichten".to_owned(), true)
         );
     }
 
@@ -1955,7 +1988,7 @@ mod tests {
         let shown = fake.shown.lock().clone();
         assert_eq!(shown.len(), 4);
         // It replaces the one before in this conversation.
-        assert_eq!(shown[3].body, "2 neue Nachrichten\nlangsam");
+        assert_eq!(shown[3].body, "langsam\n2 neue Nachrichten");
         assert_eq!(shown[3].picture, None);
         assert!(out.sound);
         // Read before the picture came, the notice is not needed any more.

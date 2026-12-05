@@ -735,9 +735,26 @@ describe("PWA push: the author's picture and the count", () => {
     }
   });
 
-  it("starts with how many messages came once it replaces an older one", async () => {
+  // GEL-514: several messages of a channel may come from several people:
+  // titled by place, the latest one's author before its text, the count
+  // last.
+  const channelMany = {
+    many: "#allgemein · Runde",
+    many_body: "Ada: @Bob schau mal",
+  };
+
+  it("ends with how many messages came once it replaces an older one", async () => {
     const w = worker();
-    await w.push(pushed({ message: "m1", at: "2026-10-17T10:00:00.000001Z" }));
+    await w.push(
+      pushed({
+        message: "m1",
+        at: "2026-10-17T10:00:00.000001Z",
+        ...channelMany,
+      }),
+    );
+    expect(w.showNotification.mock.calls.at(-1)[0]).toBe(
+      "Ada · #allgemein · Runde",
+    );
     expect(shownOptions(w)).toMatchObject({
       body: "@Bob schau mal",
       data: { message: "m1", count: 1 },
@@ -746,19 +763,51 @@ describe("PWA push: the author's picture and the count", () => {
     const second = worker({
       notifications: [{ tag: "gelabber:u1:c1", ...shownOptions(w) }],
     });
-    await second.push(pushed());
+    await second.push(pushed(channelMany));
+    expect(second.showNotification.mock.calls.at(-1)[0]).toBe(
+      "#allgemein · Runde",
+    );
     expect(shownOptions(second)).toMatchObject({
-      body: "2 neue Nachrichten\n@Bob schau mal",
+      body: "Ada: @Bob schau mal\n2 neue Nachrichten",
       data: { message: "m2", count: 2 },
     });
   });
 
+  it("keeps a direct message's title and puts the count after its text", async () => {
+    const w = worker({
+      notifications: [
+        {
+          title: "Ada",
+          body: "hallo",
+          tag: "gelabber:u1:d1",
+          data: { message: "m1", at: "2026-10-17T09:59:59Z", count: 1 },
+        },
+      ],
+    });
+    await w.push({
+      web_push: 8030,
+      notification: {
+        title: "Ada",
+        body: "noch da?",
+        data: {
+          ...pushed().notification.data,
+          path: "/d/d1",
+          channel: "d1",
+        },
+      },
+    });
+    expect(w.showNotification.mock.calls.at(-1)[0]).toBe("Ada");
+    expect(shownOptions(w).body).toBe("noch da?\n2 neue Nachrichten");
+  });
+
+  // GEL-514 (F14): with the content hidden the text stays empty, the title
+  // says that several came. The push's words then hold no number.
   it("counts on from a page's notification, also with the content hidden", async () => {
     const w = worker({
       notifications: [
         {
-          title: "Neue Nachricht von Ada",
-          body: "2 neue Nachrichten",
+          title: "Neue Nachrichten von Ada",
+          body: "",
           tag: "gelabber:u1:c1",
           // What src/pwa/notifications.ts writes.
           data: { message: "m1", at: "2026-10-17T09:59:59Z", count: 2 },
@@ -771,11 +820,18 @@ describe("PWA push: the author's picture and the count", () => {
         ...pushed().notification,
         title: "New message from Ada",
         body: "",
-        data: { ...pushed().notification.data, more: "{count} new messages" },
+        data: {
+          ...pushed().notification.data,
+          more: "",
+          many: "New messages from Ada",
+        },
       },
     });
+    expect(w.showNotification.mock.calls.at(-1)[0]).toBe(
+      "New messages from Ada",
+    );
     expect(shownOptions(w)).toMatchObject({
-      body: "3 new messages",
+      body: "",
       data: { count: 3 },
     });
     // GEL-201 design pass: the title names several messages too, in the
@@ -793,7 +849,7 @@ describe("PWA push: the author's picture and the count", () => {
           ...pushed().notification.data,
           message: "m3",
           at: "2026-10-17T10:00:00.000003Z",
-          more: "{count} new messages",
+          more: "",
           many: "New messages from Ada",
         },
       },
@@ -801,7 +857,10 @@ describe("PWA push: the author's picture and the count", () => {
     expect(plural.showNotification.mock.calls.at(-1)[0]).toBe(
       "New messages from Ada",
     );
-    expect(shownOptions(plural).body).toBe("4 new messages");
+    expect(shownOptions(plural)).toMatchObject({
+      body: "",
+      data: { count: 4 },
+    });
   });
 
   it("counts nothing a push brought no words for, and nothing shown without a count", async () => {
