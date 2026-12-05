@@ -70,6 +70,7 @@ import { serverEntries } from "./rowMenuEntries.ts";
 import { LIST_ROW, ROW_ITEM, listStop, moveWithinList } from "./rowKeys.ts";
 import { useRowMenu } from "./rowMenuTrigger.ts";
 import { TIP_GRACE_MS, TIP_WARM_MS, tipDelay } from "./tooltipTiming.ts";
+import { inModalDialog, tooltipEscape } from "./ui/tooltipState.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
@@ -119,6 +120,15 @@ class RailTips {
   }
 }
 const RailTipsContext = createContext<RailTips | null>(null);
+
+/**
+ * Esc while a rail tooltip shows, for the pointer or the focus: putting it
+ * away is all the press does, as with any tooltip shown for the focus,
+ * except in the phone's navigation drawer, which Esc closes (GEL-524).
+ */
+function railTipEscape(event: KeyboardEvent<HTMLElement>): boolean {
+  return tooltipEscape(event, true, inModalDialog(event.currentTarget));
+}
 
 /**
  * The tooltip of a list of rail tiles. It waits a moment on a first hover
@@ -197,9 +207,7 @@ function useNameTip(of?: RailTips) {
     },
     onBlur: () => hide("soon"),
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-      if (event.key !== "Escape" || !tip) return;
-      event.preventDefault();
-      hide("once");
+      if (tip && railTipEscape(event)) hide("once");
     },
   });
   const node = tip ? (
@@ -366,9 +374,7 @@ export function UnreadDms({
         className="server-rail-dms"
         onScroll={() => hide("once")}
         onKeyDown={(event) => {
-          if (event.key !== "Escape" || !tip) return;
-          event.preventDefault();
-          hide("once");
+          if (tip && railTipEscape(event)) hide("once");
         }}
       >
         {dms.map(({ dm, count }, index) => (
@@ -755,8 +761,7 @@ export function ServerList({
           style={{ height: virtualizer.getTotalSize() }}
           className="relative w-full"
           onKeyDown={(event) => {
-            if (event.key === "Escape" && tip) {
-              event.preventDefault();
+            if (tip && railTipEscape(event)) {
               hide("once");
               return;
             }

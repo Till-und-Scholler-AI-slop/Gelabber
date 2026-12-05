@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -98,6 +98,7 @@ import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceSnap, resetVoiceRoster } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { ServerList, ServerRail, UnreadDms } from "./ServerRail.tsx";
+import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
 
 const created_at = "2026-11-23T00:00:00Z";
 const server = (id: string, name: string): Server => ({
@@ -747,5 +748,86 @@ describe("an unread direct message on the rail", () => {
     expect(tipLines()).toEqual([]);
     vi.runAllTimers();
     await vi.waitFor(() => expect(tipLines()).toEqual(["Silas"]));
+  });
+});
+
+// GEL-524: on a phone the rail sits in the navigation drawer, a modal
+// dialog. Esc closes it from a rail control whose tooltip the focus shows,
+// as from anywhere else in it, and the focus goes back to the opener.
+describe("the rail in the phone's navigation drawer", () => {
+  /** A phone at any window size; `wide` a desktop window at any size. */
+  function Phone({ wide = false }: { wide?: boolean }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Navigation öffnen
+        </button>
+        <WorkspaceDrawer
+          open={open}
+          onClose={() => setOpen(false)}
+          title="Navigation"
+          breakpoint={wide ? 0 : 100_000}
+          className="workspace-navigation"
+          id="navigation"
+        >
+          <ServerRail activeId={undefined} dmActive={false} />
+        </WorkspaceDrawer>
+      </>
+    );
+  }
+  const drawer = () =>
+    document.querySelector<HTMLDialogElement>("dialog.workspace-navigation");
+
+  it.each([
+    ["Direktnachrichten", 1],
+    ["Wohnzimmer", 2],
+    ["Server hinzufügen", 3],
+  ])("closes on Esc from %s, its tooltip shown", async (name, tabs) => {
+    fixture.servers = [wohnzimmer];
+    const screen = await mount(<Phone />);
+    const opener = screen
+      .getByRole("button", { name: "Navigation öffnen" })
+      .element() as HTMLElement;
+    opener.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => drawer()?.open).toBe(true);
+    await expect.poll(() => tile("Wohnzimmer")).not.toBeNull();
+    // From the drawer's close button along the rail.
+    for (let i = 0; i < tabs; i++) await userEvent.keyboard("{Tab}");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(name);
+    await expect.poll(() => tipLines()[0]).toBe(name);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => drawer()?.open).toBe(false);
+    expect(tipLines()).toEqual([]);
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("keeps the Esc for the tooltip on a desktop, where the drawer is no modal dialog", async () => {
+    const screen = await mount(<Phone wide />);
+    let usedUp: boolean | null = null;
+    const record = (event: KeyboardEvent) => {
+      usedUp = event.defaultPrevented;
+    };
+    window.addEventListener("keydown", record);
+    try {
+      screen
+        .getByRole("button", { name: "Navigation öffnen" })
+        .element()
+        .focus();
+      // Past the drawer's close button to the rail's first control.
+      await userEvent.keyboard("{Tab}{Tab}");
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Direktnachrichten",
+      );
+      await expect.poll(() => tipLines()[0]).toBe("Direktnachrichten");
+      await userEvent.keyboard("{Escape}");
+      expect(tipLines()).toEqual([]);
+      // Used up, so it does not go on to mark the chat read.
+      expect(usedUp).toBe(true);
+      expect(drawer()?.open).toBe(true);
+    } finally {
+      window.removeEventListener("keydown", record);
+    }
   });
 });
