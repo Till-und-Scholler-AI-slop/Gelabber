@@ -2022,7 +2022,8 @@ async fn shown_is(state: &AppState, user: &str, channel: &str, shown: bool) {
 /// the chat is open, when the page claims the channel as the conversation
 /// in front (GEL-510): with the chat closed it shows the stage, and the
 /// mention goes to the phone. A text channel of the server in front is
-/// followed as before.
+/// followed as before, and a page in front showing no conversation or
+/// another one spares no mention in the voice channel's chat.
 #[sqlx::test]
 async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
     let World {
@@ -2068,6 +2069,15 @@ async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
 
+    // The text channel in front: its mentions stay off the phone, the voice
+    // channel's do not.
+    ws::send(&mut ws, json!({"op":"f","on":true,"c":channel})).await;
+    shown_is(&state, b.user_id(), &channel, true).await;
+    post(&mut a, &channel, &format!("<@{bob}> hier")).await;
+    settled(&state).await;
+    post(&mut a, &lounge, &format!("<@{bob}> drüben")).await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob drüben");
+
     // The chat open: the page claims the voice channel.
     ws::send(&mut ws, json!({"op":"f","on":true,"c":lounge})).await;
     shown_is(&state, b.user_id(), &lounge, true).await;
@@ -2081,6 +2091,18 @@ async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
     shown_is(&state, b.user_id(), &lounge, false).await;
     post(&mut a, &lounge, &format!("<@{bob}> weg")).await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob weg");
+    drop(ws);
+
+    // A v0.15 app gets no voice chat: its claim of the voice channel on its
+    // page spares nothing. The answer to the subscribe after the claim
+    // comes once the claim is stored.
+    let mut old_app = ws::connect_app(addr, "/ws?caps=dnd", &b, "0.15.0").await;
+    ws::send(&mut old_app, json!({"op":"f","on":true,"c":lounge})).await;
+    ws::send(&mut old_app, json!({"op":"s","s":server,"c":lounge})).await;
+    ws::until(&mut old_app, |f| f["op"] == "ok").await;
+    focus_is(&state, b.user_id(), true).await;
+    post(&mut a, &lounge, &format!("<@{bob}> alt")).await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "@Bob alt");
 }
 
 /// Sends a voice frame and waits until the socket hears it back: the server
