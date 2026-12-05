@@ -1735,6 +1735,52 @@ fn a_silent_microphone_is_said_in_the_bar_with_the_way_to_another() {
     assert!(!silent_mark(&mut h, "Mute"));
 }
 
+/// GEL-515 (F4): once the microphone sends again, the bar says so for a
+/// few seconds in the notice's place, at its height, as a status and with
+/// nothing to put away.
+#[test]
+fn a_microphone_that_sends_again_is_said_briefly() {
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), wide_bar);
+    h.run_steps(4);
+    let plain = h.get_by_label("Verlassen").rect();
+    state.mic_silent = true;
+    call.set_state(state.clone());
+    h.run_steps(4);
+    let with_notice = h.get_by_label("Verlassen").rect();
+    assert!(with_notice.top() < plain.top() - 10.0, "{with_notice:?}");
+
+    state.mic_silent = false;
+    state.mic_back = true;
+    call.set_state(state.clone());
+    h.run_steps(4);
+    let back = h
+        .query_by_role_and_label(egui::accesskit::Role::Status, "Mikrofon sendet wieder")
+        .expect("said as a status")
+        .rect();
+    assert!(back.top() >= with_notice.bottom() + 6.0, "{back:?}");
+    assert_eq!(h.get_by_label("Verlassen").rect(), with_notice, "no jump");
+    assert!(h.query_by_label("Hinweis schließen").is_none());
+    assert!(h.query_by_label("Mikrofon wählen").is_none());
+    assert!(!silent_mark(&mut h, "Stummschalten"));
+
+    // In English.
+    {
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        h.run_steps(4);
+        h.get_by_label("Microphone is sending again");
+    }
+
+    // Gone, the bar is as before.
+    state.mic_back = false;
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label("Mikrofon sendet wieder").is_none());
+    assert_eq!(h.get_by_label("Verlassen").rect(), plain);
+}
+
 /// The call bar has no settings gear; the connection's bars and word are
 /// one button, and its "Verbindung" carries the call's volumes.
 #[test]

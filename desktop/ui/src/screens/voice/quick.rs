@@ -88,9 +88,11 @@ pub fn button(ui: &mut Ui, app: &mut AppCtx, response: Response, anchor: Rect, p
     }
 }
 
-/// The stream sound button's popover (`CallSound`, width 264): the call's
-/// volume and the stream's, with the stream's mute after its percentage.
-pub fn sound_button(ui: &mut Ui, response: Response, anchor: Rect, deafened: bool) {
+/// The stream sound button's popover (`CallSoundButton`, width 264): the
+/// Live sound's mute and, while the viewer hid a watched Live's floating
+/// view, the way back. The volumes are the headset arrow's
+/// ([`Panel::Output`]; GEL-515, F20).
+pub fn sound_button(ui: &mut Ui, response: Response, anchor: Rect) {
     let ctx = ui.ctx().clone();
     let id = Id::unique("gelabber-voice-sound-open");
     let mut open: bool = ctx.data(|d| d.get_temp(id)).unwrap_or(false);
@@ -107,12 +109,11 @@ pub fn sound_button(ui: &mut Ui, response: Response, anchor: Rect, deafened: boo
         .min_width(264.0)
         .show(&ctx, |ui| {
             ui.set_width(264.0 - 18.0);
-            let rect = Rect::from_min_size(
-                ui.cursor().min + vec2(6.0, 6.0),
-                vec2(264.0 - 18.0 - 12.0, 400.0),
-            );
-            let used = call_sound(ui, rect, deafened);
-            ui.allocate_exact_size(vec2(264.0 - 18.0, used.height() + 8.0), Sense::hover());
+            let width = 264.0 - 18.0 - 12.0;
+            let left = ui.cursor().min.x + 6.0;
+            ui.add_space(6.0);
+            live_sound_mute(ui, left, width);
+            ui.add_space(8.0);
             // While the viewer hid a watched Live's floating view: the way
             // back, next to that Live's sound (GEL-147).
             if super::floating::hidden(ui.ctx()).is_some() {
@@ -130,6 +131,47 @@ pub fn sound_button(ui: &mut Ui, response: Response, anchor: Rect, deafened: boo
         });
     if shown != Some(true) {
         ctx.data_mut(|d| d.insert_temp(id, false));
+    }
+}
+
+/// `Switch` "Live-Ton stummschalten" as a `.ui-choice-row--between`: the
+/// label left, the switch right, 36 high; the whole row toggles it.
+fn live_sound_mute(ui: &mut Ui, left: f32, width: f32) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let label = texts::output_mute_live_sound();
+    let mut p = prefs::get(ui.ctx());
+    let on = p.source_audio_muted;
+    let top = ui.cursor().min.y;
+    ui.allocate_exact_size(vec2(ui.available_width().max(1.0), 36.0), Sense::hover());
+    let rect = Rect::from_min_size(egui::pos2(left, top), vec2(width, 36.0));
+    let response = ui.interact(rect, Id::unique("gelabber-sound-mute"), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, on, label));
+    let block = Block::single(ui, label, text::UI, c.text);
+    block.paint(
+        ui.painter(),
+        egui::pos2(rect.left(), rect.center().y - block.height() / 2.0),
+    );
+    let at = Rect::from_min_size(
+        egui::pos2(rect.right() - 38.0, rect.center().y - 11.0),
+        vec2(38.0, 22.0),
+    );
+    let mut value = on;
+    let mut changed = controls::place(
+        ui,
+        UiBuilder::new().max_rect(at).id_salt("sound-mute-switch"),
+        |ui| ui.add(crate::widgets::Switch::new(&mut value)).changed(),
+    );
+    if response.clicked() && !changed {
+        value = !value;
+        changed = true;
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if changed {
+        p.source_audio_muted = value;
+        prefs::update(ui.ctx(), |q| *q = p);
     }
 }
 

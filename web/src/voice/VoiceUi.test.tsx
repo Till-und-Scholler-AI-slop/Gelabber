@@ -727,7 +727,7 @@ describe("active media UI", () => {
     expect(entry(menu(), "Live gehen")).not.toContain("aria-disabled");
     expect(entry(menu(), "Live gehen")).toContain("Sehen alle im Sprachkanal");
   });
-  it("keeps the volumes behind one speaker while a Live plays", () => {
+  it("adds one speaker for the Live's sound while a Live plays", () => {
     Object.assign(fixture.voice, {
       status: "joined",
       serverId: "b",
@@ -736,10 +736,10 @@ describe("active media UI", () => {
     });
     fixture.server = server;
     const quiet = renderToStaticMarkup(<VoiceSessionControls />);
-    expect(control(quiet, "Lautstärke")).toBeNull();
+    expect(control(quiet, "Live-Ton")).toBeNull();
     fixture.voice.sourceSubscriptions = { bob: { s: true } };
     const html = renderToStaticMarkup(<VoiceSessionControls />);
-    expect(control(html, "Lautstärke")).toContain('aria-haspopup="dialog"');
+    expect(control(html, "Live-Ton")).toContain('aria-haspopup="dialog"');
     // No slider across the bar: the volumes open from the speaker.
     expect(html).not.toContain('type="range"');
     expect(html).not.toContain("voice-session-mix");

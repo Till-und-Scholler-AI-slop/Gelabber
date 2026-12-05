@@ -484,7 +484,7 @@ describe("the floating view of a watched Live", () => {
     await render(<Shell shownChannel="plaudern" />);
     await userEvent.click(view().getByRole("button", { name: "Ausblenden" }));
     await userEvent.click(
-      page.getByTestId("dock").getByRole("button", { name: "Lautstärke" }),
+      page.getByTestId("dock").getByRole("button", { name: "Live-Ton" }),
     );
     await userEvent.click(
       page.getByRole("dialog").getByRole("button", { name: "Bild einblenden" }),
@@ -492,6 +492,24 @@ describe("the floating view of a watched Live", () => {
     await expect.element(view()).toBeVisible();
     // The sound's popover closed with it.
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  // GEL-515 (F20): the volumes are the headset arrow's; the stream sound
+  // keeps the Live's mute.
+  it("holds the Live's mute and no volume in the call bar's stream sound", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await userEvent.click(
+      page.getByTestId("dock").getByRole("button", { name: "Live-Ton" }),
+    );
+    const dialog = page.getByRole("dialog", { name: "Live-Ton" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.getByRole("slider").query()).toBeNull();
+    const mute = dialog.getByRole("switch", { name: "Live-Ton stummschalten" });
+    await expect.element(mute).not.toBeChecked();
+    await userEvent.click(mute);
+    expect(useMediaSettings.getState().sourceAudioMuted).toBe(true);
+    await expect.element(mute).toBeChecked();
   });
 
   it("is off for good when the voice settings say so", async () => {
@@ -502,7 +520,7 @@ describe("the floating view of a watched Live", () => {
     await expect.element(view()).not.toBeInTheDocument();
     // And nothing offers to bring it back.
     await userEvent.click(
-      page.getByTestId("dock").getByRole("button", { name: "Lautstärke" }),
+      page.getByTestId("dock").getByRole("button", { name: "Live-Ton" }),
     );
     await expect.element(page.getByRole("dialog")).toBeVisible();
     expect(
@@ -1242,9 +1260,7 @@ describe("the floating view and the notices under the top bar", () => {
       .element(page.getByText("ist live in", { exact: false }))
       .toBeVisible();
     expect(banner().top).toBe(box("header").bottom);
-    await expect
-      .poll(() => box("message-toast").top)
-      .toBe(banner().bottom + 8);
+    await expect.poll(() => box("message-toast").top).toBe(banner().bottom + 8);
   });
 
   it("lets a new message's pop-up come in under the strip on a phone without notices", async () => {

@@ -255,12 +255,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             None,
             false,
             if stream_muted { Tone::Off } else { Tone::Plain },
-            gelabber_i18n::voice_settings::quick_volume(),
-            gelabber_i18n::voice_settings::quick_volume(),
+            gelabber_i18n::voice_settings::output_live_sound(),
+            gelabber_i18n::voice_settings::output_live_sound(),
             None,
         );
         let rect = sound.rect;
-        quick::sound_button(ui, sound, rect, state.deafened);
+        quick::sound_button(ui, sound, rect);
     }
     if state.live {
         // While live: who watches, and a press lists them with "Live
@@ -500,7 +500,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
                 ui.ctx()
                     .data_mut(|d| d.insert_temp(dismissed_id(), subject));
             }
-            (None, _) => {}
+            (Some(NoticePress::Close), Notice::MicBack) | (None, _) => {}
         }
     }
 }
@@ -511,6 +511,10 @@ pub enum Notice {
     /// The open microphone delivers nothing (`SilentMicNotice`): said
     /// before anything about a Live's sound, with "Mikrofon wählen".
     SilentMic,
+    /// The microphone sends again after that notice (`MicBackNotice`): for
+    /// a few seconds in its place, at its height, with nothing to do about
+    /// it.
+    MicBack,
     /// About the own Live's sound ([`dock_notice`]).
     Sound(String),
 }
@@ -519,6 +523,7 @@ impl Notice {
     pub fn text(&self) -> &str {
         match self {
             Self::SilentMic => texts::notice_mic_silent(),
+            Self::MicBack => texts::notice_mic_back(),
             Self::Sound(text_s) => text_s,
         }
     }
@@ -528,13 +533,20 @@ impl Notice {
     fn action(&self) -> Option<&'static str> {
         match self {
             Self::SilentMic => Some(texts::notice_choose_mic()),
-            Self::Sound(_) => None,
+            Self::MicBack | Self::Sound(_) => None,
         }
     }
 
-    /// The row's least height: its highest control.
+    /// A confirmation (`.is-confirmation`): a check instead of the warning,
+    /// no "Hinweis schließen", as it goes by itself.
+    fn confirmation(&self) -> bool {
+        matches!(self, Self::MicBack)
+    }
+
+    /// The row's least height: its highest control; the confirmation keeps
+    /// the silent microphone's, so the bar does not jump twice.
     fn row(&self) -> f32 {
-        if self.action().is_some() {
+        if self.action().is_some() || self.confirmation() {
             NOTICE_ACTION
         } else {
             NOTICE_ROW
@@ -547,6 +559,9 @@ pub fn current_notice(ctx: &egui::Context, state: &CallState) -> Option<Notice> 
     // The words until put away; the microphone keeps its mark.
     if state.mic_silent && !state.mic_silent_dismissed {
         return Some(Notice::SilentMic);
+    }
+    if state.mic_back {
+        return Some(Notice::MicBack);
     }
     notice_text(ctx, state).map(Notice::Sound)
 }
@@ -605,8 +620,13 @@ fn notice_block(ui: &Ui, shown: &Notice, width: f32) -> Block {
     let action = shown
         .action()
         .map_or(0.0, |label| action_width(ui, label) + 8.0);
-    let room = width - 32.0 - 4.0 - 15.0 - 8.0 - 8.0 - NOTICE_ROW - action;
-    let (style, color) = if shown.action().is_some() {
+    let close = if shown.confirmation() {
+        0.0
+    } else {
+        8.0 + NOTICE_ROW
+    };
+    let room = width - 32.0 - 4.0 - 15.0 - 8.0 - close - action;
+    let (style, color) = if shown.action().is_some() || shown.confirmation() {
         (text::UI, c.text)
     } else {
         (text::META, c.muted)
@@ -622,8 +642,9 @@ enum NoticePress {
 }
 
 /// `.voice-session-notice`: a row of the bar under its controls, the
-/// warning icon, the words, the notice's action 12px after them if it has
-/// one, and "Hinweis schließen" at the end. The words are a status: a
+/// warning icon (a confirmation's check), the words, the notice's action
+/// 12px after them if it has one, and "Hinweis schließen" at the end (not
+/// on a confirmation). The words are a status: a
 /// screen reader says them when they come.
 fn notice(ui: &mut Ui, shown: &Notice, row: Rect) -> Option<NoticePress> {
     let ctx = ui.ctx().clone();
@@ -632,12 +653,17 @@ fn notice(ui: &mut Ui, shown: &Notice, row: Rect) -> Option<NoticePress> {
     let block = notice_block(ui, shown, row.width() + 32.0);
     let painter = ui.painter().clone();
     let mid = row.center().y;
+    let (icon, tint) = if shown.confirmation() {
+        (Icon::Check, c.online_text)
+    } else {
+        (Icon::Warning, c.warning)
+    };
     icons::paint(
         &painter,
-        Icon::Warning,
+        icon,
         pos2(row.left() + 4.0, mid - 7.5),
         15.0,
-        c.warning,
+        tint,
     );
     let tr = Rect::from_min_size(
         pos2(row.left() + 4.0 + 15.0 + 8.0, mid - block.height() / 2.0),
@@ -661,14 +687,15 @@ fn notice(ui: &mut Ui, shown: &Notice, row: Rect) -> Option<NoticePress> {
             pressed = Some(NoticePress::Action);
         }
     }
-    if ui
-        .add(
-            IconButton::new(Icon::Close, texts::dock_dismiss_notice())
-                .size(NOTICE_ROW)
-                .icon_size(14.0)
-                .at(close),
-        )
-        .clicked()
+    if !shown.confirmation()
+        && ui
+            .add(
+                IconButton::new(Icon::Close, texts::dock_dismiss_notice())
+                    .size(NOTICE_ROW)
+                    .icon_size(14.0)
+                    .at(close),
+            )
+            .clicked()
     {
         pressed = Some(NoticePress::Close);
     }
@@ -1317,8 +1344,8 @@ fn connection_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, st
                 hairline_h(ui.painter(), &theme, row.x_range(), row.bottom());
                 ui.add_space(1.0);
             }
-            // "Lautstärke": the call's volumes, as the stream sound button
-            // has them (`.connection-volume`).
+            // "Lautstärke": the call's volumes, as the headset's arrow has
+            // them (`.connection-volume`).
             ui.add_space(14.0);
             let caps = line(
                 ui,

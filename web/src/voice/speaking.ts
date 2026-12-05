@@ -365,9 +365,6 @@ export function watchSpeaking(): () => void {
       device: live ? captureDevice(live) : null,
       open: open && live !== null,
       held: after.mic === "ptt-idle",
-      missed:
-        Object.keys(users).some((user) => user !== self) ||
-        Object.keys(after.participants).length <= 1,
     });
   }
 

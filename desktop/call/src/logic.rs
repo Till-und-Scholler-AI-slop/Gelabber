@@ -760,9 +760,13 @@ impl Speaking {
 
 // ----------------------------------------------------- silent microphone
 
-/// The product rule (GEL-169, `SILENT_MIC_MS`): this long without a signal
-/// while it would be missed, and the call bar says so.
+/// The product rule (GEL-169, GEL-515, `SILENT_MIC_MS`): this long without
+/// a signal while the microphone is open, counted on the clock whoever else
+/// speaks, and the call bar says so.
 pub const SILENT_MIC: Duration = Duration::from_secs(8);
+/// How long "Mikrofon sendet wieder" shows once a signal ended the notice
+/// (`SILENT_MIC_BACK_MS`).
+pub const SILENT_MIC_BACK: Duration = Duration::from_secs(4);
 /// Below this the capture carries no signal (`SILENT_MIC_LEVEL`, as dB of
 /// full scale): a device that is switched off delivers zeros, at most its
 /// converter's last bit or an echo canceller's comfort noise (-90 dBFS and
@@ -816,10 +820,6 @@ pub struct SilentMicSample<'a> {
     /// the count waits, as it does for the time the key holds it open.
     pub held: bool,
     pub mic: crate::MicStatus,
-    /// Nobody else is in the call.
-    pub alone: bool,
-    /// Someone else speaks.
-    pub others_speak: bool,
 }
 
 impl SilentMicSample<'_> {
@@ -827,22 +827,18 @@ impl SilentMicSample<'_> {
     fn open(&self) -> bool {
         !self.muted && self.mic == crate::MicStatus::Live && self.device.is_some()
     }
-
-    /// Its silence would be missed: someone else speaks, or nobody else is
-    /// in the call.
-    fn missed(&self) -> bool {
-        self.alone || self.others_speak
-    }
 }
 
 /// What [`SilentMic`] says after a sample (web `SilentMicState`):
 /// `silent` while the microphone is known to send nothing (the mark on the
 /// call bar's microphone), `notice` while the bar also says so in words
-/// (not after "Hinweis schließen").
+/// (not after "Hinweis schließen"), `back` for [`SILENT_MIC_BACK`] after a
+/// signal ended it ("Mikrofon sendet wieder").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SilentMicState {
     pub silent: bool,
     pub notice: bool,
+    pub back: bool,
 }
 
 /// Whether the notice of a microphone that sends no sound shows, sample by
@@ -855,10 +851,11 @@ pub struct SilentMic {
     /// The last silent sample that counted, to measure the next one from.
     last: Option<Instant>,
     raised: bool,
-    /// "Hinweis schließen" on this device: the words stay away.
+    /// "Hinweis schließen" for this silent stretch: the words stay away
+    /// until a signal comes or the device changes.
     dismissed: bool,
-    /// The notice came and went on this device: it stays away.
-    done: bool,
+    /// Until when "Mikrofon sendet wieder" shows.
+    back_until: Option<Instant>,
     /// The system's default microphone by name, once it was asked for.
     default: Option<String>,
     /// When the system was last asked for it.
@@ -877,42 +874,56 @@ impl SilentMic {
             self.quiet = Duration::ZERO;
             self.last = None;
             self.raised = false;
+            self.dismissed = false;
+            self.back_until = None;
             return SilentMicState::default();
         }
         let Some(level) = sample.level_db.filter(|_| !sample.held) else {
             self.last = None;
-            return self.state();
+            return self.state(now);
         };
         if level >= SILENT_MIC_FLOOR_DB {
             self.quiet = Duration::ZERO;
             self.last = None;
             if self.raised {
+                // It sends again: said briefly, and a new silent stretch
+                // may bring the notice back.
                 self.raised = false;
-                self.done = true;
+                self.dismissed = false;
+                self.back_until = Some(now + SILENT_MIC_BACK);
             }
-            return SilentMicState::default();
+            return self.state(now);
         }
-        if self.done || self.raised {
-            return self.state();
-        }
-        if !sample.missed() {
-            // Nobody speaks: the count waits.
-            self.last = None;
-            return SilentMicState::default();
+        if self.raised {
+            return self.state(now);
         }
         if let Some(last) = self.last {
             self.quiet += now.saturating_duration_since(last).min(SILENT_MIC_MAX_STEP);
         }
         self.last = Some(now);
-        self.raised = self.quiet >= SILENT_MIC;
-        self.state()
+        if self.quiet >= SILENT_MIC {
+            self.raised = true;
+            self.back_until = None;
+        }
+        self.state(now)
     }
 
-    fn state(&self) -> SilentMicState {
-        SilentMicState {
-            silent: self.raised,
-            notice: self.raised && !self.dismissed,
+    fn state(&mut self, now: Instant) -> SilentMicState {
+        if self.raised {
+            return SilentMicState {
+                silent: true,
+                notice: !self.dismissed,
+                back: false,
+            };
         }
+        if self.back_until.is_some_and(|until| now < until) {
+            return SilentMicState {
+                back: true,
+                ..SilentMicState::default()
+            };
+        }
+        self.back_until = None;
+        SilentMicState::default()
     }
 
     /// Another device from here on. Chosen while the notice shows, the
@@ -928,8 +939,8 @@ impl SilentMic {
         };
     }
 
-    /// "Hinweis schließen": the words go for this call and device; the
-    /// mark on the microphone stays until a signal comes.
+    /// "Hinweis schließen": the words go until a signal comes or the
+    /// device changes; the mark on the microphone stays until a signal.
     pub fn dismiss(&mut self) {
         if self.raised {
             self.dismissed = true;
@@ -939,13 +950,15 @@ impl SilentMic {
     /// Whether to ask the system now which microphone is its default
     /// ([`default_input`], then [`Self::default_is`]). A capture from the
     /// system default (device "") keeps its name when the system's choice
-    /// changes, so only the listing tells. Asked once the notice came, and
-    /// from then every [`SILENT_MIC_DEFAULT_PERIOD`]: before that a new
-    /// default changes nothing, and the listing runs on libwebrtc's worker
-    /// thread, which a call otherwise leaves alone.
+    /// changes, so only the listing tells. Asked while the notice or its
+    /// mark shows, every [`SILENT_MIC_DEFAULT_PERIOD`]: a notice put away
+    /// comes back after the new default's own 8 s. Otherwise a new default
+    /// changes nothing (its silence counts on, its signal ends the notice),
+    /// and the listing runs on libwebrtc's worker thread, which a call
+    /// otherwise leaves alone.
     pub fn asks_default(&mut self, now: Instant) -> bool {
         let due = self.device.as_deref() == Some("")
-            && (self.raised || self.done)
+            && self.raised
             && self
                 .asked
                 .is_none_or(|at| now.saturating_duration_since(at) >= SILENT_MIC_DEFAULT_PERIOD);
@@ -968,7 +981,7 @@ impl SilentMic {
 }
 
 /// The microphone test (web `createSilentTestDetector`): the same rule on
-/// the test's own capture, where nobody else has to speak.
+/// the test's own capture.
 #[derive(Debug, Default)]
 pub struct SilentTestMic(SilentMic);
 
@@ -982,8 +995,6 @@ impl SilentTestMic {
             muted: false,
             held: false,
             mic: crate::MicStatus::Live,
-            alone: true,
-            others_speak: false,
         };
         self.0.note(sample, now).silent
     }
@@ -1707,8 +1718,6 @@ mod tests {
                     muted: false,
                     held: false,
                     mic: crate::MicStatus::Live,
-                    alone: true,
-                    others_speak: false,
                 },
                 state: SilentMicState::default(),
             }
@@ -1736,22 +1745,75 @@ mod tests {
         assert!(s.run(2 * SILENT_STEP), "after 8 s");
     }
 
+    /// GEL-515 (F4): the notice may come again in the same call, after a
+    /// new silent stretch of its own.
     #[test]
-    fn the_notice_goes_with_a_signal_and_stays_away_until_the_device_changes() {
+    fn the_notice_goes_with_a_signal_and_comes_back_after_a_new_silent_stretch() {
         let mut s = Silence::new();
         assert!(s.run(SILENT_MIC + SILENT_STEP));
         s.sample.level_db = ROOM;
         assert!(!s.run(SILENT_STEP), "a signal takes it away");
         s.sample.level_db = DEAD;
-        assert!(!s.run(3 * SILENT_MIC), "not again in this call");
-        // No capture to ask for its device changes nothing.
-        s.sample.device = None;
+        assert!(!s.run(SILENT_MIC - SILENT_STEP));
+        assert!(s.run(2 * SILENT_STEP), "the same device, silent again");
+        s.sample.level_db = ROOM;
         s.run(SILENT_STEP);
-        s.sample.device = Some("headset");
-        assert!(!s.run(2 * SILENT_MIC), "the same device again");
+        s.sample.level_db = DEAD;
         s.sample.device = Some("webcam");
         assert!(!s.run(SILENT_MIC - SILENT_STEP));
         assert!(s.run(2 * SILENT_STEP), "another device, also dead");
+    }
+
+    /// GEL-515 (F4): "Mikrofon sendet wieder" for a few seconds.
+    #[test]
+    fn a_signal_after_the_notice_is_said_briefly() {
+        let mut s = Silence::new();
+        s.run(SILENT_MIC + SILENT_STEP);
+        assert!(!s.state.back);
+        s.sample.level_db = ROOM;
+        s.run(SILENT_STEP);
+        assert_eq!(
+            s.state,
+            SilentMicState {
+                silent: false,
+                notice: false,
+                back: true
+            }
+        );
+        s.run(SILENT_MIC_BACK - 2 * SILENT_STEP);
+        assert!(s.state.back, "not gone before 4 s");
+        s.run(2 * SILENT_STEP);
+        assert!(!s.state.back, "gone after 4 s");
+        // Without a notice before, a signal says nothing.
+        let mut quiet = Silence::new();
+        quiet.run(SILENT_MIC - SILENT_STEP);
+        quiet.sample.level_db = ROOM;
+        quiet.run(SILENT_STEP);
+        assert!(!quiet.state.back);
+        // Muting takes it away.
+        let mut muted = Silence::new();
+        muted.run(SILENT_MIC + SILENT_STEP);
+        muted.sample.level_db = ROOM;
+        muted.run(SILENT_STEP);
+        muted.sample.muted = true;
+        muted.run(SILENT_STEP);
+        muted.sample.muted = false;
+        muted.run(SILENT_STEP);
+        assert!(!muted.state.back);
+    }
+
+    #[test]
+    fn a_new_silent_stretch_counts_while_the_signal_is_said() {
+        let mut s = Silence::new();
+        s.run(SILENT_MIC + SILENT_STEP);
+        s.sample.level_db = ROOM;
+        s.run(SILENT_STEP);
+        s.sample.level_db = DEAD;
+        assert!(!s.run(SILENT_STEP));
+        assert!(s.state.back);
+        assert!(!s.run(SILENT_MIC - 2 * SILENT_STEP));
+        assert!(!s.state.back);
+        assert!(s.run(2 * SILENT_STEP));
     }
 
     /// Design review F4: another device is no proof that it works.
@@ -1764,9 +1826,10 @@ mod tests {
         assert!(s.run(3 * SILENT_MIC));
         s.sample.level_db = ROOM;
         assert!(!s.run(SILENT_STEP));
-        // Then it is the device that came and went.
+        // Then that one falls silent too: after its own 8 s.
         s.sample.level_db = DEAD;
-        assert!(!s.run(3 * SILENT_MIC));
+        assert!(!s.run(SILENT_MIC - SILENT_STEP));
+        assert!(s.run(2 * SILENT_STEP));
     }
 
     /// Design review F28: the native microphone test says it too, after
@@ -1807,20 +1870,6 @@ mod tests {
         let mut s = Silence::new();
         s.sample.level_db = Some(-90.0);
         assert!(s.run(SILENT_MIC + SILENT_STEP));
-    }
-
-    #[test]
-    fn with_others_in_the_call_silence_counts_only_while_one_of_them_speaks() {
-        let mut s = Silence::new();
-        s.sample.alone = false;
-        s.sample.others_speak = true;
-        assert!(!s.run(SILENT_MIC / 2));
-        // Nobody speaks: the count waits, however long.
-        s.sample.others_speak = false;
-        assert!(!s.run(10 * SILENT_MIC));
-        s.sample.others_speak = true;
-        assert!(!s.run(SILENT_MIC / 2 - 2 * SILENT_STEP));
-        assert!(s.run(4 * SILENT_STEP));
     }
 
     /// Design review F6: push-to-talk counts the time its key holds the
@@ -1883,7 +1932,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dismissed_notice_stays_away_until_the_device_changes() {
+    fn a_dismissed_notice_stays_away_until_the_device_changes_or_a_signal_comes() {
         let mut s = Silence::new();
         assert!(s.run(SILENT_MIC + SILENT_STEP));
         s.mic.dismiss();
@@ -1894,7 +1943,8 @@ mod tests {
             s.state,
             SilentMicState {
                 silent: true,
-                notice: false
+                notice: false,
+                back: false
             }
         );
         // Another device starts over; the words come after its own 8 s.
@@ -1905,6 +1955,16 @@ mod tests {
         s.sample.level_db = ROOM;
         assert!(!s.run(SILENT_STEP));
         assert!(!s.state.silent);
+        // Put away, then a signal: the next silent stretch says it again.
+        s.sample.level_db = DEAD;
+        assert!(s.run(SILENT_MIC + SILENT_STEP));
+        s.mic.dismiss();
+        assert!(!s.run(SILENT_STEP));
+        s.sample.level_db = ROOM;
+        assert!(!s.run(SILENT_STEP));
+        assert!(s.state.back);
+        s.sample.level_db = DEAD;
+        assert!(s.run(SILENT_MIC + SILENT_STEP));
     }
 
     /// GEL-169: the capture from the system default keeps its name ("")
@@ -1929,15 +1989,15 @@ mod tests {
         s.mic.default_is("default: dock");
         assert!(!s.run(SILENT_MIC - SILENT_STEP), "not before 8 s");
         assert!(s.run(2 * SILENT_STEP), "the new default is silent as well");
-        // A notice that went away comes back with the next default.
-        s.sample.level_db = ROOM;
+        // A notice put away comes back with the next default, after its
+        // own 8 s.
+        s.mic.dismiss();
         assert!(!s.run(SILENT_STEP));
-        s.sample.level_db = DEAD;
-        assert!(!s.run(2 * SILENT_MIC), "the same default again");
         s.mic.default_is("default: dock");
         assert!(!s.run(2 * SILENT_MIC), "asked again, still the same");
         s.mic.default_is("default: headset");
-        assert!(s.run(SILENT_MIC + SILENT_STEP));
+        assert!(!s.run(SILENT_MIC - SILENT_STEP), "not before 8 s");
+        assert!(s.run(2 * SILENT_STEP));
     }
 
     /// The listing runs on libwebrtc's worker thread: it is asked only
@@ -1955,10 +2015,16 @@ mod tests {
         assert!(!s.mic.asks_default(s.now), "not before 5 s");
         s.now += SILENT_STEP;
         assert!(s.mic.asks_default(s.now), "5 s later");
-        // Put away or gone with a signal, the next default still counts.
+        // Put away, the next default still brings it back.
         s.mic.dismiss();
         s.now += Duration::from_secs(5);
         assert!(s.mic.asks_default(s.now));
+        // Gone with a signal, a new default changes nothing: its silence
+        // brings the notice back by itself (GEL-515).
+        s.sample.level_db = ROOM;
+        s.run(SILENT_STEP);
+        s.now += Duration::from_secs(5);
+        assert!(!s.mic.asks_default(s.now));
 
         // A chosen device has its own name: a new one is seen without.
         let mut chosen = Silence::new();

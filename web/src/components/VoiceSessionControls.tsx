@@ -18,7 +18,13 @@ import {
   type VoiceState,
 } from "../voice/session.ts";
 import { HoldToTalk, VoiceControls } from "./VoiceControls.tsx";
-import { CloseIcon, HangUpIcon, SignalIcon, WarningIcon } from "./Icons.tsx";
+import {
+  CheckIcon,
+  CloseIcon,
+  HangUpIcon,
+  SignalIcon,
+  WarningIcon,
+} from "./Icons.tsx";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { Popover } from "./ui/Popover.tsx";
@@ -68,6 +74,8 @@ export function VoiceSessionControls() {
   const pushToTalk = usePushToTalk((s) => s.active);
   // The words at the bar: until put away (the microphone keeps its mark).
   const silentMic = useSilentMic((s) => s.silent && !s.dismissed);
+  // "Mikrofon sendet wieder", for a few seconds after the notice.
+  const micBack = useSilentMic((s) => s.back);
   const touch = useMediaQuery("(pointer: coarse)");
   const visible =
     session.status === "joined" ||
@@ -117,6 +125,7 @@ export function VoiceSessionControls() {
     <CallAnnouncement
       voice={session}
       micSilent={silentMic && session.status === "joined"}
+      micBack={micBack && session.status === "joined"}
     />
   );
   if (!presence.mounted) return announcement;
@@ -196,6 +205,8 @@ export function VoiceSessionControls() {
           </div>
         ) : joined && silentMic ? (
           <SilentMicNotice />
+        ) : joined && micBack ? (
+          <MicBackNotice />
         ) : notice ? (
           <div role="status" className="voice-session-notice">
             <WarningIcon size={15} />
@@ -241,20 +252,38 @@ export function SilentMicNotice() {
   );
 }
 
+/** The microphone sends again after the notice of its silence: said for a
+ * few seconds in the notice's place (silentMic.ts), without anything to
+ * do about it. */
+export function MicBackNotice() {
+  const t = useT(texts);
+  return (
+    <div role="status" className="voice-session-notice is-confirmation">
+      <CheckIcon size={15} />
+      <span>{t("notice.micBack")}</span>
+    </div>
+  );
+}
+
 /** What changed about the call, said once to a screen reader: a region
  * that is always there, so the end of a call is heard too. The notice of a
  * silent microphone is said here as well: a status inserted together with
- * its words is often not read out. */
+ * its words is often not read out, and so is its "Mikrofon sendet
+ * wieder". */
 export function CallAnnouncement({
   voice,
   micSilent,
+  micBack = false,
 }: {
   voice: VoiceState;
   micSilent: boolean;
+  /** The microphone sends again after that notice. */
+  micBack?: boolean;
 }) {
   const t = useT(texts);
   const [seen, setSeen] = useState<CallMoment>(voice);
   const [silentSeen, setSilentSeen] = useState(micSilent);
+  const [backSeen, setBackSeen] = useState(micBack);
   const [message, setMessage] = useState("");
   if (
     seen.status !== voice.status ||
@@ -268,6 +297,10 @@ export function CallAnnouncement({
   if (silentSeen !== micSilent) {
     setSilentSeen(micSilent);
     if (micSilent) setMessage(t("notice.micSilent"));
+  }
+  if (backSeen !== micBack) {
+    setBackSeen(micBack);
+    if (micBack) setMessage(t("notice.micBack"));
   }
   return (
     <p role="status" className="sr-only">

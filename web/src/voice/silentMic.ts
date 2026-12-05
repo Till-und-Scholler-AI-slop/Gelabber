@@ -1,15 +1,20 @@
 // An open microphone that delivers nothing (the wrong device, a headset's
-// mute switch): after 8 seconds of it the call bar says so, until a signal
-// comes, once per call and device. It reads the capture before Gelabber's
-// own noise filter and input gate, so a closed gate is no silence here. What the browser does
-// to a capture comes before it: echo cancellation and automatic gain as
-// configured, and in the mode "Browserfilter" its noise suppression.
+// mute switch): after 8 seconds of it, counted on the clock, the call bar
+// says so until a signal comes, and then briefly that it sends again. A
+// new silent stretch brings the notice back. It reads the capture before
+// Gelabber's own noise filter and input gate, so a closed gate is no
+// silence here. What the browser does to a capture comes before it: echo
+// cancellation and automatic gain as configured, and in the mode
+// "Browserfilter" its noise suppression.
 
 import { create } from "zustand";
 
-/** The product rule (GEL-169): this long without a signal while it would
- * be missed, and the notice comes. */
+/** The product rule (GEL-169, GEL-515): this long without a signal while
+ * the microphone is open, whoever else speaks, and the notice comes. */
 export const SILENT_MIC_MS = 8_000;
+/** How long "Mikrofon sendet wieder" shows once a signal ended the
+ * notice. */
+export const SILENT_MIC_BACK_MS = 4_000;
 /** RMS share of full scale below which a capture carries no signal:
  * -80 dBFS. A device that is switched off delivers zeros, at most its
  * converter's last bit or an echo canceller's comfort noise (-90 dBFS and
@@ -18,7 +23,7 @@ export const SILENT_MIC_MS = 8_000;
  * or a headset's own gate push a quiet room down. */
 export const SILENT_MIC_LEVEL = 1e-4;
 /** Two samples further apart than this say nothing about the time between
- * them: a hidden tab is not polled. */
+ * them: a hidden tab is not polled, and its time is not counted. */
 const MAX_STEP_MS = 1_000;
 
 export type SilentMicSample = {
@@ -35,18 +40,19 @@ export type SilentMicSample = {
   /** Push-to-talk holds it closed right now (its key is up): the count
    * waits, as it does for the time the key holds it open. */
   held: boolean;
-  /** Its silence would be missed: someone else speaks, or nobody else is
-   * in the call. */
-  missed: boolean;
 };
 
 /** What the detector says after a sample: `silent` while the microphone
  * is known to send nothing (the mark on the call bar's microphone),
  * `notice` while the bar also says so in words (not after "Hinweis
- * schließen"). */
-export type SilentMicState = { silent: boolean; notice: boolean };
+ * schließen"), `back` for a few seconds after a signal ended it. */
+export type SilentMicState = {
+  silent: boolean;
+  notice: boolean;
+  back: boolean;
+};
 
-const QUIET: SilentMicState = { silent: false, notice: false };
+const QUIET: SilentMicState = { silent: false, notice: false, back: false };
 
 /** Whether the notice shows, sample by sample. All time comes in with the
  * samples. */
@@ -56,13 +62,18 @@ export function createSilentMicDetector() {
   /** The last silent sample that counted, to measure the next one from. */
   let last: number | null = null;
   let raised = false;
-  /** "Hinweis schließen" on this device: the words stay away. */
+  /** "Hinweis schließen" for this silent stretch: the words stay away
+   * until a signal comes or the device changes. */
   let dismissed = false;
-  /** The notice came and went on this device: it stays away. */
-  let done = false;
+  /** Until when "Mikrofon sendet wieder" shows. */
+  let backUntil: number | null = null;
 
-  function state(): SilentMicState {
-    return raised ? { silent: true, notice: !dismissed } : QUIET;
+  function state(now: number): SilentMicState {
+    if (raised) return { silent: true, notice: !dismissed, back: false };
+    if (backUntil !== null && now < backUntil)
+      return { silent: false, notice: false, back: true };
+    backUntil = null;
+    return QUIET;
   }
 
   function start(next: string | null) {
@@ -73,7 +84,7 @@ export function createSilentMicDetector() {
     quietMs = 0;
     last = null;
     dismissed = false;
-    done = false;
+    backUntil = null;
   }
 
   return {
@@ -85,35 +96,38 @@ export function createSilentMicDetector() {
         quietMs = 0;
         last = null;
         raised = false;
+        dismissed = false;
+        backUntil = null;
         return QUIET;
       }
       if (sample.level === null || sample.held) {
         last = null;
-        return state();
+        return state(sample.now);
       }
       if (sample.level >= SILENT_MIC_LEVEL) {
         quietMs = 0;
         last = null;
         if (raised) {
+          // It sends again: said briefly, and a new silent stretch may
+          // bring the notice back.
           raised = false;
-          done = true;
+          dismissed = false;
+          backUntil = sample.now + SILENT_MIC_BACK_MS;
         }
-        return QUIET;
+        return state(sample.now);
       }
-      if (done || raised) return state();
-      if (!sample.missed) {
-        // Nobody speaks: the count waits.
-        last = null;
-        return QUIET;
-      }
+      if (raised) return state(sample.now);
       if (last !== null)
         quietMs += Math.min(Math.max(sample.now - last, 0), MAX_STEP_MS);
       last = sample.now;
-      raised = quietMs >= SILENT_MIC_MS;
-      return state();
+      if (quietMs >= SILENT_MIC_MS) {
+        raised = true;
+        backUntil = null;
+      }
+      return state(sample.now);
     },
-    /** "Hinweis schließen": the words go for this call and device; the
-     * mark on the microphone stays until a signal comes. */
+    /** "Hinweis schließen": the words go until a signal comes or the
+     * device changes; the mark on the microphone stays until a signal. */
     dismiss(): void {
       if (raised) dismissed = true;
     },
@@ -126,18 +140,25 @@ export function createSilentMicDetector() {
 }
 
 /** The joined call's microphone (speaking.ts feeds it while a call runs):
- * `silent` it sends no sound, `dismissed` the notice of it was put away. */
-export const useSilentMic = create<{ silent: boolean; dismissed: boolean }>(
-  () => ({ silent: false, dismissed: false }),
-);
+ * `silent` it sends no sound, `dismissed` the notice of it was put away,
+ * `back` it sends again after the notice (said for a few seconds). */
+export const useSilentMic = create<{
+  silent: boolean;
+  dismissed: boolean;
+  back: boolean;
+}>(() => ({ silent: false, dismissed: false, back: false }));
 
 const detector = createSilentMicDetector();
 
-function publish({ silent, notice }: SilentMicState): void {
+function publish({ silent, notice, back }: SilentMicState): void {
   const dismissed = silent && !notice;
   const current = useSilentMic.getState();
-  if (current.silent !== silent || current.dismissed !== dismissed)
-    useSilentMic.setState({ silent, dismissed });
+  if (
+    current.silent !== silent ||
+    current.dismissed !== dismissed ||
+    current.back !== back
+  )
+    useSilentMic.setState({ silent, dismissed, back });
 }
 
 export function noteSilentMic(sample: SilentMicSample): void {
@@ -155,8 +176,7 @@ export function resetSilentMic(): void {
   publish(QUIET);
 }
 
-/** The microphone test: the same rule on the test's own capture, where
- * nobody else has to speak. */
+/** The microphone test: the same rule on the test's own capture. */
 export function createSilentTestDetector() {
   const inner = createSilentMicDetector();
   return (level: number, now: number): boolean =>
@@ -166,7 +186,6 @@ export function createSilentTestDetector() {
       device: "test",
       open: true,
       held: false,
-      missed: true,
     }).silent;
 }
 
