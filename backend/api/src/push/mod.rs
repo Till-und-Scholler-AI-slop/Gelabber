@@ -1244,7 +1244,8 @@ enum Place {
 }
 
 /// Where the message was written, and where a tap leads
-/// (`conversationPath` in web/src/messages/notify.ts).
+/// (`conversationPath` in web/src/messages/notify.ts): for a voice
+/// channel's chat its page with the chat open (`#chat`, GEL-511).
 async fn heading(
     state: &AppState,
     message: &Message,
@@ -1266,13 +1267,15 @@ async fn heading(
         Some((channel, kind, server)) => (channel, kind, Some(server)),
         None => (None, None, None),
     };
+    let voice = kind.as_deref() == Some("voice");
+    let fragment = if voice { "#chat" } else { "" };
     Ok((
         Place::Channel {
             channel,
-            voice: kind.as_deref() == Some("voice"),
+            voice,
             server: server_name,
         },
-        format!("/s/{server}/c/{}", message.channel_id),
+        format!("/s/{server}/c/{}{fragment}", message.channel_id),
     ))
 }
 

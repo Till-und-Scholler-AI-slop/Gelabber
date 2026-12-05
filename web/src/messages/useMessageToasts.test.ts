@@ -426,6 +426,8 @@ describe("a new message", () => {
       ["Ada · Chat in Lobby · Runde", 1],
     ]);
     expect(away.sound).toHaveBeenCalledTimes(2);
+    // A tap on it opens the chat, also through the service worker (GEL-511).
+    expect(away.notified[0].path).toBe("/s/srv/c/lobby#chat");
   });
 
   // GEL-201 design pass: where the system shows the title on one line, a

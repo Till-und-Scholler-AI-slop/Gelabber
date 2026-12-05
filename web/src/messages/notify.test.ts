@@ -189,7 +189,14 @@ describe("message toast rules", () => {
     expect(isConversationPath(dm)).toBe(true);
     // Ids are opaque: one that could change the address is escaped.
     expect(conversationPath(true, "x", "a/b?c#d")).toBe("/d/a%2Fb%3Fc%23d");
+    // A voice channel's chat: its page with the chat open (GEL-511).
+    const voiceChat = conversationPath(false, "srv-1", "v-1", true);
+    expect(voiceChat).toBe("/s/srv-1/c/v-1#chat");
+    expect(isConversationPath(voiceChat)).toBe(true);
     for (const other of [
+      "/d/dm-1#chat",
+      "/s/srv-1/c/c-1#other",
+      "/s/srv-1/c/c-1#chat#chat",
       "/",
       "/settings",
       "/s/srv-1",

@@ -108,15 +108,27 @@ export function messageSoundInFront(input: {
   );
 }
 
-/** Where a tap on a message notification leads, as the router spells it. */
+/**
+ * The fragment of a voice channel's address that opens its chat (GEL-511),
+ * as the desktop app (`path` in desktop/ui/src/screens/voice/chat.rs) and
+ * the server's push (backend/api/src/push) spell it.
+ */
+export const VOICE_CHAT_FRAGMENT = "chat";
+
+/**
+ * Where a tap on a message notification leads, as the router spells it. A
+ * message of a voice channel's chat leads to the channel's page with the
+ * chat open.
+ */
 export function conversationPath(
   dm: boolean,
   serverId: string,
   channelId: string,
+  voiceChat = false,
 ): string {
-  return dm
-    ? `/d/${encodeURIComponent(channelId)}`
-    : `/s/${encodeURIComponent(serverId)}/c/${encodeURIComponent(channelId)}`;
+  if (dm) return `/d/${encodeURIComponent(channelId)}`;
+  const page = `/s/${encodeURIComponent(serverId)}/c/${encodeURIComponent(channelId)}`;
+  return voiceChat ? `${page}#${VOICE_CHAT_FRAGMENT}` : page;
 }
 
 /**
@@ -126,7 +138,7 @@ export function conversationPath(
 export function isConversationPath(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^\/(?:d\/[^/?#]+|s\/[^/?#]+\/c\/[^/?#]+)$/.test(value)
+    /^\/(?:d\/[^/?#]+|s\/[^/?#]+\/c\/[^/?#]+(?:#chat)?)$/.test(value)
   );
 }
 

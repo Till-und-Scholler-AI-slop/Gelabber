@@ -348,6 +348,30 @@ describe("PWA notification taps", () => {
     expect(w.openWindow).toHaveBeenLastCalledWith("/d/dm-1");
   });
 
+  // GEL-511: a voice channel's chat message opens the chat, in the
+  // running app and in a new window. No other fragment is passed on.
+  it("keeps the fragment that opens a voice channel's chat", async () => {
+    const voiceChat = { path: "/s/srv/c/lounge#chat", user: "user-1" };
+    const visible = appWindow("/d/other", { visibilityState: "visible" });
+    const running = worker({ windows: [visible] });
+    await running.tap(voiceChat);
+    expect(visible.postMessage).toHaveBeenCalledExactlyOnceWith({
+      type: "gelabber:open-conversation",
+      ...voiceChat,
+    });
+    const w = worker();
+    await w.tap(voiceChat);
+    expect(w.openWindow).toHaveBeenLastCalledWith("/s/srv/c/lounge#chat");
+    for (const [path, target] of [
+      ["/s/srv/c/lounge#other", "/s/srv/c/lounge"],
+      ["/d/dm-1#chat", "/d/dm-1"],
+      ["/settings#chat", "/settings"],
+    ]) {
+      await w.tap({ path, user: "user-1" });
+      expect(w.openWindow, path).toHaveBeenLastCalledWith(target);
+    }
+  });
+
   it("never opens an address outside the app from notification data", async () => {
     for (const bad of [
       { path: "https://evil.example/d/x" },
