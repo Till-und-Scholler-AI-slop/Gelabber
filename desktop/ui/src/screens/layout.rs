@@ -34,11 +34,25 @@ pub const CHAT_MIN: f32 = 272.0;
 pub const CHAT_DEFAULT: f32 = 340.0;
 pub const CHAT_MAX: f32 = 560.0;
 /// The stage beside the chat keeps two of the room's cards in a row (two of
-/// 200 with 12 between and 28 on each side, voice/page.rs `room_content`),
-/// so the way into the call stays on screen under the free seats. A window
-/// 1280 wide with both sidebars at their defaults leaves 744: the stage at
-/// this minimum and a chat of 276.
+/// 200 with 12 between and 28 on each side, voice/page.rs `room_content`).
+/// A window 1280 wide with both sidebars at their defaults leaves 744: the
+/// stage at this minimum and a chat of 276.
 pub const STAGE_MIN: f32 = 468.0;
+/// A busy stage keeps three cards in a row (3 × 200 + 2 × 12 + 2 × 28):
+/// more than [`STAGE_BUSY_PEOPLE`] in the room, or a Live on stage (design
+/// review F24, GEL-512; voiceChatState.ts `stageMin`).
+pub const STAGE_MIN_BUSY: f32 = 680.0;
+pub const STAGE_BUSY_PEOPLE: usize = 6;
+
+/// The stage's minimum beside the chat for a room of `people` (`live`:
+/// someone in it is live).
+pub fn stage_min(people: usize, live: bool) -> f32 {
+    if live || people > STAGE_BUSY_PEOPLE {
+        STAGE_MIN_BUSY
+    } else {
+        STAGE_MIN
+    }
+}
 /// A drag this far below the minimum closes the chat.
 const CHAT_CLOSE_BELOW: f32 = CHAT_MIN - 60.0;
 
@@ -91,13 +105,14 @@ pub enum ChatLayout {
 }
 
 /// What a page `page` wide has room for (`voiceChatLayout`): stage and chat
-/// side by side while the stage keeps STAGE_MIN and the chat CHAT_MIN, else
-/// the chat alone. The chosen width gives way to the stage.
-pub fn chat_layout(page: f32, chosen: Option<f32>) -> ChatLayout {
-    if page < STAGE_MIN + CHAT_MIN {
+/// side by side while the stage keeps its minimum (`stage`, see
+/// [`stage_min`]) and the chat CHAT_MIN, else the chat alone. The chosen
+/// width gives way to the stage.
+pub fn chat_layout(page: f32, chosen: Option<f32>, stage: f32) -> ChatLayout {
+    if page < stage + CHAT_MIN {
         return ChatLayout::Panel;
     }
-    let max = CHAT_MAX.min((page - STAGE_MIN).round());
+    let max = CHAT_MAX.min((page - stage).round());
     ChatLayout::Column {
         chat: clamp_chat(chosen.unwrap_or(CHAT_DEFAULT), max),
         max,
@@ -537,7 +552,7 @@ mod tests {
         let page = 1280.0 - RAIL_WIDTH - sidebar - members;
         assert_eq!(page, 744.0);
         assert_eq!(
-            chat_layout(page, None),
+            chat_layout(page, None, STAGE_MIN),
             ChatLayout::Column {
                 chat: 276.0,
                 max: 276.0
@@ -545,21 +560,21 @@ mod tests {
         );
         // The chosen width gives way to the stage, not the stage to it.
         assert_eq!(
-            chat_layout(1200.0, Some(400.0)),
+            chat_layout(1200.0, Some(400.0), STAGE_MIN),
             ChatLayout::Column {
                 chat: 400.0,
                 max: CHAT_MAX
             }
         );
         assert_eq!(
-            chat_layout(900.0, Some(CHAT_MAX)),
+            chat_layout(900.0, Some(CHAT_MAX), STAGE_MIN),
             ChatLayout::Column {
                 chat: 432.0,
                 max: 432.0
             }
         );
         assert_eq!(
-            chat_layout(STAGE_MIN + CHAT_MIN, None),
+            chat_layout(STAGE_MIN + CHAT_MIN, None, STAGE_MIN),
             ChatLayout::Column {
                 chat: CHAT_MIN,
                 max: CHAT_MIN
@@ -567,8 +582,27 @@ mod tests {
         );
         // No room for both: the chat takes the stage's place.
         assert_eq!(
-            chat_layout(STAGE_MIN + CHAT_MIN - 1.0, None),
+            chat_layout(STAGE_MIN + CHAT_MIN - 1.0, None, STAGE_MIN),
             ChatLayout::Panel
+        );
+    }
+
+    /// Design review F24 (GEL-512), as voiceChatState.test.ts: a busy room
+    /// keeps three cards beside the chat.
+    #[test]
+    fn a_busy_stage_keeps_three_cards_beside_the_chat() {
+        assert_eq!(stage_min(0, false), STAGE_MIN);
+        assert_eq!(stage_min(6, false), STAGE_MIN);
+        assert_eq!(stage_min(7, false), STAGE_MIN_BUSY);
+        assert_eq!(stage_min(2, true), STAGE_MIN_BUSY);
+        assert_eq!(STAGE_MIN_BUSY, 3.0 * 200.0 + 2.0 * 12.0 + 2.0 * 28.0);
+        assert_eq!(chat_layout(744.0, None, STAGE_MIN_BUSY), ChatLayout::Panel);
+        assert_eq!(
+            chat_layout(STAGE_MIN_BUSY + CHAT_MIN, None, STAGE_MIN_BUSY),
+            ChatLayout::Column {
+                chat: CHAT_MIN,
+                max: CHAT_MIN
+            }
         );
     }
 

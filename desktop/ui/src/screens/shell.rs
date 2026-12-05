@@ -121,7 +121,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // the list's room keeps it from standing beside the stage (design
     // review F1): `fold` is the page's width without the list.
     let fold = match route {
-        Route::Channel(_, c)
+        Route::Channel(s, c)
             if is_voice(app, c) && !kino && blocked_route(app, &route).is_none() =>
         {
             let page = |members| {
@@ -129,7 +129,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                     .width()
             };
             let without = page(false);
-            voice::chat::foldable(ui.ctx(), page(true), without).then_some(without)
+            let stage = voice::chat::stage_min(app, s, c);
+            voice::chat::foldable(ui.ctx(), page(true), without, stage).then_some(without)
         }
         _ => None,
     };
@@ -155,7 +156,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         voice::show(&mut main, app, s, c);
         // Kino hides the chat; a new message still shows over the stage,
         // under Kino's own bar in that corner.
-        let plan = voice::chat::plan(ui.ctx(), app, c, content.width(), true, None);
+        let plan = voice::chat::plan(ui.ctx(), app, (s, c), content.width(), true, None);
         voice::chat::keys(ui, plan);
         voice::chat::preview(&mut main, app, content, 68.0, 16.0);
         call_bar(ui, app, screen, None);
@@ -415,7 +416,7 @@ fn voice_page(
     channel: Uuid,
     fold: Option<f32>,
 ) {
-    let plan = voice::chat::plan(ui.ctx(), app, channel, page.width(), false, fold);
+    let plan = voice::chat::plan(ui.ctx(), app, (server, channel), page.width(), false, fold);
     voice::chat::keys(ui, plan);
     if !plan.shown {
         let mut main = ui.new_child(UiBuilder::new().max_rect(page));

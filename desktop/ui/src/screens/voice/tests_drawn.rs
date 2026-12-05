@@ -1963,6 +1963,42 @@ fn a_free_seat_joins_as_the_button_does() {
     assert!(h.ctx.memory(|m| m.focused()).is_none());
 }
 
+/// Design review F21 (GEL-512): beside the chat the three free seats wrap;
+/// "Beitreten" comes before them and stays where it is.
+#[test]
+fn the_way_in_stays_in_place_however_the_seats_wrap() {
+    use crate::screens::voice::{page, session};
+    let kino = super::KINO;
+    let join_at = |width: f32| {
+        let room =
+            session::build(&super::state(), &CallState::default(), SERVER, kino).expect("room");
+        let (client, call) = offline();
+        let mut h = harness(client, call, move |ui, app| {
+            page::room_content(ui, app, &room, 288.0, 52.0, width);
+        });
+        h.run_steps(4);
+        let join = h
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Beitreten")
+            .rect();
+        let seats: Vec<_> = (0..3)
+            .map(|n| {
+                h.ctx
+                    .read_response(page::seat_id(kino, n))
+                    .expect("a seat")
+                    .rect
+            })
+            .collect();
+        (join, seats)
+    };
+    let (wide, seats) = join_at(744.0);
+    assert!(seats.iter().all(|s| s.top() == seats[0].top()), "one row");
+    assert!(wide.bottom() < seats[0].top());
+    // The stage at its minimum beside the chat: two rows of seats.
+    let (narrow, seats) = join_at(468.0);
+    assert!(seats[2].top() > seats[0].top(), "two rows");
+    assert_eq!(narrow, wide);
+}
+
 /// Who may not join sees no seats.
 #[test]
 fn without_the_permission_the_room_has_no_seats() {

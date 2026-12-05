@@ -21,6 +21,7 @@ import {
   CHAT_MAX,
   CHAT_MIN,
   STAGE_MIN,
+  STAGE_MIN_BUSY,
   askForVoiceChat,
   chatDragWidth,
   chatEdgeKey,
@@ -35,6 +36,7 @@ import {
   setVoiceChatWidth,
   takeVoiceChatAsk,
   useVoiceChatState,
+  stageMin,
   viewedConversation,
   voiceChatLayout,
 } from "./voiceChatState.ts";
@@ -108,6 +110,29 @@ describe("stage and chat side by side", () => {
     expect(voiceChatLayout(pageOf(390), CHAT_DEFAULT)).toEqual({
       mode: "panel",
     });
+  });
+});
+
+// Design review F24 (GEL-512): beside the chat a busy room keeps three
+// cards in a row, not two.
+describe("the stage's minimum beside the chat", () => {
+  it("is two cards for a few people and three for more or a Live", () => {
+    expect(stageMin(0, false)).toBe(STAGE_MIN);
+    expect(stageMin(6, false)).toBe(STAGE_MIN);
+    expect(stageMin(7, false)).toBe(STAGE_MIN_BUSY);
+    expect(stageMin(2, true)).toBe(STAGE_MIN_BUSY);
+    expect(STAGE_MIN_BUSY).toBe(3 * 200 + 2 * 12 + 2 * 28);
+  });
+
+  it("puts the chat in a busy stage's place where it keeps no three cards", () => {
+    const page = pageOf(1280);
+    expect(voiceChatLayout(page, CHAT_DEFAULT).mode).toBe("column");
+    expect(voiceChatLayout(page, CHAT_DEFAULT, STAGE_MIN_BUSY)).toEqual({
+      mode: "panel",
+    });
+    expect(
+      voiceChatLayout(STAGE_MIN_BUSY + CHAT_MIN, CHAT_DEFAULT, STAGE_MIN_BUSY),
+    ).toEqual({ mode: "column", chat: CHAT_MIN, max: CHAT_MIN });
   });
 });
 

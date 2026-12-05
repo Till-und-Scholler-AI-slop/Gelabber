@@ -373,6 +373,7 @@ crate::strings! {
     chat_edge_label = "Breite des Chats" | "Chat width";
     chat_preview_mentioned = "hat dich erwähnt" | "mentioned you";
     chat_preview_close = "Vorschau schließen" | "Close preview";
+    chat_preview_off = "Vorschau ausschalten" | "Turn off preview";
     watchers_title_none = "Niemand schaut zu"
         | "Nobody’s watching";
     watchers_count_label_none = "Niemand schaut zu – Liste anzeigen"

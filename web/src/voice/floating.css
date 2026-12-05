@@ -87,8 +87,8 @@
     anchor-name: --lr-top-notices;
   }
   /* A voice channel's stage keeps a new message of its closed chat in its
-     top left corner (chat.css): a view there starts under it. */
-  .app-shell .live-float-area[data-corner="top-left"] {
+     top right corner (chat.css): a view there starts under it. */
+  .app-shell .live-float-area[data-corner="top-right"] {
     top: calc(
       12px +
         max(

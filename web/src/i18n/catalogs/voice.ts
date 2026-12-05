@@ -278,6 +278,7 @@ export const voice = defineCatalog(
       "Chat öffnen: {author} hat dich erwähnt: {preview}",
     "chat.previewMentioned": "hat dich erwähnt",
     "chat.previewClose": "Vorschau schließen",
+    "chat.previewOff": "Vorschau ausschalten",
   },
   {
     percent: "{percent}%",
@@ -545,5 +546,6 @@ export const voice = defineCatalog(
       "Open chat: {author} mentioned you: {preview}",
     "chat.previewMentioned": "mentioned you",
     "chat.previewClose": "Close preview",
+    "chat.previewOff": "Turn off preview",
   },
 );

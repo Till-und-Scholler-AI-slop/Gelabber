@@ -2676,6 +2676,26 @@ video.lr-preview-media {
 .voice-chat-column.is-column .lr-composer {
   padding: 0 12px 12px;
 }
+/* The arrow back to the stage, on a phone only (design review F19): the
+   chat over the stage closes from its header's start, and its bell is in
+   the voice row's menu ("Chat-Benachrichtigungen"), so the header keeps
+   its name, the search and the members button. */
+.voice-chat-back {
+  display: none;
+}
+.voice-chat-back > svg {
+  transform: rotate(90deg);
+}
+@media (max-width: 640px) {
+  .voice-chat-column.is-panel .voice-chat-back {
+    display: inline-flex;
+    flex: none;
+    margin-left: -6px;
+  }
+  .voice-chat-column.is-panel :is(.voice-chat-close, .notify-bell) {
+    display: none;
+  }
+}
 .voice-chat-toggle {
   position: relative;
 }
@@ -2693,19 +2713,36 @@ video.lr-preview-media {
   top: 2px;
   right: 2px;
 }
-/* A new message of the closed chat, over the stage's top left corner:
-   clear of the toasts at the window's top right. */
+/* A new message of the closed chat, over the stage's top right corner,
+   under the Chat button it opens (design review F17, GEL-512). The
+   window's message toasts come in at its top right too: where they reach
+   over that corner the card starts under them (VoiceChat.tsx
+   `useBelowToasts` sets `--voice-chat-preview-push`). */
 .voice-chat-preview {
   position: absolute;
   z-index: 4;
-  top: calc(var(--lr-header-height) + 12px);
-  left: 12px;
+  top: calc(
+    var(--lr-header-height) + 12px + var(--voice-chat-preview-push, 0px)
+  );
+  right: 12px;
   width: min(calc(100% - 24px), 20rem);
 }
-/* Kino has no header, and its own bar in that corner. */
+/* Kino has no header; the picture's buttons sit in that corner. */
 html[data-kino] .voice-chat-preview {
-  top: 68px;
-  left: 16px;
+  top: calc(68px + var(--voice-chat-preview-push, 0px));
+  right: 16px;
+}
+/* "Vorschau ausschalten" on a line of its own, under the text. */
+.voice-chat-preview .ui-message-toast {
+  flex-wrap: wrap;
+  row-gap: var(--lr-space-1);
+}
+.voice-chat-preview .ui-message-toast__open {
+  flex-basis: calc(100% - 32px - var(--lr-space-3));
+}
+.voice-chat-preview .voice-chat-preview-off {
+  align-self: auto;
+  margin: 0 0 0 calc(32px + var(--lr-space-3));
 }
 @media (max-width: 1130px) and (min-width: 801px) {
   /* The members button next to it reads "Mitglieder 5" here: the chat's
