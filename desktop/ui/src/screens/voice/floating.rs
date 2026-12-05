@@ -177,13 +177,13 @@ pub fn under_message_toasts(room: Rect, corner: Corner, bottom: Option<f32>) -> 
 }
 
 /// The room of a view in `corner` clear of what else the page keeps in
-/// that corner (`floating.css`): in the top left, a voice channel's new
+/// that corner (`floating.css`): in the top right, a voice channel's new
 /// message card (`--lr-voice-chat-preview`); in a bottom corner, a
 /// settings page's "unsaved changes" bar wherever it stands, stuck to the
 /// bottom of a long form or under a short one (`--live-float-save-bar`).
 pub fn clear_of(room: Rect, corner: Corner, preview: Option<Rect>, save_bar: Option<Rect>) -> Rect {
     let mut room = room;
-    if corner == Corner::TopLeft
+    if corner == Corner::TopRight
         && let Some(card) = preview
     {
         room.min.y = room
@@ -217,7 +217,7 @@ fn claimed(ctx: &egui::Context, what: &'static str) -> Option<Rect> {
 }
 
 /// A voice channel's stage, each pass it shows a new message's card
-/// (chat.rs `preview`): a view in the top left starts under it.
+/// (chat.rs `preview`): a view in the top right starts under it.
 pub fn set_chat_preview(ctx: &egui::Context, card: Rect) {
     claim(ctx, "chat-preview", card);
 }
@@ -1018,7 +1018,7 @@ mod tests {
     }
 
     /// A voice channel's new message card moves only a view in the top
-    /// left down; the save bar moves a view in a bottom corner up, stuck
+    /// right down; the save bar moves a view in a bottom corner up, stuck
     /// or higher up under a short form (GEL-513).
     #[test]
     fn the_view_keeps_clear_of_the_chat_card_and_the_save_bar() {
@@ -1027,7 +1027,7 @@ mod tests {
         let card = Rect::from_min_size(pos2(300.0, 64.0), vec2(320.0, 72.0));
         for corner in Corner::ALL {
             let moved = clear_of(room, corner, Some(card), None);
-            if corner == Corner::TopLeft {
+            if corner == Corner::TopRight {
                 assert_eq!(moved.top(), 136.0 + 12.0);
             } else {
                 assert_eq!(moved, room, "{corner:?}");

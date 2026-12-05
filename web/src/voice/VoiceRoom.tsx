@@ -512,6 +512,51 @@ export function VoiceRoom({
     </ul>
   );
 
+  /** The way in: "Beitreten" with its toggles, the microphone test and
+   * the quick settings, after a note when the call runs elsewhere. In the
+   * room without pictures it comes before the cards, so it stays where it
+   * is however the cards wrap, beside the chat too (design review F21,
+   * GEL-512). Inside the call, the only place with pictures, it is
+   * empty. */
+  const joinRow = (
+    <>
+      {!here && allowed && elsewhere ? (
+        <p className="voice-room-muted voice-room-switch-note">
+          {voice.channelName
+            ? t("room.switchNote", { channel: voice.channelName })
+            : t("room.switchNoteUnnamed")}
+        </p>
+      ) : null}
+      {!here ? (
+        <div className="voice-room-actions">
+          {allowed ? (
+            <Button
+              variant="primary"
+              size="lg"
+              icon={<SpeakerIcon size={20} />}
+              onClick={onJoin}
+              className="voice-room-join"
+            >
+              {elsewhere ? t("room.switchHere") : t("room.join")}
+            </Button>
+          ) : (
+            <p className="voice-room-muted voice-room-denied">
+              {t("room.noPermission")}
+            </p>
+          )}
+          {allowed ? <JoinAudioToggles /> : null}
+          <IconButton
+            variant="secondary"
+            label={t("room.testMicrophone")}
+            icon={<MicIcon size={18} />}
+            onClick={() => setTestingMicrophone(roomKey)}
+          />
+          <QuickCallSettingsButton variant="secondary" />
+        </div>
+      ) : null}
+    </>
+  );
+
   const room = (
     <section
       className="voice-room"
@@ -534,6 +579,7 @@ export function VoiceRoom({
           {roomSummary(others, { here, live: othersLive })}
         </p>
       )}
+      {joinRow}
       {staged ? (
         <ul
           ref={stageRef}
@@ -674,40 +720,6 @@ export function VoiceRoom({
         </div>
       ) : occupants.length > 0 || freeSeats > 0 ? (
         cards
-      ) : null}
-      {!here && allowed && elsewhere ? (
-        <p className="voice-room-muted voice-room-switch-note">
-          {voice.channelName
-            ? t("room.switchNote", { channel: voice.channelName })
-            : t("room.switchNoteUnnamed")}
-        </p>
-      ) : null}
-      {!here ? (
-        <div className="voice-room-actions">
-          {allowed ? (
-            <Button
-              variant="primary"
-              size="lg"
-              icon={<SpeakerIcon size={20} />}
-              onClick={onJoin}
-              className="voice-room-join"
-            >
-              {elsewhere ? t("room.switchHere") : t("room.join")}
-            </Button>
-          ) : (
-            <p className="voice-room-muted voice-room-denied">
-              {t("room.noPermission")}
-            </p>
-          )}
-          {allowed ? <JoinAudioToggles /> : null}
-          <IconButton
-            variant="secondary"
-            label={t("room.testMicrophone")}
-            icon={<MicIcon size={18} />}
-            onClick={() => setTestingMicrophone(roomKey)}
-          />
-          <QuickCallSettingsButton variant="secondary" />
-        </div>
       ) : null}
       {askCompany ? (
         <div className="voice-room-invite">

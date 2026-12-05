@@ -32,10 +32,14 @@ import {
 } from "./sidebarLayout.ts";
 import { useFittedWidths } from "./sidebarWidths.ts";
 import { VoiceChatFrame } from "./VoiceChat.tsx";
+import { useMediaSettings } from "../voice/settings.ts";
+import { useVoiceRoster } from "../voice/roster.ts";
+import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import {
   CHAT_DEFAULT,
   CHAT_MIN,
   STAGE_MIN,
+  STAGE_MIN_BUSY,
   askForVoiceChat,
   setVoiceChatKino,
   useVoiceChatKinoLeave,
@@ -62,7 +66,10 @@ function Workspace({
   kino = false,
   compact = false,
   drawer = false,
+  toasts = false,
 }: {
+  /** The window's message toasts (MessageToasts.tsx), one card high. */
+  toasts?: boolean;
   members?: boolean;
   /** The member list is a drawer behind a button fixed at the window's
    * right edge, as at 1130 px or less (MemberPanel.tsx). */
@@ -97,6 +104,15 @@ function Workspace({
             overflow: "hidden",
           }}
         >
+          {narrow ? (
+            // As WorkspaceLayout.tsx: the channel drawer's button, laid
+            // over the start of the page's header on a phone.
+            <header className="workspace-mobile-topbar">
+              <button type="button" className="workspace-navigation-trigger">
+                Kanäle
+              </button>
+            </header>
+          ) : null}
           <VoiceChatFrame
             channelId="lobby"
             channelName="Lobby"
@@ -128,7 +144,8 @@ function Workspace({
                   <label className="lr-header-search ui-field-shell">
                     <input aria-label="Nachrichten durchsuchen" />
                   </label>
-                  <button type="button" className="lr-header-icon">
+                  {/* As NotificationSettingsDialog.tsx NotificationBell. */}
+                  <button type="button" className="lr-header-icon notify-bell">
                     Glocke
                   </button>
                   {actions}
@@ -158,6 +175,11 @@ function Workspace({
           ) : null}
         </main>
       </div>
+      {toasts ? (
+        <div className="gel-message-toasts">
+          <div className="ui-message-toast" style={{ height: 120 }} />
+        </div>
+      ) : null}
     </QueryClientProvider>
   );
 }
@@ -197,9 +219,13 @@ beforeEach(async () => {
   localStorage.clear();
   fixture.badges = {};
   setSidebarWidth("channels", null);
+  setSidebarWidth("members", null);
   setMemberPanelHidden(false);
   setMemberPanelChatRoom(false);
   clearMessageToasts();
+  useMediaSettings.getState().patch({ voiceChatPreview: true });
+  useVoiceRoster.setState({ byServer: {}, live: {}, watches: {} });
+  useVoice.setState({ ...IDLE_VOICE });
   useVoiceChatState.setState({
     open: false,
     width: null,
@@ -230,7 +256,7 @@ describe("the chat of a voice channel (GEL-211)", () => {
       chat().element().getBoundingClientRect().left,
     ).toBeGreaterThanOrEqual(stage.getBoundingClientRect().right);
     // The stage's minimum holds two of the room's cards in a row, so three
-    // free seats take two rows and the way into the call stays on screen.
+    // free seats take two rows.
     const [first, second, third] = [
       ...stage.querySelectorAll(".voice-room-seat"),
     ].map((seat) => seat.getBoundingClientRect());
@@ -324,6 +350,65 @@ describe("the chat of a voice channel (GEL-211)", () => {
       );
     expect(lines(toggle().element())).toBe(true);
     expect(lines(chat().element().querySelector("h2")!)).toBe(true);
+  });
+
+  // Design review F24 (GEL-512): seven people in the room, and the stage
+  // beside the chat keeps three of their cards in a row; the member list
+  // makes way for it.
+  it("keeps a busy stage three cards wide beside the chat", async () => {
+    useVoiceRoster.setState({
+      byServer: {
+        s1: Object.fromEntries(
+          [1, 2, 3, 4, 5, 6, 7].map((n) => [
+            `u${n}`,
+            { channelId: "lobby", muted: false, deafened: false },
+          ]),
+        ),
+      },
+    });
+    const screen = await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    await expect.element(memberList()).not.toBeInTheDocument();
+    const stage = stageOf(screen.container);
+    expect(widthOf(stage)).toBeGreaterThanOrEqual(STAGE_MIN_BUSY);
+    expect(widthOf(chat().element())).toBeGreaterThanOrEqual(CHAT_MIN);
+    // The room's three cards (room.css) share one row.
+    const tops = [...screen.container.querySelectorAll(".voice-room-seat")].map(
+      (seat) => seat.getBoundingClientRect().top,
+    );
+    expect(tops).toHaveLength(3);
+    expect(new Set(tops).size).toBe(1);
+  });
+
+  it("covers a stage with a Live where three cards do not fit beside it", async () => {
+    await page.viewport(1200, 800);
+    useVoiceRoster.setState({
+      byServer: {
+        s1: { u1: { channelId: "lobby", muted: false, deafened: false } },
+      },
+      live: { s1: { lobby: { u1: { s: true } } } },
+    });
+    useVoice.setState({ status: "joined", serverId: "s1", channelId: "lobby" });
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    expect(chat().element().classList.contains("is-panel")).toBe(true);
+  });
+
+  // Outside the call a Live shows no picture (VoiceRoom.tsx), only cards.
+  it("keeps the narrow stage for a Live outside the call", async () => {
+    await page.viewport(1200, 800);
+    useVoiceRoster.setState({
+      byServer: {
+        s1: { u1: { channelId: "lobby", muted: false, deafened: false } },
+      },
+      live: { s1: { lobby: { u1: { s: true } } } },
+    });
+    await render(<Workspace />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    expect(chat().element().classList.contains("is-column")).toBe(true);
   });
 
   // Design review F1: the call comes first, so the member list makes way
@@ -450,6 +535,48 @@ describe("the chat of a voice channel (GEL-211)", () => {
       .toBeVisible();
   });
 
+  // Design review F19 (GEL-512): on a phone the chat over the stage closes
+  // from its header's start, not between two other buttons, and its bell
+  // waits in the voice row's menu.
+  it("closes from the start of its header on a phone", async () => {
+    await page.viewport(390, 800);
+    await render(<Workspace narrow />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    const header = chat().element().querySelector(".lr-channel-header")!;
+    const close = page.getByRole("button", { name: "Chat schließen" });
+    await expect.element(close).toHaveFocus();
+    const title = header.querySelector("h2")!.getBoundingClientRect();
+    const back = close.element().getBoundingClientRect();
+    expect(back.right).toBeLessThanOrEqual(title.left);
+    // Clear of the channel drawer's button over the header's start.
+    const drawer = page
+      .getByRole("button", { name: "Kanäle" })
+      .element()
+      .getBoundingClientRect();
+    expect(back.left).toBeGreaterThanOrEqual(drawer.right + 4);
+    // Its arrow in its middle.
+    const arrow = close.element().querySelector("svg")!.getBoundingClientRect();
+    expect(arrow.left + arrow.width / 2).toBeCloseTo(
+      back.left + back.width / 2,
+      0,
+    );
+    // Nothing else in the header is a button between it and the title.
+    const buttons = [...header.querySelectorAll("button")].filter(
+      (button) => button.getClientRects().length > 0,
+    );
+    expect(buttons[0]).toBe(close.element());
+    expect(
+      [...header.querySelectorAll(".lr-header-icon")].filter(
+        (button) =>
+          button.getClientRects().length > 0 && button.textContent === "Glocke",
+      ),
+    ).toHaveLength(0);
+    await userEvent.click(close);
+    await expect.element(chat()).not.toBeInTheDocument();
+    await expect.element(toggle()).toHaveFocus();
+  });
+
   it("takes the stage's place in a narrow window, and gives it back", async () => {
     await page.viewport(600, 800);
     const screen = await render(<Workspace narrow />);
@@ -481,6 +608,91 @@ describe("the chat of a voice channel (GEL-211)", () => {
     await userEvent.click(preview);
     await expect.element(chat()).toBeVisible();
     await expect.element(preview).not.toBeInTheDocument();
+  });
+
+  // Design review F17 (GEL-512): under the Chat button, in the stage's top
+  // right corner, and under the window's message toasts where they show.
+  it("shows the preview under the Chat button, clear of the toasts", async () => {
+    const screen = await render(<Workspace />);
+    await expect.element(toggle()).toBeVisible();
+    showPreview("Wer kommt mit?");
+    const card = () =>
+      screen.container.querySelector(".voice-chat-preview .ui-message-toast")!;
+    await expect.poll(() => card()).toBeTruthy();
+    const stage = stageOf(screen.container).getBoundingClientRect();
+    const header = screen.container
+      .querySelector(".lr-channel-header")!
+      .getBoundingClientRect();
+    // The card slides in: where it lands is its box's.
+    const box = () =>
+      screen.container
+        .querySelector(".voice-chat-preview")!
+        .getBoundingClientRect();
+    const at = box();
+    expect(at.right).toBe(stage.right - 12);
+    expect(at.top).toBe(header.bottom + 12);
+    expect(at.right).toBeGreaterThan(
+      toggle().element().getBoundingClientRect().right,
+    );
+
+    await screen.unmount();
+    clearMessageToasts();
+
+    // The window's toasts reach over that corner: the card starts under
+    // them.
+    const again = await render(<Workspace toasts />);
+    await expect.element(toggle()).toBeVisible();
+    showPreview("Und wann?");
+    const toasts = document
+      .querySelector(".gel-message-toasts")!
+      .getBoundingClientRect();
+    await expect
+      .poll(
+        () =>
+          again.container
+            .querySelector(".voice-chat-preview")!
+            .getBoundingClientRect().top,
+      )
+      .toBe(toasts.bottom + 12);
+  });
+
+  it("moves the preview under the toasts when the stage widens under them", async () => {
+    // A member list 360 wide keeps the card's corner left of the toasts.
+    setSidebarWidth("members", 360);
+    const screen = await render(<Workspace toasts />);
+    await expect.element(toggle()).toBeVisible();
+    showPreview("Wer kommt mit?");
+    const box = () =>
+      screen.container
+        .querySelector(".voice-chat-preview")!
+        .getBoundingClientRect();
+    const toasts = document
+      .querySelector(".gel-message-toasts")!
+      .getBoundingClientRect();
+    await expect
+      .poll(() => screen.container.querySelector(".voice-chat-preview > *"))
+      .toBeTruthy();
+    expect(box().right).toBeLessThanOrEqual(toasts.left);
+    const header = screen.container
+      .querySelector(".lr-channel-header")!
+      .getBoundingClientRect();
+    expect(box().top).toBe(header.bottom + 12);
+    // The observers' first round is over: two frames.
+    for (let frame = 0; frame < 2; frame += 1)
+      await new Promise((done) => requestAnimationFrame(done));
+    // A narrower list lets the stage reach under the toasts: the card too.
+    setSidebarWidth("members", 300);
+    await expect.poll(() => box().top).toBe(toasts.bottom + 12);
+  });
+
+  it("turns the preview off from its card", async () => {
+    await render(<Workspace />);
+    await expect.element(toggle()).toBeVisible();
+    showPreview("Wer kommt mit?");
+    const off = page.getByRole("button", { name: "Vorschau ausschalten" });
+    await userEvent.click(off);
+    await expect.element(off).not.toBeInTheDocument();
+    expect(useMediaSettings.getState().voiceChatPreview).toBe(false);
   });
 
   // Design review F3: the preview holds, counts and leaves as a toast does.

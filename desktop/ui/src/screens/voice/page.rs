@@ -324,6 +324,27 @@ pub(super) fn room_content(
         y += 2.0 + block.height();
     }
 
+    // The way in comes before the cards, so it stays where it is however
+    // they wrap, beside the chat too (design review F21, GEL-512).
+    if !room.here && room.allowed && room.elsewhere {
+        y += 16.0;
+        let note = Block::wrapped(
+            ui,
+            &match room.elsewhere_name.as_deref() {
+                Some(name) => texts::room_switch_note(name),
+                None => texts::room_switch_note_unnamed().to_owned(),
+            },
+            text::META,
+            c.muted,
+            w,
+        );
+        note.paint(ui.painter(), pos2(left, y));
+        y += note.height();
+    }
+    if !room.here {
+        y += 20.0;
+        y = actions(ui, app, room, left, y);
+    }
     let free = if room.here || !room.allowed {
         0
     } else if room.occupants.is_empty() {
@@ -365,25 +386,6 @@ pub(super) fn room_content(
         }
         let rows = count.div_ceil(cols);
         y += rows as f32 * tile_h + (rows as f32 - 1.0) * 12.0;
-    }
-    if !room.here && room.allowed && room.elsewhere {
-        y += 16.0;
-        let note = Block::wrapped(
-            ui,
-            &match room.elsewhere_name.as_deref() {
-                Some(name) => texts::room_switch_note(name),
-                None => texts::room_switch_note_unnamed().to_owned(),
-            },
-            text::META,
-            c.muted,
-            w,
-        );
-        note.paint(ui.painter(), pos2(left, y));
-        y += note.height();
-    }
-    if !room.here {
-        y += 20.0;
-        y = actions(ui, app, room, left, y);
     }
     if room.others.is_empty() {
         y += 24.0;

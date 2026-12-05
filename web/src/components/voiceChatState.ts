@@ -14,11 +14,22 @@ export const CHAT_MIN = 272;
 export const CHAT_DEFAULT = 340;
 export const CHAT_MAX = 560;
 /** The stage beside the chat keeps two of the room's cards in a row (two of
- * 200 with 12 between and 28 on each side, room.css), so the way into the
- * call stays on screen under the free seats. A window 1280 wide with both
- * sidebars at their defaults leaves 744: the stage at this minimum and a
- * chat of 276. */
+ * 200 with 12 between and 28 on each side, room.css). A window 1280 wide
+ * with both sidebars at their defaults leaves 744: the stage at this
+ * minimum and a chat of 276. */
 export const STAGE_MIN = 468;
+/** A busy stage keeps three cards in a row (3 × 200 + 2 × 12 + 2 × 28):
+ * more than STAGE_BUSY_PEOPLE in the room, or a Live on stage (design
+ * review F24, GEL-512). Where the page has no room for it beside the chat,
+ * the chat folds the member list or covers the stage. */
+export const STAGE_MIN_BUSY = 680;
+export const STAGE_BUSY_PEOPLE = 6;
+
+/** The stage's minimum beside the chat for a room of `people` (`live`:
+ * someone in it is live). */
+export function stageMin(people: number, live: boolean): number {
+  return live || people > STAGE_BUSY_PEOPLE ? STAGE_MIN_BUSY : STAGE_MIN;
+}
 /** A drag this far below the minimum closes the chat. */
 const CLOSE_BELOW = CHAT_MIN - 60;
 
@@ -91,13 +102,17 @@ export type VoiceChatLayout =
 
 /**
  * What a page `page` wide has room for: stage and chat side by side while
- * the stage keeps STAGE_MIN and the chat CHAT_MIN, else the chat alone. The
- * chosen width gives way to the stage. The native app lays out the same
- * (desktop/ui/src/screens/voice/chat.rs).
+ * the stage keeps its minimum (`stage`, see `stageMin`) and the chat
+ * CHAT_MIN, else the chat alone. The chosen width gives way to the stage.
+ * The native app lays out the same (desktop/ui/src/screens/layout.rs).
  */
-export function voiceChatLayout(page: number, chosen: number): VoiceChatLayout {
-  if (page < STAGE_MIN + CHAT_MIN) return { mode: "panel" };
-  const max = Math.min(CHAT_MAX, Math.round(page - STAGE_MIN));
+export function voiceChatLayout(
+  page: number,
+  chosen: number,
+  stage: number = STAGE_MIN,
+): VoiceChatLayout {
+  if (page < stage + CHAT_MIN) return { mode: "panel" };
+  const max = Math.min(CHAT_MAX, Math.round(page - stage));
   return { mode: "column", chat: clampChatWidth(chosen, max), max };
 }
 

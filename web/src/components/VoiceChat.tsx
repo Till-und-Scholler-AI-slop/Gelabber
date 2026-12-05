@@ -7,9 +7,11 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import { useT } from "../i18n/catalog.ts";
@@ -21,8 +23,14 @@ import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { useShallow } from "zustand/react/shallow";
 import { usePresenceList } from "./ui/usePresence.ts";
 import { Avatar } from "./Avatar.tsx";
-import { ChatLinesIcon, CloseIcon, SpeakerIcon } from "./Icons.tsx";
+import {
+  ChatLinesIcon,
+  ChevronIcon,
+  CloseIcon,
+  SpeakerIcon,
+} from "./Icons.tsx";
 import { MemberPanelToggle } from "./MemberPanel.tsx";
+import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import "./ui/ui.css";
 import { useVoiceChat, type VoiceChatView } from "./useVoiceChat.ts";
@@ -102,7 +110,10 @@ export function VoiceChatFrame({
                   <VoiceChatClose view={view} />
                   <MemberPanelToggle />
                 </>,
-                <VoiceChatTitle channelName={channelName} />,
+                <>
+                  <VoiceChatBack view={view} />
+                  <VoiceChatTitle channelName={channelName} />
+                </>,
               )
             : chat(null, <VoiceChatTitle />)}
         </VoiceChatColumn>
@@ -251,6 +262,24 @@ function VoiceChatClose({ view }: { view: VoiceChatView }) {
   );
 }
 
+/** On a phone the chat over the stage closes from the start of its
+ * header, an arrow back to the stage before its name: not between the
+ * header's other buttons (design review F19, chat.css). */
+function VoiceChatBack({ view }: { view: VoiceChatView }) {
+  const t = useT(voice);
+  return (
+    <button
+      type="button"
+      className="lr-header-icon voice-chat-back"
+      aria-label={t("chat.close")}
+      title={t("chat.close")}
+      onClick={() => view.setShown(false)}
+    >
+      <ChevronIcon size={18} />
+    </button>
+  );
+}
+
 /** The chat's left edge: drag it to set the width, double-click it for the
  * default, or focus it and use the arrow keys, Home, End and Enter, as on
  * the sidebars (SidebarEdge.tsx). Dragging well under the minimum closes
@@ -333,6 +362,49 @@ const toastKey = (toast: MessageToast) => toast.id;
 /** One list for "none": the presence list compares by identity. */
 const NO_PREVIEWS: MessageToast[] = [];
 
+const PUSH = "--voice-chat-preview-push";
+
+/** Moves the preview in `box` down, while `active`, to start 12 under the
+ * window's message toasts (MessageToasts.tsx) where they reach over it
+ * (design review F17): chat.css adds `--voice-chat-preview-push` to its
+ * top. */
+function useBelowToasts(box: RefObject<HTMLElement | null>, active: boolean) {
+  const toasts = useMessageToasts((state) => state.toasts.length);
+  useLayoutEffect(() => {
+    const own = box.current;
+    if (!own) return;
+    if (!active) {
+      own.style.removeProperty(PUSH);
+      return;
+    }
+    const stack = document.querySelector<HTMLElement>(".gel-message-toasts");
+    const measure = () => {
+      const pushed = parseFloat(own.style.getPropertyValue(PUSH)) || 0;
+      const at = own.getBoundingClientRect();
+      const top = at.top - pushed;
+      const over = stack?.querySelector(".ui-message-toast")
+        ? stack.getBoundingClientRect()
+        : null;
+      const beside = !over || over.right <= at.left || over.left >= at.right;
+      const push = beside ? 0 : Math.ceil(over.bottom + 12 - top);
+      if (push > 0) own.style.setProperty(PUSH, `${push}px`);
+      else own.style.removeProperty(PUSH);
+    };
+    measure();
+    // Again when the stack changes, or the stage the card is in: a member
+    // list dragged or hidden moves its corner under the stack or out.
+    const observer = new ResizeObserver(measure);
+    if (stack) observer.observe(stack);
+    const holder = own.offsetParent ?? own.parentElement;
+    if (holder) observer.observe(holder);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [box, active, toasts]);
+}
+
 /** A new message of the closed chat, over the stage for a moment: a toast
  * of its own place (useMessageToasts.ts decides which), held while the
  * pointer or the focus is on it, counting a burst and sliding away as
@@ -361,10 +433,12 @@ function StageChatPreview({
     view.shown ? NO_PREVIEWS : previews,
     toastKey,
   );
+  const box = useRef<HTMLDivElement>(null);
+  useBelowToasts(box, entries.length > 0);
   // The live region stays mounted, as the toasts' does: one that comes
   // with its first card is often not announced (design review F14).
   return (
-    <div className="voice-chat-preview" aria-live="polite">
+    <div ref={box} className="voice-chat-preview" aria-live="polite">
       {entries.map(({ key, item: preview, state }) => {
         const who =
           preview.count > 1
@@ -424,6 +498,19 @@ function StageChatPreview({
               icon={<CloseIcon size={14} />}
               onClick={() => dismiss(preview.id)}
             />
+            {/* The switch on the card it turns off (design review F17);
+                Einstellungen › Benachrichtigungen turns it on again. */}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ui-message-toast__action voice-chat-preview-off"
+              onClick={() => {
+                dismiss(preview.id);
+                useMediaSettings.getState().patch({ voiceChatPreview: false });
+              }}
+            >
+              {t("chat.previewOff")}
+            </Button>
           </div>
         );
       })}

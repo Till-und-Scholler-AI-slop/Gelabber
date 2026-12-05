@@ -118,7 +118,7 @@ function Shell({
   /** The notices under the top bar (AppShell.tsx), before the page. */
   notices?: ReactNode;
   /** A voice channel's stage with a new message of its closed chat in its
-   * top left corner (VoiceChat.tsx). */
+   * top right corner (VoiceChat.tsx). */
   chatPreview?: boolean;
   /** A settings page with its "unsaved changes" bar (pages/settings.css):
    * stuck to the bottom of a long form, or under a short one. */
@@ -1079,14 +1079,14 @@ describe("the floating view's bar, motion and reports", () => {
     expect(still).not.toHaveBeenCalled();
   });
 
-  it("starts under a voice channel's chat preview in the top left corner", async () => {
+  it("starts under a voice channel's chat preview in the top right corner", async () => {
     watchingJonas();
-    useFloatingLive.setState({ corner: "top-left" });
+    useFloatingLive.setState({ corner: "top-right" });
     const screen = await render(<Shell shownChannel="plaudern" chatPreview />);
     await expect.element(view()).toBeVisible();
     expect(viewBox().top).toBe(box("preview").bottom + 12);
-    // The top right corner is clear of it.
-    useFloatingLive.setState({ corner: "top-right" });
+    // The top left corner is clear of it.
+    useFloatingLive.setState({ corner: "top-left" });
     await screen.rerender(<Shell shownChannel="plaudern" chatPreview />);
     await expect.poll(() => viewBox().top).toBe(box("header").bottom + 12);
   });
@@ -1100,9 +1100,7 @@ describe("the floating view's bar, motion and reports", () => {
     await expect.element(view()).toBeVisible();
     // Stuck to the bottom of a long form.
     expect(box("save-bar").bottom).toBe(box("settings").bottom - 12);
-    await expect
-      .poll(() => viewBox().bottom)
-      .toBe(box("save-bar").top - 12);
+    await expect.poll(() => viewBox().bottom).toBe(box("save-bar").top - 12);
     // Under a short form the bar stands higher up: the view keeps clear of
     // it there too, so it never covers "Speichern".
     await screen.rerender(
@@ -1111,9 +1109,7 @@ describe("the floating view's bar, motion and reports", () => {
     await expect
       .poll(() => box("save-bar").bottom)
       .toBeLessThan(box("settings").bottom - 100);
-    await expect
-      .poll(() => viewBox().bottom)
-      .toBe(box("save-bar").top - 12);
+    await expect.poll(() => viewBox().bottom).toBe(box("save-bar").top - 12);
   });
 });
 

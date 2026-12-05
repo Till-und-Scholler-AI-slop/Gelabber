@@ -10,16 +10,17 @@ use gelabber_i18n::chat as chat_texts;
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
 
+use super::session;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout::{self, ChatLayout};
 use crate::screens::shell::common::{self, line};
 // A preview counts and holds as a toast does (design review F3).
-use crate::screens::shell::overlays::message_toasts::Countdown;
+use crate::screens::shell::overlays::message_toasts::{self, Countdown};
 use crate::text::{self, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{IconButton, count_badge, eased};
+use crate::widgets::{Button, IconButton, count_badge, eased};
 
 /// The chat of the voice channel on the page, as one pass lays it out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,13 +61,32 @@ fn shown(offered: bool, kino: bool, open: bool) -> bool {
 /// beside the stage: a page `with` wide beside the list, `without` it
 /// (useVoiceChat.ts `foldable`). The open chat then folds the list away
 /// (layout.rs `set_members_chat_room`) rather than take the stage's place.
-pub fn foldable(ctx: &egui::Context, with: f32, without: f32) -> bool {
+pub fn foldable(ctx: &egui::Context, with: f32, without: f32, stage: f32) -> bool {
     let chosen = layout::sidebars(ctx).chat;
-    layout::chat_layout(with, chosen) == ChatLayout::Panel
+    layout::chat_layout(with, chosen, stage) == ChatLayout::Panel
         && matches!(
-            layout::chat_layout(without, chosen),
+            layout::chat_layout(without, chosen, stage),
             ChatLayout::Column { .. }
         )
+}
+
+/// The stage's minimum beside the chat of `channel` (`layout::stage_min`):
+/// wider while more than a few people are in the room or, inside the call
+/// (the only place a Live has a picture, page.rs), one of them is live
+/// (design review F24).
+pub fn stage_min(app: &AppCtx, server: Uuid, channel: Uuid) -> f32 {
+    let inside = app.call.with_state(session::joined) == Some((server, channel));
+    app.client.with_state(|s| {
+        let people = s.voice.get(&server).map_or(0, |room| {
+            room.values().filter(|o| o.channel_id == channel).count()
+        });
+        let live = inside
+            && s.live
+                .get(&server)
+                .and_then(|channels| channels.get(&channel))
+                .is_some_and(|users| !users.is_empty());
+        layout::stage_min(people, live)
+    })
 }
 
 /// Lays the chat of `channel` out for a page `page_width` wide and keeps
@@ -77,15 +97,16 @@ pub fn foldable(ctx: &egui::Context, with: f32, without: f32) -> bool {
 pub fn plan(
     ctx: &egui::Context,
     app: &AppCtx,
-    channel: Uuid,
+    (server, channel): (Uuid, Uuid),
     page_width: f32,
     kino: bool,
     fold: Option<f32>,
 ) -> Plan {
     leave(ctx, Some(channel));
     let chosen = layout::sidebars(ctx).chat;
-    let chat_layout = layout::chat_layout(page_width, chosen);
-    let opening = fold.map_or(chat_layout, |w| layout::chat_layout(w, chosen));
+    let stage = stage_min(app, server, channel);
+    let chat_layout = layout::chat_layout(page_width, chosen, stage);
+    let opening = fold.map_or(chat_layout, |w| layout::chat_layout(w, chosen, stage));
     let offered = app.client.with_state(|s| s.has_voice_chat(channel));
     let asked = ctx.data(|d| d.get_temp::<Uuid>(ask_id())) == Some(channel);
     if asked && offered {
@@ -377,11 +398,16 @@ fn hold_preview(ctx: &egui::Context, held: bool, now: f64) {
 }
 
 const WHO: TextStyle = text::UI.weight(600.0);
+/// "Vorschau ausschalten": a small ghost button.
+const OFF_HEIGHT: f32 = 32.0;
 
-/// Draws the preview over the top left corner of `stage`, `top` under its
-/// upper edge (`.voice-chat-preview`): the stage's header, or Kino's bar,
-/// stay clear. A click opens the chat.
-pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) {
+/// Draws the preview over the top right corner of `stage`, under the Chat
+/// button it opens (`.voice-chat-preview`, design review F17): `top` under
+/// its upper edge, clear of the stage's header or Kino's picture buttons,
+/// `right` in from its side, and under the window's message toasts where
+/// they reach over that corner. A click opens the chat; "Vorschau
+/// ausschalten" on the card turns the setting off.
+pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32) {
     let ctx = ui.ctx().clone();
     let Some(plan) = planned(&ctx).filter(|p| p.offered && !p.shown) else {
         return;
@@ -398,12 +424,19 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
     };
     let theme = Theme::of(&ctx);
     let c = theme.c;
-    let width = 320.0_f32.min(stage.width() - 2.0 * left);
-    let height = 2.0 + 24.0 + WHO.line_px() + 2.0 + 21.0;
-    let rect = Rect::from_min_size(
-        pos2(stage.left() + left, stage.top() + top),
-        Vec2::new(width, height),
-    );
+    let width = 320.0_f32.min(stage.width() - 2.0 * right);
+    // "Vorschau ausschalten" on a line of its own: 4 under the text, 32 high.
+    let height = 2.0 + 24.0 + WHO.line_px() + 2.0 + 21.0 + 4.0 + OFF_HEIGHT;
+    let left = stage.right() - right - width;
+    let mut y_top = stage.top() + top;
+    // Where the message toasts reach over that corner the card starts 12
+    // under them.
+    if let Some(bottom) = message_toasts::bottom(&ctx)
+        && message_toasts::left(ctx.content_rect()) < left + width
+    {
+        y_top = y_top.max((bottom + 12.0).ceil());
+    }
+    let rect = Rect::from_min_size(pos2(left, y_top), Vec2::new(width, height));
     super::floating::set_chat_preview(&ctx, rect);
     let card = ui.interact(rect, preview_id().with("card"), Sense::click());
     card.widget_info(|| {
@@ -465,6 +498,16 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
     }
     y += WHO.line_px() + 2.0;
     line(ui, &preview.text, text::BODY, c.muted, max).paint(&painter, pos2(x, y));
+    y += 21.0 + 4.0;
+    let off_button = Button::new(texts::chat_preview_off())
+        .ghost()
+        .small()
+        .height(OFF_HEIGHT);
+    let off_rect = Rect::from_min_size(
+        pos2(x, y),
+        Vec2::new(off_button.natural_width(ui), OFF_HEIGHT),
+    );
+    let off = ui.put(off_rect, off_button).clicked();
     let close = Rect::from_min_size(
         pos2(rect.right() - 6.0 - 28.0, rect.top() + 6.0),
         Vec2::splat(28.0),
@@ -479,6 +522,9 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, left: f32) 
         .clicked()
     {
         dismiss_preview(&ctx);
+    } else if off {
+        dismiss_preview(&ctx);
+        crate::screens::settings::prefs::update(&ctx, |p| p.voice_chat_preview = false);
     } else if card.clicked() {
         dismiss_preview(&ctx);
         set_shown(&ctx, plan, true);

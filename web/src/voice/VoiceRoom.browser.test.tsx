@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import type { ServerDetail } from "../servers/types.ts";
@@ -17,6 +17,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => () => Promise.resolve(),
 }));
 
+import "../index.css";
+import "./room.css";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 
 beforeEach(() => session.joinVoice.mockClear());
@@ -33,14 +35,16 @@ const server = (permissions: string[]) =>
     categories: [],
   }) as unknown as ServerDetail;
 
-const room = (permissions: string[]) =>
+const room = (permissions: string[], width?: number) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <VoiceRoom
-        server={server(permissions)}
-        channelId="sofa"
-        channelName="Sofa"
-      />
+      <div data-testid="page" style={{ width }}>
+        <VoiceRoom
+          server={server(permissions)}
+          channelId="sofa"
+          channelName="Sofa"
+        />
+      </div>
     </QueryClientProvider>,
   );
 
@@ -89,9 +93,21 @@ describe("free seats of a voice channel", () => {
     await expect.element(join).toBeVisible();
     expect(join.elements()).toHaveLength(1);
     expect(seats(screen.container)).not.toContain(join.element());
-    // Tab goes past the seats, which come first, to that button.
+    // Tab reaches that button, and on through the room never a seat.
     await userEvent.keyboard("{Tab}");
     expect(document.activeElement).toBe(join.element());
+    const reached: Element[] = [];
+    while (
+      document.activeElement &&
+      screen.container.contains(document.activeElement) &&
+      reached.length < 20
+    ) {
+      reached.push(document.activeElement);
+      await userEvent.keyboard("{Tab}");
+    }
+    expect(seats(screen.container).length).toBeGreaterThan(0);
+    for (const seat of seats(screen.container))
+      expect(reached).not.toContain(seat);
   });
 
   it("are not there without the permission to join", async () => {
@@ -104,5 +120,32 @@ describe("free seats of a voice channel", () => {
     expect(
       screen.getByRole("button", { name: "Beitreten" }).elements(),
     ).toEqual([]);
+  });
+});
+
+// Design review F21 (GEL-512): opening the chat beside the stage made the
+// three free seats wrap, and "Beitreten" dropped by a card. The way in
+// comes before the seats, so it stays where it is.
+describe("the way into an empty voice channel", () => {
+  it("stays in place however narrow the stage", async () => {
+    await page.viewport(1280, 800);
+    const screen = await room(["join_voice"], 744);
+    const join = screen.getByRole("button", { name: "Beitreten", exact: true });
+    await expect.element(join).toBeVisible();
+    const seat = screen.container.querySelector(".voice-room-seat")!;
+    expect(join.element().getBoundingClientRect().bottom).toBeLessThan(
+      seat.getBoundingClientRect().top,
+    );
+    const wide = join.element().getBoundingClientRect().top;
+    // The stage at its minimum beside the chat: the seats wrap.
+    screen.getByTestId("page").element().setAttribute("style", "width: 468px");
+    const rows = () =>
+      new Set(
+        [...screen.container.querySelectorAll(".voice-room-seat")].map(
+          (element) => element.getBoundingClientRect().top,
+        ),
+      ).size;
+    await expect.poll(rows).toBe(2);
+    expect(join.element().getBoundingClientRect().top).toBe(wide);
   });
 });

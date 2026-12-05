@@ -13,7 +13,7 @@ use crate::app::testkit::{
     wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
-use crate::screens::layout::{self, CHAT_MIN, STAGE_MIN};
+use crate::screens::layout::{self, CHAT_MIN, STAGE_MIN, STAGE_MIN_BUSY};
 use crate::screens::settings::prefs;
 use crate::setup::Launcher;
 
@@ -118,14 +118,19 @@ fn edge(harness: &Harness<'_, Launcher>) -> Option<egui::Rect> {
 
 /// A message of Jonas in the voice channel's chat, as the gateway sends it.
 fn message_event(n: u64, content: &str, mentions: &[&str]) -> Value {
+    message_event_in(LOUNGE, n, content, mentions)
+}
+
+/// A message of Jonas in `channel` of the stand-in's server.
+fn message_event_in(channel: &str, n: u64, content: &str, mentions: &[&str]) -> Value {
     let message = json!({
         "id": format!("00000000-0000-4000-8000-0000000003{n:02}"),
-        "channel_id": LOUNGE,
+        "channel_id": channel,
         "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
         "content": content, "created_at": chrono::Utc::now(), "edited_at": null,
         "revision": 1, "created_order": 5 + n, "mentions": mentions,
     });
-    json!({"op": "e", "t": "c", "s": HOME, "c": LOUNGE, "n": n, "ep": EPOCH,
+    json!({"op": "e", "t": "c", "s": HOME, "c": channel, "n": n, "ep": EPOCH,
            "i": message["id"], "d": message, "r": 1})
 }
 
@@ -168,8 +173,8 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
         .rect();
     assert!(composer.left() > split && composer.right() <= 1280.0 - 248.0);
     assert!(composer.width() >= CHAT_MIN - 2.0 * 16.0 - 80.0);
-    // That minimum holds two of the room's cards in a row: under the three
-    // free seats of an empty channel the way into the call is on screen.
+    // The way into the call is on screen, before the room's cards (design
+    // review F21).
     let join = harness
         .query_by_role_and_label(Role::Button, "Beitreten")
         .expect("the way into the call")
@@ -352,6 +357,68 @@ fn the_open_chat_folds_the_member_list_where_only_its_room_is_missing() {
     press_button(&mut harness);
     wait_for(&mut harness, "the stage alone", |h| !chat_open(h));
     wait_for_label(&mut harness, "Mitgliederliste ausblenden");
+}
+
+/// Design review F24 (GEL-512): seven people in the room, and the stage
+/// beside the chat keeps three of their cards in a row; at 1280 the member
+/// list makes way for it.
+#[test]
+fn a_busy_stage_keeps_three_cards_beside_the_chat() {
+    let _config = TempConfig::new("voice-chat-busy");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = open(&api);
+    let snap: Vec<Value> = (1..=7u128)
+        .map(|n| json!({"u": uuid::Uuid::from_u128(0x700 + n), "c": LOUNGE}))
+        .collect();
+    api.gateway
+        .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": snap}));
+    crate::app::testkit::wait_until(&mut harness, "seven in the room", |h| {
+        let app = h.state_mut().app().expect("app");
+        app.client().with_state(|s| {
+            s.voice_occupants(HOME.parse().unwrap(), LOUNGE.parse().unwrap())
+                .len()
+                == 7
+        })
+    });
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    // The list folds: a page of 992, the stage 680 and the chat 312.
+    let members = harness
+        .query_by_label("Mitgliederliste einblenden")
+        .expect("the folded list's button")
+        .rect();
+    assert_eq!(members.right(), 1280.0 - 992.0 + STAGE_MIN_BUSY - 12.0);
+}
+
+/// Design review F24: outside the call a Live has no picture on the stage
+/// (page.rs), only its card, so the stage keeps its usual minimum and the
+/// member list its place.
+#[test]
+fn a_live_outside_the_call_keeps_the_stage_narrow() {
+    let _config = TempConfig::new("voice-chat-live-outside");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = open(&api);
+    let ada = uuid::Uuid::from_u128(0x701);
+    let snap = json!([
+        {"u": ada, "c": LOUNGE, "s": true},
+        {"u": uuid::Uuid::from_u128(0x702), "c": LOUNGE},
+    ]);
+    api.gateway
+        .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": snap}));
+    crate::app::testkit::wait_until(&mut harness, "a Live in the room", |h| {
+        let app = h.state_mut().app().expect("app");
+        app.client()
+            .with_state(|s| s.is_live(HOME.parse().unwrap(), LOUNGE.parse().unwrap(), ada))
+    });
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    let members = harness
+        .query_by_label("Mitgliederliste ausblenden")
+        .expect("the member list beside the chat")
+        .rect();
+    assert_eq!(members.right(), 1280.0 - 248.0 - 744.0 + STAGE_MIN - 12.0);
 }
 
 /// Design review F2 and F7: where the chat takes the stage's place even
@@ -614,16 +681,18 @@ fn a_new_message_shows_over_the_stage_and_opens_the_chat() {
     *rows.lock() = json!([chat_row(1, 0)]);
     api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
     wait_for_label(&mut harness, "Chat öffnen: Jonas: Kommt noch wer?");
-    // Over the stage's top left corner, under its header: clear of the
-    // toasts at the window's top right. No toast beside it.
+    // Over the stage's top right corner, under its header and the Chat
+    // button (design review F17). No toast beside it.
     let card = harness
         .get_by_label("Chat öffnen: Jonas: Kommt noch wer?")
         .rect();
-    let page_left = 1280.0 - 248.0 - 744.0;
+    let page_right = 1280.0 - 248.0;
     assert_eq!(
-        (card.left(), card.top()),
-        (page_left + 12.0, layout::HEADER_HEIGHT + 12.0)
+        (card.right(), card.top()),
+        (page_right - 12.0, layout::HEADER_HEIGHT + 12.0)
     );
+    let chat_button = button(&harness).expect("the Chat button").rect();
+    assert!(card.right() > chat_button.right());
     assert!(
         harness
             .query_by_label_contains("Chat in Wohnzimmer")
@@ -679,6 +748,49 @@ fn a_new_message_shows_over_the_stage_and_opens_the_chat() {
             .query_by_label_contains("Chat in Wohnzimmer")
             .is_none()
     );
+}
+
+/// Design review F17 (GEL-512): with the member list folded away the
+/// window's message toasts reach over the stage's top right corner, and
+/// the card starts under them; "Vorschau ausschalten" on it turns the
+/// setting off.
+#[test]
+fn the_preview_keeps_under_the_toasts_and_turns_itself_off() {
+    let _config = TempConfig::new("voice-chat-preview-off");
+    let rows = unread(json!([chat_row(0, 0)]));
+    let api = api(&rows);
+    let mut harness = open(&api);
+    click(&mut harness, "Mitgliederliste ausblenden");
+    wait_for(&mut harness, "the chat's topic", |_| {
+        api.gateway.subscribed(HOME, Some(LOUNGE))
+    });
+    wait_until_idle(&mut harness);
+    let allgemein = crate::app::testkit::ALLGEMEIN;
+    api.gateway
+        .push(message_event_in(allgemein, 1, "Hallo zusammen", &[]));
+    wait_for(&mut harness, "the toast", |h| {
+        crate::screens::shell::overlays::message_toasts::bottom(&h.ctx).is_some()
+    });
+    *rows.lock() = json!([chat_row(1, 0)]);
+    api.gateway.push(message_event(2, "Kommt noch wer?", &[]));
+    wait_for_label(&mut harness, "Chat öffnen: Jonas: Kommt noch wer?");
+    harness.run_steps(2);
+    let toasts =
+        crate::screens::shell::overlays::message_toasts::bottom(&harness.ctx).expect("the toast");
+    let card = harness
+        .get_by_label("Chat öffnen: Jonas: Kommt noch wer?")
+        .rect();
+    assert_eq!(card.top(), (toasts + 12.0).ceil());
+    assert_eq!(card.right(), 1280.0 - 12.0);
+
+    click(&mut harness, "Vorschau ausschalten");
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label_contains("Chat öffnen: Jonas")
+            .is_none()
+    );
+    assert!(!prefs::get(&harness.ctx).voice_chat_preview);
 }
 
 /// Design review F3: the preview counts a burst and stays while the
