@@ -61,8 +61,12 @@ function Workspace({
   narrow = false,
   kino = false,
   compact = false,
+  drawer = false,
 }: {
   members?: boolean;
+  /** The member list is a drawer behind a button fixed at the window's
+   * right edge, as at 1130 px or less (MemberPanel.tsx). */
+  drawer?: boolean;
   /** As VoiceRoom.tsx: a stage header of 640 or less. */
   compact?: boolean;
   /** The stage starts in Kino. */
@@ -82,7 +86,16 @@ function Workspace({
           <nav style={{ flex: "none", width: RAIL_WIDTH + fitted.sidebar }} />
         )}
         <main
-          style={{ display: "flex", flex: 1, minWidth: 0, overflow: "hidden" }}
+          // The workspace's own class, whose rules make room for the
+          // drawer's button; its column direction is the page's own.
+          className="workspace-main"
+          style={{
+            display: "flex",
+            flex: 1,
+            flexDirection: "row",
+            minWidth: 0,
+            overflow: "hidden",
+          }}
         >
           <VoiceChatFrame
             channelId="lobby"
@@ -111,7 +124,13 @@ function Workspace({
               <>
                 <header className="lr-channel-header">
                   {title}
-                  <span className="lr-channel-header-spacer" />
+                  {/* As MessagePane.tsx: the search, the bell. */}
+                  <label className="lr-header-search ui-field-shell">
+                    <input aria-label="Nachrichten durchsuchen" />
+                  </label>
+                  <button type="button" className="lr-header-icon">
+                    Glocke
+                  </button>
                   {actions}
                 </header>
                 <p>Nachrichten</p>
@@ -123,6 +142,11 @@ function Workspace({
             )}
           />
           {kino ? <KinoStage /> : null}
+          {drawer ? (
+            <button type="button" className="member-drawer-trigger">
+              Mitglieder 5
+            </button>
+          ) : null}
           {beside ? (
             <aside
               aria-label="Mitglieder"
@@ -226,6 +250,49 @@ describe("the chat of a voice channel (GEL-211)", () => {
     await expect.poll(() => getComputedStyle(label()).display).toBe("none");
   });
 
+  // Design review F20 (GEL-512): beside the members drawer's button the
+  // narrow column keeps its word "Chat"; the search folds away first, and
+  // still opens over the title from the keys.
+  it("keeps its title beside the members drawer and folds the search first", async () => {
+    await page.viewport(1060, 800);
+    const screen = await render(<Workspace members={false} drawer />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    const column = chat().element();
+    expect(widthOf(column)).toBeLessThan(320);
+    const word = column.querySelector(".voice-chat-title > span")!;
+    expect(getComputedStyle(word).display).not.toBe("none");
+    expect(widthOf(word)).toBeGreaterThan(0);
+    const search = column.querySelector<HTMLElement>(".lr-header-search")!;
+    expect(widthOf(search)).toBe(0);
+    // Nothing in the header runs under the drawer's button.
+    const bell = column.querySelector(".lr-header-icon")!;
+    const trigger = screen.container.querySelector(".member-drawer-trigger")!;
+    expect(bell.getBoundingClientRect().right).toBeLessThanOrEqual(
+      trigger.getBoundingClientRect().left,
+    );
+    expect(word.getBoundingClientRect().right).toBeLessThanOrEqual(
+      bell.getBoundingClientRect().left,
+    );
+    // Reached from the keys, the search opens over the title.
+    search.querySelector("input")!.focus();
+    await expect.poll(() => widthOf(search)).toBeGreaterThan(34);
+    expect(getComputedStyle(word).display).toBe("none");
+  });
+
+  it("keeps the search beside the members drawer where the column has room", async () => {
+    await page.viewport(1130, 800);
+    await render(<Workspace members={false} drawer />);
+    await userEvent.click(toggle());
+    await expect.element(chat()).toBeVisible();
+    const column = chat().element();
+    expect(widthOf(column)).toBeGreaterThanOrEqual(320);
+    const search = column.querySelector(".lr-header-search")!;
+    expect(widthOf(search)).toBe(34);
+    const word = column.querySelector(".voice-chat-title > span")!;
+    expect(getComputedStyle(word).display).not.toBe("none");
+  });
+
   it("stays an icon in a compact stage header", async () => {
     await page.viewport(1000, 800);
     const screen = await render(<Workspace compact />);
@@ -238,6 +305,15 @@ describe("the chat of a voice channel (GEL-211)", () => {
     await userEvent.click(toggle());
     await expect.element(chat()).toBeVisible();
     expect(heading()).toBe("Chat");
+    // Design review F10 (GEL-512): the voice chat's own glyph, the bubble
+    // with lines, apart from the home button's and the overview's plain
+    // bubble.
+    const lines = (element: Element) =>
+      [...element.querySelectorAll("svg path")].some(
+        (path) => path.getAttribute("d") === "M8 9h8M8 13h5",
+      );
+    expect(lines(toggle().element())).toBe(true);
+    expect(lines(chat().element().querySelector("h2")!)).toBe(true);
   });
 
   // Design review F1: the call comes first, so the member list makes way

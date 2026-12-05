@@ -183,6 +183,9 @@ pub struct ListInput<'a> {
     /// Who the editor's `@…` suggestions offer, as the composer's.
     pub mentionable: &'a [Member],
     pub keywords: bool,
+    /// The rows' and the history start's inline padding (`row::PAD_X`, or
+    /// `row::PAD_X_COLUMN` in a voice chat beside the stage).
+    pub pad_x: f32,
 }
 
 /// What the list asks for once the state lock is released.
@@ -465,12 +468,14 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         actions: true,
         quick: input.quick,
         shift: input.shift,
+        pad_x: input.pad_x,
     }
 }
 
 fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     width.to_bits().hash(&mut h);
+    cx.pad_x.to_bits().hash(&mut h);
     item.continued.hash(&mut h);
     item.day.hash(&mut h);
     item.new_divider.hash(&mut h);
@@ -903,7 +908,13 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
         let mut y = y0 + top;
         if item.start {
-            paint_start(&child, &input.start, pos2(rect.left(), y), input.images);
+            paint_start(
+                &child,
+                &input.start,
+                pos2(rect.left(), y),
+                input.pad_x,
+                input.images,
+            );
             y += input.start.height();
         }
         if let Some(label) = &item.day {
@@ -1060,7 +1071,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     }
     // With older history still to come, the list is not empty.
     if items.is_empty() && !has_more {
-        paint_empty(ui, rect, &input.start, input.images);
+        paint_empty(ui, rect, &input.start, input.pad_x, input.images);
     }
 
     // The unread bar over the top of the list.
@@ -1200,10 +1211,11 @@ fn paint_skeleton(ui: &Ui, rect: Rect) {
     }
 }
 
-fn paint_start(ui: &Ui, start: &Start, at: egui::Pos2, images: &Images) {
+/// The history's start, `pad_x` in (`.lr-history-start`, as the rows).
+fn paint_start(ui: &Ui, start: &Start, at: egui::Pos2, pad_x: f32, images: &Images) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let x = at.x + 20.0;
+    let x = at.x + pad_x;
     let mut y = at.y + 24.0;
     match start {
         Start::Channel(name) | Start::VoiceChat(name) => {
@@ -1276,7 +1288,7 @@ fn paint_new(ui: &Ui, at: egui::Pos2, width: f32) {
     block.paint(ui.painter(), pos2(text_x, at.y + 6.0));
 }
 
-fn paint_empty(ui: &Ui, rect: Rect, start: &Start, images: &Images) {
+fn paint_empty(ui: &Ui, rect: Rect, start: &Start, pad_x: f32, images: &Images) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let note = Block::single(
@@ -1292,6 +1304,7 @@ fn paint_empty(ui: &Ui, rect: Rect, start: &Start, images: &Images) {
         ui,
         start,
         pos2(rect.left(), note_top - start.height()),
+        pad_x,
         images,
     );
 }

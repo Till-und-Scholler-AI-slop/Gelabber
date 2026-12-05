@@ -21,7 +21,7 @@ import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { useShallow } from "zustand/react/shallow";
 import { usePresenceList } from "./ui/usePresence.ts";
 import { Avatar } from "./Avatar.tsx";
-import { ChatIcon, CloseIcon, SpeakerIcon } from "./Icons.tsx";
+import { ChatLinesIcon, CloseIcon, SpeakerIcon } from "./Icons.tsx";
 import { MemberPanelToggle } from "./MemberPanel.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import "./ui/ui.css";
@@ -129,7 +129,7 @@ function VoiceChatToggle({
       title={view.shown ? t("chat.hide") : t("chat.show")}
       onClick={() => view.setShown(!view.shown)}
     >
-      <ChatIcon size={18} />
+      <ChatLinesIcon size={18} />
       {/* Shown where the members button beside it shows its word (F18). */}
       <span className="voice-chat-toggle-label" aria-hidden="true">
         {t("chat.title")}
@@ -212,7 +212,7 @@ export function VoiceChatTitle({ channelName }: { channelName?: string }) {
   if (channelName === undefined)
     return (
       <h2 className="voice-chat-title">
-        <ChatIcon size={18} />
+        <ChatLinesIcon size={18} />
         <span>{t("chat.title")}</span>
       </h2>
     );

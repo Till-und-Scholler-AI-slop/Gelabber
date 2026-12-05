@@ -2737,10 +2737,23 @@ html[data-kino] .voice-chat-preview {
     .lr-channel-header {
     padding-right: 156px;
   }
-  .voice-chat-column.is-column:has(~ .member-drawer-trigger)
-    .voice-chat-title
-    > span {
-    display: none;
+}
+/* The column measures itself: beside the members drawer's button it can
+   be too narrow for the title, the search and the bell. The search then
+   folds away first and keeps the word "Chat" (design review F20, GEL-512):
+   Ctrl+F and Tab still reach it, and it opens over the title as before. */
+.voice-chat-column.is-column {
+  container: voice-chat / inline-size;
+}
+@media (min-width: 801px) and (max-width: 1130px) {
+  @container voice-chat (width < 320px) {
+    .voice-chat-column:has(~ .member-drawer-trigger)
+      .lr-header-search:not(:focus-within, [data-active]) {
+      width: 0;
+      padding: 0;
+      overflow: hidden;
+      border-width: 0;
+    }
   }
 }
 @media (max-width: 800px) {

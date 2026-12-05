@@ -24,10 +24,17 @@ use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{Button, ButtonVariant};
 
+/// A row's inline padding; the chat of a voice channel beside its stage
+/// has [`PAD_X_COLUMN`] (`.voice-chat-column.is-column .lr-message-row`).
 pub const PAD_X: f32 = 20.0;
+/// The voice chat's narrow column: 16, as on the web (design review F12).
+pub const PAD_X_COLUMN: f32 = 16.0;
 const AVATAR: f32 = 36.0;
-/// Text column x: padding 20, avatar 36, gap 12.
-pub const COLUMN_X: f32 = PAD_X + AVATAR + 12.0;
+
+/// Text column x: the padding, avatar 36, gap 12.
+pub fn column_x(pad_x: f32) -> f32 {
+    pad_x + AVATAR + 12.0
+}
 
 const NAME: TextStyle = TextStyle::new(14.0, 650.0, 1.5);
 const TIME: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
@@ -145,6 +152,8 @@ pub struct RowCx<'a> {
     pub quick: &'a [String],
     /// Shift is held: my own message's bar offers "Löschen".
     pub shift: bool,
+    /// The row's inline padding: [`PAD_X`], or [`PAD_X_COLUMN`].
+    pub pad_x: f32,
 }
 
 impl RowCx<'_> {
@@ -297,7 +306,7 @@ fn system_text(msg: &Message) -> String {
 pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let column = (width - COLUMN_X - PAD_X).max(40.0);
+    let column = (width - column_x(cx.pad_x) - cx.pad_x).max(40.0);
     let msg = cx.msg;
     let mentions = Mentions {
         names: cx.names,
@@ -916,8 +925,8 @@ pub fn paint(
             c.warning,
         );
     }
-    let x = rect.left() + COLUMN_X;
-    let column = rect.width() - COLUMN_X - PAD_X;
+    let x = rect.left() + column_x(cx.pad_x);
+    let column = rect.width() - column_x(cx.pad_x) - cx.pad_x;
     let sending = matches!(cx.send, Some(SendState::Sending { .. }));
     let top = if layout.head.is_some() || layout.system.is_some() {
         rect.top() + 6.0
@@ -928,7 +937,7 @@ pub fn paint(
         icons::paint(
             ui.painter(),
             Icon::Live,
-            pos2(rect.left() + PAD_X + 11.0, top + 3.0),
+            pos2(rect.left() + cx.pad_x + 11.0, top + 3.0),
             14.0,
             c.muted,
         );
@@ -941,7 +950,7 @@ pub fn paint(
         paint_avatar(
             ui,
             cx.images,
-            Rect::from_min_size(pos2(rect.left() + PAD_X, top + 2.0), Vec2::splat(AVATAR)),
+            Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR)),
             &msg.author.name,
             msg.author.avatar_url.as_deref(),
             12.0,
@@ -1010,7 +1019,7 @@ pub fn paint(
     if let Some(gutter) = &layout.gutter
         && hovered
     {
-        let gx = rect.left() + PAD_X + AVATAR - gutter.width();
+        let gx = rect.left() + cx.pad_x + AVATAR - gutter.width();
         let grect = Rect::from_min_size(pos2(gx, top + 4.0), gutter.size());
         gutter.paint(ui.painter(), grect.min);
         let response = ui.interact(grect, id.with("gutter"), Sense::hover());
@@ -1496,6 +1505,7 @@ mod tests {
             actions: true,
             quick: &quick,
             shift: false,
+            pad_x: PAD_X,
         };
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
@@ -1570,6 +1580,7 @@ mod tests {
                 actions: true,
                 quick: &self.quick,
                 shift: false,
+                pad_x: PAD_X,
             }
         }
     }
@@ -1752,6 +1763,7 @@ mod tests {
                     actions: true,
                     quick: &[],
                     shift: false,
+                    pad_x: PAD_X,
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -1838,6 +1850,7 @@ mod tests {
                         edit_suggestions: &suggestions,
                         quick: &[],
                         shift: false,
+                        pad_x: PAD_X,
                         highlight: 0.0,
                         gif_url: None,
                         uploads: None,
@@ -2040,6 +2053,7 @@ mod tests {
                     edit_suggestions: &[],
                     quick: &[],
                     shift: false,
+                    pad_x: PAD_X,
                     highlight: 0.0,
                     gif_url: None,
                     uploads: None,

@@ -294,7 +294,13 @@ pub fn show(
         }
         Title::VoiceChat { .. } => {
             let x = rect.left() + lead + 20.0;
-            icons::paint(ui.painter(), Icon::Chat, pos2(x, mid - 9.0), 18.0, c.muted);
+            icons::paint(
+                ui.painter(),
+                Icon::ChatLines,
+                pos2(x, mid - 9.0),
+                18.0,
+                c.muted,
+            );
             out.title_right = x + 18.0;
             if !(column && wide) {
                 let block = Block::single(ui, texts::voice_chat_title(), TITLE, c.text);

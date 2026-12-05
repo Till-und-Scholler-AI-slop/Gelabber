@@ -9,8 +9,9 @@ use crate::{Locale, get};
 crate::strings! {
     alerts_title = "Nachrichten" | "Messages";
     alerts_toasts = "Popup bei neuen Nachrichten in anderen Unterhaltungen" | "Pop-up for new messages in other conversations";
-    alerts_voice_chat = "Vorschau über der Bühne bei neuen Nachrichten im Chat des Sprachkanals"
-        | "Preview over the stage for new messages in the voice channel’s chat";
+    alerts_voice_chat = "Chat-Vorschau im Sprachkanal" | "Chat preview in voice channels";
+    alerts_voice_chat_hint = "Zeigt neue Nachrichten kurz auf der Seite des Sprachkanals, solange sein Chat geschlossen ist."
+        | "Shows new messages briefly on the voice channel’s page while its chat is closed.";
     alerts_desktop = "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist"
         | "Browser notification when the tab is in the background";
     /// The desktop app's switch: its window, not a browser tab.

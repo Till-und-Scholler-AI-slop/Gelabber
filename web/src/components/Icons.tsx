@@ -94,6 +94,17 @@ export function ChatIcon(props: IconProps) {
   );
 }
 
+/** A voice channel's chat (GEL-512): the speech bubble with lines of text,
+ * apart from the plain bubble of the home button and the overview. */
+export function ChatLinesIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+      <path d="M8 9h8M8 13h5" />
+    </svg>
+  );
+}
+
 export function MicIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

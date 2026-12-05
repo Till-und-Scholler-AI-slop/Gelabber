@@ -596,6 +596,38 @@ pub(super) fn focus_link_from_actions(ctx: &egui::Context, channel: Uuid) {
     }
 }
 
+/// What a channel row could show after its name.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Marks {
+    mention: bool,
+    live: bool,
+    draft: bool,
+    lock: bool,
+}
+
+/// `trailingMarks` (channelRowMarks.ts): two marks at most, in this order
+/// (design review F25, GEL-512). The unread "@" and the Live say what
+/// happens now, a draft is the user's own, the lock never changes.
+fn trailing_marks(has: Marks) -> Marks {
+    let mut room = 2;
+    let mut take = |wanted: bool| {
+        let shown = wanted && room > 0;
+        if shown {
+            room -= 1;
+        }
+        shown
+    };
+    let mention = take(has.mention);
+    let live = take(has.live);
+    let draft = take(has.draft);
+    Marks {
+        mention,
+        live,
+        draft,
+        lock: take(has.lock),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn channel_row(
     ui: &mut Ui,
@@ -691,9 +723,17 @@ fn channel_row(
     );
     let name_left = row.left() + 10.0 + 17.0 + 10.0;
     let mut name_right = row.right() - 3.0 - 10.0;
+    // Two marks at most after the name (design review F25): the others are
+    // only read out.
+    let marks = trailing_marks(Marks {
+        mention: badge.count > 0 && chat,
+        live: live && voice,
+        draft,
+        lock: ch.limited,
+    });
     // The LIVE chip sits at the end of the link, the "@" of an unread
     // mention (a server channel counts nothing else) before it.
-    if live && voice {
+    if marks.live {
         let chip_style = text::TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
         let block = Block::single(ui, "LIVE", chip_style, c.on_live);
         let chip = Rect::from_min_max(
@@ -704,7 +744,7 @@ fn channel_row(
         paint_mid(&painter, &block, chip.left() + 5.0, chip.center().y);
         name_right = chip.left() - 10.0;
     }
-    if badge.count > 0 && chat {
+    if marks.mention {
         let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
         name_right = r.left() - 10.0;
     }
@@ -723,13 +763,33 @@ fn channel_row(
     } else {
         color
     };
-    if ch.limited {
+    if marks.lock {
         // `.channel-row-lock`: after the draft, before the badge; the hover
         // actions lie over it while they show.
         let lock = super::access::lock(ui, &painter, link_id, name_right - 14.0, row.center().y);
         name_right = lock.left() - 10.0;
+    } else if ch.limited {
+        // Not drawn, still read out (`.sr-only`).
+        let mark = ui.interact(
+            Rect::from_center_size(pos2(name_right, row.center().y), Vec2::ZERO),
+            link_id.with("lock"),
+            egui::Sense::hover(),
+        );
+        crate::widgets::announce(
+            &mark,
+            egui::Role::Image,
+            gelabber_i18n::roles::limited_label(),
+        );
     }
-    if draft {
+    if draft && !marks.draft {
+        let mark = ui.interact(
+            Rect::from_center_size(pos2(name_right, row.center().y), Vec2::ZERO),
+            link_id.with("draft"),
+            egui::Sense::hover(),
+        );
+        crate::widgets::announce(&mark, egui::Role::Label, shell::channel_draft());
+    }
+    if marks.draft {
         // `.channel-row-draft`: the pencil titled "Entwurf" before the badge.
         let pencil = Rect::from_min_size(
             pos2(name_right - 13.0, row.center().y - 6.5),
@@ -1307,6 +1367,45 @@ mod tests {
     use super::*;
     use crate::app::testkit::click_role;
 
+    /// Design review F25 (GEL-512): two marks at most after the name, the
+    /// mention and the Live first, as channelRowMarks.test.ts.
+    #[test]
+    fn a_row_shows_two_marks_after_its_name_at_most() {
+        let all = Marks {
+            mention: true,
+            live: true,
+            draft: true,
+            lock: true,
+        };
+        assert_eq!(
+            trailing_marks(all),
+            Marks {
+                mention: true,
+                live: true,
+                ..Marks::default()
+            }
+        );
+        let quiet = Marks {
+            live: true,
+            draft: true,
+            lock: true,
+            ..Marks::default()
+        };
+        assert_eq!(
+            trailing_marks(quiet),
+            Marks {
+                live: true,
+                draft: true,
+                ..Marks::default()
+            }
+        );
+        let locked = Marks {
+            lock: true,
+            ..Marks::default()
+        };
+        assert_eq!(trailing_marks(locked), locked);
+    }
+
     /// Design review F6: a muted text channel is dimmed, a muted voice
     /// channel is not.
     #[test]
@@ -1768,7 +1867,7 @@ mod tests {
             // The menu is there for the notifications of the channel's chat
             // (GEL-211), without the join.
             click(&mut h, MORE);
-            wait_for_label(&mut h, "Chat stummschalten");
+            wait_for_label(&mut h, "Chat-Benachrichtigungen");
             assert!(h.query_by_label("Beitreten").is_none());
             h.key_press(egui::Key::Escape);
             h.run_steps(3);

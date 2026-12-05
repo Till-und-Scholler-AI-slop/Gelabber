@@ -105,6 +105,9 @@ impl ComposerState {
     }
 }
 
+/// The space under the composer's field (`.lr-composer`'s 14).
+pub const BOTTOM: f32 = 14.0;
+
 pub struct ComposerInput<'a> {
     pub channel: Uuid,
     /// `#allgemein` / `@Jonas` for the placeholder.
@@ -112,6 +115,10 @@ pub struct ComposerInput<'a> {
     /// A voice channel's chat: its column is narrow, so the hint says only
     /// "Nachricht"; the accessible name keeps the channel (GEL-512).
     pub voice: bool,
+    /// The space under the field: [`BOTTOM`], or 12 in a voice chat beside
+    /// its stage, whose sides are 12 too (`.voice-chat-column.is-column
+    /// .lr-composer`: `0 12 12`; the caller widens the pane by 4 a side).
+    pub bottom: f32,
     pub can_send: bool,
     pub can_send_files: bool,
     pub gifs: bool,
@@ -250,7 +257,7 @@ pub fn height(
     width: f32,
 ) -> f32 {
     if !input.can_send {
-        return 14.0 + 43.5;
+        return input.bottom + 43.5;
     }
     let mut field = 2.0 + ROW_PAD + draft_height(ctx, state, input, width);
     if dropping(ctx, input) {
@@ -263,7 +270,7 @@ pub fn height(
         field += 10.0 + chips_height(state.chip_rows);
     }
     field += mentions::list_height(suggestions_for(state, input).len());
-    let mut h = field + 14.0;
+    let mut h = field + input.bottom;
     if input.unsent > 0 {
         h += 8.0 + 30.0;
     }
@@ -430,7 +437,7 @@ pub fn show(
     if !input.can_send {
         let r = Rect::from_min_max(
             pos2(area.left() + 16.0, area.top()),
-            pos2(area.right() - 16.0, area.bottom() - 14.0),
+            pos2(area.right() - 16.0, area.bottom() - input.bottom),
         );
         ui.painter().rect_filled(r, corner(7.0), c.panel);
         crate::toasts::set_anchor(ui.ctx(), r);
@@ -505,7 +512,7 @@ pub fn show(
     let file_h = file_error_height(ui.ctx(), state, pane.width());
     let field = Rect::from_min_max(
         pos2(left, y),
-        pos2(right, area.bottom() - 14.0 - status_h - file_h),
+        pos2(right, area.bottom() - input.bottom - status_h - file_h),
     );
     let drop_target = dropping(ui.ctx(), input);
     let edit_id = edit_id(input.channel);
@@ -1278,6 +1285,7 @@ mod tests {
                     channel: Uuid::nil(),
                     placeholder: "#allgemein".into(),
                     voice: false,
+                    bottom: BOTTOM,
                     can_send: true,
                     can_send_files,
                     gifs: false,
@@ -1506,6 +1514,7 @@ mod tests {
                     channel: Uuid::nil(),
                     placeholder: "#allgemein".into(),
                     voice: false,
+                    bottom: BOTTOM,
                     can_send: true,
                     can_send_files: true,
                     gifs: false,
@@ -1720,6 +1729,7 @@ mod tests {
             channel: Uuid::nil(),
             placeholder: "#allgemein".into(),
             voice: false,
+            bottom: BOTTOM,
             can_send: true,
             can_send_files: true,
             gifs: false,

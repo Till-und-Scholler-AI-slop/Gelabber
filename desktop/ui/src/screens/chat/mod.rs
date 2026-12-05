@@ -635,6 +635,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         top = r.bottom();
     }
 
+    // The voice chat's narrow column beside the stage has the web's insets
+    // there (design review F12): rows 16 in, the composer 12 from its sides
+    // and its bottom.
+    let column = conv.voice_chat == Some(true);
+    // The composer's field is 16 in from its pane: a pane 4 wider on each
+    // side (clipped to the column) puts it 12 in.
+    let composer_inset = if column { -4.0 } else { 0.0 };
     // Composer height first: the list gives way to it.
     let composer_input = ComposerInput {
         channel,
@@ -645,6 +652,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             format!("{}{}", conv.mention, conv.title)
         },
         voice: conv.voice_chat.is_some(),
+        bottom: if column { 12.0 } else { composer::BOTTOM },
         can_send: conv.can_send,
         can_send_files: conv.can_send_files,
         gifs,
@@ -680,7 +688,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let composer_h = if incoming.is_some() || conv.closed.is_some() {
         crate::screens::shell::friends::BAR_HEIGHT
     } else {
-        composer::height(ui.ctx(), composer_state, &composer_input, page.width()) + note_h
+        composer::height(
+            ui.ctx(),
+            composer_state,
+            &composer_input,
+            page.width() - 2.0 * composer_inset,
+        ) + note_h
     };
     // `.lr-toast-space` between the typing bar and the composer.
     let toasts = crate::toasts::space(ui.ctx());
@@ -694,6 +707,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         vec2(page.width(), TYPING_BAR),
     );
 
+    let pad_x = if column {
+        row::PAD_X_COLUMN
+    } else {
+        row::PAD_X
+    };
     // The list, or the search hits over it.
     let now = client.http().server_now();
     let pane_state = chat.panes.entry(channel).or_default();
@@ -741,6 +759,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             shift: false,
             mentionable: &conv.mentionable,
             keywords: conv.server.is_some() && conv.can_everyone,
+            pad_x,
         };
         let view = chat.contexts.get_mut(&channel).expect("context state");
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
@@ -791,6 +810,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             shift,
             mentionable: &conv.mentionable,
             keywords: conv.server.is_some() && conv.can_everyone,
+            pad_x,
         };
         list_actions = pane::show(ui, list_rect, &input, pane_state);
     }
@@ -832,7 +852,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                     pos2(composer_rect.left() + 16.0, composer_rect.top() + 4.0),
                 );
             }
-            composer::show(ui, composer_rect, composer_state, &composer_input)
+            composer::show(
+                ui,
+                composer_rect.shrink2(vec2(composer_inset, 0.0)),
+                composer_state,
+                &composer_input,
+            )
         }
     };
     // `.lr-message-pane.is-drop-target`: a dashed accent outline 6px inside.

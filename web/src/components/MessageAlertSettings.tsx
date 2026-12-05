@@ -41,6 +41,7 @@ export function MessageAlertSettings() {
         id="voice-chat-preview"
         className="settings-row"
         label={t("alerts.voiceChat")}
+        description={t("alerts.voiceChatHint")}
         checked={settings.voiceChatPreview}
         onChange={(event) =>
           settings.patch({ voiceChatPreview: event.target.checked })
