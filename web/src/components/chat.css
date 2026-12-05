@@ -2687,10 +2687,10 @@ video.lr-preview-media {
   transform: rotate(90deg);
 }
 @media (max-width: 640px) {
+  /* After the channel drawer's button over the header's start (its 52). */
   .voice-chat-column.is-panel .voice-chat-back {
-    display: inline-flex;
+    display: grid;
     flex: none;
-    margin-left: -6px;
   }
   .voice-chat-column.is-panel :is(.voice-chat-close, .notify-bell) {
     display: none;

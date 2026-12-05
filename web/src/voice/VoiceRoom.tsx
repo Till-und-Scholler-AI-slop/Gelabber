@@ -516,7 +516,8 @@ export function VoiceRoom({
    * the quick settings, after a note when the call runs elsewhere. In the
    * room without pictures it comes before the cards, so it stays where it
    * is however the cards wrap, beside the chat too (design review F21,
-   * GEL-512); a stage keeps it under its pictures. */
+   * GEL-512). Inside the call, the only place with pictures, it is
+   * empty. */
   const joinRow = (
     <>
       {!here && allowed && elsewhere ? (
@@ -578,7 +579,7 @@ export function VoiceRoom({
           {roomSummary(others, { here, live: othersLive })}
         </p>
       )}
-      {staged ? null : joinRow}
+      {joinRow}
       {staged ? (
         <ul
           ref={stageRef}
@@ -720,7 +721,6 @@ export function VoiceRoom({
       ) : occupants.length > 0 || freeSeats > 0 ? (
         cards
       ) : null}
-      {staged ? joinRow : null}
       {askCompany ? (
         <div className="voice-room-invite">
           <p>{t("room.askCompany")}</p>

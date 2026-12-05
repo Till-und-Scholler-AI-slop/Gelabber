@@ -10,12 +10,13 @@ use gelabber_i18n::chat as chat_texts;
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
 
+use super::session;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout::{self, ChatLayout};
 use crate::screens::shell::common::{self, line};
 // A preview counts and holds as a toast does (design review F3).
-use crate::screens::shell::overlays::message_toasts::Countdown;
+use crate::screens::shell::overlays::message_toasts::{self, Countdown};
 use crate::text::{self, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -70,13 +71,21 @@ pub fn foldable(ctx: &egui::Context, with: f32, without: f32, stage: f32) -> boo
 }
 
 /// The stage's minimum beside the chat of `channel` (`layout::stage_min`):
-/// wider while more than a few people are in the room or one of them is
-/// live (design review F24).
+/// wider while more than a few people are in the room or, inside the call
+/// (the only place a Live has a picture, page.rs), one of them is live
+/// (design review F24).
 pub fn stage_min(app: &AppCtx, server: Uuid, channel: Uuid) -> f32 {
+    let inside = app.call.with_state(session::joined) == Some((server, channel));
     app.client.with_state(|s| {
-        let people = s.voice_occupants(server, channel);
-        let live = people.iter().any(|(u, _)| s.is_live(server, channel, *u));
-        layout::stage_min(people.len(), live)
+        let people = s.voice.get(&server).map_or(0, |room| {
+            room.values().filter(|o| o.channel_id == channel).count()
+        });
+        let live = inside
+            && s.live
+                .get(&server)
+                .and_then(|channels| channels.get(&channel))
+                .is_some_and(|users| !users.is_empty());
+        layout::stage_min(people, live)
     })
 }
 
@@ -420,12 +429,10 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32)
     let height = 2.0 + 24.0 + WHO.line_px() + 2.0 + 21.0 + 4.0 + OFF_HEIGHT;
     let left = stage.right() - right - width;
     let mut y_top = stage.top() + top;
-    // The message toasts (message_toasts.rs: right 16, 352 wide) reach over
-    // that corner: the card starts 12 under them.
-    let window = ctx.content_rect();
-    let toasts_left = window.right() - 16.0 - 352.0;
-    if let Some(bottom) = crate::screens::shell::overlays::message_toasts::bottom(&ctx)
-        && toasts_left < left + width
+    // Where the message toasts reach over that corner the card starts 12
+    // under them.
+    if let Some(bottom) = message_toasts::bottom(&ctx)
+        && message_toasts::left(ctx.content_rect()) < left + width
     {
         y_top = y_top.max((bottom + 12.0).ceil());
     }

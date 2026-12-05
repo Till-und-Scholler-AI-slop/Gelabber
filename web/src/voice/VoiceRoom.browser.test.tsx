@@ -93,9 +93,21 @@ describe("free seats of a voice channel", () => {
     await expect.element(join).toBeVisible();
     expect(join.elements()).toHaveLength(1);
     expect(seats(screen.container)).not.toContain(join.element());
-    // Tab reaches that button; the seats are not in its way.
+    // Tab reaches that button, and on through the room never a seat.
     await userEvent.keyboard("{Tab}");
     expect(document.activeElement).toBe(join.element());
+    const reached: Element[] = [];
+    while (
+      document.activeElement &&
+      screen.container.contains(document.activeElement) &&
+      reached.length < 20
+    ) {
+      reached.push(document.activeElement);
+      await userEvent.keyboard("{Tab}");
+    }
+    expect(seats(screen.container).length).toBeGreaterThan(0);
+    for (const seat of seats(screen.container))
+      expect(reached).not.toContain(seat);
   });
 
   it("are not there without the permission to join", async () => {

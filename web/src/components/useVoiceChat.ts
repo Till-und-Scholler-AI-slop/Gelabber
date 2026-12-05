@@ -23,6 +23,7 @@ import {
   type VoiceChatLayout,
 } from "./voiceChatState.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
+import { useVoice } from "../voice/voiceStore.ts";
 
 /** Which mount of a covering chat holds the history entry. */
 let covers = 0;
@@ -48,7 +49,12 @@ export function useVoiceChat(
   // Where only the member list's room lets the chat stand beside the
   // stage, the open chat folds the list away (memberPanelState.ts), rather
   // than take the stage's place; the list's button shows it again.
-  // A busy room keeps a wider stage (design review F24).
+  // A busy room keeps a wider stage (design review F24): many people, or
+  // a Live on it, which only the call shows (VoiceRoom.tsx, "Pictures
+  // only inside").
+  const inside = useVoice(
+    (state) => state.status === "joined" && state.channelId === channelId,
+  );
   const stage = useVoiceRoster((state) => {
     let people = 0;
     let live = false;
@@ -56,10 +62,10 @@ export function useVoiceChat(
       for (const flags of Object.values(room))
         if (flags.channelId === channelId) people += 1;
     for (const channels of Object.values(state.live)) {
-      const here = channels[channelId];
-      if (here && Object.keys(here).length > 0) live = true;
+      const there = channels[channelId];
+      if (there && Object.keys(there).length > 0) live = true;
     }
-    return stageMin(people, live);
+    return stageMin(people, inside && live);
   });
   const widths = usePageWidths();
   const foldable =

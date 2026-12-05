@@ -578,6 +578,16 @@ pub(crate) fn set_bottom(ctx: &egui::Context, bottom: Option<f32>) {
     ctx.data_mut(|d| d.insert_temp(bottom_id(), bottom));
 }
 
+/// The stack's width at most, and its gap to the window's right edge.
+const WIDTH: f32 = 352.0;
+const RIGHT: f32 = 16.0;
+
+/// The stack's left edge in a window `screen` wide; the voice chat's
+/// preview starts under the stack where it reaches over it.
+pub fn left(screen: Rect) -> f32 {
+    screen.right() - RIGHT - WIDTH.min(screen.width() - 2.0 * RIGHT)
+}
+
 /// Paints the stack: top 64, right 16, 352 wide, newest at the bottom.
 pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if toasts.items.is_empty() {
@@ -590,8 +600,8 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     let theme = Theme::of(&ctx);
     let c = theme.c;
     let screen = ctx.content_rect();
-    let width = 352.0_f32.min(screen.width() - 32.0);
-    let right = screen.right() - 16.0;
+    let width = WIDTH.min(screen.width() - 2.0 * RIGHT);
+    let right = screen.right() - RIGHT;
     let mut closed = None;
     let mut opened = None;
     let mut watched = None;

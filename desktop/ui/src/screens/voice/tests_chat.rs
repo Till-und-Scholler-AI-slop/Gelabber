@@ -391,6 +391,36 @@ fn a_busy_stage_keeps_three_cards_beside_the_chat() {
     assert_eq!(members.right(), 1280.0 - 992.0 + STAGE_MIN_BUSY - 12.0);
 }
 
+/// Design review F24: outside the call a Live has no picture on the stage
+/// (page.rs), only its card, so the stage keeps its usual minimum and the
+/// member list its place.
+#[test]
+fn a_live_outside_the_call_keeps_the_stage_narrow() {
+    let _config = TempConfig::new("voice-chat-live-outside");
+    let api = api(&unread(json!([chat_row(0, 0)])));
+    let mut harness = open(&api);
+    let ada = uuid::Uuid::from_u128(0x701);
+    let snap = json!([
+        {"u": ada, "c": LOUNGE, "s": true},
+        {"u": uuid::Uuid::from_u128(0x702), "c": LOUNGE},
+    ]);
+    api.gateway
+        .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": snap}));
+    crate::app::testkit::wait_until(&mut harness, "a Live in the room", |h| {
+        let app = h.state_mut().app().expect("app");
+        app.client()
+            .with_state(|s| s.is_live(HOME.parse().unwrap(), LOUNGE.parse().unwrap(), ada))
+    });
+    press_button(&mut harness);
+    wait_for(&mut harness, "the chat", chat_open);
+    wait_until_idle(&mut harness);
+    let members = harness
+        .query_by_label("Mitgliederliste ausblenden")
+        .expect("the member list beside the chat")
+        .rect();
+    assert_eq!(members.right(), 1280.0 - 248.0 - 744.0 + STAGE_MIN - 12.0);
+}
+
 /// Design review F2 and F7: where the chat takes the stage's place even
 /// without the member list, it names the channel and keeps the list's
 /// button.

@@ -391,8 +391,12 @@ function useBelowToasts(box: RefObject<HTMLElement | null>, active: boolean) {
       else own.style.removeProperty(PUSH);
     };
     measure();
+    // Again when the stack changes, or the stage the card is in: a member
+    // list dragged or hidden moves its corner under the stack or out.
     const observer = new ResizeObserver(measure);
     if (stack) observer.observe(stack);
+    const holder = own.offsetParent ?? own.parentElement;
+    if (holder) observer.observe(holder);
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
