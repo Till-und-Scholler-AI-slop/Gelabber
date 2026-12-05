@@ -520,11 +520,11 @@ fn the_overview_counts_an_unread_voice_chat_and_opens_it() {
     let mut harness = launcher(&api, &format!("/s/{HOME}"));
     // The card's name, right of the rail and the channel list, not the
     // server's tile or the voice channel's row of the same name.
-    let card = |h: &H| {
+    fn card(h: &Harness<'_, Launcher>) -> Option<egui::accesskit::NodeId> {
         h.query_all_by_role_and_label(Role::Link, "Wohnzimmer")
             .find(|n| n.rect().left() > 1280.0 - 248.0 - 744.0)
             .map(id_of)
-    };
+    }
     wait_for(&mut harness, "the voice chat's card", |h| card(h).is_some());
     wait_for_label(&mut harness, "Wer kommt heute?");
     wait_for_label(&mut harness, "Antworten in Wohnzimmer");
