@@ -9,7 +9,7 @@ const publicPages = defineCatalog(
   "public",
   {
     "meta.landingTitle":
-      "Gelabber – Voice, Chat und Live-Bildschirme für deine Gruppe",
+      "Gelabber: Voice, Chat und Live-Bildschirme für deine Gruppe",
     "meta.pageTitle": "{page} – Gelabber",
     "meta.legalDescription": "{page} dieser Gelabber-Instanz.",
 
