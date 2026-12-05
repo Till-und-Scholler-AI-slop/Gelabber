@@ -363,6 +363,7 @@ export function createMessageNotices(
             { userId, generation },
             {
               author: message.author.name,
+              dm,
               mentioned,
               label,
               preview,

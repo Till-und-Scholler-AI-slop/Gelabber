@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import { CloseIcon, WarningIcon } from "./Icons.tsx";
 import { restoreFocus } from "./modalClose.ts";
@@ -18,11 +18,23 @@ const toastKey = (toast: Toast) => toast.id;
  * appears together with its first message is not announced by most screen
  * readers. Notices are polite, errors interrupt.
  */
-export function Toasts() {
-  return <ToastRegions toasts={useToasts((state) => state.toasts)} />;
+export function Toasts({ children }: { children?: ReactNode }) {
+  return (
+    <ToastRegions toasts={useToasts((state) => state.toasts)}>
+      {children}
+    </ToastRegions>
+  );
 }
 
-export function ToastRegions({ toasts }: { toasts: Toast[] }) {
+/** `children` sit under the toasts, nearest the composer: on a phone the
+ * offer to turn notifications on (AppShell.tsx, GEL-514). */
+export function ToastRegions({
+  toasts,
+  children,
+}: {
+  toasts: Toast[];
+  children?: ReactNode;
+}) {
   // A dismissed or expired toast fades out before it goes.
   const { entries, ref } = usePresenceList(toasts, toastKey);
   const cards = (tone: Toast["tone"]) =>
@@ -46,6 +58,7 @@ export function ToastRegions({ toasts }: { toasts: Toast[] }) {
       <div role="alert" className="gel-toasts__region">
         {cards("error")}
       </div>
+      {children}
     </div>
   );
 }
@@ -65,7 +78,10 @@ function useToastSpace(stack: RefObject<HTMLDivElement | null>) {
       let top = Infinity;
       let bottom = -Infinity;
       // Layout boxes: a card's rise and fade (translate, scale) do not count.
-      for (const card of element.querySelectorAll<HTMLElement>(".ui-toast")) {
+      // The offer to turn notifications on, where it sits here, counts too.
+      for (const card of element.querySelectorAll<HTMLElement>(
+        ".ui-toast, .gel-offer",
+      )) {
         top = Math.min(top, card.offsetTop);
         bottom = Math.max(bottom, card.offsetTop + card.offsetHeight);
       }
