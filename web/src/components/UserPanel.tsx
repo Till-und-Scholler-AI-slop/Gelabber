@@ -23,6 +23,12 @@ import {
   type OwnPresence,
 } from "../presence/mode.ts";
 import { moveInAccount } from "./accountKeys.ts";
+import {
+  closeAccountMenu,
+  toggleAccountMenu,
+  useAccountMenu,
+  useAccountPanel,
+} from "./accountMenu.ts";
 import { GearIcon } from "./Icons.tsx";
 import { logOut } from "./logout.ts";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
@@ -54,7 +60,10 @@ export function UserPanel({ contextId }: { contextId?: string }) {
   const mode = usePresenceMode((state) => modeAt(state));
   const presence = ownShown(mode, reported);
   const profileButton = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  // Shared, not this panel's own: it stays open when a loaded sidebar's
+  // panel takes this one's place (accountMenu.ts).
+  const open = useAccountMenu((state) => state.open);
+  useAccountPanel();
   const feedbackStatus = useFeedbackStatus().data;
   const feedback = feedbackStatus?.enabled === true;
   const unread = feedback && feedbackStatus.unread > 0;
@@ -69,7 +78,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
           className="user-panel-profile"
           aria-haspopup="dialog"
           aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
+          onClick={toggleAccountMenu}
         >
           {/* The subtitle names the presence; the avatar adds nothing to the
               button's name, which starts with the person's name. */}
@@ -97,7 +106,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
         </button>
         <Popover
           open={open}
-          onClose={() => setOpen(false)}
+          onClose={closeAccountMenu}
           anchor={profileButton}
           label={t("userPanel.accountLabel")}
           placement="top-start"
@@ -108,11 +117,11 @@ export function UserPanel({ contextId }: { contextId?: string }) {
             <AccountMenu
               feedback={feedback}
               unread={unread}
-              onDone={() => setOpen(false)}
+              onDone={closeAccountMenu}
               onFeedback={() => {
                 // The popover closes first, and the avatar holds the focus,
                 // so the dialog hands it back there when it closes.
-                setOpen(false);
+                closeAccountMenu();
                 profileButton.current?.focus({ preventScroll: true });
                 openFeedbackDialog();
               }}
