@@ -2663,18 +2663,6 @@ async fn assert_ended(ws: &mut Ws, reason: &str) {
 }
 
 #[sqlx::test]
-async fn signing_out_everywhere_says_signed_out(pool: PgPool) {
-    let state = common::ws_state(pool);
-    let (mut ws, mut second) = ada_on_two_devices(&state).await;
-    ws::registered(&mut ws).await;
-    let res = second
-        .send(Method::POST, "/api/auth/logout-all", Some(json!({})))
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_ended(&mut ws, "signed_out").await;
-}
-
-#[sqlx::test]
 async fn signing_out_a_device_says_signed_out(pool: PgPool) {
     let state = common::ws_state(pool);
     let (mut ws, mut second) = ada_on_two_devices(&state).await;

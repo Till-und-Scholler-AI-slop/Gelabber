@@ -40,7 +40,6 @@ const NAME: TextStyle = TextStyle::new(14.0, 650.0, 1.5);
 const TIME: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
 const GUTTER: TextStyle = TextStyle::new(10.5, 400.0, 18.0 / 10.5);
 const REPLY: TextStyle = TextStyle::new(12.5, 400.0, 1.6);
-const SYSTEM: TextStyle = TextStyle::new(13.5, 400.0, 1.5);
 const STATUS: TextStyle = TextStyle::new(12.0, 400.0, 1.4);
 const FAILURE: TextStyle = TextStyle::new(13.0, 400.0, 1.35);
 const EDIT: TextStyle = TextStyle::new(14.5, 400.0, 1.5);
@@ -161,10 +160,6 @@ impl RowCx<'_> {
         self.send.is_some()
     }
 
-    fn system(&self) -> bool {
-        self.msg.system.is_some()
-    }
-
     fn name_of(&self, user: Uuid) -> Option<String> {
         self.names.get(&user.to_string()).cloned()
     }
@@ -225,7 +220,6 @@ pub struct RowLayout {
     pub height: f32,
     head: Option<Head>,
     gutter: Option<Block>,
-    system: Option<Block>,
     content: Option<(f32, Laid)>,
     gif: Option<(f32, Vec2)>,
     media: Option<(f32, Media)>,
@@ -286,22 +280,6 @@ pub fn readable_mentions(text: &str, names: &HashMap<String, String>) -> String 
     out
 }
 
-/// An old Live notice from a v0.14 server (`SystemMessage` in `client/src/models.rs`);
-/// remove in v0.16.
-fn system_text(msg: &Message) -> String {
-    match &msg.system {
-        Some(s) if s.kind == "live_started" => {
-            let voice = s
-                .params
-                .get("voice_name")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
-            texts::system_live_started(&msg.author.name, voice)
-        }
-        _ => texts::system_unknown(&msg.author.name),
-    }
-}
-
 /// Lays out the row for a pane `width` wide.
 pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let theme = Theme::of(ui.ctx());
@@ -318,7 +296,6 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         height: 0.0,
         head: None,
         gutter: None,
-        system: None,
         content: None,
         gif: None,
         media: None,
@@ -329,25 +306,6 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         edit: None,
     };
     let when = time::format_when(msg.created_at, cx.now);
-    if cx.system() {
-        let text = format!("{} ", system_text(msg));
-        let mut job = crate::text::job(&text, SYSTEM, c.muted, Some(column));
-        job.append(&when, 0.0, {
-            let mut f = TIME.format(c.muted);
-            f.line_height = Some(SYSTEM.line_px());
-            f
-        });
-        let block = Block::new(ui, job, SYSTEM);
-        let mut stack = Stack {
-            y: 0.0,
-            pending: 0.0,
-        };
-        stack.add(0.0, block.height(), 0.0);
-        out.system = Some(block);
-        add_extras(ui, cx, &mut out, &mut stack, column);
-        out.height = 6.0 + stack.end() + 4.0;
-        return out;
-    }
     let mut stack = Stack {
         y: 0.0,
         pending: 0.0,
@@ -685,8 +643,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     }
     let editing = cx.edit.is_some();
     let can_react = cx.can_send && !cx.pending() && !editing;
-    let show_edit =
-        cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.gif.is_none() && !cx.system();
+    let show_edit = cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.gif.is_none();
     let show_delete = cx.can_delete && !cx.pending() && !editing;
     let has_menu = !cx.pending()
         && !editing
@@ -763,11 +720,7 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
         Some(send) => send.status().to_owned(),
         None => time::format_when(cx.msg.created_at, cx.now),
     };
-    let who = if cx.system() {
-        system_text(cx.msg)
-    } else {
-        cx.msg.author.name.clone()
-    };
+    let who = cx.msg.author.name.clone();
     let text = layout
         .content
         .as_ref()
@@ -928,24 +881,11 @@ pub fn paint(
     let x = rect.left() + column_x(cx.pad_x);
     let column = rect.width() - column_x(cx.pad_x) - cx.pad_x;
     let sending = matches!(cx.send, Some(SendState::Sending { .. }));
-    let top = if layout.head.is_some() || layout.system.is_some() {
+    let top = if layout.head.is_some() {
         rect.top() + 6.0
     } else {
         rect.top() + 1.0
     };
-    if let Some(system) = &layout.system {
-        icons::paint(
-            ui.painter(),
-            Icon::Live,
-            pos2(rect.left() + cx.pad_x + 11.0, top + 3.0),
-            14.0,
-            c.muted,
-        );
-        let at = pos2(x, top);
-        let response = system.select(ui, id.with("system"), at);
-        system.paint_selectable(ui, &response, at);
-        crate::text::join(&mut text, response);
-    }
     if let Some(head) = &layout.head {
         paint_avatar(
             ui,
