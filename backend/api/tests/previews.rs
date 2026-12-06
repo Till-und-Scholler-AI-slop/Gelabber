@@ -37,6 +37,55 @@ fn png() -> Vec<u8> {
     bytes
 }
 
+/// A GIF89a with a `width`×`height` screen and `frames` 1×1 frames
+/// (red, then blue), 10 s each, looping.
+fn gif(width: u16, height: u16, frames: usize) -> Vec<u8> {
+    let mut b = b"GIF89a".to_vec();
+    b.extend_from_slice(&width.to_le_bytes());
+    b.extend_from_slice(&height.to_le_bytes());
+    b.extend_from_slice(&[0xF1, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0]);
+    if frames > 1 {
+        b.extend_from_slice(&[0x21, 0xFF, 0x0B]);
+        b.extend_from_slice(b"NETSCAPE2.0");
+        b.extend_from_slice(&[3, 1, 0, 0, 0]);
+    }
+    for i in 0..frames {
+        b.extend_from_slice(&[0x21, 0xF9, 4, 0, 0xE8, 0x03, 0, 0]);
+        b.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+        b.extend_from_slice(&[2, 2, if i == 0 { 0x44 } else { 0x4C }, 1, 0]);
+    }
+    b.push(0x3B);
+    b
+}
+
+/// RIFF/WEBP whose first chunk is a `VP8X` with the animation flag and a
+/// 400×300 canvas; no frames.
+fn animated_webp() -> Vec<u8> {
+    let mut chunk = vec![0x02, 0, 0, 0];
+    chunk.extend_from_slice(&(400u32 - 1).to_le_bytes()[..3]);
+    chunk.extend_from_slice(&(300u32 - 1).to_le_bytes()[..3]);
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend_from_slice(&(4 + 8 + chunk.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(b"WEBPVP8X");
+    bytes.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&chunk);
+    bytes
+}
+
+/// A media answer whose body sends one chunk and then never ends: a
+/// fetcher that read it would wait for its timeout.
+fn endless(content_type: &'static str) -> Response {
+    use futures_util::StreamExt as _;
+    let chunk = axum::body::Bytes::from_static(&[0; 1024]);
+    let body = futures_util::stream::iter([Ok::<_, std::io::Error>(chunk)])
+        .chain(futures_util::stream::pending());
+    (
+        [(CONTENT_TYPE, content_type)],
+        axum::body::Body::from_stream(body),
+    )
+        .into_response()
+}
+
 #[derive(Clone)]
 struct Site {
     origin: String,
@@ -104,6 +153,39 @@ async fn handle(State(site): State<Site>, uri: Uri) -> Response {
             "late".into_response()
         }
         "/text" => ([(CONTENT_TYPE, "text/plain")], "og:title").into_response(),
+        "/foto.png" => ([(CONTENT_TYPE, "image/png")], png()).into_response(),
+        "/katze.gif" => ([(CONTENT_TYPE, "image/gif")], gif(640, 360, 2)).into_response(),
+        "/still.gif" => ([(CONTENT_TYPE, "image/gif")], gif(320, 200, 1)).into_response(),
+        "/animiert.webp" => ([(CONTENT_TYPE, "image/webp")], animated_webp()).into_response(),
+        "/gross.gif" => {
+            let mut bytes = gif(10, 10, 1);
+            bytes.resize(5 * 1024 * 1024 + 1, 0);
+            ([(CONTENT_TYPE, "image/gif")], bytes).into_response()
+        }
+        "/riesig.png" => (
+            [(CONTENT_TYPE, "image/png")],
+            gelabber_api::image_size::fixtures::png(4097, 10),
+        )
+            .into_response(),
+        "/falsch.gif" => (
+            [(CONTENT_TYPE, "image/gif")],
+            "<html><script>alert(1)</script></html>",
+        )
+            .into_response(),
+        "/vektor.svg" => (
+            [(CONTENT_TYPE, "image/svg+xml")],
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
+        )
+            .into_response(),
+        "/clip.mp4" => endless("video/mp4"),
+        "/lied.mp3" => endless("audio/mpeg"),
+        "/ton.m4a" => ([(CONTENT_TYPE, "audio/x-m4a")], Vec::<u8>::new()).into_response(),
+        "/bild-weiter" => (StatusCode::FOUND, [(LOCATION, "/katze.gif")]).into_response(),
+        "/gif-nach-intern" => (
+            StatusCode::FOUND,
+            [(LOCATION, "http://10.0.0.1/a.gif")],
+        )
+            .into_response(),
         "/sometimes-slow" => {
             if site.slow.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_secs(20)).await;
@@ -478,6 +560,228 @@ async fn youtube_links_use_oembed_and_the_thumbnail(pool: PgPool) {
             .any(|s| s.starts_with("/oembed?format=json&url=")),
         "{seen:?}"
     );
+}
+
+/// One message with `url`, its previews once they are in.
+async fn previews_of(client: &mut Client, channel: &str, url: &str) -> Value {
+    let sent = post(client, channel, url).await;
+    let id = sent["id"].as_str().unwrap().to_owned();
+    wait_previews(client, channel, &id, Duration::from_secs(10)).await["previews"].clone()
+}
+
+/// A link straight at a picture (GEL-159) shows the picture alone, a copy
+/// served by the API, without text.
+#[sqlx::test]
+async fn a_direct_picture_link_is_stored_and_served_by_the_api(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
+    let url = format!("{}/foto.png", site.origin);
+    let previews = previews_of(&mut client, &channel, &url).await;
+    let list = previews.as_array().expect("previews");
+    assert_eq!(list.len(), 1, "{previews}");
+    let picture = &list[0];
+    let image = picture["image"]["url"].as_str().expect("image").to_owned();
+    assert!(image.starts_with("/api/previews/"), "{image}");
+    assert_eq!(
+        *picture,
+        json!({
+            "url": url,
+            "kind": "image",
+            "image": {"url": image, "width": 1200, "height": 630}
+        })
+    );
+
+    let (status, headers, bytes) = client.send_raw(Method::GET, &image, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "image/png");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(bytes, png());
+    let seen = site.seen.lock().unwrap().clone();
+    assert_eq!(seen, ["/foto.png"], "fetched once, nothing else");
+
+    let text = metrics(&mut client).await;
+    for line in [
+        "gelabber_link_previews_total{outcome=\"ok\"} 1",
+        "gelabber_link_preview_images_total{outcome=\"stored\"} 1",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+}
+
+/// GIFs are stored whole, frames and all, and served as GIF; a picture
+/// with more than one frame says so.
+#[sqlx::test]
+async fn a_gif_link_is_stored_whole_and_marked_animated(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
+    let o = &site.origin;
+
+    let katze = previews_of(&mut client, &channel, &format!("{o}/katze.gif")).await;
+    let picture = &katze[0];
+    assert_eq!(picture["kind"], "image", "{katze}");
+    assert_eq!(picture["image"]["width"], 640);
+    assert_eq!(picture["image"]["height"], 360);
+    assert_eq!(picture["image"]["animated"], true);
+    let (status, headers, bytes) = client
+        .send_raw(Method::GET, picture["image"]["url"].as_str().unwrap(), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "image/gif");
+    assert_eq!(bytes, gif(640, 360, 2));
+
+    let still = previews_of(&mut client, &channel, &format!("{o}/still.gif")).await;
+    assert_eq!(still[0]["kind"], "image", "{still}");
+    assert_eq!(still[0]["image"]["width"], 320);
+    assert_eq!(still[0]["image"]["height"], 200);
+    assert!(still[0]["image"].get("animated").is_none(), "{still}");
+
+    let webp = previews_of(&mut client, &channel, &format!("{o}/animiert.webp")).await;
+    assert_eq!(webp[0]["kind"], "image", "{webp}");
+    assert_eq!(webp[0]["image"]["width"], 400);
+    assert_eq!(webp[0]["image"]["height"], 300);
+    assert_eq!(webp[0]["image"]["animated"], true);
+    let (status, headers, _) = client
+        .send_raw(Method::GET, webp[0]["image"]["url"].as_str().unwrap(), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "image/webp");
+}
+
+/// The preview belongs to the address in the message, not to where it led.
+#[sqlx::test]
+async fn a_picture_link_behind_a_redirect_keeps_the_messages_address(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
+    let url = format!("{}/bild-weiter", site.origin);
+    let previews = previews_of(&mut client, &channel, &url).await;
+    assert_eq!(previews.as_array().map(Vec::len), Some(1), "{previews}");
+    assert_eq!(previews[0]["url"], url);
+    assert_eq!(previews[0]["kind"], "image");
+    assert_eq!(previews[0]["image"]["width"], 640);
+    assert_eq!(previews[0]["image"]["height"], 360);
+}
+
+/// Pictures over the card images' limits, and anything whose bytes are no
+/// picture, stay plain links: nothing is stored or served.
+#[sqlx::test]
+async fn a_picture_over_the_limits_keeps_the_plain_link(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let previews = LinkPreviews::with_policy(policy);
+    let (mut client, channel) = signed_in(pool.clone(), Some(previews.clone())).await;
+    let mut ids = Vec::new();
+    for path in ["/gross.gif", "/riesig.png", "/falsch.gif", "/vektor.svg"] {
+        let sent = post(&mut client, &channel, &format!("{}{path}", site.origin)).await;
+        ids.push(sent["id"].as_str().unwrap().to_owned());
+    }
+    settled(&previews).await;
+    for id in &ids {
+        assert!(
+            message_has_no_previews(&mut client, &channel, id).await,
+            "{id}"
+        );
+    }
+    for query in [
+        "SELECT count(*) FROM link_previews WHERE status = 'ok'",
+        "SELECT count(*) FROM link_previews WHERE image_key IS NOT NULL",
+    ] {
+        let count: i64 = sqlx::query_scalar(query).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 0, "{query}");
+    }
+    let text = metrics(&mut client).await;
+    for line in [
+        "gelabber_link_previews_total{outcome=\"too_large\"} 1",
+        "gelabber_link_previews_total{outcome=\"dimensions\"} 1",
+        "gelabber_link_previews_total{outcome=\"not_an_image\"} 1",
+        "gelabber_link_previews_total{outcome=\"content_type\"} 1",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+}
+
+/// A picture that cannot be paid for from the author's upload quota is no
+/// preview: it has nothing else to show.
+#[sqlx::test]
+async fn a_picture_link_without_quota_keeps_the_plain_link(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let previews = LinkPreviews::with_policy(policy);
+    let mut state = common::state(pool.clone());
+    state.previews = Some(previews.clone());
+    state.limits.upload_bytes_per_day = png().len() as u64 - 1;
+    let (mut client, channel) = signed_in_with(state).await;
+    let sent = post(&mut client, &channel, &format!("{}/foto.png", site.origin)).await;
+    settled(&previews).await;
+    assert!(message_has_no_previews(&mut client, &channel, sent["id"].as_str().unwrap()).await);
+    let status: String = sqlx::query_scalar("SELECT status FROM link_previews")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "failed");
+    let text = metrics(&mut client).await;
+    let line = "gelabber_link_preview_images_total{outcome=\"quota\"} 1";
+    assert!(text.contains(line), "{line}\n{text}");
+}
+
+/// The SSRF guard holds for picture links: a redirect to an internal
+/// address is refused like a page's.
+#[sqlx::test]
+async fn a_redirect_from_a_picture_link_to_an_internal_address_is_refused(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let previews = LinkPreviews::with_policy(policy);
+    let (mut client, channel) = signed_in(pool.clone(), Some(previews.clone())).await;
+    let sent = post(
+        &mut client,
+        &channel,
+        &format!("{}/gif-nach-intern", site.origin),
+    )
+    .await;
+    settled(&previews).await;
+    assert!(message_has_no_previews(&mut client, &channel, sent["id"].as_str().unwrap()).await);
+    let status: String = sqlx::query_scalar("SELECT status FROM link_previews")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "failed");
+    let text = metrics(&mut client).await;
+    let line = "gelabber_link_previews_total{outcome=\"refused\"} 1";
+    assert!(text.contains(line), "{line}\n{text}");
+}
+
+/// A link straight at a video or audio file gets a card with its kind and
+/// file name; the file is neither downloaded nor stored, so an endless
+/// body does not hold up the worker (the requests here give up after 2 s).
+#[sqlx::test]
+async fn a_video_or_audio_link_stores_only_its_kind_and_name(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let (mut client, channel) =
+        signed_in(pool.clone(), Some(LinkPreviews::with_policy(quick(policy)))).await;
+    for (path, kind, title) in [
+        ("/clip.mp4", "video", "clip.mp4"),
+        ("/lied.mp3", "audio", "lied.mp3"),
+        ("/ton.m4a", "audio", "ton.m4a"),
+    ] {
+        let url = format!("{}{path}", site.origin);
+        let previews = previews_of(&mut client, &channel, &url).await;
+        assert_eq!(
+            previews,
+            json!([{ "url": url, "kind": kind, "title": title }]),
+            "{path}"
+        );
+    }
+    for query in [
+        "SELECT count(*) FROM link_previews WHERE image_key IS NOT NULL",
+        "SELECT count(*) FROM upload_daily_usage",
+    ] {
+        let count: i64 = sqlx::query_scalar(query).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 0, "{query}");
+    }
+    let text = metrics(&mut client).await;
+    let ok = "gelabber_link_previews_total{outcome=\"ok\"} 3";
+    assert!(
+        text.contains(ok),
+        "{ok}
+{text}"
+    );
+    assert!(!text.contains("outcome=\"timeout\""), "{text}");
 }
 
 #[sqlx::test]

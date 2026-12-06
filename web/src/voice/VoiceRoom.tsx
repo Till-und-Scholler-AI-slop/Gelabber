@@ -25,7 +25,6 @@ import {
 
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
-import { can } from "../servers/permissions.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
@@ -46,9 +45,12 @@ import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { setMemberPanelVideo } from "../components/memberPanelState.ts";
+import {
+  setVoiceChatKino,
+  useVoiceChatKinoLeave,
+} from "../components/voiceChatState.ts";
 import { useSession } from "../auth/session.ts";
 import {
-  joinVoice,
   toggleDeafen,
   toggleMute,
   useVoice,
@@ -60,6 +62,7 @@ import {
   EMPTY_WATCHES,
   useVoiceRoster,
 } from "./roster.ts";
+import { canJoinVoice, joinChannel } from "./joinChannel.ts";
 import { useSpeakingUsers } from "./speaking.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
 import { LiveWatchCount } from "./LiveWatchers.tsx";
@@ -67,10 +70,13 @@ import { Participant } from "./Participant.tsx";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
 import { QuickCallSettingsButton } from "./QuickCallSettings.tsx";
 import { roomSummary, stageFacts } from "./roomSummary.ts";
+import { StageViewMenu } from "./StageViewMenu.tsx";
 import {
   focusOf,
   focusRects,
   kinoKey,
+  modalOpen,
+  typingIn,
   kinoRects,
   peopleStageFits,
   personTile,
@@ -127,7 +133,7 @@ export function VoiceRoom({
   actions?: ReactNode;
 }) {
   const t = useT(texts);
-  const allowed = can(server, "join_voice");
+  const allowed = canJoinVoice(server);
   const voice = useVoice();
   const user = useSession((s) => s.user);
   const me = user?.id;
@@ -177,7 +183,7 @@ export function VoiceRoom({
   const onJoin = () => {
     if (!allowed) return;
     setTestingMicrophone(null);
-    joinVoice({ serverId: server.id, channelId, channelName });
+    joinChannel(server, { id: channelId, name: channelName });
   };
   const openProfile = (memberId: string) =>
     setProfile({ serverId: server.id, memberId });
@@ -281,6 +287,14 @@ export function VoiceRoom({
     return () => setMemberPanelVideo(false);
   }, [staged]);
   const [stageRef, stageSize] = useBoxSize<HTMLUListElement>(staged);
+  // Beside the chat the stage can be as narrow as a phone's while the
+  // window is not (design review F16): its header measures itself and,
+  // as narrow, shows the view and Kino as one menu named after the view
+  // (GEL-512), and the facts under it.
+  const [headerRef, headerSize] = useBoxSize<HTMLElement>(staged);
+  const shrunk =
+    !narrow && headerSize !== null && headerSize.width <= COMPACT_HEADER;
+  const compact = narrow || shrunk;
   // Kino: the stage takes the window but for the call bar. A desktop's,
   // and only while pictures run here.
   const roomy = !useMediaQuery("(max-width: 800px)");
@@ -307,6 +321,12 @@ export function VoiceRoom({
       Boolean(stageRef.current?.closest(".voice-room")?.contains(active));
     setKino(false);
   };
+  // The chat opened in Kino (its preview, C): the stage comes back, and
+  // the focus stays with the chat.
+  useVoiceChatKinoLeave(() => {
+    refocus.current = false;
+    setKino(false);
+  });
   const onKinoKey = useEffectEvent((event: KeyboardEvent) => {
     const settings = useMediaSettings.getState();
     const action = kinoKey(
@@ -327,10 +347,13 @@ export function VoiceRoom({
   }, [canKino]);
   useEffect(() => {
     if (!kino) return;
-    // The shell's rail, sidebar, header and member list make way (room.css).
+    // The shell's rail, sidebar, header and member list make way (room.css),
+    // and the channel's chat with them.
     document.documentElement.dataset.kino = "";
+    setVoiceChatKino(true);
     return () => {
       delete document.documentElement.dataset.kino;
+      setVoiceChatKino(false);
     };
   }, [kino]);
   useEffect(() => {
@@ -472,12 +495,67 @@ export function VoiceRoom({
         <Participant key={id} {...person(id, flags)} camera={null} />
       ))}
       {Array.from({ length: freeSeats }, (_, seat) => (
+        // A free seat is a way in for the pointer: it does what "Beitreten"
+        // does. The keyboard and screen readers keep that one button; the
+        // seats would only repeat its name.
         <li key={`seat-${seat}`} className="voice-room-seat" aria-hidden>
           <span className="voice-room-seat-circle" />
-          <span>{t("room.freeSeat")}</span>
+          <button
+            type="button"
+            tabIndex={-1}
+            className="voice-room-seat-join"
+            onClick={onJoin}
+          >
+            {t("room.join")}
+          </button>
         </li>
       ))}
     </ul>
+  );
+
+  /** The way in: "Beitreten" with its toggles, the microphone test and
+   * the quick settings, after a note when the call runs elsewhere. In the
+   * room without pictures it comes before the cards, so it stays where it
+   * is however the cards wrap, beside the chat too (design review F21,
+   * GEL-512). Inside the call, the only place with pictures, it is
+   * empty. */
+  const joinRow = (
+    <>
+      {!here && allowed && elsewhere ? (
+        <p className="voice-room-muted voice-room-switch-note">
+          {voice.channelName
+            ? t("room.switchNote", { channel: voice.channelName })
+            : t("room.switchNoteUnnamed")}
+        </p>
+      ) : null}
+      {!here ? (
+        <div className="voice-room-actions">
+          {allowed ? (
+            <Button
+              variant="primary"
+              size="lg"
+              icon={<SpeakerIcon size={20} />}
+              onClick={onJoin}
+              className="voice-room-join"
+            >
+              {elsewhere ? t("room.switchHere") : t("room.join")}
+            </Button>
+          ) : (
+            <p className="voice-room-muted voice-room-denied">
+              {t("room.noPermission")}
+            </p>
+          )}
+          {allowed ? <JoinAudioToggles /> : null}
+          <IconButton
+            variant="secondary"
+            label={t("room.testMicrophone")}
+            icon={<MicIcon size={18} />}
+            onClick={() => setTestingMicrophone(roomKey)}
+          />
+          <QuickCallSettingsButton variant="secondary" />
+        </div>
+      ) : null}
+    </>
   );
 
   const room = (
@@ -494,7 +572,7 @@ export function VoiceRoom({
       onFocus={kino ? wake : undefined}
     >
       {kino ? null : here ? (
-        narrow ? (
+        compact ? (
           <p className="voice-room-summary">{facts}</p>
         ) : null
       ) : (
@@ -502,6 +580,7 @@ export function VoiceRoom({
           {roomSummary(others, { here, live: othersLive })}
         </p>
       )}
+      {joinRow}
       {staged ? (
         <ul
           ref={stageRef}
@@ -524,6 +603,7 @@ export function VoiceRoom({
                   {...sourceProps(tile)}
                   stream={tile.stream}
                   label={tile.name}
+                  own={tile.userId === me}
                   screen
                   liveCaption={{
                     name: nameOf(tile.userId),
@@ -642,40 +722,6 @@ export function VoiceRoom({
       ) : occupants.length > 0 || freeSeats > 0 ? (
         cards
       ) : null}
-      {!here && allowed && elsewhere ? (
-        <p className="voice-room-muted voice-room-switch-note">
-          {voice.channelName
-            ? t("room.switchNote", { channel: voice.channelName })
-            : t("room.switchNoteUnnamed")}
-        </p>
-      ) : null}
-      {!here ? (
-        <div className="voice-room-actions">
-          {allowed ? (
-            <Button
-              variant="primary"
-              size="lg"
-              icon={<SpeakerIcon size={20} />}
-              onClick={onJoin}
-              className="voice-room-join"
-            >
-              {elsewhere ? t("room.switchHere") : t("room.join")}
-            </Button>
-          ) : (
-            <p className="voice-room-muted voice-room-denied">
-              {t("room.noPermission")}
-            </p>
-          )}
-          {allowed ? <JoinAudioToggles /> : null}
-          <IconButton
-            variant="secondary"
-            label={t("room.testMicrophone")}
-            icon={<MicIcon size={18} />}
-            onClick={() => setTestingMicrophone(roomKey)}
-          />
-          <QuickCallSettingsButton variant="secondary" />
-        </div>
-      ) : null}
       {askCompany ? (
         <div className="voice-room-invite">
           <p>{t("room.askCompany")}</p>
@@ -712,14 +758,26 @@ export function VoiceRoom({
   );
   return (
     <>
-      <header className="lr-channel-header">
+      <header
+        ref={headerRef}
+        className={`lr-channel-header${shrunk ? " is-compact" : ""}`}
+      >
         {title}
         {here ? null : hint}
-        {facts && !narrow ? (
+        {facts && !compact ? (
           <p className="voice-header-facts">{facts}</p>
         ) : null}
         <span className="lr-channel-header-spacer" />
-        {staged && !narrow ? (
+        {staged && shrunk ? (
+          <StageViewMenu
+            view={view}
+            onView={(next) => chooseView(roomKey, next)}
+            onKino={canKino ? () => enterKino(true) : null}
+            kino={kino}
+            button={kinoButton}
+          />
+        ) : null}
+        {staged && !narrow && !shrunk ? (
           <ChipGroup
             label={t("room.viewLabel")}
             className="voice-stage-views"
@@ -731,7 +789,9 @@ export function VoiceRoom({
                 label: (
                   <>
                     <GridIcon size={15} />
-                    {t("room.viewGrid")}
+                    <span className="voice-stage-label">
+                      {t("room.viewGrid")}
+                    </span>
                   </>
                 ),
               },
@@ -740,14 +800,16 @@ export function VoiceRoom({
                 label: (
                   <>
                     <FocusIcon size={15} />
-                    {t("room.viewFocus")}
+                    <span className="voice-stage-label">
+                      {t("room.viewFocus")}
+                    </span>
                   </>
                 ),
               },
             ]}
           />
         ) : null}
-        {canKino ? (
+        {canKino && !shrunk ? (
           <button
             ref={kinoButton}
             type="button"
@@ -757,7 +819,7 @@ export function VoiceRoom({
             onClick={() => enterKino(true)}
           >
             <TheaterIcon size={15} />
-            {t("room.cinema")}
+            <span className="voice-stage-label">{t("room.cinema")}</span>
           </button>
         ) : null}
         {actions}
@@ -766,6 +828,11 @@ export function VoiceRoom({
     </>
   );
 }
+
+/** A stage header this wide or narrower shows its view and Kino as one
+ * menu (`StageViewMenu`), and the facts under it: the phone's breakpoint,
+ * for a stage that the chat beside it makes as narrow. */
+const COMPACT_HEADER = 640;
 
 /** The element's size in CSS pixels while `active`, followed as it
  * changes; null before the first measure. */
@@ -822,6 +889,9 @@ function useBoxSize<T extends HTMLElement>(
         // Client sizes are CSS pixels, whatever the Textgröße zooms.
         const width = element.clientWidth;
         const height = element.clientHeight;
+        // Hidden (the header in Kino) it measures nothing: it keeps the
+        // size it will have again, so what it holds does not change.
+        if (width === 0 && height === 0) return current;
         return current?.width === width && current.height === height
           ? current
           : { width, height };
@@ -831,27 +901,4 @@ function useBoxSize<T extends HTMLElement>(
     return () => observer.disconnect();
   }, [active]);
   return [ref, active ? size : null];
-}
-
-/** A dialog has the keys; the workspace's drawers are dialogs too, but
- * open beside the page, not over it. */
-function modalOpen(): boolean {
-  try {
-    return document.querySelector("dialog:modal") !== null;
-  } catch {
-    return false;
-  }
-}
-
-/** A key typed into a field is text, not a shortcut. */
-function typingIn(target: EventTarget | null): boolean {
-  if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement))
-    return false;
-  return (
-    target.isContentEditable ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement ||
-    (target instanceof HTMLInputElement &&
-      !["checkbox", "radio", "range", "button", "submit"].includes(target.type))
-  );
 }

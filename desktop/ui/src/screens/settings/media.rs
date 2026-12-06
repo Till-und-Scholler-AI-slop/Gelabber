@@ -377,7 +377,7 @@ fn toggle(ui: &mut Ui, id: &str, label: &str, on: &mut bool, disabled: bool) -> 
 }
 
 /// A settings-area button: 36px, accent text (settings.css override).
-fn button(ui: &mut Ui, label: &str, ghost: bool, disabled: bool) -> bool {
+pub(super) fn button(ui: &mut Ui, label: &str, ghost: bool, disabled: bool) -> bool {
     let theme = Theme::of(ui.ctx());
     // `size="sm"` padding (12px) at the form's 36px min-height.
     let b = Button::new(label)
@@ -815,6 +815,15 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 "source-audio-muted",
                 texts::media_output_mute_live_sound(),
                 &mut p.source_audio_muted,
+                false,
+            );
+        });
+        setting_row(ui, texts::media_output_live_float(), false, |ui| {
+            switch_line(
+                ui,
+                "live-float",
+                texts::media_output_live_float_hint(),
+                &mut p.live_float,
                 false,
             );
         });
@@ -1622,7 +1631,7 @@ mod tests {
         // Outside a call nothing is bound yet: what the key will do.
         assert!(
             global_key_note(None, false, false)
-                .starts_with("Im Gespräch hört die App die Taste auch")
+                .starts_with("Während eines Anrufs hört die App die Taste auch")
         );
     }
 

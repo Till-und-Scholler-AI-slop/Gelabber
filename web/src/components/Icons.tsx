@@ -94,6 +94,17 @@ export function ChatIcon(props: IconProps) {
   );
 }
 
+/** A voice channel's chat (GEL-512): the speech bubble with lines of text,
+ * apart from the plain bubble of the home button and the overview. */
+export function ChatLinesIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+      <path d="M8 9h8M8 13h5" />
+    </svg>
+  );
+}
+
 export function MicIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -283,6 +294,18 @@ export function HangUpIcon(props: IconProps) {
   );
 }
 
+/** A receiver picked up, for joining a call: `HangUpIcon`'s, turned. */
+export function PhoneIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path
+        d="M3 14.5c5.5-5 12.5-5 18 0l-2.5 2.5-3.5-1.5v-2.5c-2-.7-4-.7-6 0v2.5L5.5 17Z"
+        transform="translate(0 -2) rotate(-135 12 14)"
+      />
+    </svg>
+  );
+}
+
 export function SignalIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -383,6 +406,25 @@ export function LayoutIcon(props: IconProps) {
 }
 
 /** Installing the app. */
+/** Four arrows: the floating view's place and size (GEL-147). */
+export function MoveIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 2v20M2 12h20" />
+      <path d="m9 5 3-3 3 3M15 19l-3 3-3-3M5 9l-3 3 3 3M19 9l3 3-3 3" />
+    </svg>
+  );
+}
+
+/** A line, as a window's minimise: the floating view's "Ausblenden". */
+export function MinimizeIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 18h14" />
+    </svg>
+  );
+}
+
 export function DownloadIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

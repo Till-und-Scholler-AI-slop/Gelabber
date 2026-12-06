@@ -24,8 +24,10 @@ export const STEP_DOWN_MS = 15_000;
 // next ones 7.5 to 12.5 s and 15 to 25 s later, each once the consumer's
 // score shows no loss: with the loss over, that schedule puts three in the
 // window. It is a schedule, not a guarantee: the gate on the score and the
-// backoff after a failed probe can delay them. The measured times are in
-// web/scripts/e2e/README.md.
+// backoff after a failed probe can delay them. Measured on one host: back on
+// the top layer 6.8 to 10.0 s after the loss ended (five runs of the final
+// build, PR #1337; a sixth failed in the fixture's first frames, before the
+// loss); one host and a fixed loss pattern, no WAN claim.
 export const RECOVERY_MS = 60_000;
 // An interruption, which the issue rules out ("without an interruption"):
 // a viewer's decoded frames stand still for longer than this. The fixture

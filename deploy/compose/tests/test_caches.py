@@ -101,6 +101,17 @@ class SupersededTest(unittest.TestCase):
         # cache 3 then 6.5 GB.
         self.assertEqual(deleted(entries, development='v0.15'), [3, 4])
 
+    def test_over_budget_main_and_the_development_line_keep_their_newest(self):
+        # Used least recently, yet they stay: only an older line gives way. A third of
+        # the eval runs on GEL-478 evicted main's or the development line's caches (GEL-517).
+        gb = 10**9
+        entries = [cache(1, 'libwebrtc-linux-x64-' + 'a' * 64, used='2026-11-20T00:00:00Z', size=gb // 4),
+                   cache(2, LINUX, ref='refs/heads/v0.15', used='2026-11-21T00:00:00Z', size=3 * gb),
+                   cache(3, WINDOWS, ref='refs/heads/v0.15', used='2026-11-21T00:00:00Z', size=2 * gb),
+                   cache(4, LINUX, ref='refs/heads/v0.14', used='2026-11-29T08:00:00Z', size=3 * gb),
+                   cache(5, WINDOWS, ref='refs/heads/v0.14', used='2026-11-29T09:00:00Z', size=2 * gb)]
+        self.assertEqual(deleted(entries, development='v0.15'), [4])
+
     def test_other_branches_and_families_stay(self):
         entries = [cache(1, 'index-media-1-f921bd05#28'), cache(2, 'index-media-1-f921bd05#29'),
                    cache(3, 'v0-rust-core-linux-Linux-x64-2d3e5bdd-947bdb6b', ref='refs/heads/release/v0.14.0')]

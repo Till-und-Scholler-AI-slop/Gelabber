@@ -830,10 +830,10 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        // `caps=dnd`: this client knows the presence status `d` (#590).
-        // Servers before v0.14.1 tell a socket without it that Do not
-        // disturb is online; remove in v0.16.
-        .ws_url("/ws?caps=dnd")
+        // `caps=vc`: this client shows the chats of voice channels
+        // (GEL-211), so their events and typing come here too. A server
+        // from v0.17 on sends them to every app; remove in v0.17.
+        .ws_url("/ws?caps=vc")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();

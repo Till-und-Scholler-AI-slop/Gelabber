@@ -954,9 +954,15 @@ export async function sample({ deadlineEpochMs } = {}) {
   const videos = [...document.querySelectorAll("figure video")].map((video) => {
     const figcaption = video.closest("figure").querySelector("figcaption");
     const caption = figcaption?.textContent ?? "";
+    // The floating view (GEL-147) plays a watched Live of the call while the
+    // call's page is not on screen; it sits beside the page, not on its
+    // stage. In the narrow layout it docks under the header without a
+    // caption.
+    const floating = Boolean(video.closest(".live-float"));
     // The stage's Live caption has the LIVE badge; the overview's reads
     // "{name} — Live".
     const live =
+      floating ||
       Boolean(figcaption?.classList?.contains("voice-live-caption")) ||
       caption.includes("— Live");
     let pixels = null;
@@ -1002,6 +1008,7 @@ export async function sample({ deadlineEpochMs } = {}) {
       .querySelector(".voice-live-caption-name")?.textContent;
     return {
       kind: live ? "live" : "camera",
+      floating,
       expectedPublisher:
         typeof state.expectedLiveName === "string"
           ? name?.trim() === state.expectedLiveName
@@ -1057,7 +1064,7 @@ export async function sample({ deadlineEpochMs } = {}) {
       );
       // A Live's sound (`sa`) counts apart from the microphones: paired
       // when it shares its capture epoch with that publisher's Live video
-      // whose RTP arrives here (SOURCE_AUDIO.md, "Publish and pair").
+      // whose RTP arrives here (the produce request names its parent and capture epoch).
       const liveSound = incoming.filter((t) => t.sourceKind === "sa");
       const selected = liveSound.filter(
         (t) => t.publisher === state.expectedLivePublisher,

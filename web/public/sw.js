@@ -1,10 +1,10 @@
 /* Only a public offline page is cached. App assets and authenticated data
    stay on the network, so deployment updates never mix cached app versions. */
-/* global self, caches, fetch, URL, Request, Response */
+/* global self, caches, fetch, URL, Request, Response, AbortSignal, btoa, setTimeout */
 const CACHE_PREFIX = "gelabber-pwa-offline-";
 // Raise with every change to offline.html: nothing else replaces the cached
 // copy. src/pwa/worker.test.mjs fails when the page changes without it.
-const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 const OFFLINE_URL = "/offline.html";
 // Pages of the app itself. API, gateway/media traffic, attachment downloads
 // and static files never match.
@@ -64,11 +64,16 @@ self.addEventListener("fetch", (event) => {
 // (src/pwa/notifications.ts), because phones do not let a page create one
 // itself. While the app is closed, messages arrive here as Web Push
 // (src/pwa/push.ts, backend/api/src/push).
+// A voice channel's page with its chat open (GEL-511): the one fragment a
+// tap keeps (`VOICE_CHAT_FRAGMENT` in src/messages/notify.ts).
+const VOICE_CHAT = /^\/s\/[^/]+\/c\/[^/]+$/;
 function notificationTarget(data) {
   try {
     const url = new URL(data.path, self.location.origin);
     if (url.origin === self.location.origin && APP_PAGE.test(url.pathname)) {
-      return url.pathname;
+      return url.hash === "#chat" && VOICE_CHAT.test(url.pathname)
+        ? `${url.pathname}#chat`
+        : url.pathname;
     }
   } catch {
     // No usable address on the notification.
@@ -129,6 +134,92 @@ function alone(user, change) {
     .catch(() => change());
 }
 
+const APP_ICON = "/icons/icon-192.png";
+// The app's mark where the system shows a small monochrome one beside the
+// picture (Android's status bar; GEL-514). As `BADGE` in
+// src/pwa/notifications.ts.
+const BADGE = "/icons/badge-96.png";
+// An uploaded picture (backend/api/src/avatars.rs), nothing else of the API.
+const AVATAR =
+  /^\/api\/avatars\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+// As `ICON_MAX_BYTES`, `ICON_LOAD_MS` and `ICON_WAIT_MS` in
+// src/pwa/notifications.ts.
+const ICON_MAX_BYTES = 256 * 1024;
+const ICON_LOAD_MS = 2000;
+// The notification waits this long for its picture, then shows with the
+// app's icon (GEL-514). The load goes on while the worker lives, so a slow
+// picture usually lands in the browser's cache for the next notification.
+const ICON_WAIT_MS = 400;
+
+// The icon of a message's notification: its author's picture (`data.icon`
+// of the push, GEL-201), else the app's. Pictures need the session, and a
+// browser loads a notification's icon in its own way, not reliably with
+// the cookie: the worker loads it and hands the notification a `data:` URL.
+// Signed out, offline, too slow or too large, the app's icon shows.
+async function iconOf(path) {
+  if (typeof path !== "string" || !AVATAR.test(path)) return APP_ICON;
+  try {
+    const response = await fetch(path, {
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(ICON_LOAD_MS),
+    });
+    if (!response.ok) return APP_ICON;
+    const type = (response.headers.get("Content-Type") || "")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    if (!/^image\/(?:png|jpeg|webp)$/.test(type)) return APP_ICON;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > ICON_MAX_BYTES) return APP_ICON;
+    let binary = "";
+    for (let at = 0; at < bytes.length; at += 0x8000) {
+      binary += String.fromCharCode.apply(
+        null,
+        bytes.subarray(at, at + 0x8000),
+      );
+    }
+    return `data:${type};base64,${btoa(binary)}`;
+  } catch {
+    return APP_ICON;
+  }
+}
+
+// The picture, or the app's icon once the notification waited long enough.
+function iconSoon(path) {
+  return Promise.race([
+    iconOf(path),
+    new Promise((resolve) => setTimeout(() => resolve(APP_ICON), ICON_WAIT_MS)),
+  ]);
+}
+
+// How many messages the notifications on screen under a tag stand for
+// (`data.count`, also what the pages write: `standing` in
+// src/pwa/notifications.ts). One without a count stands for none: a Live
+// notice, or what a worker or page before v0.16 showed.
+function standing(shown) {
+  let count = 0;
+  for (const one of shown) {
+    const n = one.data && one.data.count;
+    if (typeof n === "number" && n > count) count = n;
+  }
+  return count;
+}
+
+// The text of a notification that stands for `count` messages: from the
+// second on the message first (`data.many_body` where the push brings one,
+// "Ada: Hallo" under a channel's place) and how many last, in the words the
+// push brought (`data.more`, "{count} neue Nachrichten"; `countedBody` on
+// the pages; GEL-514). Words without a number say no count: the content is
+// hidden, and so is the text.
+function counted(data, count) {
+  if (count < 2) return data.body;
+  const body = typeof data.many_body === "string" ? data.many_body : data.body;
+  const more = data.more;
+  if (typeof more !== "string" || !more.includes("{count}")) return body;
+  const tail = more.replace("{count}", String(count));
+  return body ? `${body}\n${tail}` : tail;
+}
+
 // Every message push shows a notification: a browser takes one that shows
 // nothing as a silent push and may end the subscription (`userVisibleOnly`). That holds
 // with a window open too, since the server pushes only when no window is in
@@ -136,6 +227,8 @@ function alone(user, change) {
 // to one.
 async function showPushed(data) {
   const tag = `gelabber:${data.user}:${data.channel}`;
+  // Loaded before the windows are made to wait.
+  const icon = await iconSoon(data.icon);
   await alone(data.user, async () => {
     const shown = await self.registration.getNotifications({ tag });
     // A window may have shown it already, or a newer one: show that again,
@@ -148,22 +241,35 @@ async function showPushed(data) {
         body: current.body,
         tag,
         silent: true,
-        icon: "/icons/icon-192.png",
+        icon: current.icon || APP_ICON,
+        badge: BADGE,
         data: current.data,
       });
       return;
     }
-    await self.registration.showNotification(data.title, {
-      body: data.body,
+    // Only a message's push brings the words for a count; a Live or a call
+    // counts nothing.
+    const count = typeof data.more === "string" ? standing(shown) + 1 : 0;
+    const told = {
+      path: data.path,
+      user: data.user,
+      message: data.message,
+      at: data.at,
+    };
+    if (count) told.count = count;
+    // From the second on the push's title for several: a channel's place
+    // (`data.many_title`), or with the content hidden the plural one
+    // (`data.many`).
+    const many =
+      typeof data.many_title === "string" ? data.many_title : data.many;
+    const title = count >= 2 && typeof many === "string" ? many : data.title;
+    await self.registration.showNotification(title, {
+      body: counted(data, count),
       tag,
       renotify: true,
-      icon: "/icons/icon-192.png",
-      data: {
-        path: data.path,
-        user: data.user,
-        message: data.message,
-        at: data.at,
-      },
+      icon,
+      badge: BADGE,
+      data: told,
     });
   });
 }
@@ -198,17 +304,23 @@ async function showRecalled(data) {
     )
       return;
     const current = other ?? { title: data.title, body: data.body, data: null };
+    // The deleted message no longer counts among those the next
+    // notification of the conversation stands for.
+    const left = standing(shown) - 1;
+    const told = {
+      path: data.path,
+      user: data.user,
+      message: data.message,
+      at: data.at,
+    };
+    if (left > 0) told.count = left;
     await self.registration.showNotification(current.title, {
       body: current.body,
       tag,
       silent: true,
-      icon: "/icons/icon-192.png",
-      data: current.data ?? {
-        path: data.path,
-        user: data.user,
-        message: data.message,
-        at: data.at,
-      },
+      icon: current.icon || APP_ICON,
+      badge: BADGE,
+      data: current.data ?? told,
     });
   });
 }

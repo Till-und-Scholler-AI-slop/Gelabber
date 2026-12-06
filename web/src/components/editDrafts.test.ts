@@ -2,12 +2,17 @@ import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { nextScopeGeneration } from "../auth/scope.ts";
+import type { Message } from "../messages/types.ts";
 
 import {
   clearEditDrafts,
+  editLast,
+  lastEditable,
+  openEdit,
   resetEditDrafts,
   saveEdit,
   setEditDraft,
+  takeEditFocus,
   useEditDrafts,
 } from "./editDrafts.ts";
 
@@ -44,6 +49,94 @@ describe("edit drafts", () => {
     setEditDraft("c1", "m1", "eins");
     setEditDraft("c2", "m2", "zwei");
     resetEditDrafts();
+    expect(useEditDrafts.getState().byMessage).toEqual({});
+  });
+});
+
+describe("editing from outside the row", () => {
+  afterEach(() => useEditDrafts.setState({ byMessage: {}, focus: null }));
+
+  const message = (
+    id: string,
+    author: string,
+    content: string,
+    more: Partial<Message> = {},
+  ): Message => ({
+    id,
+    channel_id: "c1",
+    author: { id: author, name: author, avatar_url: null },
+    content,
+    created_at: "2026-11-20T12:00:00Z",
+    edited_at: null,
+    attachments: [],
+    reactions: [],
+    mentions: [],
+    mention_everyone: false,
+    ...more,
+  });
+  const theirs = message("m2", "u2", "fremd");
+  const bea = "0197f1c2-3a4b-7c5d-8e6f-0123456789ab";
+  const members = [{ id: bea, name: "Bea" }];
+
+  it("finds the newest own message that can be edited", () => {
+    const items = [
+      message("m1", "u1", "alt"),
+      theirs,
+      message("m3", "u1", "", {
+        gif: {
+          provider: "klipy",
+          slug: "hallo",
+          title: "Hallo",
+          width: 200,
+          height: 100,
+          url: "https://example.org/hallo.webp",
+          still: null,
+        },
+      }),
+      message("tmp:9", "u1", "unterwegs"),
+    ];
+    expect(lastEditable(items, "u1")?.id).toBe("m1");
+    const withFile = message("m4", "u1", "", {
+      attachments: [
+        { id: "a1", filename: "plan.txt", content_type: "text/plain", size: 4 },
+      ],
+    });
+    expect(lastEditable([...items, withFile], "u1")?.id).toBe("m4");
+    expect(lastEditable(items, undefined)).toBeUndefined();
+    expect(lastEditable([theirs], "u1")).toBeUndefined();
+  });
+
+  it("opens an edit and hands its editor the keyboard once", () => {
+    openEdit("c1", "m1", "alt");
+    expect(draftOf("m1")).toBe("alt");
+    expect(takeEditFocus("m2")).toBe(false);
+    expect(takeEditFocus("m1")).toBe(true);
+    expect(takeEditFocus("m1")).toBe(false);
+  });
+
+  // ↑ a second time must not throw away what was typed.
+  it("keeps the text of an edit that is already open", () => {
+    setEditDraft("c1", "m1", "alt, getippt");
+    openEdit("c1", "m1", "alt");
+    expect(draftOf("m1")).toBe("alt, getippt");
+    expect(takeEditFocus("m1")).toBe(true);
+  });
+
+  it("forgets the keyboard request with the conversation and the account", () => {
+    openEdit("c1", "m1", "a");
+    clearEditDrafts("c1");
+    expect(takeEditFocus("m1")).toBe(false);
+    openEdit("c1", "m1", "a");
+    resetEditDrafts();
+    expect(takeEditFocus("m1")).toBe(false);
+  });
+
+  it("opens the last own message with its mentions readable", () => {
+    const items = [theirs, message("m5", "u1", `Hallo <@${bea}>`)];
+    expect(editLast("c1", items, "u1", members)).toBe("m5");
+    expect(draftOf("m5")).toBe("Hallo @Bea");
+    resetEditDrafts();
+    expect(editLast("c1", [theirs], "u1", members)).toBeNull();
     expect(useEditDrafts.getState().byMessage).toEqual({});
   });
 });

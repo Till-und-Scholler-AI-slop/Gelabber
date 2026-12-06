@@ -62,6 +62,9 @@ struct Local {
     in_front: bool,
     /// The app shows system notifications for messages (its setting).
     notifies: bool,
+    /// The voice channel on the page whose chat is closed (GEL-510): it
+    /// is no conversation in front.
+    closed_chat: Option<uuid::Uuid>,
     /// The focus claim last handed to the gateway (GEL-125).
     claimed: Option<gateway::FocusClaim>,
     muted_before_deafen: bool,
@@ -545,6 +548,136 @@ mod tests {
             .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
             .count();
         assert_eq!(loads, 1);
+    }
+
+    /// GEL-173: the rail asks for the detail of a server with a call for
+    /// its names, on every frame. It is read once.
+    #[test]
+    fn a_servers_names_are_read_once_for_the_rail() {
+        let body = include_str!("../tests/fixtures/server_detail.json");
+        let (url, seen) = recording_server(body);
+        let client = Client::new(&url).unwrap();
+        let detail: ServerDetail = serde_json::from_str(body).unwrap();
+        let id = detail.server.id;
+        // Not listed: there is no tile to name anything on.
+        client.load_server_names(id, false);
+        assert!(client.with_state(|s| s.server_names_asked.is_empty()));
+        client.write(|s| s.servers = vec![detail.server.clone()]);
+        client.load_server_names(id, false);
+        let asked = client.with_state(|s| s.server_names_asked[&id]);
+        for _ in 0..5 {
+            client.load_server_names(id, false);
+        }
+        // The later frames asked for nothing.
+        assert_eq!(client.with_state(|s| s.server_names_asked[&id]), asked);
+        let start = Instant::now();
+        while !client.with_state(|s| s.server_details.contains_key(&id)) {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "the server's detail did not come"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let loads = seen
+            .lock()
+            .iter()
+            .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
+            .count();
+        assert_eq!(loads, 1);
+        // Loaded: nothing more to ask.
+        client.load_server_names(id, false);
+        assert_eq!(client.with_state(|s| s.server_names_asked[&id]), asked);
+    }
+
+    /// A read for the names that failed is not repeated on every frame,
+    /// but once it is a minute old.
+    #[test]
+    fn a_failed_read_of_a_servers_names_is_tried_again_later() {
+        let (url, seen) = recording_server("kaputt");
+        let client = Client::new(&url).unwrap();
+        let detail: ServerDetail =
+            serde_json::from_str(include_str!("../tests/fixtures/server_detail.json")).unwrap();
+        let id = detail.server.id;
+        let loads = || {
+            seen.lock()
+                .iter()
+                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
+                .count()
+        };
+        let wait_for_loads = |n: usize| {
+            let start = Instant::now();
+            while loads() < n || client.busy() {
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(10),
+                    "{} of {n} reads",
+                    loads()
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        client.write(|s| s.servers = vec![detail.server.clone()]);
+        client.load_server_names(id, false);
+        wait_for_loads(1);
+        assert!(client.with_state(|s| !s.server_details.contains_key(&id)));
+        let asked = client.with_state(|s| s.server_names_asked[&id]);
+        client.load_server_names(id, false);
+        assert_eq!(client.with_state(|s| s.server_names_asked[&id]), asked);
+        let old = Instant::now()
+            .checked_sub(std::time::Duration::from_secs(61))
+            .expect("a monotonic clock older than 61 s: run it again in a minute");
+        client.write(|s| s.server_names_asked.insert(id, old));
+        client.load_server_names(id, false);
+        wait_for_loads(2);
+        assert_eq!(loads(), 2);
+    }
+
+    /// The names of a server that is not open grow old: no event tells of
+    /// a new voice channel there. Its tile pointed at reads them again once
+    /// they are a minute old; a call's marker alone, which asks on every
+    /// frame of a call, does not.
+    #[test]
+    fn a_servers_old_names_are_read_again_while_its_tile_is_pointed_at() {
+        let body = include_str!("../tests/fixtures/server_detail.json");
+        let (url, seen) = recording_server(body);
+        let client = Client::new(&url).unwrap();
+        let detail: ServerDetail = serde_json::from_str(body).unwrap();
+        let id = detail.server.id;
+        let loads = || {
+            seen.lock()
+                .iter()
+                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
+                .count()
+        };
+        let old = Instant::now()
+            .checked_sub(std::time::Duration::from_secs(61))
+            .expect("a monotonic clock older than 61 s: run it again in a minute");
+        client.write(|s| {
+            s.servers = vec![detail.server.clone()];
+            s.server_details.insert(id, detail);
+            s.server_fetched.insert(id, old);
+        });
+        for _ in 0..5 {
+            client.load_server_names(id, false);
+        }
+        assert!(client.with_state(|s| s.server_names_asked.is_empty()));
+
+        for _ in 0..5 {
+            client.load_server_names(id, true);
+        }
+        let start = Instant::now();
+        while client.with_state(|s| s.server_fetched[&id]) == old || client.busy() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "the old names were not read again"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(loads(), 1);
+        // New again: pointing at it asks for nothing more, also once the
+        // last ask is forgotten.
+        client.write(|s| s.server_names_asked.clear());
+        client.load_server_names(id, true);
+        assert!(client.with_state(|s| s.server_names_asked.is_empty()));
     }
 
     /// A server shown longer than a minute after its detail came is

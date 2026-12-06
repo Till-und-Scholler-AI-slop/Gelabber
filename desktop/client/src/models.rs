@@ -134,7 +134,7 @@ pub struct RegisterResponse {
     pub operator: bool,
 }
 
-/// Logout and logout-all answer only the rotated token.
+/// Logout answers only the rotated token.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CsrfResponse {
     pub csrf_token: String,
@@ -651,6 +651,13 @@ pub struct Invite {
     pub expires_at: Option<Timestamp>,
     pub max_uses: Option<i32>,
     pub uses: i32,
+    /// Who made the link. A v0.15 server does not send it: `None` then,
+    /// and encoding leaves both fields out as that server did.
+    /// remove in v0.17 (the field becomes `String`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_avatar_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -874,9 +881,6 @@ pub struct Message {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub previews: Vec<LinkPreview>,
-    /// An old Live notice on a v0.14 server ([`SystemMessage`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system: Option<SystemMessage>,
     /// Echo of the sender's attempt, on the create response and its event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<Uuid>,
@@ -987,10 +991,6 @@ pub struct Reply {
     pub has_attachment: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_gif: bool,
-    /// The original is an old Live notice on a v0.14 server
-    /// ([`SystemMessage`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system: Option<SystemMessage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1002,6 +1002,8 @@ pub struct ReplyAuthor {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LinkPreview {
     pub url: String,
+    #[serde(default, skip_serializing_if = "PreviewKind::is_page")]
+    pub kind: PreviewKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1019,20 +1021,30 @@ pub struct PreviewImage {
     pub url: String,
     pub width: u32,
     pub height: u32,
+    /// More than one frame (GIF, animated WebP); sent only when true.
+    #[serde(default)]
+    pub animated: bool,
 }
 
-/// A Live notice that servers v0.8.0 to v0.8.6 wrote (`live_started`, with
-/// `voice_channel_id` and `voice_name` in `params`). Servers from v0.15 on
-/// delete them (migration 0049, GEL-418) and send no `system`; a v0.14
-/// server still sends the ones it holds. For v0.14 servers, remove in v0.16
-/// together with its rendering (`screens/chat/row.rs`, `screens/chat/pane.rs`,
-/// `screens/chat/mod.rs`, `screens/shell/overview.rs`) and its two strings
-/// in `gelabber_i18n::chat`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SystemMessage {
-    pub kind: String,
-    #[serde(default)]
-    pub params: serde_json::Value,
+/// What a link answered with (GEL-159): a page (a card with text), a
+/// picture (shown alone) or a video or audio file (a card that opens it).
+/// A server before v0.16 sends none, and a kind this app does not know
+/// draws as a page: both are the protocol's default, not compatibility.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewKind {
+    Image,
+    Video,
+    Audio,
+    #[default]
+    #[serde(other)]
+    Page,
+}
+
+impl PreviewKind {
+    pub fn is_page(&self) -> bool {
+        *self == Self::Page
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1963,7 +1975,7 @@ pub struct VoiceEntry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub s: bool,
     /// With `s`: when the Live began (ms since the epoch); Lives stand in
-    /// this order. Servers before v0.15 send none.
+    /// this order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ls: Option<u64>,
 }

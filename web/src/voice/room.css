@@ -53,6 +53,28 @@
 .lr-channel-header > .voice-stage-kino {
   flex: none;
 }
+/* A stage as narrow as a phone's beside the chat: the view and Kino as
+   one menu, named after the view (StageViewMenu.tsx, GEL-512). */
+.voice-stage-view-menu > svg:last-child {
+  color: var(--lr-muted);
+}
+.ui-popover.voice-stage-view-popover {
+  width: 200px;
+}
+.voice-stage-view-popover .voice-menu-item > span {
+  flex: 1;
+}
+.voice-stage-view-popover .voice-menu-item > .voice-stage-view-check {
+  color: var(--lr-text);
+}
+.voice-stage-view-key {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
 .voice-stage {
   position: relative;
   flex: 1 1 0;
@@ -690,7 +712,9 @@ html[data-compact-rooms="true"] .voice-room-seat {
   width: calc(100% + 2 * var(--lr-space-3));
   margin: 8px calc(-1 * var(--lr-space-3)) 0;
 }
-/* Free seats before joining: an empty chair, not a person. */
+/* Free seats before joining: an empty chair, not a person. A seat is a way
+   in for the pointer: its label is "Beitreten", a button that takes the
+   whole seat. */
 .voice-room-seat {
   color: var(--lr-subtle);
   font: var(--lr-type-meta);
@@ -698,6 +722,23 @@ html[data-compact-rooms="true"] .voice-room-seat {
 .voice-room-seat-circle {
   margin-bottom: 6px;
   border: 1.5px dashed var(--lr-border-strong);
+}
+.voice-room-seat-join {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.voice-room-seat-join::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--lr-radius-lg);
+}
+.voice-room-seat:hover {
+  color: var(--lr-text);
+}
+.voice-room-seat:hover > .voice-room-seat-circle {
+  border-color: var(--lr-accent);
 }
 .voice-room-actions {
   display: flex;
@@ -1075,7 +1116,7 @@ html[data-compact-rooms="true"] .voice-room-seat {
 }
 /* The call bar: one row against the bottom edge. Phones and pages without a
    sidebar span the screen; wide workspaces start it after the sidebar, so
-   the user panel stays in view (design-qa.md). */
+   the user panel stays in view. */
 .voice-session-dock {
   position: fixed;
   z-index: 40;
@@ -1413,6 +1454,39 @@ a.voice-session-link:hover > span {
   rotate: 180deg;
   opacity: 0.75;
 }
+/* The microphone and the headset, each with the arrow that opens its
+   settings: a pair 2px apart, so a press meant for one does not land on
+   the other; the arrow as high and two thirds as wide. */
+.voice-control-split {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.voice-session-dock .voice-control-compact.voice-control-more {
+  width: 24px;
+  min-width: 24px;
+  padding: 0;
+}
+/* The arrows' carets in the bar's full muted colour, not fainter: three
+   carets sit on the bar (GEL-515). */
+.voice-control-more > .voice-control-caret {
+  opacity: 1;
+}
+/* The arrow that owns the open panel shows it: the hover's fill and the
+   caret turned down. */
+.voice-session-dock
+  .voice-control-compact.voice-control-more[aria-expanded="true"] {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
+.voice-control-more[aria-expanded="true"] > .voice-control-caret {
+  rotate: 0deg;
+}
+/* The ring of a button in a pair 2px apart stays inside it, off its
+   neighbour. */
+.voice-session-dock .voice-control-split > button:focus-visible {
+  outline-offset: -2px;
+}
 .voice-session-dock .voice-control-live,
 .voice-session-dock .voice-control-live:hover {
   background: var(--lr-live);
@@ -1605,10 +1679,47 @@ a.voice-session-link:hover > span {
 .ui-popover.voice-quick-sound {
   width: 264px;
 }
+/* The volumes (CallSound) inside the headset's settings take its rhythm. */
+.voice-quick > .voice-quick {
+  padding: 0;
+}
+/* A field's caption that labels no form control (the level, the chips). */
+.voice-quick-caption {
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  font-weight: 600;
+}
+/* Under the microphone while it sends nothing. */
+.voice-quick:focus {
+  outline: none;
+}
+.voice-quick-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lr-text);
+  font: var(--lr-type-meta);
+}
+.voice-quick-warning > svg {
+  flex-shrink: 0;
+  color: var(--lr-warning);
+}
+/* "Mikrofon testen" and the way to all settings, one rule above both. */
+.voice-quick-links {
+  display: flex;
+  flex-direction: column;
+}
+.voice-quick-links > .voice-quick-more + .voice-quick-more {
+  border-top: 0;
+}
 .voice-quick-note {
   margin-top: -6px;
   color: var(--lr-muted);
   font: var(--lr-type-meta);
+}
+/* Under a field's select the field's own gap is the distance. */
+.voice-quick-field > .voice-quick-note {
+  margin-top: 0;
 }
 .voice-quick-more {
   justify-content: flex-start;
@@ -1773,6 +1884,39 @@ a.voice-session-link:hover > span {
 .voice-session-notice > span {
   flex: 1;
   min-width: 0;
+  /* A narrow bar wraps the words without one alone on the last line. */
+  text-wrap: pretty;
+}
+/* "Mikrofon wählen" beside the words keeps its width. */
+.voice-session-notice > .ui-button {
+  flex-shrink: 0;
+}
+/* A notice with something to do about it (the silent microphone) reads at
+   the bar's own size and colour; its action follows the words 12px after
+   them, and only the close button goes to the end. */
+.voice-session-notice.has-action {
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.voice-session-notice.has-action > span {
+  flex: 0 1 auto;
+}
+.voice-session-notice.has-action > .ui-button {
+  margin-left: 4px;
+}
+.voice-session-notice.has-action > .ui-button + * {
+  margin-left: auto;
+}
+/* "Mikrofon sendet wieder": for a few seconds in the silent microphone's
+   place, at its size and height, so the bar keeps its height until it goes;
+   the check in the online colour as text uses it. */
+.voice-session-notice.is-confirmation {
+  min-height: var(--lr-control-sm);
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.voice-session-notice.is-confirmation > svg {
+  color: var(--lr-online-text);
 }
 /* Mute and deafen marks next to names in lists and rooms. */
 .voice-state-icons {
@@ -1789,6 +1933,15 @@ a.voice-session-link:hover > span {
 }
 .voice-microphone-test > svg {
   color: var(--lr-accent-text);
+}
+/* A microphone that sends nothing, said close under the input level it
+   explains. Empty, it takes no room (the column's gap included) and stays
+   the place screen readers hear it from. */
+.voice-microphone-test-silent {
+  margin-top: -8px;
+}
+.voice-microphone-test-silent:empty {
+  margin-top: -14px;
 }
 /* Each meter sits close under its label, apart from the next one. */
 .voice-microphone-test meter {
@@ -1897,6 +2050,12 @@ html[data-reduced-motion="true"]
   .voice-control-dot {
     top: 10px;
     left: 25px;
+  }
+  /* The arrow beside the microphone and the headset: a whole target under
+     a finger (PRODUCT.md). */
+  .voice-session-dock .voice-control-compact.voice-control-more {
+    width: 44px;
+    min-width: 44px;
   }
   .voice-session-dock .voice-session-link {
     justify-content: center;

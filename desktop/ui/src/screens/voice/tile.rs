@@ -316,19 +316,32 @@ pub fn card(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
     }
 }
 
-/// A free seat (`.voice-room-seat`): a dashed 64px circle and "Platz frei".
+/// A free seat (`.voice-room-seat`): a dashed 64px circle and "Beitreten".
 /// Circle and label sit centred between a top padding of 14 and a bottom
-/// one of 12.
-pub fn seat(ui: &Ui, rect: Rect) {
+/// one of 12. The whole seat is a way in for the pointer and lights up
+/// under it; returns whether it was clicked. It takes no focus and has no
+/// name: the keyboard and screen readers keep the one "Beitreten" button,
+/// which up to four of the same name would only repeat.
+pub fn seat(ui: &Ui, rect: Rect, id: Id) -> bool {
     let (diameter, top, bottom) = (64.0, 14.0, 12.0);
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let label = Block::single(ui, texts::room_free_seat(), text::META, c.subtle);
+    let response = ui.interact(rect, id, Sense::CLICK);
+    let hovered = response.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let (ink, ring) = if hovered {
+        (c.text, c.accent)
+    } else {
+        (c.subtle, c.border_strong)
+    };
+    let label = Block::single(ui, texts::room_join(), text::META, ink);
     let content = diameter + 6.0 + 2.0 + label.height();
     let y = rect.top() + top + (rect.height() - top - bottom - content) / 2.0;
     let r = diameter / 2.0;
     let center = pos2(rect.center().x, y + r);
-    look::dashed_circle(ui.painter(), center, r, 1.5, c.border_strong);
+    look::dashed_circle(ui.painter(), center, r, 1.5, ring);
     label.paint(
         ui.painter(),
         pos2(
@@ -336,6 +349,7 @@ pub fn seat(ui: &Ui, rect: Rect) {
             y + diameter + 6.0 + 2.0,
         ),
     );
+    response.clicked()
 }
 
 /// The width of a chip in the row of people without a camera.
@@ -829,11 +843,19 @@ pub enum Place {
     KinoFocus,
     /// Kino's small pictures.
     KinoStrip,
+    /// The floating view (floating.rs): a small picture off the stage, at
+    /// the stage's frame rate, without the stage's pin and large view.
+    Float,
 }
 
 impl Place {
     fn strip(self) -> bool {
         matches!(self, Self::Strip | Self::KinoStrip)
+    }
+
+    /// The labels and buttons of a small picture.
+    fn small(self) -> bool {
+        self.strip() || self == Self::Float
     }
 }
 
@@ -871,7 +893,7 @@ pub fn picture(
     let id = Id::unique(("voice-picture", pic.id.user, pic.id.kind == Kind::Live));
     let radius = match place {
         Place::KinoFocus => 0.0,
-        Place::Strip | Place::KinoStrip => theme.radius.md,
+        Place::Strip | Place::KinoStrip | Place::Float => theme.radius.md,
         _ => theme.radius.lg,
     };
     let painter = ui.painter().clone();
@@ -903,8 +925,9 @@ pub fn picture(
         window::retitle(ui.ctx(), key, &pic.label);
     }
     // The large view over the stage has the picture to itself: one ask
-    // and one GPU copy, not a second at the tile's size under it.
-    let in_large_view = super::page::large_view(ui.ctx()) == Some(pic.id);
+    // and one GPU copy, not a second at the tile's size under it. The
+    // floating view shows off the stage, where no large view draws.
+    let in_large_view = place != Place::Float && super::page::large_view(ui.ctx()) == Some(pic.id);
     let frame = pic
         .key
         .filter(|_| !in_window && !in_large_view)
@@ -946,6 +969,9 @@ pub fn picture(
             if let Some(key) = pic.key {
                 let fps = if place.strip() { 15 } else { 30 };
                 video::request_fit(ui, app.call, key, rect, Some(frame), fit, fps);
+            }
+            if !pic.own {
+                video::received(ui, rect);
             }
             video::paint(
                 ui,
@@ -1014,7 +1040,8 @@ pub fn picture(
         look::picture_speaking_edge(ui, &painter, rect, radius);
     }
     let kino_focus = place == Place::KinoFocus;
-    let strip = place.strip();
+    let strip = place.small();
+    let float = place == Place::Float;
     // The Live badge, top left; beside it, on the own Live, what becomes of
     // its sound (`.voice-video-tags`). With the caption's badge only the
     // sound stays, in the badge's place.
@@ -1026,7 +1053,9 @@ pub fn picture(
             rect.min + vec2(inset, inset),
             vec2(label.width() + 12.0, label.height() + 4.0),
         );
-        if watchers.is_none() {
+        // On the stage the caption has the badge, in the floating view
+        // its bar.
+        if watchers.is_none() && !float {
             painter.rect_filled(badge, corner(theme.radius.xs), c.live);
             label.paint(&painter, badge.min + vec2(6.0, 2.0));
         } else {
@@ -1068,9 +1097,10 @@ pub fn picture(
         }
     }
     // The name pill, bottom left; a Live's caption on the channel's stage.
-    if !kino_focus {
+    // The floating view's bar says whose Live it is.
+    if !kino_focus && !float {
         match watchers.filter(|_| live) {
-            Some(count) => live_caption(ui, &painter, rect, pic, person, strip, count),
+            Some(count) => live_caption(ui, &painter, rect, pic, person, strip, Some(count)),
             None => name_pill(ui, &painter, rect, pic, person, strip, live),
         }
     }
@@ -1112,7 +1142,7 @@ pub fn picture(
     );
     let (size, gap, top, right) = match place {
         Place::KinoFocus => (34.0, 6.0, 12.0, 16.0),
-        Place::Strip | Place::KinoStrip => (32.0, 2.0, 4.0, 4.0),
+        Place::Strip | Place::KinoStrip | Place::Float => (32.0, 2.0, 4.0, 4.0),
         _ => (32.0, 6.0, 10.0, 10.0),
     };
     let mut buttons: Vec<(Icon, &str, bool, u8)> = Vec::new();
@@ -1138,17 +1168,28 @@ pub fn picture(
             3,
         ));
     }
-    if !kino_focus {
+    // The pin and the large view are the stage's.
+    if !kino_focus && !float {
         buttons.push((Icon::Pin, texts::tile_pin(), pinned, 1));
     }
-    buttons.push((Icon::Expand, texts::tile_fullscreen(), false, 2));
-    // "Weitere Aktionen": someone else's video, which can have a window.
-    if !pic.own && pic.key.is_some() {
+    if !float {
+        buttons.push((Icon::Expand, texts::tile_fullscreen(), false, 2));
+    }
+    // "Weitere Aktionen": someone else's video, which can have a window;
+    // the floating view offers the web's actions only.
+    if !pic.own && pic.key.is_some() && !float {
         buttons.push((Icon::More, texts::tile_more_actions(), false, 4));
     }
     let mut x = rect.right() - right;
+    // In the floating view along the bottom, away from the bar's
+    // "Ausblenden" (`.live-float .voice-video-actions`).
+    let y = if float {
+        rect.bottom() - top - size
+    } else {
+        rect.top() + top
+    };
     for (icon, label, pressed, action) in buttons.iter().rev() {
-        let r = Rect::from_min_size(pos2(x - size, rect.top() + top), Vec2::splat(size));
+        let r = Rect::from_min_size(pos2(x - size, y), Vec2::splat(size));
         x -= size + gap;
         let response = ui.interact(r, id.with(("action", *action)), Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *label));
@@ -1210,7 +1251,9 @@ pub fn picture(
             out.view_mode = view_menu(ui, pic, r, false).or(out.view_mode);
         }
     }
-    if body.double_clicked() {
+    // A press on the floating picture goes back to the call; no double
+    // click to the large view there, as the first press leaves the view.
+    if body.double_clicked() && !float {
         out.fullscreen = true;
     } else if body.clicked() {
         out.select = true;
@@ -1586,7 +1629,7 @@ fn live_caption(
     pic: &Picture,
     person: Option<&Person>,
     strip: bool,
-    count: usize,
+    count: Option<usize>,
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -1616,7 +1659,7 @@ fn live_caption(
     );
     let number = Block::single(
         ui,
-        &gelabber_i18n::intl::count(count as u64),
+        &gelabber_i18n::intl::count(count.unwrap_or(0) as u64),
         style,
         Color32::WHITE,
     );
@@ -1625,17 +1668,21 @@ fn live_caption(
     } else {
         (14.0, 8.0, 18.0)
     };
-    let count_w = 1.0 + count_pad + eye + 5.0 + number.width();
+    // Without a count (the floating view): the badge and the name.
+    let count_w = match count {
+        Some(_) => gap + 1.0 + count_pad + eye + 5.0 + number.width(),
+        None => 0.0,
+    };
     let badge_w = badge.width() + 10.0;
     let max_w = rect.width() - 2.0 * inset;
-    let name_max = (max_w - 2.0 * pad_x - badge_w - count_w - 2.0 * gap).max(1.0);
+    let name_max = (max_w - 2.0 * pad_x - badge_w - count_w - gap).max(1.0);
     let label = line(ui, &name, style, Color32::WHITE, name_max);
     let h = if strip {
         label.height().max(badge.height() + 2.0) + 2.0 * pad_y
     } else {
         28.0
     };
-    let w = (2.0 * pad_x + badge_w + gap + label.width() + gap + count_w).min(max_w);
+    let w = (2.0 * pad_x + badge_w + gap + label.width() + count_w).min(max_w);
     let pill_rect = Rect::from_min_size(
         pos2(rect.left() + inset, rect.bottom() - inset - h),
         vec2(w, h),
@@ -1651,9 +1698,10 @@ fn live_caption(
     badge.paint(painter, badge_rect.min + vec2(5.0, 1.0));
     x = badge_rect.right() + gap;
     common::paint_mid(painter, &label, x, cy);
+    let Some(count) = count else { return };
     x += label.width() + gap;
     // The count: a divider, the eye and the number; a press lists them.
-    let button = Rect::from_min_size(pos2(x, cy - count_h / 2.0), vec2(count_w, count_h));
+    let button = Rect::from_min_size(pos2(x, cy - count_h / 2.0), vec2(count_w - gap, count_h));
     let owner = pic.id.user;
     let response = ui.interact(
         button,

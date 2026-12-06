@@ -541,16 +541,16 @@ async function participant(name) {
   return actor;
 }
 
-// While a Live plays, "Lautstärke" in the call bar opens both volumes and
-// the stream's mute.
+// The headset's arrow in the call bar opens both volumes and the stream's
+// mute (GEL-515: the volumes live only there).
 async function soundPanel(actor) {
   const panel = actor.page.getByRole("dialog", {
-    name: "Lautstärke",
+    name: "Ausgabeeinstellungen",
     exact: true,
   });
   if (!(await panel.isVisible()))
     await dock(actor)
-      .getByRole("button", { name: "Lautstärke", exact: true })
+      .getByRole("button", { name: "Ausgabeeinstellungen", exact: true })
       .click();
   await panel.waitFor();
   return panel;
@@ -648,7 +648,7 @@ async function watch(receiver, kind) {
 
 async function playbackControls(receiver, publisher, kind) {
   const audioKind = `${kind}a`;
-  await setVolume(receiver, "Gespräche", 25);
+  await setVolume(receiver, "Anrufe", 25);
   await setVolume(receiver, "Live-Ton", 65);
   const expected = (state, muted = false, deafened = false) =>
     sourcePlayback(state, kind).length === 1 &&
@@ -1039,10 +1039,7 @@ try {
     true,
   );
   await changeMic(
-    () =>
-      owner.page
-        .getByRole("radio", { name: /Verbesserte Sprache: Standard/ })
-        .check(),
+    () => owner.page.getByRole("radio", { name: /^Standard/ }).check(),
     true,
   );
   // Back to the voice room, past the settings' two pages.

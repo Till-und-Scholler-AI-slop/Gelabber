@@ -2,8 +2,10 @@
 //! SettingsAreaContent.tsx, settings.css): the area navigation in the
 //! sidebar column and one area per page.
 
+pub mod about;
 pub mod appearance;
 pub mod card;
+pub(crate) mod close;
 pub mod controls;
 pub mod desktop_app;
 pub mod feedback;
@@ -41,7 +43,7 @@ pub struct Area {
     pub scope: Option<Scope>,
 }
 
-pub const AREAS: [Area; 10] = [
+pub const AREAS: [Area; 11] = [
     Area {
         id: "profil",
         group: "konto",
@@ -112,6 +114,13 @@ pub const AREAS: [Area; 10] = [
         label: texts::area_app_label,
         // The web's "Gelabber als App installieren." is for the browser.
         description: texts::area_app_description_desktop,
+        scope: None,
+    },
+    Area {
+        id: "about",
+        group: "app",
+        label: texts::area_about_label,
+        description: texts::area_about_description,
         scope: None,
     },
 ];
@@ -216,6 +225,7 @@ pub(crate) struct PageState {
     pub media: media::State,
     pub notifications: notifications::State,
     pub desktop_app: desktop_app::State,
+    pub about: about::State,
     pub feedback: feedback::State,
     /// A navigation that waits for a "discard?" answer.
     pub leave_to: Option<String>,
@@ -492,6 +502,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     let rect = ui.max_rect();
     // The sidebar's title already names the page (UserSettingsPage).
     controls::header(ui, rect, "", None);
+    let mut closing = close::button(ui, rect);
     let Some(user) = me(app) else { return };
 
     let shared = page_state(&ctx);
@@ -563,6 +574,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             "video" => media::video(&mut child, app, &mut st.media),
             "benachrichtigungen" => notifications::area(&mut child, app, &mut st.notifications),
             "app" => desktop_app::area(&mut child, &mut st.desktop_app),
+            "about" => about::area(&mut child, app, &mut st.about),
             "feedback" => feedback::area(&mut child, app, &mut st.feedback),
             _ => {}
         }
@@ -575,6 +587,11 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     // An area's link: the page's state is locked here, so not through `go`.
     if let Some(href) = s.appearance.navigate.take() {
         leave(&ctx, app, &mut s, href);
+    }
+    closing |= close::escape(&ctx);
+    if closing {
+        let to = close::target(app.nav, "/");
+        leave(&ctx, app, &mut s, &to);
     }
     drop(s);
     controls::show_confirm(&ctx);

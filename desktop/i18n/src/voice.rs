@@ -36,6 +36,12 @@ crate::strings! {
         | "Deafened";
     controls_ptt_badge = "PTT"
         | "PTT";
+    controls_mic_silent = "Dein Mikrofon sendet keinen Ton"
+        | "Your microphone isn’t picking up any sound";
+    controls_input_settings = "Eingabeeinstellungen"
+        | "Input settings";
+    controls_output_settings = "Ausgabeeinstellungen"
+        | "Output settings";
     controls_camera = "Kamera"
         | "Camera";
     controls_camera_on = "Kamera einschalten"
@@ -48,8 +54,8 @@ crate::strings! {
         | "Microphone not found or in use.";
     mic_blocked = "Der Browser blockiert das Mikrofon. Erlaube den Zugriff in den Website-Einstellungen."
         | "Your browser is blocking the microphone. Allow access in the site settings.";
-    mic_choose = "Mikrofon wählen …"
-        | "Choose microphone…";
+    mic_choose = "Mikrofon wählen"
+        | "Choose microphone";
     live_badge = "Live"
         | "Live";
     live_go_live = "Live gehen"
@@ -144,6 +150,12 @@ crate::strings! {
         | "The Live audio has ended. The video keeps going.";
     notice_sound_next_live = "Ton ab dem nächsten Live."
         | "Sound from your next Live.";
+    notice_mic_silent = "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes."
+        | "Nobody can hear you: your microphone isn’t picking up any sound. Check your headset’s mute switch or choose another one.";
+    notice_choose_mic = "Mikrofon wählen"
+        | "Choose microphone";
+    notice_mic_back = "Mikrofon sendet wieder"
+        | "Microphone is sending again";
     announce_lost = "Verbindung verloren"
         | "Connection lost";
     announce_disconnected = "Getrennt"
@@ -196,8 +208,6 @@ crate::strings! {
         | "Without camera";
     room_participants = "Teilnehmer im Sprachkanal"
         | "People in the voice channel";
-    room_free_seat = "Platz frei"
-        | "Free seat";
     room_switch_note_unnamed = "Du verlässt dabei deinen Sprachkanal."
         | "This leaves your voice channel.";
     room_join = "Beitreten"
@@ -326,6 +336,24 @@ crate::strings! {
     tile_close_window = "Fenster schließen" | "Close window";
     tile_own_window = "Eigenes Fenster" | "Own window";
     tile_more_actions = "Weitere Aktionen" | "More actions";
+    // The floating view (GEL-147), as the web's `float.*`.
+    float_back_call = "Zurück zum Anruf" | "Back to the call";
+    float_hide = "Ausblenden" | "Hide";
+    float_hide_title = "Bild ausblenden, der Ton läuft weiter" | "Hide the picture; the sound keeps playing";
+    float_show = "Bild einblenden" | "Show the picture";
+    float_place = "Position und Größe" | "Position and size";
+    float_corner_top_left = "Oben links" | "Top left";
+    float_corner_top_right = "Oben rechts" | "Top right";
+    float_corner_bottom_left = "Unten links" | "Bottom left";
+    float_corner_bottom_right = "Unten rechts" | "Bottom right";
+    float_size_small = "Klein" | "Small";
+    float_size_large = "Groß" | "Large";
+    float_previous = "Vorheriges Live" | "Previous Live";
+    float_next = "Nächstes Live" | "Next Live";
+    // What the desktop says keeps the screen on (KDE's battery applet,
+    // `gnome-session-inhibit --list`).
+    screen_awake_reason = "Ein Live oder eine Kamera wird angesehen."
+        | "A Live or a camera is being watched.";
     notice_sound_failed = "Der Live-Ton konnte nicht aufgenommen werden. Das Video läuft weiter."
         | "The Live audio could not be captured. The video keeps going.";
     notice_sound_all_apps = "Dein Stream sendet den Ton aller Anwendungen außer Gelabber."
@@ -340,6 +368,14 @@ crate::strings! {
         | "Choose an application for the sound…";
     members_show = "Mitgliederliste einblenden" | "Show member list";
     members_hide = "Mitgliederliste ausblenden" | "Hide member list";
+    // The chat of the voice channel (GEL-211, web `chat.*`; its title
+    // and close button are chat's `voice_chat_*`).
+    chat_show = "Chat öffnen (C)" | "Open chat (C)";
+    chat_hide = "Chat schließen (C)" | "Close chat (C)";
+    chat_edge_label = "Breite des Chats" | "Chat width";
+    chat_preview_mentioned = "hat dich erwähnt" | "mentioned you";
+    chat_preview_close = "Vorschau schließen" | "Close preview";
+    chat_preview_off = "Vorschau ausschalten" | "Turn off preview";
     watchers_title_none = "Niemand schaut zu"
         | "Nobody’s watching";
     watchers_count_label_none = "Niemand schaut zu – Liste anzeigen"
@@ -350,6 +386,14 @@ crate::strings! {
         | "Live now";
     strip_watching = "Schaut zu"
         | "Watching";
+}
+
+/// The stage header's view menu button (GEL-512): "Ansicht: Raster".
+pub fn room_view_menu(view: &str) -> String {
+    match get() {
+        Locale::De => format!("Ansicht: {view}"),
+        Locale::En => format!("View: {view}"),
+    }
 }
 
 /// "{percent} %".
@@ -584,6 +628,57 @@ pub fn hint_sentence_in(sentence: &str, channel: &str) -> String {
     }
 }
 
+/// "Live von {name} in der schwebenden Ansicht": the floating view, named
+/// by whose Live it shows.
+pub fn float_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Live von {name} in der schwebenden Ansicht"),
+        Locale::En => format!("{name}’s Live in the floating view"),
+    }
+}
+
+/// "Zurück zu {channel}": the floating view's way back to the call.
+pub fn float_back(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Zurück zu {channel}"),
+        Locale::En => format!("Back to {channel}"),
+    }
+}
+
+/// "Verschoben: {corner}": where the floating view went, for a screen
+/// reader.
+pub fn float_moved(corner: &str) -> String {
+    match get() {
+        Locale::De => format!("Verschoben: {corner}"),
+        Locale::En => format!("Moved: {corner}"),
+    }
+}
+
+/// "Größe: {size}": the floating view's new size, for a screen reader.
+pub fn float_resized(size: &str) -> String {
+    match get() {
+        Locale::De => format!("Größe: {size}"),
+        Locale::En => format!("Size: {size}"),
+    }
+}
+
+/// "Live von {name} ist beendet": a Live that ended in the floating view.
+pub fn float_ended(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Live von {name} ist beendet"),
+        Locale::En => format!("{name}’s Live has ended"),
+    }
+}
+
+/// "Live {n} von {total}": which of the watched Lives the floating view
+/// shows.
+pub fn float_position(n: usize, total: usize) -> String {
+    match get() {
+        Locale::De => format!("Live {n} von {total}"),
+        Locale::En => format!("Live {n} of {total}"),
+    }
+}
+
 /// "{name} — Live".
 pub fn room_live_tile(name: &str) -> String {
     match get() {
@@ -755,5 +850,28 @@ pub fn live_you_are_live_watchers(watchers: &str) -> String {
     match get() {
         Locale::De => format!("Du bist live · {watchers}"),
         Locale::En => format!("You’re live · {watchers}"),
+    }
+}
+
+/// "Chat in {channel}": the chat's region beside the stage.
+pub fn chat_region(channel: &str) -> String {
+    match get() {
+        Locale::De | Locale::En => format!("Chat in {channel}"),
+    }
+}
+
+/// "Chat öffnen: {author}: {preview}": the preview over the stage.
+pub fn chat_preview_label(author: &str, preview: &str) -> String {
+    match get() {
+        Locale::De => format!("Chat öffnen: {author}: {preview}"),
+        Locale::En => format!("Open chat: {author}: {preview}"),
+    }
+}
+
+/// "Chat öffnen: {author} hat dich erwähnt: {preview}".
+pub fn chat_preview_mentioned_label(author: &str, preview: &str) -> String {
+    match get() {
+        Locale::De => format!("Chat öffnen: {author} hat dich erwähnt: {preview}"),
+        Locale::En => format!("Open chat: {author} mentioned you: {preview}"),
     }
 }

@@ -88,8 +88,19 @@ pub struct Prefs {
     pub call_sound_volume: f64,
     pub other_mute_sounds: bool,
     pub message_toasts: bool,
+    /// A new message of a voice channel's closed chat shows over the stage
+    /// for a moment (GEL-211).
+    pub voice_chat_preview: bool,
     pub desktop_notify: bool,
     pub message_sound: bool,
+    /// The cue also for the conversation being read (GEL-201).
+    pub open_conversation_sound: bool,
+    /// The window's title, the taskbar and the tray also mark unread
+    /// messages that nothing counts (GEL-204, the web's `unreadDot`).
+    pub unread_dot: bool,
+    /// The taskbar button flashes for a direct message (GEL-204). Only this
+    /// app has it: a browser tab cannot.
+    pub taskbar_flash: bool,
     /// `activity` or `ptt`.
     pub voice_input: String,
     pub ptt_key: String,
@@ -103,6 +114,15 @@ pub struct Prefs {
     /// (voice/sync.rs), so a join arrives as the last call left off.
     pub join_muted: bool,
     pub join_deafened: bool,
+    /// The floating view's corner (GEL-147), as the web keeps it in
+    /// `localStorage["gelabber.liveFloat.corner"]`: `top-left`, `top-right`,
+    /// `bottom-left` or `bottom-right`.
+    pub live_float_corner: String,
+    /// Its size, `small` or `large` (`gelabber.liveFloat.size`).
+    pub live_float_size: String,
+    /// Whether a watched Live floats off the call's page at all (the web's
+    /// media setting `liveFloat`).
+    pub live_float: bool,
     /// The account's last theme, painted at start before /me/themes answers.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
@@ -138,10 +158,14 @@ impl Default for Prefs {
             call_sound_volume: 0.35,
             other_mute_sounds: true,
             message_toasts: true,
+            voice_chat_preview: true,
             // The desktop app announces messages from the start, as chat
             // apps do (`desktopNotify: isDesktopApp()`).
             desktop_notify: true,
             message_sound: true,
+            open_conversation_sound: false,
+            unread_dot: true,
+            taskbar_flash: true,
             voice_input: "activity".into(),
             ptt_key: String::new(),
             ptt_key_label: String::new(),
@@ -150,6 +174,9 @@ impl Default for Prefs {
             gate_threshold_db: gelabber_call::logic::GATE_THRESHOLD_DEFAULT,
             join_muted: false,
             join_deafened: false,
+            live_float_corner: "top-right".into(),
+            live_float_size: "small".into(),
+            live_float: true,
             theme: None,
             locale: None,
         }
@@ -171,8 +198,8 @@ impl Prefs {
             ui_scale: UiScale::parse(&s("uiScale", "compact")),
             compact_rooms: b("compactRooms", d.compact_rooms),
             reduced_motion: b("reducedMotion", d.reduced_motion),
-            audio_input_id: audio_device_id(s("audioInputId", "")),
-            audio_output_id: audio_device_id(s("audioOutputId", "")),
+            audio_input_id: s("audioInputId", ""),
+            audio_output_id: s("audioOutputId", ""),
             video_input_id: s("videoInputId", ""),
             echo_cancellation: b("echoCancellation", d.echo_cancellation),
             noise_suppression: b("noiseSuppression", d.noise_suppression),
@@ -206,8 +233,12 @@ impl Prefs {
             call_sound_volume: n("callSoundVolume", d.call_sound_volume).clamp(0.0, 1.0),
             other_mute_sounds: b("otherMuteSounds", d.other_mute_sounds),
             message_toasts: b("messageToasts", d.message_toasts),
+            voice_chat_preview: b("voiceChatPreview", d.voice_chat_preview),
             desktop_notify: b("desktopNotify", d.desktop_notify),
             message_sound: b("messageSound", d.message_sound),
+            open_conversation_sound: b("openConversationSound", d.open_conversation_sound),
+            unread_dot: b("unreadDot", d.unread_dot),
+            taskbar_flash: b("taskbarFlash", d.taskbar_flash),
             voice_input: if s("voiceInput", "activity") == "ptt" {
                 "ptt".into()
             } else {
@@ -225,6 +256,9 @@ impl Prefs {
                 .round(),
             join_muted: b("joinMuted", d.join_muted),
             join_deafened: b("joinDeafened", d.join_deafened),
+            live_float_corner: s("liveFloatCorner", &d.live_float_corner),
+            live_float_size: s("liveFloatSize", &d.live_float_size),
+            live_float: b("liveFloat", d.live_float),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -265,8 +299,12 @@ impl Prefs {
         put("callSoundVolume", json!(self.call_sound_volume));
         put("otherMuteSounds", json!(self.other_mute_sounds));
         put("messageToasts", json!(self.message_toasts));
+        put("voiceChatPreview", json!(self.voice_chat_preview));
         put("desktopNotify", json!(self.desktop_notify));
         put("messageSound", json!(self.message_sound));
+        put("openConversationSound", json!(self.open_conversation_sound));
+        put("unreadDot", json!(self.unread_dot));
+        put("taskbarFlash", json!(self.taskbar_flash));
         put("voiceInput", json!(self.voice_input));
         put("pttKey", json!(self.ptt_key));
         put("pttKeyLabel", json!(self.ptt_key_label));
@@ -275,6 +313,9 @@ impl Prefs {
         put("gateThresholdDb", json!(self.gate_threshold_db));
         put("joinMuted", json!(self.join_muted));
         put("joinDeafened", json!(self.join_deafened));
+        put("liveFloatCorner", json!(self.live_float_corner));
+        put("liveFloatSize", json!(self.live_float_size));
+        put("liveFloat", json!(self.live_float));
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -294,29 +335,6 @@ fn file() -> Option<PathBuf> {
 /// A file of this device's settings in the app's config directory.
 pub(crate) fn config_file(name: &str) -> Option<PathBuf> {
     crate::platform::paths::file(name)
-}
-
-/// The id of the audio device stored as `stored` (GEL-492). libwebrtc's
-/// PulseAudio module cuts a device's name to 127 bytes, in the middle of a
-/// character too. Up to v0.14 the media core listed what was left of that
-/// character as one U+FFFD, after the 124 to 126 bytes before it and before
-/// the " (2)" of a repeated name; the core now drops it, so the id is the
-/// same without it. remove in v0.16
-fn audio_device_id(stored: String) -> String {
-    const KEPT_BYTES: std::ops::RangeInclusive<usize> = 124..=126;
-    let Some(at) = stored.find('\u{FFFD}') else {
-        return stored;
-    };
-    let rest = &stored[at + '\u{FFFD}'.len_utf8()..];
-    let numbered = rest
-        .strip_prefix(" (")
-        .and_then(|r| r.strip_suffix(')'))
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    if KEPT_BYTES.contains(&at) && (rest.is_empty() || numbered) {
-        format!("{}{rest}", &stored[..at])
-    } else {
-        stored
-    }
 }
 
 fn stored() -> Option<Value> {
@@ -343,20 +361,7 @@ fn shared(ctx: &Context) -> Shared {
     if let Some(s) = ctx.data(|d| d.get_temp::<Shared>(id)) {
         return s;
     }
-    let stored = stored();
-    let prefs = stored.as_ref().map(Prefs::from_json).unwrap_or_default();
-    // Device ids stored as v0.14 listed them are kept as they are now, so
-    // that v0.16 no longer needs to read them (audio_device_id).
-    // remove in v0.16
-    if let Some(stored) = &stored {
-        let stored_id = |k: &str| stored.get(k).and_then(Value::as_str).unwrap_or_default();
-        if stored_id("audioInputId") != prefs.audio_input_id
-            || stored_id("audioOutputId") != prefs.audio_output_id
-        {
-            save(&prefs);
-        }
-    }
-    let s: Shared = Arc::new(Mutex::new(prefs));
+    let s: Shared = Arc::new(Mutex::new(load()));
     ctx.data_mut(|d| d.insert_temp(id, s.clone()));
     s
 }
@@ -424,53 +429,50 @@ mod tests {
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
+            open_conversation_sound: true,
+            live_float_corner: "top-left".into(),
+            live_float_size: "large".into(),
+            live_float: false,
+            voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
         assert_eq!(p.to_json()["locale"], "en");
+        assert_eq!(p.to_json()["liveFloatCorner"], "top-left");
+        assert_eq!(p.to_json()["liveFloatSize"], "large");
+        assert_eq!(p.to_json()["liveFloat"], false);
         assert_eq!(Prefs::from_json(&json!({"locale": "fr"})).locale, None);
         let partial = Prefs::from_json(&json!({"inputGain": 9, "voiceInput": "x"}));
         assert_eq!(partial.input_gain, 2.0);
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
+        // Off until someone asks for it (GEL-201).
+        assert!(!partial.open_conversation_sound);
+        // The floating view floats top right, small, until chosen otherwise.
+        assert!(partial.live_float);
+        assert_eq!(partial.live_float_corner, "top-right");
+        assert_eq!(partial.live_float_size, "small");
+        assert!(partial.voice_chat_preview);
     }
 
-    /// GEL-492: a device whose name the media core of v0.14 cut inside a
-    /// character was stored with U+FFFD in its id, which no device has now.
-    /// remove in v0.16
+    /// GEL-204: what an older version stored says nothing about the two
+    /// switches, which are on; each is kept on its own once it is off.
     #[test]
-    fn a_device_id_stored_with_a_cut_character_finds_its_device() {
-        let ascii = "Gelabber-".to_owned() + &"a".repeat(117);
-        assert_eq!(ascii.len(), 126);
-        let stored = json!({
-            "audioInputId": format!("{}\u{FFFD}", &ascii[..125]),
-            "audioOutputId": format!("{ascii}\u{FFFD} (2)"),
-        });
-        let p = Prefs::from_json(&stored);
-        assert_eq!(p.audio_input_id, &ascii[..125]);
-        assert_eq!(p.audio_output_id, format!("{ascii} (2)"));
-        // The core's id for such a device: valid UTF-8 up to the cut.
-        let umlaut = "Gelabber ".to_owned() + &"ü".repeat(60);
-        let listed = &umlaut[..125];
-        assert!(umlaut.is_char_boundary(125));
-        assert_eq!(audio_device_id(format!("{listed}\u{FFFD}")), listed);
-        // Other ids keep every character.
-        for kept in [
-            "",
-            "Built-in Audio Analog Stereo",
-            "USB Headset (2)",
-            "Lautsprecher (Büro) \u{FFFD}",
-            "{0.0.0.00000000}.{6f1c2c1a-6d8e-4bd8-9b6e-2f0e0a0c3f11}",
-        ] {
-            assert_eq!(audio_device_id(kept.to_owned()), kept);
-        }
-        let short = format!("{}\u{FFFD}", &ascii[..100]);
-        assert_eq!(audio_device_id(short.clone()), short, "no cut at 100 bytes");
-        let long = format!("{ascii}a\u{FFFD}");
-        assert_eq!(audio_device_id(long.clone()), long, "no cut at 127 bytes");
-        let other = format!("{}\u{FFFD} (USB)", &ascii[..125]);
-        assert_eq!(audio_device_id(other.clone()), other, "text after it");
+    fn the_unread_dot_and_the_taskbar_flash_are_on_until_switched_off() {
+        let kept = |stored: Value| {
+            let v = Prefs::from_json(&stored).to_json();
+            (v["unreadDot"].clone(), v["taskbarFlash"].clone())
+        };
+        assert_eq!(kept(json!({})), (json!(true), json!(true)));
+        assert_eq!(
+            kept(json!({"unreadDot": false})),
+            (json!(false), json!(true))
+        );
+        assert_eq!(
+            kept(json!({"taskbarFlash": false})),
+            (json!(true), json!(false))
+        );
     }
 
     /// GEL-28: the strong filter is kept; an unknown mode is Standard.

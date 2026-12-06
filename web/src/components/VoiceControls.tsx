@@ -1,5 +1,7 @@
 // The call's controls: microphone, headset, camera, "Live gehen", the
-// volumes while a Live plays, as icon buttons. Each toggle keeps one name and says its state
+// volumes while a Live plays, as icon buttons. In the call bar the
+// microphone and the headset each carry a small arrow that opens the call
+// settings (GEL-169). Each toggle keeps one name and says its state
 // through aria-pressed; the icon shows the state, and media that is on
 // sits on a pill: the camera accent, a Live red. A closed microphone or
 // headset also says "Stumm" or "Taub". The tooltips (ui/Tooltip.tsx) say
@@ -11,6 +13,7 @@
 // always offered. Whether a Live carries sound is decided in its menu.
 
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -50,7 +53,19 @@ import { formatNumber } from "../i18n/format.ts";
 import { useUserId } from "../auth/scope.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { useOpenMediaSettings } from "../voice/mediaSettingsLink.ts";
-import { CallSoundButton } from "../voice/QuickCallSettings.tsx";
+import {
+  fromKeyboard,
+  openCallSettings,
+  useCallSettings,
+  type CallSettingsTarget,
+} from "../voice/callBar.ts";
+import { MicrophoneTest } from "../voice/MicrophoneTest.tsx";
+import { useSilentMic } from "../voice/silentMic.ts";
+import {
+  CallSoundButton,
+  MicrophoneSettings,
+  OutputSettings,
+} from "../voice/QuickCallSettings.tsx";
 import {
   callShortcutKeys,
   callTip,
@@ -71,11 +86,14 @@ const BUTTON = "voice-control voice-control-compact";
 export function VoiceAudioToggles({
   className = BUTTON,
   words = false,
+  settings = false,
 }: {
   className?: string;
   /** "Stumm" or "Taub" beside a closed one's icon: the call bar's. The
    * fullscreen strip keeps to its icons, as the desktop app's does. */
   words?: boolean;
+  /** An arrow after each that opens the call settings: the call bar's. */
+  settings?: boolean;
 }) {
   const t = useT(voice);
   const muted = useVoice((s) => s.muted);
@@ -88,43 +106,61 @@ export function VoiceAudioToggles({
   const talking = usePushToTalk((s) => s.active && s.open) && !micOff;
   const idle = mic === "ptt-idle" && !micOff;
   const pttKey = usePushToTalkKeyName();
+  // A microphone that sends nothing keeps a mark, also after its notice was
+  // put away (silentMic.ts); the tooltip says why.
+  const silent = useSilentMic((s) => s.silent) && !micOff;
+  const muteCall = callTip("mute", micOff, pushToTalk ? pttKey : null);
   const muteTip = useTooltip(
-    callTip("mute", micOff, pushToTalk ? pttKey : null),
+    silent
+      ? {
+          label: muteCall.label,
+          detail: `${t("controls.micSilent")} · ${muteCall.detail}`,
+        }
+      : muteCall,
   );
   const deafenTip = useTooltip(callTip("deafen", deafened));
   // Closed, each says so in a word beside its icon, as "Kein Mikrofon"
   // does: "Stumm", or "Taub" for both (Participant's order). The name
   // stays; aria-pressed carries the state.
-  return (
+  const microphone =
+    mic === "unavailable" || mic === "denied" ? (
+      <MicProblem
+        className={className}
+        denied={mic === "denied"}
+        arrow={settings}
+      />
+    ) : (
+      <>
+        <button
+          {...muteTip.trigger}
+          type="button"
+          aria-pressed={micOff}
+          aria-label={t("controls.mute")}
+          aria-keyshortcuts={callShortcutKeys("mute")}
+          onClick={() => toggleMute()}
+          aria-description={silent ? t("controls.micSilent") : undefined}
+          className={`${className}${micOff ? " is-off" : ""}${talking ? " is-talking" : ""}${idle ? " is-ptt-idle" : ""}${silent ? " has-dot" : ""}`}
+        >
+          {micOff ? <MicOffIcon size={17} /> : <MicIcon size={17} />}
+          {silent ? (
+            <span className="voice-control-dot" aria-hidden="true" />
+          ) : null}
+          {words && muted && !deafened ? (
+            <span className="voice-control-text" aria-hidden="true">
+              {t("controls.muted")}
+            </span>
+          ) : null}
+          {pushToTalk && !micOff ? (
+            <span className="voice-control-badge" aria-hidden="true">
+              {t("controls.pttBadge")}
+            </span>
+          ) : null}
+        </button>
+        {muteTip.tooltip}
+      </>
+    );
+  const headset = (
     <>
-      {mic === "unavailable" || mic === "denied" ? (
-        <MicProblem className={className} denied={mic === "denied"} />
-      ) : (
-        <>
-          <button
-            {...muteTip.trigger}
-            type="button"
-            aria-pressed={micOff}
-            aria-label={t("controls.mute")}
-            aria-keyshortcuts={callShortcutKeys("mute")}
-            onClick={() => toggleMute()}
-            className={`${className}${micOff ? " is-off" : ""}${talking ? " is-talking" : ""}${idle ? " is-ptt-idle" : ""}`}
-          >
-            {micOff ? <MicOffIcon size={17} /> : <MicIcon size={17} />}
-            {words && muted && !deafened ? (
-              <span className="voice-control-text" aria-hidden="true">
-                {t("controls.muted")}
-              </span>
-            ) : null}
-            {pushToTalk && !micOff ? (
-              <span className="voice-control-badge" aria-hidden="true">
-                {t("controls.pttBadge")}
-              </span>
-            ) : null}
-          </button>
-          {muteTip.tooltip}
-        </>
-      )}
       <button
         {...deafenTip.trigger}
         type="button"
@@ -144,16 +180,116 @@ export function VoiceAudioToggles({
       {deafenTip.tooltip}
     </>
   );
+  if (!settings)
+    return (
+      <>
+        {microphone}
+        {headset}
+      </>
+    );
+  return (
+    <>
+      <span className="voice-control-split">
+        {microphone}
+        <CallSettingsArrow target="microphone" className={className} />
+      </span>
+      <span className="voice-control-split">
+        {headset}
+        <CallSettingsArrow target="speaker" className={className} />
+      </span>
+    </>
+  );
+}
+
+/** The small arrow beside the microphone or the headset: that one's
+ * settings without leaving the stage. The microphone's: device, level,
+ * gain, how it opens, noise filter and its test; the headset's: speaker
+ * and the volumes. Both link to the full settings. */
+function CallSettingsArrow({
+  target,
+  className,
+}: {
+  target: CallSettingsTarget;
+  className: string;
+}) {
+  const t = useT(voice);
+  const open = useCallSettings((s) => s.open === target);
+  const keyboard = useCallSettings((s) => s.keyboard);
+  const [testing, setTesting] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const label = t(
+    target === "microphone"
+      ? "controls.inputSettings"
+      : "controls.outputSettings",
+  );
+  const tip = useTooltip({ label, disabled: open });
+  const close = () => {
+    if (useCallSettings.getState().open === target) openCallSettings(null);
+  };
+  // The next call does not open with what this one left open.
+  useEffect(
+    () => () => {
+      if (useCallSettings.getState().open === target) openCallSettings(null);
+    },
+    [target],
+  );
+  return (
+    <>
+      <button
+        {...tip.trigger}
+        ref={anchor}
+        type="button"
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={(event) =>
+          openCallSettings(open ? null : target, fromKeyboard(event))
+        }
+        className={`${className} voice-control-more`}
+      >
+        <ChevronIcon size={12} className="voice-control-caret" />
+      </button>
+      {tip.tooltip}
+      <Popover
+        open={open}
+        onClose={close}
+        anchor={anchor}
+        label={label}
+        placement="top-end"
+        className="voice-quick-settings"
+      >
+        {target === "microphone" ? (
+          <MicrophoneSettings
+            focusField={keyboard}
+            onMore={close}
+            onTest={() => {
+              close();
+              setTesting(true);
+            }}
+          />
+        ) : (
+          <OutputSettings focusField={keyboard} onMore={close} />
+        )}
+      </Popover>
+      {testing ? <MicrophoneTest onClose={() => setTesting(false)} /> : null}
+    </>
+  );
 }
 
 /** A microphone the call goes on without: says so, and pressing it says
- * why and offers to try again instead of muting nothing. */
+ * why and offers to try again instead of muting nothing. "Mikrofon
+ * wählen" opens the microphone's settings at its arrow where the bar has
+ * one, as the silent microphone's notice does; the full settings
+ * elsewhere (GEL-515). */
 function MicProblem({
   className,
   denied,
+  arrow,
 }: {
   className: string;
   denied: boolean;
+  /** The call bar's arrow beside it opens the microphone's settings. */
+  arrow: boolean;
 }) {
   const t = useT(voice);
   const tc = useT(common);
@@ -200,9 +336,10 @@ function MicProblem({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
+            onClick={(event) => {
               setOpen(false);
-              openSettings("audio");
+              if (arrow) openCallSettings("microphone", fromKeyboard(event));
+              else openSettings("audio");
             }}
           >
             {t("mic.choose")}
@@ -237,7 +374,7 @@ export function VoiceControls({
 
   return (
     <div className="voice-controls voice-controls-compact">
-      <VoiceAudioToggles words />
+      <VoiceAudioToggles words settings />
       {camera || capable.camera ? (
         <>
           <button

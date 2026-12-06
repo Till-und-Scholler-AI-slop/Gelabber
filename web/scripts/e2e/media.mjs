@@ -463,9 +463,17 @@ export async function mediaScenarios(h, f) {
       await f.watcher.page
         .getByRole("link", { name: "E2E Voice B", exact: true })
         .click();
-      const foreign = await snapshot(f.watcher);
+      // Away from the call's page the watched Live goes on in the floating
+      // view (GEL-147), beside the page. It shows only once the new page is
+      // on screen, so its picture proves the navigation finished; the new
+      // channel's stage must still hold no Live of the old one.
+      const foreign = await until(
+        () => snapshot(f.watcher),
+        (s) => s.videos.some((v) => v.floating && v.width > 0),
+        "watched-live-missing-from-floating-view",
+      );
       check(
-        !foreign.videos.some((v) => v.kind === "live" && v.width > 0),
+        !foreign.videos.some((v) => v.kind === "live" && !v.floating),
         "old-channel-live-rendered-under-new-channel",
         foreign,
       );
@@ -543,7 +551,7 @@ export async function mediaScenarios(h, f) {
             beforeStopInventory.unexpectedRtpRows === 0 &&
             beforeStopInventory.invalidBindings === 0 &&
             // A watcher in the call sends its microphone too: one receive
-            // and one send connection, as for every publisher (e2e/README.md).
+            // and one send connection, as for every publisher.
             oneSendOneReceive(activePeers(frames.last)) &&
             activePeers(frames.last).every(
               (p) =>

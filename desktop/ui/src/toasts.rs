@@ -75,6 +75,31 @@ pub fn space(ctx: &egui::Context) -> f32 {
     ctx.data(|d| d.get_temp::<f32>(space_id())).unwrap_or(0.0)
 }
 
+fn stack_id() -> Id {
+    Id::unique("gelabber-toast-stack")
+}
+
+/// The top of the stack last frame, wherever it sits; `None` without one:
+/// the floating view keeps above it on a page without a composer
+/// (GEL-147).
+pub fn stack_top(ctx: &egui::Context) -> Option<f32> {
+    ctx.data(|d| d.get_temp::<Option<f32>>(stack_id()))
+        .flatten()
+}
+
+fn set_stack_top(ctx: &egui::Context, top: Option<f32>) {
+    if top != stack_top(ctx) {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(stack_id(), top));
+}
+
+/// The composer drawn this frame, for what else keeps clear of it (the
+/// floating view, GEL-147).
+pub fn composer(ctx: &egui::Context) -> Option<Rect> {
+    anchor(ctx)
+}
+
 fn anchor(ctx: &egui::Context) -> Option<Rect> {
     let frame = ctx.cumulative_frame_nr();
     ctx.data(|d| d.get_temp::<(Rect, u64)>(Id::unique("gelabber-toast-anchor")))
@@ -215,6 +240,7 @@ impl Toasts {
         self.advance(now);
         if self.items.is_empty() {
             set_space(&ctx, 0.0);
+            set_stack_top(&ctx, None);
             return None;
         }
         let theme = Theme::of(&ctx);
@@ -380,6 +406,7 @@ impl Toasts {
             _ => 0.0,
         };
         set_space(&ctx, space);
+        set_stack_top(&ctx, span.map(|(top, _)| top));
         for (id, hover, focus) in holds {
             self.hold(id, hover, focus);
         }

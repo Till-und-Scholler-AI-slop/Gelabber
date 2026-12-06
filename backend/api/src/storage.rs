@@ -32,8 +32,9 @@ pub const GET_WINDOW: Duration = Duration::from_secs(30 * 60);
 /// Access revocation: a download link, and the browser's cached copy of the
 /// redirect and of the picture, keeps working for up to `GET_TTL`, 60
 /// minutes, after the membership check that handed it out, also after the
-/// member left, was removed or logged out. Accepted by Silas on 2026-10-12;
-/// see `api/STORAGE_LIFECYCLE.md`.
+/// member left, was removed or logged out. `Vary: Cookie` does not help a
+/// session the server ended: that browser follows its cached redirect until
+/// the link runs out. Accepted by Silas on 2026-10-12.
 pub const GET_TTL: Duration = Duration::from_secs(60 * 60);
 /// Proxy delivery: how long an upload body may send nothing before the
 /// transfer is given up. Progress resets it; nothing bounds a steady upload

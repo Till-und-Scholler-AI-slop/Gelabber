@@ -1,8 +1,8 @@
 //! The server's front door, `/s/{id}` (pages/CommunityOverview.tsx,
 //! overview.css, GEL-69, GEL-75): the "Übersicht" bar with "Springen zu …",
 //! a greeting, who is in which call with the way in, who is live, what was
-//! missed per text channel and what was shared. Who is online stays the
-//! member panel's.
+//! missed per text channel and voice channel chat (GEL-512) and what was
+//! shared. Who is online stays the member panel's.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use gelabber_client::store::collation_key;
 use gelabber_client::{
     Attachment, ChannelKind, HistoryQuery, Message, Permission, ServerDetail, SharedFile,
 };
-use gelabber_i18n::{chat as chat_texts, servers, shell};
+use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
@@ -52,7 +52,7 @@ const STREAM_GAP: f32 = 12.0;
 const TILE: Vec2 = vec2(160.0, 100.0);
 const TILE_GAP_X: f32 = 12.0;
 const TILE_GAP_Y: f32 = 14.0;
-/// `.overview-call`: a row of "Im Call", at least 52 high; at most this
+/// `.overview-call`: a row of "Im Anruf", at least 52 high; at most this
 /// many people per row, then "+n".
 const CALL_ROW_H: f32 = 52.0;
 const CALL_SHOWN: usize = 6;
@@ -108,6 +108,9 @@ pub fn greeting(name: &str, hour: u32) -> String {
 pub struct Unread {
     pub channel: Uuid,
     pub name: String,
+    /// A voice channel's chat (GEL-512): its speaker, its name without
+    /// "#", and its way in opens the chat.
+    pub voice: bool,
     /// Its place in the sidebar, for equal ones.
     pub place: usize,
     pub unread: i64,
@@ -205,7 +208,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
         detail
             .channels
             .iter()
-            .any(|ch| ch.kind == ChannelKind::Text && s.read.contains_key(&ch.id))
+            .any(|ch| has_chat(ch.kind) && s.read.contains_key(&ch.id))
     });
     let unread = unread_channels(app, &detail);
     let single = unread.len() == 1;
@@ -533,7 +536,7 @@ fn alone(
 
 // --------------------------------------------------------------- im call
 
-/// A voice channel with someone in it, for "Im Call".
+/// A voice channel with someone in it, for "Im Anruf".
 struct CallRoom {
     channel: Uuid,
     name: String,
@@ -549,7 +552,7 @@ struct CallRoom {
     allowed: bool,
 }
 
-/// "Im Call"'s order (`callRooms`, overview.ts): the user's own call first,
+/// "Im Anruf"'s order (`callRooms`, overview.ts): the user's own call first,
 /// then the fullest, then the sidebar's order. `rooms` holds per room in
 /// the sidebar's order whether it is the own call and how many sit there;
 /// returns their indices.
@@ -625,7 +628,7 @@ struct CallLayout {
     height: f32,
 }
 
-/// `.overview-calls` (GEL-75): "Im Call" and one card, a row per voice
+/// `.overview-calls` (GEL-75): "Im Anruf" and one card, a row per voice
 /// channel: the speaker and the channel (≤ 240 wide), LIVE, the count; who
 /// sits there (24 px avatars, at most [`CALL_SHOWN`], wrapping); on the
 /// right "Beitreten" ("Hierher wechseln" from another call), "Du bist hier"
@@ -1036,6 +1039,9 @@ fn streams_block(
                 painter.rect_filled(pic, corner(radius), Color32::BLACK);
                 let fit = voice::video::Fit::Cover;
                 voice::video::request_fit(ui, app.call, key, pic, Some(&frame), fit, 15);
+                if !st.own {
+                    voice::video::received(ui, pic);
+                }
                 voice::video::paint(ui, id.with("video"), pic, frame, fit, false, radius);
             }
             None => {
@@ -1184,7 +1190,34 @@ fn streams_block(
 
 // -------------------------------------------------------------- verpasst
 
-/// The server's unread text channels, as the sidebar marks them.
+/// A channel with a chat: a text channel, or a voice channel's beside its
+/// stage (GEL-211), which the overview counts alike (GEL-512).
+fn has_chat(kind: ChannelKind) -> bool {
+    matches!(kind, ChannelKind::Text | ChannelKind::Voice)
+}
+
+/// How the overview names a channel (`channelTag`): "#allgemein", a voice
+/// channel by its name alone, as the sidebar shows it.
+fn channel_tag(name: &str, voice: bool) -> String {
+    if voice {
+        name.to_owned()
+    } else {
+        format!("#{name}")
+    }
+}
+
+/// Where a card leads: the channel, a voice channel's page with its chat
+/// open (`voice::chat::path`).
+fn card_path(server: Uuid, card: &Unread) -> String {
+    if card.voice {
+        voice::chat::path(server, card.channel)
+    } else {
+        format!("/s/{server}/c/{}", card.channel)
+    }
+}
+
+/// The server's unread text channels and voice channel chats, as the
+/// sidebar marks them.
 fn unread_channels(app: &AppCtx, detail: &ServerDetail) -> Vec<Unread> {
     let now = Utc::now();
     let order = super::channel_sidebar::channel_order(detail);
@@ -1192,7 +1225,7 @@ fn unread_channels(app: &AppCtx, detail: &ServerDetail) -> Vec<Unread> {
         detail
             .channels
             .iter()
-            .filter(|ch| ch.kind == ChannelKind::Text)
+            .filter(|ch| has_chat(ch.kind))
             .filter_map(|ch| {
                 let badge = s.channel_badge(ch.id, now);
                 if badge.count == 0 && !badge.dot {
@@ -1202,6 +1235,7 @@ fn unread_channels(app: &AppCtx, detail: &ServerDetail) -> Vec<Unread> {
                 Some(Unread {
                     channel: ch.id,
                     name: ch.name.clone(),
+                    voice: ch.kind == ChannelKind::Voice,
                     place: order
                         .iter()
                         .position(|id| *id == ch.id)
@@ -1363,7 +1397,7 @@ fn missed_card(
     let inner_left = left + 20.0;
     let inner_right = left + width - 20.0;
     let mut y = top + 6.0;
-    let open = format!("/s/{server}/c/{channel}");
+    let open = card_path(server, card);
 
     // Head (42 high): "# name", "@", "x neu", then the actions.
     let cy = y + 21.0;
@@ -1471,7 +1505,7 @@ fn missed_card(
             app,
             theme,
             (channel, &members),
-            &card.name,
+            &channel_tag(&card.name, card.voice),
             Rect::from_min_size(pos2(inner_left, y), vec2(inner_right - inner_left, 42.0)),
         );
     }
@@ -1539,8 +1573,9 @@ fn card_actions(
     read_r.left()
 }
 
-/// A card's "# name", a link to the channel, from `left` on `cy`, the name
-/// at most `max` wide; returns its right edge.
+/// A card's "# name" (a voice channel's speaker and name), a link to the
+/// channel, from `left` on `cy`, the name at most `max` wide; returns its
+/// right edge.
 fn card_name(
     ui: &Ui,
     app: &mut AppCtx,
@@ -1557,10 +1592,18 @@ fn card_name(
         pos2(left + 24.0 + name.width() + 4.0, cy + 15.0),
     );
     let response = common::click(ui, name_r, Id::unique(("overview-channel", card.channel)));
-    crate::widgets::announce(&response, egui::Role::Link, &format!("#{}", card.name));
+    crate::widgets::announce(
+        &response,
+        egui::Role::Link,
+        &channel_tag(&card.name, card.voice),
+    );
     icons::paint(
         ui.painter(),
-        Icon::Hash,
+        if card.voice {
+            Icon::Speaker
+        } else {
+            Icon::Hash
+        },
         pos2(left, cy - 8.0),
         16.0,
         c.muted,
@@ -1600,7 +1643,7 @@ fn missed_line(
     let inner_left = left + 20.0;
     let inner_right = left + width - 20.0;
     let cy = rect.center().y;
-    let open = format!("/s/{server}/c/{}", card.channel);
+    let open = card_path(server, card);
     let actions_left = card_actions(ui, app, theme, card.channel, &open, inner_right, cy);
     let new = Block::single(
         ui,
@@ -1618,9 +1661,8 @@ fn missed_line(
     if let Some(last) = messages.and_then(<[Message]>::last)
         && preview_w > 40.0
     {
-        let text = system_text(last).unwrap_or_else(|| {
-            notify_rules::readable_mentions(&chat_markdown::plain_text(&last.content), names)
-        });
+        let text =
+            notify_rules::readable_mentions(&chat_markdown::plain_text(&last.content), names);
         let preview =
             notify_rules::preview_text(&text, !last.attachments.is_empty(), last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
@@ -1685,12 +1727,7 @@ fn message_row(
     );
     y += name.height();
     let color = if dim { c.muted } else { c.text };
-    if let Some(system) = system_text(m) {
-        y += 3.0;
-        let block = Block::wrapped(ui, &system, text::BODY, c.muted, col_w);
-        block.paint(ui.painter(), pos2(col_left, y));
-        y += block.height();
-    } else if !m.content.trim().is_empty() {
+    if !m.content.trim().is_empty() {
         y += 3.0;
         let mentions = content::Mentions {
             names,
@@ -1771,23 +1808,6 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
     }
 }
 
-/// A system message's line ("… ist live in …"): an old Live notice from a
-/// v0.14 server (`SystemMessage` in `client/src/models.rs`); remove in v0.16.
-fn system_text(m: &Message) -> Option<String> {
-    let system = m.system.as_ref()?;
-    Some(match system.kind.as_str() {
-        "live_started" => chat_texts::system_live_started(
-            &m.author.name,
-            system
-                .params
-                .get("voice_name")
-                .and_then(|v| v.as_str())
-                .unwrap_or(""),
-        ),
-        _ => chat_texts::system_unknown(&m.author.name),
-    })
-}
-
 /// A shared picture in `rect`, cut to it (`object-fit: cover`): the
 /// server's 400 thumbnail when it has one, its colour until it arrives.
 fn picture(ui: &Ui, app: &AppCtx, theme: &Theme, att: &Attachment, rect: Rect, radius: f32) {
@@ -1818,8 +1838,9 @@ fn picture(ui: &Ui, app: &AppCtx, theme: &Theme, att: &Attachment, rect: Rect, r
     );
 }
 
-/// "Antworten in #name" with "Enter": a single line whose Enter sends to
-/// the channel. Returns the bottom.
+/// "Antworten in #name" ("Antworten in Sofa" in a voice channel's chat)
+/// with "Enter": a single line whose Enter sends to the channel. Returns
+/// the bottom.
 fn reply_field(
     ui: &mut Ui,
     app: &AppCtx,
@@ -2006,12 +2027,18 @@ fn fetch_shared(app: &AppCtx, server: Uuid) -> Pending<Option<Vec<SharedFile>>> 
     })
 }
 
+/// Whether "Geteilt" names each file's channel: only where the files shown
+/// come from more than one.
+fn tags_channels(files: &[SharedFile]) -> bool {
+    files.iter().any(|f| f.channel_id != files[0].channel_id)
+}
+
 /// "Geteilt" (GEL-75): tiles of [`TILE`] for pictures and files alike,
 /// as many per row as fit (`repeat(auto-fill, 160px)`, gap 14 12), never
 /// stretched; under each the sender's avatar 18, name and time. A picture
-/// carries the channel top right when the server has more than one text
-/// channel; a file shows its icon, name and size. A click opens the
-/// channel at the message. Returns the bottom.
+/// carries the channel top right where the files come from more than one
+/// channel (`tags_channels`); a file shows its icon, name and size. A
+/// click opens the channel at the message. Returns the bottom.
 #[allow(clippy::too_many_arguments)]
 fn shared_column(
     ui: &mut Ui,
@@ -2028,14 +2055,19 @@ fn shared_column(
     let h2 = Block::single(ui, servers::overview_shared(), H2, c.text);
     h2.paint(ui.painter(), pos2(left, top));
     let y = top + h2.height() + 10.0;
-    let texts: Vec<(Uuid, &str)> = detail
+    let chats: Vec<(Uuid, String)> = detail
         .channels
         .iter()
-        .filter(|ch| ch.kind == ChannelKind::Text)
-        .map(|ch| (ch.id, ch.name.as_str()))
+        .filter(|ch| has_chat(ch.kind))
+        .map(|ch| (ch.id, channel_tag(&ch.name, ch.kind == ChannelKind::Voice)))
         .collect();
-    let several = texts.len() > 1;
-    let channel_name = |id: Uuid| texts.iter().find(|(c, _)| *c == id).map(|(_, n)| *n);
+    let several = tags_channels(files);
+    let channel_name = |id: Uuid| {
+        chats
+            .iter()
+            .find(|(c, _)| *c == id)
+            .map(|(_, n)| n.as_str())
+    };
     let cols = (((width + TILE_GAP_X) / (TILE.x + TILE_GAP_X)).floor() as usize).max(1);
     // The tile and, 7 under it, the 18-high sender line.
     let item_h = TILE.y + 7.0 + 18.0;
@@ -2065,7 +2097,7 @@ fn shared_column(
             if several && let Some(channel) = channel_name(f.channel_id) {
                 let tag = line(
                     ui,
-                    &format!("#{channel}"),
+                    channel,
                     TextStyle::new(11.0, 600.0, 1.0),
                     ON_DARK,
                     TILE.x - 24.0,
@@ -2091,7 +2123,7 @@ fn shared_column(
             );
             let size = attachments::format_size(f.attachment.size);
             let meta = match channel_name(f.channel_id).filter(|_| several) {
-                Some(channel) => format!("#{channel} · {size}"),
+                Some(channel) => format!("{channel} · {size}"),
                 None => size,
             };
             let w = TILE.x - 24.0;
@@ -2155,10 +2187,18 @@ fn shared_column(
     y + rows * item_h + (rows - 1.0).max(0.0) * TILE_GAP_Y
 }
 
-/// The channel's page at `message`.
+/// The channel's page at `message`; a voice channel's with its chat open.
 fn open_message(ui: &Ui, app: &mut AppCtx, server: Uuid, channel: Uuid, message: Uuid) {
     chat::open_at(ui.ctx(), channel, message);
-    app.nav.navigate(&format!("/s/{server}/c/{channel}"));
+    let voice = app
+        .client
+        .with_state(|s| s.channel(channel).map(|ch| ch.kind))
+        == Some(ChannelKind::Voice);
+    app.nav.navigate(&if voice {
+        voice::chat::path(server, channel)
+    } else {
+        format!("/s/{server}/c/{channel}")
+    });
 }
 
 // ----------------------------------------------------------- the rest
@@ -2250,6 +2290,68 @@ fn skeleton(ui: &Ui, rect: Rect) {
 mod tests {
     use super::*;
 
+    /// GEL-152: a Live watched in the call plays on its card too and keeps
+    /// the screen on there. The own screen is a preview, and the card of a
+    /// Live in another call shows the avatar.
+    #[test]
+    fn a_card_drawing_a_watched_live_keeps_the_screen_on() {
+        use crate::app::{Nav, Session};
+        use crate::platform::inhibit;
+        let owner = Uuid::from_u128(0x7c);
+        let key = VideoKey::live(owner);
+        for (what, own, here, kept) in [
+            ("someone's Live watched in this call", false, true, true),
+            ("the own screen", true, true, false),
+            ("a Live in another call", false, false, false),
+        ] {
+            let client = gelabber_client::Client::new("http://127.0.0.1:9").expect("client");
+            let call = gelabber_call::Call::new(client.clone());
+            call.show_frame(key, voice::video::tests::solid(64, 36, 128, 128, 128, 1));
+            let images = crate::images::Images::new(client.clone());
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            crate::theme::set(&ctx, Theme::dark());
+            let stream = Stream {
+                owner,
+                channel: Uuid::from_u128(0x20),
+                channel_name: "Sofa".into(),
+                name: "Jonas".into(),
+                avatar: None,
+                own,
+                here,
+                allowed: true,
+                viewers: 1,
+                key: Some(key),
+            };
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut nav = Nav::new("/");
+                let mut session = Session::new();
+                let mut toasts = crate::toasts::Toasts::default();
+                let mut app = AppCtx {
+                    client: &client,
+                    call: &call,
+                    images: &images,
+                    nav: &mut nav,
+                    session: &mut session,
+                    account_mail: None,
+                    toasts: &mut toasts,
+                    public_pages: None,
+                };
+                let theme = Theme::of(ui.ctx());
+                streams_block(
+                    ui,
+                    &mut app,
+                    &theme,
+                    Uuid::from_u128(0x10),
+                    (24.0, 24.0, 600.0),
+                    std::slice::from_ref(&stream),
+                );
+            });
+            out.textures_delta.clear();
+            assert_eq!(inhibit::watching(&ctx).last().is_some(), kept, "{what}");
+        }
+    }
+
     #[test]
     fn calls_put_the_own_first_then_the_fullest_then_the_sidebar() {
         // (own call, people) in the sidebar's order.
@@ -2265,6 +2367,7 @@ mod tests {
         Unread {
             channel: Uuid::from_u128(n),
             name: format!("c{n}"),
+            voice: false,
             place: n as usize,
             unread: 3,
             mentions,
@@ -2370,5 +2473,14 @@ mod tests {
             .map(|f| f.attachment.id.as_u128())
             .collect();
         assert_eq!(ids, [2, 4, 5, 6]);
+    }
+
+    #[test]
+    fn shared_names_the_channels_only_where_the_files_come_from_several() {
+        let mut files: Vec<SharedFile> = (1..=2).map(|n| file(n, 100 + n)).collect();
+        assert!(!tags_channels(&files));
+        assert!(!tags_channels(&[]));
+        files[1].channel_id = Uuid::from_u128(2);
+        assert!(tags_channels(&files));
     }
 }

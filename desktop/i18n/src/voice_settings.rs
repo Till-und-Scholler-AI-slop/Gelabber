@@ -22,15 +22,15 @@ crate::strings! {
         | "Microphone gain";
     input_gain_hint = "100 % fügt keine Verstärkung hinzu. Andere Werte laufen über Web Audio."
         | "100% adds no gain. Other values go through Web Audio.";
-    input_filter = "Filter"
-        | "Filter";
+    input_filter = "Rauschfilter"
+        | "Noise filter";
     output_title = "Ausgabe"
         | "Output";
     output_speaker = "Lautsprecher"
         | "Speaker";
     output_speaker_unsupported = "Dieser Browser kann den Lautsprecher nicht wählen. Der Ton folgt der Ausgabe deines Geräts."
         | "This browser can’t choose the speaker. Sound follows your device’s output.";
-    output_calls = "Gespräche"
+    output_calls = "Anrufe"
         | "Calls";
     output_calls_hint = "Über 100 % wird der Ton digital verstärkt. Nutze dafür Kopfhörer: Über Lautsprecher können die anderen sonst ihr eigenes Echo hören."
         | "Above 100%, sound is boosted digitally. Use headphones for that: through speakers, the others may hear their own echo.";
@@ -62,8 +62,8 @@ crate::strings! {
         | "Echo";
     advanced_echo_hint = "Echo-Unterdrückung (AEC). Bei Lautsprechern empfohlen. Für Musik mit Kopfhörern kannst du sie ausschalten."
         | "Echo cancellation (AEC). Recommended with speakers. For music on headphones, you can turn it off.";
-    advanced_noise = "Rauschfilter"
-        | "Noise filter";
+    advanced_noise = "Rauschunterdrückung"
+        | "Noise suppression";
     advanced_noise_hint = "Rauschunterdrückung des Browsers."
         | "The browser’s noise suppression.";
     advanced_auto_gain = "Auto-Gain"
@@ -140,20 +140,20 @@ crate::strings! {
         | "Custom combined video limit (Mbit/s)";
     upload_limit_hint = "Der Browser passt die tatsächliche Bitrate an die Verbindung an. Das Limit ist eine Obergrenze, keine feste Datenrate."
         | "The browser adapts the actual bitrate to the connection. The limit is a cap, not a fixed rate.";
-    mode_enhanced = "Verbesserte Sprache: Standard"
-        | "Enhanced voice: Standard";
+    mode_enhanced = "Standard"
+        | "Standard";
     mode_enhanced_hint = "Lokale Rauschunterdrückung (RNNoise) und Auto-Gain; Browserfilter als Ersatz"
         | "Local noise suppression (RNNoise) and auto gain; browser filters as a fallback";
-    mode_strong = "Verbesserte Sprache: Stark"
-        | "Enhanced voice: Strong";
+    mode_strong = "Stark"
+        | "Strong";
     mode_strong_hint = "Entfernt mehr Tippen und Klicken (DeepFilterNet3). Braucht mehr Rechenleistung, lädt beim ersten Mal ein größeres Modell, 10 ms mehr Verzögerung; Standard als Ersatz"
         | "Removes more typing and clicks (DeepFilterNet3). Needs more processing power, downloads a larger model the first time, 10 ms more delay; Standard as a fallback";
     mode_browser = "Browserfilter"
         | "Browser filters";
     mode_browser_hint = "Rauschunterdrückung und Auto-Gain deines Browsers"
         | "Your browser’s noise suppression and auto gain";
-    mode_original = "Original / Musik"
-        | "Original / music";
+    mode_original = "Aus (Original / Musik)"
+        | "Off (original / music)";
     mode_original_hint = "Stereo sofern unterstützt, ohne Rauschfilter, Auto-Gain oder Sprechpausen-Erkennung"
         | "Stereo where supported, without noise filter, auto gain or silence detection";
     ptt_send = "Senden"
@@ -174,7 +174,7 @@ crate::strings! {
         | "Press a key or mouse button… (Esc cancels)";
     ptt_set_key = "Taste festlegen"
         | "Set key";
-    ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon im Gespräch stumm."
+    ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon in Anrufen stumm."
         | "Without a key, your microphone stays muted in calls.";
     ptt_key_hint = "Im Browser wirkt die Taste nur, solange Gelabber im Vordergrund ist. Die Desktop-App hört sie auch im Hintergrund."
         | "In the browser, the key only works while Gelabber is in the foreground. The desktop app hears it in the background too.";
@@ -184,18 +184,18 @@ crate::strings! {
         | "How long your microphone keeps sending after you let go.";
     mic_test_title = "Mikrofon testen"
         | "Test microphone";
-    mic_test_intro = "Prüfe dein Mikrofon und vergleiche die Verarbeitung."
-        | "Check your microphone and compare the processing.";
+    mic_test_intro = "Prüfe dein Mikrofon und vergleiche die Rauschfilter."
+        | "Check your microphone and compare the noise filters.";
     mic_test_stopped = "Test beendet. Mikrofon und Aufnahmen wurden freigegeben."
         | "Test ended. Microphone and recordings have been released.";
     mic_test_local = "Der Test läuft lokal, ohne Übertragung. Aufnahmen dauern höchstens acht Sekunden und werden beim Schließen gelöscht."
         | "The test runs locally and sends nothing. Recordings last eight seconds at most and are deleted when you close it.";
     mic_test_input_level = "Eingangspegel"
         | "Input level";
-    mic_test_processed = "Nach Verarbeitung"
-        | "After processing";
-    mic_test_processing = "Verarbeitung"
-        | "Processing";
+    mic_test_processed = "Nach dem Rauschfilter"
+        | "After the noise filter";
+    mic_test_processing = "Rauschfilter"
+        | "Noise filter";
     mic_test_clipping = "Übersteuerung erkannt. Verringere die Mikrofonverstärkung oder den Gerätepegel."
         | "Clipping detected. Lower the microphone gain or the device level.";
     mic_test_stop = "Test beenden"
@@ -214,8 +214,8 @@ crate::strings! {
         | "Input (including browser capture)";
     mic_test_delete_clips = "Aufnahmen löschen"
         | "Delete recordings";
-    mic_test_switch_note = "Ein Wechsel der Verarbeitung startet den Test neu und löscht die Aufnahmen."
-        | "Switching the processing restarts the test and deletes the recordings.";
+    mic_test_switch_note = "Ein Wechsel des Rauschfilters startet den Test neu und löscht die Aufnahmen."
+        | "Switching the noise filter restarts the test and deletes the recordings.";
     mic_test_error_not_allowed = "Der Mikrofonzugriff wurde nicht erlaubt. Du kannst die Berechtigung in den Browser-Einstellungen ändern und es erneut versuchen."
         | "Microphone access was not allowed. You can change the permission in your browser settings and try again.";
     mic_test_error_not_found = "Es wurde kein Mikrofon gefunden. Schließe ein Mikrofon an und versuche es erneut."
@@ -252,8 +252,6 @@ crate::strings! {
         | "Local recording isn’t supported here.";
     quick_call_settings = "Anrufeinstellungen"
         | "Call settings";
-    quick_volume = "Lautstärke"
-        | "Volume";
     quick_unmute_live_sound = "Live-Ton wieder einschalten"
         | "Unmute Live audio";
     quick_deafened = "Taubgeschaltet."
@@ -264,16 +262,32 @@ crate::strings! {
         | "Your browser shows names once you allow access.";
     quick_no_key = "Keine Taste festgelegt. Das Mikrofon bleibt stumm."
         | "No key set. Your microphone stays muted.";
-    quick_all_settings = "Alle Audio-Einstellungen →"
+    quick_all_settings = "Alle Audioeinstellungen →"
         | "All audio settings →";
     quick_send_level = "Pegel, den die anderen hören"
         | "Level the others hear";
+    quick_noise_filter = "Rauschfilter"
+        | "Noise filter";
+    quick_filter_hint_enhanced = "Filtert Rauschen auf diesem Gerät (RNNoise)."
+        | "Filters noise on this device (RNNoise).";
+    quick_filter_hint_strong = "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung."
+        | "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.";
+    quick_filter_hint_original = "Kein Filter: Stereo, für Musik."
+        | "No filter: stereo, for music.";
+    quick_no_signal = "Kein Signal von diesem Gerät."
+        | "No signal from this device.";
+    quick_no_other_mic = "Kein weiteres Mikrofon gefunden."
+        | "No other microphone found.";
 
     // The desktop app's own.
     devices_system_default = "Systemstandard" | "System default";
+    quick_filter_hint_browser = "Der Rauschfilter von WebRTC im nativen Kern."
+        | "WebRTC's own noise filter in the native core.";
     mic_test_local_only = "Der Test läuft lokal, ohne Aufnahme oder Übertragung."
         | "The test runs locally, without recording or sending.";
     mic_test_starting = "Mikrofon wird gestartet." | "Starting the microphone.";
+    mic_test_silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes."
+        | "Your microphone isn’t picking up any sound. Check the device or choose another one.";
 }
 
 /// "{percent} %".
@@ -284,11 +298,20 @@ pub fn percent(percent: &str) -> String {
     }
 }
 
-/// "Standard – {name}".
+/// "{name} (Systemstandard)": the system default where the system names
+/// it (the desktop app's own), the name first where names differ.
+pub fn devices_system_default_named(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} (Systemstandard)"),
+        Locale::En => format!("{name} (system default)"),
+    }
+}
+
+/// "{name} (Standard)".
 pub fn devices_default_named(name: &str) -> String {
     match get() {
-        Locale::De => format!("Standard – {name}"),
-        Locale::En => format!("Default – {name}"),
+        Locale::De => format!("{name} (Standard)"),
+        Locale::En => format!("{name} (default)"),
     }
 }
 

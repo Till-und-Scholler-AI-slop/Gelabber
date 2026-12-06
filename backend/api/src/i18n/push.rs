@@ -13,6 +13,31 @@ pub fn new_message_from(locale: Locale, author: &str) -> String {
     }
 }
 
+/// That title once the notification stands for several messages: what the
+/// worker shows from the second on (`data.many`).
+pub fn new_messages_from(locale: Locale, author: &str) -> String {
+    match locale {
+        Locale::De => format!("Neue Nachrichten von {author}"),
+        Locale::En => format!("New messages from {author}"),
+    }
+}
+
+/// Title of a mention (GEL-514, F12): the person only; the place is the
+/// first line of the text. The pages say `notify.mentionedTitle`.
+pub fn mentioned_you(locale: Locale, author: &str) -> String {
+    match locale {
+        Locale::De => format!("{author} hat dich erwähnt"),
+        Locale::En => format!("{author} mentioned you"),
+    }
+}
+
+/// The text of a channel's notification once it stands for several
+/// messages, under the place (GEL-514, F13): who wrote the latest. The
+/// pages say `notify.byAuthor`.
+pub fn by_author(author: &str, preview: &str) -> String {
+    format!("{author}: {preview}")
+}
+
 /// A message request (#563): who, never what.
 pub fn message_request_from(locale: Locale, sender: &str) -> String {
     match locale {
@@ -62,6 +87,26 @@ pub fn last_call_body(locale: Locale, last: bool) -> &'static str {
         (Locale::En, true) => {
             "The sign-in on this device ends soon. Sign in again to keep notifications coming."
         }
+    }
+}
+
+/// What a notification's text ends with when it replaces an older one of
+/// its conversation (GEL-201, GEL-514). The service worker puts the number in
+/// (`counted` in web/public/sw.js); the pages say the same
+/// (`notify.newCount`).
+pub fn new_messages(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "{count} neue Nachrichten",
+        Locale::En => "{count} new messages",
+    }
+}
+
+/// Where a message in a voice channel's chat was written (GEL-511): the
+/// pages say `toast.voiceChat` (web/src/i18n/catalogs/chat.ts), the
+/// desktop app `toast_voice_chat`.
+pub fn voice_chat(locale: Locale, voice: &str) -> String {
+    match locale {
+        Locale::De | Locale::En => format!("Chat in {voice}"),
     }
 }
 
@@ -138,6 +183,7 @@ mod tests {
     fn english_texts() {
         let en = Locale::En;
         assert_eq!(new_message_from(en, "Ada"), "New message from Ada");
+        assert_eq!(mentioned_you(en, "Ada"), "Ada mentioned you");
         assert_eq!(message_deleted(en), "Message deleted");
         assert_eq!(unnamed_channel(en), "Channel");
         assert_eq!(unknown_user(en), "Unknown");

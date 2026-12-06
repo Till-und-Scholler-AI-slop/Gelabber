@@ -12,12 +12,15 @@ import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
 import { TypingBar } from "../components/TypingBar.tsx";
+import { VoiceChatFrame } from "../components/VoiceChat.tsx";
+import { useVoiceChatLink } from "../components/useVoiceChatLink.ts";
 import { MainSkeleton, SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
+import { peekMessageJump } from "../messages/messageJump.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
@@ -83,36 +86,19 @@ export function ChannelPage() {
       {pill}
     </>
   );
-  // The voice room's page before the room draws it: the plain header over
-  // what loads, or over why it did not.
-  const voiceFrame = (body: ReactNode) => (
-    <>
-      <header className="lr-channel-header">
-        {title}
-        <span className="lr-channel-header-spacer" />
-        <MemberPanelToggle />
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
-    </>
-  );
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      <div className="lr-channel-content flex min-w-0 flex-1 flex-col overflow-hidden">
-        {channel.kind === "voice" ? (
-          // The room draws the header: in the call it holds the room's
-          // facts, its view and Kino.
-          <VoiceRoomPart.Component
-            server={server}
-            channelId={channel.id}
-            channelName={channel.name}
-            title={name}
-            hint={pill}
-            actions={<MemberPanelToggle />}
-            fallback={voiceFrame(<SkeletonRows count={3} avatars />)}
-            failedFrame={voiceFrame}
-          />
-        ) : (
+      {channel.kind === "voice" ? (
+        <VoiceChannel
+          key={channel.id}
+          server={server}
+          channel={channel}
+          name={name}
+          pill={pill}
+        />
+      ) : (
+        <div className="lr-channel-content flex min-w-0 flex-1 flex-col overflow-hidden">
           <div className="relative min-h-0 flex-1">
             <div
               data-testid="message-pane"
@@ -127,10 +113,77 @@ export function ChannelPage() {
               />
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
       <MemberPanel server={server} />
     </div>
+  );
+}
+
+/** A voice channel: its stage, and its chat beside it (GEL-211). */
+function VoiceChannel({
+  server,
+  channel,
+  name,
+  pill,
+}: {
+  server: ServerDetail;
+  channel: Channel;
+  name: ReactNode;
+  pill: ReactNode;
+}) {
+  useVoiceChatLink(channel.id);
+  return (
+    <VoiceChatFrame
+      channelId={channel.id}
+      channelName={channel.name}
+      // A message asked for from outside opens the chat at it.
+      wanted={peekMessageJump(channel.id) !== null}
+      stage={(toggle) => {
+        const actions = (
+          <>
+            {toggle}
+            <MemberPanelToggle />
+          </>
+        );
+        // The voice room's page before the room draws it: the plain header
+        // over what loads, or over why it did not.
+        const voiceFrame = (body: ReactNode) => (
+          <>
+            <header className="lr-channel-header">
+              {name}
+              {pill}
+              <span className="lr-channel-header-spacer" />
+              {actions}
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+          </>
+        );
+        return (
+          // The room draws the header: in the call it holds the room's
+          // facts, its view and Kino.
+          <VoiceRoomPart.Component
+            server={server}
+            channelId={channel.id}
+            channelName={channel.name}
+            title={name}
+            hint={pill}
+            actions={actions}
+            fallback={voiceFrame(<SkeletonRows count={3} avatars />)}
+            failedFrame={voiceFrame}
+          />
+        );
+      }}
+      chat={(actions, title) => (
+        <TextChat
+          server={server}
+          channel={channel}
+          title={title}
+          notice={null}
+          actions={actions}
+        />
+      )}
+    />
   );
 }
 
@@ -147,6 +200,7 @@ function TextChat({
   notice: ReactNode;
   actions: ReactNode;
 }) {
+  const voice = channel.kind === "voice";
   const canWrite = can(server, "send_messages");
   const typing = useTypingInput(server.id, channel.id, canWrite);
   const members = useMemo(
@@ -171,6 +225,7 @@ function TextChat({
       actions={actions}
       channelId={channel.id}
       channelName={channel.name}
+      voice={voice}
       canSend={canWrite}
       canSendFiles={can(server, "send_files")}
       canModerate={can(server, "manage_messages")}
@@ -180,7 +235,7 @@ function TextChat({
       notify={{
         scope: "channel",
         id: channel.id,
-        name: `#${channel.name}`,
+        name: voice ? channel.name : `#${channel.name}`,
         serverId: server.id,
       }}
       footer={<TypingBar channelId={channel.id} members={server.members} />}

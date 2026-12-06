@@ -155,7 +155,8 @@ async fn next_inbound(
     }
 }
 
-pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
+/// `voice_chat`: [`crate::client_version::knows_voice_chat`].
+pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, voice_chat: bool) {
     let user = &session.user;
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
@@ -174,8 +175,9 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let expired = tokio::time::sleep_until(until(expires_at));
     tokio::pin!(expired);
     debug!(user_id = %user.id, "ws connected");
-    // Redis lost the manual mode (a restart): put the record's back.
-    crate::presence::restore(&state, None, user.id).await;
+    // Online on every server of the account from the start, whatever the
+    // client opens (GEL-164); the manual mode is back first (#590).
+    announce_everywhere(&state, conn, user.id).await;
 
     let mut last_client = Instant::now();
     let mut last_activity = Instant::now();
@@ -295,7 +297,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 match incoming {
                     Inbound::Text(frame) => {
                         last_client = Instant::now();
-                        match handle_text(&state, &mut session_guard, user, conn, frame, &mut reply).await {
+                        match handle_text(&state, &mut session_guard, user, (conn, voice_chat), frame, &mut reply).await {
                             Ok(FrameEffect::Liveness) => {
                                 let _ = state.gateway.touch_presence(conn).await;
                             }
@@ -396,6 +398,11 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             frame = rx.recv() => {
                 let Some(frame) = frame else { break };
                 let Ok(batch) = take_batch(frame, &mut rx, user.id) else { break };
+                // Redis lost its state (GEL-164): announce the socket on every
+                // server again before the client reads `resync`.
+                if batch.iter().any(|(frame, _)| matches!(frame, ServerFrame::Resync)) {
+                    announce_everywhere(&state, conn, user.id).await;
+                }
                 match deliver(&state, &session, user.id, conn, &mut sink, batch, &mut rosters).await {
                     Ok(true) => checked = Instant::now(),
                     Ok(false) => {}
@@ -432,6 +439,44 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
         }
     }
     detach(&state, conn, user.id).await;
+}
+
+/// Announces the socket on every server its account is a member of
+/// (GEL-164), blocked ones included: nobody can open those, and after an
+/// unblock the members are there already. Best effort, like the subscribe's
+/// announce: a failure leaves the socket standing.
+async fn announce_everywhere(state: &AppState, conn: ConnId, user_id: Uuid) {
+    // Redis lost the manual mode (a restart): put the record's back before
+    // anyone is shown a status (#590).
+    crate::presence::restore(state, None, user_id).await;
+    if let Err(err) = announce_on_servers(state, conn, user_id).await {
+        warn!(error = err.code(), "presence announce on connect failed");
+    }
+}
+
+/// The memberships are read `FOR SHARE` and held until Redis is written: a
+/// removal deletes the row, clears the presence and then commits, so it
+/// either waits for this announce or removed the row before the read (the
+/// rule the subscribe keeps with the server row). The account row comes
+/// first: a deletion holds it before it deletes the memberships.
+async fn announce_on_servers(
+    state: &AppState,
+    conn: ConnId,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    let mut tx = state.gateway_db.begin().await?;
+    if !crate::servers::account_alive(&mut tx, user_id).await? {
+        return Ok(());
+    }
+    let servers: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT server_id FROM server_members WHERE user_id = $1 ORDER BY server_id FOR SHARE",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    state.gateway.announce_servers(conn, &servers).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Lets the socket go: its presence, subscriptions and typing.
@@ -619,7 +664,7 @@ async fn handle_text(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     user: &User,
-    conn: ConnId,
+    (conn, voice_chat): (ConnId, bool),
     frame: Option<ClientFrame>,
     reply: &mut Reply,
 ) -> Result<FrameEffect, ApiError> {
@@ -643,7 +688,9 @@ async fn handle_text(
         ClientFrame::Subscribe { s, c, n, ep } => {
             // The scope tells the client which subscribe to retry. A database
             // error also fails the frame's commit, which ends the socket.
-            if let Err(err) = subscribe(state, db, user, conn, (s, c), (n, ep), reply).await {
+            if let Err(err) =
+                subscribe(state, db, user, (conn, voice_chat), (s, c), (n, ep), reply).await
+            {
                 state.gateway.unsubscribe(conn, Topic::of(s, c)).await;
                 warn!(error = err.code(), user_id = %user.id, "ws subscribe failed");
                 reply
@@ -660,11 +707,21 @@ async fn handle_text(
             super::signal::handle(state, db, user, conn, frame, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)
         }
-        ClientFrame::Focus { on, c, n } => Ok(FrameEffect::Focus {
-            on,
-            channel: c,
-            native: n,
-        }),
+        ClientFrame::Focus { on, c, n } => {
+            // A v0.15 app gets no voice chat (`client_version::knows_voice_chat`)
+            // but claims the voice channel on its page: the chat there is not
+            // read on it, and its mentions are pushed (GEL-510).
+            // For v0.15 apps, remove in v0.17.
+            let channel = match c {
+                Some(channel) if !voice_chat && is_voice(db, channel).await? => None,
+                other => other,
+            };
+            Ok(FrameEffect::Focus {
+                on,
+                channel,
+                native: n,
+            })
+        }
         ClientFrame::Presence { st } => Ok(match st {
             Some(PresenceStatus::Idle) => FrameEffect::Idle,
             _ => FrameEffect::Activity,
@@ -676,6 +733,16 @@ async fn handle_text(
     }
 }
 
+/// Whether `channel_id` is a voice channel.
+async fn is_voice(db: &mut sqlx::PgConnection, channel_id: Uuid) -> Result<bool, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels WHERE id=$1 AND kind='voice')")
+            .bind(channel_id)
+            .fetch_one(db)
+            .await?,
+    )
+}
+
 /// Check and register a subscribe and read everything it sends, under the
 /// server row lock. Nothing is written here: [`write_reply`] does that once
 /// the frame's transaction has ended.
@@ -683,7 +750,7 @@ async fn subscribe(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     user: &User,
-    conn: ConnId,
+    (conn, voice_chat): (ConnId, bool),
     scope: (Uuid, Option<Uuid>),
     resume: (Option<u64>, Option<Uuid>),
     reply: &mut Reply,
@@ -703,8 +770,8 @@ async fn subscribe(
             Err(err) => return Err(err),
         }
     };
-    match authorize(&mut *db, user.id, server_id, channel_id).await {
-        Ok(()) => {}
+    let kind = match authorize(&mut *db, user.id, server_id, channel_id).await {
+        Ok(kind) => kind,
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             reply
                 .frames
@@ -712,7 +779,12 @@ async fn subscribe(
             return Ok(());
         }
         Err(other) => return Err(other),
-    }
+    };
+    // A v0.15 app subscribes the voice channel of its call; the channel's
+    // chat (GEL-211) is not for it (`client_version::knows_voice_chat`). The
+    // subscribe is answered as before, without the topic's events.
+    // For v0.15 apps, remove in v0.17.
+    let silent = !voice_chat && kind == Some(ChannelKind::Voice);
 
     if _guard.is_some() {
         state
@@ -724,7 +796,9 @@ async fn subscribe(
     }
     let topic = Topic::of(server_id, channel_id);
     state.gateway.watch_topic(conn, server_id, topic).await;
-    state.gateway.begin_catch_up(conn, topic).await;
+    if !silent {
+        state.gateway.begin_catch_up(conn, topic).await;
+    }
 
     let (current, epoch, plan) = state
         .gateway
@@ -733,6 +807,7 @@ async fn subscribe(
         .await?;
     let mut texts = Vec::new();
     match plan {
+        _ if silent => {}
         CatchUp::None => {}
         CatchUp::Replay(events) => {
             for event in events {
@@ -889,7 +964,7 @@ async fn typing(
         }
     };
     match authorize(&mut *db, user.id, server_id, Some(channel_id)).await {
-        Ok(()) => {}
+        Ok(_) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             out.push(ServerFrame::error(
                 err.code(),
@@ -929,16 +1004,17 @@ async fn typing(
 /// Membership + (optional) channel belongs to that server and is visible to
 /// the caller — or the caller is a participant of a 1:1 DM. For DMs the
 /// protocol `s` is the channel id. Same 404 semantics as the REST API:
-/// unknown, foreign and hidden are indistinguishable.
+/// unknown, foreign and hidden are indistinguishable. Returns the
+/// channel's kind, `None` for a server scope.
 async fn authorize(
     db: &mut sqlx::PgConnection,
     user_id: Uuid,
     server_id: Uuid,
     channel_id: Option<Uuid>,
-) -> Result<(), ApiError> {
+) -> Result<Option<ChannelKind>, ApiError> {
     let Some(channel_id) = channel_id else {
         membership::load(&mut *db, server_id, user_id).await?;
-        return Ok(());
+        return Ok(None);
     };
     let channel = channel::get(&mut *db, channel_id)
         .await?
@@ -955,7 +1031,7 @@ async fn authorize(
         .fetch_one(&mut *db)
         .await?;
         return if participant {
-            Ok(())
+            Ok(Some(channel.kind))
         } else {
             Err(ApiError::NotFound)
         };
@@ -967,7 +1043,7 @@ async fn authorize(
     if !member.sees(&channel) {
         return Err(ApiError::NotFound);
     }
-    Ok(())
+    Ok(Some(channel.kind))
 }
 
 /// Frames already queued behind `first` share its dequeue check: one session
@@ -1167,7 +1243,7 @@ async fn scope_allowed(
         }
     }
     match authorize(db, user_id, sid, cid).await {
-        Ok(()) => Ok(true),
+        Ok(_) => Ok(true),
         Err(ApiError::NotFound | ApiError::ServerBlocked) => Ok(false),
         Err(err) => Err(err),
     }

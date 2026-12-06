@@ -28,7 +28,7 @@ use serde::Deserialize;
 
 use crate::text::{Block, TextStyle};
 
-const REPOSITORY: &str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber";
+pub(crate) const REPOSITORY: &str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber";
 /// The native app's manifest; `latest.json` is the Tauri apps'.
 pub const MANIFEST: &str = "latest-native.json";
 /// `releases/latest` leaves pre-releases out, as for the Tauri app.
@@ -816,6 +816,7 @@ pub fn paint_notice(
             );
             let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
             crate::widgets::announce(&response, egui::Role::Status, text);
+            crate::screens::shell::top_notices::report(ctx, key, rect);
             let painter = ui.painter();
             // box-shadow: 0 6px 24px rgba(0,0,0,.35).
             painter.add(

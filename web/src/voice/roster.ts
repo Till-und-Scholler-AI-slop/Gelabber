@@ -298,16 +298,9 @@ export function applyVoiceWatches(
   });
 }
 
-/** Lives by when they began; ties by user id. Those without a start time
- * (seats a v0.14 API wrote into Redis before the upgrade) go after them:
- * the `undefined` cases, remove in v0.16 with `u0` in roster.test.ts's
- * "keeps the order people went live in through a snapshot". */
+/** Lives by when they began; ties by user id. */
 function byLiveStart(a: VoiceEntry, b: VoiceEntry): number {
-  if (a.ls !== b.ls) {
-    if (a.ls === undefined) return 1;
-    if (b.ls === undefined) return -1;
-    return a.ls - b.ls;
-  }
+  if (a.ls !== b.ls) return (a.ls ?? 0) - (b.ls ?? 0);
   return a.u < b.u ? -1 : a.u > b.u ? 1 : 0;
 }
 
@@ -403,6 +396,20 @@ export function liveIn(
 /** Whether `userId` is live anywhere in `serverId`. */
 export function isLiveIn(live: LiveMap, userId: string): boolean {
   return Object.values(live).some((people) => Boolean(people[userId]));
+}
+
+/** A server this client hears no more (an operator blocked it): no frame
+ * will end the calls it knew of there, so they go now. */
+export function forgetVoiceServer(serverId: string): void {
+  useVoiceRoster.setState((state) => {
+    const without = <T>(map: Record<string, T>): Record<string, T> =>
+      Object.fromEntries(Object.entries(map).filter(([id]) => id !== serverId));
+    return {
+      byServer: without(state.byServer),
+      live: without(state.live),
+      watches: without(state.watches),
+    };
+  });
 }
 
 export function resetVoiceRoster(): void {

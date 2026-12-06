@@ -15,6 +15,7 @@ import { useDirectoryBridge } from "../discover/queries.ts";
 import { useBlocksBridge } from "../blocks/queries.ts";
 import { useFriendsBridge } from "../friends/queries.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
+import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
 import { useLiveNotices } from "../voice/useLiveNotices.ts";
 import { useCallWakeLock } from "../voice/wakeLock.ts";
@@ -22,7 +23,7 @@ import {
   useAuthenticatedSubscriptions,
   useGatewaySession,
 } from "../ws/useGateway.ts";
-import { useFocusReport, useIdlePresence } from "../ws/useLive.ts";
+import { useIdlePresence } from "../ws/useLive.ts";
 import { usePushSubscription } from "../pwa/push.ts";
 import { useNotifiersBridge } from "../pwa/notifiers.ts";
 import { usePresenceModeBridge } from "../presence/mode.ts";
@@ -30,12 +31,16 @@ import { useMessageToastsBridge } from "../messages/useMessageToasts.ts";
 import { RouteErrorPage } from "../pages/RouteErrorPage.tsx";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { ConnectionNotice } from "./ConnectionNotice.tsx";
+import { NotificationOffer } from "./NotificationOffer.tsx";
+import { useOfferAtBottom } from "./offerPlacement.ts";
 import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
+import "./topNotices.css";
 import { InvitePromptHost } from "./InviteDialog.tsx";
 import { isChromeLongPress } from "./longPress.ts";
 import { MessageToasts } from "./MessageToasts.tsx";
 import { NotificationSettingsHost } from "./NotificationSettingsDialog.tsx";
 import { Toasts } from "./Toasts.tsx";
+import { usePageFocusReport } from "./usePageFocusReport.ts";
 import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
 import { useT } from "../i18n/catalog.ts";
@@ -75,14 +80,18 @@ export function AppShell() {
   useGatewaySession(user?.id ?? null);
   useIdlePresence(user?.id ?? null);
   // The conversation on screen, said with the focus (GEL-125).
+  usePageFocusReport(user?.id ?? null);
+  // The channel on the page: the floating view stays off its call's page.
   const shownChannel = useParams({ strict: false }).channelId ?? null;
-  useFocusReport(user?.id ?? null, shownChannel);
   useNotifiersBridge(user?.id ?? null);
   usePresenceModeBridge(user?.id ?? null);
   usePushSubscription(user?.id ?? null);
   useMessageToastsBridge();
   useLiveNotices();
   useCallWakeLock(useVoice((state) => state.status === "joined"));
+  // On a phone the offer sits at the bottom, with the toasts (GEL-514).
+  const offerAtBottom = useOfferAtBottom();
+  const offer = user ? <NotificationOffer userId={user.id} /> : null;
 
   return (
     <div
@@ -113,6 +122,13 @@ export function AppShell() {
           </div>
         </header>
       ) : null}
+      {/* Before the page in the tab order: what they offer is reached
+          first, not after the whole workspace. */}
+      <div className="gel-top-notices">
+        {user ? <ConnectionNotice /> : null}
+        <VersionNotice />
+        {offerAtBottom ? null : offer}
+      </div>
       <div id="app-content" tabIndex={workspace ? undefined : -1}>
         {/* A page that throws leaves the call controls and toasts in place. */}
         <CatchBoundary
@@ -127,9 +143,7 @@ export function AppShell() {
         </CatchBoundary>
       </div>
       {user ? <AuthenticatedRealtime key={user.id} /> : null}
-      {user ? <ConnectionNotice /> : null}
-      <VersionNotice />
-      <Toasts />
+      <Toasts>{offerAtBottom ? offer : null}</Toasts>
       <MessageToasts />
       <ConfirmHost />
       {user ? (
@@ -137,6 +151,7 @@ export function AppShell() {
       ) : null}
       {user ? <InvitePromptHost /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
+      {user ? <FloatingLiveHost shownChannel={shownChannel} /> : null}
       {user ? <VoiceSessionControls /> : null}
     </div>
   );

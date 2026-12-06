@@ -402,7 +402,8 @@
     translate: 16px 0;
     background: var(--lr-accent-ink);
   }
-  .ui-switch:disabled {
+  .ui-switch:disabled,
+  .ui-switch[aria-disabled="true"] {
     opacity: 0.5;
     cursor: not-allowed;
   }
@@ -459,7 +460,7 @@
   .ui-choice-row--between {
     justify-content: space-between;
   }
-  .ui-choice-row:has(:disabled) {
+  .ui-choice-row:has(:disabled, [aria-disabled="true"]) {
     cursor: not-allowed;
   }
   .ui-choice-text {
@@ -1085,13 +1086,17 @@
     margin-block: -6px;
   }
 
-  /* New messages: top right on desktop, a banner under the status bar on
-     phones. */
+  /* New messages: top right on desktop, over the notices under the top bar
+     (topNotices.css, 55): a pop-up goes after a few seconds, the offer to
+     turn notifications on stays. On phones a banner under the header, the
+     docked Live strip or the page's Live banner, and those notices
+     (GEL-513): there it runs the full width, so over them it would hide
+     what they say. */
   .gel-message-toasts {
     position: fixed;
     top: calc(64px + var(--lr-safe-top));
     right: calc(16px + var(--lr-safe-right));
-    z-index: 50;
+    z-index: 56;
     display: flex;
     flex-direction: column;
     gap: var(--lr-space-2);
@@ -1222,10 +1227,31 @@
       }
     }
     .gel-message-toasts {
-      top: calc(8px + var(--lr-safe-top));
+      top: calc(
+        8px + var(--lr-safe-top) + var(--lr-header-height) +
+          var(--lr-live-dock-space, 0px)
+      );
       right: calc(8px + var(--lr-safe-right));
       left: calc(8px + var(--lr-safe-left));
       width: auto;
+    }
+    /* The notices hang under the header and the docked strip; a page's
+       Live banner (chat.css `.lr-live-hint`) sits there in the strip's
+       place when the Live is not docked. */
+    @supports (anchor-name: --lr-top-notices) {
+      .gel-message-toasts {
+        --lr-message-toasts-under: calc(
+          var(--lr-safe-top) + var(--lr-header-height) +
+            var(--lr-live-dock-space, 0px)
+        );
+        top: calc(
+          8px +
+            max(
+              anchor(--lr-top-notices bottom, var(--lr-message-toasts-under)),
+              anchor(--lr-live-hint bottom, var(--lr-message-toasts-under))
+            )
+        );
+      }
     }
   }
 }

@@ -177,7 +177,8 @@
 
 .lr-jump-latest {
   position: absolute;
-  left: 50%;
+  /* Beside the floating Live in a bottom corner (floating.css). */
+  left: calc(50% + var(--lr-live-float-shift, 0px));
   bottom: 10px;
   z-index: 5;
   display: inline-flex;
@@ -384,6 +385,12 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   font-size: 14.5px;
   line-height: 1.5;
   color: color-mix(in srgb, var(--lr-text) 90%, var(--lr-muted));
+}
+/* A message of only emoji (GEL-177): twice the text size, in the chat's
+   rows only (the community overview keeps text size). */
+.lr-message-text .lr-md-jumbo {
+  font-size: 29px;
+  line-height: 1.25;
 }
 .lr-message-edited {
   margin-left: 4px;
@@ -664,7 +671,7 @@ span.lr-md-codeblock {
 @media (max-width: 640px) {
   /* Phones: a thumbnail beside the title, the full image in the lightbox. */
   .lr-preview,
-  .lr-preview.is-large:not(.is-video) {
+  .lr-preview.is-large:not(.is-video):not(.is-media) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .lr-preview:has(.lr-preview-remove) {
@@ -748,6 +755,86 @@ button.lr-preview-video:focus-visible .lr-preview-play {
     opacity: 1;
   }
 }
+/* A direct picture link (GEL-159): the picture alone, in the box of a
+   single attachment (.lr-attachment-image). */
+.lr-preview-picture {
+  position: relative;
+  max-width: min(100%, 400px);
+}
+.lr-preview-picture-button {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--lr-radius);
+  background-color: var(--lr-surface);
+  box-shadow: inset 0 0 0 1px var(--lr-border);
+  cursor: zoom-in;
+}
+.lr-preview-picture-button.is-animated {
+  cursor: pointer;
+}
+.lr-preview-picture-button img,
+.lr-preview-still {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* Paused: hidden but laid out, so a lazy picture still loads; its first
+   frame lies over it. */
+.lr-preview-picture-button img.is-paused {
+  visibility: hidden;
+}
+.lr-preview-still {
+  position: absolute;
+  inset: 0;
+}
+.lr-preview-picture .lr-preview-remove {
+  background: var(--lr-panel);
+}
+.lr-preview-picture:hover .lr-preview-remove {
+  opacity: 1;
+}
+.lr-preview-picture.is-failed {
+  padding: 6px 30px 6px 0;
+  overflow-wrap: anywhere;
+}
+.lr-preview-fallback {
+  color: var(--lr-accent-text);
+}
+.lr-preview-fallback:hover {
+  text-decoration: underline;
+}
+/* A direct video or audio link: plays from its host after the click. */
+.lr-preview-note {
+  font-size: 12px;
+  color: var(--lr-muted);
+}
+.lr-preview-media-play {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+  font-size: 18px;
+}
+.lr-preview-media-play:hover,
+.lr-preview-media-play:focus-visible {
+  background: #c00;
+}
+/* The card's full width: an audio player is too narrow to use otherwise. */
+.lr-preview-media {
+  width: 100%;
+  max-width: 100%;
+}
+video.lr-preview-media {
+  max-height: 240px;
+}
 
 /* Actions float over the row's top edge and only show on hover or focus. */
 .lr-message-actions {
@@ -791,6 +878,18 @@ button.lr-preview-video:focus-visible .lr-preview-play {
 .lr-message-action[aria-expanded="true"] {
   background: var(--lr-hover);
   color: var(--lr-text);
+}
+/* Quick reactions lead the bar (GEL-177). */
+.lr-message-quick {
+  font-size: 16px;
+  line-height: 1;
+}
+.lr-message-quick.is-mine {
+  background: var(--lr-selected);
+}
+/* "Löschen" while Shift is held on an own message (GEL-177). */
+.lr-message-action.is-danger {
+  color: var(--lr-danger);
 }
 @media (pointer: coarse) {
   /* Fingers hold the message instead and get the action sheet, so a tap no
@@ -1751,6 +1850,34 @@ button.lr-preview-video:focus-visible .lr-preview-play {
 .lr-composer-status:empty {
   padding: 0;
 }
+/* A text over the limit as message.txt (GEL-185): a bar in the field, like
+   the reply bar. Its buttons go below the sentence where both do not fit. */
+.lr-composer-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 8px 10px 0;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--lr-radius);
+  background: var(--lr-surface);
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.lr-composer-offer > svg {
+  flex: none;
+}
+.lr-composer-offer p {
+  flex: 1 1 16em;
+  min-width: 0;
+  color: var(--lr-text);
+}
+.lr-composer-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
 /* The files left out, with a × like the reply bar's (GEL-8). */
 .lr-composer-file-error {
   display: flex;
@@ -1820,6 +1947,12 @@ button.lr-preview-video:focus-visible .lr-preview-play {
   border-bottom: 1px solid var(--lr-border);
   background: color-mix(in srgb, var(--lr-live) 9%, var(--lr-bg));
   font-size: 13px;
+}
+/* On a phone a new message's pop-up starts under it (ui.css). */
+@supports (anchor-name: --lr-live-hint) {
+  .lr-live-hint {
+    anchor-name: --lr-live-hint;
+  }
 }
 .lr-live-hint > div {
   display: flex;
@@ -2305,7 +2438,9 @@ button.lr-preview-video:focus-visible .lr-preview-play {
   position: absolute;
   left: 0;
   bottom: calc(100% + 8px);
-  z-index: 20;
+  /* Over the floating view (floating.css `.live-float-area`), which may sit
+     in the corner above the composer. */
+  z-index: 40;
   display: flex;
   flex-direction: column;
   min-width: 200px;
@@ -2453,5 +2588,224 @@ button.lr-preview-video:focus-visible .lr-preview-play {
 @media (prefers-reduced-motion: reduce) {
   .lr-picture > .lr-alt-badge.is-empty {
     transition: none;
+  }
+}
+
+/* The chat of a voice channel (GEL-211, VoiceChat.tsx): a column beside
+   the stage with a draggable left edge, or in the stage's place where the
+   page has no room for both (voiceChatState.ts `voiceChatLayout`). */
+.voice-channel-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.voice-channel-stage.is-covered {
+  display: none;
+}
+.voice-chat-column {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--lr-border);
+  background: var(--lr-bg);
+}
+.voice-chat-column.is-panel {
+  flex: 1;
+  border-left: 0;
+}
+.sidebar-edge.is-chat {
+  display: block;
+}
+@media (pointer: coarse) {
+  .sidebar-edge.is-chat {
+    display: none;
+  }
+}
+.voice-chat-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.1px;
+  white-space: nowrap;
+}
+.voice-chat-title > svg {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}
+/* In the stage's place: the channel's name, then "Chat" as the room's
+   facts follow it in the stage's header. */
+.voice-chat-title-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.voice-chat-title-chat {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+/* The column is as narrow as a phone: its search is the phone's, a button
+   that opens over the name. */
+.voice-chat-column.is-column .lr-channel-header {
+  gap: 6px;
+  padding-left: 16px;
+}
+.voice-chat-column.is-column .lr-header-search {
+  width: 34px;
+  padding: 0 8px;
+}
+.voice-chat-column.is-column .lr-header-search:focus-within,
+.voice-chat-column.is-column .lr-header-search[data-active] {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.voice-chat-column.is-column .lr-header-search > kbd,
+.voice-chat-column.is-column
+  .lr-channel-header:has(.lr-header-search:is(:focus-within, [data-active]))
+  .voice-chat-title
+  > span {
+  display: none;
+}
+.voice-chat-column.is-column :is(.lr-message-row, .lr-history-start) {
+  padding-inline: 16px;
+}
+.voice-chat-column.is-column .lr-composer {
+  padding: 0 12px 12px;
+}
+/* The arrow back to the stage, on a phone only (design review F19): the
+   chat over the stage closes from its header's start, and its bell is in
+   the voice row's menu ("Chat-Benachrichtigungen"), so the header keeps
+   its name, the search and the members button. */
+.voice-chat-back {
+  display: none;
+}
+.voice-chat-back > svg {
+  transform: rotate(90deg);
+}
+@media (max-width: 640px) {
+  /* After the channel drawer's button over the header's start (its 52). */
+  .voice-chat-column.is-panel .voice-chat-back {
+    display: grid;
+    flex: none;
+  }
+  .voice-chat-column.is-panel :is(.voice-chat-close, .notify-bell) {
+    display: none;
+  }
+}
+.voice-chat-toggle {
+  position: relative;
+}
+.voice-chat-toggle-label {
+  display: none;
+}
+.voice-chat-toggle-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--lr-bg);
+}
+.voice-chat-toggle-badge.unread-dot {
+  top: 2px;
+  right: 2px;
+}
+/* A new message of the closed chat, over the stage's top right corner,
+   under the Chat button it opens (design review F17, GEL-512). The
+   window's message toasts come in at its top right too: where they reach
+   over that corner the card starts under them (VoiceChat.tsx
+   `useBelowToasts` sets `--voice-chat-preview-push`). */
+.voice-chat-preview {
+  position: absolute;
+  z-index: 4;
+  top: calc(
+    var(--lr-header-height) + 12px + var(--voice-chat-preview-push, 0px)
+  );
+  right: 12px;
+  width: min(calc(100% - 24px), 20rem);
+}
+/* Kino has no header; the picture's buttons sit in that corner. */
+html[data-kino] .voice-chat-preview {
+  top: calc(68px + var(--voice-chat-preview-push, 0px));
+  right: 16px;
+}
+/* "Vorschau ausschalten" on a line of its own, under the text. */
+.voice-chat-preview .ui-message-toast {
+  flex-wrap: wrap;
+  row-gap: var(--lr-space-1);
+}
+.voice-chat-preview .ui-message-toast__open {
+  flex-basis: calc(100% - 32px - var(--lr-space-3));
+}
+.voice-chat-preview .voice-chat-preview-off {
+  align-self: auto;
+  margin: 0 0 0 calc(32px + var(--lr-space-3));
+}
+@media (max-width: 1130px) and (min-width: 801px) {
+  /* The members button next to it reads "Mitglieder 5" here: the chat's
+     button says its word too (design review F18). Not in a stage header
+     made compact (VoiceRoom.tsx), whose view buttons are icons there. */
+  .lr-channel-header:not(.is-compact) .voice-chat-toggle {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    gap: 6px;
+    padding: 0 10px;
+  }
+  .lr-channel-header:not(.is-compact) .voice-chat-toggle-label {
+    display: inline;
+    font: var(--lr-type-ui);
+    font-size: 14px;
+  }
+}
+@media (max-width: 1130px) {
+  /* The members drawer button sits fixed at the window's right edge, which
+     is the chat's header now: the stage's header needs no room for it. */
+  .workspace-main
+    .lr-channel-content.is-beside-chat:has(~ .member-drawer-trigger)
+    .lr-channel-header {
+    padding-right: 12px;
+  }
+  .workspace-main
+    .voice-chat-column:has(~ .member-drawer-trigger)
+    .lr-channel-header {
+    padding-right: 156px;
+  }
+}
+/* Beside the members drawer's button (fixed over the column's header end)
+   a column under 320 wide (VoiceChat.tsx `data-narrow`) has no room for
+   "Mitglieder" next to its title, search and bell: the button keeps its
+   icon and count, as on a phone, and the header keeps all three (design
+   review F20, GEL-512). */
+@media (min-width: 801px) and (max-width: 1130px) {
+  .voice-chat-column[data-narrow]
+    ~ .member-drawer-trigger
+    .member-drawer-trigger-label {
+    display: none;
+  }
+  .workspace-main
+    .voice-chat-column[data-narrow]:has(~ .member-drawer-trigger)
+    .lr-channel-header {
+    padding-right: 84px;
+  }
+}
+@media (max-width: 800px) {
+  .workspace-main
+    .voice-chat-column:has(~ .member-drawer-trigger)
+    .lr-channel-header {
+    padding-right: 68px;
+  }
+  /* The menu button is over the stage's header, not over the column's. */
+  .workspace-main .voice-chat-column.is-column .lr-channel-header {
+    padding-left: 16px;
   }
 }

@@ -1,4 +1,6 @@
 //! Idempotent reactions use the same channel write lock/revision/outbox as edits.
+//! A vote that changes nothing keeps the revision; reactions raise no `c`
+//! events and no notifications.
 use std::{collections::HashMap, sync::OnceLock};
 
 use axum::{

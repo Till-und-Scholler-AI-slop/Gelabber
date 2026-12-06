@@ -426,15 +426,7 @@ async fn session_of(
     parts: &mut Parts,
     state: &AppState,
 ) -> Result<Option<CurrentSession>, ApiError> {
-    let resolved = parts.extensions.get::<Resolved>().cloned();
-    let from_gate = resolved.is_some();
-    let session = match resolved {
-        Some(Resolved(session)) => session,
-        None => match cookies::get(&parts.headers, SESSION_COOKIE) {
-            Some(raw) => lookup(&state.db, &raw).await?,
-            None => None,
-        },
-    };
+    let (session, from_gate) = found(parts, state).await?;
     let Some(mut session) = session else {
         return Ok(None);
     };
@@ -449,6 +441,43 @@ async fn session_of(
         parts.extensions.insert(Resolved(Some(session.clone())));
     }
     Ok(Some(session))
+}
+
+/// The request's session as it stands, and whether the gate resolved it:
+/// a lookup and no use, so nothing is renewed.
+async fn found(
+    parts: &Parts,
+    state: &AppState,
+) -> Result<(Option<CurrentSession>, bool), ApiError> {
+    Ok(match parts.extensions.get::<Resolved>().cloned() {
+        Some(Resolved(session)) => (session, true),
+        None => match cookies::get(&parts.headers, SESSION_COOKIE) {
+            Some(raw) => (lookup(&state.db, &raw).await?, false),
+            None => (None, false),
+        },
+    })
+}
+
+/// The signed-in user of a request that is no use of the session: the
+/// session authorizes it and is not renewed. For what a browser fetches by
+/// itself while the app is closed: the service worker loads the sender's
+/// avatar for a push's notification (GEL-201). Renewed by that, a session
+/// would not end after its idle time for as long as messages come, would
+/// read as "last active" at the time of the push (`devices`), and would be
+/// told of its end a second time (`push::last_call`). Rejects with
+/// `401 unauthenticated` like [`CurrentUser`].
+#[derive(Debug, Clone)]
+pub struct PassiveUser(pub User);
+
+impl FromRequestParts<AppState> for PassiveUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        match found(parts, state).await?.0 {
+            Some(session) => Ok(Self(session.user)),
+            None => Err(ApiError::Unauthenticated),
+        }
+    }
 }
 
 /// Stable Redis identifier for the stored hash, never the raw cookie token.
@@ -583,22 +612,6 @@ pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReas
         Ok(Ok(Some((true, _)))) => EndReason::Disabled,
         _ => EndReason::Expired,
     }
-}
-
-/// Every session of `user_id`: "sign out everywhere". Same order as
-/// [`revoke_current`]: rows first, then the sockets and tickets they back.
-pub async fn revoke_all(
-    state: &AppState,
-    user_id: Uuid,
-    reason: EndReason,
-) -> Result<(), ApiError> {
-    let revoked: Vec<Vec<u8>> =
-        sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
-            .bind(user_id)
-            .fetch_all(&state.db)
-            .await?;
-    disconnect(state, &revoked, reason).await;
-    Ok(())
 }
 
 /// Closes the sockets and media tickets of sessions already deleted, and

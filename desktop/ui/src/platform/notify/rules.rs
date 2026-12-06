@@ -93,6 +93,24 @@ pub fn wants_desktop(enabled: bool, in_front: bool, own: bool) -> bool {
     enabled && !in_front && !own
 }
 
+/// `messageSoundInFront` (GEL-201): the cue while the window is in front,
+/// where no system notification shows. With the popup of a direct message
+/// or mention (`addressed`), unless another client of the account shows
+/// the conversation; for the conversation being read only where the switch
+/// `openConversationSound` asks for it.
+pub fn sound_in_front(
+    reading: bool,
+    open_sound: bool,
+    toasts: bool,
+    addressed: bool,
+    elsewhere: bool,
+) -> bool {
+    if reading {
+        return open_sound;
+    }
+    toasts && addressed && !elsewhere
+}
+
 /// The web's `announcedElsewhere`, from the app's side: a client of the
 /// account shows the conversation in front, so no client announces it
 /// (GEL-125). The app is the native client itself, so `native` says nothing
@@ -164,27 +182,89 @@ pub fn readable_mentions(text: &str, names: &HashMap<String, String>) -> String 
     out
 }
 
-/// `messageNotificationText` / `notificationText`: only who wrote when the
-/// account hides the message (#268).
+/// `TITLE_PART_MAX`: how many characters one part of a notification title
+/// keeps before the ellipsis.
+pub const TITLE_PART_MAX: usize = 20;
+
+/// `titlePart`: one part of a notification title (who wrote, the channel,
+/// the server), cut after [`TITLE_PART_MAX`] characters with an ellipsis,
+/// so that a long name does not push the parts after it out where the
+/// system shows the title on one line (GEL-201).
+pub fn title_part(text: &str) -> String {
+    match text.char_indices().nth(TITLE_PART_MAX) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()), // i18n-ok
+        None => text.to_owned(),
+    }
+}
+
+/// What a message's notification says.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotificationText {
+    /// The title while it stands for one message.
+    pub title: String,
+    pub body: String,
+    /// The title once it stands for several, where `title` names a single
+    /// one: a channel's place, as they may come from several people
+    /// ("#allgemein · Runde"), or with the content hidden "Neue Nachrichten
+    /// von Anna". None: `title` holds.
+    pub title_many: Option<String>,
+    /// The text then, before the count that ends it: "Anna: hi" under a
+    /// place. None: `body` holds.
+    pub body_many: Option<String>,
+    /// The count is not said: the content is hidden, the text stays empty,
+    /// and the title says that several came (GEL-514, F14).
+    pub no_count: bool,
+}
+
+/// `messageNotificationText` / `notificationText` (GEL-514): only who wrote
+/// when the account hides the message (#268). A direct message is titled by
+/// its author alone, a channel's message by author and place, a mention by
+/// the person ("Anna hat dich erwähnt") with the place as the text's first
+/// line; several of a channel by place. `label`'s parts are cut already
+/// ([`title_part`]); a direct message's is not used.
 pub fn notification_text(
     hide: bool,
     author: &str,
+    dm: bool,
     mentioned: bool,
     label: &str,
     preview: &str,
-) -> (String, String) {
+) -> NotificationText {
+    let author = title_part(author);
     if hide {
-        return (
-            gelabber_i18n::app::notify_new_message_from(author),
-            String::new(),
-        );
+        return NotificationText {
+            title: gelabber_i18n::app::notify_new_message_from(&author),
+            body: String::new(),
+            title_many: Some(gelabber_i18n::app::notify_new_messages_from(&author)),
+            body_many: None,
+            no_count: true,
+        };
     }
-    let title = if mentioned {
-        gelabber_i18n::app::notify_mentioned_title(author, label)
+    if dm {
+        return NotificationText {
+            title: author,
+            body: preview.to_owned(),
+            title_many: None,
+            body_many: None,
+            no_count: false,
+        };
+    }
+    let body_many = Some(gelabber_i18n::app::notify_by_author(&author, preview));
+    let (title, body) = if mentioned {
+        (
+            gelabber_i18n::app::notify_mentioned_title(&author),
+            format!("{label}\n{preview}"),
+        )
     } else {
-        format!("{author} · {label}")
+        (format!("{author} · {label}"), preview.to_owned())
     };
-    (title, preview.to_owned())
+    NotificationText {
+        title,
+        body,
+        title_many: Some(label.to_owned()),
+        body_many,
+        no_count: false,
+    }
 }
 
 /// `createNotificationDedupe`: each message once per account.
@@ -271,8 +351,10 @@ pub struct LiveDevice {
 
 /// `liveNoticeDecision`: (toast, system notification) for a new Live. Not
 /// my own, not in the voice channel I sit in (`here`), only in a voice
-/// channel of a server I may join, and only at the server's level "all"
-/// (a Live mentions nobody); then as a message in that channel would be.
+/// channel of a server I may join, and only at the level "all" (a Live
+/// mentions nobody) of that voice channel, else of its server, and while
+/// neither mute holds (`liveNoticeSetting`, GEL-512); then as a message in
+/// that channel would be.
 pub fn live_decision(
     state: &gelabber_client::State,
     start: &gelabber_client::store::LiveStart,
@@ -296,16 +378,13 @@ pub fn live_decision(
     if !voice || !may_join {
         return none;
     }
-    let setting = state
-        .notification_settings
-        .iter()
-        .find(|s| s.scope == SettingScope::Server && s.id == start.server)
-        .map(|s| Setting {
-            level: s.level.unwrap_or_default(),
-            muted: s.muted,
-            muted_until: s.muted_until,
-        });
-    if !wants_notification(setting, false, false, now) {
+    let setting = conversation_setting(
+        &state.notification_settings,
+        start.channel,
+        Some(start.server),
+        now,
+    );
+    if !wants_notification(Some(setting), false, false, now) {
         return none;
     }
     (
@@ -449,6 +528,50 @@ mod tests {
             assert!(!decide(None, true, Some("2026-10-29T13:00:00Z")));
             // A mute that has run out is over.
             assert!(decide(None, true, Some("2026-10-29T11:00:00Z")));
+        }
+
+        // liveNotices.test.ts "follows the voice channel's level and mute,
+        // else the server's (GEL-512)".
+        #[test]
+        fn the_voice_channels_level_and_mute_win_over_the_servers() {
+            let now = at("2026-10-29T12:00:00Z");
+            let row = |scope: SettingScope, n: u128, level: Option<NotificationLevel>, muted| {
+                NotificationSetting {
+                    scope,
+                    id: id(n),
+                    level,
+                    muted,
+                    muted_until: None,
+                    voice: false,
+                }
+            };
+            let decide = |rows: Vec<NotificationSetting>| {
+                let mut s = state("member", &["join_voice"]);
+                s.notification_settings = rows;
+                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
+            };
+            use NotificationLevel::{All, Mentions, None as Nothing};
+            use SettingScope::{Channel, Server};
+            assert!(decide(vec![]));
+            assert!(!decide(vec![
+                row(Server, SRV, Some(All), false),
+                row(Channel, LOUNGE, Some(Nothing), false),
+            ]));
+            assert!(!decide(vec![
+                row(Server, SRV, Some(All), false),
+                row(Channel, LOUNGE, Some(Mentions), false),
+            ]));
+            assert!(decide(vec![
+                row(Server, SRV, Some(Mentions), false),
+                row(Channel, LOUNGE, Some(All), false),
+            ]));
+            // Without one of the channel's own, the server's level decides.
+            assert!(!decide(vec![row(Server, SRV, Some(Mentions), false)]));
+            // A mute of the voice channel holds as one of the server's does.
+            assert!(!decide(vec![row(Channel, LOUNGE, Some(All), true)]));
+            assert!(!decide(vec![row(Server, SRV, None, true)]));
+            // Another channel's setting is not this one's.
+            assert!(decide(vec![row(Channel, CHAT, Some(Nothing), false)]));
         }
 
         #[test]
@@ -612,13 +735,66 @@ mod tests {
         let cut = preview_text(&long, false, false);
         assert_eq!(cut.chars().count(), 138);
         assert!(cut.ends_with('…'));
+        // GEL-514, Rafi's decisions: a mention's title is the person, the
+        // place the text's first line (F12); several of a channel are
+        // titled by place, the author before the text (F13).
         assert_eq!(
-            notification_text(false, "Anna", true, "#allgemein", "hi"),
-            ("Anna hat dich erwähnt · #allgemein".into(), "hi".into())
+            notification_text(false, "Anna", false, true, "#allgemein · Runde", "hi"),
+            NotificationText {
+                title: "Anna hat dich erwähnt".into(),
+                body: "#allgemein · Runde\nhi".into(),
+                title_many: Some("#allgemein · Runde".into()),
+                body_many: Some("Anna: hi".into()),
+                no_count: false,
+            }
         );
         assert_eq!(
-            notification_text(true, "Anna", true, "#allgemein", "hi"),
-            ("Neue Nachricht von Anna".into(), String::new())
+            notification_text(false, "Anna", false, false, "#allgemein · Runde", "hi"),
+            NotificationText {
+                title: "Anna · #allgemein · Runde".into(),
+                body: "hi".into(),
+                title_many: Some("#allgemein · Runde".into()),
+                body_many: Some("Anna: hi".into()),
+                no_count: false,
+            }
+        );
+        // A direct message: its author alone, also with a count.
+        assert_eq!(
+            notification_text(false, "Anna", true, false, "Direktnachricht", "hi"),
+            NotificationText {
+                title: "Anna".into(),
+                body: "hi".into(),
+                title_many: None,
+                body_many: None,
+                no_count: false,
+            }
+        );
+        // F14: hidden, only who wrote, no text and no count.
+        for dm in [false, true] {
+            assert_eq!(
+                notification_text(true, "Anna", dm, true, "#allgemein", "hi"),
+                NotificationText {
+                    title: "Neue Nachricht von Anna".into(),
+                    body: String::new(),
+                    // GEL-201 design pass: once it stands for several messages.
+                    title_many: Some("Neue Nachrichten von Anna".into()),
+                    body_many: None,
+                    no_count: true,
+                }
+            );
+        }
+        // GEL-201 design pass: a long name is cut, the others stay.
+        assert_eq!(
+            notification_text(
+                false,
+                "Maximilian Alexander Müller",
+                false,
+                true,
+                "#allgemein",
+                "hi"
+            )
+            .title,
+            "Maximilian Alexander… hat dich erwähnt"
         );
         let (s, c) = (Uuid::nil(), Uuid::max());
         assert_eq!(conversation_path(true, c, c), format!("/d/{c}"));
@@ -642,5 +818,21 @@ mod tests {
         assert!(!wants_desktop(true, true, false));
         assert!(!wants_desktop(true, false, true));
         assert!(!wants_desktop(false, false, false));
+    }
+
+    // notify.test.ts "the cue without a system notification".
+    #[test]
+    fn in_front_the_cue_goes_with_the_popup_or_the_open_conversation() {
+        // Another conversation: a direct message or mention, with the popup.
+        assert!(sound_in_front(false, false, true, true, false));
+        assert!(!sound_in_front(false, false, true, false, false));
+        assert!(!sound_in_front(false, false, false, true, false));
+        // Another client of the account shows it: that one is looked at.
+        assert!(!sound_in_front(false, false, true, true, true));
+        // The conversation being read: only where asked for, then any message.
+        assert!(!sound_in_front(true, false, true, true, false));
+        assert!(sound_in_front(true, true, false, false, false));
+        // The switch for the open conversation says nothing about others.
+        assert!(!sound_in_front(false, true, true, false, false));
     }
 }

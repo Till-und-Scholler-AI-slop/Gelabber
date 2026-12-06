@@ -1,4 +1,4 @@
-/* global Response, Request, URL */
+/* global Response, Request, URL, AbortSignal, btoa, setTimeout */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -22,9 +22,9 @@ const appPages = [
 const origin = "https://gelabber.example";
 // The cache name under which browsers keep their copy of offline.html, and
 // the page it was last raised for. See the test at the end of this file.
-const OFFLINE_CACHE = "gelabber-pwa-offline-v3";
+const OFFLINE_CACHE = "gelabber-pwa-offline-v4";
 const OFFLINE_PAGE_SHA256 =
-  "45310a5cee3af35d3a795de506f11160a2da1abc514be758b5e068a612de1a63";
+  "814eabd943459f9824abead24ac6b6ababa83973d948df51819e172dc65ebed3";
 
 function appWindow(path, state = {}) {
   const client = {
@@ -87,6 +87,10 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
     },
     fetch,
     URL,
+    AbortSignal,
+    btoa,
+    // Looked up at the call: fake timers of a test apply.
+    setTimeout: (...args) => setTimeout(...args),
     Request: class extends Request {
       constructor(path, init) {
         super(new URL(path, origin), init);
@@ -344,6 +348,30 @@ describe("PWA notification taps", () => {
     expect(w.openWindow).toHaveBeenLastCalledWith("/d/dm-1");
   });
 
+  // GEL-511: a voice channel's chat message opens the chat, in the
+  // running app and in a new window. No other fragment is passed on.
+  it("keeps the fragment that opens a voice channel's chat", async () => {
+    const voiceChat = { path: "/s/srv/c/lounge#chat", user: "user-1" };
+    const visible = appWindow("/d/other", { visibilityState: "visible" });
+    const running = worker({ windows: [visible] });
+    await running.tap(voiceChat);
+    expect(visible.postMessage).toHaveBeenCalledExactlyOnceWith({
+      type: "gelabber:open-conversation",
+      ...voiceChat,
+    });
+    const w = worker();
+    await w.tap(voiceChat);
+    expect(w.openWindow).toHaveBeenLastCalledWith("/s/srv/c/lounge#chat");
+    for (const [path, target] of [
+      ["/s/srv/c/lounge#other", "/s/srv/c/lounge"],
+      ["/d/dm-1#chat", "/d/dm-1"],
+      ["/settings#chat", "/settings"],
+    ]) {
+      await w.tap({ path, user: "user-1" });
+      expect(w.openWindow, path).toHaveBeenLastCalledWith(target);
+    }
+  });
+
   it("never opens an address outside the app from notification data", async () => {
     for (const bad of [
       { path: "https://evil.example/d/x" },
@@ -386,6 +414,7 @@ describe("PWA push", () => {
       tag: "gelabber:u1:c1",
       renotify: true,
       icon: "/icons/icon-192.png",
+      badge: "/icons/badge-96.png",
       data: {
         path: "/s/s1/c/c1",
         user: "u1",
@@ -427,6 +456,7 @@ describe("PWA push", () => {
           tag: "gelabber:u1:c1",
           silent: true,
           icon: "/icons/icon-192.png",
+          badge: "/icons/badge-96.png",
           data,
         },
       );
@@ -464,6 +494,7 @@ describe("PWA push", () => {
         tag: "gelabber:u1:c1",
         silent: true,
         icon: "/icons/icon-192.png",
+        badge: "/icons/badge-96.png",
         data: {
           path: "/s/s1/c/c1",
           user: "u1",
@@ -521,6 +552,7 @@ describe("PWA push", () => {
         tag: "gelabber:u1:c1",
         silent: true,
         icon: "/icons/icon-192.png",
+        badge: "/icons/badge-96.png",
         data,
       },
     );
@@ -559,6 +591,7 @@ describe("PWA push", () => {
       tag: "gelabber:u1:c1",
       renotify: true,
       icon: "/icons/icon-192.png",
+      badge: "/icons/badge-96.png",
       data: {
         path: "/s/s1/c/c1",
         user: "u1",
@@ -608,6 +641,290 @@ describe("PWA push", () => {
       "Ada · #allgemein",
       expect.objectContaining({ body: "Nachricht gelöscht", silent: true }),
     );
+  });
+});
+
+// GEL-201: who wrote, as a picture, and how many messages came.
+describe("PWA push: the author's picture and the count", () => {
+  const AVATAR =
+    "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+  // As the server sends a message's push (`Extras` in backend/api/src/push):
+  // the picture's path and the words for the count, both in `data`.
+  const pushed = (patch = {}) => ({
+    web_push: 8030,
+    notification: {
+      title: "Ada · #allgemein · Runde",
+      body: "@Bob schau mal",
+      data: {
+        path: "/s/s1/c/c1",
+        user: "u1",
+        channel: "c1",
+        message: "m2",
+        at: "2026-10-17T10:00:00.000002Z",
+        more: "{count} neue Nachrichten",
+        ...patch,
+      },
+    },
+  });
+  const image = (bytes = [1, 2, 255], type = "image/webp", status = 200) =>
+    new Response(new Uint8Array(bytes), {
+      status,
+      headers: { "Content-Type": type },
+    });
+  const shownOptions = (w) => w.showNotification.mock.calls.at(-1)[1];
+
+  it("shows the author's picture, loaded with the session", async () => {
+    const w = worker();
+    w.fetch.mockResolvedValue(image());
+    await w.push(pushed({ icon: AVATAR }));
+    expect(w.fetch).toHaveBeenCalledExactlyOnceWith(
+      AVATAR,
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
+    expect(shownOptions(w).icon).toBe("data:image/webp;base64,AQL/");
+  });
+
+  it("keeps the app's icon where the picture cannot be had", async () => {
+    for (const answer of [
+      // Signed out on this device, not an image, far too large, offline.
+      image([1], "application/json", 401),
+      image([1], "text/html"),
+      image(Array(256 * 1024 + 1).fill(0), "image/png"),
+      new TypeError("offline"),
+    ]) {
+      const w = worker();
+      if (answer instanceof Error) w.fetch.mockRejectedValue(answer);
+      else w.fetch.mockResolvedValue(answer);
+      await w.push(pushed({ icon: AVATAR }));
+      expect(w.showNotification).toHaveBeenCalledOnce();
+      expect(shownOptions(w).icon).toBe("/icons/icon-192.png");
+    }
+  });
+
+  // GEL-514: a slow picture holds the notification back 400 ms at most.
+  it("waits 400 ms for a slow picture, then shows the app's icon", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const w = worker();
+      w.fetch.mockReturnValue(new Promise(() => {}));
+      const pushing = w.push(pushed({ icon: AVATAR }));
+      await vi.advanceTimersByTimeAsync(399);
+      expect(w.showNotification).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await pushing;
+      expect(w.fetch).toHaveBeenCalledOnce();
+      expect(shownOptions(w).icon).toBe("/icons/icon-192.png");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("loads nothing but an uploaded picture of this server", async () => {
+    for (const icon of [
+      "https://evil.example/a.png",
+      "//evil.example/api/avatars/x/y",
+      "/api/auth/logout",
+      `${AVATAR}/../../auth/logout`,
+      7,
+      undefined,
+    ]) {
+      const w = worker();
+      await w.push(pushed({ icon }));
+      expect(w.fetch, String(icon)).not.toHaveBeenCalled();
+      expect(shownOptions(w).icon).toBe("/icons/icon-192.png");
+    }
+  });
+
+  // GEL-514: several messages of a channel may come from several people:
+  // titled by place, the latest one's author before its text, the count
+  // last.
+  const channelMany = {
+    many_title: "#allgemein · Runde",
+    many_body: "Ada: @Bob schau mal",
+  };
+
+  it("ends with how many messages came once it replaces an older one", async () => {
+    const w = worker();
+    await w.push(
+      pushed({
+        message: "m1",
+        at: "2026-10-17T10:00:00.000001Z",
+        ...channelMany,
+      }),
+    );
+    expect(w.showNotification.mock.calls.at(-1)[0]).toBe(
+      "Ada · #allgemein · Runde",
+    );
+    expect(shownOptions(w)).toMatchObject({
+      body: "@Bob schau mal",
+      data: { message: "m1", count: 1 },
+    });
+    // The worker's list is what was shown: the next push counts on.
+    const second = worker({
+      notifications: [{ tag: "gelabber:u1:c1", ...shownOptions(w) }],
+    });
+    await second.push(pushed(channelMany));
+    expect(second.showNotification.mock.calls.at(-1)[0]).toBe(
+      "#allgemein · Runde",
+    );
+    expect(shownOptions(second)).toMatchObject({
+      body: "Ada: @Bob schau mal\n2 neue Nachrichten",
+      data: { message: "m2", count: 2 },
+    });
+  });
+
+  it("keeps a direct message's title and puts the count after its text", async () => {
+    const w = worker({
+      notifications: [
+        {
+          title: "Ada",
+          body: "hallo",
+          tag: "gelabber:u1:d1",
+          data: { message: "m1", at: "2026-10-17T09:59:59Z", count: 1 },
+        },
+      ],
+    });
+    await w.push({
+      web_push: 8030,
+      notification: {
+        title: "Ada",
+        body: "noch da?",
+        data: {
+          ...pushed().notification.data,
+          path: "/d/d1",
+          channel: "d1",
+        },
+      },
+    });
+    expect(w.showNotification.mock.calls.at(-1)[0]).toBe("Ada");
+    expect(shownOptions(w).body).toBe("noch da?\n2 neue Nachrichten");
+  });
+
+  // GEL-514 (F14): with the content hidden the text stays empty, the title
+  // says that several came. The push's words then hold no number.
+  it("counts on from a page's notification, also with the content hidden", async () => {
+    const w = worker({
+      notifications: [
+        {
+          title: "Neue Nachrichten von Ada",
+          body: "",
+          tag: "gelabber:u1:c1",
+          // What src/pwa/notifications.ts writes.
+          data: { message: "m1", at: "2026-10-17T09:59:59Z", count: 2 },
+        },
+      ],
+    });
+    await w.push({
+      web_push: 8030,
+      notification: {
+        ...pushed().notification,
+        title: "New message from Ada",
+        body: "",
+        data: {
+          ...pushed().notification.data,
+          more: "",
+          many: "New messages from Ada",
+        },
+      },
+    });
+    expect(w.showNotification.mock.calls.at(-1)[0]).toBe(
+      "New messages from Ada",
+    );
+    expect(shownOptions(w)).toMatchObject({
+      body: "",
+      data: { count: 3 },
+    });
+    // GEL-201 design pass: the title names several messages too, in the
+    // words the push brought.
+    const plural = worker({
+      notifications: [{ tag: "gelabber:u1:c1", ...shownOptions(w) }],
+    });
+    await plural.push({
+      web_push: 8030,
+      notification: {
+        ...pushed().notification,
+        title: "New message from Ada",
+        body: "",
+        data: {
+          ...pushed().notification.data,
+          message: "m3",
+          at: "2026-10-17T10:00:00.000003Z",
+          more: "",
+          many: "New messages from Ada",
+        },
+      },
+    });
+    expect(plural.showNotification.mock.calls.at(-1)[0]).toBe(
+      "New messages from Ada",
+    );
+    expect(shownOptions(plural)).toMatchObject({
+      body: "",
+      data: { count: 4 },
+    });
+  });
+
+  it("counts nothing a push brought no words for, and nothing shown without a count", async () => {
+    const earlier = {
+      title: "Ada · Runde",
+      body: "Ada ist live in Lounge.",
+      tag: "gelabber:u1:c1",
+      data: { message: "live", at: "2026-10-17T09:00:00Z" },
+    };
+    // A message over a Live notice, or over what a worker before the count
+    // showed: the first that counts.
+    const w = worker({ notifications: [earlier] });
+    await w.push(pushed());
+    expect(shownOptions(w).body).toBe("@Bob schau mal");
+    expect(shownOptions(w).data.count).toBe(1);
+    // A Live over two messages (backend/api/src/push/voice.rs sends no
+    // `more`) says only itself.
+    const live = worker({
+      notifications: [{ ...earlier, data: { ...earlier.data, count: 2 } }],
+    });
+    await live.push(pushed({ more: undefined }));
+    expect(shownOptions(live).body).toBe("@Bob schau mal");
+    expect(shownOptions(live).data).not.toHaveProperty("count");
+  });
+
+  it("no longer counts a message that was deleted", async () => {
+    const w = worker({
+      notifications: [
+        {
+          title: "Ada · #allgemein · Runde",
+          body: "3 neue Nachrichten\n@Bob schau mal",
+          tag: "gelabber:u1:c1",
+          icon: "data:image/webp;base64,AQL/",
+          data: { message: "m2", at: "2026-10-17T10:00:00.000002Z", count: 3 },
+        },
+      ],
+    });
+    await w.push(
+      pushed({ recall: true, more: undefined, body: "Nachricht gelöscht" }),
+    );
+    expect(shownOptions(w)).toMatchObject({
+      silent: true,
+      data: { message: "m2", count: 2 },
+    });
+  });
+
+  it("shows a notification again with the picture it had", async () => {
+    const w = worker({
+      notifications: [
+        {
+          title: "Ada · #allgemein · Runde",
+          body: "schon da",
+          tag: "gelabber:u1:c1",
+          icon: "data:image/webp;base64,AQL/",
+          data: { message: "m2", at: "2026-10-17T10:00:00.000002Z", count: 1 },
+        },
+      ],
+    });
+    await w.push(pushed());
+    expect(shownOptions(w)).toMatchObject({
+      body: "schon da",
+      silent: true,
+      icon: "data:image/webp;base64,AQL/",
+    });
   });
 });
 

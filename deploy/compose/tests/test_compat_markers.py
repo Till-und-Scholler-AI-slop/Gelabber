@@ -1,6 +1,6 @@
 """Compatibility code that is due goes before its release.
 
-AGENTS.md ("Supported versions"): code kept for an older version names the
+AGENTS.md ("Judgment"): code kept for an older version names the
 minor version that removes it, as `remove in vX.Y`. Once the workspace
 version in backend/Cargo.toml reaches that minor version, the code is due,
 and this test fails with its file and line. A release pull request bumps

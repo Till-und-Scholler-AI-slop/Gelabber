@@ -7,12 +7,16 @@ import {
   BUSY_UNREAD,
   callRooms,
   CARDS_MAX,
+  channelTag,
+  chatHash,
   greetingKey,
+  hasChat,
   isPicture,
   mentionsMe,
   missedCards,
   sharedShown,
   shownCount,
+  tagsChannels,
   unreadTail,
 } from "./overview.ts";
 
@@ -48,6 +52,30 @@ describe("greeting", () => {
   });
 });
 
+describe("channels with a chat (GEL-512)", () => {
+  it("counts a voice channel's chat as a text channel and names it without #", () => {
+    const voice = { id: "v", name: "Sofa", kind: "voice" } as Channel;
+    expect(hasChat(text("a"))).toBe(true);
+    expect(hasChat(voice)).toBe(true);
+    expect(channelTag(text("a", "allgemein"))).toBe("#allgemein");
+    expect(channelTag(voice)).toBe("Sofa");
+  });
+
+  it("links a voice channel's card and files to its chat, a text channel's to its page", () => {
+    expect(chatHash({ kind: "voice" })).toBe("chat");
+    expect(chatHash({ kind: "text" })).toBeUndefined();
+    expect(chatHash(undefined)).toBeUndefined();
+  });
+
+  it("names the channels in Geteilt only where the files come from more than one", () => {
+    const from = (...ids: string[]) =>
+      ids.map((channel_id) => ({ channel_id }));
+    expect(tagsChannels(from("allgemein", "allgemein"))).toBe(false);
+    expect(tagsChannels(from("allgemein", "sofa"))).toBe(true);
+    expect(tagsChannels([])).toBe(false);
+  });
+});
+
 describe("missed channels", () => {
   const channels = [
     text("general"),
@@ -64,6 +92,7 @@ describe("missed channels", () => {
       ["homework", row("homework", 3, 50)],
       ["memes", row("memes", 12, 45)],
       ["quiet", row("quiet", 0, 60)],
+      ["voice", row("voice", 2, 55)],
     ]);
     const badges = new Map<string, Badge>([
       ["general", unread(1)],
@@ -74,12 +103,15 @@ describe("missed channels", () => {
       ["tmp:new", unread()],
     ]);
     const { cards, hidden } = missedCards(channels, rows, badges);
+    // A voice channel's chat counts as a text channel does (GEL-512).
     expect(cards.map((c) => c.channel.id)).toEqual([
       "general",
+      "voice",
       "homework",
       "memes",
     ]);
     expect(hidden).toBe(0);
+    expect(cards[1]).toMatchObject({ unread: 2, mentioned: false });
     expect(cards[0]).toMatchObject({
       unread: 5,
       mentioned: true,
@@ -87,8 +119,8 @@ describe("missed channels", () => {
       busy: false,
     });
     // Busy without a mention: dimmed, one message.
-    expect(cards[2]?.busy).toBe(true);
-    expect(cards[2]?.unread).toBeGreaterThanOrEqual(BUSY_UNREAD);
+    expect(cards[3]?.busy).toBe(true);
+    expect(cards[3]?.unread).toBeGreaterThanOrEqual(BUSY_UNREAD);
   });
 
   it("keeps the sidebar's order between equals and caps the cards", () => {

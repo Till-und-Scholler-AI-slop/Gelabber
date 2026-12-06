@@ -959,6 +959,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 .min(viewport.bottom() - 12.0 - bar_h)
                 .max(natural.y.min(viewport.top()));
             let rect = Rect::from_min_size(pos2(natural.x, y), vec2(form_w, bar_h));
+            crate::screens::voice::floating::set_save_bar(ui.ctx(), rect);
             let painter = ui.painter();
             painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
             painter.rect(

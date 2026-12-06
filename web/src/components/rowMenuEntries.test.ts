@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { NotifyLevel } from "../messages/notifyLevel.ts";
 import {
   notificationEntries,
+  serverEntries,
   type MenuEntry,
   type NotificationMenuActions,
 } from "./rowMenuEntries.ts";
@@ -59,6 +60,34 @@ describe("row menu entries", () => {
       "Benachrichtigungen ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
       "Benachrichtigungseinstellungen…",
     ]);
+  });
+
+  // The same word is the call's microphone control (GEL-211). One submenu
+  // holds the chat's level, mute and dialog (design review F22, GEL-512).
+  it("puts a voice channel's chat notifications in one submenu", () => {
+    const voice = { ...channel, name: "Sofa", voiceChat: true };
+    const given = actions();
+    const entries = notificationEntries(voice, given, noReport);
+    expect(outline(entries)).toEqual([
+      "Als gelesen markieren",
+      "Chat-Benachrichtigungen ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts | — | Chat stummschalten | — | Benachrichtigungseinstellungen…",
+    ]);
+    // Muted until it is lifted; the dialog has the timed mutes.
+    const chat = entries[1];
+    if (chat?.kind === "submenu") {
+      const item = chat.entries.find(
+        (entry) =>
+          entry.kind === "item" && entry.label === "Chat stummschalten",
+      );
+      if (item?.kind === "item") item.onSelect();
+    }
+    expect(given.mute).toHaveBeenCalledWith();
+    const muted = notificationEntries(
+      voice,
+      actions({ muted: true }),
+      noReport,
+    );
+    expect(outline(muted)[1]).toContain("— | Chat-Stummschaltung aufheben | —");
   });
 
   it("gives a server its own levels, all messages by default", () => {
@@ -150,5 +179,34 @@ describe("menu keys", () => {
     expect(isMenuKey({ key: "ContextMenu", shiftKey: false })).toBe(true);
     expect(isMenuKey({ key: "F10", shiftKey: false })).toBe(false);
     expect(isMenuKey({ key: "Enter", shiftKey: true })).toBe(false);
+  });
+});
+
+describe("a server's own entries", () => {
+  const acts = () => ({ invite: vi.fn(), leave: vi.fn() });
+
+  it("gives a member's server invite and, last and red, leave", () => {
+    const a = acts();
+    const entries = serverEntries({ role: "member" }, a);
+    expect(outline(entries)).toEqual([
+      "Leute einladen",
+      "—",
+      "Server verlassen",
+    ]);
+    const [invite, , leave] = entries;
+    expect(leave).toMatchObject({ kind: "item", danger: true });
+    if (invite?.kind !== "item" || leave?.kind !== "item")
+      throw new Error("items expected");
+    invite.onSelect();
+    expect(a.invite).toHaveBeenCalledOnce();
+    expect(a.leave).not.toHaveBeenCalled();
+    leave.onSelect();
+    expect(a.leave).toHaveBeenCalledOnce();
+  });
+
+  it("hides leave from the owner", () => {
+    expect(outline(serverEntries({ role: "owner" }, acts()))).toEqual([
+      "Leute einladen",
+    ]);
   });
 });

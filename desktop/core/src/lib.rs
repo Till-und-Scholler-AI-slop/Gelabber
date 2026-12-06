@@ -29,6 +29,11 @@ pub enum Error {
     Native(String),
     #[error("invalid argument: {0}")]
     Invalid(&'static str),
+    /// The platform's audio device module could not start: no sound
+    /// server or card (GEL-505). Only from [`Engine::new`] with
+    /// [`Audio::Default`].
+    #[error("no audio device could be opened")]
+    NoAudioDevice,
     #[error("native media core ABI {found}, expected {expected}")]
     Abi { found: u32, expected: u32 },
     /// The transport is in another call (a produce or consume waiting on
@@ -50,6 +55,9 @@ fn last_error() -> Error {
             CStr::from_ptr(ptr).to_string_lossy().into_owned()
         }
     };
+    if message == ffi::GM_ERROR_NO_AUDIO_DEVICE {
+        return Error::NoAudioDevice;
+    }
     Error::Native(message)
 }
 
@@ -1008,6 +1016,18 @@ impl Consumer {
 #[cfg(test)]
 mod tests {
     use super::plane_len;
+
+    /// The core says "no audio device" with the header's text, which
+    /// [`super::last_error`] turns into [`super::Error::NoAudioDevice`].
+    #[test]
+    fn the_no_audio_device_error_is_the_headers() {
+        let header = include_str!("../../native/include/gelabber_media.h");
+        let define = format!(
+            "#define GM_ERROR_NO_AUDIO_DEVICE \"{}\"",
+            super::ffi::GM_ERROR_NO_AUDIO_DEVICE
+        );
+        assert!(header.contains(&define), "gelabber_media.h lacks {define}");
+    }
 
     #[test]
     fn plane_len_ends_at_the_last_row() {

@@ -21,11 +21,24 @@ pub struct Copying {
     before: Option<usize>,
     /// Whether some text showed a selection of at least one character.
     selected: bool,
+    /// What is selected now.
+    text: Option<String>,
+    /// [`at_press`].
+    at_press: Option<String>,
 }
 
 /// Registers [`Copying`] once per context.
 pub fn install(ctx: &Context) {
     ctx.add_plugin(Copying::default());
+}
+
+/// The text that was selected when the pointer button of the current click
+/// went down: egui collapses the selection on that press. `None` when
+/// nothing but blanks was selected.
+pub fn at_press(ctx: &Context) -> Option<String> {
+    ctx.with_plugin(|c: &mut Copying| c.at_press.clone())
+        .flatten()
+        .filter(|text| !text.trim().is_empty())
 }
 
 /// Notes that `painted` (the galley handed to the selection, before it
@@ -66,9 +79,12 @@ impl Plugin for Copying {
         );
     }
 
-    fn on_begin_pass(&mut self, _ui: &mut Ui) {
+    fn on_begin_pass(&mut self, ui: &mut Ui) {
         self.before = None;
         self.selected = false;
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.at_press = self.text.clone();
+        }
     }
 
     fn on_end_pass(&mut self, ui: &mut Ui) {
@@ -76,17 +92,26 @@ impl Plugin for Copying {
             return;
         };
         let selected = std::mem::take(&mut self.selected);
+        if !selected {
+            self.text = None;
+        }
         ui.ctx().output_mut(|o| {
             let mut index = 0;
             o.commands.retain_mut(|command| {
                 let theirs = index >= before;
                 index += 1;
                 match command {
-                    OutputCommand::CopyText(text) | OutputCommand::TextSelectionSettled(text)
-                        if theirs =>
-                    {
+                    OutputCommand::CopyText(text) if theirs => {
                         text.retain(|c| c != HIDDEN);
                         selected && !text.is_empty()
+                    }
+                    OutputCommand::TextSelectionSettled(text) if theirs => {
+                        text.retain(|c| c != HIDDEN);
+                        let keep = selected && !text.is_empty();
+                        if keep {
+                            self.text = Some(text.clone());
+                        }
+                        keep
                     }
                     _ => true,
                 }

@@ -7,13 +7,40 @@ export const notifications = defineCatalog(
   "notifications",
   {
     "alerts.title": "Nachrichten",
-    "alerts.toasts": "Popup bei neuen Nachrichten in anderen Chats",
+    "alerts.toasts": "Popup bei neuen Nachrichten in anderen Unterhaltungen",
+    "alerts.voiceChat": "Chat-Vorschau im Sprachkanal",
+    "alerts.voiceChatHint":
+      "Zeigt neue Nachrichten kurz auf der Seite des Sprachkanals, solange sein Chat geschlossen ist.",
     "alerts.desktop":
       "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist",
-    "alerts.sound": "Ton bei Benachrichtigungen am Computer",
+    "alerts.sound": "Ton bei neuen Nachrichten",
+    "alerts.soundListen": "Anhören",
     "alerts.soundHint":
-      "Ein Ton für mehrere Nachrichten kurz hintereinander, keiner, während du taubgeschaltet bist. Auf dem Handy gilt die Geräteeinstellung.",
+      "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist.",
+    "alerts.soundHintPhone":
+      "Auf dem Handy klingen Benachrichtigungen so, wie das Gerät eingestellt ist.",
+    "alerts.openSound": "Ton für die geöffnete Unterhaltung",
+    "alerts.openSoundHint":
+      "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.",
+    "alerts.unreadDot": "Punkt für ungelesene Nachrichten anzeigen",
+    "alerts.unreadDotHint":
+      "Im Tab-Titel und auf dem Tab-Symbol. Erwähnungen und Direktnachrichten zählen weiter.",
     "alerts.soundBlocked": "Klicke irgendwo, um Töne zu erlauben",
+
+    "offer.region": "Benachrichtigungen",
+    "offer.text":
+      "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist? Dein Browser fragt gleich um Erlaubnis.",
+    "offer.textAllowed":
+      "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist?",
+    "offer.accept": "Einschalten",
+    "offer.waiting": "Warte auf den Browser…",
+    "offer.dismiss": "Nicht jetzt",
+    "offer.on":
+      "Benachrichtigungen sind an. Ändern kannst du das unter Einstellungen → Benachrichtigungen.",
+    "offer.blocked":
+      "Dein Browser blockiert Benachrichtigungen. Wie du sie erlaubst, steht unter Einstellungen → Benachrichtigungen.",
+    "offer.failed":
+      "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
 
     "permission.pushOn":
       "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist.",
@@ -82,12 +109,38 @@ export const notifications = defineCatalog(
   },
   {
     "alerts.title": "Messages",
-    "alerts.toasts": "Pop-up for new messages in other chats",
+    "alerts.toasts": "Pop-up for new messages in other conversations",
+    "alerts.voiceChat": "Chat preview in voice channels",
+    "alerts.voiceChatHint":
+      "Shows new messages briefly on the voice channel’s page while its chat is closed.",
     "alerts.desktop": "Browser notification when the tab is in the background",
-    "alerts.sound": "Sound for notifications on a computer",
+    "alerts.sound": "Sound for new messages",
+    "alerts.soundListen": "Listen",
     "alerts.soundHint":
-      "One sound for several messages in a row, none while you are deafened. On a phone, the device setting applies.",
+      "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.",
+    "alerts.soundHintPhone":
+      "On a phone, notifications sound the way the device is set up.",
+    "alerts.openSound": "Sound for the open conversation",
+    "alerts.openSoundHint":
+      "Messages in the conversation you are reading play the sound too.",
+    "alerts.unreadDot": "Show a dot for unread messages",
+    "alerts.unreadDotHint":
+      "In the tab title and on the tab icon. Mentions and direct messages still count.",
     "alerts.soundBlocked": "Click anywhere to allow sounds",
+
+    "offer.region": "Notifications",
+    "offer.text":
+      "Want Gelabber to tell you about messages while this tab is in the background? Your browser will ask for permission next.",
+    "offer.textAllowed":
+      "Want Gelabber to tell you about messages while this tab is in the background?",
+    "offer.accept": "Turn on",
+    "offer.waiting": "Waiting for the browser…",
+    "offer.dismiss": "Not now",
+    "offer.on":
+      "Notifications are on. You can change this under Settings → Notifications.",
+    "offer.blocked":
+      "Your browser blocks notifications. Settings → Notifications explains how to allow them.",
+    "offer.failed": "Could not ask for permission. Try again.",
 
     "permission.pushOn": "Notifications arrive even when Gelabber is closed.",
     "permission.pushAfterAllow":

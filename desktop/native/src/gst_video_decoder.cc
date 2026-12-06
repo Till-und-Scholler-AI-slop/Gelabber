@@ -1,5 +1,6 @@
 #include "gst_video_decoder.h"
 
+#include "decoder_restart.h"
 #include "gst_common.h"
 
 #include <api/video/encoded_image.h>
@@ -122,6 +123,7 @@ namespace gelabber
 					Release();
 					return false;
 				}
+				restart.Started();
 				failed  = false;
 				running = true;
 				puller  = std::thread([this] { Pull(); });
@@ -133,10 +135,12 @@ namespace gelabber
 			{
 				if (failed)
 				{
-					// Behind a fallback wrapper, which moves to the software
-					// element and asks for a key frame; otherwise the pipeline
-					// starts afresh, at most once a second.
-					if (behindFallback)
+					// Behind a fallback wrapper the pipeline starts afresh once,
+					// after it has put out frames (decoder_restart.h); else the
+					// wrapper moves to the software decoder and asks for a key
+					// frame. Alone, the pipeline starts afresh at most once a
+					// second.
+					if (behindFallback && !restart.AfterFailure())
 						return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
 					const auto now = std::chrono::steady_clock::now();
 					if (now - lastRestart < std::chrono::seconds(1))
@@ -262,7 +266,8 @@ namespace gelabber
 				{
 					if (PopErrors(bus, element))
 					{
-						// Decode() hands over to the software decoder.
+						// Decode() starts the pipeline afresh or hands over to
+						// the software decoder.
 						failed = true;
 						return;
 					}
@@ -334,6 +339,7 @@ namespace gelabber
 					pending.pop_front();
 					sinceOutput = 0;
 					target      = callback;
+					restart.PutOut();
 				}
 				// Outside the lock: Decode() on libwebrtc's decoder thread
 				// does not wait for the renderer.
@@ -353,6 +359,7 @@ namespace gelabber
 			const bool behindFallback;
 			std::chrono::steady_clock::time_point lastRestart{};
 			bool awaitingKey{ false };
+			DecoderRestart restart;
 			Settings settings;
 			GstElement* pipeline{ nullptr };
 			GstElement* src{ nullptr };

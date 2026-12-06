@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   badges: {} as Record<string, Badge>,
   drafts: [] as string[],
   speaking: [] as string[],
+  muted: [] as string[],
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -38,6 +39,12 @@ vi.mock("../voice/speaking.ts", async (importOriginal) => ({
   useSpeaking: (_server: string, _channel: string, userId: string) =>
     fixture.speaking.includes(userId),
 }));
+vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../messages/notificationSettings.ts")
+  >()),
+  useChannelMuted: (channelId: string) => fixture.muted.includes(channelId),
+}));
 vi.mock("../messages/drafts.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/drafts.ts")>()),
   useHasDraft: (_userId: string | null, channelId: string) =>
@@ -48,12 +55,14 @@ import {
   ChannelList,
   ChannelRow,
   ParticipantRowView,
+  ServerMenuItems,
 } from "./ChannelSidebar.tsx";
 
 beforeEach(() => {
   fixture.badges = {};
   fixture.drafts = [];
   fixture.speaking = [];
+  fixture.muted = [];
 });
 afterEach(() => resetUserVolumesForTests());
 
@@ -106,14 +115,17 @@ function wrap(node: ReactNode) {
   );
 }
 
-function list() {
+function list({
+  of = server,
+  voiceChannelId = null,
+}: { of?: ServerDetail; voiceChannelId?: string | null } = {}) {
   const noop = () => {};
   return wrap(
     <ChannelList
-      server={server}
-      rows={sidebarRows(server)}
+      server={of}
+      rows={sidebarRows(of)}
       activeChannelId="allgemein"
-      voiceChannelId={null}
+      voiceChannelId={voiceChannelId}
       liveChannels={{}}
       manageChannels={false}
       onEditChannel={noop}
@@ -132,6 +144,7 @@ function row({
   live = [],
   inVoice = false,
   limited = false,
+  join = false,
 }: {
   coarse: boolean;
   manage?: boolean;
@@ -139,6 +152,8 @@ function row({
   live?: string[];
   inVoice?: boolean;
   limited?: boolean;
+  /** Whether the row offers to join its voice channel. */
+  join?: boolean;
 }) {
   const noop = () => {};
   return wrap(
@@ -156,6 +171,7 @@ function row({
       stop
       hintId={undefined}
       onEdit={noop}
+      onJoin={join ? noop : undefined}
       onMenu={noop}
     />,
   );
@@ -182,6 +198,27 @@ describe("channel list", () => {
     expect(open).not.toContain('tabindex="-1"');
     for (const link of others) expect(link).toContain('tabindex="-1"');
   });
+
+  it("offers to join the voice channels to who may, but not the call's own", () => {
+    const member = (
+      permissions: ServerDetail["permissions"],
+    ): ServerDetail => ({
+      ...server,
+      role: "member",
+      permissions,
+    });
+    const offered = (html: string) =>
+      html.match(/aria-label="[^"]* beitreten"/g) ?? [];
+    expect(offered(list({ of: member(["join_voice"]) }))).toEqual([
+      'aria-label="wohnzimmer beitreten"',
+    ]);
+    expect(offered(list({ of: member([]) }))).toEqual([]);
+    expect(
+      offered(
+        list({ of: member(["join_voice"]), voiceChannelId: "wohnzimmer" }),
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("channel row", () => {
@@ -189,6 +226,14 @@ describe("channel row", () => {
   it("marks unread channels", () => {
     fixture.badges = { termine: { count: 0, dot: true } };
     expect(row({ coarse: false })).toContain("channel-row is-unread");
+  });
+
+  // A muted voice channel mutes its chat (GEL-211); the room stays as
+  // reachable as before, so its name keeps its colour.
+  it("dims a muted text channel, not a muted voice channel", () => {
+    fixture.muted = ["termine"];
+    expect(row({ coarse: false })).toContain("is-muted");
+    expect(row({ coarse: false, voice: true })).not.toContain("is-muted");
   });
 
   it("says who is live in a voice channel", () => {
@@ -250,9 +295,41 @@ describe("channel row", () => {
     expect(html).not.toContain("bearbeiten");
   });
 
-  it("has no actions on a voice channel for members", () => {
+  // Its chat has notifications to set (GEL-211), so the menu is there
+  // without the join too.
+  it("gives members who may not join the menu of a voice channel, without join or edit", () => {
     const html = row({ coarse: false, manage: false, voice: true });
-    expect(html).not.toContain("Aktionen für");
+    expect(html.match(/aria-label="[^"]*"/g)).toEqual([
+      'aria-label="Aktionen für termine"',
+    ]);
+    expect(html.match(/<button/g)).toHaveLength(1);
+  });
+
+  it("puts the join before the other actions of a voice channel", () => {
+    const html = row({ coarse: false, voice: true, join: true });
+    expect(html.match(/aria-label="[^"]*"/g)).toEqual([
+      'aria-label="termine beitreten"',
+      'aria-label="termine bearbeiten"',
+      'aria-label="Aktionen für termine"',
+    ]);
+    // The link stays the row's one Tab stop.
+    expect(html.match(/tabindex="0"/g)).toHaveLength(1);
+    expect(html).toMatch(/<a [^>]*tabindex="0"/);
+    // A member who may join has the button and the menu that holds it.
+    expect(
+      row({ coarse: false, manage: false, voice: true, join: true }).match(
+        /aria-label="[^"]*"/g,
+      ),
+    ).toEqual([
+      'aria-label="termine beitreten"',
+      'aria-label="Aktionen für termine"',
+    ]);
+  });
+
+  it("keeps the join in the menu on a touch screen", () => {
+    const html = row({ coarse: true, manage: false, voice: true, join: true });
+    expect(html).not.toContain("beitreten");
+    expect(html).toContain('aria-label="Aktionen für termine"');
   });
 });
 
@@ -300,5 +377,60 @@ describe("sidebar voice participant", () => {
       expect(html).not.toContain("speaking-bars");
       expect(html).not.toContain("is-speaking");
     }
+  });
+});
+
+describe("server menu", () => {
+  const noop = () => {};
+  /** The menu's entries: their text and whether they are red. */
+  const items = (detail: ServerDetail) =>
+    [
+      ...wrap(
+        <ServerMenuItems
+          server={detail}
+          muted={false}
+          onInvite={noop}
+          onNotifications={noop}
+          onCreateChannel={noop}
+          onCreateCategory={noop}
+          onLeave={noop}
+        />,
+      ).matchAll(
+        /<(?:button|a)[^>]*class="shell-menu-item([^"]*)"[^>]*>(.*?)<\/(?:button|a)>/g,
+      ),
+    ].map((match) => ({
+      text: match[2]!.replace(/<[^>]+>/g, ""),
+      danger: match[1]!.includes("is-danger"),
+    }));
+
+  it("ends with Server verlassen, in danger colour, for a member", () => {
+    const entries = items({ ...server, role: "member", permissions: [] });
+    expect(entries.map((entry) => entry.text)).toEqual([
+      "Leute einladen",
+      "Benachrichtigungen…",
+      "Mitglieder",
+      "Server verlassen",
+    ]);
+    expect(entries.map((entry) => entry.danger)).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it("has no Server verlassen for the owner", () => {
+    const entries = items({
+      ...server,
+      role: "owner",
+      permissions: ["manage_channels", "manage_server"],
+    });
+    expect(entries.map((entry) => entry.text)).toEqual([
+      "Leute einladen",
+      "Benachrichtigungen…",
+      "Kanal erstellen",
+      "Kategorie erstellen",
+      "Servereinstellungen",
+    ]);
   });
 });

@@ -1,5 +1,6 @@
 ---
 name: test-services
+disable-model-invocation: true
 description: Start Postgres, Redis and MinIO with the right environment before running the backend (Rust) tests or the API locally. Use when backend tests cannot connect to a service or a task needs the API running.
 ---
 
@@ -42,8 +43,9 @@ them with `&&` instead of starting them in an earlier call.
   sqlx's harness shares 20 connections among the tests of a binary, each
   test keeps up to 5 until it ends, and one that waits 30 s fails with
   `PoolTimedOut`. nextest runs each test in its own process and is not
-  limited (AGENTS.md, "Commands").
-- CI runs the tests in the native toolchain image (AGENTS.md, "Commands").
+  limited.
+- CI runs the tests in the native toolchain image
+  (`backend/build/run-native-ci.sh`).
   Running nextest or `cargo test` directly on the host works for `gelabber-api` and
   `gelabber-shared`. `gelabber-media` builds mediasoup's worker, which
   downloads sources from github.com; where that is blocked, type-check it

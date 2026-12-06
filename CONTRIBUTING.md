@@ -38,7 +38,7 @@ Maintainers plan the work in Linear. Every Linear issue is mirrored as a
 GitHub issue in this repository and kept in sync both ways, so you can read,
 open and discuss issues here as usual. Each release is a milestone whose
 description states its goal, and the assignee of an issue is the person
-working on it right now. The rules are in [AGENTS.md](AGENTS.md#planning).
+working on it right now.
 
 ## Setting up
 
@@ -57,9 +57,9 @@ a prebuilt libwebrtc package.
 - Commit messages say what changed, in the style of the history:
   `<area>: <what changed>`, then a few lines on why.
 
-[AGENTS.md](AGENTS.md) holds the full rules for branches and releases, and
-[.claude/rules/ci-workflows.md](.claude/rules/ci-workflows.md) those for CI.
-They are written for coding agents and bind people the same way.
+CI checks branch names, the issue link and the target branch (the job
+"Branch rules"). [AGENTS.md](AGENTS.md) has the rest, written for coding
+agents; it binds people the same way.
 
 ## Before you open a pull request
 
@@ -67,7 +67,7 @@ Run the checks of the area you touched:
 
 | Area | Commands |
 |---|---|
-| Backend (`backend/`) | `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, the tests as described in [AGENTS.md](AGENTS.md) |
+| Backend (`backend/`) | `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, the tests as [AGENTS.md](AGENTS.md#checks) runs them |
 | Web (`web/`) | `npx playwright install chromium-headless-shell` once, then `npm run lint`, `npm test`, `npm run test:checks`, `npm run build` |
 | Desktop (`desktop/`) | `cargo fmt`, `cargo clippy` and `cargo test` as in [desktop/README.md](desktop/README.md) |
 | Deployment and workflows | `python3 -m pip install --require-hashes --target ~/.cache/gelabber-pyyaml -r deploy/compose/tests/requirements.txt` once (the pinned PyYAML; Debian's Python needs `python3-pip`), then `PYTHONPATH=~/.cache/gelabber-pyyaml python3 -m unittest discover -s deploy/compose/tests` |
@@ -78,10 +78,10 @@ check.
 A few habits of this repository:
 
 - A fix comes with a test that fails without it, where the code can be
-  tested. The other rules for tests are in [AGENTS.md](AGENTS.md#tests).
+  tested. The other rules for tests are in [AGENTS.md](AGENTS.md#judgment).
 - Both clients speak German and English: interface text goes into the
-  catalogs in both languages ([docs/i18n.md](docs/i18n.md)). The German is
-  informal ("du"); match the wording around it.
+  catalogs in both languages (`web/src/i18n`, `desktop/i18n`). The German
+  is informal ("du"); match the wording around it.
 - Say only what was measured about performance.
 - Shipped database migrations are never edited; add a new one.
 

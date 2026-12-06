@@ -10,6 +10,7 @@ import {
   messageNotificationText,
   notificationText,
   privacyKey,
+  titlePart,
   refreshNotificationPrivacy,
   type NotificationPrivacy,
 } from "./notificationPrivacy.ts";
@@ -19,24 +20,74 @@ vi.mock("../pwa/notifications.ts", () => ({
 }));
 
 const shown = {
-  title: "Ada hat dich erwähnt · #allgemein",
-  body: "@Bob das Passwort ist hunter2",
   author: "Ada",
+  dm: false,
+  mentioned: true,
+  label: "#allgemein · Runde",
+  preview: "@Bob das Passwort ist hunter2",
 };
 
+// GEL-514: Rafi's decisions on F12, F13 and F14, and a direct message
+// titled by its author alone.
 describe("notificationText", () => {
-  it("shows the message unless it is hidden", () => {
+  it("titles a mention by the person and puts the place first in the text", () => {
     expect(notificationText(false, shown)).toEqual({
-      title: shown.title,
-      body: shown.body,
+      title: "Ada hat dich erwähnt",
+      body: "#allgemein · Runde\n@Bob das Passwort ist hunter2",
+      titleMany: "#allgemein · Runde",
+      bodyMany: "Ada: @Bob das Passwort ist hunter2",
     });
   });
 
-  it("says only who wrote when the content is hidden", () => {
-    expect(notificationText(true, shown)).toEqual({
-      title: "Neue Nachricht von Ada",
-      body: "",
+  it("titles a channel's message by author and place, several by place", () => {
+    expect(notificationText(false, { ...shown, mentioned: false })).toEqual({
+      title: "Ada · #allgemein · Runde",
+      body: "@Bob das Passwort ist hunter2",
+      titleMany: "#allgemein · Runde",
+      bodyMany: "Ada: @Bob das Passwort ist hunter2",
     });
+  });
+
+  it("titles a direct message by its author alone", () => {
+    expect(
+      notificationText(false, {
+        ...shown,
+        dm: true,
+        mentioned: false,
+        label: "Direktnachricht",
+      }),
+    ).toEqual({ title: "Ada", body: "@Bob das Passwort ist hunter2" });
+  });
+
+  it("says only who wrote when the content is hidden, never a count", () => {
+    for (const dm of [false, true])
+      expect(notificationText(true, { ...shown, dm })).toEqual({
+        title: "Neue Nachricht von Ada",
+        body: "",
+        // GEL-201 design pass: once it stands for several messages.
+        titleMany: "Neue Nachrichten von Ada",
+        noCount: true,
+      });
+  });
+});
+
+// GEL-201 design pass: one long name does not push the others out of a
+// title the system shows on one line.
+describe("titlePart", () => {
+  it("keeps up to 20 characters and cuts the rest with an ellipsis", () => {
+    expect(titlePart("#allgemein")).toBe("#allgemein");
+    expect(titlePart("x".repeat(20))).toBe("x".repeat(20));
+    expect(titlePart("Die Wohnzimmer-Runde am Sonntag")).toBe(
+      "Die Wohnzimmer-Runde…",
+    );
+    // No space before the ellipsis, and a character is not split.
+    expect(titlePart("Maximilian Alexander Müller")).toBe(
+      "Maximilian Alexander…",
+    );
+    expect(titlePart("Wohnzimmer Runde 🎮🎮🎮🎮🎮")).toBe(
+      "Wohnzimmer Runde 🎮🎮🎮…",
+    );
+    expect(titlePart("Die Runde am Montag zu")).toBe("Die Runde am Montag…");
   });
 });
 
@@ -154,11 +205,17 @@ describe("messageNotificationText", () => {
   const stamp = { userId: "u1", generation: 0 };
   const message = {
     author: "Ada",
+    dm: false,
     mentioned: true,
     label: "#allgemein",
     preview: "@Bob das Passwort ist hunter2",
   };
-  const hidden = { title: "Neue Nachricht von Ada", body: "" };
+  const hidden = {
+    title: "Neue Nachricht von Ada",
+    body: "",
+    titleMany: "Neue Nachrichten von Ada",
+    noCount: true,
+  };
 
   it("hides the message while the switch is not loaded yet", () => {
     expect(messageNotificationText(new QueryClient(), stamp, message)).toEqual(
@@ -172,8 +229,10 @@ describe("messageNotificationText", () => {
       hide_content: false,
     });
     expect(messageNotificationText(client, stamp, message)).toEqual({
-      title: "Ada hat dich erwähnt · #allgemein",
-      body: "@Bob das Passwort ist hunter2",
+      title: "Ada hat dich erwähnt",
+      body: "#allgemein\n@Bob das Passwort ist hunter2",
+      titleMany: "#allgemein",
+      bodyMany: "Ada: @Bob das Passwort ist hunter2",
     });
   });
 
@@ -183,6 +242,19 @@ describe("messageNotificationText", () => {
       hide_content: true,
     });
     expect(messageNotificationText(client, stamp, message)).toEqual(hidden);
+  });
+
+  it("cuts a long author's name", () => {
+    const client = new QueryClient();
+    client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
+      hide_content: false,
+    });
+    const long = { ...message, author: "Maximilian Alexander Müller" };
+    const text = messageNotificationText(client, stamp, long);
+    expect(text.title).toBe("Maximilian Alexander… hat dich erwähnt");
+    expect(text.bodyMany).toBe(
+      "Maximilian Alexander…: @Bob das Passwort ist hunter2",
+    );
   });
 
   it("reads the switch of the account the notification is for", () => {

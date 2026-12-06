@@ -93,6 +93,23 @@ export function hidesContent(
   return state?.data?.hide_content ?? true;
 }
 
+/** How many characters one part of a notification title keeps before the
+ * ellipsis. */
+export const TITLE_PART_MAX = 20;
+
+/**
+ * One part of a notification title (who wrote, the channel, the server),
+ * cut after {@link TITLE_PART_MAX} characters with an ellipsis: where the
+ * system shows the title on one line, a long name does not push the parts
+ * after it out (GEL-201). The desktop app and the server cut the same way
+ * (`title_part`).
+ */
+export function titlePart(text: string): string {
+  const chars = Array.from(text);
+  if (chars.length <= TITLE_PART_MAX) return text;
+  return `${chars.slice(0, TITLE_PART_MAX).join("").trimEnd()}…`;
+}
+
 /**
  * Title and text of the page's own system notification for a new message
  * (`useMessageToasts`), from what the query cache knows about the switch.
@@ -100,36 +117,79 @@ export function hidesContent(
 export function messageNotificationText(
   client: QueryClient,
   stamp: ScopeStamp,
-  message: {
-    author: string;
-    mentioned: boolean;
-    label: string;
-    preview: string;
-  },
-): { title: string; body: string } {
+  message: Omit<ShownMessage, "author"> & { author: string },
+): NotificationText {
   return notificationText(
     hidesContent(client.getQueryState<NotificationPrivacy>(privacyKey(stamp))),
-    {
-      title: message.mentioned
-        ? translate(chat, "notify.mentionedTitle", {
-            author: message.author,
-            label: message.label,
-          })
-        : `${message.author} · ${message.label}`,
-      body: message.preview,
-      author: message.author,
-    },
+    { ...message, author: titlePart(message.author) },
   );
 }
 
-/** Title and text of a notification, without the message when it hides it. */
+/** What a message's notification can say about it. */
+export type ShownMessage = {
+  /** Who wrote, cut already ({@link titlePart}). */
+  author: string;
+  /** A direct message: its author names the conversation. */
+  dm: boolean;
+  mentioned: boolean;
+  /** Where, its parts already cut ({@link titlePart}): "#allgemein ·
+   * Runde". Unused for a direct message. */
+  label: string;
+  preview: string;
+};
+
+export type NotificationText = {
+  /** The title while the notification stands for one message. */
+  title: string;
+  body: string;
+  /** The title once it stands for several, where the one above names a
+   * single one: the place of a channel's messages, as they may come from
+   * several people ("#allgemein · Runde"), or "Neue Nachrichten von Ada"
+   * with the content hidden. Absent: `title` holds. */
+  titleMany?: string;
+  /** The text then, before the count that ends it: "Ada: Hallo" under a
+   * place. Absent: `body` holds. */
+  bodyMany?: string;
+  /** The count is not said: the content is hidden, the text stays empty,
+   * and the title says that several came (GEL-514, F14). */
+  noCount?: boolean;
+};
+
+/**
+ * Title and text of a message's notification (GEL-514). The desktop app
+ * (`notification_text` in desktop/ui/src/platform/notify/rules.rs) and the
+ * server's push (`Texts::of` in backend/api/src/push) say the same.
+ *  - One message: a direct message is titled by its author, "Ada"; a
+ *    channel's by author and place, "Ada · #allgemein · Runde"; a mention
+ *    by the person only, "Ada hat dich erwähnt", with the place as the
+ *    text's first line.
+ *  - Several of a channel: titled by place, as they may come from several
+ *    people, the latest one's author before its text, the count last
+ *    (`countedBody` in pwa/notifications.ts).
+ *  - Hidden: only who wrote, no text and no count.
+ */
 export function notificationText(
   hide: boolean,
-  shown: { title: string; body: string; author: string },
-): { title: string; body: string } {
-  if (!hide) return { title: shown.title, body: shown.body };
-  return {
-    title: translate(chat, "notify.newMessageFrom", { author: shown.author }),
-    body: "",
+  shown: ShownMessage,
+): NotificationText {
+  const { author, dm, mentioned, label, preview } = shown;
+  if (hide)
+    return {
+      title: translate(chat, "notify.newMessageFrom", { author }),
+      body: "",
+      titleMany: translate(chat, "notify.newMessagesFrom", { author }),
+      noCount: true,
+    };
+  if (dm) return { title: author, body: preview };
+  const many = {
+    titleMany: label,
+    bodyMany: translate(chat, "notify.byAuthor", { author, preview }),
   };
+  if (mentioned)
+    return {
+      title: translate(chat, "notify.mentionedTitle", { author }),
+      body: `${label}\n${preview}`,
+      ...many,
+    };
+  return { title: `${author} · ${label}`, body: preview, ...many };
 }

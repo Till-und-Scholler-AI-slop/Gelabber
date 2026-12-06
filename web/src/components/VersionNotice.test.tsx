@@ -22,6 +22,10 @@ describe("version notice", () => {
     const html = render(<VersionNoticeView show inCall={false} />);
     expect(html).toContain("Neue Version verfügbar.");
     expect(html).toContain(">Neu laden</button>");
+    // GEL-514: the live region says the sentence and holds no button.
+    expect(html).toContain(
+      '<p role="status" class="gel-version__announce">Neue Version verfügbar.</p>',
+    );
   });
 
   // A reload would end the call: it only says what to do afterwards.
@@ -33,7 +37,7 @@ describe("version notice", () => {
 
   it("keeps an empty live region while there is nothing to say", () => {
     expect(render(<VersionNoticeView show={false} inCall={false} />)).toBe(
-      '<div role="status" class="gel-version"></div>',
+      '<div class="gel-version"><p role="status" class="gel-version__announce"></p></div>',
     );
   });
 

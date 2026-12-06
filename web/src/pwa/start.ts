@@ -1,3 +1,5 @@
+import { askForVoiceChat } from "../components/voiceChatState.ts";
+import { voiceChatTarget } from "../messages/notify.ts";
 import { followNotificationTaps } from "./notifications.ts";
 import { registerServiceWorker } from "./register.ts";
 
@@ -16,7 +18,21 @@ export function startPwa(app: {
   registerServiceWorker();
   followNotificationTaps({
     user: app.user,
-    open: (path) => void app.navigate({ href: path }),
+    open: (path) => {
+      // A voice channel's chat (GEL-511): its page without the fragment,
+      // so a tap on the page already shown adds no step to the history,
+      // and the chat opens once the router has written the address. Where
+      // the chat covers the stage it adds a step of its own
+      // (useVoiceChat.ts).
+      const chat = voiceChatTarget(path);
+      if (!chat) {
+        void app.navigate({ href: path });
+        return;
+      }
+      void Promise.resolve(app.navigate({ href: chat.page })).then(() =>
+        askForVoiceChat(chat.channelId),
+      );
+    },
   });
   return true;
 }

@@ -48,6 +48,8 @@ crate::strings! {
 
     invite_making = "Link wird erstellt…" | "Creating link…";
     invite_copy = "Link kopieren" | "Copy link";
+    /// Makes a new link even when an own one from before is shown.
+    invite_fresh = "Neuer Link" | "New link";
     invite_replace_failed = "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter."
         | "The new link couldn’t be created. The previous one still works.";
     invite_terms_editor = "Ablauf & Limit ändern" | "Change expiry & limit";
@@ -80,9 +82,9 @@ crate::strings! {
     overview_watch_short = "Zuschauen" | "Watch";
     /// The own stream's name and the own messages' author.
     overview_you = "Du" | "You";
-    /// "Im Call": who sits in which voice channel.
-    overview_calls = "Im Call" | "In a call";
-    /// A voice channel's row in "Im Call": into that call.
+    /// "Im Anruf": who sits in which voice channel.
+    overview_calls = "Im Anruf" | "In a call";
+    /// A voice channel's row in "Im Anruf": into that call.
     overview_join = "Beitreten" | "Join";
     /// The row of the call the user is in.
     overview_call_here = "Du bist hier" | "You’re here";
@@ -236,11 +238,12 @@ pub fn overview_more_channels(count: u64) -> String {
     }
 }
 
-/// The first card's reply field: "Antworten in #{channel}".
+/// The first card's reply field: "Antworten in {channel}", the channel as
+/// the overview names it ("#allgemein", a voice channel's name alone).
 pub fn overview_reply(channel: &str) -> String {
     match get() {
-        Locale::De => format!("Antworten in #{channel}"),
-        Locale::En => format!("Reply in #{channel}"),
+        Locale::De => format!("Antworten in {channel}"),
+        Locale::En => format!("Reply in {channel}"),
     }
 }
 
@@ -252,7 +255,7 @@ pub fn overview_watch(name: &str) -> String {
     }
 }
 
-/// A voice channel's row in "Im Call": "{count} Personen".
+/// A voice channel's row in "Im Anruf": "{count} Personen".
 pub fn overview_call_people(count: u64) -> String {
     let n = crate::intl::count(count);
     match get() {
@@ -294,7 +297,8 @@ mod tests {
         assert_eq!(overview_more_channels(1), "1 weiterer Kanal");
         assert_eq!(overview_more_channels(3), "3 weitere Kanäle");
         assert_eq!(overview_older(2), "2 ältere anzeigen");
-        assert_eq!(overview_reply("allgemein"), "Antworten in #allgemein");
+        assert_eq!(overview_reply("#allgemein"), "Antworten in #allgemein");
+        assert_eq!(overview_reply("Sofa"), "Antworten in Sofa");
         let _en = crate::on_this_thread(Locale::En);
         assert_eq!(overview_more_channels(1), "1 more channel");
         assert_eq!(overview_older(2), "Show 2 older");

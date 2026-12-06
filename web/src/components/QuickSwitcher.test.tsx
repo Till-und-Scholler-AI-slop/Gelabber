@@ -1,9 +1,21 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The badge itself is UnreadBadge's (its own tests); here only whose it is.
+vi.mock("../messages/UnreadBadge.tsx", () => ({
+  UnreadBadge: ({
+    channelId,
+    serverId,
+  }: {
+    channelId?: string;
+    serverId?: string;
+  }) => <i data-badge={channelId ?? `server:${serverId}`} />,
+}));
 
 import { setLocale } from "../i18n/locale.ts";
 import { Picker, type PickerOption } from "./Picker.tsx";
-import { ShortcutSheet } from "./QuickSwitcher.tsx";
+import { EntryBadge, ShortcutSheet, SwitchIcon } from "./QuickSwitcher.tsx";
+import type { SwitchEntry } from "./quickSwitch.ts";
 
 // The switcher's markup: a combobox over a listbox. Node has no <dialog>
 // and no keyboard; the ranking is in quickSwitch.test.ts.
@@ -61,6 +73,38 @@ describe("quick switcher", () => {
     expect(picker([option("termine")])).toMatch(/role="status"[^>]*>1 match</);
   });
 
+  it("shows a person's presence on their picture, and none on a channel", () => {
+    const person: SwitchEntry = {
+      id: "dm:d1",
+      kind: "dm",
+      label: "Mia",
+      detail: null,
+      target: { kind: "dm", channelId: "d1" },
+      badge: { count: 0, dot: false },
+      peerId: "u2",
+      avatar: null,
+    };
+    const away = renderToStaticMarkup(<SwitchIcon entry={person} status="i" />);
+    expect(away).toContain('class="gel-presence-dot gel-presence-i"');
+    expect(away).toContain('aria-label="Abwesend"');
+    const offline = renderToStaticMarkup(
+      <SwitchIcon entry={person} status="x" />,
+    );
+    expect(offline).toContain('class="gel-presence-dot gel-presence-x"');
+    expect(offline).toContain('aria-label="Offline"');
+    const channel: SwitchEntry = {
+      id: "channel:allgemein",
+      kind: "text",
+      label: "allgemein",
+      detail: "Spieleabend",
+      target: { kind: "channel", serverId: "s1", channelId: "allgemein" },
+      badge: { count: 0, dot: false },
+    };
+    expect(
+      renderToStaticMarkup(<SwitchIcon entry={channel} status={null} />),
+    ).not.toContain("gel-presence-dot");
+  });
+
   it("says so when nothing matches, also to screen readers", () => {
     const html = picker([], "zzz");
     expect(html).not.toContain('role="listbox"');
@@ -91,6 +135,25 @@ describe("quick switcher", () => {
     );
     expect(html).toContain(
       "<dt><kbd>Strg</kbd><kbd>Umschalt</kbd><kbd>M</kbd></dt><dd>Stummschaltung ein oder aus</dd>",
+    );
+  });
+
+  // A voice channel's chat has unread messages too (GEL-211); its row in
+  // the channel list shows them, and so does its entry here.
+  it("shows the unread badge of a voice channel's chat", () => {
+    const entry = (kind: SwitchEntry["kind"]): SwitchEntry => ({
+      id: `channel:${kind}`,
+      kind,
+      label: kind,
+      detail: "Zuhause",
+      target: { kind: "channel", serverId: "s1", channelId: kind },
+      badge: { count: 0, dot: true },
+    });
+    expect(renderToStaticMarkup(<EntryBadge entry={entry("voice")} />)).toBe(
+      '<i data-badge="voice"></i>',
+    );
+    expect(renderToStaticMarkup(<EntryBadge entry={entry("text")} />)).toBe(
+      '<i data-badge="text"></i>',
     );
   });
 });

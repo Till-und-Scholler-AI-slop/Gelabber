@@ -28,23 +28,11 @@ Success for the next stage: a group that has never met the authors can sign up o
 ## Operating Context
 
 - Desktop first. Calls run in the native desktop app (Linux, Windows) or in a browser; the PWA covers phones and has not been tested on real devices.
-- A typical session: join a voice channel, talk, one or more people go live, the others watch, text chat runs beside it.
+- A typical session: join a voice channel, talk, one or more people go live, the others watch, text chat runs beside it. From v0.16 each voice channel has a chat of its own for that (GEL-211): a column beside the stage, with history, attachments, reactions, replies, mentions and search like a text channel, readable without joining the call.
 - The web client is the visual reference. The native egui app mirrors its tokens and is scored against web screenshots by `desktop/parity` (SSIM ≥ 0.90).
 - Deployment today is `docker compose up` from `deploy/compose`, with an operator guide in `deploy/README.md`.
 
 ## Capabilities and Constraints
-
-Shipped (v0.9.2): servers with text and voice channels, channel categories, a server image, DMs, reactions, search, link previews, GIFs, voice with camera and Go Live, the stage views Raster, Fokus and Kino, a persistent bottom call bar, themes with an editor, push notifications, email and password accounts with optional account mail, invites, owner plus member roles with one shared set of eight permissions.
-
-All of the following ships as one release, v0.10 (decided 2026-11-10; tracked as GitHub issues in one milestone, not in a roadmap document). Work packages, in build order:
-
-1. **English:** per-account language, string catalogs in both clients. New accounts take English or German from the browser language.
-2. **Call view:** the stage fills its area when nobody shares a picture, a Live shows how many people watch it and who, the stage facts and view switch move into the channel header, and the call bar loses its settings button.
-3. **Roles and channels:** a custom role builder at server level (name, colour, permissions from the existing fixed list; several roles per member, rights add up; "Alle Mitglieder" is the base role), and channels and voice rooms limited to chosen roles. No per-channel overrides. Kick and ban move out of "Server verwalten" into a new permission, "Mitglieder moderieren".
-4. **Hosted beta:** one shared instance, free and by invitation. Landing page, sign-up and first server, operator console (accounts, servers, usage, reports), legal pages, account deletion and data export, sign-in with Google, and the list of signed-in devices under Sicherheit.
-5. **Discovery:** the opt-in directory with reports and delisting.
-
-Not in v0.10: managed instances (on request only, nothing built), threads, custom server emoji.
 
 Rules that later work must keep:
 
@@ -52,6 +40,7 @@ Rules that later work must keep:
 - **Paid offer:** a dedicated managed instance, on request. No provisioning is built until a group asks.
 - **Sign-in with Google:** built as generic OpenID Connect with Google as the first provider. Off by default per instance; on for the hosted instance; self-hosters can enter their own client ID. A Google sign-in with a verified email joins the existing account with that email. Email and password stay for everyone. The desktop app signs in through the system browser and a temporary local port.
 - **Discovery:** off by default. An owner opts a community in; a listing shows name, artwork, description, language and member count; the owner chooses open joining or request to join; every listing has a report button and the operator can delist. On self-hosted instances the directory is off unless the operator turns it on.
+- **Voice channel chat (v0.16, GEL-211):** the chat belongs to the voice channel, not to the call: it keeps its history, and whoever may see the channel may read it; writing asks for the rights of a text channel. Its "Chat" button sits in the stage's header with the unread count; the column remembers per device whether it is open and how wide. The stage keeps at least 468 px beside it, room for two cards in a row (at 1280 px with both sidebars: stage 468, chat 276); on a narrower page the chat takes the stage's place. Kino hides it.
 - **Product rules from `AGENTS.md`:** own WebSocket signaling, mediasoup as the only SFU, client-side audio processing with self-hosted RNNoise and DeepFilterNet3 assets.
 
 Undecided:
@@ -71,7 +60,6 @@ Undecided:
 ## Evidence on Hand
 
 - Current screenshots come from the parity scenes: `web/scripts/parity/shots.mjs` against a seeded local stack. `docs/assets/readme-*.png` are from v0.8 and no longer show the current call view.
-- `docs/design-qa.md` records the approved integration and the compact iteration. Parts of it are stale (widths, font stack).
 - There are no testimonials, user counts, benchmarks for strangers' groups or pricing. Future work must not invent them. Nothing above the authors' own group size has been measured.
 
 ## Product Principles

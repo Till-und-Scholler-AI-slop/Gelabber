@@ -55,7 +55,7 @@ import { Avatar } from "./Avatar.tsx";
 import { confirmAction } from "./confirm.ts";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox.tsx";
 import { picturesHeight } from "./imageBox.ts";
-import { ArrowDownIcon, HashIcon, SearchIcon } from "./Icons.tsx";
+import { ArrowDownIcon, HashIcon, SearchIcon, SpeakerIcon } from "./Icons.tsx";
 import { Button } from "./ui/Button.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Input } from "./ui/Input.tsx";
@@ -73,7 +73,7 @@ import { Composer } from "./Composer.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
 import { blocks as blocksCatalog } from "../i18n/catalogs/blocks.ts";
 import { MessageRow } from "./MessageRow.tsx";
-import { clearEditDrafts, saveEdit } from "./editDrafts.ts";
+import { clearEditDrafts, editLast, saveEdit } from "./editDrafts.ts";
 import {
   AttemptActionsContext,
   JumpTo,
@@ -104,6 +104,7 @@ export function MessagePane({
   canModerate = false,
   canMentionEveryone = false,
   mention = "#",
+  voice = false,
   members = NO_MEMBERS,
   mentionable,
   notify,
@@ -128,6 +129,8 @@ export function MessagePane({
   canMentionEveryone?: boolean;
   /** `#` for a server channel, `@` for a DM. */
   mention?: "#" | "@";
+  /** The chat of a voice channel (GEL-211): named without the `#`. */
+  voice?: boolean;
   /** Who can be mentioned here: the server's members, a DM's two people. */
   members?: readonly MentionMember[];
   /** Who the `@…` suggestions offer, when not all of `members`: in a
@@ -340,6 +343,12 @@ export function MessagePane({
     },
     [items, searchScope, setSearchText],
   );
+  // ↑ in the empty composer.
+  const editLastOwn = () => {
+    const id = canSend ? editLast(channelId, items, user?.id, members) : null;
+    if (id) jumpTo(id);
+    return id !== null;
+  };
   const overlay = searching || showingContext;
   // "Anzeigen" under the composer: to the row that was not sent, and onto
   // its first action once the list rendered it there.
@@ -404,15 +413,14 @@ export function MessagePane({
   const fetchNextPage = query.fetchNextPage;
   const hasNextPage = query.hasNextPage;
   const isFetchingNextPage = query.isFetchingNextPage;
+  // Not while the history is read: an older page would cancel a read again
+  // of the loaded pages (a gap, a reconnect), whose newest rows then stay
+  // stale. The list asks once that read ended (GEL-507).
+  const reading = query.isFetching;
   const onLoadOlder = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage && !query.isFetchNextPageError)
+    if (hasNextPage && !reading && !query.isFetchNextPageError)
       void fetchNextPage();
-  }, [
-    hasNextPage,
-    isFetchingNextPage,
-    fetchNextPage,
-    query.isFetchNextPageError,
-  ]);
+  }, [hasNextPage, reading, fetchNextPage, query.isFetchNextPageError]);
   const muteNow = useMuteClock();
   const muted = isMuted(readRow, muteNow);
   const mentions = useMemo(
@@ -543,6 +551,7 @@ export function MessagePane({
                     historyStart={
                       <HistoryStart
                         mention={mention}
+                        voice={voice}
                         channelName={channelName}
                         peer={peer}
                       />
@@ -551,6 +560,7 @@ export function MessagePane({
                     canSend={canSend}
                     hasOlder={Boolean(hasNextPage)}
                     loadingOlder={isFetchingNextPage}
+                    reading={reading}
                     onLoadOlder={onLoadOlder}
                     ready={!query.isPending}
                     loadError={
@@ -663,11 +673,13 @@ export function MessagePane({
             channelName={channelName}
             canSend={canSend}
             canSendFiles={canSendFiles}
-            mention={mention}
+            mention={voice ? "" : mention}
+            voice={voice}
             author={author}
             attempts={channelAttempts}
             onSent={toLatest}
             onShowAttempt={showAttempt}
+            onEditLast={editLastOwn}
             onDraftChange={onDraftChange}
             onDraftStop={onDraftStop}
           />
@@ -687,6 +699,7 @@ export function MessageList({
   canSend,
   hasOlder,
   loadingOlder,
+  reading,
   onLoadOlder,
   ready,
   loadError,
@@ -711,6 +724,8 @@ export function MessageList({
   canSend: boolean;
   hasOlder: boolean;
   loadingOlder: boolean;
+  /** A read of the history is in flight, an older page or not. */
+  reading: boolean;
   onLoadOlder: () => void;
   ready: boolean;
   loadError: "history" | "paging" | null;
@@ -763,6 +778,7 @@ export function MessageList({
       newAfter,
       hasOlder,
       loadingOlder,
+      reading,
       onLoadOlder,
       ready,
       loadError,
@@ -986,10 +1002,12 @@ function confirmDelete(message: Message, meId: string | undefined) {
 /** Above the oldest message: the conversation has nothing older. */
 function HistoryStart({
   mention,
+  voice,
   channelName,
   peer,
 }: {
   mention: "#" | "@";
+  voice: boolean;
   channelName: string;
   peer?: { name: string; avatar_url: string | null };
 }) {
@@ -1007,10 +1025,10 @@ function HistoryStart({
   return (
     <div className="lr-history-start">
       <h2>
-        <HashIcon size={20} />
+        {voice ? <SpeakerIcon size={20} /> : <HashIcon size={20} />}
         {channelName}
       </h2>
-      <p>{t("list.startOfChannel")}</p>
+      <p>{t(voice ? "list.startOfVoiceChat" : "list.startOfChannel")}</p>
     </div>
   );
 }

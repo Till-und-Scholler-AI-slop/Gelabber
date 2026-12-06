@@ -15,13 +15,16 @@ import {
 import { pageZoom } from "../interface/zoom.ts";
 import { notifyError } from "./toasts.ts";
 import {
+  ArrowRightIcon,
   BellIcon,
   BellOffIcon,
   CheckCheckIcon,
   CheckIcon,
   ChevronIcon,
   GearIcon,
+  LinkIcon,
   PencilIcon,
+  PhoneIcon,
   PlusIcon,
   TrashIcon,
 } from "./Icons.tsx";
@@ -44,8 +47,11 @@ const ICONS = {
   "bell-off": BellOffIcon,
   gear: GearIcon,
   pencil: PencilIcon,
+  phone: PhoneIcon,
   plus: PlusIcon,
   trash: TrashIcon,
+  link: LinkIcon,
+  "arrow-right": ArrowRightIcon,
 } satisfies Record<MenuIcon, unknown>;
 
 function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {
@@ -73,6 +79,7 @@ export function RowMenu({
   anchor,
   label,
   entries,
+  intro,
 }: {
   open: boolean;
   onClose: () => void;
@@ -80,6 +87,9 @@ export function RowMenu({
   /** "#allgemein", a server's or a person's name. */
   label: string;
   entries: MenuEntry[];
+  /** Shown above the entries, not one of them: what a tooltip would say,
+   * for a touch screen. Whoever opened the menu heard it from the entry. */
+  intro?: ReactNode;
 }) {
   const sheet = useMediaQuery(POPOVER_SHEET_QUERY);
   // The submenu open now, by its index in `entries`; `focus` when a key
@@ -152,6 +162,11 @@ export function RowMenu({
         return true;
       }}
     >
+      {intro ? (
+        <div className="shell-row-menu-intro" aria-hidden="true">
+          {intro}
+        </div>
+      ) : null}
       <div
         role="none"
         className="shell-row-menu-list"
@@ -338,20 +353,26 @@ function Submenu({
 
 /**
  * The notification entries of a server, channel or conversation: mark it
- * read, mute it, its level, and the dialog with all of it. `extra` follows
- * after a separator (a channel's edit and delete).
+ * read, mute it, its level, and the dialog with all of it. `lead` comes
+ * before them (joining a voice channel) and `extra` after them (a channel's
+ * edit and delete), each set apart by a separator.
  */
 export function NotificationRowMenu({
   target,
   anchor,
   onClose,
+  lead = [],
   extra = [],
   onSettings,
+  intro,
 }: {
   target: NotificationTarget;
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
+  lead?: MenuEntry[];
   extra?: MenuEntry[];
+  /** Above the entries (RowMenu's `intro`). */
+  intro?: ReactNode;
   /** Opens the dialog another way, e.g. after the phone drawer closed. */
   onSettings?: () => void;
 }) {
@@ -367,11 +388,14 @@ export function NotificationRowMenu({
       onClose={onClose}
       anchor={anchor}
       label={target.name}
-      entries={
-        extra.length > 0
-          ? [...entries, { kind: "separator" }, ...extra]
-          : entries
-      }
+      intro={intro}
+      entries={[
+        ...lead,
+        ...(lead.length > 0 ? [{ kind: "separator" as const }] : []),
+        ...entries,
+        ...(extra.length > 0 ? [{ kind: "separator" as const }] : []),
+        ...extra,
+      ]}
     />
   );
 }

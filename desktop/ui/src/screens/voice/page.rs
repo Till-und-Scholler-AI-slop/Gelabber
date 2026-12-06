@@ -33,6 +33,11 @@ const TITLE: TextStyle = TextStyle::new(15.0, 650.0, 1.5).tracking(-0.1 / 15.0);
 /// `FREE_SEATS_EMPTY`.
 const FREE_SEATS_EMPTY: usize = 3;
 
+/// The free seat number `seat` of `channel`'s page.
+pub(super) fn seat_id(channel: Uuid, seat: usize) -> Id {
+    Id::unique(("voice-seat", channel, seat))
+}
+
 /// Whether the room shows pictures, for the shell's member panel default.
 pub fn staged(app: &AppCtx, server: Uuid, channel: Uuid) -> bool {
     session::room(app, server, channel).is_some_and(|r| r.staged())
@@ -44,6 +49,10 @@ pub fn kino(ctx: &egui::Context, app: &AppCtx, server: Uuid, channel: Uuid) -> b
         && ctx.content_rect().width() > 800.0
         && session::room(app, server, channel).is_some_and(|r| r.staged() && r.here)
 }
+
+/// `COMPACT_HEADER`: a stage header this wide or narrower shows the view
+/// and Kino as one menu (GEL-512).
+pub(super) const COMPACT_HEADER: f32 = 640.0;
 
 /// `narrow` (640px): a phone's column of pictures, always Raster.
 fn narrow(ctx: &egui::Context) -> bool {
@@ -91,6 +100,8 @@ pub(super) fn draw(ui: &mut Ui, app: &mut AppCtx, room: &Room, page: Rect) {
         kino_keys(ui, kino);
     }
     if kino {
+        // Once it ends, the focus goes back to the header's button.
+        ui.ctx().data_mut(|d| d.insert_temp(kino_return_id(), true));
         let body = page;
         stage_room(ui, app, room, body, choices, true);
     } else {
@@ -135,7 +146,7 @@ pub(super) fn facts(room: &Room) -> Option<String> {
 /// The header (`.lr-channel-header`): the speaker and the name, in the
 /// call the room's facts after it (else the Live pill), the view switch
 /// while pictures run and Kino, the members toggle at the end; gap 10.
-fn header(
+pub(super) fn header(
     ui: &mut Ui,
     app: &mut AppCtx,
     page: Rect,
@@ -166,8 +177,42 @@ fn header(
     );
     // Kino, then the view switch, right to left before the members.
     let ctx = ui.ctx().clone();
-    let mut end = toggle.left();
-    if can_kino {
+    // The chat's button before the members' (GEL-211), where the server
+    // has a chat for the room.
+    let chat_end = toggle.left() - 10.0;
+    let has_chat = super::chat::offered(&ctx, channel);
+    let mut end = if has_chat {
+        chat_end - 32.0
+    } else {
+        toggle.left()
+    };
+    // A header 640 wide or less, as beside the chat, shows the view and
+    // Kino as one menu named after the view (`StageViewMenu`, GEL-512).
+    let compact = rect.width() <= COMPACT_HEADER && !narrow(&ctx);
+    // Back from Kino, the focus goes to the button that offers it again,
+    // where Kino's way out had it or nothing has (the chat's composer, opened
+    // from Kino, keeps it).
+    let back_from_kino = ctx.data_mut(|d| d.remove_temp::<bool>(kino_return_id())) == Some(true)
+        && ctx.memory(|m| m.focused().is_none_or(|f| f == chips::kino_exit_id()));
+    let opener = if compact && room.staged() {
+        chips::view_menu_button_id()
+    } else {
+        chips::kino_button_id()
+    };
+    if back_from_kino {
+        ctx.memory_mut(|m| m.request_focus(opener));
+    }
+    if compact && room.staged() {
+        let view = view_of(&ctx, room, choices.view);
+        let button = chips::view_menu_button(ui, end - 10.0, mid, view);
+        match chips::view_menu(ui, button, view, can_kino) {
+            Some(chips::ViewChoice::View(v)) => stage::choose_view(&ctx, (server, channel), v),
+            Some(chips::ViewChoice::Kino) => stage::set_kino(&ctx, true),
+            None => {}
+        }
+        end = button.left();
+    }
+    if can_kino && !compact {
         let (r, pressed) = chips::kino_button(ui, end - 10.0, mid);
         if pressed {
             stage::set_kino(&ctx, true);
@@ -175,7 +220,7 @@ fn header(
         end = r.left();
     }
     // A phone keeps its column of pictures (`narrow`, 640px).
-    if room.staged() && !narrow(&ctx) {
+    if room.staged() && !narrow(&ctx) && !compact {
         let view = view_of(&ctx, room, choices.view);
         let (frame, chosen) = chips::view_switch(ui, end - 10.0, mid, view);
         if let Some(v) = chosen {
@@ -210,6 +255,9 @@ fn header(
         hint::pill(ui, app, server, after, mid, end - 20.0);
     }
 
+    if has_chat {
+        super::chat::button(ui, app, channel, chat_end, mid);
+    }
     let on = layout::members_visible(ui.ctx());
     let label = if on {
         texts::members_hide()
@@ -240,7 +288,7 @@ fn header(
     }
     Tooltip::new(label).on_hover(&response, Side::Below);
     if response.clicked() {
-        layout::set_members_visible(ui.ctx(), !on);
+        layout::toggle_members(ui.ctx());
     }
 }
 
@@ -308,6 +356,27 @@ pub(super) fn room_content(
         y += 2.0 + block.height();
     }
 
+    // The way in comes before the cards, so it stays where it is however
+    // they wrap, beside the chat too (design review F21, GEL-512).
+    if !room.here && room.allowed && room.elsewhere {
+        y += 16.0;
+        let note = Block::wrapped(
+            ui,
+            &match room.elsewhere_name.as_deref() {
+                Some(name) => texts::room_switch_note(name),
+                None => texts::room_switch_note_unnamed().to_owned(),
+            },
+            text::META,
+            c.muted,
+            w,
+        );
+        note.paint(ui.painter(), pos2(left, y));
+        y += note.height();
+    }
+    if !room.here {
+        y += 20.0;
+        y = actions(ui, app, room, left, y);
+    }
     let free = if room.here || !room.allowed {
         0
     } else if room.occupants.is_empty() {
@@ -339,30 +408,16 @@ pub(super) fn room_content(
             );
             match room.occupants.get(i) {
                 Some(p) => tile::card(ui, app, rect, room.server, p),
-                None => tile::seat(ui, rect),
+                None => {
+                    let seat = i - room.occupants.len();
+                    if tile::seat(ui, rect, seat_id(room.channel, seat)) {
+                        session::join(app, room.server, room.channel);
+                    }
+                }
             }
         }
         let rows = count.div_ceil(cols);
         y += rows as f32 * tile_h + (rows as f32 - 1.0) * 12.0;
-    }
-    if !room.here && room.allowed && room.elsewhere {
-        y += 16.0;
-        let note = Block::wrapped(
-            ui,
-            &match room.elsewhere_name.as_deref() {
-                Some(name) => texts::room_switch_note(name),
-                None => texts::room_switch_note_unnamed().to_owned(),
-            },
-            text::META,
-            c.muted,
-            w,
-        );
-        note.paint(ui.painter(), pos2(left, y));
-        y += note.height();
-    }
-    if !room.here {
-        y += 20.0;
-        y = actions(ui, app, room, left, y);
     }
     if room.others.is_empty() {
         y += 24.0;
@@ -433,7 +488,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
             Id::unique(("voice-join", room.channel)),
         );
         if join.clicked() {
-            app.call.join(room.server, room.channel);
+            session::join(app, room.server, room.channel);
         }
         x = join_toggles(ui, app, join.rect.right() + 8.0, row.center().y);
     } else {
@@ -468,7 +523,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         .secondary()
         .icon_size(17.0),
     );
-    quick::button(ui, app, response, gear);
+    quick::button(ui, app, response, gear, quick::Panel::Call);
     top + 44.0
 }
 
@@ -845,10 +900,17 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
     }
 }
 
+/// Set while Kino shows: the header that follows hands the focus back.
+fn kino_return_id() -> egui::Id {
+    egui::Id::unique("gelabber-kino-return")
+}
+
 /// The window's push-to-talk key while push-to-talk is the chosen input:
 /// Kino's K leaves it alone (the composer's typing only while the window
 /// follows it, `call_bar::following`).
-fn window_ptt(ctx: &egui::Context) -> Option<crate::screens::settings::media::WindowKey> {
+pub(super) fn window_ptt(
+    ctx: &egui::Context,
+) -> Option<crate::screens::settings::media::WindowKey> {
     let p = crate::screens::settings::prefs::get(ctx);
     (p.voice_input == "ptt")
         .then(|| crate::screens::settings::media::window_key(&p.ptt_key, &p.ptt_key_label))
@@ -873,7 +935,7 @@ fn fullscreen_id() -> Id {
     Id::unique("gelabber-voice-fullscreen")
 }
 
-fn fullscreen_open(ctx: &egui::Context) -> bool {
+pub(super) fn fullscreen_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Option<PicId>>(fullscreen_id()))
         .flatten()
         .is_some()
@@ -940,6 +1002,9 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
             if let Some(frame) = pic.key.and_then(|k| app.call.frame(k)) {
                 if let Some(key) = pic.key {
                     video::request_fit(ui, app.call, key, screen, Some(&frame), Fit::Contain, 60);
+                }
+                if !pic.own {
+                    video::received(ui, screen);
                 }
                 video::paint(
                     ui,

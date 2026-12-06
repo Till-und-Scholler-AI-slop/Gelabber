@@ -112,7 +112,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/register", post(register))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
-        .route("/api/auth/logout-all", post(logout_all))
         .route("/api/auth/password", post(change_password))
         .route("/api/auth/session", get(current_session))
         .route("/api/auth/mail", get(mail_status))
@@ -725,20 +724,6 @@ async fn change_password(
 
     let user = session::reload(&state.db, user.id).await?;
     signed_in(&state, &headers, user, StatusCode::OK).await
-}
-
-/// Ends every session of the signed-in account, on every device, and clears
-/// this browser's cookie like `logout`. The clients of v0.15 no longer offer
-/// it: they sign out the other devices with the password
-/// (`/api/auth/sessions/revoke-others`, GEL-139). Kept for the apps of v0.14
-/// (remove in v0.16).
-async fn logout_all(
-    State(state): State<AppState>,
-    current: CurrentSession,
-) -> Result<Response, ApiError> {
-    session::revoke_all(&state, current.user.id, EndReason::SignedOut).await?;
-    info!(user_id = %current.user.id, "signed out everywhere");
-    Ok(signed_out(&state))
 }
 
 /// Whether registering needs an invitation (`API_REGISTRATION`); the

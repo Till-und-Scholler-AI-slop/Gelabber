@@ -1,0 +1,28 @@
+/* The notices under the top bar: the connection pill, the version pill and
+   the offer to turn notifications on (AppShell.tsx). One stack over the
+   page: each takes the place of those above it that are not up, so none
+   hangs under an empty slot, and nothing below moves when one comes. */
+.gel-top-notices {
+  position: fixed;
+  /* Under the floating Live's strip, where a phone docks it under the
+     header (floating.css `.live-float-docked`). */
+  top: calc(
+    var(--lr-header-height) + var(--lr-safe-top) +
+      var(--lr-live-dock-space, 0px)
+  );
+  inset-inline: calc(16px + var(--lr-safe-left))
+    calc(16px + var(--lr-safe-right));
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+/* Where the notices end, while one is up: the floating Live's room
+   (floating.css) and, on a phone, a new message's pop-up (ui.css) start
+   under it. */
+@supports (anchor-name: --lr-top-notices) {
+  .gel-top-notices:has(.gel-offer, .gel-version__pill, .gel-connection__pill) {
+    anchor-name: --lr-top-notices;
+  }
+}

@@ -10,6 +10,7 @@ use crate::{Locale, get};
 
 crate::strings! {
     title = "Einstellungen" | "Settings";
+    close_label = "Einstellungen schließen" | "Close settings";
 
     group_konto = "Konto" | "Account";
     group_app = "App" | "App";
@@ -43,6 +44,9 @@ crate::strings! {
         | "What closing the window does.";
     /// The desktop app's "App" area with updates but no tray.
     area_app_description_updates = "Updates dieser App." | "Updates for this app.";
+    area_about_label = "Über" | "About";
+    area_about_description = "Version, Instanz und rechtliche Seiten."
+        | "Version, instance and legal pages.";
     /// While the instance takes feedback (#542).
     area_feedback_label = "Feedback" | "Feedback";
     area_feedback_description = "Was du geschickt hast und die Antworten darauf."
@@ -141,16 +145,19 @@ crate::strings! {
     media_input_test_microphone = "Mikrofon testen" | "Test microphone";
     media_input_gain = "Mikrofonverstärkung" | "Microphone gain";
     media_input_gain_hint = "100 % fügt keine Verstärkung hinzu." | "100% adds no gain.";
-    media_input_filter = "Filter" | "Filter";
+    media_input_filter = "Rauschfilter" | "Noise filter";
     media_output_title = "Ausgabe" | "Output";
     media_output_speaker = "Lautsprecher" | "Speaker";
-    media_output_calls = "Gespräche" | "Calls";
+    media_output_calls = "Anrufe" | "Calls";
     media_output_calls_hint = "Über 100 % wird der Ton digital verstärkt."
         | "Above 100%, sound is boosted digitally.";
     media_output_live_sound = "Live-Ton" | "Live audio";
     media_output_live_sound_hint = "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus."
         | "Live audio has its own volume. Deafen turns it off too.";
     media_output_mute_live_sound = "Live-Ton stummschalten" | "Mute Live audio";
+    media_output_live_float = "Live auf anderen Seiten" | "Live on other pages";
+    media_output_live_float_hint = "Ein Live, dem du zuschaust, bleibt in einer Ecke sichtbar, während du woanders liest und schreibst."
+        | "A Live you watch stays in view in a corner while you read and write elsewhere.";
     media_output_call_sounds = "Signaltöne" | "Call sounds";
     media_output_call_sounds_hint = "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live."
         | "Sounds for join, leave, mute, deafen, camera and Live.";
@@ -164,7 +171,7 @@ crate::strings! {
     media_advanced_echo = "Echo" | "Echo";
     media_advanced_echo_hint = "Echo-Unterdrückung (AEC). Bei Lautsprechern empfohlen. Für Musik mit Kopfhörern kannst du sie ausschalten."
         | "Echo cancellation (AEC). Recommended with speakers. For music on headphones, you can turn it off.";
-    media_advanced_noise = "Rauschfilter" | "Noise filter";
+    media_advanced_noise = "Rauschunterdrückung" | "Noise suppression";
     media_advanced_noise_hint = "Rauschunterdrückung von WebRTC." | "WebRTC’s noise suppression.";
     media_advanced_auto_gain = "Auto-Gain" | "Auto gain";
     media_advanced_auto_gain_hint = "Auto-Gain von WebRTC. Gleicht leise und laute Mikrofone auf einen hörbaren Pegel an."
@@ -202,15 +209,15 @@ crate::strings! {
         | "The desktop app adapts the actual bitrate to the connection. The limit is a cap, not a fixed rate.";
     media_apply_note = "Änderungen gelten beim nächsten Start und werden, soweit unterstützt, auch auf laufende Streams angewendet."
         | "Changes apply from the next start and, where supported, to running streams too.";
-    media_mode_enhanced = "Verbesserte Sprache: Standard" | "Enhanced voice: Standard";
+    media_mode_enhanced = "Standard" | "Standard";
     media_mode_enhanced_hint = "Lokale Rauschunterdrückung (RNNoise)" | "Local noise suppression (RNNoise)";
-    media_mode_strong = "Verbesserte Sprache: Stark" | "Enhanced voice: Strong";
+    media_mode_strong = "Stark" | "Strong";
     media_mode_strong_hint = "Entfernt mehr Tippen und Klicken (DeepFilterNet3). Braucht mehr Rechenleistung, 10 ms mehr Verzögerung; Standard als Ersatz"
         | "Removes more typing and clicks (DeepFilterNet3). Needs more processing power, 10 ms more delay; Standard as a fallback";
     media_mode_browser = "WebRTC-Filter" | "WebRTC filters";
     media_mode_browser_hint = "Rauschunterdrückung und Auto-Gain von WebRTC"
         | "WebRTC’s noise suppression and auto gain";
-    media_mode_original = "Original / Musik" | "Original / music";
+    media_mode_original = "Aus (Original / Musik)" | "Off (original / music)";
     media_mode_original_hint = "Stereo sofern unterstützt, ohne Rauschfilter, Auto-Gain oder Sprechpausen-Erkennung"
         | "Stereo where supported, without noise filter, auto gain or silence detection";
     media_ptt_send = "Senden" | "Send";
@@ -224,7 +231,7 @@ crate::strings! {
     media_ptt_recording = "Taste oder Maustaste drücken … (Esc bricht ab)"
         | "Press a key or mouse button… (Esc cancels)";
     media_ptt_set_key = "Taste festlegen" | "Set key";
-    media_ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon im Gespräch stumm."
+    media_ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon in Anrufen stumm."
         | "Without a key, your microphone stays muted in calls.";
     media_ptt_release_delay = "Nachlaufzeit" | "Release delay";
     media_ptt_release_delay_hint = "So lange sendet das Mikrofon nach dem Loslassen weiter."
@@ -238,7 +245,7 @@ crate::strings! {
         | "Below this threshold your microphone sends silence. Speak and type: the bar should cross the line when you speak, not when you type.";
     media_gate_open = "Über der Schwelle: wird gesendet" | "Above the threshold: sending";
     media_gate_closed = "Unter der Schwelle: Stille" | "Below the threshold: silence";
-    media_gate_idle = "Den Pegel siehst du im Gespräch oder hier mit „Pegel prüfen“."
+    media_gate_idle = "Den Pegel siehst du während eines Anrufs oder hier mit „Pegel prüfen“."
         | "You see the level in a call, or here with “Check level”.";
     media_gate_check = "Pegel prüfen" | "Check level";
     media_gate_stop_check = "Prüfen beenden" | "Stop checking";
@@ -246,11 +253,11 @@ crate::strings! {
         | "The microphone cannot be checked right now.";
     media_gate_ptt_off = "Bei Push-to-Talk entscheidet die Taste. Die Schwelle ist dann aus."
         | "With push to talk, the key decides. The threshold is off then.";
-    media_gate_original_off = "Bei „Original / Musik“ bleibt das Mikrofon unverarbeitet. Die Schwelle ist dann aus."
-        | "With “Original / music” the microphone stays unprocessed. The threshold is off then.";
+    media_gate_original_off = "Ohne Rauschfilter („Aus“) bleibt das Mikrofon unverarbeitet. Die Schwelle ist dann aus."
+        | "With the noise filter off the microphone stays unprocessed. The threshold is off then.";
     /// The key's place in the Hyprland bind line: `bind = , <Taste>, …`.
     media_ptt_hyprland_key = "Taste" | "key";
-    media_ptt_global_in_call = "Im Gespräch hört die App die Taste auch, wenn ein anderes Fenster vorne ist."
+    media_ptt_global_in_call = "Während eines Anrufs hört die App die Taste auch, wenn ein anderes Fenster vorne ist."
         | "In a call, the app hears the key even when another window is in front.";
     media_ptt_global_setting_up = "Die globale Taste wird eingerichtet …" | "Setting up the global key…";
     media_ptt_global_active_windows = "Global aktiv, auch wenn ein anderes Fenster vorne ist."
@@ -273,6 +280,27 @@ crate::strings! {
         | "A running call goes on. Quit from the icon in the notification area.";
     app_setting_failed = "Die Einstellung konnte nicht gespeichert werden."
         | "The setting could not be saved.";
+
+    // Über (GEL-197).
+    about_app_title = "Diese App" | "This app";
+    about_app_version = "Version" | "Version";
+    about_app_platform = "Plattform" | "Platform";
+    about_app_desktop = "Desktop" | "Desktop";
+    about_app_channel = "Updates" | "Updates";
+    about_app_channel_setup = "In der App (Windows-Installer)" | "In the app (Windows installer)";
+    about_app_channel_pacman = "pacman (Paket gelabber-desktop)" | "pacman (package gelabber-desktop)";
+    about_app_channel_manual = "Manuell (Release-Seite)" | "Manual (release page)";
+    about_app_copy = "Version kopieren" | "Copy version";
+    about_app_copy_failed = "Kopieren nicht möglich." | "Could not copy.";
+    about_app_release_notes = "Versionshinweise" | "Release notes";
+    about_instance_title = "Instanz" | "Instance";
+    about_instance_address = "Adresse" | "Address";
+    about_legal_none = "Diese Instanz hat kein Impressum, keine Datenschutzerklärung und keine Nutzungsbedingungen veröffentlicht."
+        | "This instance has published no imprint, privacy policy or terms.";
+    about_licences_title = "Lizenzen Dritter" | "Third-party licences";
+    about_licences_hint = "Die Lizenzhinweise dieser Version (THIRD-PARTY-NOTICES.txt) auf GitHub."
+        | "This version's notices (THIRD-PARTY-NOTICES.txt) on GitHub.";
+    about_licences_open = "Öffnen" | "Open";
 
     // Sicherheit → Anmeldung (#518): the password and one row per provider.
     security_sign_in_title = "Anmeldung" | "Sign-in";

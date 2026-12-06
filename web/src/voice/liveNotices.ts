@@ -2,10 +2,14 @@
 // to post a chat row for that (`live_started`); without the row, this gives
 // the same popup, system notification and cue, but no row and no unread dot.
 // It follows the message switches (toasts, desktop notifications, the message
-// cue), the server's mute and level, and never sounds into a deafened call.
+// cue), the voice channel's mute and level as its chat does (else its
+// server's), and never sounds into a deafened call.
 // useLiveNotices.ts feeds it the gateway's voice frames.
 
-import type { NotificationSetting } from "../messages/notificationSettings.ts";
+import {
+  conversationSetting,
+  type NotificationSetting,
+} from "../messages/notificationSettings.ts";
 import {
   conversationPath,
   createNotificationPacing,
@@ -129,22 +133,44 @@ export type LiveDevice = {
   doNotDisturb?: boolean;
 };
 
+type LiveSetting = Pick<NotificationSetting, "level" | "muted" | "muted_until">;
+
+/** The level and mute a Live in `channelId` follows (GEL-512): those of
+ * the voice channel, as for a message of its chat, else its server's
+ * level; muted while the channel's or the server's mute holds at `now`.
+ * Settings not loaded yet: none of either. */
+export function liveNoticeSetting(
+  settings: readonly NotificationSetting[] | undefined,
+  serverId: string,
+  channelId: string,
+  now: number,
+): LiveSetting {
+  return (
+    conversationSetting(settings, channelId, serverId, now) ?? {
+      level: null,
+      muted: false,
+      muted_until: null,
+    }
+  );
+}
+
 /**
  * Whether a new Live is announced here, and how. Not my own, and not in the
  * voice channel I sit in (on this device or another): the stage shows it
- * there. Only for a voice channel of the server I may join. A voice channel
- * has no notification setting of its own, so the server's decides; a Live
- * mentions nobody, so it is announced at the level "all" only, as the chat
- * notice in a channel of that server was. The toast and the system
- * notification then follow the rules of a message in that voice channel.
+ * there. Only for a voice channel of the server I may join. The voice
+ * channel's setting decides, else its server's (`liveNoticeSetting`); a
+ * Live mentions nobody, so it is announced at the level "all" only, as a
+ * message of that voice channel's chat that names nobody. The toast and the
+ * system notification then follow the rules of a message in that voice
+ * channel.
  */
 export function liveNoticeDecision(input: {
   start: LiveStart;
   me: string;
   here: boolean;
   server: Pick<ServerDetail, "role" | "permissions" | "channels"> | undefined;
-  /** My setting for that server (notificationSettings.ts `settingOf`). */
-  setting: Pick<NotificationSetting, "level" | "muted" | "muted_until">;
+  /** My setting for that voice channel (`liveNoticeSetting`). */
+  setting: LiveSetting;
   /** Server clock, for a mute with an end. */
   now: number;
   device: LiveDevice;
@@ -225,11 +251,13 @@ export type LiveNoticeDeps = {
   serverNow: () => number;
   /** The server's detail, from the cache or fetched. */
   server: (serverId: string) => Promise<ServerDetail | undefined>;
-  setting: (
-    serverId: string,
-  ) => Pick<NotificationSetting, "level" | "muted" | "muted_until">;
+  /** The level and mute for a Live in that voice channel
+   * (`liveNoticeSetting`). */
+  setting: (serverId: string, channelId: string) => LiveSetting;
   /** I sit in that voice channel, here or on another device. */
   here: (serverId: string, channelId: string) => boolean;
+  /** A Live on this server is announced (liveNoticeServers.ts). */
+  announces: (serverId: string) => boolean;
   device: () => LiveDevice & {
     mobile: boolean;
     deafened: boolean;
@@ -265,7 +293,7 @@ export function createLiveNotices(
       me: deps.me,
       here: deps.here(start.serverId, start.channelId),
       server,
-      setting: deps.setting(start.serverId),
+      setting: deps.setting(start.serverId, start.channelId),
       now: deps.serverNow(),
       device,
     });
@@ -338,6 +366,8 @@ export function createLiveNotices(
     if (event.t !== "p" || event.k !== "s" || event.replay) return;
     const heard = deps.now();
     if (!memory.starts.start(event.s, channelId, userId, heard)) return;
+    // Heard for the rail's marker only: known from here on, and quiet.
+    if (!deps.announces(event.s)) return;
     if (deps.here(event.s, channelId)) return;
     void announce(
       { serverId: event.s, channelId, userId },

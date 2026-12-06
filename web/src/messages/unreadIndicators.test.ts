@@ -76,6 +76,30 @@ describe("unread indicators", () => {
     });
   });
 
+  // GEL-204: the switch hides the dot for plain unread messages, never what
+  // counts. Marks inside the app do not pass it and keep their dot.
+  it("leaves the dot of plain unread messages out when it is switched off", () => {
+    const row = (
+      channel_id: string,
+      server_id: string | null,
+      unread_count: number,
+      mention_count = 0,
+    ) => ({ channel_id, server_id, unread_count, mention_count });
+    const plain = row("quiet", "s", 3);
+    const off = unreadMark([plain], null, 0, false);
+    expect(off).toEqual({ count: 0, any: false });
+    expect(titleWith("Gelabber", off)).toBe("Gelabber");
+    expect(
+      unreadMark(
+        [plain, row("general", "s", 5, 1), row("dm", null, 2)],
+        null,
+        0,
+        false,
+      ),
+    ).toEqual({ count: 3, any: true });
+    expect(unreadMark([plain], null, 0)).toEqual({ count: 0, any: true });
+  });
+
   it("formats the tab title", () => {
     const mark = (count: number) => ({ count, any: count > 0 });
     expect(titleWith("Gelabber", mark(0))).toBe("Gelabber");

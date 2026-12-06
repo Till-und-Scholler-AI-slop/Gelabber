@@ -11,12 +11,13 @@ use gelabber_client::Client;
 use super::{JONAS, LENA, SERVER, SOFA};
 use crate::app::{AppCtx, Nav, Session};
 use crate::images::Images;
+use crate::screens::settings::prefs;
 use crate::screens::voice::session::{Person, Picture};
 use crate::screens::voice::stage::{Kind, PicId};
-use crate::screens::voice::{call_bar, tile, window};
+use crate::screens::voice::{call_bar, quick, tile, window};
 use crate::toasts::Toasts;
 
-fn offline() -> (Client, Call) {
+pub(super) fn offline() -> (Client, Call) {
     let client = Client::new("http://127.0.0.1:9").expect("client");
     let call = Call::new(client.clone());
     (client, call)
@@ -32,10 +33,14 @@ impl eframe::App for Probe {
     }
 }
 
-type H = Harness<'static, Probe>;
+pub(super) type H = Harness<'static, Probe>;
 
 /// `draw` with an `AppCtx` each frame.
-fn harness(client: Client, call: Call, draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static) -> H {
+pub(super) fn harness(
+    client: Client,
+    call: Call,
+    draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static,
+) -> H {
     harness_at(1.0, client, call, draw)
 }
 
@@ -109,7 +114,7 @@ fn without_a_microphone_the_bar_says_why_and_retries() {
     h.get_by_label("Kein Mikrofon").click();
     h.run_steps(6);
     h.get_by_label("Mikrofon nicht gefunden oder belegt.");
-    h.get_by_label("Mikrofon wählen …");
+    h.get_by_label("Mikrofon wählen");
     h.get_by_label("Erneut versuchen").click();
     h.run_steps(6);
     assert_eq!(call.microphone_retries(), 1);
@@ -127,7 +132,6 @@ fn without_a_microphone_the_bar_says_why_and_retries() {
 
 /// Push-to-talk on `KeyA`, the call following the device settings.
 fn push_to_talk_on(ctx: &egui::Context, call: &Call) {
-    use crate::screens::settings::prefs;
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
         p.ptt_key = "KeyA".into();
@@ -166,7 +170,6 @@ fn key_event(logical: egui::Key, physical: Option<egui::Key>, pressed: bool) -> 
 
 /// `code` and its label as the settings store them, the call following.
 fn push_to_talk_key(ctx: &egui::Context, call: &Call, code: &str, label: &str) {
-    use crate::screens::settings::prefs;
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
         p.ptt_key = code.into();
@@ -555,7 +558,7 @@ fn the_call_bar_speaks_english() {
     h.get_by_label("No microphone").click();
     h.run_steps(6);
     h.get_by_label("Microphone not found or in use.");
-    h.get_by_label("Choose microphone…");
+    h.get_by_label("Choose microphone");
     h.get_by_label("Try again");
     call.set_state(in_sofa(MicStatus::Live));
     h.run_steps(6);
@@ -571,6 +574,166 @@ fn the_microphone_test_speaks_as_the_desktop_app() {
     h.run_steps(6);
     assert_eq!(h.query_all_by_label("WebRTC-Filter").count(), 1);
     assert!(h.query_by_label("Browserfilter").is_none());
+}
+
+/// GEL-515: a microphone that delivers nothing is said under the input
+/// level it explains, with the warning mark, while the line under the
+/// filters keeps saying which filter runs.
+#[test]
+fn the_microphone_test_says_silence_under_the_input_level() {
+    use crate::screens::voice::dialogs;
+    use gelabber_call::{MicTest, MicTestPhase};
+    let (client, call) = offline();
+    let mut h = harness(client, call.clone(), dialogs::show);
+    dialogs::open_mic_test(&h.ctx);
+    h.run_steps(4);
+    call.set_mic_test(MicTest {
+        phase: MicTestPhase::Active,
+        silent: true,
+        ..MicTest::default()
+    });
+    h.run_steps(4);
+    let silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
+    // Both say what they say as it comes; the one under the filters still
+    // names the filter that runs.
+    assert_eq!(
+        h.get_by_label(silent).accesskit_node().role(),
+        egui::accesskit::Role::Status
+    );
+    assert_eq!(
+        h.get_by_label("Desktop-App: RNNoise im nativen Kern")
+            .accesskit_node()
+            .role(),
+        egui::accesskit::Role::Status
+    );
+    let line = h.get_by_label(silent).rect();
+    let input = h.get_by_label("Eingangspegel").rect();
+    let processed = h.get_by_label("Nach dem Rauschfilter").rect();
+    assert!(
+        line.top() > input.bottom() && line.bottom() < processed.top(),
+        "under the input level: {line:?} between {input:?} and {processed:?}"
+    );
+    assert_eq!(h.query_all_by_label(silent).count(), 1, "said once");
+}
+
+/// GEL-515 (F21): "Mikrofon wählen" under "Kein Mikrofon" opens the
+/// microphone's settings at its arrow, as the silent microphone's notice
+/// does, not the settings page.
+#[test]
+fn choosing_a_microphone_without_one_opens_its_settings() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Unavailable));
+    let mut h = harness(client, call, bar);
+    h.run_steps(4);
+    assert!(h.query_by_label("Mikrofonverstärkung").is_none());
+    h.get_by_label("Kein Mikrofon").click();
+    h.run_steps(4);
+    h.get_by_label("Mikrofon wählen").click();
+    h.run_steps(6);
+    let gain = h.get_by_label("Mikrofonverstärkung").rect();
+    let arrow = h.get_by_label("Eingabeeinstellungen").rect();
+    assert!(gain.bottom() < arrow.top(), "{gain:?} {arrow:?}");
+    assert!(
+        h.query_by_label("Mikrofon nicht gefunden oder belegt.")
+            .is_none()
+    );
+}
+
+/// GEL-515 (F23): the system default names its device first.
+#[test]
+fn the_system_default_names_its_device_first() {
+    use gelabber_call::Device;
+    let device = |id: &str, label: &str| Device {
+        id: id.into(),
+        label: label.into(),
+    };
+    let named = quick::device_options(&[device("", "default: Headset"), device("hs", "Headset")]);
+    assert_eq!(named[0], (String::new(), "Headset (Systemstandard)".into()));
+    let unnamed = quick::device_options(&[device("hs", "Headset")]);
+    assert_eq!(unnamed[0].1, "Systemstandard");
+    let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    assert_eq!(
+        quick::device_options(&[device("", "default: Headset")])[0].1,
+        "Headset (system default)"
+    );
+}
+
+/// GEL-515 (F24): one microphone listed says that nothing else was found;
+/// two, or none listed yet, say nothing.
+#[test]
+fn one_microphone_says_no_other_was_found() {
+    use gelabber_call::Device;
+    let device = |id: &str, label: &str| Device {
+        id: id.into(),
+        label: label.into(),
+    };
+    let note = "Kein weiteres Mikrofon gefunden.";
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.devices.inputs = vec![device("", "default: Headset"), device("hs", "Headset")];
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), bar);
+    h.run_steps(4);
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    let select = h.get_by_label("Mikrofon").rect();
+    let said = h.get_by_label(note).rect();
+    assert!(
+        said.top() > select.top(),
+        "under the select: {said:?} {select:?}"
+    );
+
+    state.devices.inputs.push(device("cam", "Webcam"));
+    call.set_state(state.clone());
+    h.run_steps(4);
+    assert!(h.query_by_label(note).is_none(), "two to choose from");
+
+    state.devices.inputs.clear();
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label(note).is_none(), "not listed yet");
+}
+
+/// GEL-515 (F18, F19): the arrow whose settings are open keeps the
+/// hover's fill; the carets are the bar's full muted colour.
+#[test]
+fn the_open_arrow_shows_its_settings_are_open() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call, bar);
+    h.run_steps(4);
+    let theme = crate::theme::Theme::of(&h.ctx);
+    let mic = h.get_by_label("Eingabeeinstellungen").rect();
+    let headset = h.get_by_label("Ausgabeeinstellungen").rect();
+    // Beside the caret, inside the arrow's rounding.
+    let fill = |h: &mut H, arrow: Rect| {
+        let image = h.render().expect("render");
+        let px = image.get_pixel((arrow.left() + 4.0) as u32, arrow.center().y as u32);
+        px.0[..3] == theme.c.hover.to_array()[..3]
+    };
+    let muted_caret = |h: &mut H, arrow: Rect| {
+        let image = h.render().expect("render");
+        let mut found = false;
+        for x in arrow.left() as u32..arrow.right() as u32 {
+            for y in arrow.top() as u32..arrow.bottom() as u32 {
+                found |= image.get_pixel(x, y).0[..3] == theme.c.muted.to_array()[..3];
+            }
+        }
+        found
+    };
+    assert!(!fill(&mut h, mic));
+    assert!(
+        muted_caret(&mut h, mic),
+        "the caret in the full muted colour"
+    );
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    // The pointer away: only being open lights it now.
+    h.hover_at(pos2(10.0, 10.0));
+    h.run_steps(4);
+    assert!(fill(&mut h, mic), "the open one");
+    assert!(!fill(&mut h, headset), "not the other");
+    assert!(muted_caret(&mut h, headset));
 }
 
 /// The bar with the window's width, as the shell lays it out.
@@ -705,9 +868,9 @@ fn popovers_open_with_the_focus_where_the_web_puts_it() {
     h.run_steps(4);
     assert_eq!(focused(&h).as_deref(), Some("Erneut versuchen"));
     // Drawn again, the popover leaves the focus where it went.
-    h.get_by_label("Mikrofon wählen …").focus();
+    h.get_by_label("Mikrofon wählen").focus();
     h.run_steps(4);
-    assert_eq!(focused(&h).as_deref(), Some("Mikrofon wählen …"));
+    assert_eq!(focused(&h).as_deref(), Some("Mikrofon wählen"));
 }
 
 /// The sidebar column's right border runs on down between the user panel
@@ -744,6 +907,40 @@ fn separators_run_through_the_bottom_strip_one_device_pixel_wide() {
             );
         }
     }
+}
+
+/// GEL-515 (F9): the silent microphone's notice makes the bar taller; the
+/// user panel beside it grows along, so the strip's top line runs on over
+/// both, and the panel's row stays beside the bar's controls.
+#[test]
+fn the_user_panel_grows_with_a_bar_that_holds_a_notice() {
+    let border = crate::theme::Theme::dark().c.border;
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.mic_silent = true;
+    call.set_state(state);
+    let mut h = harness_at(1.0, client, call, crate::screens::shell::show);
+    h.run_steps(6);
+    h.get_by_label("Mikrofon wählen");
+    let leave = h.get_by_label("Verlassen").rect();
+    // The bar's line, its 8px padding, then the controls.
+    let top = leave.top() - 8.0 - 1.0;
+    assert!(top < 800.0 - 56.0 - 20.0, "the bar grew: {top}");
+    let image = h.render().expect("render");
+    let is_border = |x: u32, y: f32| image.get_pixel(x, y as u32).0[..3] == border.to_array()[..3];
+    for x in [150, 600] {
+        assert!(is_border(x, top), "line at {x},{top}");
+    }
+    // Under the line the panel, not the channel list's end.
+    assert!(
+        !is_border(150, 800.0 - 56.0),
+        "no line left at the old place"
+    );
+    let gear = h.get_by_label("Einstellungen").rect();
+    assert!(
+        (gear.center().y - leave.center().y).abs() <= 2.0,
+        "{gear:?} beside {leave:?}"
+    );
 }
 
 /// "Zuschauen" from the hint or a live toast (`joinToWatch`): outside a
@@ -868,7 +1065,6 @@ fn only_a_room_nobody_else_is_in_asks_for_company() {
 /// kept on this device; in a call elsewhere they are that call's.
 #[test]
 fn the_room_sets_the_microphone_and_headset_to_join_with() {
-    use crate::screens::settings::prefs;
     let _config = crate::platform::paths::testing::TempConfig::new("join-toggles");
     let room =
         crate::screens::voice::session::build(&super::state(), &CallState::default(), SERVER, SOFA)
@@ -958,6 +1154,164 @@ fn the_large_view_has_the_video_to_itself() {
     crate::screens::voice::page::open_fullscreen(&h.ctx, id);
     h.run_steps(2);
     assert_eq!(call.video_request(key), None);
+}
+
+/// A grey picture of `key`, as the call delivers one.
+fn show_picture(call: &Call, key: VideoKey) {
+    call.show_frame(
+        key,
+        crate::screens::voice::video::tests::solid(64, 36, 128, 128, 128, 1),
+    );
+}
+
+/// GEL-152: a tile that draws a picture received from someone keeps the
+/// screen on. The own camera is a preview, a tile still waiting shows no
+/// picture, and a Live nobody chose to watch does not play.
+#[test]
+fn a_tile_drawing_a_received_picture_keeps_the_screen_on() {
+    use crate::platform::inhibit;
+    let jonas_live = |watching: bool| {
+        let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+        live.watching = watching;
+        live
+    };
+    for (what, pic, arrived, kept) in [
+        (
+            "a received camera",
+            picture(JONAS, Kind::Camera, "Jonas", false),
+            true,
+            true,
+        ),
+        ("a watched Live", jonas_live(true), true, true),
+        (
+            "the own camera",
+            picture(LENA, Kind::Camera, "Lena (du)", true),
+            true,
+            false,
+        ),
+        ("the own Live", own_live(), true, false),
+        (
+            "a camera without a picture yet",
+            picture(JONAS, Kind::Camera, "Jonas", false),
+            false,
+            false,
+        ),
+        ("a Live not watched", jonas_live(false), true, false),
+    ] {
+        let (client, call) = offline();
+        call.set_state(in_sofa(MicStatus::Live));
+        if arrived && let Some(key) = pic.key {
+            show_picture(&call, key);
+        }
+        let owner = person(pic.id.user, "Jonas", pic.own);
+        let mut h = harness(client, call, move |ui, app| {
+            tile::picture(
+                ui,
+                app,
+                stage_rect(),
+                &pic,
+                Some(&owner),
+                tile::Place::Grid,
+                false,
+                false,
+                1.0,
+                None,
+            );
+        });
+        h.run_steps(2);
+        assert_eq!(inhibit::watching(&h.ctx).last().is_some(), kept, "{what}");
+    }
+}
+
+/// Closed to the tray, the window still runs its passes and draws the
+/// stage; a Live there is heard, not watched, and the screen may go dark.
+#[test]
+fn a_tile_of_a_window_in_the_tray_leaves_the_screen_alone() {
+    use crate::platform::inhibit;
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+    live.watching = true;
+    show_picture(&call, live.key.expect("a Live's picture"));
+    let jonas = person(JONAS, "Jonas", false);
+    let mut h = harness(client, call, move |ui, app| {
+        tile::picture(
+            ui,
+            app,
+            stage_rect(),
+            &live,
+            Some(&jonas),
+            tile::Place::Grid,
+            false,
+            false,
+            1.0,
+            None,
+        );
+    });
+    let watching = inhibit::watching(&h.ctx);
+    // On screen so far: the harness has drawn it once.
+    let shown = watching.last();
+    assert!(shown.is_some(), "on screen");
+    inhibit::in_tray(&h.ctx, true);
+    h.run_steps(2);
+    assert_eq!(watching.last(), shown, "in the tray");
+    // Opened from the tray again, the same tile counts.
+    inhibit::in_tray(&h.ctx, false);
+    h.run_steps(2);
+    assert_ne!(watching.last(), shown, "shown again");
+}
+
+/// ... and so does the large view, which has the picture to itself.
+#[test]
+fn the_large_view_of_a_received_picture_keeps_the_screen_on() {
+    use crate::platform::inhibit;
+    use crate::screens::voice::{page as room_page, session};
+    for (own, kept) in [(false, true), (true, false)] {
+        let mut state = super::joined();
+        let key = VideoKey(7);
+        let user = if own {
+            state.camera = true;
+            state.participants[0].camera = Some(key);
+            LENA
+        } else {
+            state.participants[1].camera = Some(key);
+            JONAS
+        };
+        let room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
+        let (client, call) = offline();
+        call.set_state(state);
+        show_picture(&call, key);
+        let mut h = harness(client, call, move |ui, app| {
+            let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(744.0, 744.0));
+            room_page::draw(ui, app, &room, rect);
+        });
+        room_page::open_fullscreen(
+            &h.ctx,
+            PicId {
+                user,
+                kind: Kind::Camera,
+            },
+        );
+        h.run_steps(2);
+        assert_eq!(
+            inhibit::watching(&h.ctx).last().is_some(),
+            kept,
+            "own: {own}"
+        );
+    }
+}
+
+/// An audio call: people on the stage, no picture, and the screen is the
+/// system's to blank.
+#[test]
+fn a_call_without_a_picture_leaves_the_screen_alone() {
+    use crate::platform::inhibit;
+    use crate::screens::voice::session;
+    let state = super::joined();
+    let room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
+    let h = page(state, room);
+    h.get_by_label("Profil von Jonas");
+    assert_eq!(inhibit::watching(&h.ctx).last(), None);
 }
 
 /// A picture that never came: a watched Live offers "Neu laden" (watch it
@@ -1065,10 +1419,373 @@ fn the_people_fill_the_stage_without_pictures() {
     assert!(h.query_by_label("Kino").is_none());
 }
 
-/// The call bar has no settings gear; the connection's bars and word are
-/// one button, and its "Verbindung" carries the call's volumes.
+/// Presses and lets go of the primary button at `pos`.
+fn click_at(h: &mut H, pos: egui::Pos2) {
+    h.hover_at(pos);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(2);
+    }
+}
+
+/// GEL-169: a small arrow beside the microphone and beside the headset
+/// opens that one's settings (design review F11-F13, F17).
 #[test]
-fn the_bar_has_no_gear_and_its_status_opens_the_volumes() {
+fn the_arrows_beside_microphone_and_headset_open_their_settings() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call.clone(), bar);
+    h.run_steps(4);
+    // Each arrow pairs with its button: 2px apart, as high, 24 wide.
+    for (button, arrow) in [
+        ("Stummschalten", "Eingabeeinstellungen"),
+        ("Taubschalten", "Ausgabeeinstellungen"),
+    ] {
+        let button = h.get_by_label(button).rect();
+        let arrow = h.get_by_label(arrow).rect();
+        assert_eq!(arrow.left(), button.right() + 2.0, "{arrow:?} {button:?}");
+        assert_eq!((arrow.width(), arrow.height()), (24.0, button.height()));
+    }
+    // Microphone, its arrow, headset, its arrow, then the camera.
+    let lefts = [
+        "Stummschalten",
+        "Eingabeeinstellungen",
+        "Taubschalten",
+        "Ausgabeeinstellungen",
+        "Kamera",
+    ]
+    .map(|label| h.get_by_label(label).rect().left());
+    assert!(lefts.is_sorted(), "{lefts:?}");
+    let level = "Pegel, den die anderen hören";
+    assert!(h.query_by_label(level).is_none());
+
+    // The microphone's: device, level, gain, how it opens, noise filter
+    // and its test.
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    // The level under its caption, the meter named by it.
+    assert_eq!(h.query_all_by_label(level).count(), 2);
+    for field in [
+        "Mikrofon",
+        "Mikrofonverstärkung",
+        "Sprachübertragung",
+        "Sprachaktivierung",
+        "Rauschfilter",
+        "Mikrofon testen und vergleichen",
+        "Alle Audioeinstellungen →",
+    ] {
+        h.get_by_label(field);
+    }
+    // No camera either: "Kamera" is only the bar's button.
+    assert_eq!(h.query_all_by_label("Kamera").count(), 1);
+    for other in ["Lautsprecher", "Anrufe", "Live-Ton"] {
+        assert!(h.query_by_label(other).is_none(), "{other}");
+    }
+    // The same arrow closes them.
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(level).is_none());
+
+    // The headset's: speaker and the call's volumes.
+    h.get_by_label("Ausgabeeinstellungen").click();
+    h.run_steps(4);
+    for field in [
+        "Lautsprecher",
+        "Anrufe",
+        "Live-Ton",
+        "Live-Ton stummschalten",
+        "Alle Audioeinstellungen →",
+    ] {
+        h.get_by_label(field);
+    }
+    for other in ["Mikrofon", "Rauschfilter", level] {
+        assert!(h.query_by_label(other).is_none(), "{other}");
+    }
+    // Deafened, the volumes say why they are off, as in the bar's other
+    // popovers (F20).
+    let mut deaf = in_sofa(MicStatus::Live);
+    deaf.deafened = true;
+    deaf.muted = true;
+    call.set_state(deaf);
+    h.run_steps(4);
+    h.get_by_label("Taubgeschaltet.");
+    h.get_by_label("Ausgabeeinstellungen").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Anrufe").is_none());
+
+    // Without a microphone the way to another one stays.
+    call.set_state(in_sofa(MicStatus::Unavailable));
+    h.run_steps(4);
+    let problem = h.get_by_label("Kein Mikrofon").rect();
+    assert_eq!(
+        h.get_by_label("Eingabeeinstellungen").rect().left(),
+        problem.right() + 2.0
+    );
+}
+
+/// The microphone's settings lead to its test (F13): the popover makes way
+/// for the test's dialog.
+#[test]
+fn the_microphones_settings_lead_to_its_test() {
+    use crate::screens::voice::dialogs;
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call, bar);
+    h.run_steps(4);
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    assert!(!dialogs::open(&h.ctx));
+    h.get_by_label("Mikrofon testen und vergleichen").click();
+    h.run_steps(4);
+    assert!(dialogs::open(&h.ctx));
+    assert!(h.query_by_label("Rauschfilter").is_none());
+}
+
+/// GEL-169: the noise filter is chosen in the call settings.
+#[test]
+fn the_call_settings_choose_the_noise_filter() {
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call.clone(), bar);
+    h.run_steps(4);
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "enhanced");
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    // The select under its label: 6px apart, 37 high.
+    let label = h.get_by_label("Rauschfilter").rect();
+    click_at(&mut h, pos2(label.center().x, label.bottom() + 6.0 + 18.0));
+    h.run_steps(4);
+    // One name for the setting (GEL-515): the options say only which.
+    for mode in ["Stark", "WebRTC-Filter"] {
+        h.get_by_label(mode);
+    }
+    assert!(
+        h.query(egui_kittest::kittest::By::new().label_contains("Verbesserte Sprache"))
+            .is_none()
+    );
+    h.get_by_label("Aus (Original / Musik)").click();
+    h.run_steps(4);
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "original");
+    // The settings stay open for the next change.
+    h.get_by_label("Rauschfilter");
+}
+
+/// GEL-169: under the noise filter a line says what runs: the chosen
+/// filter's cost while it runs, and why another one runs when Strong fell
+/// back (DeepFilterNet3 too slow, RNNoise in its place), with the select
+/// still on the chosen one.
+#[test]
+fn the_call_settings_say_under_the_noise_filter_what_runs() {
+    use gelabber_call::NoiseFilterLevels;
+    use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
+    let filter = |used, strong| {
+        Some(NoiseFilterLevels {
+            used,
+            strong,
+            ms_per_block: 6.0,
+            max_ms: 7.0,
+        })
+    };
+    let cost =
+        "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.";
+    let slow = "Desktop-App: DeepFilterNet3 zu langsam für dieses Gerät, RNNoise als Ersatz";
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.noise_filter = filter(NoiseFilterUsed::Strong, StrongFilterState::Active);
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), bar);
+    prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
+    h.run_steps(4);
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    let select = h.get_by_label("Rauschfilter").rect();
+    let line = h.get_by_label(cost).rect();
+    assert_eq!(line.top() - select.bottom(), 6.0 + 37.0 + 6.0);
+    assert_eq!(line.left(), select.left());
+    assert!(h.query_by_label(slow).is_none());
+
+    state.noise_filter = filter(NoiseFilterUsed::Standard, StrongFilterState::Slow);
+    call.set_state(state.clone());
+    h.run_steps(4);
+    h.get_by_label(slow);
+    assert!(h.query_by_label(cost).is_none());
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "strong");
+    // Still above the arrow that opened them.
+    let field = h.get_by_label("Rauschfilter").rect();
+    let arrow = h.get_by_label("Eingabeeinstellungen").rect();
+    assert!(field.bottom() < arrow.top(), "{field:?} {arrow:?}");
+
+    // Without a microphone there is no capture to filter.
+    state.mic = MicStatus::Unavailable;
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label(slow).is_none());
+    assert!(h.query_by_label(cost).is_none());
+}
+
+/// GEL-169: before a call the settings keep to what fits under their gear
+/// in a small window; the noise filter comes with the call, as the level.
+#[test]
+fn before_a_call_the_settings_have_no_noise_filter() {
+    let (client, call) = offline();
+    let gear = Rect::from_min_size(pos2(600.0, 300.0), vec2(36.0, 36.0));
+    let mut h = harness(client, call, move |ui, app| {
+        let response = ui.allocate_rect(gear, egui::Sense::click());
+        quick::button(ui, app, response, gear, quick::Panel::Call);
+    });
+    quick::open_at(&h.ctx, gear);
+    h.run_steps(4);
+    for field in ["Mikrofon", "Lautsprecher", "Kamera", "Anrufe"] {
+        h.get_by_label(field);
+    }
+    assert!(h.query_by_label("Rauschfilter").is_none());
+}
+
+/// Whether the call bar's microphone carries the warning dot over its
+/// icon's corner (`.voice-control-dot`).
+fn silent_mark(h: &mut H, mute: &str) -> bool {
+    let mic = h.get_by_label(mute).rect();
+    let warning = crate::theme::Theme::of(&h.ctx).c.warning;
+    let image = h.render().expect("render");
+    let px = image.get_pixel((mic.left() + 24.0) as u32, (mic.top() + 10.0) as u32);
+    px.0[..3] == warning.to_array()[..3]
+}
+
+/// GEL-169: a microphone that sends no sound is said in a row of the bar,
+/// with the way to another one; put away, it stays away.
+#[test]
+fn a_silent_microphone_is_said_in_the_bar_with_the_way_to_another() {
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.mic_silent = true;
+    // Said before anything about a Live's sound.
+    state.live = true;
+    state.live_sound = LiveSound::Ended;
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), wide_bar);
+    h.run_steps(4);
+    let text = "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.";
+    let notice = h.get_by_label(text).rect();
+    assert!(
+        h.query_by_label_contains("Live-Ton wurde beendet")
+            .is_none()
+    );
+    let leave = h.get_by_label("Verlassen").rect();
+    let choose = h.get_by_label("Mikrofon wählen").rect();
+    let close = h.get_by_label("Hinweis schließen").rect();
+    // A row under the controls: the words, the action 12px after them
+    // (design review F8), the close at the end.
+    assert!(notice.top() >= leave.bottom() + 6.0, "{notice:?} {leave:?}");
+    assert_eq!(choose.height(), 32.0);
+    assert_eq!(
+        choose.left(),
+        notice.right() + 12.0,
+        "{notice:?} {choose:?}"
+    );
+    assert!(choose.right() <= close.left() - 8.0, "{choose:?} {close:?}");
+    assert!(choose.bottom() <= 800.0 - 8.0, "{choose:?}");
+    // The microphone carries the mark (F3).
+    assert!(silent_mark(&mut h, "Stummschalten"));
+
+    // "Mikrofon wählen" opens the call settings at the microphone's arrow.
+    let level = "Pegel, den die anderen hören";
+    assert!(h.query_by_label(level).is_none());
+    h.get_by_label("Mikrofon wählen").click();
+    h.run_steps(4);
+    let arrow = h.get_by_label("Eingabeeinstellungen").rect();
+    let field = h.get_by_label("Rauschfilter").rect();
+    assert!(
+        field.bottom() < arrow.top() && field.right() <= arrow.right(),
+        "{field:?} {arrow:?}"
+    );
+    // The settings say which device sends nothing (F2).
+    h.get_by_label("Kein Signal von diesem Gerät.");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Rauschfilter").is_none());
+
+    // Put away, it is gone for the call, and the next notice has its turn.
+    h.get_by_label("Hinweis schließen").click();
+    h.run_steps(4);
+    assert!(call.state().mic_silent_dismissed);
+    assert!(h.query_by_label(text).is_none());
+    // The mark stays until a signal comes.
+    assert!(silent_mark(&mut h, "Stummschalten"));
+    h.get_by_label("Der Live-Ton wurde beendet. Das Video läuft weiter.");
+
+    // In English.
+    call.set_state(state.clone());
+    let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    h.run_steps(4);
+    h.get_by_label(
+        "Nobody can hear you: your microphone isn’t picking up any sound. Check your headset’s mute switch or choose another one.",
+    );
+    h.get_by_label("Choose microphone");
+    h.get_by_label("Input settings");
+    h.get_by_label("Output settings");
+    // With a signal the mark goes.
+    state.mic_silent = false;
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(!silent_mark(&mut h, "Mute"));
+}
+
+/// GEL-515 (F4): once the microphone sends again, the bar says so for a
+/// few seconds in the notice's place, at its height, as a status and with
+/// nothing to put away.
+#[test]
+fn a_microphone_that_sends_again_is_said_briefly() {
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), wide_bar);
+    h.run_steps(4);
+    let plain = h.get_by_label("Verlassen").rect();
+    state.mic_silent = true;
+    call.set_state(state.clone());
+    h.run_steps(4);
+    let with_notice = h.get_by_label("Verlassen").rect();
+    assert!(with_notice.top() < plain.top() - 10.0, "{with_notice:?}");
+
+    state.mic_silent = false;
+    state.mic_back = true;
+    call.set_state(state.clone());
+    h.run_steps(4);
+    let back = h
+        .query_by_role_and_label(egui::accesskit::Role::Status, "Mikrofon sendet wieder")
+        .expect("said as a status")
+        .rect();
+    assert!(back.top() >= with_notice.bottom() + 6.0, "{back:?}");
+    assert_eq!(h.get_by_label("Verlassen").rect(), with_notice, "no jump");
+    assert!(h.query_by_label("Hinweis schließen").is_none());
+    assert!(h.query_by_label("Mikrofon wählen").is_none());
+    assert!(!silent_mark(&mut h, "Stummschalten"));
+
+    // In English.
+    {
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        h.run_steps(4);
+        h.get_by_label("Microphone is sending again");
+    }
+
+    // Gone, the bar is as before.
+    state.mic_back = false;
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label("Mikrofon sendet wieder").is_none());
+    assert_eq!(h.get_by_label("Verlassen").rect(), plain);
+}
+
+/// The call bar has no settings gear; the connection's bars and word are
+/// one button. Its "Verbindung" leaves the call's volumes to the headset's
+/// arrow (GEL-515, F20).
+#[test]
+fn the_bar_has_no_gear_and_its_status_opens_the_connection() {
     let (client, call) = offline();
     call.set_state(in_sofa(MicStatus::Live));
     let mut h = harness(client, call, bar);
@@ -1080,11 +1797,11 @@ fn the_bar_has_no_gear_and_its_status_opens_the_volumes() {
     assert!(status.width() > 36.0 + 8.0 + 50.0, "{status:?}");
     h.get_by_label(label).click();
     h.run_steps(4);
-    h.get_by_label("Lautstärke");
-    h.get_by_label("Gespräche");
-    h.get_by_label("Live-Ton");
-    h.get_by_label("Live-Ton stummschalten");
     h.get_by_label("Alle Details");
+    h.get_by_label("Einstellungen");
+    for volume in ["Lautstärke", "Anrufe", "Live-Ton", "Live-Ton stummschalten"] {
+        assert!(h.query_by_label(volume).is_none(), "{volume}");
+    }
 }
 
 /// #570: the user panel's gear is the way to the settings, in a call too;
@@ -1297,4 +2014,218 @@ fn only_a_watched_live_of_someone_else_has_picture_quality() {
         h.run_steps(6);
         assert!(h.query_by_label("Bildqualität").is_none());
     }
+}
+
+/// GEL-167: a free seat is a way in for the pointer and joins as
+/// "Beitreten" does. The keyboard and screen readers keep that one button.
+#[test]
+fn a_free_seat_joins_as_the_button_does() {
+    use crate::app::testkit::press_at;
+    use crate::screens::voice::{page, session};
+    let kino = super::KINO;
+    let room = session::build(&super::state(), &CallState::default(), SERVER, kino).expect("room");
+    let (client, call) = offline();
+    let mut h = harness(client, call.clone(), move |ui, app| {
+        page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
+    });
+    h.run_steps(4);
+    // Nobody in the Kino: three seats, and one node named "Beitreten".
+    let seat = |h: &H, n| h.ctx.read_response(page::seat_id(kino, n)).map(|r| r.rect);
+    assert!(seat(&h, 2).is_some() && seat(&h, 3).is_none());
+    assert_eq!(h.query_all_by_label("Beitreten").count(), 1);
+    assert_eq!(call.join_attempts(), 0);
+
+    let at = seat(&h, 1).expect("the second seat");
+    // On its dashed circle, above the label.
+    press_at(&mut h, egui::pos2(at.center().x, at.center().y - 12.0));
+    assert_eq!(call.join_attempts(), 1);
+    assert_eq!(call.last_join(), Some((SERVER, kino, false)));
+    // No seat takes the focus: Tab passes them.
+    assert!(h.ctx.memory(|m| m.focused()).is_none());
+}
+
+/// Design review F21 (GEL-512): beside the chat the three free seats wrap;
+/// "Beitreten" comes before them and stays where it is.
+#[test]
+fn the_way_in_stays_in_place_however_the_seats_wrap() {
+    use crate::screens::voice::{page, session};
+    let kino = super::KINO;
+    let join_at = |width: f32| {
+        let room =
+            session::build(&super::state(), &CallState::default(), SERVER, kino).expect("room");
+        let (client, call) = offline();
+        let mut h = harness(client, call, move |ui, app| {
+            page::room_content(ui, app, &room, 288.0, 52.0, width);
+        });
+        h.run_steps(4);
+        let join = h
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Beitreten")
+            .rect();
+        let seats: Vec<_> = (0..3)
+            .map(|n| {
+                h.ctx
+                    .read_response(page::seat_id(kino, n))
+                    .expect("a seat")
+                    .rect
+            })
+            .collect();
+        (join, seats)
+    };
+    let (wide, seats) = join_at(744.0);
+    assert!(seats.iter().all(|s| s.top() == seats[0].top()), "one row");
+    assert!(wide.bottom() < seats[0].top());
+    // The stage at its minimum beside the chat: two rows of seats.
+    let (narrow, seats) = join_at(468.0);
+    assert!(seats[2].top() > seats[0].top(), "two rows");
+    assert_eq!(narrow, wide);
+}
+
+/// Who may not join sees no seats.
+#[test]
+fn without_the_permission_the_room_has_no_seats() {
+    use crate::screens::voice::{page, session};
+    let kino = super::KINO;
+    let mut room =
+        session::build(&super::state(), &CallState::default(), SERVER, kino).expect("room");
+    assert!(room.allowed);
+    room.allowed = false;
+    let (client, call) = offline();
+    let mut h = harness(client, call, move |ui, app| {
+        page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
+    });
+    h.run_steps(4);
+    assert!(h.ctx.read_response(page::seat_id(kino, 0)).is_none());
+    assert!(h.query_by_label("Beitreten").is_none());
+}
+
+/// GEL-512: a stage header 640 wide or less (beside the chat) shows the
+/// view and Kino as one menu, its button named after the view; a wider one
+/// keeps the view switch and the Kino button.
+#[test]
+fn a_narrow_stage_header_has_one_view_menu() {
+    use crate::screens::voice::session::Room;
+    use crate::screens::voice::{page, stage};
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+
+    let draw = |width: f32| {
+        let (jonas, camera) = jonas_camera();
+        let room = Room {
+            server: SERVER,
+            channel: SOFA,
+            channel_name: "Sofa".into(),
+            here: true,
+            allowed: true,
+            me: Some(LENA),
+            occupants: vec![lena(), jonas],
+            cameras: vec![camera],
+            ..Room::default()
+        };
+        let (client, call) = offline();
+        call.set_state(in_sofa(MicStatus::Live));
+        harness(client, call, move |ui, app| {
+            let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(width, 600.0));
+            page::draw(ui, app, &room, rect);
+        })
+    };
+    let expanded = |h: &H| {
+        h.get_by_label("Ansicht: Fokus")
+            .accesskit_node()
+            .data()
+            .is_expanded()
+    };
+
+    let mut h = draw(900.0);
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::RadioButton, "Raster");
+    h.get_by_role_and_label(Role::Button, "Kino").click();
+    h.run_steps(4);
+    assert!(stage::kino(&h.ctx));
+    // Out of Kino, the focus is back on its button.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!stage::kino(&h.ctx));
+    assert_eq!(focused(&h).as_deref(), Some("Kino"));
+    assert!(h.query_by_label("Ansicht: Raster").is_none());
+
+    let mut h = draw(468.0);
+    h.run_steps(4);
+    assert!(
+        h.query_by_role_and_label(Role::RadioButton, "Raster")
+            .is_none()
+    );
+    assert!(h.query_by_role_and_label(Role::Button, "Kino").is_none());
+    h.get_by_label("Ansicht: Raster").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.get_by_role_and_label(Role::MenuItemRadio, "Raster")
+            .accesskit_node()
+            .toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    let button = h.get_by_label("Ansicht: Raster").accesskit_node();
+    assert_eq!(
+        button.data().has_popup(),
+        Some(egui::accesskit::HasPopup::Menu)
+    );
+    assert_eq!(button.data().is_expanded(), Some(true));
+    // ↑ ↓ Home End walk the entries; the first has the focus.
+    assert_eq!(focused(&h).as_deref(), Some("Raster"));
+    for (key, to) in [
+        (egui::Key::ArrowDown, "Fokus"),
+        (egui::Key::End, "Kino"),
+        (egui::Key::ArrowDown, "Raster"),
+        (egui::Key::ArrowUp, "Kino"),
+        (egui::Key::Home, "Raster"),
+        (egui::Key::ArrowDown, "Fokus"),
+    ] {
+        h.key_press(key);
+        h.run_steps(2);
+        assert_eq!(focused(&h).as_deref(), Some(to), "{key:?}");
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    // Chosen, the menu closes, its button names the new view and has the
+    // focus again.
+    assert!(h.query_by_role(Role::MenuItemRadio).is_none());
+    assert_eq!(
+        stage::choices(&h.ctx, (SERVER, SOFA), Some((SERVER, SOFA))).view,
+        Some(stage::View::Fokus)
+    );
+    assert_eq!(focused(&h).as_deref(), Some("Ansicht: Fokus"));
+    assert_eq!(expanded(&h), Some(false));
+    // Esc closes it too, and gives the focus back.
+    h.get_by_label("Ansicht: Fokus").click();
+    h.run_steps(4);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_role(Role::MenuItemRadio).is_none());
+    assert_eq!(focused(&h).as_deref(), Some("Ansicht: Fokus"));
+    // Kino from the menu; out of it, the focus is on the menu's button and
+    // the menu stays closed.
+    h.get_by_label("Ansicht: Fokus").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::MenuItem, "Kino").click();
+    h.run_steps(4);
+    assert!(stage::kino(&h.ctx));
+    assert!(h.query_by_role(Role::MenuItem).is_none());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!stage::kino(&h.ctx));
+    assert_eq!(focused(&h).as_deref(), Some("Ansicht: Fokus"));
+    // K in the open menu is the menu's, as any control with the focus
+    // keeps its keys from Kino.
+    h.get_by_label("Ansicht: Fokus").click();
+    h.run_steps(4);
+    h.key_press(egui::Key::K);
+    h.run_steps(4);
+    assert!(!stage::kino(&h.ctx));
+    assert!(h.query_by_role(Role::MenuItem).is_some());
+    // A menu the header stops drawing (Kino from elsewhere) is closed after.
+    stage::set_kino(&h.ctx, true);
+    h.run_steps(4);
+    stage::set_kino(&h.ctx, false);
+    h.run_steps(4);
+    assert!(h.query_by_role(Role::MenuItem).is_none());
+    assert_eq!(expanded(&h), Some(false));
 }

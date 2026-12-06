@@ -24,19 +24,21 @@ client dropped its Tauri code.
 | `native/tests/app_audio_mix_test.cc` | The source-audio mix against simulated sound cards whose clocks are off; plain C++, built and run by `core/tests/voice.rs` with the host's compiler |
 | `native/tests/pipewire_chunk_test.cc` | Application sound on Linux stays inside PipeWire's buffer whatever offset and size a chunk carries; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/playout_limiter_test.cc` | The playout limiter for volumes above 100 % on generated mixes; plain C++, built and run by `core/tests/voice.rs` like the mix test |
+| `native/tests/signal_level_test.cc` | The capture's level in dB of full scale (`native/src/signal_level.h`, `inputDb` of `gm_audio_levels`), which the app holds against -80 dBFS for the notice of a microphone that sends no sound (GEL-169): a signal at -69 dBFS stays above it, zeros, a constant offset and a converter's last bit below; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/strong_filter_test.cc` | The "strong" microphone filter's slot (`native/src/strong_filter.h`) against a fake filter: built off the audio thread, warm-up, restart per stream, fallback to RNNoise when it cannot be built, fails or is too slow; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_switch_test.cc` | Switching the microphone or speakers against a fake device module that refuses devices: restart, and rollback to the previous device; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_list_test.cc` | The audio device list (`native/src/audio_device_list.h`) from a fake module that cuts names as libwebrtc's PulseAudio module does: every name and id is valid UTF-8, a character the cut splits is dropped, and each id finds its device (GEL-492); plain C++, built and run by `core/tests/voice.rs` like the mix test |
+| `native/tests/decoder_restart_test.cc` | A GStreamer decoder in front of a software one whose pipeline fails while it runs (`native/src/decoder_restart.h`): after frames it starts afresh once, before its first frame or a second time the software decoder takes over (GEL-520); plain C++, built and run by `core/tests/mediasoup_loopback.rs` |
 | `core/` | Rust crate `gelabber-media-core`: safe API over the C ABI |
 | `core/tests/mediasoup_loopback.rs` | Loopback call against mediasoup 0.33 with the server's router codecs (VP8 and H264 in three layers, VP9 as SVC, AV1 as one stream); on Windows also application sound through process loopback |
 | `core/tests/source_preview.rs` | Video sinks for views in the app: a local source without a producer, scaling and rate limits, sinks going away mid-frame |
 | `core/tests/screen_capture.rs` | Screen capture through the portal, H264, mediasoup, native decode, and the screen as the web client shares it: VP8 in two simulcast layers (`GELABBER_TEST_SCREEN=1`); on Windows the primary monitor through Windows.Graphics.Capture as VP8 in two layers (`GELABBER_TEST_SCREEN_MONITOR=1`) |
 | `core/tests/voice.rs` | Microphone modes, RNNoise, DeepFilterNet3, device selection, Opus through mediasoup, playout (`GELABBER_TEST_AUDIO=1`) |
-| `i18n/` | Rust crate `gelabber-i18n`: the interface text in German and English, one catalog per namespace, and the check that no text is left outside them (docs/i18n.md) |
+| `i18n/` | Rust crate `gelabber-i18n`: the interface text in German and English, one catalog per namespace, and the check that no text is left outside them |
 | `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |
 | `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" (now "Instanz wechseln …") in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
-| `packaging/native/` | The packages: `tarball.sh` and `check-core.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `build-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
+| `packaging/native/` | The packages: `tarball.sh` and `check-core.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
 | `packaging/lint.sh` | shellcheck and PSScriptAnalyzer over the packaging scripts, as CI runs them (`--install <dir>` fetches the pinned versions) |
 | `packaging/arch/` | The pacman package `gelabber-desktop` (`arch/native/PKGBUILD`) and repository; see its README |
 | `packaging/icons/` | The app icon (`icon.png`, `icon.ico`) for the packages and the installer |
@@ -67,7 +69,7 @@ setup screen. `GELABBER_SMOKE=<seconds>` makes the app end
 after that long, with 0 once it painted its setup or login screen; CI's
 smoke tests use it.
 
-Language: German or English (docs/i18n.md). Before any window the app
+Language: German or English. Before any window the app
 takes the language this device showed last (`locale` in `settings.json`),
 else the system's (Linux: `LC_ALL`, then `LC_MESSAGES`, then `LANG`;
 Windows: the user's locale), else English. Signed in, it follows the
@@ -206,12 +208,16 @@ The installer, from what was just built, with NSIS (`makensis`): stage
 makensis /DVERSION=<version> /DFILEVERSION=<x.y.z.0> /DSOURCE=<folder> /DOUTFILE=gelabber-native-windows-x64-setup.exe desktop\packaging\native\windows\installer.nsi
 ```
 
-`desktop\packaging\native\windows\build-installer.ps1` does both, as CI
-does, with `CARGO_TARGET_DIR`, `RUNNER_TEMP` (the staging folder's parent),
-`GITHUB_STEP_SUMMARY` and `DESKTOP_VERSION`
-(`desktop/packaging/native/version.sh`) set. The other scripts there are
-CI's checks of what was built: `check-binaries.ps1` (dumpbin), and
-`install-test.ps1`, which installs into the account it runs in.
+In `desktop\packaging\native\windows`, `stage-installer.ps1` does the first
+and `build-installer.ps1` the second, as CI does, with `CARGO_TARGET_DIR`,
+`RUNNER_TEMP` (the staging folder's parent), `GITHUB_ENV` (a file that gets
+the staging folder's path) and `DESKTOP_VERSION`
+(`desktop/packaging/native/version.sh`) set; `checksum-installer.ps1` also
+wants `GITHUB_STEP_SUMMARY` (a file for its table). Run both in one PowerShell, or
+set `GELABBER_INSTALLER_STAGE` to the folder. `checksum-installer.ps1` writes
+the `.sha256`. The other scripts there are CI's checks of what was built:
+`check-binaries.ps1` (dumpbin, name and version), and `install-test.ps1`,
+which installs into the account it runs in.
 
 `<version>` is the one of `desktop/Cargo.toml`. CI builds a release only
 when its tag is that version (`v<version>`). The smoke test starts
@@ -240,7 +246,7 @@ puts the tests' mediasoup on it; the CI job tries which one works.
 |---|---|---|
 | Core: loopback call, video sinks; with their switches screen capture and voice | `cargo test --manifest-path desktop/Cargo.toml`; `GELABBER_TEST_SCREEN=1`, `GELABBER_TEST_AUDIO=1` inside `native/scripts/fake-desktop-session.sh`; on Windows `GELABBER_TEST_SCREEN_MONITOR=1` | CI, Linux and Windows (voice: Linux) |
 | App: starts, paints its setup screen and ends (`GELABBER_SMOKE`) | `packaging/native/smoke.sh <gelabber>`; on Windows the job starts `gelabber.exe` itself | CI, Linux (lavapipe under Xvfb, also the installed Arch package) and Windows |
-| Packages: names, files and arguments against the app and the Tauri app's installs | `python3 -m unittest discover -s desktop/packaging/tests`, with the pinned PyYAML as [AGENTS.md](../AGENTS.md#commands) installs it (`PYTHONPATH`) | CI |
+| Packages: names, files and arguments against the app and the Tauri app's installs | `python3 -m unittest discover -s desktop/packaging/tests`, with the pinned PyYAML as [AGENTS.md](../AGENTS.md#checks) installs it (`PYTHONPATH`) | CI |
 | Install, update and removal: Windows (the setup, then again as the updater runs it, then the uninstaller), Arch (`pacman -S`, a newer pkgrel with `-Syu`, `-Rns`, `install.sh`) | job `core-windows` (after merge), `packaging/arch/repo.sh test` | CI |
 | Against a seeded stack (API, media server, Vite and `web/scripts/parity/seed.mjs`): the client's sign-in, workspace, messages, typing, presence, kick, attachments, reconnect and account switch (`client/tests/live.rs`); signed in after a restart (`ui`, `platform::session`); the drawn app in a call: "Beitreten" to the call bar and "Verlassen", a person's volume and local mute as their voice's consumer plays it, and "Live gehen" without a screen picker (`ui`, `screens::voice::tests::live`, with the feature `media`); a native call with Chromium people from `web/scripts/parity/call.mjs` without devices (`GELABBER_FAKE_MEDIA=1`: dummy audio, test pattern camera and Live; speaking from the received bitrate), with mute, camera, reconnect, Live and watching (`call/tests/live.rs`) | `GELABBER_TEST_SERVER=http://127.0.0.1:5180 desktop/live-tests.sh`; with the stack started and seeded too: `desktop/live-stack.sh <logs> [<tag> <web>]` | CI after merges (`e2e-extended.yml`, job `desktop-live`), against a server of this tree and against the previous minor's newest release (the release `.github/workflows/scripts/previous_release.sh` names: its published API and media images, and its web client, seed and `call.mjs` with its Playwright's Chromium; the desktop tests and the fixture file the seed writes are this tree's), as the app supports both |
 | The client's models against the API's answers, recorded into `client/tests/fixtures/` from a freshly seeded parity stack whose API runs with the parity environment only (a GIF key, mail, TURN or other operators change the answers). `models.rs` fails on a fixture that differs from its hash in `recorded.json`, a guard against stray edits, not a lock. Ids and times are stable placeholders (times keep their order and carry microseconds, as the server's do), so recording again changes little more than what changed: invite codes, the CSRF token, the media ticket, the presigned link and the order of a reaction's users still change every time; `recorded.json` names the recorder's tree and the commit the API was built from (`GELABBER_API_BUILD=<commit>` when recording; the recorder checks it is a commit). `--check` compares keys and value types, not values: it fails when the API no longer sends a key or type a fixture holds, and warns when it sends a new one. Gateway frames are compared per kind: `op` and `t`, an `e` on a channel or on the server, a `p` snapshot or update; the elements of other lists are pooled, so a key that only some of them carry (a message's reply) is checked only as a whole. Shapes every recording leaves empty are never compared (message attachments, `ice_servers`, `customThemes`) | `cargo test -p gelabber-client --test models`; record with `node desktop/client/tests/record-fixtures.mjs http://127.0.0.1:5180`, compare with `--check` | CI on pull requests; `--check` after merges (`e2e-extended.yml`, job `desktop-live`) |
@@ -341,11 +347,26 @@ writes to its own files.
 - Signing uses `@tauri-apps/cli` 2.12.3 (`signer sign --app-version`), the
   format the 0.8 Tauri apps check.
 
-Not done: Authenticode signing of the installer, so SmartScreen still warns
-on a manual install (`packaging/native/README-windows.txt`). An update installed
-by the app is downloaded by the app itself and carries no Mark of the Web,
-so SmartScreen should not stop it (not tried yet). Code signing needs a certificate and is a
-separate decision.
+### Authenticode
+
+Windows checks this signature, not the app's updater. Releases do not have it
+yet: SignPath Foundation is to sign them (GEL-208), and until then the install
+texts (`packaging/native/README-windows.txt`) keep their note on the warning.
+
+CI runs that package after a push or by hand sign with a certificate they
+make themselves (`authenticode.ps1`), trusted on that runner only. Their artifacts are for
+tests: elsewhere Windows does not accept the signature. A release and its
+candidate never get one of these. The steps:
+
+1. `stage-installer.ps1` puts the files to pack in one folder, with the
+   uninstaller, which makensis hands out for it (`UNINSTFINALIZE` in
+   `installer.nsi`).
+2. `gelabber.exe` and `uninstall.exe` are signed there, `build-installer.ps1`
+   packs them, and the setup is signed. `gelabber_media.dll` stays unsigned.
+3. The `.sha256` and the updater's signature are made over the signed setup.
+
+`install-test.ps1` then checks the signatures of the setup, the installed app
+and the installed uninstaller (`authenticode.ps1 verify`).
 
 ## Design rules
 
@@ -385,8 +406,10 @@ separate decision.
     GPU, it runs in front of them (`HardwareFirstEncoder`,
     `HardwareFirstDecoder` in `native/src/codec_fallback.h`), which hand a
     codec that does not start or fails while it runs over to libaom or
-    dav1d for good. A key frame without a sequence header gets the last one
-    in front (`native/src/av1_obu.h`).
+    dav1d for good. A GStreamer decoder that fails after it has put out
+    frames first starts afresh once (`native/src/decoder_restart.h`). A key
+    frame without a sequence header gets the last one in front
+    (`native/src/av1_obu.h`).
   - Linux encode: through the system's GStreamer. H264: a hardware element
     (`nvh264enc`, `vah264enc`, `vah264lpenc`, `vaapih264enc`; with
     `h264parse` from gst-plugins-bad) else a software one (`openh264enc`,
@@ -481,6 +504,11 @@ separate decision.
   (camera, screen, test pattern): they adapt before they hand a frame on.
 - Own window: a video in a window of its own, for a second monitor or a
   tiling compositor (`ui/src/screens/voice/window.rs`).
+- Floating view: off the call's page the watched Live, or the own one as
+  a preview, stays in a corner of the main window
+  (`ui/src/screens/voice/floating.rs`). It draws the call's one decoded
+  picture of that video, as the stage's tile does, and asks for it at the
+  view's size.
 - Voice: libwebrtc's audio device module (Linux: PulseAudio API, served by
   pipewire-pulse) with its APM for echo cancellation, noise suppression and
   AGC. The web client's modes carry over: `enhanced` runs RNNoise (same

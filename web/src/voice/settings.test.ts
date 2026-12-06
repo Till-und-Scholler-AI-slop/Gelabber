@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { useLocale } from "../i18n/locale.ts";
 
@@ -250,6 +250,32 @@ describe("capture and explicit bandwidth preferences", () => {
       desktopNotify: true,
     });
   });
+  it("keeps the open conversation silent until someone asks for its sound (GEL-201)", async () => {
+    const storage = useMediaSettings.persist.getOptions().storage!;
+    // What a browser stored before the switch existed.
+    await storage.setItem("gelabber.media", {
+      state: { messageSound: true, desktopNotify: true } as never,
+    });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().openConversationSound).toBe(false);
+    useMediaSettings.getState().patch({ openConversationSound: true });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().openConversationSound).toBe(true);
+  });
+
+  it("shows the dot for unread messages until someone hides it (GEL-204)", async () => {
+    const storage = useMediaSettings.persist.getOptions().storage!;
+    // What a browser stored before the switch existed.
+    await storage.setItem("gelabber.media", {
+      state: { messageSound: true } as never,
+    });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().unreadDot).toBe(true);
+    useMediaSettings.getState().patch({ unreadDot: false });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().unreadDot).toBe(false);
+  });
+
   it("persists the new modes and independent playback/call-sound choices", async () => {
     useMediaSettings.getState().patch({
       processingMode: "original",
@@ -443,29 +469,6 @@ describe("stream sound: the stored choice", () => {
   });
 });
 
-describe("stream sound: the entry of v0.6 to v0.14", () => {
-  it("is removed when the settings load", async () => {
-    const KEY = "gelabber.media.source-audio-share";
-    const stored = new Map([
-      [KEY, "off"],
-      ["gelabber.other", "kept"],
-    ]);
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => void stored.set(key, value),
-      removeItem: (key: string) => void stored.delete(key),
-    });
-    try {
-      vi.resetModules();
-      await import("./settings.ts");
-      expect([...stored.keys()]).toEqual(["gelabber.other"]);
-    } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
-  });
-});
-
 describe("stream sound: what a share does", () => {
   it("is off unless switched on", () => {
     expect({
@@ -540,6 +543,7 @@ describe("every setting on its own", () => {
     sourceAudioApp: "player",
     sourceAudioVolume: 0.5,
     sourceAudioMuted: true,
+    liveFloat: false,
     quality: "high",
     processingMode: "browser",
     economyMode: true,
@@ -551,8 +555,11 @@ describe("every setting on its own", () => {
     callSoundVolume: 0.8,
     otherMuteSounds: false,
     messageToasts: false,
+    voiceChatPreview: false,
     desktopNotify: true,
     messageSound: false,
+    openConversationSound: true,
+    unreadDot: false,
     voiceInput: "ptt",
     pttKey: "KeyV",
     pttKeyLabel: "V",

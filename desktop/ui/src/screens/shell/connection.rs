@@ -187,6 +187,7 @@ fn paint(ui: &mut Ui, notice: &Notice, opacity: f32) {
     let top = screen.top() + 60.0 - 6.0 * (1.0 - opacity);
     let left = screen.center().x - width / 2.0;
     let rect = Rect::from_min_size(Pos2::new(left.max(16.0), top), Vec2::new(width, height));
+    super::top_notices::report(ui.ctx(), "gelabber-connection-pill", rect);
     let fade = |col: Color32| col.gamma_multiply(opacity);
     egui::Area::new(Id::unique("gelabber-connection-pill"))
         .order(egui::Order::Foreground)

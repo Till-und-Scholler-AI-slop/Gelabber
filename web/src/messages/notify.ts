@@ -68,15 +68,67 @@ export function messageNotificationDecision(input: {
   };
 }
 
-/** Where a tap on a message notification leads, as the router spells it. */
+/**
+ * Whether the message cue plays at once, with no system notification
+ * (GEL-201). Only while the window is in front. Another window of the
+ * account, in the background, may show the notification of the same
+ * message and want the cue too: the windows take turns, so one plays it
+ * (`oneCue` in pwa/notifications.ts).
+ *  - A direct message or a mention in another conversation sounds with its
+ *    popup, unless another client of the account announces it
+ *    (`announcedElsewhere` in pwa/notifiers.ts) and plays the cue itself.
+ *  - The conversation being read sounds only with its own switch on.
+ */
+export function messageSoundInFront(input: {
+  /** The popup shows (`messageNotificationDecision`). */
+  toast: boolean;
+  hidden: boolean;
+  /** The window has the keyboard focus. Absent counts as focused. */
+  focused?: boolean;
+  type: "c" | "e" | "d";
+  own: boolean;
+  dm: boolean;
+  mentioned: boolean;
+  channelId: string;
+  viewingChannelId: string | undefined;
+  /** The switch "Ton für die geöffnete Unterhaltung". */
+  openConversationSound: boolean;
+  announcedElsewhere: boolean;
+  /** Since the message was created, on the server clock. Absent is live. */
+  ageMs?: number;
+  doNotDisturb?: boolean;
+}): boolean {
+  if (input.doNotDisturb || input.type !== "c" || input.own) return false;
+  if (input.hidden || input.focused === false) return false;
+  if (input.ageMs !== undefined && input.ageMs >= LIVE_MESSAGE_MS) return false;
+  if (input.viewingChannelId === input.channelId)
+    return input.openConversationSound;
+  return (
+    input.toast && (input.dm || input.mentioned) && !input.announcedElsewhere
+  );
+}
+
+/**
+ * The fragment of a voice channel's address that opens its chat (GEL-511),
+ * as the desktop app (`path` in desktop/ui/src/screens/voice/chat.rs) and
+ * the server's push (backend/api/src/push) spell it.
+ */
+export const VOICE_CHAT_FRAGMENT = "chat";
+
+/**
+ * Where a tap on a message notification leads, as the router spells it. A
+ * message of a voice channel's chat leads to the channel's page with the
+ * chat open.
+ */
 export function conversationPath(
   dm: boolean,
   serverId: string,
   channelId: string,
+  voiceChat = false,
 ): string {
-  return dm
-    ? `/d/${encodeURIComponent(channelId)}`
-    : `/s/${encodeURIComponent(serverId)}/c/${encodeURIComponent(channelId)}`;
+  if (dm) return `/d/${encodeURIComponent(channelId)}`;
+  const page = `/s/${encodeURIComponent(serverId)}/c/${encodeURIComponent(channelId)}`;
+  return voiceChat ? `${page}#${VOICE_CHAT_FRAGMENT}` : page;
 }
 
 /**
@@ -86,8 +138,25 @@ export function conversationPath(
 export function isConversationPath(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^\/(?:d\/[^/?#]+|s\/[^/?#]+\/c\/[^/?#]+)$/.test(value)
+    /^\/(?:d\/[^/?#]+|s\/[^/?#]+\/c\/[^/?#]+(?:#chat)?)$/.test(value)
   );
+}
+
+/**
+ * A conversation's address that asks for a voice channel's chat: the
+ * channel's page without the fragment, and the channel; `null` for any
+ * other address.
+ */
+export function voiceChatTarget(
+  path: string,
+): { page: string; channelId: string } | null {
+  const match = /^(\/s\/[^/?#]+\/c\/([^/?#]+))#chat$/.exec(path);
+  if (!match) return null;
+  try {
+    return { page: match[1], channelId: decodeURIComponent(match[2]) };
+  } catch {
+    return null;
+  }
 }
 
 export type NotificationPermissionState =
@@ -100,12 +169,22 @@ export type NotificationPermissionState =
  */
 export function notificationPermissionText(
   state: NotificationPermissionState,
-  device: { secure: boolean; ios: boolean; standalone: boolean },
+  device: {
+    secure: boolean;
+    ios: boolean;
+    standalone: boolean;
+    /** A phone or tablet: a blocked state says how to lift it there. */
+    mobile?: boolean;
+  },
 ): string {
   if (state === "granted") return translate(chat, "permission.granted");
   if (state === "default") return translate(chat, "permission.default");
   if (!device.secure) return translate(chat, "permission.insecure");
-  if (state === "denied") return translate(chat, "permission.denied");
+  if (state === "denied")
+    return translate(
+      chat,
+      device.mobile ? "permission.deniedPhone" : "permission.denied",
+    );
   if (device.ios && !device.standalone)
     return translate(chat, "permission.iosBrowser");
   return translate(chat, "permission.unsupported");

@@ -59,13 +59,17 @@ import { useBadges } from "../messages/useBadge.ts";
 import {
   CALL_PEOPLE_SHOWN,
   callRooms,
+  channelTag,
+  chatHash,
   greetingKey,
+  hasChat,
   isPicture,
   mentionsMe,
   missedCards,
   SHARED_ASKED,
   sharedShown,
   shownCount,
+  tagsChannels,
   unreadTail,
   type CallRoom,
   type MissedCard,
@@ -82,6 +86,7 @@ import {
 import { joinVoice, useVoice } from "../voice/session.ts";
 import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
+import { usePictureWakeLock } from "../voice/wakeLock.ts";
 import "./overview.css";
 
 /**
@@ -193,7 +198,7 @@ function Alone({ server }: { server: ServerDetail }) {
 }
 
 // ---------------------------------------------------------------------------
-// Im Call
+// Im Anruf
 
 /** Who sits in which voice channel, one row each, with the way in. */
 function Calls({ server }: { server: ServerDetail }) {
@@ -417,7 +422,7 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
     >
       <span className="overview-stream__picture">
         {stream ? (
-          <StreamVideo stream={stream} />
+          <StreamVideo stream={stream} own={own} />
         ) : (
           <span className="overview-stream__stand-in">
             <Avatar
@@ -470,9 +475,18 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
   );
 }
 
-/** A Live's picture, muted: its sound belongs to the call. */
-function StreamVideo({ stream }: { stream: MediaStream }) {
+/** A Live's picture, muted: its sound belongs to the call. Someone else's
+ * keeps the screen on while it plays, as on the stage (GEL-152): from its
+ * first frame, not while the card still waits for one. */
+export function StreamVideo({
+  stream,
+  own,
+}: {
+  stream: MediaStream;
+  own: boolean;
+}) {
   const ref = useRef<HTMLVideoElement>(null);
+  const playing = usePictureWakeLock(stream, !own);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -482,7 +496,16 @@ function StreamVideo({ stream }: { stream: MediaStream }) {
       el.srcObject = null;
     };
   }, [stream]);
-  return <video ref={ref} muted autoPlay playsInline aria-hidden="true" />;
+  return (
+    <video
+      ref={ref}
+      muted
+      autoPlay
+      playsInline
+      aria-hidden="true"
+      {...playing}
+    />
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -635,15 +658,18 @@ function MissedChannel({
   const markRead = useMarkManyRead();
   const heading = useId();
   const { channel } = card;
+  const voice = channel.kind === "voice";
+  // A voice channel's card leads to its chat, beside the stage (GEL-512).
   const to = {
     to: "/s/$serverId/c/$channelId",
     params: { serverId: server.id, channelId: channel.id },
+    hash: chatHash(channel),
   } as const;
   // Until the messages are there, how many more is not known yet.
   const more = messages ? Math.max(0, card.unread - messages.length) : 0;
   const name = (
     <Link {...to} id={heading} className="overview-card__name">
-      <HashIcon size={16} />
+      {voice ? <SpeakerIcon size={16} /> : <HashIcon size={16} />}
       <span>{channel.name}</span>
     </Link>
   );
@@ -729,7 +755,7 @@ function MissedChannel({
       {reply && can(server, "send_messages") ? (
         <ReplyField
           channelId={channel.id}
-          channelName={channel.name}
+          channelName={channelTag(channel)}
           members={members}
           text={reply.text}
           setText={reply.setText}
@@ -798,7 +824,7 @@ function OverviewMessage({
   );
 }
 
-/** "Antworten in #kanal": Enter sends, as in the chat. */
+/** "Antworten in #kanal" (or a voice channel's name): Enter sends, as in the chat. */
 function ReplyField({
   channelId,
   channelName,
@@ -807,6 +833,7 @@ function ReplyField({
   setText,
 }: {
   channelId: string;
+  /** `channelTag`: "#allgemein", or a voice channel's name. */
   channelName: string;
   members: readonly MentionMember[];
   text: string;
@@ -854,8 +881,8 @@ function ReplyField({
 // ---------------------------------------------------------------------------
 // Geteilt
 
-/** Files sent in the server's text channels, newest first, leaving out
- * what "Verpasst" already shows. */
+/** Files sent in the server's text channels and voice channel chats,
+ * newest first, leaving out what "Verpasst" already shows. */
 function Shared({
   server,
   shownMessages,
@@ -886,9 +913,10 @@ function Shared({
     shownMessages,
   );
   if (files.length === 0) return null;
-  const textChannels = server.channels.filter((c) => c.kind === "text");
-  const names = new Map(server.channels.map((c) => [c.id, c.name]));
-  const several = textChannels.length > 1;
+  const tags = new Map(
+    server.channels.filter(hasChat).map((c) => [c.id, channelTag(c)]),
+  );
+  const several = tagsChannels(files);
   return (
     <aside className="overview-shared" aria-labelledby={heading}>
       <h2 id={heading} className="overview-heading">
@@ -900,7 +928,7 @@ function Shared({
             <SharedItem
               server={server}
               file={file}
-              channel={several ? (names.get(file.channel_id) ?? null) : null}
+              channel={several ? (tags.get(file.channel_id) ?? null) : null}
             />
           </li>
         ))}
@@ -916,7 +944,7 @@ function SharedItem({
 }: {
   server: ServerDetail;
   file: SharedFile;
-  /** The channel's name, where the server has more than one. */
+  /** The channel's `channelTag`, where the files come from more than one. */
   channel: string | null;
 }) {
   const t = useT(servers);
@@ -926,9 +954,11 @@ function SharedItem({
       channelId: file.channel_id,
       messageId: file.message_id,
     });
+    // A voice channel's file opens in its chat (GEL-512).
     void navigate({
       to: "/s/$serverId/c/$channelId",
       params: { serverId: server.id, channelId: file.channel_id },
+      hash: chatHash(server.channels.find((c) => c.id === file.channel_id)),
     });
   };
   // One size for pictures and files (GEL-75): 160 × 100, never stretched,
@@ -953,7 +983,7 @@ function SharedItem({
             loading="lazy"
           />
           {channel ? (
-            <span className="overview-shared__tag">#{channel}</span>
+            <span className="overview-shared__tag">{channel}</span>
           ) : null}
         </span>
       ) : (
@@ -964,7 +994,7 @@ function SharedItem({
             <span className="overview-shared__meta">
               {channel
                 ? t("overview.fileMeta", {
-                    name: `#${channel}`,
+                    name: channel,
                     detail: formatSize(file.size),
                   })
                 : formatSize(file.size)}

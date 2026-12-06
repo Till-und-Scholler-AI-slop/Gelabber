@@ -895,14 +895,15 @@ async function messageNotifications() {
   // On a phone (this is one, by its user agent) the notification sounds and
   // vibrates as the device is set, and again for a later message of the
   // conversation: nothing else tells of a message while the app is not in
-  // front.
+  // front. Each one says how many messages it stands for (GEL-201), after
+  // the message; a direct message is titled by its author (GEL-514).
   await page.evaluate(() => window.pwaBackground(true));
   const hallo = gateway.message(ADA, "Hallo");
   const nochDa = gateway.message(GRACE, "Noch da?");
   await left(2);
   assert.deepEqual(await shown(), [
     {
-      title: "Ada · Direktnachricht",
+      title: "Ada",
       body: "Hallo",
       tag: `gelabber:${USER}:${ADA.id}`,
       data: {
@@ -910,12 +911,13 @@ async function messageNotifications() {
         user: USER,
         message: hallo,
         at: gateway.at(hallo),
+        count: 1,
       },
       silent: false,
       renotify: true,
     },
     {
-      title: "Grace · Direktnachricht",
+      title: "Grace",
       body: "Noch da?",
       tag: `gelabber:${USER}:${GRACE.id}`,
       data: {
@@ -923,6 +925,7 @@ async function messageNotifications() {
         user: USER,
         message: nochDa,
         at: gateway.at(nochDa),
+        count: 1,
       },
       silent: false,
       renotify: true,
@@ -970,14 +973,31 @@ async function messageNotifications() {
   gateway.message(ADA, "Liest du das gerade?");
   await page.getByText("Liest du das gerade?").first().waitFor();
   // What it does about Grace's message comes after what it did about Ada's.
-  gateway.message(GRACE, "Und du?");
+  const undDu = gateway.message(GRACE, "Und du?");
   await until(
-    async () => (await shown()).some(({ body }) => body === "Und du?"),
+    async () => (await shown()).some(({ data }) => data.message === undDu),
     "a window in the background must still notify about other conversations",
   );
+  // It replaces Grace's notification that still stood for "Noch da?" and
+  // counts on from it: two messages ("Hörst du mich?" was a toast in front).
   assert.deepEqual(
-    await tags(),
-    [`gelabber:${USER}:${GRACE.id}`],
+    await shown(),
+    [
+      {
+        title: "Grace",
+        body: "Und du?\n2 neue Nachrichten",
+        tag: `gelabber:${USER}:${GRACE.id}`,
+        data: {
+          path: `/d/${GRACE.id}`,
+          user: USER,
+          message: undDu,
+          at: gateway.at(undDu),
+          count: 2,
+        },
+        silent: false,
+        renotify: true,
+      },
+    ],
     "a conversation that is on screen in another window must not raise a notification",
   );
 

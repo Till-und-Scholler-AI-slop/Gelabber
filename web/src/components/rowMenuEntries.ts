@@ -6,9 +6,19 @@ import type { NotificationTarget } from "./notificationTarget.ts";
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import type { Server } from "../servers/types.ts";
 
 export type MenuIcon =
-  "check-check" | "bell" | "bell-off" | "gear" | "pencil" | "plus" | "trash";
+  | "check-check"
+  | "bell"
+  | "bell-off"
+  | "gear"
+  | "pencil"
+  | "phone"
+  | "plus"
+  | "trash"
+  | "link"
+  | "arrow-right";
 
 export type LeafEntry =
   | {
@@ -76,6 +86,10 @@ export function notificationEntries(
     },
   ];
   if (target.allDms) return entries;
+  if (target.voiceChat) {
+    entries.push(voiceChatNotifications(target, actions, saving));
+    return entries;
+  }
   entries.push(
     actions.muted
       ? {
@@ -104,26 +118,7 @@ export function notificationEntries(
       kind: "submenu",
       label: translate(shell, "rowMenu.notifications"),
       icon: "bell",
-      entries: [
-        ...(target.serverId
-          ? [
-              {
-                kind: "radio" as const,
-                label: translate(notifications, "level.inherit", {
-                  level: levelName(actions.inherited),
-                }),
-                checked: actions.isLevel(null),
-                onSelect: () => saving(actions.setLevel(null)),
-              },
-            ]
-          : []),
-        ...LEVELS.map((row) => ({
-          kind: "radio" as const,
-          label: row.label,
-          checked: actions.isLevel(row.level),
-          onSelect: () => saving(actions.setLevel(row.level)),
-        })),
-      ],
+      entries: levelEntries(Boolean(target.serverId), actions, saving),
     });
   entries.push({
     kind: "item",
@@ -131,5 +126,113 @@ export function notificationEntries(
     icon: "gear",
     onSelect: actions.openSettings,
   });
+  return entries;
+}
+
+/** The level choices: the server's ("Wie der Server (…)") where there is
+ * one, then each level. */
+function levelEntries(
+  inherits: boolean,
+  actions: NotificationMenuActions,
+  saving: (promise: Promise<unknown>) => void,
+): LeafEntry[] {
+  return [
+    ...(inherits
+      ? [
+          {
+            kind: "radio" as const,
+            label: translate(notifications, "level.inherit", {
+              level: levelName(actions.inherited),
+            }),
+            checked: actions.isLevel(null),
+            onSelect: () => saving(actions.setLevel(null)),
+          },
+        ]
+      : []),
+    ...LEVELS.map((row) => ({
+      kind: "radio" as const,
+      label: row.label,
+      checked: actions.isLevel(row.level),
+      onSelect: () => saving(actions.setLevel(row.level)),
+    })),
+  ];
+}
+
+/**
+ * A voice channel's chat (GEL-211) in one submenu, "Chat-Benachrichtigungen"
+ * (design review F22): its level, its mute and the dialog, so the row's
+ * menu keeps "Beitreten" and the channel's own entries in sight. A submenu
+ * holds no submenu: "Chat stummschalten" here holds until it is lifted,
+ * and the dialog keeps the timed mutes. The entries name the chat: on a
+ * voice channel "Stummschalten" would read as the microphone (F6).
+ */
+function voiceChatNotifications(
+  target: NotificationTarget,
+  actions: NotificationMenuActions,
+  saving: (promise: Promise<unknown>) => void,
+): MenuEntry {
+  return {
+    kind: "submenu",
+    label: translate(shell, "rowMenu.chatNotifications"),
+    icon: "bell",
+    entries: [
+      ...levelEntries(Boolean(target.serverId), actions, saving),
+      { kind: "separator" },
+      actions.muted
+        ? {
+            kind: "item",
+            label: translate(shell, "rowMenu.unmuteChat"),
+            hint: mutedLine(actions.own.muted_until),
+            icon: "bell-off",
+            onSelect: () => saving(actions.unmute()),
+          }
+        : {
+            kind: "item",
+            label: translate(shell, "rowMenu.muteChat"),
+            icon: "bell-off",
+            onSelect: () => saving(actions.mute()),
+          },
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: translate(shell, "rowMenu.notificationSettings"),
+        icon: "gear",
+        onSelect: actions.openSettings,
+      },
+    ],
+  };
+}
+
+/** What a server's own entries do. */
+export type ServerMenuActions = { invite: () => void; leave: () => void };
+
+/**
+ * A server's own entries, after its notification entries: invite, and for
+ * everyone but the owner, leave, last and red. The owner cannot leave; they
+ * delete or hand over the server in its settings.
+ */
+export function serverEntries(
+  server: Pick<Server, "role">,
+  actions: ServerMenuActions,
+): MenuEntry[] {
+  const entries: MenuEntry[] = [
+    {
+      kind: "item",
+      label: translate(shell, "serverMenu.invite"),
+      icon: "link",
+      onSelect: actions.invite,
+    },
+  ];
+  if (server.role !== "owner")
+    entries.push(
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: translate(shell, "serverMenu.leave"),
+        icon: "arrow-right",
+        danger: true,
+        onSelect: actions.leave,
+      },
+    );
   return entries;
 }

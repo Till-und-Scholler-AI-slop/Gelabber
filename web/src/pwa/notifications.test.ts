@@ -10,8 +10,10 @@ import {
 
 import {
   closeMessageNotifications,
+  CUE_GAP_MS,
   followNotificationTaps,
   NOTIFICATION_OPEN,
+  oneCue,
   showMessageNotification,
   silenceWhileViewing,
 } from "./notifications.ts";
@@ -104,6 +106,7 @@ describe("message notifications", () => {
         // `renotify` it would do so without a sound.
         renotify: true,
         icon: "/icons/icon-192.png",
+        badge: "/icons/badge-96.png",
         data: {
           path: "/s/srv/c/chan",
           user: "user-1",
@@ -128,6 +131,7 @@ describe("message notifications", () => {
         tag: "gelabber:user-1:chan",
         renotify: false,
         icon: "/icons/icon-192.png",
+        badge: "/icons/badge-96.png",
         data: {
           path: "/s/srv/c/chan",
           user: "user-1",
@@ -349,6 +353,325 @@ describe("message notifications", () => {
   });
 });
 
+// GEL-201: a newer message replaces the older notification of its
+// conversation; it then says how many came, and shows who wrote.
+describe("what a message's notification says and shows", () => {
+  const AVATAR =
+    "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+  type Shown = {
+    tag: string;
+    body?: string;
+    icon?: string;
+    data?: unknown;
+    close: () => void;
+  };
+  /** A worker whose notifications replace each other by tag, as a browser's. */
+  function screen(onScreen: Shown[] = []) {
+    const active = worker(onScreen);
+    active.showNotification.mockImplementation(
+      async (_title: string, options: Omit<Shown, "close">) => {
+        const same = onScreen.findIndex((one) => one.tag === options.tag);
+        if (same >= 0) onScreen.splice(same, 1);
+        onScreen.push({ ...options, close: vi.fn() });
+      },
+    );
+    return { active, onScreen };
+  }
+  const nth = (n: number, body: string) => ({
+    ...message,
+    messageId: `msg-${n}`,
+    createdAt: `2026-10-09T12:00:0${n}Z`,
+    body,
+    counted: true,
+  });
+
+  // GEL-514: the message first, how many last.
+  it("ends with how many messages came once it replaces an older one", async () => {
+    pageApi();
+    const { onScreen } = screen();
+    await showMessageNotification(nth(1, "Hallo"), vi.fn());
+    expect(onScreen[0].body).toBe("Hallo");
+    await showMessageNotification(nth(2, "Noch da?"), vi.fn());
+    expect(onScreen[0].body).toBe("Noch da?\n2 neue Nachrichten");
+    await showMessageNotification(nth(3, "Huhu"), vi.fn());
+    expect(onScreen).toHaveLength(1);
+    expect(onScreen[0].body).toBe("Huhu\n3 neue Nachrichten");
+    // Another conversation counts for itself.
+    await showMessageNotification(
+      { ...nth(4, "Privat"), channelId: "dm" },
+      vi.fn(),
+    );
+    expect(onScreen[1].body).toBe("Privat");
+    // Read, the notification goes; the next message is the first again.
+    await closeMessageNotifications({ user: "user-1", channelId: "chan" });
+    onScreen.splice(0, 1);
+    await showMessageNotification(nth(5, "Neu"), vi.fn());
+    expect(onScreen.at(-1)?.body).toBe("Neu");
+  });
+
+  // Messages that came too fast after a notification to get their own
+  // (useMessageToasts.ts `missed`) count with the next one.
+  it("counts the messages that were not shown since the standing notification", async () => {
+    pageApi();
+    const { onScreen } = screen();
+    await showMessageNotification(nth(1, "Hallo"), vi.fn());
+    await showMessageNotification(
+      { ...nth(4, "Bist du da?"), missed: 2 },
+      vi.fn(),
+    );
+    expect(onScreen[0].body).toBe("Bist du da?\n4 neue Nachrichten");
+    expect(onScreen[0].data).toMatchObject({ count: 4 });
+    // Read or dismissed meanwhile, nothing stands: the count starts again.
+    await closeMessageNotifications({ user: "user-1", channelId: "chan" });
+    onScreen.splice(0, 1);
+    await showMessageNotification({ ...nth(7, "Neu"), missed: 2 }, vi.fn());
+    expect(onScreen[0].body).toBe("Neu");
+    // The same where the page shows the notifications itself.
+    await closeMessageNotifications({ user: "user-1", channelId: "chan" });
+    const created = pageApi();
+    registration.mockResolvedValue(undefined);
+    await showMessageNotification(nth(8, "Eins"), vi.fn());
+    await showMessageNotification({ ...nth(9, "Vier"), missed: 2 }, vi.fn());
+    expect(created[1].options.body).toBe("Vier\n4 neue Nachrichten");
+  });
+
+  // GEL-201 design pass: "Neue Nachricht von Ada" over "2 neue Nachrichten"
+  // named one message and counted two.
+  it("names several messages in the title once it counts them, with the content hidden", async () => {
+    const created = pageApi();
+    const titles: string[] = [];
+    const { active } = screen();
+    const shown = active.showNotification.getMockImplementation()!;
+    active.showNotification.mockImplementation(async (title, options) => {
+      titles.push(title);
+      return shown(title, options);
+    });
+    const hidden = (n: number) => ({
+      ...nth(n, ""),
+      title: "Neue Nachricht von Ada",
+      titleMany: "Neue Nachrichten von Ada",
+      noCount: true,
+    });
+    await showMessageNotification(hidden(1), vi.fn());
+    await showMessageNotification(hidden(2), vi.fn());
+    expect(titles).toEqual([
+      "Neue Nachricht von Ada",
+      "Neue Nachrichten von Ada",
+    ]);
+    // GEL-514 (F14): the title says it; the text stays empty.
+    expect(active.showNotification.mock.calls.map(([, o]) => o.body)).toEqual([
+      "",
+      "",
+    ]);
+    expect(active.showNotification.mock.calls[1][1].data).toMatchObject({
+      count: 2,
+    });
+    // The same where the page shows the notifications itself.
+    await closeMessageNotifications({ user: "user-1", channelId: "chan" });
+    registration.mockResolvedValue(undefined);
+    await showMessageNotification(hidden(3), vi.fn());
+    await showMessageNotification(hidden(4), vi.fn());
+    expect(created.map((one) => one.title)).toEqual([
+      "Neue Nachricht von Ada",
+      "Neue Nachrichten von Ada",
+    ]);
+    expect(created.map((one) => one.options.body)).toEqual(["", ""]);
+  });
+
+  // GEL-514 (F13): several messages of a channel may come from several
+  // people. Titled by place, the latest one's author before its text.
+  it("titles several messages of a channel by place, the author before the text", async () => {
+    const created = pageApi();
+    const { active } = screen();
+    const channel = (n: number, text: string) => ({
+      ...nth(n, text),
+      title: "Ada · #allgemein · Runde",
+      titleMany: "#allgemein · Runde",
+      bodyMany: `Ada: ${text}`,
+    });
+    await showMessageNotification(channel(1, "Hallo"), vi.fn());
+    await showMessageNotification(channel(2, "Noch da?"), vi.fn());
+    expect(
+      active.showNotification.mock.calls.map(([title, o]) => [title, o.body]),
+    ).toEqual([
+      ["Ada · #allgemein · Runde", "Hallo"],
+      ["#allgemein · Runde", "Ada: Noch da?\n2 neue Nachrichten"],
+    ]);
+    // The same where the page shows the notifications itself.
+    await closeMessageNotifications({ user: "user-1", channelId: "chan" });
+    registration.mockResolvedValue(undefined);
+    await showMessageNotification(channel(3, "Eins"), vi.fn());
+    await showMessageNotification(channel(4, "Zwei"), vi.fn());
+    expect(created.map((one) => [one.title, one.options.body])).toEqual([
+      ["Ada · #allgemein · Runde", "Eins"],
+      ["#allgemein · Runde", "Ada: Zwei\n2 neue Nachrichten"],
+    ]);
+  });
+
+  it("counts on from what the worker showed for a push, also with the content hidden", async () => {
+    pageApi();
+    // public/sw.js writes the same `count`.
+    const { onScreen } = screen([
+      {
+        tag: "gelabber:user-1:chan",
+        data: { message: "msg-0", at: "2026-10-09T11:59:00Z", count: 2 },
+        close: vi.fn(),
+      },
+    ]);
+    await showMessageNotification({ ...nth(1, ""), noCount: true }, vi.fn());
+    expect(onScreen[0].body).toBe("");
+    expect(onScreen[0].data).toMatchObject({ message: "msg-1", count: 3 });
+  });
+
+  it("counts no Live notice, and none a client before the count showed", async () => {
+    pageApi();
+    const { onScreen } = screen();
+    // A Live notice in the voice channel's conversation (liveNotices.ts).
+    await showMessageNotification(
+      { ...message, messageId: "live:ada:1", body: "Ada ist live in Lounge." },
+      vi.fn(),
+    );
+    expect(onScreen[0].body).toBe("Ada ist live in Lounge.");
+    await showMessageNotification(nth(1, "Hallo"), vi.fn());
+    expect(onScreen[0].body).toBe("Hallo");
+    // And a Live over two messages says only itself.
+    await showMessageNotification(nth(2, "Noch da?"), vi.fn());
+    await showMessageNotification(
+      {
+        ...message,
+        messageId: "live:ada:2",
+        createdAt: "2026-10-09T12:00:09Z",
+        body: "Ada ist live in Lounge.",
+      },
+      vi.fn(),
+    );
+    expect(onScreen[0].body).toBe("Ada ist live in Lounge.");
+  });
+
+  it("counts where the page shows the notifications itself, until one is dismissed", async () => {
+    const created = pageApi();
+    registration.mockResolvedValue(undefined);
+    await showMessageNotification(nth(1, "Hallo"), vi.fn());
+    await showMessageNotification(nth(2, "Noch da?"), vi.fn());
+    expect(created.map((one) => one.options.body)).toEqual([
+      "Hallo",
+      "Noch da?\n2 neue Nachrichten",
+    ]);
+    // The browser reports the one on screen as closed by the user.
+    (created[1] as unknown as { onclose: () => void }).onclose();
+    await showMessageNotification(nth(3, "Huhu"), vi.fn());
+    expect(created[2].options.body).toBe("Huhu");
+  });
+
+  /** The API's answer to a picture request. */
+  function picture(
+    answer:
+      { bytes: Uint8Array; type: string; status?: number } | "unreachable",
+  ) {
+    const load = vi.fn(async (...request: unknown[]) => {
+      void request;
+      if (answer === "unreachable") throw new TypeError("offline");
+      return new Response(answer.bytes.slice().buffer, {
+        status: answer.status ?? 200,
+        headers: { "Content-Type": answer.type },
+      });
+    });
+    vi.stubGlobal("fetch", load);
+    return load;
+  }
+
+  it("shows the author's picture, loaded with the session", async () => {
+    pageApi();
+    const { active } = screen();
+    const load = picture({
+      bytes: new Uint8Array([1, 2, 255]),
+      type: "image/webp",
+    });
+    await showMessageNotification({ ...message, icon: AVATAR }, vi.fn());
+    expect(load).toHaveBeenCalledExactlyOnceWith(
+      AVATAR,
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
+    expect(active.showNotification.mock.calls[0][1].icon).toBe(
+      "data:image/webp;base64,AQL/",
+    );
+    // The page's own notification gets it too.
+    const created = pageApi();
+    registration.mockResolvedValue(undefined);
+    await showMessageNotification(
+      { ...message, messageId: "msg-9", icon: AVATAR },
+      vi.fn(),
+    );
+    expect(created[0].options.icon).toBe("data:image/webp;base64,AQL/");
+  });
+
+  it("keeps the app's icon where the picture cannot be had", async () => {
+    pageApi();
+    const { active } = screen();
+    const shownIcon = async (n: number) => {
+      await showMessageNotification(
+        { ...message, messageId: `msg-${n}`, icon: AVATAR },
+        vi.fn(),
+      );
+      return active.showNotification.mock.calls.at(-1)?.[1].icon;
+    };
+    const bytes = new Uint8Array([1]);
+    // Signed out meanwhile, offline, not an image, or far too large.
+    picture({ bytes, type: "application/json", status: 401 });
+    expect(await shownIcon(1)).toBe("/icons/icon-192.png");
+    picture("unreachable");
+    expect(await shownIcon(2)).toBe("/icons/icon-192.png");
+    picture({ bytes, type: "text/html" });
+    expect(await shownIcon(3)).toBe("/icons/icon-192.png");
+    picture({ bytes: new Uint8Array(256 * 1024 + 1), type: "image/png" });
+    expect(await shownIcon(4)).toBe("/icons/icon-192.png");
+  });
+
+  // GEL-514: a slow picture holds the notification back 400 ms at most.
+  it("waits 400 ms for a slow picture, then shows the app's icon", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    pageApi();
+    const { active } = screen();
+    const load = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", load);
+    const showing = showMessageNotification(
+      { ...message, icon: AVATAR },
+      vi.fn(),
+    );
+    await vi.advanceTimersByTimeAsync(399);
+    expect(active.showNotification).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await showing).toBe("worker");
+    expect(load).toHaveBeenCalledOnce();
+    expect(active.showNotification.mock.calls[0][1].icon).toBe(
+      "/icons/icon-192.png",
+    );
+  });
+
+  it("loads nothing but an uploaded picture of this server", async () => {
+    pageApi();
+    const { active } = screen();
+    const load = picture({ bytes: new Uint8Array([1]), type: "image/png" });
+    let n = 0;
+    for (const icon of [
+      "https://cdn.example/ada.png",
+      "/api/auth/logout",
+      "//evil.example/api/avatars/x/y",
+      null,
+    ]) {
+      n += 1;
+      await showMessageNotification(
+        { ...message, messageId: `msg-${n}`, icon },
+        vi.fn(),
+      );
+    }
+    expect(load).not.toHaveBeenCalled();
+    expect(
+      active.showNotification.mock.calls.map(([, options]) => options.icon),
+    ).toEqual(Array(4).fill("/icons/icon-192.png"));
+  });
+});
+
 describe("a conversation on screen", () => {
   function page(hidden: boolean) {
     const target = new EventTarget();
@@ -561,6 +884,46 @@ describe("a conversation on screen", () => {
     await vi.waitFor(() => expect(viewed.close).toHaveBeenCalledOnce());
     expect(await showMessageNotification(message, vi.fn())).toBe("worker");
     expect(active.showNotification).toHaveBeenCalledOnce();
+  });
+});
+
+// GEL-201: a window in front and one in the background may both want the
+// cue of one message.
+describe("the message cue of several windows", () => {
+  it("is played by one of the windows that want it, and again after the gap", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const [first, second, later] = [vi.fn(), vi.fn(), vi.fn()];
+    expect(
+      await Promise.all([oneCue("cue-1", first), oneCue("cue-1", second)]),
+    ).toEqual([true, false]);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    // Another account's windows take their own turn.
+    expect(await oneCue("cue-2", vi.fn())).toBe(true);
+    await vi.advanceTimersByTimeAsync(CUE_GAP_MS - 1);
+    expect(await oneCue("cue-1", second)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    // The lock manager lets go a moment after the window does.
+    await vi.waitFor(async () => {
+      expect(await oneCue("cue-1", later)).toBe(true);
+    });
+    expect(later).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(CUE_GAP_MS);
+  });
+
+  it("is played by every window where the browser has no lock manager, or it refuses", async () => {
+    vi.stubGlobal("navigator", {});
+    const alone = vi.fn();
+    void oneCue("cue-3", alone);
+    // At once: nothing to wait for.
+    expect(alone).toHaveBeenCalledOnce();
+    const refused = () =>
+      Promise.reject(new DOMException("denied", "SecurityError"));
+    vi.stubGlobal("navigator", { locks: { request: refused, query: refused } });
+    const played = vi.fn();
+    expect(await oneCue("cue-3", played)).toBe(true);
+    expect(played).toHaveBeenCalledOnce();
   });
 });
 

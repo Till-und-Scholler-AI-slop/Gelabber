@@ -1,10 +1,37 @@
 // What the call bar says beyond its controls: the one notice it shows about
 // the own Live's sound, and what a screen reader hears when the call
-// changes.
+// changes. And which of its two arrows has the call settings open.
+
+import { create } from "zustand";
 
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import type { VoiceState } from "./session.ts";
+
+/** The arrow the call settings open from, and the field they start on: the
+ * microphone's or the headset's. */
+export type CallSettingsTarget = "microphone" | "speaker";
+
+export const useCallSettings = create<{
+  open: CallSettingsTarget | null;
+  /** Opened from the keyboard: the first field takes the focus and shows
+   * its ring. Opened with the pointer the panel takes it, without a ring,
+   * as the desktop app's does (GEL-515). */
+  keyboard: boolean;
+}>(() => ({ open: null, keyboard: false }));
+
+export function openCallSettings(
+  target: CallSettingsTarget | null,
+  keyboard = false,
+): void {
+  useCallSettings.setState({ open: target, keyboard });
+}
+
+/** Whether a click came from the keyboard (Enter or Space on a button),
+ * not a pointer. */
+export function fromKeyboard(event: { detail: number }): boolean {
+  return event.detail === 0;
+}
 
 export type NoticeContext = {
   /** In a call, with the sound of a Live switched on. */

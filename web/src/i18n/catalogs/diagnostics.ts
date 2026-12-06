@@ -137,7 +137,7 @@ export const diagnostics = defineCatalog(
     "flows.receiving": "Empfangen:",
     "flows.limitedBy": "gebremst durch {reason}",
     "mic.title": "Mikrofon",
-    "mic.processing": "Verarbeitung",
+    "mic.processing": "Rauschfilter",
     "mic.format": "Format",
     "mic.kiloHertz": "{rate} kHz",
     "mic.mono": "Mono",
@@ -160,9 +160,9 @@ export const diagnostics = defineCatalog(
       "{ms} ms je 10-ms-Block, langsamster {max} ms (Mittel der letzten Sekunde)",
     "mic.strongWaiting": "läuft; erste Messung nach einer Sekunde",
     "mic.strongOff":
-      "aus: {reason}. Noch einmal „Verbesserte Sprache: Stark“ wählen, um es erneut zu versuchen",
+      "aus: {reason}. Im Rauschfilter noch einmal „Stark“ wählen, um es erneut zu versuchen",
     "mic.strongOffTime":
-      "aus: {reason}, zuletzt {ms} ms je 10-ms-Block. Noch einmal „Verbesserte Sprache: Stark“ wählen, um es erneut zu versuchen",
+      "aus: {reason}, zuletzt {ms} ms je 10-ms-Block. Im Rauschfilter noch einmal „Stark“ wählen, um es erneut zu versuchen",
     "mic.strongHint":
       "Zeit im Audio-Thread für DeepFilterNet3 je 10 ms Ton. Braucht er mit RNNoise im Mittel mehr als 7 ms, wechselt Gelabber zu Standard.",
     "mic.strongCoarse": "Uhr des Browsers in ganzen Millisekunden",
@@ -349,7 +349,7 @@ export const diagnostics = defineCatalog(
     "flows.receiving": "Receiving:",
     "flows.limitedBy": "held back by {reason}",
     "mic.title": "Microphone",
-    "mic.processing": "Processing",
+    "mic.processing": "Noise filter",
     "mic.format": "Format",
     "mic.kiloHertz": "{rate} kHz",
     "mic.mono": "Mono",
@@ -372,9 +372,9 @@ export const diagnostics = defineCatalog(
       "{ms} ms per 10 ms block, slowest {max} ms (mean of the last second)",
     "mic.strongWaiting": "running; first reading after a second",
     "mic.strongOff":
-      "off: {reason}. Choose “Enhanced voice: Strong” again to retry",
+      "off: {reason}. Choose “Strong” in the noise filter again to retry",
     "mic.strongOffTime":
-      "off: {reason}, last {ms} ms per 10 ms block. Choose “Enhanced voice: Strong” again to retry",
+      "off: {reason}, last {ms} ms per 10 ms block. Choose “Strong” in the noise filter again to retry",
     "mic.strongHint":
       "Time DeepFilterNet3 takes on the audio thread for 10 ms of sound. If it needs more than 7 ms on average together with RNNoise, Gelabber switches to Standard.",
     "mic.strongCoarse": "browser clock in whole milliseconds",

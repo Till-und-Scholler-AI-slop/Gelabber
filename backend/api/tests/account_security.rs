@@ -590,27 +590,3 @@ async fn password_change_needs_a_session(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
 }
-
-#[sqlx::test]
-async fn logout_all_ends_every_session(pool: PgPool) {
-    let state = state_with(pool, &[]);
-    let mut first = signed_up(state.clone()).await;
-    let mut second = Client::from_state(state);
-    second.bootstrap().await;
-    second.login("ada@example.com", "correct horse").await;
-
-    let res = second
-        .send(Method::POST, "/api/auth/logout-all", None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert!(res.body["csrf_token"].is_string());
-    let cleared = res.set_cookie(common::SESSION).expect("session cookie");
-    assert!(cleared.contains("Max-Age=0"), "{cleared}");
-
-    for client in [&mut first, &mut second] {
-        assert_eq!(
-            client.send(Method::GET, "/api/me", None).await.status,
-            StatusCode::UNAUTHORIZED
-        );
-    }
-}

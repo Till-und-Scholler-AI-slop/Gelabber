@@ -290,31 +290,14 @@ impl Http {
     /// `POST /api/auth/sessions/revoke-others` (GEL-139): every session of
     /// the account but this one, with the same check as
     /// [`Self::revoke_session`]. `204`; this app stays signed in.
-    ///
-    /// A v0.14 server has no such route (`405`, or `404` behind a proxy):
-    /// then each other session of the list is signed out on its own, which
-    /// that server allows without the password (remove in v0.16).
     pub async fn revoke_other_sessions(&self, current_password: &str) -> Result<()> {
-        let answer: Result<serde_json::Value> = self
+        let _: serde_json::Value = self
             .send(
                 Method::POST,
                 "/auth/sessions/revoke-others",
                 &json!({ "current_password": current_password }),
             )
-            .await;
-        match answer {
-            Err(e) if matches!(e.status(), Some(404 | 405)) => {}
-            other => return other.map(|_| ()),
-        }
-        for session in self.sessions().await? {
-            if session.current {
-                continue;
-            }
-            match self.revoke_session(session.id, current_password).await {
-                Err(e) if e.code() != "not_found" => return Err(e),
-                _ => {}
-            }
-        }
+            .await?;
         Ok(())
     }
 
@@ -562,10 +545,24 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
-    /// The newest files of the server's text channels the user may read,
-    /// newest message first (the overview's "Geteilt"); `limit` 1..=50.
+    /// The caller's own links that still work, newest first
+    /// (`GET /servers/{id}/invites/mine`).
+    pub async fn own_invites(&self, server: Uuid) -> Result<Vec<Invite>> {
+        self.get(&format!("/servers/{server}/invites/mine"))
+            .await
+            .map(|Lenient(v)| v)
+    }
+
+    /// The newest files of the server's text channels and voice channel
+    /// chats the user may read, newest message first (the overview's
+    /// "Geteilt"); `limit` 1..=50. `voice=1`: this app shows the chats of
+    /// voice channels (GEL-211), so their files too (GEL-512); remove in
+    /// v0.17, as for [`Self::unread`].
     pub async fn shared_files(&self, server: Uuid, limit: u32) -> Result<Vec<SharedFile>> {
-        let qs = query(&[("limit", Some(limit.to_string()))]);
+        let qs = query(&[
+            ("limit", Some(limit.to_string())),
+            ("voice", Some("1".to_owned())),
+        ]);
         self.get(&format!("/servers/{server}/attachments{qs}"))
             .await
             .map(|Lenient(v)| v)
@@ -805,8 +802,13 @@ impl Http {
 
     // -------------------------------------------------------- read state
 
+    /// `voice=1`: this app shows the chats of voice channels (GEL-211) and
+    /// takes their rows. A server from v0.17 on sends them to every app;
+    /// remove in v0.17.
     pub async fn unread(&self) -> Result<Vec<ReadState>> {
-        self.get("/messages/unread").await.map(|Lenient(v)| v)
+        self.get("/messages/unread?voice=1")
+            .await
+            .map(|Lenient(v)| v)
     }
 
     /// Up to the newest message (`None`) or to `message`; forward only.
@@ -1440,7 +1442,7 @@ mod tests {
         assert!(files[1].attachment.thumbnail);
         assert_eq!(
             seen.lock()[0].0,
-            format!("GET /api/servers/{server}/attachments?limit=12 HTTP/1.1")
+            format!("GET /api/servers/{server}/attachments?limit=12&voice=1 HTTP/1.1")
         );
     }
 
@@ -1674,68 +1676,6 @@ mod tests {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, &want_body, "{line}");
         }
-    }
-
-    /// A v0.14 server knows no `revoke-others` (`405`): every other session
-    /// of the list is signed out on its own, this one stays (remove in
-    /// v0.16 with the fallback).
-    #[test]
-    fn a_v014_server_signs_out_the_others_one_by_one() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (base, seen) = fake_api(|line| {
-            match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
-                ["POST", "/api/auth/sessions/revoke-others"] => (
-                    "405 Method Not Allowed",
-                    String::new(),
-                ),
-                ["GET", "/api/auth/sessions"] => (
-                    "200 OK",
-                    r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"linux","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true},{"id":"00000000-0000-0000-0000-000000000002","client":"firefox","os":"windows","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":false},{"id":"00000000-0000-0000-0000-000000000003","client":"safari","os":"ios","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":false}]}"#
-                        .to_owned(),
-                ),
-                ["DELETE", "/api/auth/sessions/00000000-0000-0000-0000-000000000003"] => (
-                    "404 Not Found",
-                    r#"{"error":"not_found","message":"gone"}"#.to_owned(),
-                ),
-                ["DELETE", path] if path.starts_with("/api/auth/sessions/") => {
-                    ("204 No Content", String::new())
-                }
-                _ => ("500 Internal Server Error", String::new()),
-            }
-        });
-        let http = Http::new(&base).unwrap();
-        runtime
-            .block_on(http.revoke_other_sessions("pw"))
-            .expect("the others signed out");
-        let lines: Vec<String> = seen.lock().iter().map(|(line, _)| line.clone()).collect();
-        assert_eq!(
-            lines,
-            [
-                "POST /api/auth/sessions/revoke-others HTTP/1.1",
-                "GET /api/auth/sessions HTTP/1.1",
-                "DELETE /api/auth/sessions/00000000-0000-0000-0000-000000000002 HTTP/1.1",
-                "DELETE /api/auth/sessions/00000000-0000-0000-0000-000000000003 HTTP/1.1",
-            ]
-        );
-    }
-
-    /// A refusal of the password by a v0.15 server is not a missing route.
-    #[test]
-    fn a_wrong_password_for_the_others_is_no_fallback() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (base, seen) = fake_api(|_| {
-            (
-                "422 Unprocessable Entity",
-                r#"{"error":"validation_failed","message":"x","fields":{"current_password":"wrong"}}"#
-                    .to_owned(),
-            )
-        });
-        let http = Http::new(&base).unwrap();
-        let error = runtime
-            .block_on(http.revoke_other_sessions("pw"))
-            .expect_err("refused");
-        assert_eq!(error.code(), "validation_failed");
-        assert_eq!(seen.lock().len(), 1);
     }
 
     /// `409 owns_servers` is an answer, not a failure: it names the servers

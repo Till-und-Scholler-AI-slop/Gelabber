@@ -1,8 +1,10 @@
-# The native app's installer from installer.nsi: stages gelabber.exe and
-# gelabber_media.dll of $CARGO_TARGET_DIR\release with the icons, README and
-# notices, and writes gelabber-native-windows-x64-setup.exe and its .sha256
-# into the current directory (the repository root). NSIS from the machine,
-# else from Chocolatey. DESKTOP_VERSION is the app's version (version.sh).
+# The native app's installer from installer.nsi and what stage-installer.ps1
+# staged (GELABBER_INSTALLER_STAGE): writes gelabber-native-windows-x64-setup.exe
+# into the current directory (the repository root). An uninstall.exe in the
+# stage becomes the installed uninstaller, as it is; -ExportUninstaller (from
+# stage-installer.ps1) only writes it there. NSIS from the machine, else from
+# Chocolatey. DESKTOP_VERSION is the app's version (version.sh).
+param([switch]$ExportUninstaller)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
@@ -15,19 +17,23 @@ if (-not (Test-Path $makensis)) {
 # desktop/packaging/native/version.sh
 $version = $env:DESKTOP_VERSION
 if (-not $version) { throw 'DESKTOP_VERSION is not set (desktop/packaging/native/version.sh)' }
-$release = Join-Path $env:CARGO_TARGET_DIR 'release'
-$stage = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'native-installer')).FullName
-Copy-Item (Join-Path $release 'gelabber.exe'), (Join-Path $release 'gelabber_media.dll') $stage
-Copy-Item desktop\packaging\icons\icon.ico, desktop\packaging\icons\icon.png, desktop\packaging\native\THIRD-PARTY-NOTICES.txt $stage
-Copy-Item desktop\packaging\native\README-windows.txt (Join-Path $stage 'README.txt')
-$name = 'gelabber-native-windows-x64-setup.exe'
+$stage = $env:GELABBER_INSTALLER_STAGE
+if (-not $stage) { throw 'GELABBER_INSTALLER_STAGE is not set (stage-installer.ps1)' }
+$setup = Join-Path $PWD 'gelabber-native-windows-x64-setup.exe'
+$uninstaller = Join-Path $stage 'uninstall.exe'
+# cmd runs the command; makensis puts its uninstaller's path for %1.
+$finalize = @()
+if ($ExportUninstaller) {
+  # The same build: makensis makes the uninstaller the installer will hold.
+  $setup = Join-Path $env:RUNNER_TEMP 'uninstaller-export.exe'
+  $finalize = @("/DUNINSTFINALIZE=copy /b /y `"%1`" `"$uninstaller`"")
+} elseif ($env:GELABBER_AUTHENTICODE -and -not (Test-Path $uninstaller)) {
+  # Without it makensis would pack the uninstaller it makes, unsigned.
+  throw "a build that signs needs the signed $uninstaller (stage-installer.ps1, authenticode.ps1 sign)"
+} elseif (Test-Path $uninstaller) {
+  $finalize = @("/DUNINSTFINALIZE=copy /b /y `"$uninstaller`" `"%1`"")
+}
 # Windows wants four numbers in the file version: no pre-release part.
 $numeric = "$(($version -split '[-+]')[0]).0"
-& $makensis /V3 "/DVERSION=$version" "/DFILEVERSION=$numeric" "/DSOURCE=$stage" "/DOUTFILE=$(Join-Path $PWD $name)" desktop\packaging\native\windows\installer.nsi
-$hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLowerInvariant()
-[IO.File]::WriteAllText((Join-Path $PWD "$name.sha256"), "$hash  $name`n")
-@(
-  '### Native app (Windows x64)', '',
-  '| file | size | sha256 |', '|---|---|---|',
-  "| $name | $([math]::Round((Get-Item $name).Length / 1MB, 1)) MiB | $hash |"
-) | Add-Content $env:GITHUB_STEP_SUMMARY
+& $makensis /V3 "/DVERSION=$version" "/DFILEVERSION=$numeric" "/DSOURCE=$stage" "/DOUTFILE=$setup" @finalize desktop\packaging\native\windows\installer.nsi
+if ($ExportUninstaller) { Remove-Item $setup }

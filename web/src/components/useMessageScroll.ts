@@ -40,6 +40,7 @@ export function useMessageScroll({
   newAfter,
   hasOlder,
   loadingOlder,
+  reading,
   onLoadOlder,
   ready,
   loadError,
@@ -55,6 +56,12 @@ export function useMessageScroll({
   newAfter: ReadMark | null | undefined;
   hasOlder: boolean;
   loadingOlder: boolean;
+  /** A read of the history is in flight: an older page, or the loaded pages
+   * read again (a gap, a reconnect). Older pages wait for it. A read again
+   * that starts while an older page is on its way cancels that page, often
+   * before a render showed `loadingOlder`; once the read ends, the list
+   * asks again (GEL-507). */
+  reading: boolean;
   onLoadOlder: () => void;
   ready: boolean;
   loadError: "history" | "paging" | null;
@@ -364,6 +371,7 @@ export function useMessageScroll({
       !ready ||
       !hasOlder ||
       loadingOlder ||
+      reading ||
       loadError ||
       seekPages.current >= seekBudget.current ||
       unreadAnchor(items, newAfter ?? null, hasOlder).kind !== "older"
@@ -376,6 +384,7 @@ export function useMessageScroll({
     newAfter,
     hasOlder,
     loadingOlder,
+    reading,
     loadError,
     ready,
     onLoadOlder,
@@ -391,8 +400,12 @@ export function useMessageScroll({
       (message) => message.id === focusRequest.id,
     );
     if (index < 0) return;
-    // A jump into history is the reader's position, not the end's.
-    stickToBottom.current = false;
+    // A jump into history is the reader's position, not the end's. One to
+    // the newest row from the end stays there: the row may grow (its
+    // editor, GEL-188), and the list is still at its newest message.
+    const stays =
+      stickToBottom.current && index === itemsRef.current.length - 1;
+    stickToBottom.current = stays;
     hold.current = null;
     heldTop.current = null;
     opening.current = "done";
@@ -405,7 +418,8 @@ export function useMessageScroll({
   const firstVisible = virtualizer.getVirtualItems()[0]?.index ?? 0;
   const firstId = items[0]?.id;
   useEffect(() => {
-    if (!active || !ready || !hasOlder || loadingOlder || loadError) return;
+    if (!active || !ready || !hasOlder || loadingOlder || reading || loadError)
+      return;
     // First paint is pinned to the newest row; do not walk older pages
     // until the user actually scrolls up.
     if (stickToBottom.current) return;
@@ -418,6 +432,7 @@ export function useMessageScroll({
     firstId,
     hasOlder,
     loadingOlder,
+    reading,
     onLoadOlder,
     ready,
     loadError,

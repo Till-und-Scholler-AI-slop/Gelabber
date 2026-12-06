@@ -1,0 +1,79 @@
+/* The offer to turn notifications on: a card in the notices under the top
+   bar (topNotices.css), over the page; on a phone at the bottom, under the
+   toasts over the composer (ui.css `.gel-toasts`; GEL-514). */
+.gel-offer {
+  display: flex;
+  max-width: min(100%, 420px);
+  flex-direction: column;
+  gap: var(--lr-space-3);
+  margin-top: var(--lr-space-2);
+  padding: 12px 14px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-lg);
+  background: var(--lr-elevated);
+  color: var(--lr-text);
+  box-shadow: var(--lr-shadow-2);
+  font: var(--lr-type-ui);
+  pointer-events: auto;
+  transition:
+    opacity var(--lr-dur) var(--lr-ease-enter),
+    translate var(--lr-dur) var(--lr-ease-enter);
+}
+/* The sentence is prose: the body style, as the toasts' text (GEL-514). */
+.gel-offer > p {
+  font: var(--lr-type-body);
+}
+.gel-offer[data-state="closed"] {
+  opacity: 0;
+  translate: 0 -6px;
+  transition-duration: var(--lr-dur-exit);
+  transition-timing-function: var(--lr-ease-exit);
+}
+.gel-offer [role="alert"] {
+  color: var(--lr-danger);
+}
+.gel-offer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--lr-space-2);
+}
+@starting-style {
+  .gel-offer {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+/* At the bottom it comes up from there and goes down again. */
+.gel-toasts .gel-offer {
+  width: 100%;
+  margin-top: 0;
+}
+.gel-toasts .gel-offer[data-state="closed"] {
+  translate: 0 6px;
+}
+/* It stays until answered: while the paperclip's menu is open over the
+   composer (chat.css), the card steps out of its way and comes back when
+   the menu closes. */
+.app-shell:has(.lr-composer-attach-menu) .gel-toasts .gel-offer {
+  visibility: hidden;
+}
+@starting-style {
+  .gel-toasts .gel-offer {
+    translate: 0 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gel-offer {
+    transition: none;
+  }
+}
+/* Says the sentence once to a screen reader, without the buttons. */
+.gel-offer__announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -71,7 +71,7 @@ Response handling (`client.ts:591-604, 646-671`):
 
 | Cookie | Value | Attributes | Set by | Cleared by |
 |---|---|---|---|---|
-| `gelabber_session` | 64 lower-case hex chars (32 random bytes, `token.rs:9-13`). Server stores only SHA-256. | `Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax` + `; Secure` when `API_COOKIE_SECURE=true` (v0.15: 400 days whatever the session settings; before, `Max-Age` was the absolute TTL) | login, register (no mail), change-password, verify-email, password-reset confirm; v0.10: the web callback, `oidc/complete` and `oidc/desktop/exchange` (§2.3); v0.15: any response to a request that renewed the session, with the same value (GEL-83) | logout, logout-all, register-with-mail (`Max-Age=0`, empty value) |
+| `gelabber_session` | 64 lower-case hex chars (32 random bytes, `token.rs:9-13`). Server stores only SHA-256. | `Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax` + `; Secure` when `API_COOKIE_SECURE=true` (v0.15: 400 days whatever the session settings; before, `Max-Age` was the absolute TTL) | login, register (no mail), change-password, verify-email, password-reset confirm; v0.10: the web callback, `oidc/complete` and `oidc/desktop/exchange` (§2.3); v0.15: any response to a request that renewed the session, with the same value (GEL-83) | logout, register-with-mail (`Max-Age=0`, empty value) |
 | `gelabber_csrf` | 64 hex chars | `Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax` (+`Secure`) | `GET /api/auth/session` when the browser has none or an invalid one; **rotated** by every sign-in/sign-out response above | never cleared, only replaced |
 | `gelabber_oidc` (v0.10) | 64 hex chars; the server stores only its SHA-256 in the flow | `Path=/api/auth/oidc; Max-Age=1800; HttpOnly; SameSite=Lax` (+`Secure`) | `POST /api/auth/oidc/{provider}/start` without `desktop` (§2.3) | every web callback answer except the redirect to the name step, and `oidc/complete` of a web result (`Max-Age=0`, same path) |
 
@@ -196,7 +196,7 @@ Not-found semantics: a server/channel/message the caller cannot see is `404`, ne
 
 ### 1.6 Rate limits (`backend/api/src/limits.rs`)
 
-All on non-safe methods unless noted; windows are in-process per API node. Values are the defaults (`limits.rs:34-56`); each is overridable by env (`API_RATE_AUTH_PER_MIN`, `API_RATE_API_PER_MIN`, `API_RATE_MSG_PER_MIN`, `API_RATE_UPLOAD_PER_HOUR`, `API_RATE_GIF_PER_MIN`, `API_RATE_GIF_MEDIA_PER_MIN`, `API_RATE_PREVIEW_PER_MIN`; `config.rs:40-65, 770-800`), and `0` disables a bucket. The gate matches by path shape (`limits.rs:330-335`): `up` = any `POST …/attachments` or `PUT /api/me/avatar|banner|/api/servers/*/icon`, and (v0.10) `POST /api/feedback/images`; `msg` = any `POST …/messages`. Logout, logout-all and `/auth/password` are **not** in the `auth` bucket; they count against `api`.
+All on non-safe methods unless noted; windows are in-process per API node. Values are the defaults (`limits.rs:34-56`); each is overridable by env (`API_RATE_AUTH_PER_MIN`, `API_RATE_API_PER_MIN`, `API_RATE_MSG_PER_MIN`, `API_RATE_UPLOAD_PER_HOUR`, `API_RATE_GIF_PER_MIN`, `API_RATE_GIF_MEDIA_PER_MIN`, `API_RATE_PREVIEW_PER_MIN`; `config.rs:40-65, 770-800`), and `0` disables a bucket. The gate matches by path shape (`limits.rs:330-335`): `up` = any `POST …/attachments` or `PUT /api/me/avatar|banner|/api/servers/*/icon`, and (v0.10) `POST /api/feedback/images`; `msg` = any `POST …/messages`. Logout and `/auth/password` are **not** in the `auth` bucket; they count against `api`.
 
 | Bucket | Key | Limit | Routes |
 |---|---|---|---|
@@ -242,12 +242,12 @@ Source: `web/src/auth/session.ts`, `web/src/api/client.ts`, backend `auth/mod.rs
 2. **Check failed** (network, timeout, 5xx): stay `unknown`, show `Deine Sitzung konnte nicht geprüft werden. Prüfe deine Verbindung und versuche es erneut.` (`session.ts:221`) and retry automatically after `SESSION_RETRY_MS = [2000, 5000, 15000, 30000]` ms (index = `min(max(failures,1),4) - 1`, i.e. capped at 30 s; `session.ts:44-49`) and immediately on "online"/window visible (`session.ts:44-105`). Recovery notice copy (`components/SessionRecoveryNotice.tsx:70-106`): h1 `Server antwortet nicht` (online) / `Keine Verbindung zu Gelabber` (offline); lead `Gelabber ist nicht erreichbar. Möglicherweise startet der Server neu.` / `Dein Gerät ist offline. Sobald es wieder verbunden ist, geht es weiter.`; visible status `Wird geprüft…` while checking, else `Neuer Versuch in ${seconds} s` (live countdown) or nothing at 0; screen-reader status `Neuer Versuch in ${planned} Sekunden`; primary large button `Jetzt erneut versuchen` (pending label `Wird geprüft…`) that retries at once.
 3. **Login** (`session.ts:248-269`): `POST /api/auth/login {email, password}` → `SessionResponse`; adopt `user` and the rotated `csrf_token`; drop every cache of a different previous user.
 4. **Register** (`session.ts:275-281`): `POST /api/auth/register {email, password, name, locale}`; `locale` is the language the device shows (`de` \| `en`, from v0.10). `201` = signed in (like login). `202` with `verification_sent: true` and `user: null` = account mail is on, nobody signed in; show "Postfach prüfen" screen (`pages/RegisterPage.tsx:165-222`). From v0.10 the body may also carry `invitation` and `server_invite` (invitation-only instances, see §2.2 and `GET /api/auth/registration`).
-5. **Logout** (`session.ts:317-352`): optimistic — switch to `anonymous` first, then `POST /api/auth/logout` (no body). On failure show `Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut.` and remember the user id to retry. `logout-all` identical with `POST /api/auth/logout-all`; the clients of v0.15 no longer call it (they sign out the other devices with `POST /api/auth/sessions/revoke-others`), the server keeps it for the apps of v0.14 until v0.16.
+5. **Logout** (`session.ts:317-352`): optimistic — switch to `anonymous` first, then `POST /api/auth/logout` (no body). On failure show `Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut.` and remember the user id to retry. The other devices are signed out with `POST /api/auth/sessions/revoke-others` (§2.4); `POST /api/auth/logout-all` (sign out everywhere, this device too) is gone since v0.16.
 6. **Any 401 `unauthenticated`** on a normal request → switch to `anonymous` (`client.ts:478-484`). Login page then may show `Sitzung abgelaufen. Melde dich erneut an.` (`pages/LoginPage.tsx:70-74`, reason `expired`).
 7. **Change password** (`session.ts:358-367`): `POST /api/auth/password {current_password, password}` → `SessionResponse` with a fresh session cookie for this client; all other sessions of the account (and their `/ws` sockets and media tickets) are revoked. Caches stay (same account).
 8. **Profile edits** are optimistic with rollback (`session.ts:406-442`); one profile write in flight at a time (`claimProfileWrite`, `session.ts:384-404`).
 
-Browser-only machinery that a native client does **not** need: the `localStorage` key `gelabber:auth-generation` fence and `navigator.locks` lock `gelabber:auth-cookies` (`client.ts:103-220`) coordinate tabs sharing one cookie jar. A native client should still serialise auth-changing requests (`/auth/session`, login, register, verify-email, password-reset/confirm, `/auth/password`, logout, logout-all) and discard responses of a request started under a previous identity.
+Browser-only machinery that a native client does **not** need: the `localStorage` key `gelabber:auth-generation` fence and `navigator.locks` lock `gelabber:auth-cookies` (`client.ts:103-220`) coordinate tabs sharing one cookie jar. A native client should still serialise auth-changing requests (`/auth/session`, login, register, verify-email, password-reset/confirm, `/auth/password`, logout) and discard responses of a request started under a previous identity.
 
 ### 2.2 Auth endpoints
 
@@ -262,7 +262,6 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 | `POST /api/auth/register` | `session.ts:280` | `{email, password, name}` all strings, default `""` (`auth/mod.rs:79-87`); optional `locale` (`"de"` \| `"en"`); optional `invitation` (beta invitation code) and `server_invite` (a server invite code, e.g. from an `/invite/{code}` redirect), both ignored while registration is `open`. In `invitation` mode a valid beta invitation is used up by the new account (with mail on: only by a new or taken-over pending registration, never by a confirmed address); a server invite admits without being used up, and joining still takes `POST /api/invites/{code}/join`. Without `locale` the `Accept-Language` header decides (first range by `q` whose primary subtag is `de` or `en`; only other languages → `en`), without a usable header `de` (clients older than v0.10). Taking over a pending registration (mail on) overwrites its `locale` like its name and password; a confirmed account keeps its own | no mail: `201 SessionResponse` + both cookies. Mail on: `202 {"user":null,"csrf_token":…,"verification_sent":true}`, session cookie cleared, CSRF rotated — identical answer whether the address existed or not | `422` fields `email` required/too_long/invalid, `name` required/too_long/invalid, `password` required/too_short/too_long, `locale` invalid (present but not `de`/`en`); `403 invitation_required` (invitation mode, no code); `410 invitation_invalid` (unknown, used, revoked, expired or for another address; a server invite that is expired, used up or of a blocked server) — both after the `422` checks and before any account lookup; `409 email_taken` (no mail only); `403 insecure_transport`; `429` |
 | `POST /api/auth/login` | `session.ts:268` | `{email, password}` | `200 SessionResponse` + cookies | `422` email codes / `password: required`; `401 invalid_credentials` (also for unknown e-mail and for password > 128 chars); `403 account_disabled` (v0.10: an operator disabled the account; only after the correct password, before `email_unverified`, no mail is sent); `403 email_unverified` (mail on, after correct password; a new link is mailed); `429` (`login_blocked` or `auth` bucket); `403 insecure_transport` |
 | `POST /api/auth/logout` | `session.ts:335` | none | `200 {"csrf_token": string}`; clears session cookie, rotates CSRF. Works without a session. | `403 csrf_invalid` |
-| `POST /api/auth/logout-all` | `session.ts:323` | none | `200 {"csrf_token"}`; every session of the account deleted, sockets closed | `401` without session |
 | `POST /api/auth/password` | `session.ts:362` | `{current_password, password}`; v0.10: an account without a password (§2.3) sets its first one with `{password}` alone, and any `current_password` is ignored | `200 SessionResponse` + new cookies | `422 current_password: required\|wrong` (only for an account that has a password), `password` register rules; `401`; `429`; `403 insecure_transport`; `403 reauth_required` (v0.10: no password yet and the session was signed in 10 minutes ago or more, `REAUTH_WINDOW`) |
 | `POST /api/auth/verify-email` | `session.ts:291` (route `/verify-email#token=<64hex>`, token parsed by `/(?:^#\|&)token=([0-9a-f]{64})(?:&\|$)/i` and lower-cased, `auth/mail.ts:27-33`) | `{token, password}` | `200 SessionResponse` + cookies | checked in this order (`auth/mod.rs:447-480`): `403 insecure_transport`; `410 token_invalid` (unknown/used/expired token — checked **before** the password); `422 password: required`; `429` (login lockout of the account for this IP, or its ceiling); `422 password: wrong` (> 128 chars also `wrong`); `410` again if the token was replaced meanwhile; `403 account_disabled` (v0.10: the address is confirmed and the token used, but nobody is signed in) |
 | `POST /api/auth/verify-email/resend` (v0.13) | `session.ts` `requestConfirmationMail` (login page help, see below) | `{email}` | `202 {}` always (unknown or confirmed address too); a new confirmation link is mailed only to an account that is unconfirmed and not disabled, from the address's confirmation budget (5 mails/h, shared with register and login). The link still needs the account's password (`verify-email`). Nobody is signed in | `404 not_found` when instance has no mail (checked first); `422 email …`; `429` auth bucket. **No** transport check. |
@@ -277,7 +276,7 @@ Validation constants (`auth/validate.rs`; web mirror `web/src/auth/rules.ts:8-16
 | password | 8..=128 Unicode scalar values (not trimmed) |
 | name (user) | trimmed, 1..=64 chars, no control chars |
 
-`transport_allowed` (`auth/mod.rs:543-552`): routes register, login, password, verify-email, password-reset/confirm answer `403 insecure_transport` when **both** `API_COOKIE_SECURE` and `API_ALLOW_PLAIN_HTTP` are false **and** the request has a `Host` header that is not loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`, any port, case-insensitive; `cookies.rs:26-41`). No `Host` header → allowed. The check runs **before** body validation (an empty login on a LAN IP answers 403, not 422). `logout`, `logout-all`, `session`, `mail`, `password-reset` (request) and `verify-email/resend` (v0.13) have no transport check.
+`transport_allowed` (`auth/mod.rs:543-552`): routes register, login, password, verify-email, password-reset/confirm answer `403 insecure_transport` when **both** `API_COOKIE_SECURE` and `API_ALLOW_PLAIN_HTTP` are false **and** the request has a `Host` header that is not loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`, any port, case-insensitive; `cookies.rs:26-41`). No `Host` header → allowed. The check runs **before** body validation (an empty login on a LAN IP answers 403, not 422). `logout`, `session`, `mail`, `password-reset` (request) and `verify-email/resend` (v0.13) have no transport check.
 
 Check order in `login` (`auth/mod.rs:273-320`): transport → `422` (email rules, `password: required`) → `429` login lockout for the address → password > 128 chars = `401 invalid_credentials` (counts as a failure) → Argon2 verify (unknown address runs against a dummy hash; failure counts) → `403 account_disabled` (v0.10) → `403 email_unverified` (mail on only; mails a new link if within 5/h) → `200`. In `register`: transport → `422` → `403 invitation_required` / `410 invitation_invalid` (v0.10, invitation mode only) → (no mail) insert → `409 email_taken` or `201`. Every sign-in ends in `signed_in`, which refuses a disabled account with `403 account_disabled`; a disabled account's sessions are deleted, so its old cookie answers like no session (`user: null`, `401`). A previous session cookie the request carried is revoked on every sign-in (`signed_in`, `auth/mod.rs:325-351`).
 
@@ -332,7 +331,7 @@ Every session records the device it was issued to, parsed from the `User-Agent` 
 |---|---|---|---|
 | `GET /api/auth/sessions` | — | `200 {"sessions": DeviceSession[]}`: live sessions (`expires_at > now`) of the account, the caller's own first, then `last_used_at` DESC, `id`; at most 50 | `401` |
 | `DELETE /api/auth/sessions/{id}` | another session (v0.15, GEL-139): `{current_password}`; the caller's own: nothing (CSRF) | another session of the account: `204`; its sockets close and its media tickets end, its push subscriptions go with it. The caller's own session: the same as `POST /api/auth/logout`, `200 {"csrf_token"}` with the session cookie cleared and CSRF rotated | `401`; `403 csrf_invalid`; `404 not_found` for an unknown or expired id, another account's session, or an id that is not a UUID (checked before the password); another session (v0.15): `422 current_password: required\|wrong` (no body at all counts as empty, as an app of v0.14 sends it), `403 reauth_required` for an account without a password and a sign-in older than 10 minutes, `429` (`login_session` bucket) |
-| `POST /api/auth/sessions/revoke-others` (v0.15, GEL-139) | `{current_password}` (CSRF); an account without a password sends `{}` | `204`, also with no other session: every session of the account but the caller's ends, as above; the caller stays signed in. A v0.14 server has no such route (`405`); the app of v0.15 then signs out each other session of the list with `DELETE` (remove in v0.16) | `401`; `403 csrf_invalid`; `422 current_password: required\|wrong`; `403 reauth_required` (account without a password, sign-in older than 10 minutes); `429` (`login_session` bucket) |
+| `POST /api/auth/sessions/revoke-others` (v0.15, GEL-139) | `{current_password}` (CSRF); an account without a password sends `{}` | `204`, also with no other session: every session of the account but the caller's ends, as above; the caller stays signed in | `401`; `403 csrf_invalid`; `422 current_password: required\|wrong`; `403 reauth_required` (account without a password, sign-in older than 10 minutes); `429` (`login_session` bucket) |
 
 ---
 
@@ -598,12 +597,13 @@ Member list itself comes only inside `ServerDetail.members`; live changes arrive
 
 Code: 12 chars from `abcdefghjkmnpqrstuvwxyz23456789` (`backend/shared/src/ticket.rs:8-9`); input is trimmed and lower-cased before lookup; anything else → `404`. Shareable link the web shows: `${window.location.origin}/invite/${code}` (`servers/api.ts:113-115`); a native client should build `<instance origin>/invite/<code>` and accept such links (path segment after `/invite/`).
 
-`Invite`: `{code, server_id, created_by: uuid, created_at, expires_at: nullable ts, max_uses: nullable int, uses: int}`.
+`Invite`: `{code, server_id, created_by: uuid, created_at, expires_at: nullable ts, max_uses: nullable int, uses: int, creator_name: string, creator_avatar_url: nullable string}`. The two creator fields are sent from v0.16 (GEL-193); the creator's name comes from the account, so one who left the server is still named.
 `InvitePreview`: `{code, server: {id, name, icon_url: nullable, member_count: int}, expires_at: nullable ts, member: bool}`.
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
 | `GET /api/servers/{id}/invites` | `listInvites` (79) | — | `200 Invite[]` — only usable ones (not expired, uses < max), newest first | `manage_server` |
+| `GET /api/servers/{id}/invites/mine` | `listOwnInvites` | — | `200 Invite[]` — the caller's own usable ones in this server, newest first (from v0.16; the invite dialog shows one again instead of making another) | any member; `404` for others |
 | `POST /api/servers/{id}/invites` | `createInvite` (82) | `{max_uses?: 1..=10000, expires_in_hours?: 1..=8760}`; absent = unlimited / never | `201 Invite` | any member; `422 max_uses: invalid`, `expires_in_hours: invalid` |
 | `DELETE /api/invites/{code}` | `revokeInvite` (85) | — | `204` | creator, else `manage_server` |
 | `GET /api/invites/{code}` | `previewInvite` (88) | — (needs session) | `200 InvitePreview` | `401` (anonymous → web sends to login with redirect back), `403 banned`, `410 invite_invalid` (only for non-members), `404` |
@@ -782,7 +782,7 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 
 `Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif` are omitted when false. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
 
-`LinkPreview` (`previews/mod.rs:69-91`): `{url: string, title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height}, youtube_id?: 11 chars}`. Web keeps only http(s) `url`, images under `/api/previews/` with positive size, and ids matching `^[A-Za-z0-9_-]{11}$` (`messages/types.ts:145-174`).
+`LinkPreview` (`previews/mod.rs`): `{url: string, kind?: "image"|"video"|"audio", title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height, animated?: true}, youtube_id?: 11 chars}`. `kind` absent = a page card (every preview before v0.16; a kind a client does not know reads as a page). `"image"`: a link straight at a picture, with `image` only (no text), `animated` when it has more than one frame. `"video"`/`"audio"`: a link straight at a media file, with `title` = its file name and nothing else; the client loads it from the link's host only after a click (GEL-159). Web keeps only http(s) `url`, images under `/api/previews/` with positive size, ids matching `^[A-Za-z0-9_-]{11}$`, and drops an `"image"` preview without such an image (`messages/types.ts`, `asPreviewList`).
 
 `MessagePage` (`messages/mod.rs:110-114`): `{messages: Message[] (oldest → newest), has_more: bool}`. The web adds a client-only `older` cursor (`messages/pages.ts:153-157`); the server never sends it.
 
@@ -803,7 +803,8 @@ Wire-shape caveat: live events re-encoded through Redis Lua cjson may turn `[]` 
 - `before`: rows `(created_at, id) < bound` ordered DESC, then reversed; `has_more` = more older rows.
 - `after`: rows `> bound` ASC; `has_more` = more newer rows.
 - Response always oldest → newest. Attachments, replies and previews are filled in.
-- `404` for voice channels, unknown channel, non-member.
+- `404` for an unknown channel or a non-member.
+- A voice channel has a chat of its own (v0.16, GEL-211): every route of this section, of search (`scope: channel`), reactions, attachments, read state (§7) and notification settings (§8) takes a voice channel's id as it takes a text channel's, with the same permissions (`send_messages`, `send_files`, `manage_messages`, `mention_everyone`) and for the members who may see the channel. Joining the call is not needed. A server before v0.16 answers `404` for a voice channel on all of them.
 
 Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): first page `?limit=50`; older pages `?before={oldest.created_at}|{oldest.id}&limit=50` while `has_more`. **Encode query values** (`URLSearchParams`): the cursor contains `:`/`|` and, for context cursors, `+` which must become `%2B`.
 
@@ -835,7 +836,7 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 
 | Key | Type |
 |---|---|
-| `channel_id` | uuid (text channel or DM) |
+| `channel_id` | uuid (text channel, DM, or with `voice=1` a voice channel) |
 | `server_id` | nullable uuid (null for DMs) |
 | `read_message_id` | nullable uuid |
 | `read_at` | nullable ts |
@@ -850,8 +851,8 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 
 | Method & path | Web fn | Request | Success | Notes |
 |---|---|---|---|---|
-| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM | |
-| `PUT /api/channels/{id}/read` | `markChannelRead` / `markRead` | `{}` (to newest since joining) or `{message_id}`; JSON body required | `200 ReadState` | position only moves forward; `404` message not in channel / voice channel |
+| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM, and for every voice channel (its chat, v0.16, GEL-211) | The desktop app asks with `?voice=1`: without it a request with `User-Agent: Gelabber-Desktop/…` gets no voice channel rows, so a v0.15 app does not count a chat it cannot show (until v0.17). Every other client gets them without asking. The v0.16 app offers a voice channel's chat only where the list holds a row for it: a v0.15 server ignores the query and lists none, and the app then shows the stage alone (until v0.17) |
+| `PUT /api/channels/{id}/read` | `markChannelRead` / `markRead` | `{}` (to newest since joining) or `{message_id}`; JSON body required | `200 ReadState` | position only moves forward; `404` message not in channel |
 | `PUT /api/servers/{id}/read` | `markServerRead` | no body | `200 ReadState[]` (only rows that moved) | `read_bulk` limit |
 | `PUT /api/messages/read-all` | `markAllRead` | `{scope: "all" \| "dms"}` (default `all`) | `200 ReadState[]` (moved rows) | `read_bulk` limit |
 
@@ -869,7 +870,7 @@ Moves are pushed to the account's other sockets as a `read` user frame (gateway 
 |---|---|---|---|
 | `GET /api/notification-settings` | — | `200 Setting[]` | 401 |
 | `PUT /api/servers/{id}/notification-settings` | `{level: Level\|null, muted: bool, mute_minutes?: 1..=527040, voice?: bool}` | `200 Setting` | `404` non-member; `422 mute_minutes: invalid` (given while `muted` false, or out of range) |
-| `PUT /api/channels/{id}/notification-settings` | same without `voice`; `{id}` = text channel or DM | `200 Setting` | `404` voice/foreign; `422 voice: invalid` for `voice: true` |
+| `PUT /api/channels/{id}/notification-settings` | same without `voice`; `{id}` = text channel, DM, or a voice channel for its chat (v0.16, GEL-211) | `200 Setting` | `404` foreign (before v0.16 also a voice channel); `422 voice: invalid` for `voice: true` |
 
 `level: null` + `muted: false` deletes the row (inherit), unless `voice` is on. An absent `voice` leaves the stored value as it is, so a client that does not know it never turns it off. `muted_until` = server `now() + mute_minutes`; absent `mute_minutes` with `muted: true` = until turned back on. Other sockets receive an `ns` frame and refetch.
 
@@ -931,7 +932,7 @@ All of them are omitted when unknown: pictures from before #574 get them from th
 
 ## 10. Link preview images (`previews/mod.rs:155-158, 704-745`)
 
-`GET /api/previews/{id}/{file}`: any signed-in user; `200` image (PNG/JPEG/WebP sniffed), `Cache-Control: private, max-age=31536000, immutable`, `nosniff`; `404` when the preview is gone. Previews are created asynchronously after send/edit (rate 10 messages/min per user, 60 per server) and arrive as a message edit event; there is no REST route to request one. Links to the instance's own host get none.
+`GET /api/previews/{id}/{file}`: any signed-in user; `200` image (PNG/JPEG/WebP/GIF sniffed; a direct link's GIF is stored whole), `Cache-Control: private, max-age=31536000, immutable`, `nosniff`; `404` when the preview is gone. Previews are created asynchronously after send/edit (rate 10 messages/min per user, 60 per server) and arrive as a message edit event; there is no REST route to request one. Links to the instance's own host get none.
 
 ---
 
@@ -990,9 +991,9 @@ Everything below works with today's backend; no bearer auth exists yet (planned 
 | 2 | Keep a cookie jar (reqwest `cookie_store`, persisted to disk to survive restarts) for `gelabber_session` and `gelabber_csrf`. Respect `Secure`: with `API_COOKIE_SECURE=true` the cookies are only sent over https. | §1.3 |
 | 3 | First call `GET /api/auth/session`; store `csrf_token` in memory; the jar keeps the matching cookie. | `auth/mod.rs:555-575` |
 | 4 | Send `X-CSRF-Token: <token>` on every `POST/PUT/PATCH/DELETE` under `/api` — login and register included. The header must equal the `gelabber_csrf` cookie the jar sends. | `csrf.rs:40-59` |
-| 5 | After any response body with `csrf_token` (session, login, register, logout, logout-all, password, verify-email, password-reset/confirm), replace the stored token; the response's `Set-Cookie` replaces the cookie. | rotation, `auth/mod.rs:325-379` |
+| 5 | After any response body with `csrf_token` (session, login, register, logout, password, verify-email, password-reset/confirm), replace the stored token; the response's `Set-Cookie` replaces the cookie. | rotation, `auth/mod.rs:325-379` |
 | 6 | On `403 csrf_invalid` for a mutation: `GET /api/auth/session`, adopt token, retry once (abort if the returned user id differs from the one that started the mutation). | `client.ts:498-563` |
-| 7 | Send `Content-Type: application/json` for every JSON body, including empty `{}` bodies (e.g. `PUT /api/channels/{id}/read`). Routes without a body extractor (`logout`, `logout-all`, `leave`, `join`, `media-ticket`, `servers/{id}/read`, deletes) accept an empty body. | `json.rs:28-38` |
+| 7 | Send `Content-Type: application/json` for every JSON body, including empty `{}` bodies (e.g. `PUT /api/channels/{id}/read`). Routes without a body extractor (`logout`, `leave`, `join`, `media-ticket`, `servers/{id}/read`, deletes) accept an empty body. | `json.rs:28-38` |
 | 8 | Sign-in over plain HTTP to a non-loopback host fails with `403 insecure_transport` unless the server sets `API_ALLOW_PLAIN_HTTP=true` (or runs TLS with `API_COOKIE_SECURE=true`). `http://localhost`/`127.0.0.1` always works. | `auth/mod.rs:540-551`, `deploy/README.md:20` |
 | 9 | Do not send `Sec-Fetch-Site: cross-site` and do not send `X-Forwarded-For`. | `csrf.rs:41-47`, `limits.rs:500-508` |
 | 10 | Treat any `401 unauthenticated` as signed out (clear user caches, show login). | `client.ts:478-484` |
@@ -1045,7 +1046,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/auth/session | yes | 2 |
 | GET | /api/auth/mail | yes | 2 |
 | GET | /api/auth/registration | yes (v0.10) | 2 |
-| POST | /api/auth/register, /login, /logout, /logout-all, /password, /verify-email, /password-reset, /password-reset/confirm | yes | 2 |
+| POST | /api/auth/register, /login, /logout, /password, /verify-email, /password-reset, /password-reset/confirm | yes | 2 |
 | GET, PATCH | /api/me | PATCH only | 3 |
 | GET | /api/users/{id} | yes | 3 |
 | PUT | /api/me/avatar, /api/me/banner | yes | 3 |
@@ -1061,6 +1062,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/servers/{id}/channels | yes | 4 |
 | PATCH, DELETE | /api/channels/{id} | yes | 4 |
 | GET, POST | /api/servers/{id}/invites | yes | 4.4 |
+| GET | /api/servers/{id}/invites/mine | yes | 4.4 |
 | GET, DELETE | /api/invites/{code} | yes | 4.4 |
 | POST | /api/invites/{code}/join | yes | 4.4 |
 | POST | /api/servers/{id}/kick, /api/servers/{id}/ban | yes | 4.3 |

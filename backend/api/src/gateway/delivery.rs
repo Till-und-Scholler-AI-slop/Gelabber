@@ -1,4 +1,8 @@
 //! Transactional message/discovery outbox, serialized per channel.
+//!
+//! HTTP success means the database committed: a Redis failure keeps the
+//! outbox row for the next poll and never reverts the write. A DM discovery
+//! event carries no profile or message; the client fetches those over REST.
 use super::{EventDraft, EventKind, Gateway};
 use crate::{AppState, Worker, error::ApiError};
 use serde_json::Value;

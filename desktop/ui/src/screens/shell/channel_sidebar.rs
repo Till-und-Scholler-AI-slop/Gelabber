@@ -13,6 +13,7 @@ use super::row_menu::{self, Owner};
 use super::state;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::voice::session;
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{Popover, hairline_h, mention_badge};
@@ -171,6 +172,7 @@ pub fn show(
             muted,
             can_manage,
             can_settings,
+            detail.server.role == gelabber_client::Role::Owner,
         );
     }
 
@@ -227,6 +229,19 @@ pub fn show(
     }
     let content_h: f32 = rows.iter().map(Row::slot).sum::<f32>() + 12.0;
     let now = chrono::Utc::now();
+    // The channels with a conversation: the text channels, and the voice
+    // channels whose chat the server has (GEL-211).
+    let chats: std::collections::HashSet<Uuid> = app.client.with_state(|s| {
+        rows.iter()
+            .filter_map(|row| match row {
+                Row::Channel(ch) if has_chat(s, ch) => Some(ch.id),
+                _ => None,
+            })
+            .collect()
+    });
+    // Who may join gets into a voice channel from its row (GEL-167).
+    let can_join = session::can_join(app, server);
+    let own_voice = session::own_seat(app, server).map(|(c, _, _)| c);
     // One Tab stop for the list; the rows that take focus, in order.
     let mut nav = Vec::new();
     let mut nav_of = vec![None; rows.len()];
@@ -234,10 +249,14 @@ pub fn show(
         let items = match row {
             Row::Channel(ch) => {
                 let mut items = vec![Id::unique(("channel-row", ch.id))];
+                let join = joinable(ch, can_join, own_voice);
+                if join {
+                    items.push(Id::unique(("join-channel", ch.id)));
+                }
                 if can_manage {
                     items.push(Id::unique(("edit-channel", ch.id)));
                 }
-                if can_manage || ch.kind == ChannelKind::Text {
+                if can_manage || chats.contains(&ch.id) || join {
                     items.push(Id::unique(("channel-more", ch.id)));
                 }
                 items
@@ -258,11 +277,13 @@ pub fn show(
         _ => None,
     });
     let roved = common::rove(ui, Id::unique(("channel-list", server)), &nav, preferred);
-    // Members have a text channel's menu ("…") as its action.
-    let any_text = rows
+    // Members have the menu ("…") of a channel with a conversation as its
+    // action (its notifications), and that of a voice channel they may
+    // join.
+    let any_join = rows
         .iter()
-        .any(|row| matches!(row, Row::Channel(ch) if ch.kind == ChannelKind::Text));
-    let hint = if can_manage || any_text {
+        .any(|row| matches!(row, Row::Channel(ch) if joinable(ch, can_join, own_voice)));
+    let hint = if can_manage || !chats.is_empty() || any_join {
         common::row_hint_text()
     } else {
         common::list_hint_text()
@@ -326,7 +347,7 @@ pub fn show(
                     Row::Channel(ch) => {
                         let row_rect = Rect::from_min_size(slot.min, Vec2::new(slot.width(), 34.0));
                         let draft = drafts.contains(&ch.id)
-                            && ch.kind == ChannelKind::Text
+                            && chats.contains(&ch.id)
                             && channel != Some(ch.id);
                         channel_row(
                             ui,
@@ -337,6 +358,7 @@ pub fn show(
                             ch,
                             channel == Some(ch.id),
                             can_manage,
+                            joinable(ch, can_join, own_voice),
                             now,
                             draft,
                             keys,
@@ -535,6 +557,77 @@ fn category_row(
     let _ = (app, theme);
 }
 
+/// Whether the channel has a conversation: a text channel, or a voice
+/// channel whose chat the server has.
+fn has_chat(state: &gelabber_client::State, ch: &Channel) -> bool {
+    ch.kind == ChannelKind::Text || state.has_voice_chat(ch.id)
+}
+
+/// Whether `ch`'s row offers to join it: a voice channel, for who may join
+/// (`can_join`), unless the own call (`own`) runs in it already.
+fn joinable(ch: &Channel, can_join: bool, own: Option<Uuid>) -> bool {
+    ch.kind == ChannelKind::Voice && can_join && own != Some(ch.id)
+}
+
+/// [`joinable`] for the menu of `ch`'s row.
+pub(super) fn offers_join(app: &AppCtx, server: Uuid, ch: &Channel) -> bool {
+    joinable(
+        ch,
+        session::can_join(app, server),
+        session::own_seat(app, server).map(|(c, _, _)| c),
+    )
+}
+
+/// The link of `channel`'s row.
+fn row_link_id(channel: Uuid) -> Id {
+    Id::unique(("channel-row", channel))
+}
+
+/// Hands the focus from one of the row's actions to its link: after a
+/// join the actions can be gone, and a widget not drawn loses the focus.
+pub(super) fn focus_link_from_actions(ctx: &egui::Context, channel: Uuid) {
+    let actions =
+        ["join-channel", "edit-channel", "channel-more"].map(|a| Id::unique((a, channel)));
+    if ctx
+        .memory(|m| m.focused())
+        .is_some_and(|id| actions.contains(&id))
+    {
+        ctx.memory_mut(|m| m.request_focus(row_link_id(channel)));
+    }
+}
+
+/// What a channel row could show after its name.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Marks {
+    mention: bool,
+    live: bool,
+    draft: bool,
+    lock: bool,
+}
+
+/// `trailingMarks` (channelRowMarks.ts): two marks at most, in this order
+/// (design review F25, GEL-512). The unread "@" and the Live say what
+/// happens now, a draft is the user's own, the lock never changes.
+fn trailing_marks(has: Marks) -> Marks {
+    let mut room = 2;
+    let mut take = |wanted: bool| {
+        let shown = wanted && room > 0;
+        if shown {
+            room -= 1;
+        }
+        shown
+    };
+    let mention = take(has.mention);
+    let live = take(has.live);
+    let draft = take(has.draft);
+    Marks {
+        mention,
+        live,
+        draft,
+        lock: take(has.lock),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn channel_row(
     ui: &mut Ui,
@@ -545,18 +638,24 @@ fn channel_row(
     ch: &Channel,
     active: bool,
     can_manage: bool,
+    // The row offers to join its voice channel: a double click, the first
+    // of its actions and its menu.
+    join: bool,
     now: chrono::DateTime<chrono::Utc>,
     draft: bool,
     keys: RowKeys,
 ) {
     let c = theme.c;
-    let link_id = Id::unique(("channel-row", ch.id));
+    let link_id = row_link_id(ch.id);
     let stop = keys.stop == Some(0) || ui.memory(|m| m.has_focus(link_id));
     let response = common::click_stop(ui, row, link_id, stop);
     let voice = ch.kind == ChannelKind::Voice;
-    // Its menu: a text channel's notifications for everyone, editing and
-    // deleting for those who manage channels.
-    let has_menu = can_manage || !voice;
+    // A voice channel's row shows what is unread in its chat (GEL-211).
+    let chat = app.client.with_state(|s| has_chat(s, ch));
+    // Its menu: joining a voice channel for those who may, the
+    // notifications of its conversation for everyone, editing and deleting
+    // for those who manage channels.
+    let has_menu = can_manage || chat || join;
     if has_menu && (response.secondary_clicked() || row_menu::menu_key(ui, &response)) {
         row_menu::open(
             ui.ctx(),
@@ -566,7 +665,7 @@ fn channel_row(
         );
     }
     let menu_open = row_menu::is_open_for(ui.ctx(), ch.id);
-    let own = crate::screens::voice::session::own_seat(app, server).map(|(c, _, _)| c);
+    let own = session::own_seat(app, server).map(|(c, _, _)| c);
     let (badge, muted, in_voice, live) = app.client.with_state(|s| {
         let read = s.read.get(&ch.id);
         (
@@ -602,12 +701,12 @@ fn channel_row(
     } else {
         color
     };
-    let unread = !voice && (badge.count > 0 || badge.dot);
+    let unread = chat && (badge.count > 0 || badge.dot);
     response.widget_info(|| {
-        let name = if voice {
-            ch.name.clone()
-        } else {
+        let name = if chat {
             common::with_unread(&ch.name, badge)
+        } else {
+            ch.name.clone()
         };
         egui::WidgetInfo::labeled(egui::Role::Link, true, name)
     });
@@ -624,12 +723,17 @@ fn channel_row(
     );
     let name_left = row.left() + 10.0 + 17.0 + 10.0;
     let mut name_right = row.right() - 3.0 - 10.0;
-    // The "@" of an unread mention (a server channel counts nothing else)
-    // or the LIVE chip sit at the end of the link.
-    if badge.count > 0 && !voice {
-        let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
-        name_right = r.left() - 10.0;
-    } else if live && voice {
+    // Two marks at most after the name (design review F25): the others are
+    // only read out.
+    let marks = trailing_marks(Marks {
+        mention: badge.count > 0 && chat,
+        live: live && voice,
+        draft,
+        lock: ch.limited,
+    });
+    // The LIVE chip sits at the end of the link, the "@" of an unread
+    // mention (a server channel counts nothing else) before it.
+    if marks.live {
         let chip_style = text::TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
         let block = Block::single(ui, "LIVE", chip_style, c.on_live);
         let chip = Rect::from_min_max(
@@ -639,6 +743,10 @@ fn channel_row(
         painter.rect_filled(chip, corner(theme.radius.sm), c.live);
         paint_mid(&painter, &block, chip.left() + 5.0, chip.center().y);
         name_right = chip.left() - 10.0;
+    }
+    if marks.mention {
+        let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
+        name_right = r.left() - 10.0;
     }
     let style = if unread {
         text::BODY.weight(600.0)
@@ -650,18 +758,38 @@ fn channel_row(
     } else {
         fill
     };
-    let name_color = if muted && !voice {
+    let name_color = if name_dimmed(muted, chat, voice) {
         mix(under, color, 0.5)
     } else {
         color
     };
-    if ch.limited {
+    if marks.lock {
         // `.channel-row-lock`: after the draft, before the badge; the hover
         // actions lie over it while they show.
         let lock = super::access::lock(ui, &painter, link_id, name_right - 14.0, row.center().y);
         name_right = lock.left() - 10.0;
+    } else if ch.limited {
+        // Not drawn, still read out (`.sr-only`).
+        let mark = ui.interact(
+            Rect::from_center_size(pos2(name_right, row.center().y), Vec2::ZERO),
+            link_id.with("lock"),
+            egui::Sense::hover(),
+        );
+        crate::widgets::announce(
+            &mark,
+            egui::Role::Image,
+            gelabber_i18n::roles::limited_label(),
+        );
     }
-    if draft {
+    if draft && !marks.draft {
+        let mark = ui.interact(
+            Rect::from_center_size(pos2(name_right, row.center().y), Vec2::ZERO),
+            link_id.with("draft"),
+            egui::Sense::hover(),
+        );
+        crate::widgets::announce(&mark, egui::Role::Label, shell::channel_draft());
+    }
+    if marks.draft {
         // `.channel-row-draft`: the pencil titled "Entwurf" before the badge.
         let pencil = Rect::from_min_size(
             pos2(name_right - 13.0, row.center().y - 6.5),
@@ -683,9 +811,10 @@ fn channel_row(
     }
 
     // Hover (or focus) actions cover the name's end with the row's own fill:
-    // edit for those who manage channels, then "…" for the menu, which holds
-    // deleting. Out of sight they are not drawn at all, so neither screen
-    // readers nor Tab meet them; the link is the row's way in.
+    // joining a voice channel, edit for those who manage channels, then "…"
+    // for the menu, which holds deleting. Out of sight they are not drawn at
+    // all, so neither screen readers nor Tab meet them; the link is the
+    // row's way in.
     let shown = has_menu && (hovered || ui.rect_contains_pointer(row) || keys.within || menu_open);
     if shown {
         let label = if voice {
@@ -693,7 +822,7 @@ fn channel_row(
         } else {
             format!("#{}", ch.name)
         };
-        let count = if can_manage { 2.0 } else { 1.0 };
+        let count = (1 + usize::from(can_manage) + usize::from(join)) as f32;
         let actions = Rect::from_min_max(
             pos2(row.right() - 3.0 - 6.0 - 26.0 * count, row.top() + 4.0),
             pos2(row.right() - 3.0, row.top() + 30.0),
@@ -708,10 +837,40 @@ fn channel_row(
         let focused = ui.memory(|m| m.focused());
         let stop_at = |i: usize, id: Id| keys.stop == Some(i) || focused == Some(id);
         let mut x = actions.left() + 6.0;
+        // The actions after the link, counted for the roving Tab stop.
+        let mut index = 0;
+        if join {
+            let join_id = Id::unique(("join-channel", ch.id));
+            let button = Rect::from_min_size(pos2(x, actions.top()), Vec2::splat(26.0));
+            x += 26.0;
+            index += 1;
+            let button = shell_icon_button_stop(
+                ui,
+                button,
+                Icon::Phone,
+                14.0,
+                &shell::channel_join_label(&label),
+                join_id,
+                stop_at(index, join_id),
+            );
+            if row_menu::menu_key(ui, &button) {
+                row_menu::open(
+                    ui.ctx(),
+                    Owner::Channel(server, ch.clone()),
+                    row,
+                    Some(join_id),
+                );
+            } else if button.clicked() {
+                focus_link_from_actions(ui.ctx(), ch.id);
+                session::join_and_open(app, server, ch.id);
+                return;
+            }
+        }
         if can_manage {
             let edit_id = Id::unique(("edit-channel", ch.id));
             let edit = Rect::from_min_size(pos2(x, actions.top()), Vec2::splat(26.0));
             x += 26.0;
+            index += 1;
             let edit = shell_icon_button_stop(
                 ui,
                 edit,
@@ -719,7 +878,7 @@ fn channel_row(
                 14.0,
                 &shell::channel_edit_label(&label),
                 edit_id,
-                stop_at(1, edit_id),
+                stop_at(index, edit_id),
             );
             if row_menu::menu_key(ui, &edit) {
                 row_menu::open(
@@ -735,7 +894,7 @@ fn channel_row(
         }
         let more_id = Id::unique(("channel-more", ch.id));
         let more = Rect::from_min_size(pos2(x, actions.top()), Vec2::splat(26.0));
-        let index = if can_manage { 2 } else { 1 };
+        index += 1;
         let response = shell_icon_button_stop(
             ui,
             more,
@@ -755,8 +914,19 @@ fn channel_row(
             return;
         }
     }
+    // A click opens the page. A double click joins on top: its first click
+    // opened the page, and its second one goes to the page already open,
+    // which is no navigation (`Nav::navigate`).
     if response.clicked() {
+        // An unread voice row opens its chat with the page, as a toast of
+        // that chat does (design review F5); read, it opens the stage.
+        if voice && unread && !response.double_clicked() {
+            crate::screens::voice::chat::ask(ui.ctx(), ch.id);
+        }
         app.nav.navigate(&format!("/s/{server}/c/{}", ch.id));
+    }
+    if join && response.double_clicked() {
+        session::join(app, server, ch.id);
     }
 }
 
@@ -968,7 +1138,10 @@ fn server_menu(
     muted: bool,
     can_manage: bool,
     can_settings: bool,
+    owner: bool,
 ) {
+    /// The one red row.
+    const LEAVE: u8 = 5;
     let mut items: Vec<(Icon, &str, u8)> = vec![
         (Icon::Link, shell::server_menu_invite(), 0),
         (
@@ -986,6 +1159,9 @@ fn server_menu(
     } else {
         items.push((Icon::Users, shell::server_menu_members(), 4));
     }
+    if !owner {
+        items.push((Icon::ArrowRight, shell::server_menu_leave(), LEAVE));
+    }
     let width = anchor.width().max(208.0);
     let picked = Popover::new(("server-menu", server), anchor)
         .min_width(width)
@@ -993,7 +1169,7 @@ fn server_menu(
             let mut picked = None;
             ui.spacing_mut().item_spacing.y = 2.0;
             for (icon, label, action) in &items {
-                if menu_row(ui, *icon, label, width - 18.0).clicked() {
+                if menu_row(ui, *icon, label, width - 18.0, *action == LEAVE).clicked() {
                     picked = Some(*action);
                 }
             }
@@ -1022,6 +1198,9 @@ fn server_menu(
                 ),
                 2 => super::dialogs::open_channel(ui.ctx(), server, None, None),
                 3 => super::dialogs::open_category(ui.ctx(), server, None),
+                LEAVE => {
+                    super::overlays::ask(ui.ctx(), super::overlays::Question::leave(server, name))
+                }
                 _ => app.nav.navigate(&format!("/s/{server}/settings")),
             }
         }
@@ -1029,9 +1208,14 @@ fn server_menu(
 }
 
 /// `.shell-menu-item` of the server menu: min-height 36, padding 0 10,
-/// gap 10, radius 5, 16px icons.
-fn menu_row(ui: &mut Ui, icon: Icon, label: &str, width: f32) -> egui::Response {
+/// gap 10, radius 5, 16px icons; `danger` in red.
+fn menu_row(ui: &mut Ui, icon: Icon, label: &str, width: f32, danger: bool) -> egui::Response {
     let theme = Theme::of(ui.ctx());
+    let (icon_color, color) = if danger {
+        (theme.c.danger, theme.c.danger)
+    } else {
+        (theme.c.muted, theme.c.text)
+    };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if response.hovered() {
@@ -1043,9 +1227,9 @@ fn menu_row(ui: &mut Ui, icon: Icon, label: &str, width: f32) -> egui::Response 
         icon,
         pos2(rect.left() + 10.0, rect.center().y - 8.0),
         16.0,
-        theme.c.muted,
+        icon_color,
     );
-    let block = Block::single(ui, label, text::UI, theme.c.text);
+    let block = Block::single(ui, label, text::UI, color);
     paint_mid(ui.painter(), &block, rect.left() + 36.0, rect.center().y);
     response
 }
@@ -1171,10 +1355,65 @@ pub fn brand_named(ui: &Ui, rect: Rect, name: &str) {
     );
 }
 
+/// A muted channel's name is dimmed (`.is-muted`), but not a voice
+/// channel's: its mute is its chat's, and the room is no less there
+/// (design review F6).
+fn name_dimmed(muted: bool, chat: bool, voice: bool) -> bool {
+    muted && chat && !voice
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::testkit::click_role;
+
+    /// Design review F25 (GEL-512): two marks at most after the name, the
+    /// mention and the Live first, as channelRowMarks.test.ts.
+    #[test]
+    fn a_row_shows_two_marks_after_its_name_at_most() {
+        let all = Marks {
+            mention: true,
+            live: true,
+            draft: true,
+            lock: true,
+        };
+        assert_eq!(
+            trailing_marks(all),
+            Marks {
+                mention: true,
+                live: true,
+                ..Marks::default()
+            }
+        );
+        let quiet = Marks {
+            live: true,
+            draft: true,
+            lock: true,
+            ..Marks::default()
+        };
+        assert_eq!(
+            trailing_marks(quiet),
+            Marks {
+                live: true,
+                draft: true,
+                ..Marks::default()
+            }
+        );
+        let locked = Marks {
+            lock: true,
+            ..Marks::default()
+        };
+        assert_eq!(trailing_marks(locked), locked);
+    }
+
+    /// Design review F6: a muted text channel is dimmed, a muted voice
+    /// channel is not.
+    #[test]
+    fn a_muted_voice_channel_is_not_dimmed() {
+        assert!(name_dimmed(true, true, false));
+        assert!(!name_dimmed(true, true, true));
+        assert!(!name_dimmed(false, true, false));
+    }
 
     /// Wohnzimmer with `categories` as (n, name) and `channels` as
     /// (n, category n or 0 for none, name, kind).
@@ -1347,6 +1586,56 @@ mod tests {
         assert!(harness.query_by_label("Servereinstellungen").is_none());
     }
 
+    /// A member's server menu invites and ends with "Server verlassen",
+    /// which asks first, then leaves for "/" (web ChannelSidebar, GEL-193).
+    #[test]
+    fn the_server_menu_ends_with_leave_for_a_member() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{
+            FakeApi, HOME, click, launcher, member_workspace, wait_for, wait_for_label,
+            wait_for_path,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("server-menu-leave");
+        let api = FakeApi::start(true, |method, path, _| member_workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "allgemein");
+        click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+        wait_for_label(&mut harness, "Server verlassen");
+        // The header's button and the menu's first row.
+        assert_eq!(harness.query_all_by_label("Leute einladen").count(), 2);
+        click(&mut harness, "Server verlassen");
+        wait_for_label(&mut harness, "Server „Wohnzimmer“ verlassen?");
+        assert!(!api.saw(&format!("POST /servers/{HOME}/leave")));
+        click(&mut harness, "Verlassen");
+        let leave = format!("POST /servers/{HOME}/leave");
+        wait_for(&mut harness, "the leave", |_| api.saw(&leave));
+        wait_for_path(&mut harness, "/");
+    }
+
+    /// The owner cannot leave their server, so their menu has no
+    /// "Server verlassen".
+    #[test]
+    fn the_owner_has_no_leave_in_the_server_menu() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("server-menu-owner");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "allgemein");
+        click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+        wait_for_label(&mut harness, "Servereinstellungen");
+        assert!(harness.query_by_label("Server verlassen").is_none());
+        assert_eq!(harness.query_all_by_label("Leute einladen").count(), 2);
+    }
+
     /// A channel limited to roles shows a lock in its row and in the
     /// header, named "Nur für bestimmte Rollen"; others none.
     #[test]
@@ -1372,5 +1661,354 @@ mod tests {
         wait_for_label(&mut harness, "musik");
         harness.run_steps(4);
         assert_eq!(locks(&harness), 2);
+    }
+
+    /// Design review F25 (GEL-512): spiele, limited to roles, with an
+    /// unread mention and a draft, draws the "@" and the pencil after its
+    /// name; its lock is not drawn but still read out.
+    #[test]
+    fn a_row_draws_two_marks_and_reads_out_the_third() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, SPIELE, launcher, wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use egui_kittest::kittest::Queryable;
+
+        let _config = TempConfig::new("sidebar-two-marks");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                "channel_id": SPIELE, "server_id": HOME, "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "unread_count": 1, "mention_count": 1
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut h, "musik");
+        let spiele: Uuid = SPIELE.parse().expect("an id");
+        crate::screens::chat::restore_drafts(
+            &h.ctx.clone(),
+            std::iter::once((spiele, "Hallo".to_owned())).collect(),
+        );
+        h.run_steps(4);
+        // The pencil is drawn: its "Entwurf" has a size.
+        let draft = h.get_by_label("Entwurf").rect();
+        assert!(draft.width() > 0.0, "{draft:?}");
+        // The lock is read out, at no size.
+        let lock = h.get_by_label("Nur für bestimmte Rollen").rect();
+        assert_eq!(lock.width(), 0.0, "{lock:?}");
+    }
+
+    /// GEL-167: the ways into a voice channel from its row. The stand-in
+    /// workspace's voice channel is "Wohnzimmer", like its server.
+    mod join {
+        use egui::accesskit::Role;
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use gelabber_call::{CallState, CallStatus};
+        use uuid::Uuid;
+
+        use super::super::row_link_id;
+        use crate::Launcher;
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, focused_label, launcher, press_at,
+            wait_for_label, wait_for_path, wait_until_idle, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        const VOICE: &str = "00000000-0000-4000-8000-0000000000c2";
+        const JOIN: &str = "Wohnzimmer beitreten";
+        const MORE: &str = "Aktionen für Wohnzimmer";
+
+        fn id(text: &str) -> Uuid {
+            text.parse().expect("an id")
+        }
+
+        fn page(channel: &str) -> String {
+            format!("/s/{HOME}/c/{channel}")
+        }
+
+        /// The app on #allgemein, settled. Its call counts the joins and
+        /// starts none: signed in, a join would start the media engine,
+        /// which needs an audio device (`Call::count_joins_only`).
+        fn open(api: &FakeApi) -> Harness<'static, Launcher> {
+            let mut h = launcher(api, &page(ALLGEMEIN));
+            wait_for_label(&mut h, "musik");
+            wait_until_idle(&mut h);
+            call(&mut h).count_joins_only();
+            h
+        }
+
+        fn call(h: &mut Harness<'_, Launcher>) -> gelabber_call::Call {
+            h.state_mut().app().expect("the app").call().clone()
+        }
+
+        fn path(h: &mut Harness<'_, Launcher>) -> String {
+            h.state_mut().app().expect("the app").nav().route().path()
+        }
+
+        /// Where the voice channel's row lies.
+        fn row(h: &Harness<'_, Launcher>) -> egui::Rect {
+            h.ctx
+                .read_response(row_link_id(id(VOICE)))
+                .expect("the voice channel's row")
+                .rect
+        }
+
+        /// The pointer on the voice channel's row.
+        fn hover_row(h: &mut Harness<'_, Launcher>) {
+            let at = row(h).center();
+            h.hover_at(at);
+            h.run_steps(3);
+        }
+
+        /// [`workspace`] as a member with `permissions` sees it.
+        fn as_member(
+            permissions: &'static [&'static str],
+        ) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
+            move |method, path, _| {
+                let mut reply = workspace(method, path)?;
+                let member = |server: &mut serde_json::Value| {
+                    server["role"] = "member".into();
+                    server["permissions"] = permissions.into();
+                };
+                if path.starts_with("/servers") {
+                    match &mut reply.body {
+                        serde_json::Value::Array(servers) => servers.iter_mut().for_each(member),
+                        server => member(server),
+                    }
+                }
+                Some(reply)
+            }
+        }
+
+        /// `inner` on a server that has the voice channel's chat (GEL-211):
+        /// its unread list holds a row for it.
+        fn with_chat(
+            inner: impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static,
+        ) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
+            move |method, path, body| match (method, path) {
+                ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                    "channel_id": VOICE, "server_id": HOME, "read_message_id": null,
+                    "read_at": null, "read_order": null,
+                    "membership_at": "2026-01-01T00:00:00Z", "latest_order": 0,
+                    "unread_count": 0, "mention_count": 0
+                }]))),
+                _ => inner(method, path, body),
+            }
+        }
+
+        #[test]
+        fn a_single_click_only_opens_the_page() {
+            let _config = TempConfig::new("sidebar-join-single");
+            let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+            let mut h = open(&api);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            wait_for_path(&mut h, &page(VOICE));
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
+        }
+
+        #[test]
+        fn a_double_click_joins_and_opens_the_page_once() {
+            let _config = TempConfig::new("sidebar-join-double");
+            let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+            let mut h = open(&api);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            wait_for_path(&mut h, &page(VOICE));
+            let call = call(&mut h);
+            assert_eq!(call.join_attempts(), 1);
+            assert_eq!(call.last_join(), Some((id(HOME), id(VOICE), false)));
+            // One step back is where the double click started: its second
+            // click opened nothing again.
+            assert!(h.state_mut().app().expect("the app").back());
+            assert_eq!(path(&mut h), page(ALLGEMEIN));
+        }
+
+        #[test]
+        fn the_row_shows_its_join_button_under_the_pointer() {
+            let _config = TempConfig::new("sidebar-join-hover");
+            let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+            let mut h = open(&api);
+            assert!(h.query_by_label(JOIN).is_none(), "out of sight at rest");
+            hover_row(&mut h);
+            // The first of the row's actions, before edit and "…".
+            let left = |label: &str| h.get_by_label(label).rect().left();
+            assert!(left(JOIN) < left("Wohnzimmer bearbeiten"));
+            assert!(left("Wohnzimmer bearbeiten") < left(MORE));
+            h.get_by_role_and_label(Role::Button, JOIN);
+
+            click(&mut h, JOIN);
+            wait_for_path(&mut h, &page(VOICE));
+            let call = call(&mut h);
+            assert_eq!(call.join_attempts(), 1);
+            assert_eq!(call.last_join(), Some((id(HOME), id(VOICE), false)));
+        }
+
+        #[test]
+        fn the_keyboard_reaches_the_join_button_in_the_row() {
+            let _config = TempConfig::new("sidebar-join-keys");
+            let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+            let mut h = open(&api);
+            assert!(h.query_by_label(JOIN).is_none(), "out of sight at rest");
+            // Focus in the row (↑ and ↓ bring it there) shows its actions.
+            h.ctx
+                .memory_mut(|m| m.request_focus(row_link_id(id(VOICE))));
+            h.run_steps(3);
+            assert_eq!(focused_label(&h).as_deref(), Some("Wohnzimmer"));
+            h.get_by_label(JOIN);
+            h.key_press(egui::Key::ArrowRight);
+            h.run_steps(3);
+            assert_eq!(focused_label(&h).as_deref(), Some(JOIN));
+            h.key_press(egui::Key::Enter);
+            wait_for_path(&mut h, &page(VOICE));
+            assert_eq!(call(&mut h).join_attempts(), 1);
+            // The row's link has the focus, not a button that can go.
+            h.run_steps(3);
+            assert_eq!(focused_label(&h).as_deref(), Some("Wohnzimmer"));
+        }
+
+        #[test]
+        fn the_menu_of_a_voice_channel_starts_with_the_join() {
+            let _config = TempConfig::new("sidebar-join-menu");
+            let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+            let mut h = open(&api);
+            hover_row(&mut h);
+            click(&mut h, MORE);
+            wait_for_label(&mut h, "Kanal bearbeiten");
+            let top = |label: &str| h.get_by_role_and_label(Role::MenuItem, label).rect().top();
+            assert!(top("Beitreten") < top("Kanal bearbeiten"));
+            assert!(top("Kanal bearbeiten") < top("Kanal löschen"));
+
+            click_role(&mut h, Role::MenuItem, "Beitreten");
+            wait_for_path(&mut h, &page(VOICE));
+            assert_eq!(call(&mut h).join_attempts(), 1);
+            wait_until_idle(&mut h);
+            assert!(h.query_by_label("Kanal bearbeiten").is_none(), "closed");
+        }
+
+        #[test]
+        fn without_the_permission_nothing_offers_to_join() {
+            use crate::app::{AppCtx, Nav, Session};
+            use crate::screens::voice::session;
+
+            let _config = TempConfig::new("sidebar-join-denied");
+            let api = FakeApi::start(true, with_chat(as_member(&["send_messages"])));
+            let mut h = open(&api);
+            hover_row(&mut h);
+            assert!(h.query_by_label(JOIN).is_none());
+            // The menu is there for the notifications of the channel's chat
+            // (GEL-211), without the join.
+            click(&mut h, MORE);
+            wait_for_label(&mut h, "Chat-Benachrichtigungen");
+            assert!(h.query_by_label("Beitreten").is_none());
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            wait_for_path(&mut h, &page(VOICE));
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
+
+            // Nor does the join itself go through, whoever asks.
+            let client = h.state_mut().app().expect("the app").client().clone();
+            let call = gelabber_call::Call::new(client.clone());
+            let images = crate::images::Images::new(client.clone());
+            let mut nav = Nav::new("/");
+            let mut signed_in = Session::new();
+            let mut toasts = crate::toasts::Toasts::default();
+            let mut app = AppCtx {
+                client: &client,
+                call: &call,
+                images: &images,
+                nav: &mut nav,
+                session: &mut signed_in,
+                account_mail: None,
+                toasts: &mut toasts,
+                public_pages: None,
+            };
+            assert!(!session::can_join(&app, id(HOME)));
+            assert!(!session::join(&app, id(HOME), id(VOICE)));
+            session::join_and_open(&mut app, id(HOME), id(VOICE));
+            assert_eq!(call.join_attempts(), 0);
+            assert_eq!(app.nav.location().path, "/");
+        }
+
+        /// A member who may join has the button and the menu, which starts
+        /// with the join; the notifications of the channel's chat follow
+        /// (GEL-211).
+        #[test]
+        fn a_member_who_may_join_has_the_button_and_the_menu() {
+            let _config = TempConfig::new("sidebar-join-member");
+            let api = FakeApi::start(true, with_chat(as_member(&["join_voice"])));
+            let mut h = open(&api);
+            hover_row(&mut h);
+            h.get_by_label(JOIN);
+            assert!(h.query_by_label("Wohnzimmer bearbeiten").is_none());
+            click(&mut h, MORE);
+            wait_for_label(&mut h, "Beitreten");
+            let items: Vec<_> = h.query_all_by_role(Role::MenuItem).collect();
+            assert!(items.len() > 1, "the chat's notifications follow");
+            let join = h.get_by_role_and_label(Role::MenuItem, "Beitreten").rect();
+            assert!(
+                items.iter().all(|item| join.top() <= item.rect().top()),
+                "the join comes first"
+            );
+            assert!(h.query_by_label("Kanal bearbeiten").is_none());
+        }
+
+        /// A v0.15 server has no chat for a voice channel, so a member's
+        /// row has its menu for the join alone, and none without the
+        /// permission (GEL-167). For v0.15 servers, remove in v0.17.
+        #[test]
+        fn on_a_server_without_voice_chats_the_join_is_the_whole_menu() {
+            let _config = TempConfig::new("sidebar-join-old-server");
+            let api = FakeApi::start(true, as_member(&["join_voice"]));
+            let mut h = open(&api);
+            hover_row(&mut h);
+            h.get_by_label(JOIN);
+            click(&mut h, MORE);
+            wait_for_label(&mut h, "Beitreten");
+            assert_eq!(h.query_all_by_role(Role::MenuItem).count(), 1);
+            drop(h);
+
+            let api = FakeApi::start(true, as_member(&["send_messages"]));
+            let mut h = open(&api);
+            hover_row(&mut h);
+            assert!(h.query_by_label(JOIN).is_none());
+            assert!(h.query_by_label(MORE).is_none());
+        }
+
+        #[test]
+        fn the_calls_own_channel_offers_no_join() {
+            let _config = TempConfig::new("sidebar-join-own");
+            let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+            let mut h = open(&api);
+            call(&mut h).set_state(CallState {
+                status: CallStatus::Connected,
+                server: Some(id(HOME)),
+                channel: Some(id(VOICE)),
+                ..CallState::default()
+            });
+            h.run_steps(3);
+            hover_row(&mut h);
+            assert!(h.query_by_label(JOIN).is_none());
+            // Those who manage channels keep their menu, without the join.
+            click(&mut h, MORE);
+            wait_for_label(&mut h, "Kanal bearbeiten");
+            assert!(h.query_by_label("Beitreten").is_none());
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            wait_for_path(&mut h, &page(VOICE));
+            assert_eq!(call(&mut h).join_attempts(), 0);
+        }
     }
 }

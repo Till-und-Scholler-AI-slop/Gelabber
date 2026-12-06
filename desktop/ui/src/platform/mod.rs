@@ -7,6 +7,7 @@
 pub mod aumid;
 pub mod files;
 pub mod idle;
+pub mod inhibit;
 pub mod instance;
 pub mod notify;
 mod open;
@@ -19,6 +20,7 @@ pub mod settings;
 pub mod state;
 #[cfg(target_os = "linux")]
 pub mod system_colors;
+pub mod taskbar;
 pub mod title;
 pub mod tray;
 pub mod update;
@@ -32,7 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{Context, Id, ViewportCommand};
-use gelabber_client::{Badge, Client};
+use gelabber_client::Client;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -52,7 +54,9 @@ pub struct DesktopInfo {
     /// A tray is on screen: closing can hide the window there.
     pub tray: bool,
     pub close_to_tray: bool,
-    /// The system shows the notifications (no browser permission).
+    /// The system shows the notifications (no browser permission): false
+    /// once it turned out to have no notification service, true while it
+    /// is still asked.
     pub system_notifications: bool,
 }
 
@@ -162,6 +166,11 @@ pub struct Platform {
     title_bar: Option<egui::SystemTheme>,
     /// The last pass showed the setup screen.
     in_setup: bool,
+    /// Keeps the screen on while a received picture plays.
+    screen: Option<inhibit::Screen>,
+    /// The unread overlay on the window's taskbar button.
+    #[cfg(windows)]
+    taskbar: Option<taskbar::Taskbar>,
     /// The unread count on the Linux launcher icon.
     #[cfg(target_os = "linux")]
     badge: Option<(tray::unity::Badge, u32)>,
@@ -195,6 +204,9 @@ impl Platform {
             title: "Gelabber".into(),
             title_bar: None,
             in_setup: false,
+            screen: None,
+            #[cfg(windows)]
+            taskbar: None,
             #[cfg(target_os = "linux")]
             badge: None,
             wake,
@@ -221,6 +233,13 @@ impl Platform {
             Ok(RawDisplayHandle::Wayland(_))
         );
         self.window_can_hide = !wayland;
+        #[cfg(windows)]
+        {
+            use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+            if let Ok(RawWindowHandle::Win32(window)) = cc.window_handle().map(|h| h.as_raw()) {
+                self.taskbar = Some(taskbar::Taskbar::new(window.hwnd.get()));
+            }
+        }
     }
 
     fn start(&mut self, ctx: &Context) {
@@ -255,10 +274,16 @@ impl Platform {
         // the test machine's input into every client.
         #[cfg(not(test))]
         idle::start();
+        // ... and leave the test machine's screen to its own timeout.
+        #[cfg(not(test))]
+        {
+            self.screen = inhibit::Screen::start(ctx);
+        }
     }
 
     fn show_window(&mut self, ctx: &Context) {
         self.hidden = false;
+        inhibit::in_tray(ctx, false);
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -295,7 +320,15 @@ impl Platform {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             self.hidden = true;
+            // Its taskbar button goes, and may be back before the next tick.
+            #[cfg(windows)]
+            if let Some(taskbar) = &mut self.taskbar {
+                taskbar.hidden();
+            }
         }
+        // The window's passes go on in the tray: its pictures show nobody
+        // anything there, and must not keep the screen on (GEL-152).
+        inhibit::in_tray(ctx, self.hidden);
         let in_front = focused.unwrap_or(true) && minimized != Some(true) && !self.hidden;
         ctx.data_mut(|d| {
             d.insert_temp(
@@ -303,10 +336,7 @@ impl Platform {
                 Some(DesktopInfo {
                     tray: tray_shown,
                     close_to_tray: CLOSE_TO_TRAY.load(Ordering::Relaxed),
-                    system_notifications: self
-                        .notifier
-                        .backend()
-                        .is_some_and(|b| b.known() == Some(true)),
+                    system_notifications: self.notifier.shows_notifications(),
                 }),
             )
         });
@@ -339,6 +369,10 @@ impl Platform {
         let client = app.client().clone();
         let me = client.with_state(|s| s.me().map(|u| u.id));
         self.restore(ctx, me);
+        // A voice channel whose chat is closed is no conversation in front
+        // (GEL-510); set before the claims below go out.
+        let stage = crate::screens::voice::chat::closed_on_page(ctx);
+        client.set_closed_voice_chat(stage);
         if self.front != Some(in_front) {
             self.front = Some(in_front);
             client.set_focused(in_front);
@@ -363,6 +397,11 @@ impl Platform {
             notify::Context {
                 in_front,
                 desktop_enabled: p.desktop_notify,
+                toasts: p.message_toasts,
+                open_sound: p.open_conversation_sound,
+                flash: p.taskbar_flash,
+                stage,
+                stage_preview: p.voice_chat_preview,
                 now_ms: state::now_ms(),
                 server_now: client.http().server_now(),
                 joined,
@@ -374,6 +413,11 @@ impl Platform {
         }
         if let Some(path) = outcome.navigate {
             app.navigate(&path);
+        }
+        // A notice waiting for its sender's picture shows when the wait
+        // ends, hidden in the tray too.
+        if let Some(ms) = outcome.wake_in_ms {
+            ctx.request_repaint_after(Duration::from_millis(ms.unsigned_abs()));
         }
         if outcome.attention {
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
@@ -419,17 +463,13 @@ impl Platform {
         if let Some(keeper) = self.keeper.lock().as_mut() {
             keeper.tick(client);
         }
+        let dot = prefs::get(ctx).unread_dot;
         let (me, unread) = client.with_state(|s| {
             let reading = s.view.channel.filter(|_| in_front);
             let now = client.http().server_now();
-            let Badge { count, dot } = s.outside_badge(reading, now);
-            let count = u32::try_from(count.max(0)).unwrap_or(u32::MAX);
             (
                 s.me().map(|u| u.id),
-                tray::Unread {
-                    count,
-                    any: count > 0 || dot,
-                },
+                tray::Unread::of(s.outside_badge(reading, now), dot),
             )
         });
         // Signed out: nothing unread (useUnreadIndicators unmounts).
@@ -444,7 +484,8 @@ impl Platform {
         self.remember(ctx, me);
     }
 
-    /// The tray's dot, the window title and the launcher's count.
+    /// The tray's dot, the window title, the taskbar's overlay and the
+    /// launcher's count.
     fn show_unread(&mut self, ctx: &Context, unread: tray::Unread, title: String) {
         if let Some(tray) = &mut self.tray {
             tray.set_unread(unread);
@@ -453,6 +494,10 @@ impl Platform {
         if self.title != title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;
+        }
+        #[cfg(windows)]
+        if let Some(taskbar) = &mut self.taskbar {
+            taskbar.show(unread);
         }
         #[cfg(target_os = "linux")]
         if let Some((badge, shown)) = &mut self.badge
@@ -548,6 +593,7 @@ impl Platform {
     /// The app ends: what it showed goes, what it remembers is written.
     pub fn on_exit(&mut self) {
         self.notifier.clear();
+        self.screen = None;
         if self.stored != self.saved {
             state::save(&self.stored);
             self.saved = self.stored.clone();
@@ -700,6 +746,139 @@ mod tests {
         )));
     }
 
+    /// GEL-204: the window title marks plain unread messages only while the
+    /// switch is on, as the browser tab's does.
+    #[test]
+    fn the_title_marks_plain_unread_messages_only_with_the_switch_on() {
+        use crate::app::testkit::{FakeApi, Reply, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-unread-dot");
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                "channel_id": "00000000-0000-4000-8000-0000000000c3",
+                "server_id": crate::app::testkit::HOME,
+                "read_message_id": null, "read_at": null, "read_order": 0,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "unread_count": 3, "mention_count": 0, "level": "all",
+                "muted": false, "muted_until": null
+            }]))),
+            _ => workspace(method, path),
+        });
+        let ctx = Context::default();
+        let client = Client::new(&api.origin).unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        // The sign-in, as the app's own frames start it.
+        client.restore_session();
+        eventually("the unread messages", || {
+            client.with_state(|s| s.me().is_some() && !s.read.is_empty())
+        });
+        let mut title = |dot: bool| {
+            prefs::update(&ctx, |p| p.unread_dot = dot);
+            // The tick is due on this pass.
+            platform.next_tick = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(&mut app));
+            });
+            out.textures_delta.clear();
+            platform.title.clone()
+        };
+        assert_eq!(title(true), "• Gelabber");
+        assert_eq!(title(false), "Gelabber");
+        assert_eq!(title(true), "• Gelabber");
+    }
+
+    /// GEL-510: each pass tells the client which voice channel on the page
+    /// has its chat closed, so its focus claim leaves that channel out.
+    #[test]
+    fn a_closed_voice_chat_reaches_the_focus_claim() {
+        use crate::screens::layout::ChatLayout;
+        use crate::screens::voice::chat::{Plan, set_planned};
+        let _config = paths::testing::TempConfig::new("platform-closed-chat");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), None);
+        let voice = Uuid::new_v4();
+        let mut pass = |shown: bool| {
+            set_planned(
+                &ctx,
+                Plan {
+                    channel: voice,
+                    layout: ChatLayout::Column {
+                        chat: 320.0,
+                        max: 480.0,
+                    },
+                    opening: ChatLayout::Column {
+                        chat: 320.0,
+                        max: 480.0,
+                    },
+                    offered: true,
+                    shown,
+                },
+            );
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(&mut app));
+            });
+            out.textures_delta.clear();
+            client.closed_voice_chat()
+        };
+        assert_eq!(pass(false), Some(voice));
+        assert_eq!(pass(true), None);
+    }
+
+    /// GEL-204: a direct message while the window is away flashes the taskbar
+    /// button only while the switch is on.
+    #[test]
+    fn a_direct_message_asks_for_attention_only_with_the_switch_on() {
+        use crate::app::testkit::{FakeApi, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-flash");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let ctx = Context::default();
+        let client = Client::new(&api.origin).unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        client.restore_session();
+        eventually("the sign-in", || client.with_state(|s| s.me().is_some()));
+        // No notification on the test machine's own desktop.
+        prefs::update(&ctx, |p| p.desktop_notify = false);
+        let tap = platform.notifier.tap(Arc::new(|| {}));
+        let mut flashes = |on: bool| {
+            prefs::update(&ctx, |p| p.taskbar_flash = on);
+            let dm = Uuid::new_v4();
+            tap(&gelabber_client::EventFrame {
+                t: gelabber_client::EventKind::C,
+                s: dm,
+                c: Some(dm),
+                n: 1,
+                ep: None,
+                i: None,
+                d: Some(serde_json::json!({
+                    "id": Uuid::new_v4(), "channel_id": dm,
+                    "author": {"id": Uuid::new_v4(), "name": "Anna", "avatar_url": null},
+                    "content": "hallo", "created_at": client.http().server_now(),
+                    "edited_at": null, "revision": 1, "created_order": 1, "mentions": [],
+                })),
+                r: None,
+            });
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .minimized = Some(true);
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(&mut app)));
+            out.textures_delta.clear();
+            out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ))
+        };
+        assert!(!flashes(false));
+        assert!(flashes(true));
+    }
+
     /// Pointer input in the window counts for presence (#566): before, the
     /// app never told the client, which went away five minutes after start.
     #[test]
@@ -809,6 +988,38 @@ mod tests {
         pass(&mut platform, &mut app, true);
         assert!(call.push_to_talk_held(), "the hook holds while hidden");
         assert!(platform.ptt.binding.is_none(), "no real shortcut was bound");
+        drop(config);
+    }
+
+    /// GEL-152: closed to the tray during a call, the window's passes go
+    /// on (eframe hides nothing it does not know as minimised or covered),
+    /// and the stage's Live must not keep the screen on from there.
+    #[test]
+    fn a_window_in_the_tray_does_not_keep_the_screen_on() {
+        let config = paths::testing::TempConfig::new("platform-inhibit-tray");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        // A pass as eframe runs it: the logic, then a tile with a
+        // received picture.
+        let pass = |platform: &mut Platform, app: &mut GelabberApp| {
+            let before = inhibit::watching(&ctx).last();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(app));
+                crate::screens::voice::video::received(ui, ui.max_rect());
+            });
+            out.textures_delta.clear();
+            inhibit::watching(&ctx).last() != before
+        };
+        assert!(pass(&mut platform, &mut app), "on screen: it counts");
+        // As the close button leaves it with a tray.
+        platform.hidden = true;
+        assert!(!pass(&mut platform, &mut app), "in the tray");
+        assert!(!pass(&mut platform, &mut app), "and on its next pass");
+        // The tray's "Öffnen".
+        platform.show_window(&ctx);
+        assert!(pass(&mut platform, &mut app), "shown again");
         drop(config);
     }
 

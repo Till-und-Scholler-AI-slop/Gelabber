@@ -71,10 +71,14 @@ crate::strings! {
     row_menu_unmute = "Stummschaltung aufheben" | "Unmute";
     row_menu_mute = "Stummschalten" | "Mute";
     row_menu_notifications = "Benachrichtigungen" | "Notifications";
+    row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
+    row_menu_mute_chat = "Chat stummschalten" | "Mute chat";
+    row_menu_chat_notifications = "Chat-Benachrichtigungen" | "Chat notifications";
     row_menu_notification_settings = "Benachrichtigungseinstellungen…" | "Notification settings…";
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
     row_menu_rename_category = "Kategorie umbenennen" | "Rename category";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
+    row_menu_join = "Beitreten" | "Join";
 
     switcher_dm_detail = "Direktnachricht" | "Direct message";
     switcher_server_detail = "Server" | "Server";
@@ -118,6 +122,7 @@ crate::strings! {
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
     shortcuts_push_to_talk = "Zum Sprechen gedrückt halten" | "Hold to talk";
     shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
+    shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
     shortcuts_fullscreen_mute_keys = "M / Leertaste" | "M / Space";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";
@@ -129,12 +134,13 @@ crate::strings! {
     overview = "Übersicht" | "Overview";
 
     server_menu_muted = "Stummgeschaltet" | "Muted";
-    server_menu_invite = "Einladen" | "Invite";
+    server_menu_invite = "Leute einladen" | "Invite people";
     server_menu_notifications = "Benachrichtigungen…" | "Notifications…";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     server_menu_create_category = "Kategorie erstellen" | "Create category";
     server_menu_settings = "Servereinstellungen" | "Server settings";
     server_menu_members = "Mitglieder" | "Members";
+    server_menu_leave = "Server verlassen" | "Leave server";
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
     channels_empty_category = "Leer" | "Empty";
@@ -160,6 +166,27 @@ crate::strings! {
     rail_dms = "Direktnachrichten" | "Direct messages";
     rail_mentions_over99 = "Mehr als 99 Erwähnungen" | "More than 99 mentions";
     rail_unread = "Ungelesene Nachrichten" | "Unread messages";
+    /// A server tile's marker, for a screen reader: someone is in one of
+    /// its voice channels, or live there (GEL-173).
+    rail_voice_label = "Im Sprachkanal" | "In voice";
+    rail_live_label = "Live im Sprachkanal" | "Live in a voice channel";
+    /// The own call's marker: this device sits in one of its voice channels.
+    rail_own_label = "Du bist hier im Sprachkanal" | "You are in a voice channel here";
+    /// The last line of a server tile's tooltip: where a click leads.
+    rail_opens_overview = "Öffnet die Übersicht" | "Opens the overview";
+    rail_opens_last = "Öffnet den zuletzt geöffneten Kanal"
+        | "Opens the channel you last had open";
+    /// The same in the tooltip, short: it shows on every hover (GEL-508).
+    rail_to_overview = "→ Übersicht" | "→ Overview";
+    rail_to_last = "→ Zuletzt geöffneter Kanal" | "→ Last channel you opened";
+    /// The edge bands' buttons (GEL-173): a mention or a Live on a server
+    /// out of view.
+    rail_mentions_above_over99 = "Mehr als 99 Erwähnungen weiter oben"
+        | "More than 99 mentions further up";
+    rail_mentions_below_over99 = "Mehr als 99 Erwähnungen weiter unten"
+        | "More than 99 mentions further down";
+    rail_live_above = "Live weiter oben" | "Live further up";
+    rail_live_below = "Live weiter unten" | "Live further down";
 
     removed_banned = "Du wurdest vom Server gesperrt." | "You were banned from the server.";
     removed_kicked = "Du wurdest vom Server entfernt." | "You were removed from the server.";
@@ -299,6 +326,14 @@ pub fn channel_edit_label(name: &str) -> String {
     }
 }
 
+/// A voice channel row's button to join it.
+pub fn channel_join_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} beitreten"),
+        Locale::En => format!("Join {name}"),
+    }
+}
+
 /// A server icon's mention badge.
 pub fn rail_mentions(count: u64) -> String {
     match get() {
@@ -312,6 +347,144 @@ pub fn rail_mentions(count: u64) -> String {
             format!("{count} mention"),
             format!("{count} mentions"),
         ),
+    }
+}
+
+/// A voice channel and who is in it, in a server tile's tooltip:
+/// "Lounge: Ada, Bo +2".
+pub fn rail_call(channel: &str, people: &str) -> String {
+    format!("{channel}: {people}")
+}
+
+/// [`rail_call`] while someone is live there.
+pub fn rail_call_live(channel: &str, people: &str) -> String {
+    format!("Live · {channel}: {people}")
+}
+
+/// A call line with a Live: who is live where ([`crate::voice::hint_in`]),
+/// then the others there.
+pub fn rail_call_live_with(live: &str, people: &str) -> String {
+    match get() {
+        Locale::De => format!("{live}, mit {people}"),
+        Locale::En => format!("{live}, with {people}"),
+    }
+}
+
+/// The edge band's button for `count` mentions further up.
+pub fn rail_mentions_above(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Erwähnung weiter oben"),
+            format!("{count} Erwähnungen weiter oben"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} mention further up"),
+            format!("{count} mentions further up"),
+        ),
+    }
+}
+
+/// The edge band's button for `count` mentions further down.
+pub fn rail_mentions_below(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Erwähnung weiter unten"),
+            format!("{count} Erwähnungen weiter unten"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} mention further down"),
+            format!("{count} mentions further down"),
+        ),
+    }
+}
+
+/// The names in [`rail_call`] with the count of the people it leaves out.
+pub fn rail_call_people_more(names: &str, count: u64) -> String {
+    format!("{names} +{count}")
+}
+
+/// The people in [`rail_call`] while none of their names is known.
+pub fn rail_call_count(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Person"),
+            format!("{count} Personen"),
+        ),
+        Locale::En => plural(count, format!("{count} person"), format!("{count} people")),
+    }
+}
+
+/// The occupied voice channels a server tile's tooltip does not list.
+pub fn rail_more_calls(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("+{count} weiterer Sprachkanal"),
+            format!("+{count} weitere Sprachkanäle"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("+{count} more voice channel"),
+            format!("+{count} more voice channels"),
+        ),
+    }
+}
+
+/// A server tile leads to the text channel last open there.
+pub fn rail_opens_channel(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Öffnet #{channel}"),
+        Locale::En => format!("Opens #{channel}"),
+    }
+}
+
+/// A server tile leads to the voice channel last open there.
+pub fn rail_opens_voice(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Öffnet den Sprachkanal {channel}"),
+        Locale::En => format!("Opens the voice channel {channel}"),
+    }
+}
+
+/// `rail_opens_channel` in the tooltip, short (GEL-508).
+pub fn rail_to_channel(channel: &str) -> String {
+    format!("→ #{channel}")
+}
+
+/// `rail_opens_voice` in the tooltip, short (GEL-508).
+pub fn rail_to_voice(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("→ Sprachkanal {channel}"),
+        Locale::En => format!("→ Voice channel {channel}"),
+    }
+}
+
+/// An unread direct message on the rail: who and how many.
+pub fn rail_dm_label(name: &str, count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{name}, {count} ungelesene Nachricht"),
+            format!("{name}, {count} ungelesene Nachrichten"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{name}, {count} unread message"),
+            format!("{name}, {count} unread messages"),
+        ),
+    }
+}
+
+/// [`rail_dm_label`] past 99, as the badge shows "99+".
+pub fn rail_dm_over99_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name}, mehr als 99 ungelesene Nachrichten"),
+        Locale::En => format!("{name}, more than 99 unread messages"),
     }
 }
 

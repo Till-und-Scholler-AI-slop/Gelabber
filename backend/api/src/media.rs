@@ -215,6 +215,9 @@ async fn rotate(redis: &redis::Client, key: String) -> Result<(), ApiError> {
 /// Rotate the member generations of `user_ids` on one server in a single
 /// pipeline (#294), so a server delete or a permission cut costs one round
 /// trip instead of one connection per member. Safe to repeat on retry.
+/// Callers rotate before they commit: when Redis fails, the REST change is
+/// rejected and rolled back. Logout alone commits and retries the clean-up
+/// ([`cleanup_session`]).
 pub async fn revoke_members(
     conn: &mut redis::aio::MultiplexedConnection,
     server_id: Uuid,

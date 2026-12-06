@@ -13,6 +13,7 @@ mod win;
 
 use std::sync::Arc;
 
+use gelabber_client::Badge;
 use parking_lot::Mutex;
 
 /// Red of the unread dot, the web client's badge red.
@@ -36,6 +37,15 @@ pub struct Unread {
 }
 
 impl Unread {
+    /// `dot`: the switch for the dot of plain unread messages (GEL-204).
+    pub fn of(badge: Badge, dot: bool) -> Self {
+        let count = u32::try_from(badge.count.max(0)).unwrap_or(u32::MAX);
+        Self {
+            count,
+            any: count > 0 || (badge.dot && dot),
+        }
+    }
+
     pub fn dot(self) -> Option<[u8; 4]> {
         if self.count > 0 {
             Some(ALERT)
@@ -202,6 +212,37 @@ mod tests {
         assert_eq!(at(14, 14), ALERT);
         assert_eq!(at(1, 1), [10, 10, 10, 10]);
         assert!((0..w).any(|x| at(x, 14)[3] == 0));
+    }
+
+    /// GEL-204: without the dot, plain unread messages leave no mark; what
+    /// counts stays.
+    #[test]
+    fn a_switched_off_dot_hides_only_what_nothing_counts() {
+        let plain = Badge {
+            count: 0,
+            dot: true,
+        };
+        let off = Unread::of(plain, false);
+        assert_eq!(off, Unread::default());
+        assert_eq!(off.title(), "Gelabber");
+        assert_eq!(off.dot(), None);
+        assert_eq!(Unread::of(plain, true).title(), "• Gelabber");
+        for dot in [true, false] {
+            let counted = Unread::of(
+                Badge {
+                    count: 3,
+                    dot: true,
+                },
+                dot,
+            );
+            assert_eq!(
+                counted,
+                Unread {
+                    count: 3,
+                    any: true
+                }
+            );
+        }
     }
 
     #[test]

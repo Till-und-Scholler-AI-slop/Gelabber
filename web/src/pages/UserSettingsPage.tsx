@@ -31,6 +31,7 @@ import {
   visibleSettingsAreas,
 } from "./settingsAreas.ts";
 import { SettingsAreaPart } from "./settingsAreaPart.ts";
+import { SettingsCloseButton } from "./SettingsClose.tsx";
 import "./settings.css";
 
 /** The areas, grouped "Konto" and "App". `list` draws them as the phone's
@@ -116,6 +117,7 @@ export function SettingsListPage() {
     <div className="settings-screen">
       <header className="lr-channel-header settings-header">
         <h1>{t("title")}</h1>
+        <SettingsCloseButton fallback="/" />
       </header>
       <div className="settings-scroll">
         <SettingsNavigation list />
@@ -167,6 +169,7 @@ export function UserSettingsPage() {
         {listFirst ? <BackToList /> : null}
         {/* Beside the sidebar, its title already names the page. */}
         <h1 className={listFirst ? undefined : "sr-only"}>{t("title")}</h1>
+        <SettingsCloseButton fallback="/" />
       </header>
       <div ref={scroller} className="settings-scroll">
         <section

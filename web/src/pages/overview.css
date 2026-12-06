@@ -147,7 +147,7 @@
   font: 600 14px / 1.3 var(--lr-font);
 }
 
-/* Im Call (GEL-75): one card, a row per voice channel with someone in it:
+/* Im Anruf (GEL-75): one card, a row per voice channel with someone in it:
    the channel, who sits there, and the way in on the right. */
 .overview-calls__list {
   display: flex;
