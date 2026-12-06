@@ -1010,6 +1010,6 @@ fn the_app_tells_the_server_that_it_shows_voice_chats() {
     // their unread rows with `voice=1`, their events with the gateway
     // capability `vc`.
     assert!(api.asked("GET /api/messages/unread?voice=1"));
-    assert!(api.asked("GET /ws?caps=dnd,vc"));
+    assert!(api.asked("GET /ws?caps=vc"));
     drop(harness);
 }

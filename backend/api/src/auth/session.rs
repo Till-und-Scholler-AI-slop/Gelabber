@@ -614,22 +614,6 @@ pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReas
     }
 }
 
-/// Every session of `user_id`: "sign out everywhere". Same order as
-/// [`revoke_current`]: rows first, then the sockets and tickets they back.
-pub async fn revoke_all(
-    state: &AppState,
-    user_id: Uuid,
-    reason: EndReason,
-) -> Result<(), ApiError> {
-    let revoked: Vec<Vec<u8>> =
-        sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
-            .bind(user_id)
-            .fetch_all(&state.db)
-            .await?;
-    disconnect(state, &revoked, reason).await;
-    Ok(())
-}
-
 /// Closes the sockets and media tickets of sessions already deleted, and
 /// tells them `reason`. The reason goes to Redis first, so sockets on other
 /// API processes read it once their check finds the row gone.

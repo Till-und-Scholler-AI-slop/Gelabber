@@ -1452,7 +1452,6 @@ mod drawn {
         assert!(h.query_by_label("Alle anderen Geräte abmelden").is_none());
         assert_eq!(href(&mut h), "/settings/konto");
         assert!(!api.saw("POST /auth/logout"));
-        assert!(!api.saw("POST /auth/logout-all"));
     }
 
     /// A wrong password stays in the dialog; a failure of the request says

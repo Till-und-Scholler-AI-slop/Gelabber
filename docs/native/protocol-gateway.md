@@ -42,8 +42,8 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 
 | Item | Value | Ref |
 |---|---|---|
-| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The app opens `/ws?caps=dnd,vc` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
-| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1; the app sends it as long as it supports v0.14.0 servers, until v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. To a socket of a desktop app (`User-Agent: Gelabber-Desktop/…`) opened without it, the server sends neither the message events (`e` with `c`) nor the typing (`y`) of a voice channel's topic: a v0.15 app would count them as unread without a way to read them. Its subscribe is still answered `ok`. Every other client gets them, the web client without asking. A v0.15 server does not read the query; the server stops looking at it in v0.17 | `backend/api/src/gateway/mod.rs` (`upgrade`), `backend/api/src/client_version.rs` (`knows_voice_chat`) |
+| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The app opens `/ws?caps=vc` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
+| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1, the app with v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. To a socket of a desktop app (`User-Agent: Gelabber-Desktop/…`) opened without it, the server sends neither the message events (`e` with `c`) nor the typing (`y`) of a voice channel's topic: a v0.15 app would count them as unread without a way to read them. Its subscribe is still answered `ok`. Every other client gets them, the web client without asking. A v0.15 server does not read the query; the server stops looking at it in v0.17 | `backend/api/src/gateway/mod.rs` (`upgrade`), `backend/api/src/client_version.rs` (`knows_voice_chat`) |
 | Method | HTTP GET upgrade | `backend/api/src/gateway/mod.rs:44-46` |
 | Auth | Cookie `gelabber_session=<raw token>` (the raw token from the login/register `Set-Cookie`) | `backend/api/src/cookies.rs:8`, `backend/api/src/auth/session.rs:282` |
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
@@ -165,7 +165,7 @@ socket whose session ended sends code **`4401`** with the reason why:
 | Reason | Cause |
 |---|---|
 | `expired` | the idle window or the absolute TTL ran out, or no other reason is known (a lost Redis note, see below) |
-| `signed_out` | a logout, "sign out everywhere" (`POST /api/auth/logout-all`, apps of v0.14), the signed-in devices list (`DELETE /api/auth/sessions/{id}`, v0.15: `POST /api/auth/sessions/revoke-others`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account |
+| `signed_out` | a logout, the signed-in devices list (`DELETE /api/auth/sessions/{id}`, v0.15: `POST /api/auth/sessions/revoke-others`), a new sign-in in the same browser, or a provider sign-in that took over an unconfirmed account |
 | `password_changed` | `POST /api/auth/password` or a password reset (`/password-reset/confirm`) |
 | `disabled` | an operator disabled the account |
 | `deleted` | the account was deleted |
@@ -489,7 +489,7 @@ Track kinds `k` (`protocol.rs:187-222`): `a` microphone, `v` camera, `s` screen
 (= "Live"; several per channel), `sa` screen audio (requires `s` published by
 the same seat; unpublishing `s` also removes `sa`).
 
-`VoiceEntry` (snapshot row, `protocol.rs`): `{"u":"<user>","c":"<chan>"[,"m":true][,"d":true][,"s":true][,"ls":<ms>]}` — `m/d/s` omitted when false; `s` here means "is live (publishes a screen)", not the server. `ls` (v0.15, GEL-109), only with `s`: when that Live began, in ms since the Unix epoch by the API's clock (the earliest of the user's seats in that channel); a seat that an API before v0.15 wrote has none, and a server before v0.15 never sends it. Clients that do not know it ignore it. Rows list the Lives first, by `ls` (those without one after), then everyone else, each by user id; the replay frames a join sends (§5.2) come in the same order. A client orders the Lives of a snapshot by `ls`, those without one after those with one, ties by user id.
+`VoiceEntry` (snapshot row, `protocol.rs`): `{"u":"<user>","c":"<chan>"[,"m":true][,"d":true][,"s":true][,"ls":<ms>]}` — `m/d/s` omitted when false; `s` here means "is live (publishes a screen)", not the server. `ls` (v0.15, GEL-109), only with `s`: when that Live began, in ms since the Unix epoch by the API's clock (the earliest of the user's seats in that channel). Clients that do not know it ignore it. Rows list the Lives first, by `ls`, then everyone else, each by user id; the replay frames a join sends (§5.2) come in the same order. A client orders the Lives of a snapshot by `ls`, ties by user id.
 
 ### 5.2 Server behaviour
 

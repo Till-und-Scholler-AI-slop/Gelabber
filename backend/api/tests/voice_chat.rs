@@ -445,7 +445,7 @@ async fn the_chat_reaches_the_sockets_on_the_voice_channel(pool: PgPool) {
     let subscribed = |f: &Value| f["op"] == "ok" && f["c"] == voice.as_str();
 
     let mut web = ws::connect(addr, &bob).await;
-    let mut app = ws::connect_app(addr, "/ws?caps=dnd,vc", &bob, "0.16.0").await;
+    let mut app = ws::connect_app(addr, "/ws?caps=vc", &bob, "0.16.0").await;
     // For v0.15 apps, remove in v0.17.
     let mut old_app = ws::connect_app(addr, "/ws?caps=dnd", &bob, "0.15.0").await;
     for socket in [&mut web, &mut app, &mut old_app] {

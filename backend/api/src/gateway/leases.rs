@@ -24,8 +24,8 @@ struct SeatRecord {
     p: HashSet<TrackKind>,
     /// Owners whose Live this seat watches.
     w: HashSet<Uuid>,
-    /// Live since, ms: see [`VoiceSeat::live_since`]. Seats an API before
-    /// v0.15 wrote have none.
+    /// Live since, ms: see [`VoiceSeat::live_since`]. A seat without a Live
+    /// has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ls: Option<u64>,
 }
@@ -45,12 +45,8 @@ fn live_start() -> u64 {
 }
 
 /// Lives first, by when they started, then everyone else; ties by user id.
-/// A Live without a start time, on a seat a v0.14 API wrote into Redis
-/// before the upgrade, goes after those with one: `ls.is_none()`,
-/// remove in v0.16 with its test
-/// `lives_without_a_start_time_come_after_those_with_one`.
-fn live_rank(ls: Option<u64>, live: bool, u: Uuid) -> (bool, bool, Option<u64>, Uuid) {
-    (!live, ls.is_none(), ls, u)
+fn live_rank(ls: Option<u64>, live: bool, u: Uuid) -> (bool, Option<u64>, Uuid) {
+    (!live, ls, u)
 }
 
 /// What a socket found when it sat down in a voice channel.
@@ -1354,35 +1350,6 @@ mod tests {
         for id in [one, two, quiet, joiner] {
             g.detach(id).await;
         }
-    }
-
-    /// GEL-109: seats an older API wrote carry no start time; their Lives
-    /// come after those that have one. Remove in v0.16 with `live_rank`'s
-    /// `ls.is_none()`.
-    #[test]
-    fn lives_without_a_start_time_come_after_those_with_one() {
-        let (low, high) = (Uuid::from_u128(1), Uuid::from_u128(2));
-        let mut rows = [
-            live_rank(None, false, low),
-            live_rank(None, true, low),
-            live_rank(Some(9), true, high),
-            live_rank(Some(5), true, high),
-        ];
-        rows.sort();
-        assert_eq!(
-            rows,
-            [
-                live_rank(Some(5), true, high),
-                live_rank(Some(9), true, high),
-                live_rank(None, true, low),
-                live_rank(None, false, low),
-            ]
-        );
-        let old: SeatRecord = serde_json::from_str(&format!(
-            r#"{{"id":"{low}","u":"{low}","s":"{low}","c":"{low}","m":false,"d":false,"p":["s"],"w":[]}}"#
-        ))
-        .unwrap();
-        assert_eq!(old.ls, None);
     }
 
     use super::super::protocol::SigKind;
