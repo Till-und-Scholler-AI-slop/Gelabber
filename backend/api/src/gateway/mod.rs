@@ -54,10 +54,11 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/ws", get(upgrade))
 }
 
-/// `GET /ws`. The app adds `?caps=dnd`, which servers before v0.14.1 need
-/// to send the presence status `d` (#590); every socket hears it now. With
-/// `vc` among them it also takes the messages and typing of voice channels
-/// ([`crate::client_version::knows_voice_chat`]).
+/// `GET /ws`. With `vc` among its `caps` a socket also takes the messages
+/// and typing of voice channels
+/// ([`crate::client_version::knows_voice_chat`]). The apps of v0.15 also
+/// send `dnd`, which servers before v0.14.1 needed for the presence status
+/// `d` (#590); every socket hears it now.
 async fn upgrade(
     State(state): State<AppState>,
     session: CurrentSession,

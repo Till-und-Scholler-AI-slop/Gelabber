@@ -283,13 +283,12 @@ fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     )
 }
 
-/// `isContinued`: same author within 5 minutes, no reply or system line.
+/// `isContinued`: same author within 5 minutes, no reply.
 pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
     let Some(previous) = previous else {
         return false;
     };
-    // `system`: a v0.14 server's old Live notices; remove in v0.16.
-    if message.reply.is_some() || message.system.is_some() || previous.system.is_some() {
+    if message.reply.is_some() {
         return false;
     }
     if previous.author.id != message.author.id {
@@ -399,7 +398,6 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
         mention_everyone: false,
         reply: None,
         previews: Vec::new(),
-        system: None,
         nonce: Some(p.nonce),
     }
 }

@@ -15,7 +15,7 @@ use gelabber_client::store::collation_key;
 use gelabber_client::{
     Attachment, ChannelKind, HistoryQuery, Message, Permission, ServerDetail, SharedFile,
 };
-use gelabber_i18n::{chat as chat_texts, servers, shell};
+use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
@@ -1661,9 +1661,8 @@ fn missed_line(
     if let Some(last) = messages.and_then(<[Message]>::last)
         && preview_w > 40.0
     {
-        let text = system_text(last).unwrap_or_else(|| {
-            notify_rules::readable_mentions(&chat_markdown::plain_text(&last.content), names)
-        });
+        let text =
+            notify_rules::readable_mentions(&chat_markdown::plain_text(&last.content), names);
         let preview =
             notify_rules::preview_text(&text, !last.attachments.is_empty(), last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
@@ -1728,12 +1727,7 @@ fn message_row(
     );
     y += name.height();
     let color = if dim { c.muted } else { c.text };
-    if let Some(system) = system_text(m) {
-        y += 3.0;
-        let block = Block::wrapped(ui, &system, text::BODY, c.muted, col_w);
-        block.paint(ui.painter(), pos2(col_left, y));
-        y += block.height();
-    } else if !m.content.trim().is_empty() {
+    if !m.content.trim().is_empty() {
         y += 3.0;
         let mentions = content::Mentions {
             names,
@@ -1812,23 +1806,6 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
     if lightbox.is_some() {
         state::with(ui.ctx(), |s| s.lightbox = lightbox);
     }
-}
-
-/// A system message's line ("… ist live in …"): an old Live notice from a
-/// v0.14 server (`SystemMessage` in `client/src/models.rs`); remove in v0.16.
-fn system_text(m: &Message) -> Option<String> {
-    let system = m.system.as_ref()?;
-    Some(match system.kind.as_str() {
-        "live_started" => chat_texts::system_live_started(
-            &m.author.name,
-            system
-                .params
-                .get("voice_name")
-                .and_then(|v| v.as_str())
-                .unwrap_or(""),
-        ),
-        _ => chat_texts::system_unknown(&m.author.name),
-    })
 }
 
 /// A shared picture in `rect`, cut to it (`object-fit: cover`): the

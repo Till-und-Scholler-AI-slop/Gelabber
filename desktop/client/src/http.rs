@@ -327,8 +327,8 @@ impl reqwest::cookie::CookieStore for Cookies {
         url: &url::Url,
     ) {
         let path = url.path();
-        let sign_out = self.signing_out.load(Ordering::Acquire) > 0
-            && (path.ends_with("/api/auth/logout") || path.ends_with("/api/auth/logout-all"));
+        let sign_out =
+            self.signing_out.load(Ordering::Acquire) > 0 && path.ends_with("/api/auth/logout");
         let mut kept = cookie_headers
             .filter(|value| !(sign_out && value.as_bytes().starts_with(b"gelabber_session=")));
         self.jar.set_cookies(&mut kept, url);

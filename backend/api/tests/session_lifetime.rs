@@ -311,7 +311,11 @@ async fn an_idle_session_ends_and_stays_ended(pool: PgPool) {
     let me = client.send(Method::GET, "/api/me", None).await;
     assert_eq!(me.status, StatusCode::UNAUTHORIZED);
     let res = client
-        .send(Method::POST, "/api/auth/logout-all", Some(json!({})))
+        .send(
+            Method::POST,
+            "/api/auth/sessions/revoke-others",
+            Some(json!({ "current_password": "password123" })),
+        )
         .await;
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);
     let (_, after) = row(&pool).await;

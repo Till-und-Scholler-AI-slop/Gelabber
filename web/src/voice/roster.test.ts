@@ -85,18 +85,15 @@ describe("voice roster", () => {
     const people = () => liveIn(useVoiceRoster.getState().live, "s1", "voice");
     // u9 went live first, u1 after: a reconnect's snapshot lists by user id.
     applyVoiceSnap("s1", [
-      { u: "u0", c: "voice", s: true },
       { u: "u1", c: "voice", s: true, ls: 2_000 },
       { u: "u5", c: "voice" },
       { u: "u9", c: "voice", s: true, ls: 1_000 },
     ]);
-    // u0's seat came from an older API, without a start time: last
-    // (remove in v0.16).
-    expect(people()).toEqual(["u9", "u1", "u0"]);
+    expect(people()).toEqual(["u9", "u1"]);
     // A Live that starts now goes behind them, and the next snapshot
     // keeps it there.
     applyVoiceSig({ op: "sig", t: "p", s: "s1", c: "voice", u: "u3", k: "s" });
-    expect(people()).toEqual(["u9", "u1", "u0", "u3"]);
+    expect(people()).toEqual(["u9", "u1", "u3"]);
     applyVoiceSnap("s1", [
       { u: "u1", c: "voice", s: true, ls: 2_000 },
       { u: "u3", c: "voice", s: true, ls: 3_000 },
