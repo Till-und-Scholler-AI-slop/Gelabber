@@ -324,10 +324,14 @@ type FieldName =
   | "max_uses"
   | "expires_in_hours"
   | "content"
-  | "before"
-  | "after"
-  | "limit"
-  | "user_id"
+  | "message"
+  | "text"
+  | "details"
+  | "reason"
+  | "description"
+  | "language"
+  | "note"
+  | "expires_in_days"
   | "filename"
   | "content_type"
   | "size"
@@ -362,10 +366,15 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   max_uses: "fieldLabel.maxUses",
   expires_in_hours: "fieldLabel.expiresInHours",
   content: "fieldLabel.content",
-  before: "fieldLabel.cursor",
-  after: "fieldLabel.cursor",
-  limit: "fieldLabel.limit",
-  user_id: "fieldLabel.userId",
+  // A request to join (`message`) and feedback (`text`) say "Nachricht".
+  message: "fieldLabel.content",
+  text: "fieldLabel.content",
+  details: "fieldLabel.details",
+  reason: "fieldLabel.reason",
+  description: "fieldLabel.description",
+  language: "fieldLabel.language",
+  note: "fieldLabel.note",
+  expires_in_days: "fieldLabel.expiresInDays",
   filename: "fieldLabel.filename",
   content_type: "fieldLabel.contentType",
   size: "fieldLabel.size",
@@ -380,22 +389,47 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   invitation: "fieldLabel.invitation",
 };
 
-/** Inline copy for a field code. Unknown fields fall back to generic text. */
+/** The paging and filter fields of the lists the API pages: no form shows
+ * them, so their message says what failed instead (GEL-216). */
+const LIST_FIELDS: ReadonlySet<string> = new Set([
+  "before",
+  "after",
+  "limit",
+  "offset",
+  "filter",
+]);
+
+type LabelSentence = Extract<
+  keyof typeof auth.de,
+  | "fieldError.required"
+  | "fieldError.tooShort"
+  | "fieldError.tooLong"
+  | "fieldError.invalid"
+>;
+
+/** "{label}: …" for a field a form shows; for any other field what
+ * failed, never the API's name for it. */
+function labelled(field: string, sentence: LabelSentence): string {
+  if (LIST_FIELDS.has(field)) return translate(auth, "fieldError.list");
+  if (field === "user_id") return translate(auth, "fieldError.person");
+  const key = (FIELD_LABEL as Record<string, LabelKey | undefined>)[field];
+  if (!key) return translate(auth, "fieldError.request");
+  return translate(auth, sentence, { label: translate(auth, key) });
+}
+
+/** Inline copy for a field code. Fields no form shows get a sentence
+ * that names what failed. */
 export function fieldMessage(field: string, code: FieldCode): string {
-  const label = translate(
-    auth,
-    (FIELD_LABEL as Record<string, LabelKey>)[field] ?? "fieldLabel.other",
-  );
   switch (code) {
     case "required":
       // The API's `{"invitation":"required"}` (invitation_required).
       if (field === "invitation")
         return translate(auth, "error.invitationRequired");
-      return translate(auth, "fieldError.required", { label });
+      return labelled(field, "fieldError.required");
     case "too_short":
       return field === "password"
         ? translate(auth, "fieldError.passwordTooShort", { min: PASSWORD_MIN })
-        : translate(auth, "fieldError.tooShort", { label });
+        : labelled(field, "fieldError.tooShort");
     case "too_long":
       return field === "size"
         ? translate(auth, "fieldError.fileTooLarge")
@@ -403,7 +437,7 @@ export function fieldMessage(field: string, code: FieldCode): string {
           ? translate(auth, "fieldError.tooManyFiles")
           : field.startsWith("attachment_ids.")
             ? translate(auth, "fieldError.tooManyPixels")
-            : translate(auth, "fieldError.tooLong", { label });
+            : labelled(field, "fieldError.tooLong");
     case "too_large":
       return translate(auth, "fieldError.tooLarge");
     case "mismatch":
@@ -457,7 +491,7 @@ export function fieldMessage(field: string, code: FieldCode): string {
         case "code":
           return translate(auth, "fieldError.friendCodeInvalid");
         default:
-          return translate(auth, "fieldError.invalid", { label });
+          return labelled(field, "fieldError.invalid");
       }
   }
 }

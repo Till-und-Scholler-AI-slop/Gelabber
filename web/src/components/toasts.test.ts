@@ -60,7 +60,9 @@ describe("error toasts", () => {
         size: "invalid",
       }),
     );
-    expect(useToasts.getState().toasts[0]?.message).toBe("Datei ist ungültig.");
+    expect(useToasts.getState().toasts[0]?.message).toBe(
+      "Datei: ungültige Angabe.",
+    );
   });
 
   it("names the change that failed before the reason", () => {

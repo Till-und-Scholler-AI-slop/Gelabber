@@ -105,7 +105,9 @@ describe("validation rules (mirror of backend/api/src/auth/validate.rs)", () => 
 
 describe("copy", () => {
   it("has German text for every field code", () => {
-    expect(fieldMessage("email", "required")).toBe("E-Mail-Adresse fehlt.");
+    expect(fieldMessage("email", "required")).toBe(
+      "E-Mail-Adresse: Angabe fehlt.",
+    );
     expect(fieldMessage("password", "too_short")).toBe("Mindestens 8 Zeichen.");
     expect(fieldMessage("email", "taken")).toMatch(/schon registriert/);
     expect(fieldMessage("avatar_url", "invalid")).toMatch(/https-URL/);
@@ -113,7 +115,7 @@ describe("copy", () => {
       "Das Passwort stimmt nicht.",
     );
     expect(fieldMessage("unknown_field", "invalid")).toBe(
-      "Eingabe ist ungültig.",
+      "Die Anfrage war ungültig.",
     );
   });
 
@@ -127,9 +129,11 @@ describe("copy", () => {
     expect(fieldMessage("role_ids", "invalid")).toBe(
       "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.",
     );
-    expect(fieldMessage("color", "invalid")).toBe("Farbe ist ungültig.");
-    expect(fieldMessage("permissions", "invalid")).toBe("Rechte ist ungültig.");
-    expect(fieldMessage("name", "too_long")).toBe("Name ist zu lang.");
+    expect(fieldMessage("color", "invalid")).toBe("Farbe: ungültige Angabe.");
+    expect(fieldMessage("permissions", "invalid")).toBe(
+      "Rechte: ungültige Angabe.",
+    );
+    expect(fieldMessage("name", "too_long")).toBe("Name: zu lang.");
   });
 
   // The server's bind turns down an image too large in pixels by its place.
@@ -142,7 +146,7 @@ describe("copy", () => {
   it("maps server field codes to messages", () => {
     expect(fieldMessages({ email: "taken", name: "required" })).toEqual({
       email: "Diese E-Mail-Adresse ist schon registriert.",
-      name: "Name fehlt.",
+      name: "Name: Angabe fehlt.",
     });
   });
 
@@ -237,13 +241,15 @@ describe("copy in English", () => {
   afterEach(() => setLocale("de", { persist: false }));
 
   it("field and error messages follow the interface's language", () => {
-    expect(fieldMessage("name", "required")).toBe("Name fehlt.");
+    expect(fieldMessage("name", "required")).toBe("Name: Angabe fehlt.");
     setLocale("en", { persist: false });
-    expect(fieldMessage("email", "required")).toBe("Email address is missing.");
+    expect(fieldMessage("email", "required")).toBe("Email address: required.");
     expect(fieldMessage("password", "too_short")).toBe(
       "At least 8 characters.",
     );
-    expect(fieldMessage("whatever", "invalid")).toBe("Input is invalid.");
+    expect(fieldMessage("whatever", "invalid")).toBe(
+      "The request was not valid.",
+    );
     expect(fieldMessage("role_ids", "invalid")).toBe(
       "A role was deleted in the meantime. Check the selection and save again.",
     );
@@ -294,7 +300,7 @@ describe("admission and operator codes (#517)", () => {
       "Diese Einladung ist unbekannt, abgelaufen oder schon benutzt.",
     );
     expect(fieldMessage("invitation", "too_long")).toBe(
-      "Einladungscode ist zu lang.",
+      "Einladungscode: zu lang.",
     );
   });
 });
@@ -444,5 +450,109 @@ describe("a server fault's reference (GEL-216)", () => {
         fault("oidc_unavailable", 502, { request_id: "0123456789abcdef" }),
       ),
     ).toBe(errorMessage("oidc_unavailable"));
+  });
+});
+
+describe("field messages without API names (GEL-216)", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+
+  const internalWords = /Cursor|Anzahl|Count|Nutzer|User|Eingabe|Input/;
+
+  it("says what failed for fields no form shows", () => {
+    const de = [
+      fieldMessage("before", "invalid"),
+      fieldMessage("after", "too_long"),
+      fieldMessage("limit", "invalid"),
+      fieldMessage("offset", "invalid"),
+      fieldMessage("filter", "invalid"),
+      fieldMessage("user_id", "required"),
+      fieldMessage("nonsense", "invalid"),
+      fieldMessage("through", "invalid"),
+      fieldMessage("page", "invalid"),
+    ];
+    expect(de).toEqual([
+      "Diese Liste konnte nicht geladen werden.",
+      "Diese Liste konnte nicht geladen werden.",
+      "Diese Liste konnte nicht geladen werden.",
+      "Diese Liste konnte nicht geladen werden.",
+      "Diese Liste konnte nicht geladen werden.",
+      "Diese Person wurde nicht gefunden.",
+      "Die Anfrage war ungültig.",
+      "Die Anfrage war ungültig.",
+      "Die Anfrage war ungültig.",
+    ]);
+    setLocale("en", { persist: false });
+    const en = [
+      fieldMessage("before", "invalid"),
+      fieldMessage("limit", "invalid"),
+      fieldMessage("user_id", "required"),
+      fieldMessage("nonsense", "invalid"),
+    ];
+    expect(en).toEqual([
+      "This list could not be loaded.",
+      "This list could not be loaded.",
+      "This person could not be found.",
+      "The request was not valid.",
+    ]);
+    for (const text of [...de, ...en]) expect(text).not.toMatch(internalWords);
+  });
+
+  it("puts the label first, so a plural label reads as well", () => {
+    expect(fieldMessage("roles", "too_long")).toBe("Rollen: zu lang.");
+    expect(fieldMessage("member_permissions", "required")).toBe(
+      "Rechte: Angabe fehlt.",
+    );
+    expect(fieldMessage("name", "too_short")).toBe("Name: zu kurz.");
+    expect(fieldMessage("color", "invalid")).toBe("Farbe: ungültige Angabe.");
+    setLocale("en", { persist: false });
+    expect(fieldMessage("roles", "too_long")).toBe("Roles: too long.");
+    expect(fieldMessage("member_permissions", "required")).toBe(
+      "Permissions: required.",
+    );
+    expect(fieldMessage("name", "too_short")).toBe("Name: too short.");
+    expect(fieldMessage("color", "invalid")).toBe("Colour: not valid.");
+  });
+
+  it("names the fields forms show by the words the forms use", () => {
+    expect(fieldMessage("message", "too_long")).toBe("Nachricht: zu lang.");
+    expect(fieldMessage("text", "invalid")).toBe(
+      "Nachricht: ungültige Angabe.",
+    );
+    expect(fieldMessage("details", "invalid")).toBe(
+      "Details: ungültige Angabe.",
+    );
+    expect(fieldMessage("reason", "invalid")).toBe("Grund: ungültige Angabe.");
+    expect(fieldMessage("description", "required")).toBe(
+      "Beschreibung: Angabe fehlt.",
+    );
+    expect(fieldMessage("language", "invalid")).toBe(
+      "Sprache: ungültige Angabe.",
+    );
+    expect(fieldMessage("note", "too_long")).toBe("Notiz: zu lang.");
+    expect(fieldMessage("expires_in_days", "invalid")).toBe(
+      "Gültig: ungültige Angabe.",
+    );
+    expect(fieldMessage("max_uses", "invalid")).toBe(
+      "Wie oft nutzbar: ungültige Angabe.",
+    );
+    expect(fieldMessage("expires_in_hours", "invalid")).toBe(
+      "Läuft ab nach: ungültige Angabe.",
+    );
+    setLocale("en", { persist: false });
+    expect(fieldMessage("details", "too_long")).toBe("Details: too long.");
+    expect(fieldMessage("max_uses", "invalid")).toBe(
+      "How many uses: not valid.",
+    );
+    expect(fieldMessage("expires_in_days", "invalid")).toBe(
+      "Valid for: not valid.",
+    );
+  });
+
+  it("keeps the sentences of pairs that have their own", () => {
+    expect(fieldMessage("password", "too_short")).toBe("Mindestens 8 Zeichen.");
+    expect(fieldMessage("email", "invalid")).not.toMatch(/^E-Mail-Adresse:/);
+    expect(fieldMessage("invitation", "required")).toBe(
+      "Zum Registrieren brauchst du eine Einladung.",
+    );
   });
 });
