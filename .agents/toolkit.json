@@ -1,0 +1,32 @@
+{
+  "plugin": "rafistack",
+  "tracker": {
+    "provider": "linear",
+    "team": "GEL",
+    "labels": {
+      "ready": "ready-for-agent",
+      "blocked": "needs-human"
+    }
+  },
+  "queue": {
+    "maxConcurrentSpecs": 1,
+    "maxConcurrentTickets": 5,
+    "defaultMergeLevel": "B",
+    "harness": "claude"
+  },
+  "commands": {
+    "test": "npm --prefix web test && npm --prefix web run test:checks && sh backend/build/run-native-ci.sh test --locked --workspace --all-targets",
+    "testFast": "npm --prefix web test",
+    "lint": "(cd backend && cargo fmt --all -- --check && cargo clippy --locked --workspace --all-targets -- -D warnings) && npm --prefix web run lint",
+    "typecheck": "cd web && npx tsc --noEmit",
+    "build": "npm --prefix web run build"
+  },
+  "checks": {
+    "languageChecks": [
+      "clippy",
+      "rustfmt",
+      "eslint",
+      "tsc"
+    ]
+  }
+}
