@@ -1554,6 +1554,19 @@ fn line_fixed(new: f32) -> f32 {
     24.0 + 8.0 + new + 8.0 + 8.0
 }
 
+/// How wide the one-line card's channel name may be in the `room` left of
+/// the actions, beside its icon and "x neu" (`new`): half the room, the
+/// preview takes the rest. Where half leaves the name less than `NAME_MIN`
+/// the preview gives way first, as the web's does (its name shrinks only
+/// after the preview is gone); the name never runs past the room.
+fn line_name_max(room: f32, new: f32) -> f32 {
+    let beside = 24.0 + 8.0 + new;
+    (room / 2.0 - beside)
+        .max(NAME_MIN)
+        .min(room - beside)
+        .max(24.0)
+}
+
 /// Whether a card's read button is its check alone (GEL-250), as the web's
 /// `.overview-card__action-text` goes on a narrow card: with its text
 /// (`read` wide) the channel name would keep less than `NAME_MIN` of the
@@ -1705,9 +1718,8 @@ fn missed_line(
         (inner_left, inner_right, cy),
         line_fixed(new.width()),
     );
-    // The name keeps up to half the room; the preview takes the rest.
     let room = (actions_left - 8.0 - inner_left).max(0.0);
-    let name_max = (room / 2.0 - 24.0 - 8.0 - new.width()).max(24.0);
+    let name_max = line_name_max(room, new.width());
     let x = card_name(ui, app, theme, card, &open, (inner_left, cy), name_max) + 8.0;
     paint_mid(ui.painter(), &new, x, cy);
     let x = x + new.width() + 8.0;
@@ -2585,8 +2597,24 @@ mod tests {
             }
             for inner in [540.0, 895.0] {
                 assert!(!read_compact(inner, fixed, open, read), "{kind} at {inner}");
-                let name = inner - fixed - open - ACTIONS_GAP - read;
-                assert!(name >= NAME_MIN, "{kind} at {inner}: the name keeps {name}");
+            }
+        }
+        // The one-line card as `missed_line` lays it out, at every width from
+        // the narrowest card up: the name's icon, the name and "x neu" end
+        // before the actions, and beside the button's text the name itself
+        // keeps `NAME_MIN` (the preview gives way first, as on the web).
+        let fixed = line_fixed(new);
+        for inner in (312..=1000).map(|w| w as f32) {
+            let compact = read_compact(inner, fixed, open, read);
+            let read_w = if compact { READ_COMPACT } else { read };
+            let room = inner - open - ACTIONS_GAP - read_w - 8.0;
+            let name = line_name_max(room, new);
+            assert!(
+                24.0 + name + 8.0 + new <= room,
+                "at {inner}: name {name} and \"x neu\" run into the actions"
+            );
+            if !compact {
+                assert!(name >= NAME_MIN, "at {inner}: the name keeps {name}");
             }
         }
     }
