@@ -10,6 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+// The app's tokens and sheets: the card is measured as the app draws it.
+import "../theme/startup.ts";
+import "../index.css";
 import type { MissedCard } from "../servers/overview.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { MissedChannel, StreamVideo } from "./CommunityOverview.tsx";
@@ -171,6 +174,37 @@ describe("a missed channel's card", () => {
     await mountMissedCard();
     await expect
       .element(page.getByRole("button", { name: "Als gelesen markieren" }))
+      .toBeVisible();
+  });
+
+  it("keeps to the card at phone width, the read button its check alone", async () => {
+    await page.viewport(360, 800);
+    const screen = await mountMissedCard();
+    const button = page.getByRole("button", { name: "Als gelesen markieren" });
+    await expect.element(button).toBeVisible();
+    const card = screen.container.querySelector<HTMLElement>(".overview-card")!;
+    const head = card.querySelector<HTMLElement>(".overview-card__head")!;
+    const name = card.querySelector<HTMLElement>(".overview-card__name")!;
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+    expect(head.scrollWidth).toBeLessThanOrEqual(head.clientWidth);
+    // The channel keeps more than its icon beside the count and buttons.
+    expect(name.getBoundingClientRect().width).toBeGreaterThan(40);
+    await expect
+      .element(page.getByRole("link", { name: "Öffnen" }))
+      .toBeVisible();
+    await expect
+      .element(button)
+      .toHaveAttribute("title", "Als gelesen markieren");
+    await expect
+      .element(page.getByText("Als gelesen markieren", { exact: true }))
+      .not.toBeVisible();
+  });
+
+  it("shows the read button's words where there is room", async () => {
+    await page.viewport(1280, 800);
+    await mountMissedCard();
+    await expect
+      .element(page.getByText("Als gelesen markieren", { exact: true }))
       .toBeVisible();
   });
 });

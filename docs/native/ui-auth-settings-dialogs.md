@@ -467,8 +467,8 @@ Voice card (the chosen room: current call → last visited → occupied → firs
 
 | Element | Spec |
 |---|---|
-| header | height 52, flex space-between, gap 8, padding `0 8px 0 16px`, border-bottom; h2 **"Nachrichten"** 600 15px/1.3; IconButton sm 32 `PlusIcon 18` label **"Neue Nachricht"** |
-| empty | padding 24/22, column gap 12, 14px/1.6 muted: **"Noch keine Unterhaltungen."** + sm secondary button `PlusIcon 16` **"Neue Nachricht"** |
+| header | height 52, flex space-between, gap 8, padding `0 8px 0 16px`, border-bottom; h2 **"Direktnachrichten"** 600 15px/1.3; IconButton sm 32 `PlusIcon 18` label **"Neue Nachricht"** |
+| empty | padding 24/22, column gap 12, 14px/1.6 muted: **"Noch keine Direktnachrichten."** + sm secondary button `PlusIcon 16` **"Neue Nachricht"** |
 | list | scroll area padding `8px 8px 12px` (`index.css:776-783, 994-996`); virtual rows every **48px** (`DmSidebar.tsx:23`), i.e. 4px between 44px rows |
 | row | height **44**, flex centre, gap 10, padding 0 10, radius 7, 14px muted: PresenceAvatar 32 + name (flex 1, ellipsis) + `PencilIcon 13` (draft, not on active row) + count pill |
 | hover | bg hover, text colour — declared after `.is-active`, so hovering the **active** row shows the hover fill, not selected (`index.css:1015-1022`) |
@@ -478,7 +478,7 @@ Voice card (the chosen room: current call → last visited → occupied → firs
 
 User panel at the bottom (shell spec).
 
-**`/d` index** (`pages/DmIndexPage.tsx:25-111`, `index.css:1023-1045`): main column, `.dm-index-hint` centred in both axes: column, centre, gap 14, max-width 460, padding 32, muted, centred text. With conversations: p **"Wähle eine Unterhaltung."** (16px/1.5) + secondary md button `PlusIcon 16` **"Neue Nachricht"**. None: h1 **"Keine Unterhaltungen"** (600 20px/1.25, text colour) + **primary** md button "Neue Nachricht". Error: LoadError "Die Direktnachrichten konnten nicht geladen werden." in padding 24.
+**`/d` index** (`pages/DmIndexPage.tsx:25-111`, `index.css:1023-1045`): main column, `.dm-index-hint` centred in both axes: column, centre, gap 14, max-width 460, padding 32, muted, centred text. With conversations: p **"Wähle eine Unterhaltung."** (16px/1.5) + secondary md button `PlusIcon 16` **"Neue Nachricht"**. None: h1 **"Keine Direktnachrichten"** (600 20px/1.25, text colour) + **primary** md button "Neue Nachricht". Error: LoadError "Die Direktnachrichten konnten nicht geladen werden." in padding 24.
 
 **`/d/{id}`** (`pages/DmChannelPage.tsx:70-141`): the regular message pane (chat spec) whose header title is a button `.dm-peer-button` (`chat.css:29-42`): inline-flex gap 10, margin-left −6, padding 4/6, radius 7, hover bg hover; PresenceAvatar 32 + h1 peer name (650 15px). Tooltip "Profil von {name}"; opens UserProfileDialog (§8.2). Error: LoadError "Diese Unterhaltung konnte nicht geladen werden.".
 
@@ -591,7 +591,7 @@ Form (`.settings-form`, gap 20). One rule for images: uploading or removing the 
 5. Two columns (gap 20): colour fields **"Bannerfarbe"** and **"Akzentfarbe"**: swatch button 48×36 (padding 2, border 1 border-strong, radius 5, colour picker), value text (12px muted) `#rrggbb` or **"Standard"**, and when set an IconButton sm `CloseIcon 16` "{Label} zurücksetzen". Unset swatch shows what the card uses (banner: accent colour or accent 65%/panel mix; accent: theme accent). Picker start colour when unset `#7c6cf2`.
 6. fieldset **"Avatar-Rahmen"**: grid `repeat(auto-fill, minmax(76px,1fr))` gap 8; option: column centre gap 8, padding 12/6/8, border 1 border, radius 7, 12px; avatar md 36 with the decoration; label **"Keiner"**, **"Ring"**, **"Leuchten"**, **"Regenbogen"**, **"Sterne"**; hover bg hover; checked border accent + 1px accent ring.
 7. Field **"Pronomen"** (max 40, placeholder "z. B. sie/ihr").
-8. Field **"Status"** (max 80, hint "Steht in der Mitgliederliste unter deinem Namen.").
+8. Field **"Statustext"** (max 80, hint "Steht in der Mitgliederliste unter deinem Namen.").
 9. **"Über mich"** textarea, `rows=4` → **100px** tall (4×21 + 14 padding + 2 border, above the 88 min), vertical resize; then optional field error, then counter "{n} / 190 Zeichen" (12px/1.4 muted; danger colour when over) (`ProfileForm.tsx`).
 10. FormError.
 11. Save bar: when dirty becomes sticky bottom 12, padding 10/12/10/16, border, radius 10, bg elevated, shadow-2, flex wrap gap 8/12: text **"Ungespeicherte Änderungen"** (500 13px, flex 1) + ghost **"Verwerfen"** + primary **"Speichern"** (pending "Speichern…"); InlineStatus "Gespeichert." after save.
@@ -703,7 +703,7 @@ Sidebar = the server's channel sidebar (shell spec). Header h1 **"Servereinstell
 | Rechte für Mitglieder | hint "Gilt für alle Mitglieder außer dem Inhaber. Änderungen wirken sofort." Switch rows (§6.1 row style) — Server verwalten / "Umbenennen, Rechte ändern, Einladungen, Kick und Ban."; Kanäle verwalten / "Kategorien und Kanäle anlegen, umbenennen, löschen."; Nachrichten löschen / "Fremde Nachrichten im Chat löschen."; @everyone und @here / "Alle Mitglieder auf einmal erwähnen und benachrichtigen."; Nachrichten schreiben / "In Textkanälen schreiben."; Dateien senden / "Anhänge hochladen."; Sprachkanälen beitreten / "In Sprachkanälen reden, zuhören und die Kamera zeigen."; Live gehen / "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen." (`servers/permissions.ts:6-51`) |
 | Einladungen | hint "Alle aktiven Links. Jedes Mitglied kann Links erstellen."; secondary **"Neuen Link erstellen"** (opens §5.6); "Lade Einladungen…" / "Keine aktiven Einladungen."; row: code (monospace 13px) over hint "{uses}/{max or ∞} benutzt · läuft in 6 Tagen ab / läuft nie ab / abgelaufen" (`servers/inviteText.ts`), actions sm CopyButton **"Kopieren"** + sm danger-outline **"Widerrufen"**; copy failure "Kopieren ging nicht. Der Code ist {code}." |
 | Mitglieder ({n}) | rows: PresenceAvatar 32 + name + badge **"INHABER"** (accent) / **"MITGLIED"** (neutral) + member "…" menu (§9.2) |
-| Gesperrte Konten | hint "Gesperrte User können auch mit einem Einladungslink nicht wieder beitreten."; "Lade Sperren…" / "Niemand ist gesperrt."; rows: avatar (offline dot) + name + sm secondary **"Entsperren"** |
+| Gesperrte Konten | hint "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten."; "Lade Sperren…" / "Niemand ist gesperrt."; rows: avatar (offline dot) + name + sm secondary **"Entsperren"** |
 | Gefahrenzone | hint owner "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig." / member "Wieder beitreten kannst du nur mit einem neuen Einladungslink."; danger-outline **"Server löschen"** / **"Server verlassen"** |
 
 Load failure: LoadError "Die Servereinstellungen konnten nicht geladen werden.".

@@ -680,16 +680,22 @@ export function MissedChannel({
   );
   const actions = (
     <span className="overview-card__actions">
+      {/* A narrow card shows the check alone (GEL-250); name and tooltip
+          keep the words. */}
       <button
         type="button"
         className="overview-card__action"
+        aria-label={t("overview.markRead")}
+        title={t("overview.markRead")}
         onClick={() =>
           // Failed, the card stays: the chat's "Als gelesen markieren" does the same.
           void markRead({ channel: channel.id }).catch(() => {})
         }
       >
         <CheckIcon size={15} />
-        {t("overview.markRead")}
+        <span className="overview-card__action-text">
+          {t("overview.markRead")}
+        </span>
       </button>
       <Link {...to} className="overview-card__action">
         {t("overview.open")}
