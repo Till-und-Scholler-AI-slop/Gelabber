@@ -12,6 +12,12 @@
 //! never leak their cause into the body; the detail goes to the `error!`
 //! log line.
 //!
+//! A 5xx body also carries `request_id`, the id of the request that failed
+//! (`request_id.rs`, also in every response's `x-request-id` header and in
+//! the request's log lines), so a person can name the fault to whoever
+//! reads the log. Nothing else about the failure is in the body; a 4xx has
+//! no `request_id`.
+//!
 //! The `Forbidden` message and `NotFound` are the only per-resource signals:
 //! a server the caller is not a member of answers `404`, never `403`, so the
 //! API does not confirm that a foreign server id exists.
@@ -164,6 +170,9 @@ pub struct ErrorBody {
     pub retry_after: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub servers: Option<Vec<OwnedServer>>,
+    /// The failed request's id, on a 5xx only (set by `into_response`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 impl ApiError {
@@ -363,18 +372,27 @@ impl ApiError {
             fields,
             retry_after,
             servers,
+            request_id: None,
         }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        // The id is named on the line itself: a line from inside a nested
+        // span does not show the `http_request` span's fields.
+        let request_id = crate::request_id::current();
+        let id = request_id.as_deref();
         match &self {
-            Self::Internal(detail) => error!(error = %detail, "request failed"),
-            Self::Upstream(detail) => tracing::warn!(error = %detail, "upstream failed"),
-            Self::BadRequest(detail) => tracing::debug!(error = %detail, "bad request"),
+            Self::Internal(detail) => error!(error = %detail, request_id = id, "request failed"),
+            Self::Upstream(detail) => {
+                tracing::warn!(error = %detail, request_id = id, "upstream failed")
+            }
+            Self::BadRequest(detail) => {
+                tracing::debug!(error = %detail, request_id = id, "bad request")
+            }
             Self::OidcUnavailable(detail) => {
-                tracing::warn!(error = %detail, "oidc provider failed")
+                tracing::warn!(error = %detail, request_id = id, "oidc provider failed")
             }
             _ => {}
         }
@@ -384,7 +402,12 @@ impl IntoResponse for ApiError {
             }
             _ => None,
         };
-        let mut response = (self.status(), Json(self.body())).into_response();
+        let status = self.status();
+        let mut body = self.body();
+        if status.is_server_error() {
+            body.request_id = request_id;
+        }
+        let mut response = (status, Json(body)).into_response();
         if let Some(seconds) = retry_after
             && let Ok(value) = HeaderValue::from_str(&seconds.to_string())
         {
@@ -521,5 +544,42 @@ mod tests {
         // Not a rate limit: no Retry-After header.
         let response = ApiError::JoinRequestDeclined { retry_after: 60 }.into_response();
         assert!(response.headers().get(RETRY_AFTER).is_none());
+    }
+
+    /// A 5xx names its request, so the person who reads it can report it
+    /// (GEL-216); nothing else about the fault reaches the body.
+    #[tokio::test]
+    async fn a_server_fault_names_its_request_and_nothing_else() {
+        let id = "0123456789abcdef".to_owned();
+        let (internal, not_found, invalid) = crate::request_id::CURRENT
+            .scope(id, async {
+                let body = |err: ApiError| async move {
+                    let bytes = axum::body::to_bytes(err.into_response().into_body(), 1 << 16)
+                        .await
+                        .unwrap();
+                    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+                };
+                (
+                    body(ApiError::Internal("connection reset by peer".into())).await,
+                    body(ApiError::NotFound).await,
+                    body(ApiError::Validation(BTreeMap::from([("email", "invalid")]))).await,
+                )
+            })
+            .await;
+        assert_eq!(internal["request_id"], "0123456789abcdef");
+        assert!(
+            !internal.to_string().contains("connection reset"),
+            "{internal}"
+        );
+        assert!(not_found.get("request_id").is_none(), "{not_found}");
+        assert!(invalid.get("request_id").is_none(), "{invalid}");
+        // Outside a request (a worker) a fault answers without an id.
+        let response = ApiError::Internal("boom".into()).into_response();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let outside: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(outside["error"], "internal");
+        assert!(outside.get("request_id").is_none(), "{outside}");
     }
 }

@@ -18,7 +18,7 @@ pub const HEADER: &str = "x-request-id";
 pub struct RequestId(pub String);
 
 tokio::task_local! {
-    static CURRENT: String;
+    pub(crate) static CURRENT: String;
 }
 
 /// The outermost layer of `app()`: gives the request its id and runs the

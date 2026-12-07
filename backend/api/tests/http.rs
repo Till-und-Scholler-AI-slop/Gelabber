@@ -358,3 +358,62 @@ async fn the_access_line_names_the_request_id() {
         "no access line with {id}: {lines:?}"
     );
 }
+
+/// A server fault names its request in the body, in the header and in its
+/// log lines alike, so the reference a person reads off the error finds
+/// them (GEL-216). A refusal (4xx) has the header only.
+#[tokio::test]
+async fn a_server_fault_names_its_request_in_body_header_and_log() {
+    let log = LogBuffer::default();
+    let _logging = tracing::subscriber::set_default(gelabber_api::telemetry::subscriber(
+        tracing_subscriber::EnvFilter::new("info"),
+        log.clone(),
+    ));
+    // No database: looking up the session cookie fails.
+    let (unreachable, _bound) = closed_port();
+    let mut state = AppState::from_config(&config(unreachable, unreachable, 300)).unwrap();
+    state.workers = Workers::none();
+    let app = app(state);
+    let cookie = format!("gelabber_session={}", "a".repeat(64));
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/me")
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let id = request_id(&response);
+    let bytes = to_bytes(response.into_body(), 1 << 16).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["error"], "internal");
+    assert_eq!(body["request_id"], id.as_str(), "{body}");
+
+    let lines = log.lines_with(&id);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["message"] == "request failed" && line["request_id"] == id.as_str()),
+        "no error line with {id}: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["span"]["request_id"] == id.as_str() && line["status"] == 500),
+        "no access line with {id}: {lines:?}"
+    );
+
+    let refused = app
+        .oneshot(Request::get("/api/me").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    request_id(&refused);
+    let bytes = to_bytes(refused.into_body(), 1 << 16).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(body.get("request_id").is_none(), "{body}");
+}
