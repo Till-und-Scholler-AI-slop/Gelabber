@@ -25,6 +25,9 @@ export type SendAttempt = {
   status: "sending" | "failed" | "uncertain";
   stage: SendStage;
   error?: string;
+  /** A failed send offers "Erneut senden": not where the same send would
+   * fail again (GEL-216). */
+  retry: boolean;
   /** Ids of the files already uploaded, in order: a retry goes on after them. */
   uploadedIds: string[];
   controller: AbortController;

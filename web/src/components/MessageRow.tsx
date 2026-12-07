@@ -763,7 +763,7 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
         {attempt.status === "uncertain" ? ` ${t("row.uncertainHint")}` : null}
       </p>
       <div className="lr-message-failure-actions">
-        {attempt.status === "failed" && actions ? (
+        {attempt.status === "failed" && attempt.retry && actions ? (
           <Button
             size="sm"
             variant="secondary"

@@ -37,7 +37,11 @@ import { randomUuid } from "../lib/uuid.ts";
 import { isPendingId } from "../servers/queries.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { refreshChatWorkflows } from "./readState.ts";
-import { sendFailureText } from "./sendFailure.ts";
+import {
+  sendFailure,
+  uncertainFailure,
+  uploadRetryHelps,
+} from "./sendFailure.ts";
 import * as remote from "./api.ts";
 import {
   applyMessageChanges,
@@ -470,6 +474,7 @@ export async function sendMessageAttempt(
       reply: input.replyTo ? replyTo(input.replyTo) : undefined,
       status: "sending",
       stage: input.files?.length && !input.gif ? "presign" : "bind",
+      retry: true,
       controller: new AbortController(),
     };
     addPending(channelId, {
@@ -621,21 +626,23 @@ export async function sendMessageAttempt(
       if (rejected)
         for (const file of rejectedFiles(error, attempt.files))
           arrived.delete(file);
+      const failure = uncertain
+        ? { text: uncertainFailure(error, attempt.stage), retry: false }
+        : rejected
+          ? // A rejection naming its files says why itself.
+            {
+              text: sendFailure(null, attempt.stage, false).text,
+              retry: uploadRetryHelps(error),
+            }
+          : sendFailure(error, attempt.stage, attempt.gif !== undefined);
       saveAttempt({
         ...attempt,
         // Uploads the server turned down (expired, gone, wrong size or
         // content) go up again on a retry; the others bind as they are.
         uploadedIds: rejected ? [] : attempt.uploadedIds,
         status: uncertain ? "uncertain" : "failed",
-        error: [
-          // A rejection naming its files says why itself.
-          sendFailureText(
-            uncertain || rejected ? null : error,
-            attempt.stage,
-            attempt.gif !== undefined,
-          ),
-          ...(rejected ?? []),
-        ].join(" "),
+        error: [failure.text, ...(rejected ?? [])].join(" "),
+        retry: failure.retry,
       });
       // No toast: the row itself says it was not sent and offers the retry.
     }
