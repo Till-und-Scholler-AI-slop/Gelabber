@@ -1,6 +1,9 @@
 //! JSON tracing to stdout. Level filter comes from `RUST_LOG` (default `info`).
 
+use tracing::Subscriber;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::config::{ConfigError, RUST_LOG};
 
@@ -24,6 +27,18 @@ pub fn init() -> Result<(), ConfigError> {
         _ => (EnvFilter::new("info"), None),
     };
 
+    subscriber(filter, std::io::stdout).init();
+
+    error.map_or(Ok(()), Err)
+}
+
+/// The JSON subscriber [`init`] installs, writing to `writer` (stdout in
+/// the binary, a buffer in tests). An event shows the fields of the span it
+/// is in, not those of the spans around that one.
+pub fn subscriber<W>(filter: EnvFilter, writer: W) -> impl Subscriber + Send + Sync + 'static
+where
+    W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+{
     tracing_subscriber::fmt()
         .json()
         .flatten_event(true)
@@ -31,7 +46,6 @@ pub fn init() -> Result<(), ConfigError> {
         .with_span_list(false)
         .with_target(true)
         .with_env_filter(filter)
-        .init();
-
-    error.map_or(Ok(()), Err)
+        .with_writer(writer)
+        .finish()
 }
