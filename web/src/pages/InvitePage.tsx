@@ -8,7 +8,11 @@ import type { CSSProperties } from "react";
 
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
-import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
+import {
+  apiErrorMessage,
+  errorMessage,
+  shownReference,
+} from "../auth/rules.ts";
 import { FormError } from "../components/FormError.tsx";
 import { initials, tileTone } from "../components/initials.ts";
 import { ServerIconFace } from "../components/ServerIcon.tsx";
@@ -120,7 +124,14 @@ export function InvitePage() {
             }}
             className="flex flex-col gap-3"
           >
-            <FormError message={join.error ? errorText(join.error) : null} />
+            <FormError
+              message={join.error ? errorText(join.error) : null}
+              reference={
+                join.error instanceof ApiError
+                  ? shownReference(join.error)
+                  : null
+              }
+            />
             <SubmitButton
               size="lg"
               pending={join.isPending}

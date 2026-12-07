@@ -81,7 +81,7 @@ export function ForgotPasswordPage() {
           }}
           error={errors.fields.email}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <SubmitButton
           size="lg"
           pending={mutation.isPending}

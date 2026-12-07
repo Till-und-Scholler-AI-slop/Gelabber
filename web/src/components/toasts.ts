@@ -4,7 +4,16 @@
 import { create } from "zustand";
 
 import { ApiError } from "../api/client.ts";
-import { apiErrorMessage, errorMessage, fieldMessages } from "../auth/rules.ts";
+import {
+  apiErrorMessage,
+  errorMessage,
+  fieldMessages,
+  shownReference,
+} from "../auth/rules.ts";
+import { translate } from "../i18n/catalog.ts";
+import { auth } from "../i18n/catalogs/auth.ts";
+import { common } from "../i18n/catalogs/common.ts";
+import { copyText } from "../servers/clipboard.ts";
 import { MediaError, mediaErrorMessage } from "../voice/media.ts";
 
 export type ToastAction = { label: string; onClick: () => void };
@@ -164,8 +173,27 @@ export function notifyError(
     gone && error instanceof ApiError && error.code === "not_found"
       ? gone
       : toastText(error);
-  if (message)
-    useToasts
-      .getState()
-      .push("error", failed ? `${failed} ${message}` : message);
+  if (!message) return;
+  const text = failed ? `${failed} ${message}` : message;
+  // A server fault's reference, as its text names it (GEL-216).
+  const reference = error instanceof ApiError ? shownReference(error) : null;
+  useToasts.getState().push(
+    "error",
+    text,
+    reference
+      ? {
+          action: {
+            label: translate(auth, "error.copyReference"),
+            onClick: () => void copyReference(reference, text),
+          },
+        }
+      : undefined,
+  );
+}
+
+/** Copies a reference from its toast, which closes: "Kopiert" says it
+ * worked; if it did not, the error comes back to be read off. */
+async function copyReference(reference: string, text: string): Promise<void> {
+  if (await copyText(reference)) notify(translate(common, "copied"));
+  else useToasts.getState().push("error", text);
 }

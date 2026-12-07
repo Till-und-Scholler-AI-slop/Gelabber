@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const clipboard = vi.hoisted(() => ({
+  copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true),
+}));
+vi.mock("../servers/clipboard.ts", () => clipboard);
+
 import { ApiError } from "../api/client.ts";
 import { MediaError } from "../voice/media.ts";
 import {
@@ -105,6 +110,42 @@ describe("error toasts", () => {
       "erster",
       "zweiter",
     ]);
+  });
+
+  // GEL-216: the reference a server fault names is offered for copying.
+  it("offers to copy the reference of a server fault, exactly", async () => {
+    clipboard.copyText.mockClear();
+    notifyError(
+      new ApiError("internal", 500, "…", {}, null, {
+        request_id: "0123456789abcdef",
+      }),
+    );
+    const [toast] = useToasts.getState().toasts;
+    expect(toast?.message).toBe(
+      "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+    );
+    expect(toast?.action?.label).toBe("Referenz kopieren");
+    toast?.action?.onClick();
+    expect(clipboard.copyText).toHaveBeenCalledExactlyOnceWith(
+      "0123456789abcdef",
+    );
+    await vi.waitFor(() =>
+      expect(useToasts.getState().toasts.map((t) => t.message)).toContain(
+        "Kopiert",
+      ),
+    );
+  });
+
+  it("offers no copy where no reference is shown", () => {
+    notifyError(new ApiError("internal", 500, "…"));
+    notifyError(
+      new ApiError("upstream_unavailable", 502, "…", {}, null, {
+        request_id: "0123456789abcdef",
+      }),
+    );
+    const toasts = useToasts.getState().toasts;
+    expect(toasts).toHaveLength(2);
+    for (const toast of toasts) expect(toast.action).toBeUndefined();
   });
 });
 

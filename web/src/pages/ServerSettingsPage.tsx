@@ -399,7 +399,7 @@ function NameSection({ server }: { server: ServerDetail }) {
           }}
           error={errors.fields.name}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-actions">
           <SubmitButton
             pending={update.isPending}
@@ -953,7 +953,7 @@ export function TransferDialog({
             ))}
           </Select>
         </FormField>
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <Button

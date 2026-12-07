@@ -463,7 +463,7 @@ function ReplyForm({
           })}
         />
       </FormField>
-      <FormError message={errors.form} />
+      <FormError message={errors.form} reference={errors.reference} />
       <div className="operator-feedback-reply-actions">
         <SubmitButton
           size="sm"

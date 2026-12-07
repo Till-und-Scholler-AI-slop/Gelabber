@@ -385,7 +385,7 @@ export function ChangePasswordDialog({
           error={errors.fields.password}
           hint={t("security.newPasswordHint")}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <SubmitButton
@@ -529,7 +529,7 @@ export function SetPasswordDialog({
             hint={t("security.newPasswordHint")}
           />
         )}
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           {confirming ? null : (
@@ -744,7 +744,7 @@ export function ConnectProviderDialog({
           }}
           error={errors.fields.current_password}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <SubmitButton
@@ -1183,7 +1183,7 @@ export function SignOutDialog({
             ) : null}
           </div>
         ) : null}
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <Button
@@ -1599,7 +1599,7 @@ function ConfirmDeleteDialog({
             hint={t("delete.emailHint")}
           />
         )}
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           {confirming ? null : (

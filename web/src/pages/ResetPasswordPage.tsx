@@ -71,7 +71,7 @@ export function ResetPasswordPage() {
           error={errors.fields.password}
           hint={t("page.passwordHint", { min: PASSWORD_MIN })}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <SubmitButton
           size="lg"
           pending={mutation.isPending}

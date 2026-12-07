@@ -127,7 +127,7 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
           error={errors.fields.name}
           hint={t("register.nameHint")}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <SubmitButton
           size="lg"
           pending={mutation.isPending}

@@ -617,6 +617,12 @@
     align-items: flex-start;
     gap: var(--lr-space-3);
   }
+  /* A server fault's reference, under the line that names it (GEL-216). */
+  .ui-form-error__copy {
+    display: flex;
+    width: fit-content;
+    margin-top: var(--lr-space-2);
+  }
   .ui-load-error p {
     color: var(--lr-text);
   }

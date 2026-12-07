@@ -233,7 +233,7 @@ export function RegisterPage() {
             {oidcErrorMessage(oidcError)}
           </p>
         ) : (
-          <FormError message={errors.form} />
+          <FormError message={errors.form} reference={errors.reference} />
         )}
         <SubmitButton
           size="lg"

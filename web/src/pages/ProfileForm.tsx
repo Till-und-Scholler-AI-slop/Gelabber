@@ -552,7 +552,7 @@ export function ProfileForm({ user }: { user: User }) {
           </p>
         </div>
 
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         {/* Sticks to the bottom while there is something to save. */}
         <div
           className={`settings-save-bar${dirty || mutation.isPending ? " is-dirty" : ""}`}
