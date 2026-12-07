@@ -52,13 +52,13 @@ crate::strings! {
         | "No sounds, pop-ups or pushes. Unread messages still count.";
     presence_mode_hint_invisible = "Andere sehen dich offline. In einem Sprachkanal sieht dich jeder, der den Kanal sieht."
         | "Others see you offline. In a voice channel, everyone who can see it sees you.";
-    presence_mode_not_saved = "Status nicht geändert." | "Status not changed.";
+    presence_mode_not_saved = "Anwesenheit nicht geändert." | "Presence not changed.";
     user_panel_menu_label = "Benutzermenü" | "User menu";
     /// The avatar's popover: the status card and the account's entries.
     user_panel_account_label = "Benutzerkonto" | "User account";
     user_panel_edit_profile = "Profil bearbeiten" | "Edit profile";
     user_panel_sign_out = "Abmelden" | "Sign out";
-    user_panel_status = "Status" | "Status";
+    user_panel_status = "Statustext" | "Status text";
     user_panel_saving = "Speichert…" | "Saving…";
     /// The desktop app's own menu item: back to the instance setup.
     user_panel_switch_server = "Instanz wechseln …" | "Switch instance…";
@@ -204,8 +204,8 @@ crate::strings! {
     server_gone = "Server nicht gefunden oder kein Zugriff."
         | "Server not found, or you have no access.";
     channels_load_failed = "Die Kanäle konnten nicht geladen werden." | "Couldn’t load the channels.";
-    dms_load_failed = "Die Unterhaltungen konnten nicht geladen werden."
-        | "Couldn’t load the conversations.";
+    dms_load_failed = "Die Direktnachrichten konnten nicht geladen werden."
+        | "Couldn’t load your direct messages.";
 
     /// The desktop app's own: a stored notification level this version
     /// does not know cannot be saved back.

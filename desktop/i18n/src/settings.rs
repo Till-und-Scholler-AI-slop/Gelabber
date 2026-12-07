@@ -133,7 +133,7 @@ crate::strings! {
     card_decoration_stars = "Sterne" | "Stars";
     card_pronouns = "Pronomen" | "Pronouns";
     card_pronouns_placeholder = "z. B. sie/ihr" | "e.g. she/her";
-    card_status = "Status" | "Status";
+    card_status = "Statustext" | "Status text";
     card_status_hint = "Steht in der Mitgliederliste unter deinem Namen."
         | "Shown under your name in the member list.";
     card_bio = "Über mich" | "About me";

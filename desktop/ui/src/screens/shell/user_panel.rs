@@ -1288,7 +1288,7 @@ mod tests {
                 )
             })
         });
-        wait_for_text(&mut harness, "Status nicht geändert.");
+        wait_for_text(&mut harness, "Anwesenheit nicht geändert.");
         let mode = harness
             .state_mut()
             .app()
