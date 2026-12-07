@@ -261,7 +261,7 @@ export const shell = defineCatalog(
     "welcome.join.title": "Server beitreten",
     "welcome.setAvatar": "Profilbild festlegen ›",
     "place.settings": "Einstellungen",
-    "place.dms": "Nachrichten",
+    "place.dms": "Direktnachrichten",
     "place.operator": "Betrieb",
     "place.discover": "Entdecken",
     noServers:
@@ -276,7 +276,7 @@ export const shell = defineCatalog(
       "Navigation öffnen, mehr als 99 Benachrichtigungen",
     serverGone: "Server nicht gefunden oder kein Zugriff.",
     "channels.loadFailed": "Die Kanäle konnten nicht geladen werden.",
-    dmsLoadFailed: "Die Unterhaltungen konnten nicht geladen werden.",
+    dmsLoadFailed: "Die Direktnachrichten konnten nicht geladen werden.",
   },
   {
     "password.show": "Show password",
@@ -528,7 +528,7 @@ export const shell = defineCatalog(
     "welcome.join.title": "Join a server",
     "welcome.setAvatar": "Set a profile picture ›",
     "place.settings": "Settings",
-    "place.dms": "Messages",
+    "place.dms": "Direct messages",
     "place.operator": "Operations",
     "place.discover": "Discover",
     noServers:
@@ -542,6 +542,6 @@ export const shell = defineCatalog(
     "drawer.openLabelOver99": "Open navigation, more than 99 notifications",
     serverGone: "Server not found, or you have no access.",
     "channels.loadFailed": "Couldn’t load the channels.",
-    dmsLoadFailed: "Couldn’t load the conversations.",
+    dmsLoadFailed: "Couldn’t load your direct messages.",
   },
 );

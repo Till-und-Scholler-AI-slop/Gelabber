@@ -58,7 +58,7 @@ describe("DM index", () => {
     fixture.drawer = true;
     const html = renderToStaticMarkup(<DmIndexPage />);
     expect(html).toContain('<nav aria-label="Unterhaltungen"');
-    expect(html).toContain("<h1>Nachrichten</h1>");
+    expect(html).toContain("<h1>Direktnachrichten</h1>");
     expect(html).toContain(">Silas</a>");
     expect(html).toContain(">Rafi</a>");
     expect(html).not.toContain("Wähle eine Unterhaltung");
@@ -78,7 +78,7 @@ describe("DM index", () => {
     fixture.drawer = true;
     fixture.dms = [];
     const html = renderToStaticMarkup(<DmIndexPage />);
-    expect(html).toContain("<h1>Keine Unterhaltungen</h1>");
+    expect(html).toContain("<h1>Keine Direktnachrichten</h1>");
     expect(html).toContain("ui-button--primary");
     expect(html).toContain("Neue Nachricht</button>");
     expect(html).not.toContain("<nav");

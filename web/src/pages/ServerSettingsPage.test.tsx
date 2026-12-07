@@ -783,7 +783,7 @@ describe("Gefahrenzone: Server übergeben", () => {
       /<span[^>]*class="settings-action-row__title">Server übergeben<\/span>/,
     );
     expect(html).toContain(
-      "Ein anderes Mitglied wird Eigentümer. Du bleibst Mitglied.",
+      "Ein anderes Mitglied wird Inhaber. Du bleibst Mitglied.",
     );
     const button = transferButton(html);
     expect(button).not.toBeNull();
@@ -841,7 +841,7 @@ describe("Gefahrenzone: Server übergeben", () => {
       />,
     );
     expect(html).toContain(">Server übergeben</h2>");
-    expect(html).toMatch(/<label for="transfer-member"[^>]*>Neuer Eigentümer/);
+    expect(html).toMatch(/<label for="transfer-member"[^>]*>Neuer Inhaber/);
     const options = [
       ...html.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)</g),
     ].map((match) => [match[1], match[2]]);

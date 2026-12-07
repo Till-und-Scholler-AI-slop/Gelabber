@@ -638,7 +638,7 @@ function Missed({
   );
 }
 
-function MissedChannel({
+export function MissedChannel({
   server,
   card,
   messages,
@@ -684,7 +684,7 @@ function MissedChannel({
         type="button"
         className="overview-card__action"
         onClick={() =>
-          // Failed, the card stays: the chat's "Gelesen" does the same.
+          // Failed, the card stays: the chat's "Als gelesen markieren" does the same.
           void markRead({ channel: channel.id }).catch(() => {})
         }
       >

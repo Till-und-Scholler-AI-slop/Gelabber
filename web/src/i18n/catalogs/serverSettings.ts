@@ -95,7 +95,7 @@ export const serverSettings = defineCatalog(
 
     "bans.title": "Gesperrte Konten",
     "bans.hint":
-      "Gesperrte User können auch mit einem Einladungslink nicht wieder beitreten.",
+      "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten.",
     "bans.loading": "Lade Sperren…",
     "bans.loadFailed": "Die Sperren konnten nicht geladen werden.",
     "bans.empty": "Niemand ist gesperrt.",
@@ -155,12 +155,11 @@ export const serverSettings = defineCatalog(
     },
 
     "transfer.title": "Server übergeben",
-    "transfer.hint":
-      "Ein anderes Mitglied wird Eigentümer. Du bleibst Mitglied.",
+    "transfer.hint": "Ein anderes Mitglied wird Inhaber. Du bleibst Mitglied.",
     "transfer.noMember":
       "Lade zuerst jemanden ein, dem du den Server übergeben kannst.",
     "transfer.open": "Übergeben…",
-    "transfer.member": "Neuer Eigentümer",
+    "transfer.member": "Neuer Inhaber",
     "transfer.submit": "Übergeben",
     "transfer.pending": "Wird übergeben…",
     "transfer.confirmTitle": "„{server}“ an {name} übergeben?",
@@ -253,7 +252,7 @@ export const serverSettings = defineCatalog(
     "members.noRoles": "No roles yet.",
 
     "bans.title": "Banned accounts",
-    "bans.hint": "Banned people can’t rejoin, not even with an invite link.",
+    "bans.hint": "Banned accounts can’t rejoin, not even with an invite link.",
     "bans.loading": "Loading bans…",
     "bans.loadFailed": "The bans couldn’t be loaded.",
     "bans.empty": "Nobody is banned.",
