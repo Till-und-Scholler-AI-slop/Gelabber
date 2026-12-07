@@ -2025,6 +2025,7 @@ mod tests {
             message: String::new(),
             fields: serde_json::json!({"gif": "invalid"}),
             retry_after: None,
+            request_id: None,
         });
         let state = SendState::Failed {
             error: failure_line(&p),
@@ -2070,6 +2071,7 @@ mod tests {
             message: String::new(),
             fields: serde_json::json!({"attachment_ids.0": "mismatch"}),
             retry_after: None,
+            request_id: None,
         });
         let state = SendState::Failed {
             error: failure_line(&p),

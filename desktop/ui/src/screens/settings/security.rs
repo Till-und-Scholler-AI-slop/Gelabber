@@ -1212,6 +1212,7 @@ mod tests {
             message: String::new(),
             fields: serde_json::Value::Null,
             retry_after,
+            request_id: None,
         };
         assert_eq!(
             export_request_error(&refusal("rate_limited", Some(5.0 * 3600.0 - 10.0))),

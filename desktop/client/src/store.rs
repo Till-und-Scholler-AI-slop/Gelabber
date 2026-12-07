@@ -2273,6 +2273,7 @@ mod tests {
             message: String::new(),
             fields,
             retry_after: None,
+            request_id: None,
         }
     }
 
