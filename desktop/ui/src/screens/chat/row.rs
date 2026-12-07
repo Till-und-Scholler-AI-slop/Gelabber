@@ -52,8 +52,13 @@ pub enum SendState {
     /// Still on its way; the status shows after 400ms.
     Sending { visible: bool },
     /// Not sent; `uncertain`: the answer to the bind was lost, so the
-    /// message may be saved and is not offered again (`"uncertain"`).
-    Failed { error: String, uncertain: bool },
+    /// message may be saved and is not offered again (`"uncertain"`);
+    /// `retry`: sending the same again can help (`attempt.retry`).
+    Failed {
+        error: String,
+        uncertain: bool,
+        retry: bool,
+    },
 }
 
 impl SendState {
@@ -74,7 +79,9 @@ impl SendState {
     pub fn failure(&self) -> Option<String> {
         match self {
             Self::Sending { .. } => None,
-            Self::Failed { error, uncertain } => Some(if *uncertain {
+            Self::Failed {
+                error, uncertain, ..
+            } => Some(if *uncertain {
                 format!("{error} {}", texts::row_uncertain_hint())
             } else {
                 error.clone()
@@ -83,15 +90,19 @@ impl SendState {
     }
 }
 
-/// `attempt.error`: the server's reason (`sendFailure`), or
-/// "{stage} fehlgeschlagen." and the uploads the server turned down, by
-/// file name; a lost answer gets the stage's text (`uncertainFailure`).
-pub fn failure_line(pending: &gelabber_client::PendingMessage) -> String {
+/// `attempt.error` and `attempt.retry`: the server's reason
+/// (`sendFailure`), or "{stage} fehlgeschlagen." and the uploads the server
+/// turned down, by file name; a lost answer gets the stage's text
+/// (`uncertainFailure`).
+pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::SendFailure {
     let mut line = pending.stage.failed().to_owned();
     let Some(error) = &pending.failed else {
-        return line;
+        return crate::rules::SendFailure {
+            text: line,
+            retry: true,
+        };
     };
-    match gelabber_client::store::rejected_uploads(error) {
+    let retry = match gelabber_client::store::rejected_uploads(error) {
         // A rejection naming its files says why itself.
         Some(rejected) => {
             for (index, field, code) in rejected {
@@ -104,15 +115,17 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> String {
                     ));
                 }
             }
+            crate::rules::upload_retry_helps(error)
         }
         None if gelabber_client::store::send_uncertain(pending.stage, error) => {
             line = crate::rules::uncertain_failure(pending.stage, error);
+            false
         }
         None => {
-            line = crate::rules::send_failure(pending.stage, error, pending.gif.is_some()).text;
+            return crate::rules::send_failure(pending.stage, error, pending.gif.is_some());
         }
-    }
-    line
+    };
+    crate::rules::SendFailure { text: line, retry }
 }
 
 pub struct RowCx<'a> {
@@ -431,7 +444,12 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         let top = stack.add(2.0, block.height(), 0.0);
         out.status_line = Some((top, block));
     }
-    if let Some(send @ SendState::Failed { uncertain, .. }) = &cx.send {
+    if let Some(
+        send @ SendState::Failed {
+            uncertain, retry, ..
+        },
+    ) = &cx.send
+    {
         let text = Block::wrapped(
             ui,
             &send.failure().unwrap_or_default(),
@@ -446,8 +464,8 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             top,
             Failure {
                 text,
-                // Sending again could save it twice.
-                retry: !uncertain,
+                // Sending again could save it twice, or fail the same.
+                retry: !uncertain && *retry,
                 edit: msg.gif.is_none(),
             },
         ));
@@ -2026,9 +2044,12 @@ mod tests {
             retry_after: None,
             request_id: None,
         });
+        let failure = failure_line(&p);
+        assert!(!failure.retry, "the same GIF is refused again");
         let state = SendState::Failed {
-            error: failure_line(&p),
+            error: failure.text,
             uncertain: false,
+            retry: failure.retry,
         };
         assert_eq!(state.status(), "Nicht gesendet");
         assert_eq!(
@@ -2044,9 +2065,12 @@ mod tests {
             gelabber_client::PendingMessage::new(Uuid::nil(), "Hallo".into(), chrono::Utc::now());
         p.failed = Some(gelabber_client::ApiError::Transport("reset".into()));
         p.uncertain = true;
+        let failure = failure_line(&p);
+        assert!(!failure.retry, "a lost answer is not sent again");
         let state = SendState::Failed {
-            error: failure_line(&p),
+            error: failure.text,
             uncertain: p.uncertain,
+            retry: failure.retry,
         };
         assert_eq!(state.status(), "Status unklar – Verlauf prüfen");
         assert_eq!(
@@ -2072,9 +2096,12 @@ mod tests {
             retry_after: None,
             request_id: None,
         });
+        let failure = failure_line(&p);
+        assert!(!failure.retry, "the same file is refused again");
         let state = SendState::Failed {
-            error: failure_line(&p),
+            error: failure.text,
             uncertain: false,
+            retry: failure.retry,
         };
         assert_eq!(state.status(), "Nicht gesendet");
         assert_eq!(
@@ -2085,7 +2112,9 @@ mod tests {
         );
         p.stage = SendStage::Upload;
         p.failed = Some(gelabber_client::ApiError::Transport("timeout".into()));
-        assert_eq!(failure_line(&p), "Dateiübertragung fehlgeschlagen.");
+        let failure = failure_line(&p);
+        assert_eq!(failure.text, "Dateiübertragung fehlgeschlagen.");
+        assert!(failure.retry);
     }
 
     #[test]
@@ -2103,5 +2132,82 @@ mod tests {
             "hi @Jonas und @Unbekannt"
         );
         assert_eq!(readable_mentions("a <@x> b", &names), "a <@x> b");
+    }
+
+    /// A failed row offers "Erneut senden" only where sending the same
+    /// again can help; "Bearbeiten" and "Verwerfen" stay (GEL-216).
+    #[test]
+    fn a_failed_row_offers_a_retry_only_where_it_helps() {
+        use egui_kittest::kittest::Queryable as _;
+        let me = Uuid::from_u128(1);
+        let msg: Message = serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(2),
+            "channel_id": Uuid::nil(),
+            "author": {"id": me, "name": "Lena", "avatar_url": null},
+            "content": "Hallo",
+            "created_at": "2026-11-05T16:21:00Z",
+            "edited_at": null,
+            "revision": 0,
+            "created_order": 1,
+        }))
+        .expect("message");
+        let names = HashMap::new();
+        let revealed = HashSet::new();
+        let images =
+            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let quick = quick_reactions(Vec::new());
+        for retry in [true, false] {
+            let send = SendState::Failed {
+                error: "Du darfst hier keine Nachrichten senden.".into(),
+                uncertain: false,
+                retry,
+            };
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(700.0, 300.0))
+                .build_ui(|ui| {
+                    crate::fonts::install(ui.ctx());
+                    let cx = RowCx {
+                        msg: &msg,
+                        continued: false,
+                        mine: true,
+                        mentioned: false,
+                        send: Some(send.clone()),
+                        can_send: true,
+                        can_delete: true,
+                        me,
+                        names: &names,
+                        now: chrono::Utc::now(),
+                        revealed: &revealed,
+                        copied: None,
+                        images: &images,
+                        reactions: Vec::new(),
+                        edit: None,
+                        edit_error: None,
+                        edit_suggestions: &[],
+                        highlight: 0.0,
+                        gif_url: None,
+                        uploads: None,
+                        actions: true,
+                        quick: &quick,
+                        shift: false,
+                        pad_x: PAD_X,
+                    };
+                    let laid = layout(ui, &cx, 600.0);
+                    let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));
+                    let look = Look {
+                        hovered: false,
+                        menu_open: false,
+                    };
+                    paint(ui, &cx, &laid, rect, look, None);
+                });
+            harness.run_steps(2);
+            assert_eq!(
+                harness.query_all_by_label("Erneut senden").count(),
+                usize::from(retry),
+                "retry {retry}"
+            );
+            assert_eq!(harness.query_all_by_label("Bearbeiten").count(), 1);
+            assert_eq!(harness.query_all_by_label("Verwerfen").count(), 1);
+        }
     }
 }

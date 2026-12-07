@@ -11,7 +11,7 @@ use super::{Request, layout, result_lines, submit, wide_button};
 use crate::app::AppCtx;
 use crate::images::ImageState;
 use crate::initials::{initials, tile_tone};
-use crate::rules::{Failure, error_message, failure_message};
+use crate::rules::{Failure, error_message, failure_message, shown_reference};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
@@ -143,7 +143,12 @@ fn loaded(ui: &mut Ui, app: &mut AppCtx, s: &mut State, preview: &Value) {
         } else {
             if let Some(message) = join_message {
                 let theme = Theme::of(ui.ctx());
-                ui.add(FormError::new(&message).on(theme.c.panel));
+                let reference = s.join_failure.as_ref().and_then(shown_reference);
+                ui.add(
+                    FormError::new(&message)
+                        .on(theme.c.panel)
+                        .reference(reference),
+                );
                 ui.add_space(space::S3);
             }
             join = submit(ui, auth::invite_join(), auth::invite_joining(), pending);

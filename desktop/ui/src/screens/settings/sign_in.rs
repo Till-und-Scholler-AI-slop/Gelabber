@@ -351,7 +351,11 @@ fn dialog_actions(ui: &mut Ui, submit: Button<'_>) -> (bool, bool) {
 pub(super) fn dialog_error(ui: &mut Ui, errors: &FormErrors) {
     if let Some(message) = &errors.form {
         let theme = Theme::of(ui.ctx());
-        ui.add(FormError::new(message).on(theme.c.elevated));
+        ui.add(
+            FormError::new(message)
+                .on(theme.c.elevated)
+                .reference(errors.reference.as_deref()),
+        );
         ui.add_space(20.0);
     }
 }
