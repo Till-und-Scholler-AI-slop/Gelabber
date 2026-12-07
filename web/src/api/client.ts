@@ -107,6 +107,15 @@ export class ApiError extends Error {
     this.retryAfter = retryAfter;
     this.body = body;
   }
+
+  /** The failed request's id (`request_id`), by which the server's log
+   * finds it: on a server fault (5xx) only (GEL-216). */
+  get reference(): string | null {
+    const id = this.body.request_id;
+    return this.status >= 500 && typeof id === "string" && id !== ""
+      ? id
+      : null;
+  }
 }
 
 export const REQUEST_TIMEOUT_MS = 10_000;

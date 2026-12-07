@@ -29,6 +29,7 @@ import {
 } from "../account/export.ts";
 import { ApiError } from "../api/client.ts";
 import {
+  apiErrorMessage,
   errorMessage,
   fieldMessage,
   oidcErrorMessage,
@@ -1201,7 +1202,7 @@ export function SignOutDialog({
 
 /** A row's error line for a failed request; nothing for an abort. */
 function failureMessage(error: unknown): string | null {
-  if (error instanceof ApiError) return errorMessage(error.code);
+  if (error instanceof ApiError) return apiErrorMessage(error);
   if (error instanceof DOMException && error.name === "AbortError") return null;
   return errorMessage("internal");
 }

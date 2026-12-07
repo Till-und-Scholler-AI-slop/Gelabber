@@ -7,6 +7,7 @@ import { useLinkToken } from "../auth/mail.ts";
 import { completeNameStep, isDeadToken } from "../auth/nameStep.ts";
 import {
   NAME_MAX,
+  apiErrorMessage,
   errorMessage,
   fieldMessage,
   validateName,
@@ -47,11 +48,11 @@ export function SignInNamePage() {
         <SignInNameHeading />
         <div className="auth-result">
           <LoadError
-            message={errorMessage(
+            message={
               pending.error instanceof ApiError
-                ? pending.error.code
-                : "internal",
-            )}
+                ? apiErrorMessage(pending.error)
+                : errorMessage("internal")
+            }
             pending={pending.isFetching}
             onRetry={() => void pending.refetch()}
           />

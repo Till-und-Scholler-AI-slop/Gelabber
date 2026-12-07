@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ApiError } from "../api/client.ts";
 import { setLocale } from "../i18n/locale.ts";
 import type { User } from "./types.ts";
 
@@ -15,6 +16,7 @@ import {
   oidcErrorMessage,
   profileFieldsOf,
   profilePatch,
+  shownReference,
   validateProfileFields,
   validateAvatarUrl,
   validateEmail,
@@ -388,5 +390,59 @@ describe("directory codes (#520)", () => {
     expect(
       apiErrorMessage({ code: "already_member", retryAfter: null }, now),
     ).toBe("You are already a member of this server.");
+  });
+});
+
+describe("a server fault's reference (GEL-216)", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+
+  const fault = (
+    code: ConstructorParameters<typeof ApiError>[0],
+    status: number,
+    body: Record<string, unknown>,
+  ) => new ApiError(code, status, "…", {}, null, body);
+
+  it("names the request of a server fault in both languages", () => {
+    const error = fault("internal", 500, {
+      error: "internal",
+      request_id: "0123456789abcdef",
+    });
+    expect(error.reference).toBe("0123456789abcdef");
+    expect(apiErrorMessage(error)).toBe(
+      "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+    );
+    setLocale("en", { persist: false });
+    expect(apiErrorMessage(error)).toBe(
+      "Something went wrong on the server. Reference: 0123456789abcdef",
+    );
+  });
+
+  it("keeps the present texts where there is no reference to show", () => {
+    // A fault without an id: an older server, a proxy's error page.
+    expect(apiErrorMessage(fault("internal", 500, {}))).toBe(
+      errorMessage("internal"),
+    );
+    expect(apiErrorMessage(fault("internal", 500, { request_id: "" }))).toBe(
+      errorMessage("internal"),
+    );
+    // A refusal never shows one, whatever its body says.
+    const refused = fault("bad_request", 400, {
+      request_id: "0123456789abcdef",
+    });
+    expect(refused.reference).toBeNull();
+    expect(apiErrorMessage(refused)).toBe(errorMessage("internal"));
+    // A fault with a sentence of its own keeps it.
+    const upstream = fault("upstream_unavailable", 502, {
+      request_id: "0123456789abcdef",
+    });
+    expect(apiErrorMessage(upstream)).toBe(
+      errorMessage("upstream_unavailable"),
+    );
+    expect(shownReference(upstream)).toBeNull();
+    expect(
+      apiErrorMessage(
+        fault("oidc_unavailable", 502, { request_id: "0123456789abcdef" }),
+      ),
+    ).toBe(errorMessage("oidc_unavailable"));
   });
 });

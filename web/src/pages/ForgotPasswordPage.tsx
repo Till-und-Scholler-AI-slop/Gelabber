@@ -3,7 +3,12 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client.ts";
-import { errorMessage, fieldMessage, validateEmail } from "../auth/rules.ts";
+import {
+  apiErrorMessage,
+  errorMessage,
+  fieldMessage,
+  validateEmail,
+} from "../auth/rules.ts";
 import { requestPasswordReset, useSession } from "../auth/session.ts";
 import { RESEND_COOLDOWN_S, useCooldown } from "../auth/useCooldown.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
@@ -122,9 +127,10 @@ function ResetMailSent({
         start(Math.ceil(error.retryAfter));
       show({
         tone: "error",
-        message: errorMessage(
-          error instanceof ApiError ? error.code : "internal",
-        ),
+        message:
+          error instanceof ApiError
+            ? apiErrorMessage(error)
+            : errorMessage("internal"),
       });
     },
   });

@@ -8,7 +8,7 @@ import type { CSSProperties } from "react";
 
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
-import { errorMessage } from "../auth/rules.ts";
+import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
 import { FormError } from "../components/FormError.tsx";
 import { initials, tileTone } from "../components/initials.ts";
 import { ServerIconFace } from "../components/ServerIcon.tsx";
@@ -34,6 +34,10 @@ const DEAD_INVITE: readonly ApiErrorCode[] = [
 
 const errorCode = (error: unknown): ApiErrorCode =>
   error instanceof ApiError ? error.code : "internal";
+
+/** The error's line, with a server fault's reference (GEL-216). */
+const errorText = (error: unknown): string =>
+  error instanceof ApiError ? apiErrorMessage(error) : errorMessage("internal");
 
 export function InvitePage() {
   const t = useT(auth);
@@ -64,7 +68,7 @@ export function InvitePage() {
       <section className="lr-auth-card">
         <h1>{t("invite.loadFailed")}</h1>
         <p role="alert" className="auth-lead">
-          {errorMessage(failure)}
+          {errorText(join.error ?? preview.error)}
         </p>
         <div className="auth-actions">
           <Button
@@ -116,9 +120,7 @@ export function InvitePage() {
             }}
             className="flex flex-col gap-3"
           >
-            <FormError
-              message={joinFailure ? errorMessage(joinFailure) : null}
-            />
+            <FormError message={join.error ? errorText(join.error) : null} />
             <SubmitButton
               size="lg"
               pending={join.isPending}

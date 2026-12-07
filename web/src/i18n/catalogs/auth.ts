@@ -36,6 +36,9 @@ export const auth = defineCatalog(
     "error.network": "Keine Verbindung zum Server.",
     "error.internal":
       "Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.",
+    "error.server":
+      "Auf dem Server ist etwas schiefgelaufen. Referenz: {reference}",
+    "error.copyReference": "Referenz kopieren",
     "error.malformedAnswer":
       "Die Antwort des Servers war unvollständig. Es kann trotzdem geklappt haben.",
     "error.invitationRequired": "Zum Registrieren brauchst du eine Einladung.",
@@ -344,6 +347,9 @@ export const auth = defineCatalog(
     "error.timeout": "The server isn’t responding. Please try again.",
     "error.network": "No connection to the server.",
     "error.internal": "Something went wrong. Please try again.",
+    "error.server":
+      "Something went wrong on the server. Reference: {reference}",
+    "error.copyReference": "Copy reference",
     "error.malformedAnswer":
       "The server's answer was incomplete. It may have worked anyway.",
     "error.invitationRequired": "You need an invitation to register.",

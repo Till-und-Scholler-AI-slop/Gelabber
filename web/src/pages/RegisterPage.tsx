@@ -10,6 +10,7 @@ import {
 } from "../auth/redirect.ts";
 import {
   PASSWORD_MIN,
+  apiErrorMessage,
   errorMessage,
   fieldMessage,
   oidcErrorMessage,
@@ -292,9 +293,10 @@ export function MailSent({
         start(Math.ceil(error.retryAfter));
       show({
         tone: "error",
-        message: errorMessage(
-          error instanceof ApiError ? error.code : "internal",
-        ),
+        message:
+          error instanceof ApiError
+            ? apiErrorMessage(error)
+            : errorMessage("internal"),
       });
     },
   });

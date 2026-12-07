@@ -612,18 +612,41 @@ export function oidcErrorMessage(code: OidcError): string {
   }
 }
 
+/** An error as `apiErrorMessage` reads it; `reference` is `ApiError`'s. */
+export type ErrorCopy = Pick<ApiError, "code" | "retryAfter"> & {
+  reference?: string | null;
+};
+
+/**
+ * The reference an error shows (GEL-216): its request's id, only where its
+ * copy would be the generic text for a fault. A fault with a sentence of
+ * its own (the GIF service, a sign-in provider) shows none. The text and
+ * the copy button both ask this.
+ */
+export function shownReference(
+  error: Pick<ErrorCopy, "code" | "reference">,
+): string | null {
+  return error.reference &&
+    errorMessage(error.code) === errorMessage("internal")
+    ? error.reference
+    : null;
+}
+
 /**
  * The copy of an API error, with what its body adds: a declined request to
- * join names the day from which the person may ask again.
+ * join names the day from which the person may ask again; a server fault
+ * names its reference.
  */
 export function apiErrorMessage(
-  error: Pick<ApiError, "code" | "retryAfter">,
+  error: ErrorCopy,
   now: number = Date.now(),
 ): string {
   if (error.code === "join_request_declined" && error.retryAfter) {
     const date = formatDate(now + error.retryAfter * 1000);
     return translate(auth, "error.joinRequestDeclinedUntil", { date });
   }
+  const reference = shownReference(error);
+  if (reference) return translate(auth, "error.server", { reference });
   return errorMessage(error.code);
 }
 
