@@ -455,6 +455,7 @@ function MessageRowContent({
         <IconButton
           buttonRef={editButton}
           label={t("row.editLabel")}
+          title={t("row.edit")}
           onClick={startEdit}
         >
           <PencilIcon size={14} />
@@ -838,12 +839,15 @@ function GifMessage({ gif }: { gif: Gif }) {
 function IconButton({
   buttonRef,
   label,
+  title = label,
   onClick,
   children,
   menu,
 }: {
   buttonRef?: Ref<HTMLButtonElement>;
   label: string;
+  /** The tooltip, when it says less than the name (GEL-250). */
+  title?: string;
   onClick: () => void;
   children: ReactNode;
   /** Opens a menu: whether it is open. */
@@ -853,7 +857,7 @@ function IconButton({
     <button
       ref={buttonRef}
       type="button"
-      title={label}
+      title={title}
       aria-label={label}
       aria-haspopup={menu === undefined ? undefined : "menu"}
       aria-expanded={menu}

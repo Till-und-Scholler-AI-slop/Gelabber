@@ -487,6 +487,14 @@ describe("hover bar", () => {
     expect(barLabels().some((label) => label?.startsWith("Mit "))).toBe(false);
   });
 
+  // GEL-250: the tooltip says what the menu says; the name keeps the object.
+  it("shows „Bearbeiten“ as the edit button's tooltip", async () => {
+    const { screen } = await renderRow();
+    await expect
+      .element(screen.getByRole("button", { name: "Nachricht bearbeiten" }))
+      .toHaveAttribute("title", "Bearbeiten");
+  });
+
   it("one click gives the reaction at once", async () => {
     const { screen } = await renderRow();
     await userEvent.click(
