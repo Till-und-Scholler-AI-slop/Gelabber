@@ -19,7 +19,9 @@ use gelabber_i18n::{common, settings as texts};
 use super::controls::{self, Confirm, RowButton, Status, action_row};
 use super::settled;
 use crate::app::AppCtx;
-use crate::rules::{Failure, FormErrors, error_message, field_message, validate_password};
+use crate::rules::{
+    Failure, FormErrors, error_message, failure_message, field_message, validate_password,
+};
 use crate::screens::auth::oidc::{self, Done, Flow, poll_flow};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
@@ -604,9 +606,10 @@ fn provider_row(
                 row.status
                     .success(ui, texts::security_sign_in_provider_disconnected());
             }
-            Err(e) => row
-                .status
-                .error(ui, error_message(&Failure::from_api(&e).code)),
+            Err(e) => row.status.error(
+                ui,
+                failure_message(&Failure::from_api(&e), chrono::Utc::now()),
+            ),
         }
     }
     let linked = |row: &mut ProviderRow, ui: &Ui, result| match result {

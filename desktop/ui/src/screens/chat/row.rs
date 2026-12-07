@@ -83,9 +83,9 @@ impl SendState {
     }
 }
 
-/// `attempt.error`: the server's reason (`sendFailureText`), or
+/// `attempt.error`: the server's reason (`sendFailure`), or
 /// "{stage} fehlgeschlagen." and the uploads the server turned down, by
-/// file name.
+/// file name; a lost answer gets the stage's text (`uncertainFailure`).
 pub fn failure_line(pending: &gelabber_client::PendingMessage) -> String {
     let mut line = pending.stage.failed().to_owned();
     let Some(error) = &pending.failed else {
@@ -105,12 +105,11 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> String {
                 }
             }
         }
+        None if gelabber_client::store::send_uncertain(pending.stage, error) => {
+            line = crate::rules::uncertain_failure(pending.stage, error);
+        }
         None => {
-            line = gelabber_client::store::send_failure_text(
-                pending.stage,
-                error,
-                pending.gif.is_some(),
-            );
+            line = crate::rules::send_failure(pending.stage, error, pending.gif.is_some()).text;
         }
     }
     line

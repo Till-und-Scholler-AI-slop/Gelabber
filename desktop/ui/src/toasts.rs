@@ -598,7 +598,7 @@ mod tests {
                 serde_json::json!({"name": "required"})
             ))
             .as_deref(),
-            Some("Name fehlt.")
+            Some("Name: Angabe fehlt.")
         );
         assert_eq!(
             error_text(&ApiError::Transport("reset".into())).as_deref(),

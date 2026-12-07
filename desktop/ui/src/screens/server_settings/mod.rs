@@ -22,7 +22,7 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::images::ImageState;
 use crate::initials::{tile_initials, tile_tone};
-use crate::rules::{Failure, FormErrors, error_message, field_message};
+use crate::rules::{Failure, FormErrors, failure_message, field_message};
 use crate::screens::auth::form_error;
 use crate::screens::settings::close;
 use crate::screens::settings::controls::{self, Confirm, Picked, Status};
@@ -680,9 +680,10 @@ fn poll_loads(
                 app.client.refresh_server(id);
                 app.client.refresh_servers();
             }
-            Err(e) => s
-                .icon_status
-                .error(ui, error_message(Failure::from_api(&e).code.as_str())),
+            Err(e) => s.icon_status.error(
+                ui,
+                failure_message(&Failure::from_api(&e), chrono::Utc::now()),
+            ),
         }
     }
     let key = format!("server_update:{id}");

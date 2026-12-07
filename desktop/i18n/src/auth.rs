@@ -40,6 +40,8 @@ crate::strings! {
     error_network = "Keine Verbindung zum Server." | "No connection to the server.";
     error_internal = "Da ist etwas schiefgelaufen. Bitte noch einmal versuchen."
         | "Something went wrong. Please try again.";
+    // The button next to a server fault's reference (GEL-216).
+    error_copy_reference = "Referenz kopieren" | "Copy reference";
 
     // Field names inside field messages (rules.rs `field_label`).
     field_label_email = "E-Mail-Adresse" | "Email address";
@@ -57,12 +59,9 @@ crate::strings! {
     field_label_kind = "Kanaltyp" | "Channel type";
     field_label_category_id = "Kategorie" | "Category";
     field_label_member_permissions = "Rechte" | "Permissions";
-    field_label_max_uses = "Maximale Nutzungen" | "Maximum uses";
-    field_label_expires_in_hours = "Gültigkeit" | "Validity";
+    field_label_max_uses = "Wie oft nutzbar" | "How many uses";
+    field_label_expires_in_hours = "Läuft ab nach" | "Expires after";
     field_label_content = "Nachricht" | "Message";
-    field_label_cursor = "Cursor" | "Cursor";
-    field_label_limit = "Anzahl" | "Count";
-    field_label_user_id = "Nutzer" | "User";
     field_label_filename = "Dateiname" | "File name";
     field_label_content_type = "Dateityp" | "File type";
     field_label_size = "Datei" | "File";
@@ -70,16 +69,28 @@ crate::strings! {
     field_label_gif = "GIF" | "GIF";
     field_label_q = "Suche" | "Search";
     field_label_token = "Link" | "Link";
-    field_label_other = "Eingabe" | "Input";
     field_label_color = "Farbe" | "Colour";
     field_label_roles = "Rollen" | "Roles";
     field_label_role_ids = "Zugriff" | "Access";
+    field_label_details = "Details" | "Details";
+    field_label_reason = "Grund" | "Reason";
+    field_label_description = "Beschreibung" | "Description";
+    field_label_language = "Sprache" | "Language";
+    field_label_note = "Notiz" | "Note";
+    field_label_expires_in_days = "Gültig" | "Valid for";
+
+    // Fields no form shows: what failed, not the field (GEL-216).
+    field_error_list = "Diese Liste konnte nicht geladen werden." | "This list could not be loaded.";
+    field_error_person = "Diese Person wurde nicht gefunden." | "This person could not be found.";
+    field_error_request = "Die Anfrage war ungültig." | "The request was not valid.";
 
     // Field codes without a parameter (rules.rs `field_message`).
     field_error_file_too_large = "Die Datei ist zu groß (max. 25 MB)."
         | "The file is too large (max. 25 MB).";
     field_error_too_many_files = "Höchstens 10 Dateien pro Nachricht."
         | "At most 10 files per message.";
+    field_error_too_many_pixels = "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel)."
+        | "The image has too many pixels (max. 16384 px per side, 64 megapixels).";
     field_error_too_large = "Alle Dateien zusammen sind zu groß (max. 100 MB)."
         | "All files together are too large (max. 100 MB).";
     field_error_mismatch = "Der Inhalt der Datei passt nicht zu ihrem Typ."
@@ -349,11 +360,19 @@ pub fn oidc_redirecting(provider: &str) -> String {
     }
 }
 
-/// `fieldError.required`: "{label} fehlt.".
+/// `error.server`: a server fault with its reference (GEL-216).
+pub fn error_server(reference: &str) -> String {
+    match get() {
+        Locale::De => format!("Auf dem Server ist etwas schiefgelaufen. Referenz: {reference}"),
+        Locale::En => format!("Something went wrong on the server. Reference: {reference}"),
+    }
+}
+
+/// `fieldError.required`: "{label}: Angabe fehlt.".
 pub fn field_error_required(label: &str) -> String {
     match get() {
-        Locale::De => format!("{label} fehlt."),
-        Locale::En => format!("{label} is missing."),
+        Locale::De => format!("{label}: Angabe fehlt."),
+        Locale::En => format!("{label}: required."),
     }
 }
 
@@ -369,24 +388,24 @@ pub fn field_error_password_too_short(min: usize) -> String {
 /// `fieldError.tooShort`.
 pub fn field_error_too_short(label: &str) -> String {
     match get() {
-        Locale::De => format!("{label} ist zu kurz."),
-        Locale::En => format!("{label} is too short."),
+        Locale::De => format!("{label}: zu kurz."),
+        Locale::En => format!("{label}: too short."),
     }
 }
 
 /// `fieldError.tooLong`.
 pub fn field_error_too_long(label: &str) -> String {
     match get() {
-        Locale::De => format!("{label} ist zu lang."),
-        Locale::En => format!("{label} is too long."),
+        Locale::De => format!("{label}: zu lang."),
+        Locale::En => format!("{label}: too long."),
     }
 }
 
 /// `fieldError.invalid`.
 pub fn field_error_invalid(label: &str) -> String {
     match get() {
-        Locale::De => format!("{label} ist ungültig."),
-        Locale::En => format!("{label} is invalid."),
+        Locale::De => format!("{label}: ungültige Angabe."),
+        Locale::En => format!("{label}: not valid."),
     }
 }
 

@@ -15,8 +15,8 @@ use super::{
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{
-    Failure, FormErrors, PASSWORD_MIN, error_message, field_message, validate_email, validate_name,
-    validate_password,
+    Failure, FormErrors, PASSWORD_MIN, failure_message, field_message, validate_email,
+    validate_name, validate_password,
 };
 use crate::task::{Pending, poll};
 use crate::theme::space;
@@ -260,7 +260,10 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
                     s.resend_until = Some(ui.input(|i| i.time) + RESEND_COOLDOWN_S);
                     s.status = Some((auth::page_new_link_sent().into(), StatusTone::Success));
                 } else {
-                    s.status = Some((error_message(&failure.code).into(), StatusTone::Error));
+                    s.status = Some((
+                        failure_message(&failure, chrono::Utc::now()),
+                        StatusTone::Error,
+                    ));
                 }
             }
         }
