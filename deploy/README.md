@@ -728,6 +728,8 @@ docker compose -f compose.yaml -f compose.observability.yaml up -d
 
 Grafana 13.3.1: `http://127.0.0.1:3000/d/gelabber/gelabber` (user `GRAFANA_ADMIN_USER`, default `admin`, with the `GRAFANA_ADMIN_PASSWORD` from `.env`; anonymous viewer). File: `deploy/compose/grafana/dashboards/gelabber.json`. Prometheus v3.16.0: `http://127.0.0.1:9090`, scrapes `api:8080/metrics` and `media:8081/metrics`. Not behind Caddy. Process tracing is JSON on stdout (`RUST_LOG`), no Jaeger.
 
+An error the server caused shows a reference in the app ("Referenz: 9f2c41d07ab3e815"). It is the `request_id` of that request's lines in the API log, the error line and the access line, so `docker compose logs api | grep 9f2c41d07ab3e815` finds them. Every answer also carries the id in its `x-request-id` header.
+
 ## Images and release gate
 
 The API and media Docker builds keep compiled external Rust dependencies in a layer cache stage of their own. The recipe takes the manifests, the lockfile and the toolchain, but contains only placeholder sources. Only the versions of the three local workspace packages are set to `0.0.0` in this temporary recipe; external versions, checksums and features stay as they are. Source changes and pure app version bumps therefore do not invalidate the dependency layer. Before the actual build, the placeholder artifacts are removed with a per-package `cargo clean`, and all original manifests, the original lockfile and the real sources are taken over. The finished build still uses `--locked` and the actual release version. API source changes do not invalidate the media build and vice versa; changes to `shared` affect both.

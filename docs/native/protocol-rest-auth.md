@@ -116,6 +116,9 @@ Web retry on CSRF failure (`client.ts:498-563`): when a non-GET answers `403` wi
 | `fields` | object `{field: field_code}` | only when non-empty (`skip_serializing_if = BTreeMap::is_empty`) |
 | `retry_after` | integer seconds | only for `rate_limited` and `upstream_quota`, where the same value is also sent as `Retry-After` header; and (v0.10) for `join_request_declined`, (v0.11) `friend_request_declined`, in the body only |
 | `servers` | `[{id, name, member_count}]` | only for `owns_servers` (v0.10, §3.4) |
+| `request_id` | string, 16 lowercase hex characters | (v0.17) only on 5xx answers; the same id is in the `x-request-id` header and in the API's log lines for the request |
+
+Every answer of the API (v0.17) carries its request's id in the `x-request-id` header; the API makes the id itself and ignores an `x-request-id` the client sends. A 5xx answer that is not an `ApiError` (`/ready`'s 503, a draining `/ws`) has the header only. Clients show the id as the error's reference (`web/src/auth/rules.ts` `shownReference`, desktop `rules.rs` `shown_reference`) where the code has no sentence of its own, so `upstream_unavailable`, `upstream_quota` and `oidc_unavailable` keep theirs. A server before v0.17 sends neither.
 
 | `error` | HTTP | `message` (server, English) | German UI text (`web/src/auth/rules.ts:369-413`) |
 |---|---|---|---|
