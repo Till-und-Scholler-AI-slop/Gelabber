@@ -475,20 +475,27 @@ fn mode_row_height(ui: &Ui, width: f32, mode: PresenceMode, asking: bool) -> f32
     }
 }
 
+/// The modes' heading (`.presence-mode__heading`, GEL-250): "Anwesenheit"
+/// in caps, padding 6 10 2.
+fn mode_heading_height() -> f32 {
+    6.0 + text::CAPS.line_px() + 2.0
+}
+
 /// The height of [`mode_menu`].
 fn modes_height(ui: &Ui, width: f32, asking: Option<PresenceMode>) -> f32 {
-    PresenceMode::ALL
-        .into_iter()
-        .map(|mode| {
-            let open = asking == Some(mode);
-            let durations = if open {
-                ModeDuration::ALL.len() as f32 * (ITEM_H + MENU_GAP)
-            } else {
-                0.0
-            };
-            mode_row_height(ui, width, mode, open) + MENU_GAP + durations
-        })
-        .sum()
+    mode_heading_height()
+        + PresenceMode::ALL
+            .into_iter()
+            .map(|mode| {
+                let open = asking == Some(mode);
+                let durations = if open {
+                    ModeDuration::ALL.len() as f32 * (ITEM_H + MENU_GAP)
+                } else {
+                    0.0
+                };
+                mode_row_height(ui, width, mode, open) + MENU_GAP + durations
+            })
+            .sum::<f32>()
 }
 
 /// A choice in the modes: open or close a mode's durations, or set one.
@@ -498,8 +505,9 @@ enum ModeChoice {
     Set(PresenceMode, ModeDuration),
 }
 
-/// The presence modes at the top of the account menu (#590): Automatic
-/// takes at once, the others ask for how long first, right below their row.
+/// The presence modes at the top of the account menu (#590) under their
+/// heading (GEL-250): Automatic takes at once, the others ask for how long
+/// first, right below their row.
 fn mode_menu(
     ui: &mut Ui,
     left: f32,
@@ -511,7 +519,18 @@ fn mode_menu(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let mut chosen = None;
-    let mut y = top;
+    // The heading names the modes and is no entry: no focus, no arrow stop.
+    let label = shell::presence_mode_label();
+    let heading = Rect::from_min_size(pos2(left, top), Vec2::new(width, mode_heading_height()));
+    let response = ui.interact(
+        heading,
+        Id::unique("user-presence-heading"),
+        egui::Sense::hover(),
+    );
+    crate::widgets::announce(&response, egui::Role::Label, label);
+    Block::single(ui, &label.to_uppercase(), text::CAPS, c.muted)
+        .paint(ui.painter(), pos2(left + 10.0, top + 6.0));
+    let mut y = heading.bottom();
     for mode in PresenceMode::ALL {
         let open = asking == Some(mode);
         let height = mode_row_height(ui, width, mode, open);
@@ -1130,6 +1149,30 @@ mod tests {
             ]
         );
         assert!(harness.query_by_label("Speichern").is_some());
+    }
+
+    /// GEL-250: the modes stand under "Anwesenheit" as on the web, a label
+    /// that is no entry (`the_arrows_move_through_the_menu` steps over it).
+    #[test]
+    fn the_modes_stand_under_their_heading() {
+        use crate::app::testkit::HOME;
+
+        let _config = TempConfig::new("menu-heading");
+        let api = operator_api(false);
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        open_menu(&mut harness);
+        wait_for_label(&mut harness, "Automatisch");
+        let place = |role: Role, label: &str| {
+            harness
+                .get_by_role_and_label(role, label)
+                .accesskit_node()
+                .bounding_box()
+                .expect("drawn")
+        };
+        let heading = place(Role::Label, "Anwesenheit");
+        let auto = place(Role::MenuItemRadio, "Automatisch");
+        assert!(heading.y1 <= auto.y0, "{heading:?} above {auto:?}");
+        assert!(heading.x0 >= auto.x0 && heading.x1 <= auto.x1);
     }
 
     /// The keys (#570): ↓ from the status field to the first entry, the
