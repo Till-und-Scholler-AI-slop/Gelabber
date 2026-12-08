@@ -9,17 +9,64 @@
     }
   },
   "queue": {
+    "baseBranch": "v0.17",
     "maxConcurrentSpecs": 1,
     "maxConcurrentTickets": 5,
     "defaultMergeLevel": "B",
-    "harness": "claude"
+    "harness": "",
+    "model": "",
+    "effort": "",
+    "review": {
+      "mode": "none",
+      "reviewers": []
+    }
   },
   "commands": {
-    "test": "npm --prefix web test && npm --prefix web run test:checks && sh backend/build/run-native-ci.sh test --locked --workspace --all-targets",
-    "testFast": "npm --prefix web test",
-    "lint": "(cd backend && cargo fmt --all -- --check && cargo clippy --locked --workspace --all-targets -- -D warnings) && npm --prefix web run lint",
-    "typecheck": "cd web && npx tsc --noEmit",
-    "build": "npm --prefix web run build"
+    "test": "",
+    "testFast": "",
+    "lint": "",
+    "typecheck": "",
+    "build": "",
+    "ciOnly": []
+  },
+  "packages": {
+    "backend": {
+      "path": "backend",
+      "commands": {
+        "lint": "(cd backend && cargo fmt --all -- --check && DOCS_RS=1 cargo clippy --locked --workspace --all-targets -- -D warnings)",
+        "test": "vars=$(.claude/skills/test-services/services.sh) && eval \"$vars\" && sh backend/build/run-native-ci.sh test --locked --workspace --all-targets"
+      },
+      "languageChecks": [
+        "clippy",
+        "rustfmt"
+      ]
+    },
+    "web": {
+      "path": "web",
+      "commands": {
+        "lint": "npm --prefix web run lint",
+        "typecheck": "(cd web && npx tsc --noEmit)",
+        "testFast": "npm --prefix web test",
+        "test": "npm --prefix web test && npm --prefix web run test:checks",
+        "build": "npm --prefix web run build"
+      },
+      "languageChecks": [
+        "eslint",
+        "tsc"
+      ]
+    },
+    "desktop": {
+      "path": "desktop",
+      "commands": {
+        "lint": "cargo fmt --manifest-path desktop/Cargo.toml --all -- --check && cargo clippy --locked --manifest-path desktop/Cargo.toml --all-targets -- -D warnings",
+        "test": "cargo nextest run --profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E 'package(gelabber-media-core) | package(gelabber-call)' && cargo nextest run --profile ci --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E 'not (package(gelabber-media-core) | package(gelabber-call))' && cargo test --locked --manifest-path desktop/Cargo.toml --doc",
+        "build": "cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber"
+      },
+      "languageChecks": [
+        "clippy",
+        "rustfmt"
+      ]
+    }
   },
   "checks": {
     "languageChecks": [
