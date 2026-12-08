@@ -34,7 +34,7 @@
       "path": "backend",
       "commands": {
         "lint": "(cd backend && cargo fmt --all -- --check && DOCS_RS=1 cargo clippy --locked --workspace --all-targets -- -D warnings)",
-        "test": "vars=$(.claude/skills/test-services/services.sh) && eval \"$vars\" && sh backend/build/run-native-ci.sh test --locked --workspace --all-targets"
+        "test": ".claude/skills/test-services/own-postgres.sh sh backend/build/run-native-ci.sh test --locked --workspace --all-targets"
       },
       "languageChecks": [
         "clippy",
