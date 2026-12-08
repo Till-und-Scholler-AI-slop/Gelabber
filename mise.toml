@@ -1,0 +1,9 @@
+# Tools the local checks need beyond rust-toolchain.toml and web/package.json
+# (see .agents/toolkit.json): the desktop media core builds with cmake and
+# ninja, mediasoup-sys installs its build tool with Python's pip, and
+# services.sh starts Redis. Versions follow CI where it pins one.
+[tools]
+cmake = "4.5"
+ninja = "1.13"
+python = "3.13"
+redis = "8.10"
