@@ -55,7 +55,7 @@ class Steps(unittest.TestCase):
         self.assertEqual(skipped, [])
 
     def test_an_untouched_package_runs_nothing(self):
-        self.assertEqual(hook.steps(CONFIG, {'docs/a.md', 'webpack.txt'}), ([], []))
+        self.assertEqual(hook.steps(CONFIG, {'docs/a.txt', 'webpack.txt'}), ([], []))
 
     def test_ci_only_checks_stay_in_ci(self):
         self.assertEqual(hook.steps(CONFIG, {'backend/api/x.rs'})[0], [('backend', 'lint', 'bl')])
