@@ -264,7 +264,7 @@ export function InvitationCreator({
         {errors.fields.send_mail ? (
           <p className="ui-field-error">{errors.fields.send_mail}</p>
         ) : null}
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="operator-form-actions">
           <Button
             type="submit"

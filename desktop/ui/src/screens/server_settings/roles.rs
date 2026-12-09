@@ -1576,6 +1576,7 @@ mod tests {
             message: "refused".into(),
             fields: serde_json::Value::Null,
             retry_after: None,
+            request_id: None,
         }
     }
 
@@ -1751,6 +1752,7 @@ mod tests {
                     message: "gateway".into(),
                     fields: serde_json::Value::Null,
                     retry_after: None,
+                    request_id: None,
                 },
             ]
         };

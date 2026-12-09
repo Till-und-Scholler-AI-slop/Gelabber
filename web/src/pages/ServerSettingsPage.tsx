@@ -23,7 +23,7 @@ import {
   avatarImageMessage,
   prepareAvatar,
 } from "../auth/avatarImage.ts";
-import { errorMessage, fieldMessage } from "../auth/rules.ts";
+import { apiErrorMessage, fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -399,7 +399,7 @@ function NameSection({ server }: { server: ServerDetail }) {
           }}
           error={errors.fields.name}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-actions">
           <SubmitButton
             pending={update.isPending}
@@ -441,7 +441,7 @@ function IconRow({ server }: { server: ServerDetail }) {
             error instanceof AvatarImageError
               ? avatarImageMessage(error)
               : error instanceof ApiError
-                ? errorMessage(error.code)
+                ? apiErrorMessage(error)
                 : tc("notSaved"),
         }),
     });
@@ -953,7 +953,7 @@ export function TransferDialog({
             ))}
           </Select>
         </FormField>
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <Button

@@ -31,6 +31,7 @@ pub mod presence;
 pub mod previews;
 pub mod profile;
 pub mod push;
+pub mod request_id;
 pub mod servers;
 pub mod state;
 pub mod storage;
@@ -120,11 +121,13 @@ pub fn app(state: AppState) -> Router {
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(|request: &Request<_>| {
+                    let id = request.extensions().get::<request_id::RequestId>();
                     info_span!(
                         "http_request",
                         method = %request.method(),
                         path = %request.uri().path(),
                         version = ?request.version(),
+                        request_id = id.map(|id| id.0.as_str()),
                     )
                 })
                 // One INFO access-log line per response (status + latency).
@@ -139,6 +142,9 @@ pub fn app(state: AppState) -> Router {
             metrics::track,
         ))
         .layer(middleware::from_fn_with_state(state.clone(), hsts))
+        // Outermost: every answer names its request, and the span above
+        // and an error's body take the id from here (GEL-216).
+        .layer(middleware::from_fn(request_id::assign))
         .with_state(state)
 }
 

@@ -141,6 +141,10 @@ export const chat = defineCatalog(
       other: "Zu viele Nachrichten. Versuch es in {count} Sekunden noch mal.",
     },
     "send.forbidden": "Du darfst hier keine Nachrichten senden.",
+    "send.gone":
+      "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.",
+    "send.tooLong": "Die Nachricht ist zu lang.",
+    "send.reference": "Referenz: {reference}",
     "upload.timedOut":
       "Der Upload hat zu lange gedauert und wurde abgebrochen.",
     "upload.aborted": "Der Upload wurde abgebrochen.",
@@ -424,6 +428,10 @@ export const chat = defineCatalog(
       other: "Too many messages. Try again in {count} seconds.",
     },
     "send.forbidden": "You can't send messages here.",
+    "send.gone":
+      "This channel or conversation no longer exists, or you no longer have access to it.",
+    "send.tooLong": "The message is too long.",
+    "send.reference": "Reference: {reference}",
     "upload.timedOut": "The upload took too long and was cancelled.",
     "upload.aborted": "The upload was cancelled.",
     "upload.failed": "The upload failed.",

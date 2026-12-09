@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ApiError, type FieldErrors } from "../api/client.ts";
+import { errorMessage, fieldMessage } from "../auth/rules.ts";
 import { setLocale } from "../i18n/locale.ts";
-import { sendFailureText } from "./sendFailure.ts";
+import {
+  sendFailure,
+  uncertainFailure,
+  uploadRetryHelps,
+} from "./sendFailure.ts";
+
+/** The row's text alone. */
+const sendFailureText = (...args: Parameters<typeof sendFailure>) =>
+  sendFailure(...args).text;
 
 const refused = (
   status: number,
@@ -11,7 +20,7 @@ const refused = (
   retryAfter: number | null = null,
 ) => new ApiError(code, status, "server text", fields, retryAfter);
 
-describe("sendFailureText (#581)", () => {
+describe("sendFailure (#581)", () => {
   afterEach(() => setLocale("de", { persist: false }));
 
   it("says a GIF is gone instead of the generic bind text", () => {
@@ -62,16 +71,14 @@ describe("sendFailureText (#581)", () => {
 
   it("keeps the generic text with status and code for other refusals", () => {
     setLocale("en", { persist: false });
-    expect(
-      sendFailureText(
-        refused(422, "validation_failed", { content: "too_long" }),
-        "bind",
-        false,
-      ),
-    ).toBe("Saving the message failed. (422 validation_failed)");
-    expect(sendFailureText(refused(404, "not_found"), "presign", false)).toBe(
-      "Preparing the upload failed. (404 not_found)",
-    );
+    expect(sendFailure(refused(409, "theme_conflict"), "bind", false)).toEqual({
+      text: "Saving the message failed. (409 theme_conflict)",
+      retry: true,
+    });
+    expect(sendFailure(refused(400, "bad_request"), "presign", false)).toEqual({
+      text: "Preparing the upload failed. (400 bad_request)",
+      retry: true,
+    });
   });
 
   it("keeps the generic text without a server answer", () => {
@@ -80,8 +87,177 @@ describe("sendFailureText (#581)", () => {
       "Saving the message failed.",
     );
     expect(sendFailureText(null, "upload", false)).toBe("File upload failed.");
+  });
+});
+
+const fault = (
+  status: number,
+  code: ConstructorParameters<typeof ApiError>[0],
+  requestId?: string,
+) =>
+  new ApiError(
+    code,
+    status,
+    "server text",
+    {},
+    null,
+    requestId ? { request_id: requestId } : {},
+  );
+
+describe("sendFailure: reason and retry (GEL-216)", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+
+  it("offers no retry for a GIF that is gone or GIFs that are off", () => {
+    for (const gif of ["invalid", "unavailable"] as const)
+      expect(
+        sendFailure(refused(422, "validation_failed", { gif }), "bind", true)
+          .retry,
+      ).toBe(false);
+  });
+
+  it("offers the retry after a rate limit", () => {
+    expect(sendFailure(refused(429, "rate_limited"), "bind", false)).toEqual({
+      text: "Zu viele Nachrichten. Warte einen Moment.",
+      retry: true,
+    });
+  });
+
+  it("offers no retry where sending is not allowed", () => {
+    expect(sendFailure(refused(403, "forbidden"), "bind", false)).toEqual({
+      text: "Du darfst hier keine Nachrichten senden.",
+      retry: false,
+    });
+  });
+
+  it("says the channel is gone or out of reach on a 404", () => {
+    expect(sendFailure(refused(404, "not_found"), "presign", false)).toEqual({
+      text: "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.",
+      retry: false,
+    });
+    setLocale("en", { persist: false });
+    expect(sendFailure(refused(404, "not_found"), "bind", false).text).toBe(
+      "This channel or conversation no longer exists, or you no longer have access to it.",
+    );
+  });
+
+  it("says the daily upload quota is full", () => {
     expect(
-      sendFailureText(refused(502, "upstream_unavailable"), "bind", true),
-    ).toBe("Saving the message failed.");
+      sendFailure(refused(429, "quota_exceeded"), "presign", false),
+    ).toEqual({ text: errorMessage("quota_exceeded"), retry: false });
+  });
+
+  it("says a message is too long", () => {
+    const error = refused(422, "validation_failed", { content: "too_long" });
+    expect(sendFailure(error, "bind", false)).toEqual({
+      text: "Die Nachricht ist zu lang.",
+      retry: false,
+    });
+    setLocale("en", { persist: false });
+    expect(sendFailure(error, "bind", false).text).toBe(
+      "The message is too long.",
+    );
+  });
+
+  it("names the other fields the server refused", () => {
+    expect(
+      sendFailure(
+        refused(422, "validation_failed", {
+          attachment_ids: "too_long",
+          content: "invalid",
+        }),
+        "bind",
+        false,
+      ),
+    ).toEqual({
+      text: `${fieldMessage("attachment_ids", "too_long")} ${fieldMessage("content", "invalid")}`,
+      retry: false,
+    });
+  });
+
+  it("names the reason of a conversation that refuses the message", () => {
+    for (const code of [
+      "dm_not_allowed",
+      "message_request_limit",
+      "message_request_pending",
+      "blocked",
+      "dm_closed",
+      "server_blocked",
+    ] as const)
+      expect(sendFailure(refused(403, code), "bind", false)).toEqual({
+        text: errorMessage(code),
+        retry: false,
+      });
+  });
+
+  it("names a passing problem and offers the retry", () => {
+    for (const [status, code] of [
+      [502, "upstream_unavailable"],
+      [503, "upstream_quota"],
+      [401, "unauthenticated"],
+      [403, "csrf_invalid"],
+    ] as const)
+      expect(sendFailure(refused(status, code), "bind", true)).toEqual({
+        text: errorMessage(code),
+        retry: true,
+      });
+  });
+
+  it("names a server fault's reference", () => {
+    expect(
+      sendFailure(fault(500, "internal", "0123456789abcdef"), "upload", false),
+    ).toEqual({
+      text: "Dateiübertragung fehlgeschlagen. Referenz: 0123456789abcdef",
+      retry: true,
+    });
+    setLocale("en", { persist: false });
+    expect(
+      sendFailure(fault(500, "internal", "0123456789abcdef"), "presign", false)
+        .text,
+    ).toBe("Preparing the upload failed. Reference: 0123456789abcdef");
+  });
+
+  it("keeps the stage's text without an answer or a reference", () => {
+    for (const error of [
+      fault(500, "internal"),
+      new ApiError("network", 0, "x"),
+      new Error("offline"),
+      null,
+    ])
+      expect(sendFailure(error, "upload", false)).toEqual({
+        text: "Dateiübertragung fehlgeschlagen.",
+        retry: true,
+      });
+  });
+
+  it("names a lost answer's reference too", () => {
+    expect(
+      uncertainFailure(fault(503, "internal", "0123456789abcdef"), "bind"),
+    ).toBe("Nachricht speichern fehlgeschlagen. Referenz: 0123456789abcdef");
+    expect(uncertainFailure(new Error("offline"), "bind")).toBe(
+      "Nachricht speichern fehlgeschlagen.",
+    );
+  });
+
+  it("offers a new upload only where the files were lost, not refused", () => {
+    // Expired, gone or of the wrong size: uploading again can work.
+    expect(
+      uploadRetryHelps(
+        refused(422, "validation_failed", { attachment_ids: "invalid" }),
+      ),
+    ).toBe(true);
+    expect(
+      uploadRetryHelps(refused(422, "validation_failed", { size: "invalid" })),
+    ).toBe(true);
+    // The file itself was refused: the same file fails again.
+    expect(
+      uploadRetryHelps(
+        refused(422, "validation_failed", { "attachment_ids.1": "mismatch" }),
+      ),
+    ).toBe(false);
+    expect(
+      uploadRetryHelps(
+        refused(422, "validation_failed", { "attachment_ids.0": "too_long" }),
+      ),
+    ).toBe(false);
   });
 });

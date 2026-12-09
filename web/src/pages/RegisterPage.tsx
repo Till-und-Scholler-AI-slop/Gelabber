@@ -10,6 +10,7 @@ import {
 } from "../auth/redirect.ts";
 import {
   PASSWORD_MIN,
+  apiErrorMessage,
   errorMessage,
   fieldMessage,
   oidcErrorMessage,
@@ -232,7 +233,7 @@ export function RegisterPage() {
             {oidcErrorMessage(oidcError)}
           </p>
         ) : (
-          <FormError message={errors.form} />
+          <FormError message={errors.form} reference={errors.reference} />
         )}
         <SubmitButton
           size="lg"
@@ -292,9 +293,10 @@ export function MailSent({
         start(Math.ceil(error.retryAfter));
       show({
         tone: "error",
-        message: errorMessage(
-          error instanceof ApiError ? error.code : "internal",
-        ),
+        message:
+          error instanceof ApiError
+            ? apiErrorMessage(error)
+            : errorMessage("internal"),
       });
     },
   });

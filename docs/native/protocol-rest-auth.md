@@ -116,6 +116,9 @@ Web retry on CSRF failure (`client.ts:498-563`): when a non-GET answers `403` wi
 | `fields` | object `{field: field_code}` | only when non-empty (`skip_serializing_if = BTreeMap::is_empty`) |
 | `retry_after` | integer seconds | only for `rate_limited` and `upstream_quota`, where the same value is also sent as `Retry-After` header; and (v0.10) for `join_request_declined`, (v0.11) `friend_request_declined`, in the body only |
 | `servers` | `[{id, name, member_count}]` | only for `owns_servers` (v0.10, §3.4) |
+| `request_id` | string, 16 lowercase hex characters | (v0.17) only on 5xx answers; the same id is in the `x-request-id` header and in the API's log lines for the request |
+
+Every answer of the API (v0.17) carries its request's id in the `x-request-id` header; the API makes the id itself and ignores an `x-request-id` the client sends. A 5xx answer that is not an `ApiError` (`/ready`'s 503, a draining `/ws`) has the header only. Clients show the id as the error's reference (`web/src/auth/rules.ts` `shownReference`, desktop `rules.rs` `shown_reference`) where the code has no sentence of its own, so `upstream_unavailable`, `upstream_quota` and `oidc_unavailable` keep theirs. A server before v0.17 sends neither.
 
 | `error` | HTTP | `message` (server, English) | German UI text (`web/src/auth/rules.ts:369-413`) |
 |---|---|---|---|
@@ -171,15 +174,15 @@ Web retry on CSRF failure (`client.ts:498-563`): when a non-GET answers `403` wi
 
 Non-JSON error bodies exist: `DefaultBodyLimit` overflow on raw-byte routes (avatar/banner/icon) and axum's own 405/404-for-unknown-route answer plain text; the web maps any unknown/unparseable body to code `internal` with the real HTTP status (`client.ts:349-353, 453-462`, test `client.test.ts:119-124`).
 
-Forms (`web/src/auth/useFormErrors.ts:19-23, 65-95`): `rate_limited` with a non-zero `retry_after` → form text `Zu viele Versuche. Bitte ${ceil(seconds)} Sekunden warten.`, no field errors, and a cooldown of that many seconds that disables submit; otherwise field codes → per-field text. Form line by number of field errors: **0** → `errorMessage(code)` (table above); **exactly 1** → no form line at all (focus moves to the invalid field); **> 1** → `Bitte die markierten Felder prüfen.`. A thrown non-`ApiError` → form line `Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.`; an `AbortError` → errors left unchanged.
+Forms (`web/src/auth/useFormErrors.ts:19-23, 65-95`): `rate_limited` with a non-zero `retry_after` → form text `Zu viele Versuche. Bitte ${ceil(seconds)} Sekunden warten.`, no field errors, and a cooldown of that many seconds that disables submit; otherwise field codes → per-field text. Form line by number of field errors: **0** → `apiErrorMessage(error)`: `errorMessage(code)` (table above), or for a server fault with a reference (§1.5, `shownReference`) `Auf dem Server ist etwas schiefgelaufen. Referenz: ${request_id}` with a button `Referenz kopieren` beside it; **exactly 1** → no form line at all (focus moves to the invalid field); **> 1** → `Bitte die markierten Felder prüfen.`. A thrown non-`ApiError` → form line `Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.`; an `AbortError` → errors left unchanged.
 
 Field codes (`web/src/api/client.ts:8-20`): `required`, `invalid`, `too_short`, `too_long`, `taken`, `wrong`, `stale`, `exclusive`, `unavailable`, `not_editable`, `too_large`, `mismatch`; the server also emits `limit` (reactions) and the fields `attachment_ids.N` (N = 0..9). German per-field copy (`web/src/auth/rules.ts:281-366`):
 
 | Code | Text |
 |---|---|
-| `required` | `${label} fehlt.` |
-| `too_short` | password: `Mindestens 8 Zeichen.`; else `${label} ist zu kurz.` |
-| `too_long` | size: `Die Datei ist zu groß (max. 25 MB).`; attachment_ids: `Höchstens 10 Dateien pro Nachricht.`; else `${label} ist zu lang.` |
+| `required` | invitation: `Zum Registrieren brauchst du eine Einladung.`; size: `Die Datei ist leer.`; else `${label}: Angabe fehlt.` |
+| `too_short` | password: `Mindestens 8 Zeichen.`; else `${label}: zu kurz.` |
+| `too_long` | size: `Die Datei ist zu groß (max. 25 MB).`; attachment_ids: `Höchstens 10 Dateien pro Nachricht.`; attachment_ids.N: `Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).`; else `${label}: zu lang.` |
 | `too_large` | `Alle Dateien zusammen sind zu groß (max. 100 MB).` |
 | `mismatch` | `Der Inhalt der Datei passt nicht zu ihrem Typ.` |
 | `taken` | `Diese E-Mail-Adresse ist schon registriert.` |
@@ -188,9 +191,9 @@ Field codes (`web/src/api/client.ts:8-20`): `required`, `invalid`, `too_short`, 
 | `exclusive` | `Ein GIF wird ohne Text und Anhang gesendet.` |
 | `unavailable` | `GIFs sind auf diesem Server nicht eingerichtet.` |
 | `not_editable` | `Ein GIF lässt sich nicht bearbeiten.` |
-| `invalid` | email: `Das sieht nicht wie eine E-Mail-Adresse aus.`; avatar_url: `Bitte eine vollständige https-URL angeben.`; accent_color/banner_color: `Bitte eine Farbe im Format #rrggbb wählen.`; bio: `Nur Text und Zeilenumbrüche, keine Steuerzeichen.`; pronouns/status_text: `Nur eine Zeile Text, keine Steuerzeichen.`; content_type: `Dieser Dateityp ist nicht erlaubt.`; else `${label} ist ungültig.` |
+| `invalid` | email: `Das sieht nicht wie eine E-Mail-Adresse aus.`; avatar_url: `Bitte eine vollständige https-URL angeben.`; accent_color/banner_color: `Bitte eine Farbe im Format #rrggbb wählen.`; bio: `Nur Text und Zeilenumbrüche, keine Steuerzeichen.`; pronouns/status_text: `Nur eine Zeile Text, keine Steuerzeichen.`; content_type: `Dieser Dateityp ist nicht erlaubt.`; else `${label}: ungültige Angabe.` |
 
-Labels: email `E-Mail-Adresse`, password `Passwort`, current_password `Aktuelles Passwort`, name `Name`, avatar_url `Avatar-URL`, bio `Über mich`, pronouns `Pronomen`, status_text `Statustext`, accent_color `Akzentfarbe`, banner_color `Bannerfarbe`, banner_url `Banner`, avatar_decoration `Avatar-Rahmen`, kind `Kanaltyp`, category_id `Kategorie`, member_permissions `Rechte`, max_uses `Maximale Nutzungen`, expires_in_hours `Gültigkeit`, content `Nachricht`, before/after `Cursor`, limit `Anzahl`, user_id `Nutzer`, filename `Dateiname`, content_type `Dateityp`, size `Datei`, attachment_ids `Anhang`, gif `GIF`, q `Suche`, token `Link`; unknown field → `Eingabe`.
+Labels: email `E-Mail-Adresse`, password `Passwort`, current_password `Aktuelles Passwort`, name `Name`, avatar_url `Avatar-URL`, bio `Über mich`, pronouns `Pronomen`, status_text `Statustext`, accent_color `Akzentfarbe`, banner_color `Bannerfarbe`, banner_url `Banner`, avatar_decoration `Avatar-Rahmen`, kind `Kanaltyp`, category_id `Kategorie`, member_permissions `Rechte`, max_uses `Wie oft nutzbar`, expires_in_hours `Läuft ab nach`, expires_in_days `Gültig`, content/message/text `Nachricht`, details `Details`, reason `Grund`, description `Beschreibung`, language `Sprache`, note `Notiz`, filename `Dateiname`, content_type `Dateityp`, size `Datei`, attachment_ids `Anhang`, gif `GIF`, q `Suche`, token `Link`. Fields no form shows get a sentence without a label: before/after/limit/offset/filter → `Diese Liste konnte nicht geladen werden.`; user_id → `Diese Person wurde nicht gefunden.`; any other field → `Die Anfrage war ungültig.`.
 
 Not-found semantics: a server/channel/message the caller cannot see is `404`, never `403` (`error.rs:14-16`). `403 forbidden` only appears once membership is proven.
 

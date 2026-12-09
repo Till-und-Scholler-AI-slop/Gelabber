@@ -75,7 +75,7 @@ export function VerifyEmailPage() {
           }}
           error={errors.fields.password}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <SubmitButton
           size="lg"
           pending={mutation.isPending}

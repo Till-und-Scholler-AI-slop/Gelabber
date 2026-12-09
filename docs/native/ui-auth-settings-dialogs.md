@@ -143,7 +143,7 @@ Input with `padding-right 48px`; toggle IconButton absolutely at right 0, centre
 
 ### 1.5 FormError (`components/FormError.tsx:7-14`, `ui.css:518-535`)
 
-Renders nothing when there is no message (no gap is taken in the flex column). Block: padding `10px 12px`, `border-left 3px solid danger`, radius 5, bg danger-bg 18% (see 0.1), colour danger, font body 14px/1.5. `LoadError` (`components/LoadError.tsx:3-24`) = same box as column, gap 12, message text colour **text**, then secondary sm button "Erneut versuchen" (pending "Wird geladen…").
+Renders nothing when there is no message (no gap is taken in the flex column). With a server fault's reference (§3.9) the block holds the message and, beside it, a ghost sm copy button "Referenz kopieren" (`CopyIcon 14`; "Kopiert" after a copy that worked) that copies the reference alone; only the message is the alert. Block: padding `10px 12px`, `border-left 3px solid danger`, radius 5, bg danger-bg 18% (see 0.1), colour danger, font body 14px/1.5. `LoadError` (`components/LoadError.tsx:3-24`) = same box as column, gap 12, message text colour **text**, then secondary sm button "Erneut versuchen" (pending "Wird geladen…").
 
 ### 1.6 InlineStatus (`ui/InlineStatus.tsx`, `ui.css:501-517`)
 
@@ -253,7 +253,7 @@ Stack: fixed, `right 16px`, column, align end, gap 8, width `min(380px, 100vw �
 
 Card: flex, centre, gap 12, padding `12px 8px 12px 12px`, border 1 border, radius 10, bg elevated, shadow-2, font 14px/1.5. Error: `border-left 3px danger` + leading `WarningIcon 16` in danger. Message flex 1, wraps anywhere. Optional action: ghost sm button, text accent-text 600, margin-y −6. Close: IconButton sm 32 `CloseIcon 16` "Schließen", margin-y −6.
 Timing: info 4000ms, error ≥10000ms; hover/focus pauses; resume ≥1500ms left. Duplicate (same tone+text, no action) suppressed; max 3 errors. Enter: opacity 0 + translateY 8px → 0 over 180ms; exit opacity→0 scale .98 130ms.
-Toast texts in this area: "Passwort geändert. Andere Geräte sind abgemeldet." (`pages/ResetPasswordPage.tsx:29`), "E-Mail-Adresse bestätigt." (`pages/VerifyEmailPage.tsx:35`), "Server nicht gefunden oder kein Zugriff." (`pages/WorkspaceLayout.tsx:230`). Error toasts use `notifyError` (`toasts.ts:153-160`): optional prefix + `errorMessage(code)` (§3.9).
+Toast texts in this area: "Passwort geändert. Andere Geräte sind abgemeldet." (`pages/ResetPasswordPage.tsx:29`), "E-Mail-Adresse bestätigt." (`pages/VerifyEmailPage.tsx:35`), "Server nicht gefunden oder kein Zugriff." (`pages/WorkspaceLayout.tsx:230`). Error toasts use `notifyError` (`toasts.ts:153-160`): optional prefix + `apiErrorMessage(error)` (§3.9). A server fault that names its reference carries the action "Referenz kopieren": it copies the reference alone and closes the toast; "Kopiert" follows, or the same error toast without the action if the clipboard refused.
 
 ### 2.3a New-message toasts (top right) (`components/MessageToasts.tsx:12-91`, `messages/toasts.ts`, `messages/notify.ts:136-170`, `ui.css:915-1046, 1074-1079`)
 
@@ -325,7 +325,7 @@ Form fields:
 | 4 | submit | **Anmelden** (pending **"Anmelden…"**) | primary lg, full width | cooldown label **"Erneut versuchen in {n} s"** |
 | 5 | recovery line | link **"Passwort vergessen?"** (passes typed email) if server mail is on; text **"Passwort vergessen? Frag die Person, die diesen Gelabber-Server betreibt."** if off; empty (20px) while unknown | | |
 
-Client validation: email via `validateEmail`, password non-empty → "Passwort fehlt.".
+Client validation: email via `validateEmail`, password non-empty → "Passwort: Angabe fehlt.".
 
 Confirmation help (v0.13, GEL-40; `pages/ConfirmationHelp.tsx`): only while server mail is on, between the error line and the submit button. A muted line, a secondary button and an inline status:
 
@@ -381,22 +381,22 @@ Dead invite (not_found/invite_invalid/banned): h1 **"Einladung nicht nutzbar"** 
 
 Field limits (`auth/rules.ts:8-15`): password 8–128 chars; name ≤64 (trimmed, no control chars); email ≤254, one `@`, domain with an inner dot; avatar URL ≤2048 `https://…`; bio ≤190; pronouns ≤40; status ≤80; server/category/channel name ≤100 (`servers/rules.ts`).
 
-`fieldMessage(field, code)` — label table: email "E-Mail-Adresse", password "Passwort", current_password "Aktuelles Passwort", name "Name", avatar_url "Avatar-URL", bio "Über mich", pronouns "Pronomen", status_text "Statustext", accent_color "Akzentfarbe", banner_color "Bannerfarbe", banner_url "Banner", avatar_decoration "Avatar-Rahmen", kind "Kanaltyp", category_id "Kategorie", member_permissions "Rechte", max_uses "Maximale Nutzungen", expires_in_hours "Gültigkeit", content "Nachricht", before/after "Cursor", limit "Anzahl", user_id "Nutzer", filename "Dateiname", content_type "Dateityp", size "Datei", attachment_ids "Anhang", gif "GIF", q "Suche", token "Link", unknown field "Eingabe" (`auth/rules.ts:280-311`).
+`fieldMessage(field, code)` — label table: email "E-Mail-Adresse", password "Passwort", current_password "Aktuelles Passwort", name "Name", avatar_url "Avatar-URL", bio "Über mich", pronouns "Pronomen", status_text "Statustext", accent_color "Akzentfarbe", banner_color "Bannerfarbe", banner_url "Banner", avatar_decoration "Avatar-Rahmen", kind "Kanaltyp", category_id "Kategorie", member_permissions "Rechte", max_uses "Wie oft nutzbar", expires_in_hours "Läuft ab nach", expires_in_days "Gültig", content/message/text "Nachricht", details "Details", reason "Grund", description "Beschreibung", language "Sprache", note "Notiz", filename "Dateiname", content_type "Dateityp", size "Datei", attachment_ids "Anhang", gif "GIF", q "Suche", token "Link". Fields no form shows get a sentence without a label: before/after/limit/offset/filter → "Diese Liste konnte nicht geladen werden."; user_id → "Diese Person wurde nicht gefunden."; any other field → "Die Anfrage war ungültig." (`auth/rules.ts:280-311`).
 
 | code | message |
 |---|---|
-| required | "{Label} fehlt." |
-| too_short | password: "Mindestens 8 Zeichen." else "{Label} ist zu kurz." |
-| too_long | "{Label} ist zu lang." (size: "Die Datei ist zu groß (max. 25 MB)."; attachment_ids: "Höchstens 10 Dateien pro Nachricht.") |
+| required | "{Label}: Angabe fehlt." (invitation: "Zum Registrieren brauchst du eine Einladung."; size: "Die Datei ist leer.") |
+| too_short | password: "Mindestens 8 Zeichen." else "{Label}: zu kurz." |
+| too_long | "{Label}: zu lang." (size: "Die Datei ist zu groß (max. 25 MB)."; attachment_ids: "Höchstens 10 Dateien pro Nachricht."; attachment_ids.N: "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).") |
 | too_large | "Alle Dateien zusammen sind zu groß (max. 100 MB)." |
 | mismatch | "Der Inhalt der Datei passt nicht zu ihrem Typ." |
 | exclusive / unavailable / not_editable | "Ein GIF wird ohne Text und Anhang gesendet." / "GIFs sind auf diesem Server nicht eingerichtet." / "Ein GIF lässt sich nicht bearbeiten." |
 | taken | "Diese E-Mail-Adresse ist schon registriert." |
 | wrong | "Das Passwort stimmt nicht." |
 | stale | "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu." |
-| invalid | email "Das sieht nicht wie eine E-Mail-Adresse aus."; avatar_url "Bitte eine vollständige https-URL angeben."; colours "Bitte eine Farbe im Format #rrggbb wählen."; bio "Nur Text und Zeilenumbrüche, keine Steuerzeichen."; pronouns/status "Nur eine Zeile Text, keine Steuerzeichen."; content_type "Dieser Dateityp ist nicht erlaubt."; else "{Label} ist ungültig." |
+| invalid | email "Das sieht nicht wie eine E-Mail-Adresse aus."; avatar_url "Bitte eine vollständige https-URL angeben."; colours "Bitte eine Farbe im Format #rrggbb wählen."; bio "Nur Text und Zeilenumbrüche, keine Steuerzeichen."; pronouns/status "Nur eine Zeile Text, keine Steuerzeichen."; content_type "Dieser Dateityp ist nicht erlaubt."; else "{Label}: ungültige Angabe." |
 
-`errorMessage(code)` (form-level): invalid_credentials "E-Mail oder Passwort ist falsch." · email_taken "Diese E-Mail-Adresse ist schon registriert." · email_unverified "Bitte bestätige zuerst deine E-Mail-Adresse. Wir haben dir gerade einen neuen Link geschickt." · token_invalid "Dieser Link ist abgelaufen oder wurde schon benutzt." · unauthenticated "Bitte melde dich erneut an." · csrf_invalid "Sicherheits-Token abgelaufen. Bitte noch einmal versuchen." · insecure_transport "Anmelden geht nur über eine verschlüsselte Verbindung. Öffne Gelabber mit https:// (oder auf diesem Rechner über http://localhost)." · forbidden "Dafür fehlt dir die Berechtigung." · not_found "Das gibt es nicht (mehr)." · invite_invalid "Diese Einladung ist abgelaufen oder aufgebraucht." · banned "Du bist auf diesem Server gesperrt." · rate_limited "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen." · theme_conflict "Auf einem anderen Gerät geändert. Bitte erneut versuchen." · validation_failed "Bitte die markierten Felder prüfen." · timeout "Der Server antwortet nicht. Bitte noch einmal versuchen." · network "Keine Verbindung zum Server." · bad_request/internal "Da ist etwas schiefgelaufen. Bitte noch einmal versuchen." · quota_exceeded "Tageslimit für Uploads erreicht." · upstream_unavailable "Der GIF-Dienst antwortet gerade nicht. Bitte gleich noch einmal versuchen." · upstream_quota "Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte später noch einmal versuchen." (`auth/rules.ts:368-412`).
+`apiErrorMessage(error)` (form-level) is `errorMessage(code)`, except that a server fault whose body names a `request_id` and whose code has no sentence of its own reads "Auf dem Server ist etwas schiefgelaufen. Referenz: {request_id}" (`shownReference`: the same rule shows the copy button). `errorMessage(code)`: invalid_credentials "E-Mail oder Passwort ist falsch." · email_taken "Diese E-Mail-Adresse ist schon registriert." · email_unverified "Bitte bestätige zuerst deine E-Mail-Adresse. Wir haben dir gerade einen neuen Link geschickt." · token_invalid "Dieser Link ist abgelaufen oder wurde schon benutzt." · unauthenticated "Bitte melde dich erneut an." · csrf_invalid "Sicherheits-Token abgelaufen. Bitte noch einmal versuchen." · insecure_transport "Anmelden geht nur über eine verschlüsselte Verbindung. Öffne Gelabber mit https:// (oder auf diesem Rechner über http://localhost)." · forbidden "Dafür fehlt dir die Berechtigung." · not_found "Das gibt es nicht (mehr)." · invite_invalid "Diese Einladung ist abgelaufen oder aufgebraucht." · banned "Du bist auf diesem Server gesperrt." · rate_limited "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen." · theme_conflict "Auf einem anderen Gerät geändert. Bitte erneut versuchen." · validation_failed "Bitte die markierten Felder prüfen." · timeout "Der Server antwortet nicht. Bitte noch einmal versuchen." · network "Keine Verbindung zum Server." · bad_request/internal "Da ist etwas schiefgelaufen. Bitte noch einmal versuchen." · quota_exceeded "Tageslimit für Uploads erreicht." · upstream_unavailable "Der GIF-Dienst antwortet gerade nicht. Bitte gleich noch einmal versuchen." · upstream_quota "Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte später noch einmal versuchen." (`auth/rules.ts:368-412`).
 
 Form behaviour (`auth/useFormErrors.ts:40-90`): ≥2 field errors → FormError "Bitte die markierten Felder prüfen."; one field error → no FormError, focus jumps to that field. Rate limit with Retry-After → FormError **"Zu viele Versuche. Bitte {n} Sekunden warten."** and the submit counts down "Erneut versuchen in {n} s". Typing in a field clears its error and the form error.
 
@@ -467,8 +467,8 @@ Voice card (the chosen room: current call → last visited → occupied → firs
 
 | Element | Spec |
 |---|---|
-| header | height 52, flex space-between, gap 8, padding `0 8px 0 16px`, border-bottom; h2 **"Direktnachrichten"** 600 15px/1.3; IconButton sm 32 `PlusIcon 18` label **"Neue Nachricht"** |
-| empty | padding 24/22, column gap 12, 14px/1.6 muted: **"Noch keine Direktnachrichten."** + sm secondary button `PlusIcon 16` **"Neue Nachricht"** |
+| header | height 52, flex space-between, gap 8, padding `0 8px 0 16px`, border-bottom; h2 **"Nachrichten"** 600 15px/1.3; IconButton sm 32 `PlusIcon 18` label **"Neue Nachricht"** |
+| empty | padding 24/22, column gap 12, 14px/1.6 muted: **"Noch keine Unterhaltungen."** + sm secondary button `PlusIcon 16` **"Neue Nachricht"** |
 | list | scroll area padding `8px 8px 12px` (`index.css:776-783, 994-996`); virtual rows every **48px** (`DmSidebar.tsx:23`), i.e. 4px between 44px rows |
 | row | height **44**, flex centre, gap 10, padding 0 10, radius 7, 14px muted: PresenceAvatar 32 + name (flex 1, ellipsis) + `PencilIcon 13` (draft, not on active row) + count pill |
 | hover | bg hover, text colour — declared after `.is-active`, so hovering the **active** row shows the hover fill, not selected (`index.css:1015-1022`) |
@@ -478,7 +478,7 @@ Voice card (the chosen room: current call → last visited → occupied → firs
 
 User panel at the bottom (shell spec).
 
-**`/d` index** (`pages/DmIndexPage.tsx:25-111`, `index.css:1023-1045`): main column, `.dm-index-hint` centred in both axes: column, centre, gap 14, max-width 460, padding 32, muted, centred text. With conversations: p **"Wähle eine Unterhaltung."** (16px/1.5) + secondary md button `PlusIcon 16` **"Neue Nachricht"**. None: h1 **"Keine Direktnachrichten"** (600 20px/1.25, text colour) + **primary** md button "Neue Nachricht". Error: LoadError "Die Direktnachrichten konnten nicht geladen werden." in padding 24.
+**`/d` index** (`pages/DmIndexPage.tsx:25-111`, `index.css:1023-1045`): main column, `.dm-index-hint` centred in both axes: column, centre, gap 14, max-width 460, padding 32, muted, centred text. With conversations: p **"Wähle eine Unterhaltung."** (16px/1.5) + secondary md button `PlusIcon 16` **"Neue Nachricht"**. None: h1 **"Keine Unterhaltungen"** (600 20px/1.25, text colour) + **primary** md button "Neue Nachricht". Error: LoadError "Die Direktnachrichten konnten nicht geladen werden." in padding 24.
 
 **`/d/{id}`** (`pages/DmChannelPage.tsx:70-141`): the regular message pane (chat spec) whose header title is a button `.dm-peer-button` (`chat.css:29-42`): inline-flex gap 10, margin-left −6, padding 4/6, radius 7, hover bg hover; PresenceAvatar 32 + h1 peer name (650 15px). Tooltip "Profil von {name}"; opens UserProfileDialog (§8.2). Error: LoadError "Diese Unterhaltung konnte nicht geladen werden.".
 
@@ -591,7 +591,7 @@ Form (`.settings-form`, gap 20). One rule for images: uploading or removing the 
 5. Two columns (gap 20): colour fields **"Bannerfarbe"** and **"Akzentfarbe"**: swatch button 48×36 (padding 2, border 1 border-strong, radius 5, colour picker), value text (12px muted) `#rrggbb` or **"Standard"**, and when set an IconButton sm `CloseIcon 16` "{Label} zurücksetzen". Unset swatch shows what the card uses (banner: accent colour or accent 65%/panel mix; accent: theme accent). Picker start colour when unset `#7c6cf2`.
 6. fieldset **"Avatar-Rahmen"**: grid `repeat(auto-fill, minmax(76px,1fr))` gap 8; option: column centre gap 8, padding 12/6/8, border 1 border, radius 7, 12px; avatar md 36 with the decoration; label **"Keiner"**, **"Ring"**, **"Leuchten"**, **"Regenbogen"**, **"Sterne"**; hover bg hover; checked border accent + 1px accent ring.
 7. Field **"Pronomen"** (max 40, placeholder "z. B. sie/ihr").
-8. Field **"Statustext"** (max 80, hint "Steht in der Mitgliederliste unter deinem Namen.").
+8. Field **"Status"** (max 80, hint "Steht in der Mitgliederliste unter deinem Namen.").
 9. **"Über mich"** textarea, `rows=4` → **100px** tall (4×21 + 14 padding + 2 border, above the 88 min), vertical resize; then optional field error, then counter "{n} / 190 Zeichen" (12px/1.4 muted; danger colour when over) (`ProfileForm.tsx`).
 10. FormError.
 11. Save bar: when dirty becomes sticky bottom 12, padding 10/12/10/16, border, radius 10, bg elevated, shadow-2, flex wrap gap 8/12: text **"Ungespeicherte Änderungen"** (500 13px, flex 1) + ghost **"Verwerfen"** + primary **"Speichern"** (pending "Speichern…"); InlineStatus "Gespeichert." after save.
@@ -703,7 +703,7 @@ Sidebar = the server's channel sidebar (shell spec). Header h1 **"Servereinstell
 | Rechte für Mitglieder | hint "Gilt für alle Mitglieder außer dem Inhaber. Änderungen wirken sofort." Switch rows (§6.1 row style) — Server verwalten / "Umbenennen, Rechte ändern, Einladungen, Kick und Ban."; Kanäle verwalten / "Kategorien und Kanäle anlegen, umbenennen, löschen."; Nachrichten löschen / "Fremde Nachrichten im Chat löschen."; @everyone und @here / "Alle Mitglieder auf einmal erwähnen und benachrichtigen."; Nachrichten schreiben / "In Textkanälen schreiben."; Dateien senden / "Anhänge hochladen."; Sprachkanälen beitreten / "In Sprachkanälen reden, zuhören und die Kamera zeigen."; Live gehen / "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen." (`servers/permissions.ts:6-51`) |
 | Einladungen | hint "Alle aktiven Links. Jedes Mitglied kann Links erstellen."; secondary **"Neuen Link erstellen"** (opens §5.6); "Lade Einladungen…" / "Keine aktiven Einladungen."; row: code (monospace 13px) over hint "{uses}/{max or ∞} benutzt · läuft in 6 Tagen ab / läuft nie ab / abgelaufen" (`servers/inviteText.ts`), actions sm CopyButton **"Kopieren"** + sm danger-outline **"Widerrufen"**; copy failure "Kopieren ging nicht. Der Code ist {code}." |
 | Mitglieder ({n}) | rows: PresenceAvatar 32 + name + badge **"INHABER"** (accent) / **"MITGLIED"** (neutral) + member "…" menu (§9.2) |
-| Gesperrte Konten | hint "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten."; "Lade Sperren…" / "Niemand ist gesperrt."; rows: avatar (offline dot) + name + sm secondary **"Entsperren"** |
+| Gesperrte Konten | hint "Gesperrte User können auch mit einem Einladungslink nicht wieder beitreten."; "Lade Sperren…" / "Niemand ist gesperrt."; rows: avatar (offline dot) + name + sm secondary **"Entsperren"** |
 | Gefahrenzone | hint owner "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig." / member "Wieder beitreten kannst du nur mit einem neuen Einladungslink."; danger-outline **"Server löschen"** / **"Server verlassen"** |
 
 Load failure: LoadError "Die Servereinstellungen konnten nicht geladen werden.".

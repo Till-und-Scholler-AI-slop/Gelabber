@@ -569,7 +569,9 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32) -> Action {
     sent_along(ui, d);
 
     if let Some(message) = form_error(&d.errors) {
-        ui.add(FormError::new(message).on(c.elevated));
+        // The reference belongs to the form's own line only.
+        let reference = d.errors.form.as_ref().and(d.errors.reference.as_deref());
+        ui.add(FormError::new(message).on(c.elevated).reference(reference));
     }
 
     // "Abbrechen" and "Senden", right-aligned.

@@ -29,6 +29,7 @@ import {
 } from "../account/export.ts";
 import { ApiError } from "../api/client.ts";
 import {
+  apiErrorMessage,
   errorMessage,
   fieldMessage,
   oidcErrorMessage,
@@ -384,7 +385,7 @@ export function ChangePasswordDialog({
           error={errors.fields.password}
           hint={t("security.newPasswordHint")}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <SubmitButton
@@ -528,7 +529,7 @@ export function SetPasswordDialog({
             hint={t("security.newPasswordHint")}
           />
         )}
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           {confirming ? null : (
@@ -743,7 +744,7 @@ export function ConnectProviderDialog({
           }}
           error={errors.fields.current_password}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <SubmitButton
@@ -1182,7 +1183,7 @@ export function SignOutDialog({
             ) : null}
           </div>
         ) : null}
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <Button
@@ -1201,7 +1202,7 @@ export function SignOutDialog({
 
 /** A row's error line for a failed request; nothing for an abort. */
 function failureMessage(error: unknown): string | null {
-  if (error instanceof ApiError) return errorMessage(error.code);
+  if (error instanceof ApiError) return apiErrorMessage(error);
   if (error instanceof DOMException && error.name === "AbortError") return null;
   return errorMessage("internal");
 }
@@ -1598,7 +1599,7 @@ function ConfirmDeleteDialog({
             hint={t("delete.emailHint")}
           />
         )}
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           {confirming ? null : (

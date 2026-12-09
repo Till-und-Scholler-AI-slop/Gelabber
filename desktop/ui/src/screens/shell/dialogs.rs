@@ -265,7 +265,10 @@ fn add_server(
                 return false;
             }
             Some(OpState::Failed(e)) => {
-                *error = Some(rules::error_message(e.code()).to_owned());
+                *error = Some(rules::failure_message(
+                    &rules::Failure::from_api(e),
+                    chrono::Utc::now(),
+                ));
                 *sent = false;
             }
             _ => {}
@@ -629,7 +632,10 @@ fn settle(s: &mut InviteState, terms: Terms, result: Result<Invite, ApiError>) -
             if let Some((_, shown)) = &s.invite {
                 s.terms = *shown;
             }
-            s.error = Some(rules::error_message(e.code()).to_owned());
+            s.error = Some(rules::failure_message(
+                &rules::Failure::from_api(&e),
+                chrono::Utc::now(),
+            ));
             None
         }
     }

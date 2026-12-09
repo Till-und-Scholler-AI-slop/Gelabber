@@ -35,8 +35,10 @@ import {
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
 import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
+import type { SendAttempt } from "../messages/pending.ts";
 import { resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
+import { AttemptActionsContext } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
 
 const message: Message = {
@@ -705,5 +707,66 @@ describe("a message that is only a picture link (GEL-159)", () => {
     await expect
       .element(screen.getByRole("link", { name: url }))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("a message that was not sent (GEL-216)", () => {
+  const failed = (retry: boolean): SendAttempt => ({
+    id: "tmp:a1",
+    channelId: "c1",
+    stamp: { userId: "u1", generation: 0 },
+    content: "Treffen wir uns um acht?",
+    files: [],
+    status: "failed",
+    stage: "bind",
+    error: "Die Nachricht ist zu lang.",
+    retry,
+    uploadedIds: [],
+    controller: new AbortController(),
+  });
+
+  const failedRow = (attempt: SendAttempt) => (
+    <QueryClientProvider client={new QueryClient()}>
+      <AttemptActionsContext.Provider
+        value={{ retry: vi.fn(), edit: vi.fn(), canSendFiles: true }}
+      >
+        <MessageRow
+          message={{ ...message, id: attempt.id }}
+          attempt={attempt}
+          continued={false}
+          mine
+          canSend
+          canDelete
+          onEdit={() => {}}
+          onDelete={() => {}}
+        />
+      </AttemptActionsContext.Provider>
+    </QueryClientProvider>
+  );
+
+  it("offers no retry where the same send would fail again", async () => {
+    const screen = await render(failedRow(failed(false)));
+    await expect
+      .element(screen.getByText("Die Nachricht ist zu lang."))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Bearbeiten" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Verwerfen" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Erneut senden" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("offers the retry where it can help", async () => {
+    const screen = await render(failedRow(failed(true)));
+    await expect
+      .element(screen.getByRole("button", { name: "Erneut senden" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Bearbeiten" }))
+      .toBeVisible();
   });
 });

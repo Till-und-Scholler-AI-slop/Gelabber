@@ -20,7 +20,7 @@ use super::controls::{self, RowButton, Status, action_row, action_row_badged};
 use super::sign_in::{self, SECURITY_PATH, SignInState, dialog_error, reauth_note};
 use super::{op_pending, settled};
 use crate::app::AppCtx;
-use crate::rules::{Failure, FormErrors, error_message, field_message};
+use crate::rules::{Failure, FormErrors, failure_message, field_message};
 use crate::screens::auth::oidc::{self, Done, Flow, poll_flow};
 use crate::text;
 use crate::theme::Theme;
@@ -639,7 +639,7 @@ pub fn export_request_error(error: &ApiError) -> String {
         };
         return texts::export_too_soon(&when);
     }
-    error_message(&failure.code).to_owned()
+    failure_message(&failure, chrono::Utc::now())
 }
 
 /// The outcome of "Herunterladen" as a toast, wherever the person is by
@@ -1212,6 +1212,7 @@ mod tests {
             message: String::new(),
             fields: serde_json::Value::Null,
             retry_after,
+            request_id: None,
         };
         assert_eq!(
             export_request_error(&refusal("rate_limited", Some(5.0 * 3600.0 - 10.0))),
@@ -1223,7 +1224,7 @@ mod tests {
         );
         assert_eq!(
             export_request_error(&refusal("export_pending", None)),
-            error_message("export_pending")
+            crate::rules::error_message("export_pending")
         );
     }
 }

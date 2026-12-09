@@ -29,7 +29,13 @@ export function confirmationHelpReason(
 export type ConfirmationSend =
   | { kind: "invalid"; code: FieldCode }
   | { kind: "sent" }
-  | { kind: "failed"; code: ApiErrorCode; retryAfter: number | null };
+  | {
+      kind: "failed";
+      code: ApiErrorCode;
+      retryAfter: number | null;
+      /** A server fault's reference (`ApiError.reference`). */
+      reference?: string;
+    };
 
 /**
  * Asks for a new link for the address typed in the sign-in form, trimmed.
@@ -54,6 +60,7 @@ export async function sendConfirmationLink(
         error.code === "rate_limited" && error.retryAfter
           ? Math.ceil(error.retryAfter)
           : null,
+      ...(error.reference ? { reference: error.reference } : {}),
     };
   }
 }
