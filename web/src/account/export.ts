@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-query";
 
 import { API_BASE, ApiError, api } from "../api/client.ts";
-import { errorMessage } from "../auth/rules.ts";
+import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
 import { translate } from "../i18n/catalog.ts";
 import { account } from "../i18n/catalogs/account.ts";
 import { formatDate, formatRelative } from "../i18n/format.ts";
@@ -123,7 +123,7 @@ export function exportRequestError(error: unknown): string | null {
     return translate(account, "export.tooSoon", {
       when: waitWords(error.retryAfter),
     });
-  return errorMessage(error.code);
+  return apiErrorMessage(error);
 }
 
 /**

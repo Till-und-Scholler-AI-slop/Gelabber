@@ -176,7 +176,10 @@ pub fn show(
             }
             Err(e) => {
                 state.pages.clear();
-                state.result = Some(Err(e.text().to_owned()));
+                state.result = Some(Err(crate::rules::failure_message(
+                    &crate::rules::Failure::from_api(&e),
+                    chrono::Utc::now(),
+                )));
             }
         }
     }

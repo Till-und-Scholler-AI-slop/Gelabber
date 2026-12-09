@@ -223,10 +223,12 @@ pub fn fail(errors: &mut FormErrors, error: &OidcError, order: &[&str]) {
 }
 
 /// The copy of a failed flow, for a row's status line.
-pub fn message(error: &OidcError) -> &'static str {
+pub fn message(error: &OidcError) -> String {
     match error {
-        OidcError::Api(error) => crate::rules::error_message(&Failure::from_api(error).code),
-        other => oidc_error_message(other.code()),
+        OidcError::Api(error) => {
+            crate::rules::failure_message(&Failure::from_api(error), chrono::Utc::now())
+        }
+        other => oidc_error_message(other.code()).to_owned(),
     }
 }
 

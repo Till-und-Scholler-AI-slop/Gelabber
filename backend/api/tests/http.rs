@@ -229,3 +229,191 @@ async fn metrics_is_prometheus_text_and_health_stays_json() {
     assert!(text.contains("gelabber_http_requests_total{method=\"GET\",status=\"200\"}"));
     assert!(!text.contains("\"status\":\"ok\""));
 }
+
+/// The `x-request-id` header of a response: 16 lowercase hex characters.
+fn request_id(response: &axum::response::Response) -> String {
+    let id = response
+        .headers()
+        .get("x-request-id")
+        .expect("x-request-id header")
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(id.len(), 16, "{id:?}");
+    assert!(
+        id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')),
+        "{id:?}"
+    );
+    id
+}
+
+/// Every response names its request, so a reported error can be found in
+/// the log (GEL-216); two requests never share an id.
+#[tokio::test]
+async fn every_response_carries_its_own_request_id() {
+    let (unreachable, _bound) = closed_port();
+    let mut state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
+    state.workers = Workers::none();
+    let app = app(state);
+
+    let first = app
+        .clone()
+        .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let second = app
+        .oneshot(Request::get("/nowhere").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(second.status(), StatusCode::NOT_FOUND);
+    assert_ne!(request_id(&first), request_id(&second));
+}
+
+/// An id the caller sends is not taken over: a caller could otherwise put
+/// one that collides with another request's into the log.
+#[tokio::test]
+async fn an_incoming_request_id_is_replaced() {
+    let (unreachable, _bound) = closed_port();
+    let mut state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
+    state.workers = Workers::none();
+    let app = app(state);
+
+    for sent in ["abc", "0123456789abcdef"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/health")
+                    .header("x-request-id", sent)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_ne!(request_id(&response), sent);
+    }
+}
+
+/// What the API logs, as `telemetry::init` writes it, into memory.
+#[derive(Clone, Default)]
+struct LogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'w> tracing_subscriber::fmt::MakeWriter<'w> for LogBuffer {
+    type Writer = LogBuffer;
+
+    fn make_writer(&'w self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+impl LogBuffer {
+    /// The JSON lines that mention `id` anywhere.
+    fn lines_with(&self, id: &str) -> Vec<Value> {
+        let bytes = self.0.lock().unwrap().clone();
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains(id))
+            .map(|line| serde_json::from_str(line).expect("log line is JSON"))
+            .collect()
+    }
+}
+
+/// The access line of a request holds the id its response names.
+#[tokio::test]
+async fn the_access_line_names_the_request_id() {
+    let log = LogBuffer::default();
+    let _logging = tracing::subscriber::set_default(gelabber_api::telemetry::subscriber(
+        tracing_subscriber::EnvFilter::new("info"),
+        log.clone(),
+    ));
+    let (unreachable, _bound) = closed_port();
+    let mut state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
+    state.workers = Workers::none();
+
+    let response = app(state)
+        .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let id = request_id(&response);
+
+    let lines = log.lines_with(&id);
+    assert!(
+        lines.iter().any(|line| {
+            line["span"]["name"] == "http_request"
+                && line["span"]["request_id"] == id.as_str()
+                && line["status"] == 200
+        }),
+        "no access line with {id}: {lines:?}"
+    );
+}
+
+/// A server fault names its request in the body, in the header and in its
+/// log lines alike, so the reference a person reads off the error finds
+/// them (GEL-216). A refusal (4xx) has the header only.
+#[tokio::test]
+async fn a_server_fault_names_its_request_in_body_header_and_log() {
+    let log = LogBuffer::default();
+    let _logging = tracing::subscriber::set_default(gelabber_api::telemetry::subscriber(
+        tracing_subscriber::EnvFilter::new("info"),
+        log.clone(),
+    ));
+    // No database: looking up the session cookie fails.
+    let (unreachable, _bound) = closed_port();
+    let mut state = AppState::from_config(&config(unreachable, unreachable, 300)).unwrap();
+    state.workers = Workers::none();
+    let app = app(state);
+    let cookie = format!("gelabber_session={}", "a".repeat(64));
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/me")
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let id = request_id(&response);
+    let bytes = to_bytes(response.into_body(), 1 << 16).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["error"], "internal");
+    assert_eq!(body["request_id"], id.as_str(), "{body}");
+
+    let lines = log.lines_with(&id);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["message"] == "request failed" && line["request_id"] == id.as_str()),
+        "no error line with {id}: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["span"]["request_id"] == id.as_str() && line["status"] == 500),
+        "no access line with {id}: {lines:?}"
+    );
+
+    let refused = app
+        .oneshot(Request::get("/api/me").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    request_id(&refused);
+    let bytes = to_bytes(refused.into_body(), 1 << 16).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(body.get("request_id").is_none(), "{body}");
+}

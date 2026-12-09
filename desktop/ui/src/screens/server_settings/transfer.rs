@@ -84,7 +84,11 @@ impl Dialog {
                 ui.add_space(20.0);
                 if let Some(message) = &self.errors.form {
                     let theme = Theme::of(ui.ctx());
-                    ui.add(FormError::new(message).on(theme.c.elevated));
+                    ui.add(
+                        FormError::new(message)
+                            .on(theme.c.elevated)
+                            .reference(self.errors.reference.as_deref()),
+                    );
                     ui.add_space(20.0);
                 }
                 let mut out = (false, false);

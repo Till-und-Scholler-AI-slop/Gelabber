@@ -98,7 +98,7 @@ describe("profile card rules (mirror of backend/api/src/auth/validate.rs)", () =
       banner_color: "blau",
     });
     expect(codes).toEqual({ bio: "too_long", banner_color: "invalid" });
-    expect(fieldMessage("bio", "too_long")).toBe("Über mich ist zu lang.");
+    expect(fieldMessage("bio", "too_long")).toBe("Über mich: zu lang.");
     expect(fieldMessage("banner_color", "invalid")).toContain("#rrggbb");
     expect(fieldMessage("banner_url", "stale")).toContain("Lade die Seite neu");
   });

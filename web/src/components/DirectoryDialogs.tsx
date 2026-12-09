@@ -102,7 +102,7 @@ function RequestJoinForm({
         }}
         error={errors.fields.message}
       />
-      <FormError message={errors.form} />
+      <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
         <SubmitButton
@@ -252,7 +252,7 @@ function ReportListingForm({
           className="resize-y"
         />
       </FormField>
-      <FormError message={errors.form} />
+      <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
         <SubmitButton

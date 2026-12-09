@@ -3,15 +3,22 @@ import { useCallback, useState, type RefObject } from "react";
 import { ApiError } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
-import { apiErrorMessage, errorMessage, fieldMessages } from "./rules.ts";
+import {
+  apiErrorMessage,
+  errorMessage,
+  fieldMessages,
+  shownReference,
+} from "./rules.ts";
 import { useCooldown } from "./useCooldown.ts";
 
 export type FormErrors = {
   form: string | null;
   fields: Record<string, string>;
+  /** The reference `form` names, for its copy button (GEL-216). */
+  reference: string | null;
 };
 
-const EMPTY: FormErrors = { form: null, fields: {} };
+const EMPTY: FormErrors = { form: null, fields: {}, reference: null };
 
 /**
  * The one announced line for a set of field errors. A single error needs
@@ -52,13 +59,13 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
       if (!(field in current.fields) && current.form === null) return current;
       const fields = { ...current.fields };
       delete fields[field];
-      return { form: null, fields };
+      return { form: null, fields, reference: null };
     });
   }, []);
 
   const setFields = useCallback(
     (fields: Record<string, string>) => {
-      setErrors({ form: fieldSummary(fields), fields });
+      setErrors({ form: fieldSummary(fields), fields, reference: null });
       focusInvalid();
     },
     [focusInvalid],
@@ -73,16 +80,16 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
           setErrors({
             form: translate(auth, "form.rateLimited", { count: seconds }),
             fields: {},
+            reference: null,
           });
           return;
         }
         const fields = fieldMessages(error.fields);
         const hasFieldErrors = Object.keys(fields).length > 0;
         setErrors({
-          form: hasFieldErrors
-            ? fieldSummary(fields)
-            : apiErrorMessage(error),
+          form: hasFieldErrors ? fieldSummary(fields) : apiErrorMessage(error),
           fields,
+          reference: hasFieldErrors ? null : shownReference(error),
         });
         if (hasFieldErrors) focusInvalid();
         return;
@@ -90,7 +97,11 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
       }
-      setErrors({ form: errorMessage("internal"), fields: {} });
+      setErrors({
+        form: errorMessage("internal"),
+        fields: {},
+        reference: null,
+      });
     },
     [focusInvalid, startCooldown],
   );

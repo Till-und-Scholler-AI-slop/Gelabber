@@ -2,9 +2,10 @@
 
 use egui::{Color32, Rect, Response, Sense, Ui, Vec2, Widget, pos2};
 
+use super::Button;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner, over};
+use crate::theme::{Theme, control, corner, over, space};
 
 /// The form-level error box: a 3px danger bar on the left, danger-bg 18%.
 #[must_use]
@@ -13,11 +14,26 @@ pub struct FormError<'a> {
     /// The surface it sits on, for the 18% tint (panel in auth cards,
     /// elevated in modals, bg on pages).
     on: Option<Color32>,
+    /// A server fault's reference, which the message names: a button under
+    /// it copies the reference (GEL-216).
+    reference: Option<&'a str>,
 }
+
+/// How long the copy button says "Kopiert" (`useCopied`).
+const COPIED_FOR: f64 = 2.0;
 
 impl<'a> FormError<'a> {
     pub fn new(message: &'a str) -> Self {
-        Self { message, on: None }
+        Self {
+            message,
+            on: None,
+            reference: None,
+        }
+    }
+
+    pub fn reference(mut self, reference: Option<&'a str>) -> Self {
+        self.reference = reference;
+        self
     }
 
     pub fn on(mut self, surface: Color32) -> Self {
@@ -33,7 +49,14 @@ impl Widget for FormError<'_> {
         let width = ui.available_width();
         // padding 10px 12px, plus the 3px left border.
         let block = Block::wrapped(ui, self.message, text::BODY, c.danger, width - 3.0 - 24.0);
-        let height = 20.0 + super::field::layout_unit(block.height());
+        let text_h = super::field::layout_unit(block.height());
+        // `.ui-form-error__copy`: a small ghost button 8px under the text.
+        let copy_h = if self.reference.is_some() {
+            space::S2 + control::SM
+        } else {
+            0.0
+        };
+        let height = 20.0 + text_h + copy_h;
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
         // role="alert": screen readers (and tests) read the message.
         super::announce(&response, egui::Role::Alert, self.message);
@@ -55,7 +78,43 @@ impl Widget for FormError<'_> {
                 .rect_filled(box_rect, corner(theme.radius.sm), c.danger);
             block.paint(painter, pos2(rect.left() + 15.0, rect.top() + 10.0));
         }
+        if let Some(reference) = self.reference {
+            copy_button(
+                ui,
+                reference,
+                pos2(rect.left() + 15.0, rect.top() + 10.0 + text_h + space::S2),
+            );
+        }
         response
+    }
+}
+
+/// The reference's copy button: "Referenz kopieren", for a moment
+/// "Kopiert" once it is on the clipboard; both take the same room.
+fn copy_button(ui: &mut Ui, reference: &str, at: egui::Pos2) {
+    let id = egui::Id::unique(("gelabber-form-error-copied", reference));
+    let now = ui.input(|i| i.time);
+    let until = ui.ctx().data(|d| d.get_temp::<f64>(id)).unwrap_or(0.0);
+    let copied = now < until;
+    let (label, icon) = if copied {
+        (gelabber_i18n::common::copied(), Icon::Check)
+    } else {
+        (gelabber_i18n::auth::error_copy_reference(), Icon::Copy)
+    };
+    let button = |label| Button::new(label).ghost().small().icon(icon);
+    let w = button(gelabber_i18n::auth::error_copy_reference())
+        .natural_width(ui)
+        .max(button(gelabber_i18n::common::copied()).natural_width(ui));
+    let rect = Rect::from_min_size(at, Vec2::new(w, control::SM));
+    if ui.put(rect, button(label).width(w)).clicked()
+        && crate::screens::chat::clipboard::copy(ui.ctx(), reference)
+    {
+        ui.ctx().data_mut(|d| d.insert_temp(id, now + COPIED_FOR));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(COPIED_FOR));
+    } else if copied {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
     }
 }
 
@@ -170,4 +229,42 @@ pub fn load_error(ui: &mut Ui, message: &str, pending: bool) -> bool {
 /// A small button's width for `label` (padding 12px, a 1px border).
 fn button_width(ui: &Ui, label: &str) -> f32 {
     Block::single(ui, label, text::UI, Color32::WHITE).width() + 26.0
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::kittest::Queryable as _;
+
+    use super::*;
+
+    thread_local! {
+        static COPIED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// FormError.browser.test.tsx (GEL-216): a server fault's reference
+    /// can be copied from the form line; the alert reads only the message;
+    /// without a reference there is no button.
+    #[test]
+    fn a_form_line_copies_its_reference() {
+        let message = "Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815";
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(480.0, 300.0))
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::screens::chat::clipboard::set_copier(ui.ctx(), |_, text| {
+                    COPIED.with(|c| c.borrow_mut().push(text.to_owned()));
+                    true
+                });
+                ui.add(FormError::new(message).reference(Some("9f2c41d07ab3e815")));
+                ui.add(FormError::new("Name: zu lang.").reference(None));
+            });
+        harness.run_steps(2);
+        assert_eq!(harness.query_all_by_label("Referenz kopieren").count(), 1);
+        assert!(harness.query_by_label(message).is_some());
+        assert!(harness.query_by_label("Name: zu lang.").is_some());
+        harness.get_by_label("Referenz kopieren").click();
+        harness.run_steps(2);
+        assert_eq!(COPIED.with(|c| c.borrow().clone()), ["9f2c41d07ab3e815"]);
+        assert!(harness.query_by_label("Kopiert").is_some());
+    }
 }

@@ -10,7 +10,7 @@ use super::{
     result_with_strong, seconds_left, submit_after, wide_button,
 };
 use crate::app::AppCtx;
-use crate::rules::{Failure, FormErrors, error_message, field_message, validate_email};
+use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
 use crate::task::{Pending, poll};
 use crate::theme::space;
 use crate::widgets::field::field_id;
@@ -118,7 +118,10 @@ fn sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
             Err(error) => {
                 let failure = Failure::from_api(&error);
-                s.status = Some((error_message(&failure.code).into(), StatusTone::Error));
+                s.status = Some((
+                    failure_message(&failure, chrono::Utc::now()),
+                    StatusTone::Error,
+                ));
             }
         }
     }

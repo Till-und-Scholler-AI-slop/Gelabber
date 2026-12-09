@@ -11,7 +11,7 @@ use super::{
     oidc, oidc_error_line, seconds_left, submit_after,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
-use crate::rules::{Failure, FormErrors, error_message, field_message, validate_email};
+use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, space};
@@ -218,7 +218,10 @@ fn confirmation_help(ui: &mut Ui, app: &mut AppCtx, s: &mut State, reason: HelpR
                 if let Some(wait) = failure.retry_after.filter(|w| *w > 0.0) {
                     s.help.until = Some(ui.input(|i| i.time) + wait.ceil());
                 }
-                (error_message(&failure.code).to_owned(), StatusTone::Error)
+                (
+                    failure_message(&failure, chrono::Utc::now()),
+                    StatusTone::Error,
+                )
             }
         });
     }

@@ -306,7 +306,10 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
         </p>
       </div>
       <SentAlong context={context} />
-      <FormError message={errors.form ?? otherError ?? null} />
+      <FormError
+        message={errors.form ?? otherError ?? null}
+        reference={errors.form ? errors.reference : null}
+      />
       <div className="feedback-form__actions">
         <GhostButton onClick={closeFeedbackDialog}>{tc("cancel")}</GhostButton>
         <SubmitButton

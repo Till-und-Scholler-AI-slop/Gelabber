@@ -35,6 +35,10 @@ pub enum ApiError {
         /// Seconds to wait before trying again (`retry_after` of a 429,
         /// else its `Retry-After` header).
         retry_after: Option<f64>,
+        /// The failed request's id (`request_id`, GEL-216); servers before
+        /// v0.17 send none. Boxed, so that `ApiError` stays small enough
+        /// to return.
+        request_id: Option<Box<str>>,
     },
     #[error("{}", texts::error_decode(.0))]
     Decode(String),
@@ -56,6 +60,17 @@ impl ApiError {
             Self::Api { .. } | Self::Decode(_) => "internal",
             Self::Transport(detail) if detail.starts_with(TIMEOUT_PREFIX) => "timeout",
             Self::Transport(_) => "network",
+        }
+    }
+
+    /// The reference of a server fault (`ApiError.reference`): the failed
+    /// request's id, on a 5xx only.
+    pub fn reference(&self) -> Option<&str> {
+        match self {
+            Self::Api {
+                status, request_id, ..
+            } if *status >= 500 => request_id.as_deref().filter(|id| !id.is_empty()),
+            _ => None,
         }
     }
 
@@ -764,6 +779,7 @@ impl Http {
                 message: texts::error_upload_failed().into(),
                 fields: serde_json::Value::Null,
                 retry_after: None,
+                request_id: None,
             })
         }
     }
@@ -1088,6 +1104,10 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
             .get("fields")
             .cloned()
             .unwrap_or(serde_json::Value::Null),
+        request_id: value
+            .get("request_id")
+            .and_then(|v| v.as_str())
+            .map(Box::from),
     }
 }
 
@@ -1181,6 +1201,7 @@ mod tests {
             message: String::new(),
             fields: serde_json::json!({"email": "invalid"}),
             retry_after: None,
+            request_id: None,
         };
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
@@ -1230,6 +1251,34 @@ mod tests {
         );
         assert_eq!(header_only.retry_after(), Some(3.0));
         assert_eq!(ApiError::Transport("x".into()).retry_after(), None);
+    }
+
+    /// A server fault names its request (GEL-216); a refusal and an answer
+    /// from a server before v0.17 have no reference.
+    #[test]
+    fn a_server_fault_carries_its_reference() {
+        let fault = envelope(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            br#"{"error":"internal","message":"x","request_id":"0123456789abcdef"}"#,
+            None,
+        );
+        assert_eq!(fault.code(), "internal");
+        assert_eq!(fault.reference(), Some("0123456789abcdef"));
+        let refused = envelope(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            br#"{"error":"validation_failed","fields":{"content":"too_long"},"request_id":"0123456789abcdef"}"#,
+            None,
+        );
+        assert_eq!(refused.reference(), None);
+        assert_eq!(refused.field("content"), Some("too_long"));
+        let older = envelope(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            br#"{"error":"internal","message":"x"}"#,
+            None,
+        );
+        assert_eq!(older.code(), "internal");
+        assert_eq!(older.reference(), None);
+        assert_eq!(ApiError::Transport("x".into()).reference(), None);
     }
 
     /// Serves each connection with `answer(request head)`; what came in is
@@ -1502,6 +1551,7 @@ mod tests {
             message: String::new(),
             fields: serde_json::Value::Null,
             retry_after: None,
+            request_id: None,
         };
         for code in [
             "oidc_unavailable",
@@ -1530,6 +1580,7 @@ mod tests {
             message: String::new(),
             fields: serde_json::Value::Null,
             retry_after: None,
+            request_id: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for (code, text) in [
@@ -1679,6 +1730,7 @@ mod tests {
             message: String::new(),
             fields: serde_json::Value::Null,
             retry_after: None,
+            request_id: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         assert_eq!(api("owns_servers").code(), "owns_servers");
