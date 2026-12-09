@@ -1,0 +1,12 @@
+{
+  "family": "JetBrains Mono",
+  "weight": "400-700 (variable)",
+  "licence": "SIL Open Font License 1.1",
+  "licenceFile": "web/public/jetbrains-mono-license.txt",
+  "source": "https://github.com/JetBrains/JetBrainsMono",
+  "files": [
+    "jetbrains-mono-latin.woff2",
+    "jetbrains-mono-latin-ext.woff2"
+  ],
+  "purpose": "Terminal UI, copy, navigation, and code blocks on the self-hosted public Gelabber website (GEL-535), selected via impeccable font-match."
+}

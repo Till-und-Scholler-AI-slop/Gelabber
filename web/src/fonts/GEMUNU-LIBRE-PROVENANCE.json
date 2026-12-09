@@ -1,0 +1,12 @@
+{
+  "family": "Gemunu Libre",
+  "weight": "700",
+  "licence": "SIL Open Font License 1.1",
+  "licenceFile": "web/public/gemunu-libre-license.txt",
+  "source": "https://fonts.google.com/specimen/Gemunu+Libre",
+  "files": [
+    "gemunu-libre-700-latin.woff2",
+    "gemunu-libre-700-latin-ext.woff2"
+  ],
+  "purpose": "Display wordmark and headings on the self-hosted public Gelabber website (GEL-535), selected via impeccable font-match."
+}

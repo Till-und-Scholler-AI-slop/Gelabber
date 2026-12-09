@@ -1,54 +1,112 @@
 import { defineCatalog } from "../catalog.ts";
 
 // The public pages an instance can publish (src/public): the landing page,
-// the legal pages and the feedback form. They are static HTML built at build time in both
-// languages, so every text here ends up in a file, never in the app.
+// the legal pages and the feedback form. Built at build time in both
+// languages, so every text here ends up in a static file, never in the app.
 // `public` is reserved in strict code, so the binding has another name and
 // the export carries the file's.
 const publicPages = defineCatalog(
   "public",
   {
     "meta.landingTitle":
-      "Gelabber: Voice, Chat und Live-Bildschirme für deine Gruppe",
-    "meta.pageTitle": "{page} – Gelabber",
+      "Gelabber: Voice, Chat und mehrere Live-Streams für deine Gaming-Runde",
+    "meta.pageTitle": "{page} | Gelabber",
     "meta.legalDescription": "{page} dieser Gelabber-Instanz.",
 
+    "theme.label": "Farbschema",
+    "theme.system": "System",
+    "theme.light": "Hell",
+    "theme.dark": "Dunkel",
+    "theme.toggleToLight": "Zu hellem Design wechseln",
+    "theme.toggleToDark": "Zu dunklem Design wechseln",
+
     "landing.nav.label": "Hauptnavigation",
-    "landing.nav.selfHost": "Selbst hosten",
-    "landing.nav.source": "Quellcode",
+    "landing.nav.live": "01_LIVE",
+    "landing.nav.private": "02_PRIVAT",
+    "landing.nav.selfHost": "03_DOCKER",
+    "landing.nav.download": "04_DESKTOP",
+    "landing.nav.source": "05_QUELLCODE",
+    "landing.nav.sourcePlain": "Quellcode",
     "landing.nav.signIn": "Anmelden",
     "landing.cta.invite": "Einladung anfragen",
+    "landing.cta.desktopShort": "Desktop-App: Win · Linux · Arch",
+    "landing.cta.selfHost": "Selbst hosten",
     "landing.invite.subject": "Einladung für Gelabber",
-    // A non-breaking hyphen (U+2011): the heading does not break after "Live-".
-    "landing.hero.title": "Voice, Chat und Live‑Bildschirme für deine Gruppe.",
+    "landing.skipToContent": "Zum Inhalt springen",
+
     "landing.hero.lead":
-      "Wer live geht, zeigt allen im Sprachkanal einen Bildschirm oder ein Fenster. Mehrere können gleichzeitig live sein, und du wählst, wessen Bild du schaust.",
-    "landing.hero.note":
-      "Die gehostete Instanz ist eine kostenlose Beta, nur mit Einladung. Auf Deutsch und Englisch.",
-    "landing.desktop.text":
-      "Neben dem Browser gibt es eine Desktop-App für Windows und Linux, mit Push-to-Talk auch hinter anderen Programmen.",
-    "landing.desktop.link": "Desktop-App einrichten",
+      "Sprachkanäle, Chat und mehrere Live-Bildschirme gleichzeitig für deine Gaming-Runde, unter MIT-Lizenz.",
+    "landing.hero.betaTitle": "[OFFENE BETA AUF EINLADUNG]",
+    "landing.hero.betaBody":
+      "Aktiv in Entwicklung. Funktionen ändern sich noch und manches kann haken. Dein Feedback hilft direkt weiter.",
+    "landing.hero.betaFeedback": "Feedback geben",
+    "landing.hero.betaIssues": "GitHub Issues",
+
+    "landing.room.name": "Sofa",
+    "landing.room.server": "Wohnzimmer",
+    "landing.room.summary": "4 im Kanal · 3 live",
+    "landing.room.previewLabel": "App-Vorschau",
+    "landing.room.viewLabel": "Ansicht im Sprachkanal",
+    "landing.room.grid": "Raster",
+    "landing.room.focus": "Fokus",
+    "landing.room.liveBadge": "LIVE",
+    "landing.room.connected": "Verbunden",
+    "landing.room.noise": "lokale Rauschunterdrückung aktiv",
+    "landing.room.streamMiraAlt":
+      "Live-Stream von Mira: Koop-Action-RPG im Dungeon, wie im Sprachkanal geteilt.",
+    "landing.room.streamJonasAlt":
+      "Live-Stream von Jonas: nächtliches Straßenrennen, wie im Sprachkanal geteilt.",
+    "landing.room.streamLenaAlt":
+      "Live-Stream von Lena: Voxel-Aufbauspiel im Dorf, wie im Sprachkanal geteilt.",
+
     "landing.screenshotAlt":
       "Gelabber im Browser: ein Server mit seinen Kanälen und dem Chat, während jemand im Sprachkanal live ist.",
-    // The tag on a monitor whose screen is live, as in the app.
-    "landing.monitors.live": "Live",
-    "landing.features.lives.title": "Mehrere Lives gleichzeitig",
-    "landing.features.lives.body":
-      "Jede Person, die live geht, bekommt ein eigenes Bild. Schau eins groß, alle nebeneinander oder eins über das ganze Fenster.",
-    "landing.features.open.title": "Open Source",
-    "landing.features.open.body":
-      "Gelabber steht unter der MIT-Lizenz. Die Instanz, die wir betreiben, läuft mit demselben Code, den du selbst betreiben kannst.",
-    "landing.features.private.title": "Privat von Anfang an",
-    "landing.features.private.body":
-      "Einer Community trittst du über einen Einladungslink bei. Nichts davon ist öffentlich, solange ihr Inhaber es nicht so entscheidet.",
-    "landing.selfHost.title": "Auf deinem eigenen Server",
+
+    "landing.lives.title": "Alle teilen gleichzeitig.",
+    "landing.lives.body":
+      "Wer im Sprachkanal live geht, zeigt allen einen Bildschirm oder ein Fenster. Mehrere Streams laufen parallel, und du wechselst jederzeit zwischen Raster, Fokus und Vollbild.",
+    "landing.lives.detail":
+      "Eigener mediasoup-SFU und lokale Rauschunterdrückung im Client. Kein Audio verlässt deinen Server zur Verarbeitung.",
+
+    "landing.private.title": "Privat ab dem ersten Raum.",
+    "landing.private.body":
+      "Einer Community trittst du nur über einen Einladungslink bei. Nichts ist öffentlich sichtbar, solange der Inhaber es nicht freigibt.",
+    "landing.private.specAccessKey": "ZUGANG",
+    "landing.private.specAccessVal": "Einladungslink, privat ab Raum 1",
+    "landing.private.specMediaKey": "MEDIEN",
+    "landing.private.specMediaVal": "eigener mediasoup-SFU, mehrere Streams parallel",
+    "landing.private.specAudioKey": "AUDIO",
+    "landing.private.specAudioVal": "lokale Rauschunterdrückung im Client",
+
+    "landing.open.title": "Open Source unter MIT-Lizenz",
+    "landing.open.body":
+      "Die gehostete Instanz läuft mit demselben Quellcode, den du auf eigener Hardware startest. Kein gesonderter Fork, keine versteckten Schranken.",
+
+    "landing.selfHost.title": "Auf deinem eigenen Server.",
     "landing.selfHost.body":
-      "Drei Befehle starten Gelabber mit Docker Compose, sobald die Passwörter in .env gesetzt sind. Die Betriebsanleitung behandelt TLS, TURN, Backups und Updates.",
+      "Drei Befehle starten Gelabber mit Docker Compose, sobald die Passwörter in .env stehen. Die Betriebsanleitung erklärt TLS, TURN, Backups und Updates.",
     "landing.selfHost.guide": "Betriebsanleitung lesen",
-    "landing.managed.title": "Oder eine eigene Instanz, von uns betrieben",
+    "landing.selfHost.copy": "Kopieren",
+    "landing.selfHost.copied": "Kopiert",
+
+    "landing.download.title": "Im Browser oder als Desktop-App.",
+    "landing.download.body":
+      "Native App für Linux und Windows mit globalem Push-to-Talk und eigenem Updater. Auf dem Smartphone läuft Gelabber direkt als Web-App.",
+    "landing.download.cta": "Desktop-App herunterladen",
+    "landing.download.platforms":
+      "Windows (Setup .exe), Linux (.tar.gz) und Arch Linux (pacman) über GitHub Releases.",
+    "landing.desktop.link": "Desktop-App einrichten",
+    "landing.download.beta":
+      "Beta-Hinweis zu Download und Anmeldung: Gelabber ist aktiv in Entwicklung. Funktionen ändern sich noch und vereinzelt kann etwas haken. Probleme meldest du jederzeit über Feedback oder GitHub.",
+
+    "landing.join.title": "Mitmachen oder betreiben lassen",
+    "landing.join.body":
+      "Die gehostete Instanz ist kostenlos und in der Einladungs-Beta auf Deutsch und Englisch. Melde dich mit bestehendem Konto an oder frag einen Zugang für deine Gaming-Runde an.",
+    "landing.managed.title": "Eigene Instanz, von uns betrieben",
     "landing.managed.body":
-      "Deine eigene Adresse und deine eigenen Daten, ohne dich um einen Server zu kümmern. Erzähl uns von deiner Gruppe, und wir melden uns.",
+      "Eigene Adresse und eigene Daten, ohne Serverpflege. Erzähl uns kurz von deiner Gruppe, und wir melden uns.",
     "landing.managed.write": "Schreib an {email}",
+
     "landing.footer.label": "Rechtliches und Sprache",
     "landing.footer.licence": "Gelabber · MIT-Lizenz",
 
@@ -76,6 +134,8 @@ const publicPages = defineCatalog(
       "Eine Idee, ein Problem oder Lob an die Betreiber dieser Gelabber-Instanz.",
     "feedback.link": "Feedback",
     "feedback.title": "Feedback zu Gelabber",
+    "feedback.betaNote":
+      "Gelabber ist in der Beta: sag uns direkt, wenn etwas hakt, fehlt oder gut läuft.",
     "feedback.lead":
       "Kein Konto, aber etwas zu sagen? Schreib den Betreibern dieser Instanz eine Idee, ein Problem oder Lob. Wir schicken dir einen Bestätigungslink; erst damit kommt dein Feedback an.",
     "feedback.kind.legend": "Worum geht es?",
@@ -105,44 +165,104 @@ const publicPages = defineCatalog(
   },
   {
     "meta.landingTitle":
-      "Gelabber: voice, chat and live screens for your group",
-    "meta.pageTitle": "{page} – Gelabber",
+      "Gelabber: voice, chat and multiple live screens for your gaming group",
+    "meta.pageTitle": "{page} | Gelabber",
     "meta.legalDescription": "{page} of this Gelabber instance.",
 
+    "theme.label": "Colour scheme",
+    "theme.system": "System",
+    "theme.light": "Light",
+    "theme.dark": "Dark",
+    "theme.toggleToLight": "Switch to light appearance",
+    "theme.toggleToDark": "Switch to dark appearance",
+
     "landing.nav.label": "Main navigation",
-    "landing.nav.selfHost": "Host it yourself",
-    "landing.nav.source": "Source code",
+    "landing.nav.live": "01_LIVE",
+    "landing.nav.private": "02_PRIVATE",
+    "landing.nav.selfHost": "03_DOCKER",
+    "landing.nav.download": "04_DESKTOP",
+    "landing.nav.source": "05_SOURCE",
+    "landing.nav.sourcePlain": "Source code",
     "landing.nav.signIn": "Sign in",
     "landing.cta.invite": "Request an invite",
+    "landing.cta.desktopShort": "Desktop app: Win · Linux · Arch",
+    "landing.cta.selfHost": "Host it yourself",
     "landing.invite.subject": "Gelabber invite",
-    "landing.hero.title": "Voice, chat and live screens for your group.",
+    "landing.skipToContent": "Skip to content",
+
     "landing.hero.lead":
-      "Whoever goes live shows everyone in the voice channel a screen or a window. Several people can be live at the same time, and you choose whose picture you watch.",
-    "landing.hero.note":
-      "The hosted instance is in a free, invitation-only beta. In German and English.",
-    "landing.desktop.text":
-      "Besides the browser, there is a desktop app for Windows and Linux, with push to talk that works behind other programs.",
-    "landing.desktop.link": "Set up the desktop app",
+      "Voice rooms, chat and several live screens at once for your gaming group, under the MIT licence.",
+    "landing.hero.betaTitle": "[INVITATION-ONLY OPEN BETA]",
+    "landing.hero.betaBody":
+      "Under active development. Features still change and rough edges happen. Your feedback shapes what comes next.",
+    "landing.hero.betaFeedback": "Send feedback",
+    "landing.hero.betaIssues": "GitHub Issues",
+
+    "landing.room.name": "Sofa",
+    "landing.room.server": "Living Room",
+    "landing.room.summary": "4 in the channel · 3 live",
+    "landing.room.previewLabel": "App preview",
+    "landing.room.viewLabel": "Voice channel layout",
+    "landing.room.grid": "Grid",
+    "landing.room.focus": "Focus",
+    "landing.room.liveBadge": "LIVE",
+    "landing.room.connected": "Connected",
+    "landing.room.noise": "local noise suppression active",
+    "landing.room.streamMiraAlt":
+      "Mira's live stream: co-op action RPG dungeon gameplay shared in the voice channel.",
+    "landing.room.streamJonasAlt":
+      "Jonas's live stream: midnight neon street racing gameplay shared in the voice channel.",
+    "landing.room.streamLenaAlt":
+      "Lena's live stream: voxel sandbox village building gameplay shared in the voice channel.",
+
     "landing.screenshotAlt":
       "Gelabber in the browser: a server with its channels and chat while someone is live in a voice channel.",
-    "landing.monitors.live": "Live",
-    "landing.features.lives.title": "Several Lives at once",
-    "landing.features.lives.body":
-      "Each person who goes live gets a picture of their own. Watch one large, all of them side by side, or one across the whole window.",
-    "landing.features.open.title": "Open source",
-    "landing.features.open.body":
-      "Gelabber is published under the MIT licence. The instance we host runs the same code you can run yourself.",
-    "landing.features.private.title": "Private by default",
-    "landing.features.private.body":
-      "A community is joined through an invite link. Nothing about it is public unless its owner decides so.",
-    "landing.selfHost.title": "Run it on your own server",
+
+    "landing.lives.title": "Everyone shares at once.",
+    "landing.lives.body":
+      "Whoever goes live in a voice room shares a screen or a window with everyone. Several streams run side by side, and you switch between grid, focus and full window.",
+    "landing.lives.detail":
+      "Self-hosted mediasoup SFU with local noise suppression in the client. No audio leaves your server for processing.",
+
+    "landing.private.title": "Private from the first room.",
+    "landing.private.body":
+      "Members only join a community through an invite link. Nothing is publicly listed unless the owner decides to turn discovery on.",
+    "landing.private.specAccessKey": "ACCESS",
+    "landing.private.specAccessVal": "Invite link, private from room 1",
+    "landing.private.specMediaKey": "MEDIA",
+    "landing.private.specMediaVal": "Self-hosted mediasoup SFU, parallel streams",
+    "landing.private.specAudioKey": "AUDIO",
+    "landing.private.specAudioVal": "Local noise suppression in the client",
+
+    "landing.open.title": "Open source under the MIT licence",
+    "landing.open.body":
+      "The hosted instance runs the exact same source code you can deploy on your own hardware. No separate fork and no hidden paywalls.",
+
+    "landing.selfHost.title": "On your own server.",
     "landing.selfHost.body":
       "Three commands start Gelabber with Docker Compose once the passwords in .env are set. The operator guide covers TLS, TURN, backups and updates.",
     "landing.selfHost.guide": "Read the operator guide",
-    "landing.managed.title": "Or get an instance of your own, run by us",
+    "landing.selfHost.copy": "Copy",
+    "landing.selfHost.copied": "Copied",
+
+    "landing.download.title": "In the browser or on desktop.",
+    "landing.download.body":
+      "Native app for Linux and Windows with global push-to-talk and its own updater. On phones, Gelabber runs directly as a web app.",
+    "landing.download.cta": "Download desktop app",
+    "landing.download.platforms":
+      "Windows (setup .exe), Linux (.tar.gz) and Arch Linux (pacman) via GitHub Releases.",
+    "landing.desktop.link": "Set up the desktop app",
+    "landing.download.beta":
+      "Beta notice for downloads and sign-up: Gelabber is under active development. Features still change and rough edges happen. Report problems any time via Feedback or GitHub.",
+
+    "landing.join.title": "Join the beta or let us host it",
+    "landing.join.body":
+      "The hosted instance is free during the invitation-only beta, in German and English. Sign in with an existing account or ask for access for your gaming group.",
+    "landing.managed.title": "A dedicated instance, run by us",
     "landing.managed.body":
       "Your own address and your own data, without looking after a server. Tell us about your group and we will get back to you.",
     "landing.managed.write": "Write to {email}",
+
     "landing.footer.label": "Legal and language",
     "landing.footer.licence": "Gelabber · MIT licence",
 
@@ -168,6 +288,8 @@ const publicPages = defineCatalog(
       "An idea, a problem or praise for the operators of this Gelabber instance.",
     "feedback.link": "Feedback",
     "feedback.title": "Feedback on Gelabber",
+    "feedback.betaNote":
+      "Gelabber is in beta: let us know directly when something breaks, feels off or works well.",
     "feedback.lead":
       "No account, but something to say? Send the operators of this instance an idea, a problem or praise. We'll send you a confirmation link; your feedback only arrives once you open it.",
     "feedback.kind.legend": "What is it about?",

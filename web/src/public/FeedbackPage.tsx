@@ -1,8 +1,7 @@
 // The public feedback form (#542) and the four pages the API's answer leads
-// to: sent, thanks, expired and error. Static HTML without script like the
-// other public pages; the form posts to /api/public/feedback, which answers
-// with a 303 to one of the four. The container publishes them only with the
-// landing page, account mail and operators (PAGE_FEEDBACK).
+// to: sent, thanks, expired and error. Static HTML without script; the form
+// posts to /api/public/feedback, which answers with a 303 to one of the four.
+// Published only with the landing page, account mail and operators.
 
 import { richPieces, translateIn } from "../i18n/catalog.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
@@ -59,17 +58,19 @@ function Form({ locale }: { locale: Locale }) {
       <input type="hidden" name="lang" value={locale} />
       <fieldset className="feedback-kinds">
         <legend>{text("feedback.kind.legend")}</legend>
-        {KINDS.map((kind) => (
-          <label key={kind}>
-            <input
-              type="radio"
-              name="kind"
-              value={kind}
-              defaultChecked={kind === "idea"}
-            />{" "}
-            {text(`feedback.kind.${kind}`)}
-          </label>
-        ))}
+        <div className="feedback-kinds__group">
+          {KINDS.map((kind) => (
+            <label key={kind}>
+              <input
+                type="radio"
+                name="kind"
+                value={kind}
+                defaultChecked={kind === "idea"}
+              />
+              <span>{text(`feedback.kind.${kind}`)}</span>
+            </label>
+          ))}
+        </div>
       </fieldset>
       <div className="feedback-field">
         <label htmlFor="feedback-text">{text("feedback.text.label")}</label>
@@ -164,6 +165,7 @@ export function FeedbackPage({
       title={text("meta.feedbackTitle")}
       description={text("meta.feedbackDescription")}
       stylesheet={stylesheet}
+      bodyClass="doc-page"
       paths={{ de: feedbackUrl("de", state), en: feedbackUrl("en", state) }}
       noindex
     >
@@ -177,6 +179,9 @@ export function FeedbackPage({
         {state === "form" ? (
           <>
             <h1>{text("feedback.title")}</h1>
+            <p className="beta-note beta-note--doc">
+              {text("feedback.betaNote")}
+            </p>
             <p className="feedback-lead">{text("feedback.lead")}</p>
             <Form locale={locale} />
           </>

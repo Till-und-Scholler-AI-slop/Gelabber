@@ -118,6 +118,8 @@ const publicPagesScript = fileURLToPath(
 const PUBLIC_ROOT = "root /usr/share/nginx/public-pages";
 const PAGE_CSP =
   "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const LANDING_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const unquote = (word) => word.replace(/^"(.*)"$/, "$1");
 
@@ -289,6 +291,8 @@ describe("production nginx config", () => {
     const toShell = [
       "/",
       FRONT_MAP,
+      "= /de/",
+      "= /en/",
       "^~ /de/",
       "^~ /en/",
       "^~ /de/feedback",
@@ -359,6 +363,8 @@ describe("production nginx config", () => {
         "/images/",
         "/",
         "= /",
+        "= /de/",
+        "= /en/",
         "^~ /de/",
         "^~ /en/",
         "^~ /de/feedback",
@@ -438,6 +444,8 @@ describe("production nginx config", () => {
       if (
         [
           "= /index.html",
+          "= /de/",
+          "= /en/",
           "^~ /de/",
           "^~ /en/",
           "^~ /de/feedback",
@@ -702,7 +710,25 @@ describe("public pages in the nginx config (#522)", () => {
     );
   });
 
-  it("sends the public pages with no-cache, Vary and a policy that allows no script", () => {
+  it("allows only self-hosted module scripts on /de/ and /en/, and no scripts on legal pages", () => {
+    for (const name of ["= /de/", "= /en/"]) {
+      expect(ownDirectives(name), name).toEqual([
+        PUBLIC_ROOT,
+        NO_CACHE,
+        'add_header Vary "Accept-Language, Cookie" always',
+        `add_header Content-Security-Policy "${LANDING_CSP}" always`,
+        "try_files ${uri}index.html /index.html",
+      ]);
+      const policy = policyOf(
+        location(name).find((line) => line.startsWith(CSP)),
+      );
+      expect(policy.get("default-src"), name).toEqual(["'none'"]);
+      expect(policy.get("script-src"), name).toEqual(["'self'"]);
+      for (const [directive, sources] of policy)
+        expect(sources, directive).not.toEqual(
+          expect.arrayContaining(["'unsafe-inline'"]),
+        );
+    }
     for (const name of ["^~ /de/", "^~ /en/"]) {
       // The security headers are checked for every location above.
       expect(ownDirectives(name), name).toEqual([
@@ -740,6 +766,7 @@ describe("public pages in the nginx config (#522)", () => {
       );
       expect(formAction(name), name).toEqual(["'self'"]);
       expect(formAction(`^~ /${lang}/`), lang).toEqual(["'none'"]);
+      expect(formAction(`= /${lang}/`), lang).toEqual(["'none'"]);
       const written = [
         `${lang}/feedback.html`,
         `${lang}/feedback/${lang === "de" ? "gesendet" : "sent"}.html`,
@@ -763,7 +790,13 @@ describe("public pages in the nginx config (#522)", () => {
       .flatMap(([, directives]) => directives)
       .filter((line) => line.startsWith(CSP))
       .map((line) => policyOf(line).get("form-action"));
-    expect(formActions).toEqual([["'self'"], ["'none'"], ["'none'"]]);
+    expect(formActions).toEqual([
+      ["'self'"],
+      ["'none'"],
+      ["'none'"],
+      ["'none'"],
+      ["'none'"],
+    ]);
   });
 
   it("answers 404 for public-pages.json, robots.txt and sitemap.xml until they are written", () => {

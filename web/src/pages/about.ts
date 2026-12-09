@@ -30,7 +30,8 @@ export function instanceAddress(): string {
 /** The licence texts the web image serves. */
 export const WEB_LICENCES: readonly { name: string; href: string }[] = [
   { name: "Inter", href: "/inter-license.txt" },
-  { name: "Archivo", href: "/archivo-license.txt" },
+  { name: "Gemunu Libre", href: "/gemunu-libre-license.txt" },
+  { name: "JetBrains Mono", href: "/jetbrains-mono-license.txt" },
   { name: "Unicode (Emoji)", href: "/emoji-license.txt" },
   { name: "RNNoise", href: "/audio/RNNOISE-LICENSE.txt" },
   { name: "DeepFilterNet", href: "/audio/DEEPFILTERNET-LICENSE.txt" },
