@@ -132,6 +132,7 @@ export const auth = defineCatalog(
     "fieldError.required": "{label}: Angabe fehlt.",
     "fieldError.passwordTooShort": "Mindestens {min} Zeichen.",
     "fieldError.tooShort": "{label}: zu kurz.",
+    "fieldError.fileEmpty": "Die Datei ist leer.",
     "fieldError.fileTooLarge": "Die Datei ist zu groß (max. 25 MB).",
     "fieldError.tooManyFiles": "Höchstens 10 Dateien pro Nachricht.",
     "fieldError.tooManyPixels":
@@ -442,6 +443,7 @@ export const auth = defineCatalog(
     "fieldError.required": "{label}: required.",
     "fieldError.passwordTooShort": "At least {min} characters.",
     "fieldError.tooShort": "{label}: too short.",
+    "fieldError.fileEmpty": "The file is empty.",
     "fieldError.fileTooLarge": "The file is too large (max. 25 MB).",
     "fieldError.tooManyFiles": "At most 10 files per message.",
     "fieldError.tooManyPixels":

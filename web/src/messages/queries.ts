@@ -612,8 +612,15 @@ export async function sendMessageAttempt(
     if (stampHolds(attempt.stamp)) {
       // No idempotency key exists yet. A missing bind response cannot safely
       // authorize another POST; retain the draft and require history inspection.
+      // The API's own answer about the GIF service comes before it saves
+      // anything (`resolve_gif`), so it leaves no doubt.
+      const unsaved =
+        error instanceof ApiError &&
+        (error.code === "upstream_unavailable" ||
+          error.code === "upstream_quota");
       const uncertain =
         attempt.stage === "bind" &&
+        !unsaved &&
         (!(error instanceof ApiError) ||
           error.code === "network" ||
           error.status === 0 ||
@@ -670,7 +677,8 @@ function rejectedFiles(error: unknown, files: readonly File[]): File[] {
   });
   const blanket = Object.entries(error.fields).some(
     ([field, code]) =>
-      (field === "attachment_ids" && code === "invalid") || field === "size",
+      (field === "attachment_ids" && code === "invalid") ||
+      (field === "size" && code === "invalid"),
   );
   return blanket ? [...files] : named;
 }
@@ -689,7 +697,9 @@ export function rejectedUploads(
       ([field, code]) =>
         field.startsWith("attachment_ids.") ||
         (field === "attachment_ids" && code === "invalid") ||
-        field === "size",
+        // The bind's: an upload of another size than announced. The
+        // presign's `size` (empty, too large) is about the file itself.
+        (field === "size" && code === "invalid"),
     )
   )
     return null;

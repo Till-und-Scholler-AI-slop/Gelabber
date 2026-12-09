@@ -138,6 +138,32 @@ describe("error toasts", () => {
     );
   });
 
+  it("brings the error back when the reference could not be copied", async () => {
+    clipboard.copyText.mockResolvedValueOnce(false);
+    notifyError(
+      new ApiError("internal", 500, "…", {}, null, {
+        request_id: "0123456789abcdef",
+      }),
+    );
+    const [toast] = useToasts.getState().toasts;
+    toast?.action?.onClick();
+    useToasts.getState().dismiss(toast!.id);
+    // To read the reference off: the same text, without the button.
+    await vi.waitFor(() =>
+      expect(useToasts.getState().toasts).toMatchObject([
+        {
+          tone: "error",
+          message:
+            "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+        },
+      ]),
+    );
+    expect(useToasts.getState().toasts[0]?.action).toBeUndefined();
+    expect(useToasts.getState().toasts.map((t) => t.message)).not.toContain(
+      "Kopiert",
+    );
+  });
+
   it("offers no copy where no reference is shown", () => {
     notifyError(new ApiError("internal", 500, "…"));
     notifyError(

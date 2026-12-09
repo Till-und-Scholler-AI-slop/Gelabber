@@ -85,6 +85,7 @@ crate::strings! {
     field_error_request = "Die Anfrage war ungültig." | "The request was not valid.";
 
     // Field codes without a parameter (rules.rs `field_message`).
+    field_error_file_empty = "Die Datei ist leer." | "The file is empty.";
     field_error_file_too_large = "Die Datei ist zu groß (max. 25 MB)."
         | "The file is too large (max. 25 MB).";
     field_error_too_many_files = "Höchstens 10 Dateien pro Nachricht."

@@ -425,6 +425,8 @@ export function fieldMessage(field: string, code: FieldCode): string {
       // The API's `{"invitation":"required"}` (invitation_required).
       if (field === "invitation")
         return translate(auth, "error.invitationRequired");
+      // A file of no bytes, not a form field left out.
+      if (field === "size") return translate(auth, "fieldError.fileEmpty");
       return labelled(field, "fieldError.required");
     case "too_short":
       return field === "password"

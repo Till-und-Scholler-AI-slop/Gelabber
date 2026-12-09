@@ -165,6 +165,8 @@ pub fn field_message(field: &str, code: &str) -> String {
     match code {
         // The API's `{"invitation":"required"}` (invitation_required).
         "required" if field == "invitation" => auth::error_invitation_required().into(),
+        // A file of no bytes, not a form field left out.
+        "required" if field == "size" => auth::field_error_file_empty().into(),
         "required" => labelled(field, auth::field_error_required),
         "too_short" if field == "password" => auth::field_error_password_too_short(PASSWORD_MIN),
         "too_short" => labelled(field, auth::field_error_too_short),
@@ -472,7 +474,7 @@ pub fn oidc_error_message(code: &str) -> &'static str {
 }
 
 /// An API failure reduced to what forms need: the error code (with the
-/// client-only `network`), and the per-field codes.
+/// client-only `network` and `timeout`), and the per-field codes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Failure {
     pub code: String,
@@ -509,7 +511,7 @@ impl Failure {
                     .unwrap_or_default(),
             },
             ApiError::Transport(_) => Self {
-                code: "network".into(),
+                code: error.code().into(),
                 ..Self::default()
             },
             ApiError::Decode(_) => Self {
@@ -618,6 +620,19 @@ pub fn link_token(fragment: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_that_ran_out_of_time_is_not_a_lost_connection() {
+        let now = chrono::Utc::now();
+        let slow = Failure::from_api(&ApiError::timeout("search"));
+        assert_eq!(slow.code, "timeout");
+        assert_eq!(
+            failure_message(&slow, now),
+            "Der Server antwortet nicht. Bitte noch einmal versuchen."
+        );
+        let lost = Failure::from_api(&ApiError::Transport("reset".into()));
+        assert_eq!(lost.code, "network");
+    }
 
     #[test]
     fn email_rules() {

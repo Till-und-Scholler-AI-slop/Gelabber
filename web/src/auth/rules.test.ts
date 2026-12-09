@@ -556,3 +556,7 @@ describe("field messages without API names (GEL-216)", () => {
     );
   });
 });
+
+it("says an empty file is empty, not that a field is missing", () => {
+  expect(fieldMessage("size", "required")).toBe("Die Datei ist leer.");
+});

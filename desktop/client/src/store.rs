@@ -136,10 +136,16 @@ pub enum UploadState {
 }
 
 /// Whether a failed send may be saved anyway: only a bind whose answer
-/// was lost (network, timeout, 408, 5xx) is in doubt.
+/// was lost (network, timeout, 408, 5xx) is in doubt. The API's own answer
+/// about the GIF service comes before it saves anything (`resolve_gif`).
 pub fn send_uncertain(stage: SendStage, error: &ApiError) -> bool {
     stage == SendStage::Bind
         && match error {
+            ApiError::Api { code, .. }
+                if matches!(code.as_str(), "upstream_unavailable" | "upstream_quota") =>
+            {
+                false
+            }
             ApiError::Api { status, .. } => *status == 0 || *status == 408 || *status >= 500,
             ApiError::Transport(_) | ApiError::Decode(_) => true,
         }
@@ -163,7 +169,9 @@ pub fn rejected_uploads(error: &ApiError) -> Option<Vec<(Option<usize>, String, 
     let about_uploads = fields.iter().any(|(field, code)| {
         field.starts_with("attachment_ids.")
             || (field == "attachment_ids" && code == "invalid")
-            || field == "size"
+            // The bind's: an upload of another size than announced. The
+            // presign's `size` (empty, too large) is about the file itself.
+            || (field == "size" && code == "invalid")
     });
     about_uploads.then(|| {
         fields
@@ -2256,6 +2264,15 @@ mod tests {
             SendStage::Bind,
             &api(403, "forbidden", none.clone())
         ));
+        // The API asks the GIF service before it saves anything.
+        assert!(!send_uncertain(
+            SendStage::Bind,
+            &api(502, "upstream_unavailable", none.clone())
+        ));
+        assert!(!send_uncertain(
+            SendStage::Bind,
+            &api(503, "upstream_quota", none.clone())
+        ));
         // Before the bind nothing can be saved yet.
         assert!(!send_uncertain(SendStage::Upload, &lost));
         assert!(!send_uncertain(SendStage::Presign, &lost));
@@ -2311,6 +2328,22 @@ mod tests {
             serde_json::json!({"content": "too_long"}),
         );
         assert_eq!(rejected_uploads(&content), None);
+        // The presign's complaint about the file is not a lost upload.
+        let too_large = api(
+            422,
+            "validation_failed",
+            serde_json::json!({"size": "too_long"}),
+        );
+        assert_eq!(rejected_uploads(&too_large), None);
+        let wrong_size = api(
+            422,
+            "validation_failed",
+            serde_json::json!({"size": "invalid"}),
+        );
+        assert_eq!(
+            rejected_uploads(&wrong_size),
+            Some(vec![(None, "size".into(), "invalid".into())])
+        );
     }
 
     const MINUTE: i64 = 60_000;

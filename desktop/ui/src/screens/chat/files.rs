@@ -343,7 +343,7 @@ mod tests {
         );
         assert_eq!(
             note.as_deref(),
-            Some("seite.html: Dieser Dateityp ist nicht erlaubt. leer.txt: Datei: Angabe fehlt.")
+            Some("seite.html: Dieser Dateityp ist nicht erlaubt. leer.txt: Die Datei ist leer.")
         );
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].content_type, "text/plain");
