@@ -190,7 +190,7 @@ function ReplyForm({ entryId }: { entryId: string }) {
               })}
             />
           </FormField>
-          <FormError message={errors.form} />
+          <FormError message={errors.form} reference={errors.reference} />
           <div className="feedback-reply__actions">
             <GhostButton onClick={close} disabled={pending}>
               {tc("cancel")}

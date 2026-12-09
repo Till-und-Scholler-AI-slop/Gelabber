@@ -222,7 +222,7 @@ function CreateServerForm({
         error={errors.fields.name}
         hint={t("create.hint")}
       />
-      <FormError message={errors.form} />
+      <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">
         <GhostButton onClick={onBack ?? onClose}>
           {onBack ? tc("back") : tc("cancel")}
@@ -405,7 +405,7 @@ function CategoryForm({
         }}
         error={errors.fields.name}
       />
-      <FormError message={errors.form} />
+      <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
         <SubmitButton pending={false} pendingLabel="">
@@ -585,7 +585,7 @@ function ChannelForm({
         </Select>
       </FormField>
       <ChannelAccessField server={server} value={access} onChange={setAccess} />
-      <FormError message={errors.form} />
+      <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
         <SubmitButton pending={false} pendingLabel="">

@@ -11,7 +11,7 @@ use super::{Request, layout, result_lines, submit, wide_button};
 use crate::app::AppCtx;
 use crate::images::ImageState;
 use crate::initials::{initials, tile_tone};
-use crate::rules::{Failure, error_message};
+use crate::rules::{Failure, error_message, failure_message, shown_reference};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
@@ -83,12 +83,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     match &s.preview {
         None => skeleton(ui, app),
         Some(Err(failure)) => {
-            let code = failure.code.clone();
+            let message = failure_message(failure, chrono::Utc::now());
             let reloading = s.load.is_some();
             let mut retry = false;
             layout::frame(ui, app, "invite-error", |ui, app| {
                 layout::heading(ui, auth::invite_load_failed());
-                layout::lead(ui, error_message(&code));
+                layout::lead(ui, &message);
                 ui.add_space(space::S6);
                 retry = ui
                     .add(
@@ -120,7 +120,10 @@ fn loaded(ui: &mut Ui, app: &mut AppCtx, s: &mut State, preview: &Value) {
     let id = server["id"].as_str().unwrap_or_default().to_owned();
     let member = preview["member"].as_bool().unwrap_or(false);
     let pending = s.join.is_some();
-    let join_message = s.join_failure.as_ref().map(|f| error_message(&f.code));
+    let join_message = s
+        .join_failure
+        .as_ref()
+        .map(|f| failure_message(f, chrono::Utc::now()));
     let mut join = false;
     layout::frame(ui, app, "invite", |ui, app| {
         invite_server(ui, app, preview);
@@ -140,7 +143,12 @@ fn loaded(ui: &mut Ui, app: &mut AppCtx, s: &mut State, preview: &Value) {
         } else {
             if let Some(message) = join_message {
                 let theme = Theme::of(ui.ctx());
-                ui.add(FormError::new(message).on(theme.c.panel));
+                let reference = s.join_failure.as_ref().and_then(shown_reference);
+                ui.add(
+                    FormError::new(&message)
+                        .on(theme.c.panel)
+                        .reference(reference),
+                );
                 ui.add_space(space::S3);
             }
             join = submit(ui, auth::invite_join(), auth::invite_joining(), pending);

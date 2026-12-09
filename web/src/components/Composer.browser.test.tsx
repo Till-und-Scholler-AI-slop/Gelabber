@@ -767,6 +767,7 @@ describe("composer long text (GEL-185)", () => {
       files: [],
       status: "failed",
       stage: "bind",
+      retry: true,
       uploadedIds: [],
       controller: new AbortController(),
     });

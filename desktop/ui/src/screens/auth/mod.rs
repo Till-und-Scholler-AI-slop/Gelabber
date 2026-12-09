@@ -66,7 +66,11 @@ pub fn invite_banner(ui: &mut Ui) {
 pub fn form_error(ui: &mut Ui, errors: &FormErrors) {
     if let Some(message) = &errors.form {
         let theme = Theme::of(ui.ctx());
-        ui.add(FormError::new(message).on(theme.c.panel));
+        ui.add(
+            FormError::new(message)
+                .on(theme.c.panel)
+                .reference(errors.reference.as_deref()),
+        );
         ui.add_space(space::S5);
     }
 }

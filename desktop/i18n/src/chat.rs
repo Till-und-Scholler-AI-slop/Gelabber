@@ -96,6 +96,9 @@ crate::strings! {
     send_gif_rate_limited = "Zu viele GIFs. Warte einen Moment." | "Too many GIFs. Wait a moment.";
     send_rate_limited = "Zu viele Nachrichten. Warte einen Moment." | "Too many messages. Wait a moment.";
     send_forbidden = "Du darfst hier keine Nachrichten senden." | "You can't send messages here.";
+    send_gone = "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
+        | "This channel or conversation no longer exists, or you no longer have access to it.";
+    send_too_long = "Die Nachricht ist zu lang." | "The message is too long.";
     upload_timed_out = "Der Upload hat zu lange gedauert und wurde abgebrochen."
         | "The upload took too long and was cancelled.";
     upload_aborted = "Der Upload wurde abgebrochen." | "The upload was cancelled.";
@@ -244,6 +247,15 @@ pub fn pane_new_messages(count: u64, n: &str) -> String {
             format!("{n} new message"),
             format!("{n} new messages"),
         ),
+    }
+}
+
+/// `send.reference`: a server fault's reference after the stage's text
+/// (GEL-216).
+pub fn send_reference(reference: &str) -> String {
+    match get() {
+        Locale::De => format!("Referenz: {reference}"),
+        Locale::En => format!("Reference: {reference}"),
     }
 }
 

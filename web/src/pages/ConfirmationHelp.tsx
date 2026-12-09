@@ -12,7 +12,7 @@ import {
   sendConfirmationLink,
   type ConfirmationHelpReason,
 } from "../auth/confirmationHelp.ts";
-import { errorMessage } from "../auth/rules.ts";
+import { apiErrorMessage } from "../auth/rules.ts";
 import { requestConfirmationMail } from "../auth/session.ts";
 import { RESEND_COOLDOWN_S, useCooldown } from "../auth/useCooldown.ts";
 import { Button } from "../components/ui/Button.tsx";
@@ -53,7 +53,7 @@ export function ConfirmationHelp({
         return;
       }
       if (outcome.retryAfter) start(outcome.retryAfter);
-      show({ tone: "error", message: errorMessage(outcome.code) });
+      show({ tone: "error", message: apiErrorMessage(outcome) });
     },
   });
   const typed = email.trim();

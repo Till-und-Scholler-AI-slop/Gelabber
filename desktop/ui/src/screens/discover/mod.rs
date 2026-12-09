@@ -588,9 +588,7 @@ fn take_answers(ctx: &egui::Context, app: &mut AppCtx, s: &mut State, search: &D
             Some(OpState::Failed(error)) => {
                 s.joining.remove(&server);
                 app.client.clear_op(key);
-                if let Some(text) = crate::toasts::error_text(&error) {
-                    app.toasts.error(text);
-                }
+                app.toasts.api_error(&error);
                 s.list.stale = true;
             }
             Some(OpState::Pending) => {}
@@ -611,9 +609,7 @@ fn take_answers(ctx: &egui::Context, app: &mut AppCtx, s: &mut State, search: &D
                 l.retry_at = None;
             }),
             Err(error) => {
-                if let Some(text) = crate::toasts::error_text(&error) {
-                    app.toasts.error(text);
-                }
+                app.toasts.api_error(&error);
                 s.list.stale = true;
             }
         }

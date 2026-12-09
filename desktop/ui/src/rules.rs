@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use gelabber_client::ApiError;
-use gelabber_i18n::auth;
+use gelabber_client::store::SendStage;
+use gelabber_i18n::{auth, chat};
 
 pub const PASSWORD_MIN: usize = 8;
 pub const PASSWORD_MAX: usize = 128;
@@ -98,8 +99,9 @@ pub fn validate_role_name(raw: &str, others: &[&str]) -> Option<&'static str> {
         .then_some("taken")
 }
 
-fn field_label(field: &str) -> &'static str {
-    match field {
+/// The label a form shows for a field; `None` for fields no form shows.
+fn field_label(field: &str) -> Option<&'static str> {
+    Some(match field {
         "email" => auth::field_label_email(),
         "password" => auth::field_label_password(),
         "current_password" => auth::field_label_current_password(),
@@ -117,10 +119,7 @@ fn field_label(field: &str) -> &'static str {
         "member_permissions" => auth::field_label_member_permissions(),
         "max_uses" => auth::field_label_max_uses(),
         "expires_in_hours" => auth::field_label_expires_in_hours(),
-        "content" => auth::field_label_content(),
-        "before" | "after" => auth::field_label_cursor(),
-        "limit" => auth::field_label_limit(),
-        "user_id" => auth::field_label_user_id(),
+        "content" | "message" | "text" => auth::field_label_content(),
         "filename" => auth::field_label_filename(),
         "content_type" => auth::field_label_content_type(),
         "size" => auth::field_label_size(),
@@ -133,22 +132,50 @@ fn field_label(field: &str) -> &'static str {
         "roles" => auth::field_label_roles(),
         "role_ids" => auth::field_label_role_ids(),
         "invitation" => auth::field_label_invitation(),
-        _ => auth::field_label_other(),
+        "details" => auth::field_label_details(),
+        "reason" => auth::field_label_reason(),
+        "description" => auth::field_label_description(),
+        "language" => auth::field_label_language(),
+        "note" => auth::field_label_note(),
+        "expires_in_days" => auth::field_label_expires_in_days(),
+        _ => return None,
+    })
+}
+
+/// Paging and filtering parameters of lists; no form shows them.
+const LIST_FIELDS: [&str; 5] = ["before", "after", "limit", "offset", "filter"];
+
+/// `labelled`: "{label}: …" for a field a form shows, else a sentence that
+/// names what failed (GEL-216).
+fn labelled(field: &str, sentence: fn(&str) -> String) -> String {
+    if LIST_FIELDS.contains(&field) {
+        return auth::field_error_list().into();
+    }
+    if field == "user_id" {
+        return auth::field_error_person().into();
+    }
+    match field_label(field) {
+        Some(label) => sentence(label),
+        None => auth::field_error_request().into(),
     }
 }
 
 /// `fieldMessage(field, code)`.
 pub fn field_message(field: &str, code: &str) -> String {
-    let label = field_label(field);
     match code {
         // The API's `{"invitation":"required"}` (invitation_required).
         "required" if field == "invitation" => auth::error_invitation_required().into(),
-        "required" => auth::field_error_required(label),
+        // A file of no bytes, not a form field left out.
+        "required" if field == "size" => auth::field_error_file_empty().into(),
+        "required" => labelled(field, auth::field_error_required),
         "too_short" if field == "password" => auth::field_error_password_too_short(PASSWORD_MIN),
-        "too_short" => auth::field_error_too_short(label),
+        "too_short" => labelled(field, auth::field_error_too_short),
         "too_long" if field == "size" => auth::field_error_file_too_large().into(),
         "too_long" if field == "attachment_ids" => auth::field_error_too_many_files().into(),
-        "too_long" => auth::field_error_too_long(label),
+        "too_long" if field.starts_with("attachment_ids.") => {
+            auth::field_error_too_many_pixels().into()
+        }
+        "too_long" => labelled(field, auth::field_error_too_long),
         "too_large" => auth::field_error_too_large().into(),
         "mismatch" => auth::field_error_mismatch().into(),
         // Only a role's name is taken by name; an address by email.
@@ -174,7 +201,7 @@ pub fn field_message(field: &str, code: &str) -> String {
             "role_ids" => auth::field_error_role_ids_invalid().into(),
             "invitation" => auth::error_invitation_invalid().into(),
             "code" => auth::field_error_friend_code_invalid().into(),
-            _ => auth::field_error_invalid(label),
+            _ => labelled(field, auth::field_error_invalid),
         },
     }
 }
@@ -223,13 +250,30 @@ pub fn error_message(code: &str) -> &'static str {
         "already_friends" => auth::error_already_friends(),
         "friend_request_declined" => auth::error_friend_request_declined(),
         "friend_requests_full" => auth::error_friend_requests_full(),
+        "blocked" => auth::error_blocked(),
+        "dm_closed" => auth::error_dm_closed(),
+        "blocks_full" => auth::error_blocks_full(),
+        "owns_servers" => auth::error_owns_servers(),
+        "export_pending" => auth::error_export_pending(),
+        "update_required" => auth::error_update_required(),
         _ => auth::error_internal(),
     }
 }
 
+/// `shownReference`: the reference a failure's text names, and its copy
+/// button copies: a server fault's id, only where the code has no sentence
+/// of its own (GEL-216).
+pub fn shown_reference(failure: &Failure) -> Option<&str> {
+    failure
+        .reference
+        .as_deref()
+        .filter(|_| error_message(&failure.code) == auth::error_internal())
+}
+
 /// `apiErrorMessage`: the copy of a failure with what its body adds. A
 /// declined request to join names the day from which the person may ask
-/// again (`retry_after` seconds from `now`).
+/// again (`retry_after` seconds from `now`); a server fault names its
+/// reference.
 pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) -> String {
     if failure.code == "join_request_declined"
         && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
@@ -237,7 +281,127 @@ pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) ->
         let at = now + chrono::Duration::milliseconds((wait * 1000.0) as i64);
         return auth::error_join_request_declined_until(&format_day(at));
     }
+    if let Some(reference) = shown_reference(failure) {
+        return auth::error_server(reference);
+    }
     error_message(&failure.code).to_owned()
+}
+
+/// `SendFailure`: a failed send's text, and whether "Erneut senden" is
+/// offered: not where the same send would fail again until something else
+/// changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SendFailure {
+    pub text: String,
+    pub retry: bool,
+}
+
+/// Refusals whose reason the text names; the same send fails again.
+const SEND_FINAL: [&str; 8] = [
+    "quota_exceeded",
+    "dm_not_allowed",
+    "message_request_limit",
+    "message_request_pending",
+    "blocked",
+    "dm_closed",
+    "server_blocked",
+    "update_required",
+];
+
+/// Passing problems whose reason the text names; a retry can work.
+const SEND_PASSING: [&str; 4] = [
+    "upstream_unavailable",
+    "upstream_quota",
+    "unauthenticated",
+    "csrf_invalid",
+];
+
+/// `sendFailure` (#581, GEL-216): why a send failed, where the server named
+/// a reason; otherwise the stage's text, with status and code for a refusal
+/// or a server fault's reference.
+pub fn send_failure(stage: SendStage, error: &ApiError, gif: bool) -> SendFailure {
+    let fallback = stage.failed();
+    let say = |text: String, retry: bool| SendFailure { text, retry };
+    let ApiError::Api {
+        status,
+        code,
+        fields,
+        retry_after,
+        ..
+    } = error
+    else {
+        return say(fallback.to_owned(), true);
+    };
+    match fields.get("gif").and_then(|v| v.as_str()) {
+        Some("invalid") => return say(chat::send_gif_gone().to_owned(), false),
+        Some("unavailable") => return say(chat::send_gif_off().to_owned(), false),
+        _ => {}
+    }
+    if code == "rate_limited" {
+        let text = match retry_after.filter(|wait| *wait > 0.0) {
+            Some(wait) => chat::send_rate_limited_wait(gif, wait.ceil() as u64),
+            None if gif => chat::send_gif_rate_limited().to_owned(),
+            None => chat::send_rate_limited().to_owned(),
+        };
+        return say(text, true);
+    }
+    if code == "forbidden" {
+        return say(chat::send_forbidden().to_owned(), false);
+    }
+    // A deleted channel and lost access answer alike (on purpose).
+    if code == "not_found" {
+        return say(chat::send_gone().to_owned(), false);
+    }
+    if code == "validation_failed" {
+        let failure = Failure::from_api(error);
+        if failure.fields.get("content").map(String::as_str) == Some("too_long") {
+            return say(chat::send_too_long().to_owned(), false);
+        }
+        let detail: Vec<String> = failure
+            .fields
+            .iter()
+            .map(|(field, code)| field_message(field, code))
+            .collect();
+        if !detail.is_empty() {
+            return say(detail.join(" "), false);
+        }
+    }
+    if SEND_FINAL.contains(&code.as_str()) {
+        return say(error_message(code).to_owned(), false);
+    }
+    if SEND_PASSING.contains(&code.as_str()) {
+        return say(error_message(code).to_owned(), true);
+    }
+    if (400..500).contains(status) {
+        return say(format!("{fallback} ({status} {code})"), true);
+    }
+    say(with_reference(fallback, error), true)
+}
+
+/// `uncertainFailure`: the stage's text for a send whose answer was lost
+/// (it may have been saved), with a server fault's reference.
+pub fn uncertain_failure(stage: SendStage, error: &ApiError) -> String {
+    with_reference(stage.failed(), error)
+}
+
+fn with_reference(text: &str, error: &ApiError) -> String {
+    let failure = Failure::from_api(error);
+    match shown_reference(&failure) {
+        Some(reference) => format!("{text} {}", chat::send_reference(reference)),
+        None => text.to_owned(),
+    }
+}
+
+/// `uploadRetryHelps`: whether uploading the files the bind turned down
+/// again can help: yes where they were lost (expired, gone, of the wrong
+/// size), no where the server refused a file itself (`attachment_ids.<n>`:
+/// its content does not match its type, or it has too many pixels).
+pub fn upload_retry_helps(error: &ApiError) -> bool {
+    !Failure::from_api(error).fields.keys().any(|field| {
+        field
+            .strip_prefix("attachment_ids.")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 /// `formatSize`: "2,5 MB" ("2.5 MB" in English, one decimal, no grouping)
@@ -310,13 +474,15 @@ pub fn oidc_error_message(code: &str) -> &'static str {
 }
 
 /// An API failure reduced to what forms need: the error code (with the
-/// client-only `network`), and the per-field codes.
+/// client-only `network` and `timeout`), and the per-field codes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Failure {
     pub code: String,
     pub fields: BTreeMap<String, String>,
     /// Seconds a rate limit asks to wait.
     pub retry_after: Option<f64>,
+    /// A server fault's reference (`ApiError::reference`, GEL-216).
+    pub reference: Option<String>,
 }
 
 impl Failure {
@@ -329,6 +495,7 @@ impl Failure {
                 ..
             } => Self {
                 retry_after: *retry_after,
+                reference: error.reference().map(str::to_owned),
                 code: if code.is_empty() {
                     "internal".into()
                 } else {
@@ -344,7 +511,7 @@ impl Failure {
                     .unwrap_or_default(),
             },
             ApiError::Transport(_) => Self {
-                code: "network".into(),
+                code: error.code().into(),
                 ..Self::default()
             },
             ApiError::Decode(_) => Self {
@@ -365,6 +532,8 @@ pub struct FormErrors {
     pub focus: Option<String>,
     /// A rate limit's end (`useCooldown`): the submit button waits till then.
     pub cooldown_until: Option<std::time::Instant>,
+    /// The reference the form line names, for its copy button (GEL-216).
+    pub reference: Option<String>,
 }
 
 impl FormErrors {
@@ -376,6 +545,7 @@ impl FormErrors {
     pub fn set_fields(&mut self, fields: Vec<(&str, String)>) {
         self.focus = fields.first().map(|(f, _)| (*f).to_owned());
         self.form = (fields.len() > 1).then(|| auth::error_validation_failed().to_owned());
+        self.reference = None;
         self.fields = fields.into_iter().map(|(f, m)| (f.to_owned(), m)).collect();
     }
 
@@ -396,6 +566,7 @@ impl FormErrors {
             self.cooldown_until =
                 Some(std::time::Instant::now() + std::time::Duration::from_secs(seconds));
             self.form = Some(auth::form_rate_limited(seconds));
+            self.reference = None;
             self.fields.clear();
             self.focus = None;
             return;
@@ -405,6 +576,10 @@ impl FormErrors {
             .iter()
             .map(|(f, code)| (f.clone(), field_message(f, code)))
             .collect();
+        self.reference = fields
+            .is_empty()
+            .then(|| shown_reference(failure).map(str::to_owned))
+            .flatten();
         self.form = if fields.is_empty() {
             Some(failure_message(failure, chrono::Utc::now()))
         } else if fields.len() > 1 {
@@ -423,6 +598,7 @@ impl FormErrors {
     pub fn clear_field(&mut self, name: &str) {
         if self.fields.remove(name).is_some() || self.form.is_some() {
             self.form = None;
+            self.reference = None;
         }
     }
 
@@ -446,6 +622,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_request_that_ran_out_of_time_is_not_a_lost_connection() {
+        let now = chrono::Utc::now();
+        let slow = Failure::from_api(&ApiError::timeout("search"));
+        assert_eq!(slow.code, "timeout");
+        assert_eq!(
+            failure_message(&slow, now),
+            "Der Server antwortet nicht. Bitte noch einmal versuchen."
+        );
+        let lost = Failure::from_api(&ApiError::Transport("reset".into()));
+        assert_eq!(lost.code, "network");
+    }
+
+    #[test]
     fn email_rules() {
         assert_eq!(validate_email(""), Some("required"));
         assert_eq!(validate_email("a@b"), Some("invalid"));
@@ -457,12 +646,15 @@ mod tests {
             field_message("email", "invalid"),
             "Das sieht nicht wie eine E-Mail-Adresse aus."
         );
-        assert_eq!(field_message("password", "required"), "Passwort fehlt.");
+        assert_eq!(
+            field_message("password", "required"),
+            "Passwort: Angabe fehlt."
+        );
         assert_eq!(
             field_message("password", "too_short"),
             "Mindestens 8 Zeichen."
         );
-        assert_eq!(field_message("name", "too_long"), "Name ist zu lang.");
+        assert_eq!(field_message("name", "too_long"), "Name: zu lang.");
     }
 
     #[test]
@@ -556,12 +748,15 @@ mod tests {
                 "A role was deleted in the meantime. Check the selection and save again."
             );
         }
-        assert_eq!(field_message("color", "invalid"), "Farbe ist ungültig.");
+        assert_eq!(
+            field_message("color", "invalid"),
+            "Farbe: ungültige Angabe."
+        );
         assert_eq!(
             field_message("permissions", "invalid"),
-            "Rechte ist ungültig."
+            "Rechte: ungültige Angabe."
         );
-        assert_eq!(field_message("roles", "required"), "Rollen fehlt.");
+        assert_eq!(field_message("roles", "required"), "Rollen: Angabe fehlt.");
     }
 
     #[test]
@@ -634,7 +829,7 @@ mod tests {
         );
         assert_eq!(
             field_message("invitation", "too_long"),
-            "Einladungscode ist zu lang."
+            "Einladungscode: zu lang."
         );
         // A sign-in refused for a disabled account says so at the form.
         let mut errors = FormErrors::default();
@@ -697,5 +892,424 @@ mod tests {
             errors.form.as_deref(),
             Some(auth::error_join_requests_full())
         );
+    }
+
+    /// Fields no form shows say what failed, never the API's name for the
+    /// field; a label goes first, so a plural one reads as well (GEL-216,
+    /// auth/rules.test.ts).
+    #[test]
+    fn field_messages_without_api_names() {
+        let internal = [
+            "Cursor", "Anzahl", "Count", "Nutzer", "User", "Eingabe", "Input",
+        ];
+        let mut said = Vec::new();
+        for field in ["before", "after", "limit", "offset", "filter"] {
+            let text = field_message(field, "invalid");
+            assert_eq!(text, "Diese Liste konnte nicht geladen werden.", "{field}");
+            said.push(text);
+        }
+        said.push(field_message("user_id", "required"));
+        assert_eq!(said.last().unwrap(), "Diese Person wurde nicht gefunden.");
+        for field in ["nonsense", "through", "page"] {
+            let text = field_message(field, "invalid");
+            assert_eq!(text, "Die Anfrage war ungültig.", "{field}");
+            said.push(text);
+        }
+        assert_eq!(field_message("roles", "too_long"), "Rollen: zu lang.");
+        assert_eq!(
+            field_message("member_permissions", "required"),
+            "Rechte: Angabe fehlt."
+        );
+        assert_eq!(field_message("name", "too_short"), "Name: zu kurz.");
+        assert_eq!(
+            field_message("color", "invalid"),
+            "Farbe: ungültige Angabe."
+        );
+        // The fields forms show, by the words the forms use.
+        assert_eq!(field_message("message", "too_long"), "Nachricht: zu lang.");
+        assert_eq!(
+            field_message("text", "invalid"),
+            "Nachricht: ungültige Angabe."
+        );
+        assert_eq!(
+            field_message("details", "invalid"),
+            "Details: ungültige Angabe."
+        );
+        assert_eq!(
+            field_message("reason", "invalid"),
+            "Grund: ungültige Angabe."
+        );
+        assert_eq!(
+            field_message("description", "required"),
+            "Beschreibung: Angabe fehlt."
+        );
+        assert_eq!(
+            field_message("language", "invalid"),
+            "Sprache: ungültige Angabe."
+        );
+        assert_eq!(field_message("note", "too_long"), "Notiz: zu lang.");
+        assert_eq!(
+            field_message("expires_in_days", "invalid"),
+            "Gültig: ungültige Angabe."
+        );
+        assert_eq!(
+            field_message("max_uses", "invalid"),
+            "Wie oft nutzbar: ungültige Angabe."
+        );
+        assert_eq!(
+            field_message("expires_in_hours", "invalid"),
+            "Läuft ab nach: ungültige Angabe."
+        );
+        // Pairs with a sentence of their own keep it.
+        assert_eq!(
+            field_message("password", "too_short"),
+            "Mindestens 8 Zeichen."
+        );
+        assert_eq!(
+            field_message("attachment_ids.1", "too_long"),
+            "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel)."
+        );
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let english = [
+            (
+                field_message("before", "invalid"),
+                "This list could not be loaded.",
+            ),
+            (
+                field_message("limit", "invalid"),
+                "This list could not be loaded.",
+            ),
+            (
+                field_message("user_id", "required"),
+                "This person could not be found.",
+            ),
+            (
+                field_message("nonsense", "invalid"),
+                "The request was not valid.",
+            ),
+        ];
+        for (text, expected) in &english {
+            assert_eq!(text, expected);
+            said.push(text.clone());
+        }
+        assert_eq!(field_message("roles", "too_long"), "Roles: too long.");
+        assert_eq!(
+            field_message("member_permissions", "required"),
+            "Permissions: required."
+        );
+        assert_eq!(field_message("color", "invalid"), "Colour: not valid.");
+        assert_eq!(
+            field_message("max_uses", "invalid"),
+            "How many uses: not valid."
+        );
+        for text in &said {
+            assert!(!internal.iter().any(|word| text.contains(word)), "{text}");
+        }
+    }
+
+    /// Codes the client knows a sentence for keep it in forms too, instead
+    /// of the generic one.
+    #[test]
+    fn every_code_with_a_sentence_keeps_it() {
+        for code in [
+            "blocked",
+            "dm_closed",
+            "blocks_full",
+            "owns_servers",
+            "export_pending",
+            "update_required",
+        ] {
+            assert_eq!(
+                error_message(code),
+                gelabber_client::error_message(code),
+                "{code}"
+            );
+            assert_ne!(error_message(code), auth::error_internal(), "{code}");
+        }
+    }
+
+    fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
+        ApiError::Api {
+            status,
+            code: code.into(),
+            message: String::new(),
+            fields,
+            retry_after: None,
+            request_id: None,
+        }
+    }
+
+    fn with_id(mut error: ApiError, id: &str) -> ApiError {
+        if let ApiError::Api { request_id, .. } = &mut error {
+            *request_id = Some(id.into());
+        }
+        error
+    }
+
+    /// A server fault names its reference (auth/rules.test.ts); a fault
+    /// with a sentence of its own keeps it, and so does one without an id.
+    #[test]
+    fn a_server_fault_names_its_reference() {
+        let now = chrono::Utc::now();
+        let fault = Failure::from_api(&with_id(
+            api(500, "internal", serde_json::json!({})),
+            "9f2c41d07ab3e815",
+        ));
+        assert_eq!(fault.reference.as_deref(), Some("9f2c41d07ab3e815"));
+        assert_eq!(shown_reference(&fault), Some("9f2c41d07ab3e815"));
+        assert_eq!(
+            failure_message(&fault, now),
+            "Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"
+        );
+        {
+            let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+            assert_eq!(
+                failure_message(&fault, now),
+                "Something went wrong on the server. Reference: 9f2c41d07ab3e815"
+            );
+        }
+        // An unknown 5xx code reads as the generic fault too.
+        let odd = Failure::from_api(&with_id(api(503, "", serde_json::json!({})), "ab"));
+        assert_eq!(shown_reference(&odd), Some("ab"));
+        let without = Failure::from_api(&api(500, "internal", serde_json::json!({})));
+        assert_eq!(shown_reference(&without), None);
+        assert_eq!(failure_message(&without, now), auth::error_internal());
+        // A 4xx never carries one, even if a body named it.
+        let refused = Failure::from_api(&with_id(
+            api(400, "bad_request", serde_json::json!({})),
+            "0123456789abcdef",
+        ));
+        assert_eq!(refused.reference, None);
+        assert_eq!(failure_message(&refused, now), auth::error_internal());
+        for (status, code) in [
+            (502, "upstream_unavailable"),
+            (503, "upstream_quota"),
+            (502, "oidc_unavailable"),
+        ] {
+            let own = Failure::from_api(&with_id(
+                api(status, code, serde_json::json!({})),
+                "0123456789abcdef",
+            ));
+            assert_eq!(own.reference.as_deref(), Some("0123456789abcdef"));
+            assert_eq!(shown_reference(&own), None, "{code}");
+            assert_eq!(failure_message(&own, now), error_message(code), "{code}");
+        }
+        // A form keeps the reference for its copy button, and only then.
+        let mut errors = FormErrors::default();
+        errors.from_failure(&fault, &["name"]);
+        assert_eq!(errors.reference.as_deref(), Some("9f2c41d07ab3e815"));
+        assert_eq!(
+            errors.form.as_deref(),
+            Some("Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815")
+        );
+        let mut fields = fault.clone();
+        fields.fields.insert("name".into(), "too_long".into());
+        errors.from_failure(&fields, &["name"]);
+        assert_eq!(errors.reference, None);
+        errors.from_failure(&fault, &["name"]);
+        errors.set_fields(vec![("name", "x".into())]);
+        assert_eq!(errors.reference, None);
+    }
+
+    /// `sendFailure` (messages/sendFailure.test.ts): the row's text and
+    /// whether "Erneut senden" can help, one case per row of the table.
+    #[test]
+    fn a_failed_send_names_its_reason_and_whether_a_retry_helps() {
+        use gelabber_client::store::SendStage::{Bind, Presign, Upload};
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let case = |error: &ApiError, gif: bool| {
+            let failure = send_failure(Bind, error, gif);
+            (failure.text, failure.retry)
+        };
+        use serde_json::json;
+        assert_eq!(
+            case(
+                &api(422, "validation_failed", json!({ "gif": "invalid" })),
+                true
+            ),
+            ("This GIF is no longer available.".into(), false)
+        );
+        assert_eq!(
+            case(
+                &api(422, "validation_failed", json!({ "gif": "unavailable" })),
+                true
+            ),
+            ("GIFs are turned off on this server.".into(), false)
+        );
+        let mut busy = api(429, "rate_limited", json!({}));
+        assert_eq!(
+            case(&busy, true),
+            ("Too many GIFs. Wait a moment.".into(), true)
+        );
+        assert_eq!(
+            case(&busy, false),
+            ("Too many messages. Wait a moment.".into(), true)
+        );
+        if let ApiError::Api { retry_after, .. } = &mut busy {
+            *retry_after = Some(41.2);
+        }
+        assert_eq!(
+            case(&busy, true),
+            ("Too many GIFs. Try again in 42 seconds.".into(), true)
+        );
+        assert_eq!(
+            case(&api(403, "forbidden", json!({})), false),
+            ("You can't send messages here.".into(), false)
+        );
+        assert_eq!(
+            case(&api(404, "not_found", json!({})), false),
+            (
+                "This channel or conversation no longer exists, or you no longer have access to it."
+                    .into(),
+                false
+            )
+        );
+        assert_eq!(
+            case(
+                &api(422, "validation_failed", json!({ "content": "too_long" })),
+                false
+            ),
+            ("The message is too long.".into(), false)
+        );
+        assert_eq!(
+            case(
+                &api(422, "validation_failed", json!({ "reply_to": "invalid" })),
+                false
+            ),
+            ("The request was not valid.".into(), false)
+        );
+        for code in [
+            "quota_exceeded",
+            "dm_not_allowed",
+            "message_request_limit",
+            "message_request_pending",
+            "blocked",
+            "dm_closed",
+            "server_blocked",
+            "update_required",
+        ] {
+            assert_eq!(
+                case(&api(403, code, json!({})), false),
+                (error_message(code).to_owned(), false),
+                "{code}"
+            );
+            assert_ne!(error_message(code), auth::error_internal(), "{code}");
+        }
+        for (status, code) in [
+            (502, "upstream_unavailable"),
+            (503, "upstream_quota"),
+            (401, "unauthenticated"),
+            (403, "csrf_invalid"),
+        ] {
+            assert_eq!(
+                case(&with_id(api(status, code, json!({})), "ab"), true),
+                (error_message(code).to_owned(), true),
+                "{code}"
+            );
+        }
+        assert_eq!(
+            case(&api(409, "conflict", json!({})), false),
+            ("Saving the message failed. (409 conflict)".into(), true)
+        );
+        // A server fault at the upload names its reference.
+        let fault = with_id(api(500, "internal", json!({})), "9f2c41d07ab3e815");
+        let upload = send_failure(Upload, &fault, false);
+        assert_eq!(
+            upload.text,
+            "File upload failed. Reference: 9f2c41d07ab3e815"
+        );
+        assert!(upload.retry);
+        let without = send_failure(Presign, &api(500, "internal", json!({})), false);
+        assert_eq!(without.text, "Preparing the upload failed.");
+        assert!(without.retry);
+        let lost = send_failure(Upload, &ApiError::Transport("reset".into()), false);
+        assert_eq!(lost.text, "File upload failed.");
+        assert!(lost.retry);
+        // A bind whose answer was lost: the stage's text and a reference.
+        assert_eq!(
+            uncertain_failure(Bind, &fault),
+            "Saving the message failed. Reference: 9f2c41d07ab3e815"
+        );
+        assert_eq!(
+            uncertain_failure(Bind, &ApiError::Transport("reset".into())),
+            "Saving the message failed."
+        );
+        let gateway = with_id(api(502, "upstream_unavailable", json!({})), "ab");
+        assert_eq!(
+            uncertain_failure(Bind, &gateway),
+            "Saving the message failed."
+        );
+    }
+
+    #[test]
+    fn a_failed_send_reads_in_german() {
+        use gelabber_client::store::SendStage::{Bind, Upload};
+        use serde_json::json;
+        assert_eq!(
+            send_failure(
+                Bind,
+                &api(422, "validation_failed", json!({ "gif": "invalid" })),
+                true
+            )
+            .text,
+            "Dieses GIF ist nicht mehr verfügbar."
+        );
+        let mut busy = api(429, "rate_limited", json!({}));
+        if let ApiError::Api { retry_after, .. } = &mut busy {
+            *retry_after = Some(1.0);
+        }
+        assert_eq!(
+            send_failure(Bind, &busy, false).text,
+            "Zu viele Nachrichten. Versuch es in 1 Sekunde noch mal."
+        );
+        assert_eq!(
+            send_failure(Bind, &api(404, "not_found", json!({})), false).text,
+            "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
+        );
+        assert_eq!(
+            send_failure(
+                Bind,
+                &api(422, "validation_failed", json!({ "content": "too_long" })),
+                false
+            )
+            .text,
+            "Die Nachricht ist zu lang."
+        );
+        assert_eq!(
+            send_failure(
+                Upload,
+                &with_id(api(500, "internal", json!({})), "9f2c41d07ab3e815"),
+                false
+            )
+            .text,
+            "Dateiübertragung fehlgeschlagen. Referenz: 9f2c41d07ab3e815"
+        );
+    }
+
+    /// Uploads the bind turned down go up again only where they were lost;
+    /// a file the server refused itself would be refused again.
+    #[test]
+    fn a_refused_file_is_not_offered_again() {
+        use serde_json::json;
+        assert!(upload_retry_helps(&api(
+            422,
+            "validation_failed",
+            json!({ "attachment_ids": "invalid" })
+        )));
+        assert!(upload_retry_helps(&api(
+            422,
+            "validation_failed",
+            json!({ "size": "invalid" })
+        )));
+        assert!(!upload_retry_helps(&api(
+            422,
+            "validation_failed",
+            json!({ "attachment_ids.0": "mismatch" })
+        )));
+        assert!(!upload_retry_helps(&api(
+            422,
+            "validation_failed",
+            json!({ "attachment_ids": "invalid", "attachment_ids.12": "too_long" })
+        )));
     }
 }

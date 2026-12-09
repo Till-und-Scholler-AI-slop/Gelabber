@@ -718,7 +718,11 @@ fn reply(ui: &mut Ui, app: &AppCtx, form: &mut ReplyForm, id: Uuid) {
     }
     if let Some(message) = &form.errors.form {
         ui.add_space(space::S3);
-        ui.add(FormError::new(message).on(c.surface));
+        ui.add(
+            FormError::new(message)
+                .on(c.surface)
+                .reference(form.errors.reference.as_deref()),
+        );
     }
     ui.add_space(space::S3);
     let mut send = false;

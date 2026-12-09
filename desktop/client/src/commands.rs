@@ -2158,6 +2158,7 @@ impl Client {
                         message: gelabber_i18n::shell::notify_unknown_level().into(),
                         fields: serde_json::Value::Null,
                         retry_after: None,
+                        request_id: None,
                     });
                 }
                 match target {
@@ -2987,6 +2988,7 @@ fn owns_servers() -> ApiError {
         message: crate::http::error_message("owns_servers").into(),
         fields: serde_json::Value::Null,
         retry_after: None,
+        request_id: None,
     }
 }
 
@@ -3534,6 +3536,7 @@ mod tests {
             message: "x".into(),
             fields: serde_json::Value::Null,
             retry_after: None,
+            request_id: None,
         };
         let said = |client: &Client| {
             client

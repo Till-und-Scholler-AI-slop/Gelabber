@@ -162,7 +162,7 @@ export function LoginPage() {
               : oidcErrorMessage(oidcError)}
           </p>
         ) : (
-          <FormError message={errors.form} />
+          <FormError message={errors.form} reference={errors.reference} />
         )}
         {help ? (
           <ConfirmationHelp

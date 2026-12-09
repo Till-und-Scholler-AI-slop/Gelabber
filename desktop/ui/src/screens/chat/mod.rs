@@ -2565,14 +2565,14 @@ mod page_tests {
         // Too long to send: the editor says so and Enter does nothing.
         harness.event(egui::Event::Text("x".repeat(2000)));
         harness.run_steps(2);
-        wait_for_label(&mut harness, "Nachricht ist zu lang.");
+        wait_for_label(&mut harness, "Nachricht: zu lang.");
         harness.key_press(egui::Key::Enter);
         harness.run_steps(4);
         assert!(!api.saw(&format!("PATCH /messages/{id}")));
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
         harness.event(egui::Event::Text("Kommt ihr heute? Ja!".into()));
         harness.run_steps(2);
-        assert!(harness.query_by_label("Nachricht ist zu lang.").is_none());
+        assert!(harness.query_by_label("Nachricht: zu lang.").is_none());
         harness.key_press(egui::Key::Enter);
         wait_for(&mut harness, "the refused edit", |h| {
             api.saw(&format!("PATCH /messages/{id}")) && editing(h).is_some()
