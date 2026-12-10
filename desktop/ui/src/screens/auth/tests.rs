@@ -470,9 +470,10 @@ fn the_setup_screen_shows_no_legal_links() {
     assert!(harness.query_by_label("Rechtliches").is_none());
 }
 
-/// The column centres itself with the link row and the Google button
-/// counted in, as the web's `.auth-shell` with both: as much room above
-/// the brand as below the links, and it stays put.
+/// The column centres itself with the link row (the language switch at its
+/// end) and the Google button counted in, as the web's `.auth-shell` with
+/// both: as much room above the brand as below the switch, and it stays
+/// put.
 #[test]
 fn the_column_is_centred_with_the_legal_links() {
     let _config = TempConfig::new("auth-legal-centred");
@@ -489,17 +490,17 @@ fn the_column_is_centred_with_the_legal_links() {
             .accesskit_node()
             .bounding_box()
             .expect("placed");
-        let links = harness
-            .get_by_role_and_label(Role::Link, "Impressum")
+        let last = harness
+            .get_by_role_and_label(Role::Button, "English")
             .accesskit_node()
             .bounding_box()
             .expect("placed");
-        (brand.y0, links.y1)
+        (brand.y0, last.y1)
     };
     let (top, bottom) = place(&harness);
     assert!(
         (top - (800.0 - bottom)).abs() <= 1.0,
-        "brand at {top}, links end at {bottom}"
+        "brand at {top}, the switch ends at {bottom}"
     );
     harness.run_steps(4);
     assert_eq!(place(&harness), (top, bottom));
@@ -1354,5 +1355,151 @@ fn a_dead_invite_offers_no_retry() {
             harness.query_by_label("Erneut versuchen").is_none(),
             "{code}"
         );
+    }
+}
+
+/// Before sign-in: "Deutsch · English" under the card (GEL-246).
+mod language_switch {
+    use std::sync::{Arc, Mutex};
+
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use gelabber_i18n::Locale;
+
+    use super::type_into;
+    use crate::app::testkit::{
+        FakeApi, Reply, click_role, launcher, lena, wait_for, wait_for_label,
+    };
+    use crate::platform::paths::testing::TempConfig;
+    use crate::screens::settings::prefs;
+
+    fn pressed(harness: &egui_kittest::Harness<'_, crate::Launcher>, name: &str) -> bool {
+        harness
+            .get_by_role_and_label(Role::Button, name)
+            .accesskit_node()
+            .toggled()
+            == Some(Toggled::True)
+    }
+
+    /// The page changes at once, and the next start shows it too.
+    #[test]
+    fn switches_the_sign_in_page_and_remembers_it() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("auth-language-switch");
+        let api = FakeApi::start(false, |_, _, _| None);
+        let mut harness = launcher(&api, "/login");
+        wait_for_label(&mut harness, "Sprache");
+        assert!(pressed(&harness, "Deutsch"));
+        assert!(!pressed(&harness, "English"));
+
+        click_role(&mut harness, Role::Button, "English");
+
+        wait_for_label(&mut harness, "Sign in");
+        assert_eq!(gelabber_i18n::get(), Locale::En);
+        assert!(pressed(&harness, "English"));
+        assert!(harness.query_by_label("Language").is_some());
+        assert_eq!(prefs::stored_locale(), Some(Locale::En));
+        assert!(!api.saw("PUT /me/locale"), "no account to save it with");
+    }
+
+    /// A registration after the switch creates the account in English.
+    #[test]
+    fn a_new_account_takes_the_chosen_language() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("auth-language-register");
+        let sent = Arc::new(Mutex::new(None::<serde_json::Value>));
+        let seen = sent.clone();
+        let api = FakeApi::start(false, move |method, path, body| {
+            if method == "POST" && path == "/auth/register" {
+                *seen.lock().unwrap() = serde_json::from_str(body).ok();
+                return Some(Reply::error(429, "rate_limited"));
+            }
+            None
+        });
+        let mut harness = launcher(&api, "/register");
+        wait_for_label(&mut harness, "Sprache");
+        click_role(&mut harness, Role::Button, "English");
+        wait_for_label(&mut harness, "Register");
+        type_into(&mut harness, "Name", "Lena");
+        type_into(&mut harness, "Email address", "lena@example.test");
+        type_into(&mut harness, "Password", "parity-pass-123");
+        click_role(&mut harness, Role::Button, "Register");
+        wait_for(&mut harness, "the registration", |_| {
+            sent.lock().unwrap().is_some()
+        });
+        assert_eq!(sent.lock().unwrap().as_ref().unwrap()["locale"], "en");
+    }
+
+    /// Signed in, as on an invite, it is the account's language.
+    #[test]
+    fn signed_in_it_saves_the_account_language() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("auth-language-account");
+        let user = lena();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(
+                serde_json::json!({"user": user, "csrf_token": "csrf", "operator": false}),
+            )),
+            ("GET", "/invites/k7xm2pqrstuv") => Some(Reply::json(serde_json::json!({
+                "code": "k7xm2pqrstuv",
+                "server": {"id": "s1", "name": "Spieleabend", "member_count": 3},
+                "expires_at": null,
+                "member": false,
+            }))),
+            ("PUT", "/me/locale") => {
+                let body: serde_json::Value = serde_json::from_str(body).unwrap();
+                Some(Reply::json(serde_json::json!({"locale": body["locale"]})))
+            }
+            _ => None,
+        });
+        let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+        wait_for_label(&mut harness, "Beitreten");
+        click_role(&mut harness, Role::Button, "English");
+        wait_for(&mut harness, "the save", |_| api.saw("PUT /me/locale"));
+        wait_for_label(&mut harness, "Join");
+        assert_eq!(gelabber_i18n::get(), Locale::En);
+    }
+}
+
+/// An address the app does not know (GEL-246).
+mod not_found {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+
+    use super::painted;
+    use crate::app::testkit::{FakeApi, click_role, launcher, wait_for, wait_for_label};
+    use crate::platform::paths::testing::TempConfig;
+
+    #[test]
+    fn says_why_and_goes_back_to_the_page_before() {
+        let _config = TempConfig::new("auth-not-found-back");
+        let api = FakeApi::start(false, |_, _, _| None);
+        let mut harness = launcher(&api, "/login");
+        wait_for_label(&mut harness, "Passwort");
+        harness
+            .state_mut()
+            .app()
+            .expect("the app")
+            .navigate("/gibt-es-nicht");
+        wait_for_label(&mut harness, "Zurück");
+        assert!(painted(
+            &harness,
+            "Vielleicht ist der Link alt oder vertippt."
+        ));
+        click_role(&mut harness, Role::Link, "Zurück");
+        wait_for_label(&mut harness, "Passwort");
+    }
+
+    #[test]
+    fn offers_only_the_start_page_without_a_page_before() {
+        let _config = TempConfig::new("auth-not-found-start");
+        let api = FakeApi::start(false, |_, _, _| None);
+        let mut harness = launcher(&api, "/gibt-es-nicht");
+        wait_for_label(&mut harness, "Zur Startseite");
+        assert!(harness.query_by_label("Zurück").is_none());
+        click_role(&mut harness, Role::Link, "Zur Startseite");
+        wait_for(&mut harness, "the start page", |h| {
+            h.query_by_label("Zur Startseite").is_none()
+        });
     }
 }

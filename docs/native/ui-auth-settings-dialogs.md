@@ -372,7 +372,7 @@ Dead invite (not_found/invite_invalid/banned): h1 **"Einladung nicht nutzbar"** 
 
 ### 3.8 Misc front-door states
 
-- Not found (`pages/NotFoundPage.tsx:6-28`): auth card centred `max-width 384`, h1 **"Seite nicht gefunden"**, lead **"Diese Adresse gibt es in Gelabber nicht."**, footer link **"Zur Startseite"**. Whole page: container max 768, padding 40/24.
+- Not found (`pages/NotFoundPage.tsx:6-28`): auth card centred `max-width 384`, h1 **"Seite nicht gefunden"**, lead **"Diese Adresse gibt es in Gelabber nicht. Vielleicht ist der Link alt oder vertippt."**, footer links **"Zurück"** (only with a page before it in the tab) and **"Zur Startseite"**, 24px apart. Whole page: container max 768, padding 40/24.
 - Boot placeholder (`AuthLayout.tsx:49-64`, `auth.css:184-215`): centred grid gap 12: icon 48×48 radius 12, **"Gelabber"** 700 20px/1.2 ls −.02em, **"Verbinde…"** 500 13px muted. Non-first appearance fades in after 300ms (span after 600ms).
 - Session check failed (`components/SessionRecoveryNotice.tsx:50-109`): auth frame card, h1 **"Server antwortet nicht"** (offline: **"Keine Verbindung zu Gelabber"**), lead "Gelabber ist nicht erreichbar. Möglicherweise startet der Server neu." / "Dein Gerät ist offline. Sobald es wieder verbunden ist, geht es weiter.", status line (min-height 20, margin-top 12, 13px muted): "Wird geprüft…" or "Neuer Versuch in {s} s", primary lg **"Jetzt erneut versuchen"**.
 - Logout failed strip (`SessionRecoveryNotice.tsx:112-138`, `auth.css:223-236`): margin 12/16, padding 12/16, border 1 border + left 3px warning, radius 7, bg elevated, 13px; message + sm **"Erneut abmelden"** (pending "Wird abgemeldet…").
