@@ -153,7 +153,7 @@ jobs:
       # summary says whether it changed, the artifact holds the file to commit.
       - name: Rust toolchain (notices)
         if: steps.build.outcome == 'success'
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0 (branch)
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0 (branch)
 
       - name: Renew the third-party notices
         id: notices
@@ -319,7 +319,7 @@ jobs:
             xvfb xauth mesa-vulkan-drivers gdb
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0 (branch)
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0 (branch)
         with:
           components: rustfmt, clippy
 
@@ -535,7 +535,7 @@ jobs:
           persist-credentials: false
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0 (branch)
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0 (branch)
 
       - name: Notices are current
         run: python3 desktop/packaging/third-party-notices.py --check
@@ -623,7 +623,7 @@ jobs:
 
       - name: Rust toolchain
         id: toolchain
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0 (branch)
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0 (branch)
         with:
           components: rustfmt, clippy
 
