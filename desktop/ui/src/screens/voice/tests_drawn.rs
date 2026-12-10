@@ -616,6 +616,56 @@ fn the_microphone_test_says_silence_under_the_input_level() {
     assert_eq!(h.query_all_by_label(silent).count(), 1, "said once");
 }
 
+/// GEL-233: Strong that fell back in the microphone test says so in plain
+/// words with "Erneut versuchen", which starts the test again; nothing of
+/// it while the chosen filter runs.
+#[test]
+fn the_microphone_test_offers_another_try_when_the_filter_falls_back() {
+    use crate::screens::voice::dialogs;
+    use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
+    use gelabber_call::{MicTest, MicTestPhase, NoiseFilterLevels};
+    let (client, call) = offline();
+    let mut h = harness(client, call.clone(), dialogs::show);
+    prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
+    dialogs::open_mic_test(&h.ctx);
+    h.run_steps(4);
+    let levels = |used, strong| {
+        Some(NoiseFilterLevels {
+            used,
+            strong,
+            ms_per_block: 6.0,
+            max_ms: 7.0,
+        })
+    };
+    call.set_mic_test(MicTest {
+        phase: MicTestPhase::Active,
+        noise_filter: levels(NoiseFilterUsed::Strong, StrongFilterState::Active),
+        ..MicTest::default()
+    });
+    h.run_steps(4);
+    assert!(h.query_by_label("Erneut versuchen").is_none());
+
+    call.set_mic_test(MicTest {
+        phase: MicTestPhase::Active,
+        noise_filter: levels(NoiseFilterUsed::Standard, StrongFilterState::Failed),
+        ..MicTest::default()
+    });
+    h.run_steps(4);
+    assert_eq!(
+        h.get_by_label(
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut."
+        )
+        .accesskit_node()
+        .role(),
+        egui::accesskit::Role::Status
+    );
+    h.get_by_label("Erneut versuchen").click();
+    h.run_steps(4);
+    // The test started again (without the core here, it says it failed).
+    assert!(!matches!(call.mic_test().phase, MicTestPhase::Active));
+    assert!(h.query_by_label("Erneut versuchen").is_none());
+}
+
 /// GEL-515 (F21): "Mikrofon wählen" under "Kein Mikrofon" opens the
 /// microphone's settings at its arrow, as the silent microphone's notice
 /// does, not the settings page.
@@ -1476,7 +1526,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
         "Sprachübertragung",
         "Sprachaktivierung",
         "Rauschfilter",
-        "Mikrofon testen und vergleichen",
+        "Mikrofon testen",
         "Alle Audioeinstellungen →",
     ] {
         h.get_by_label(field);
@@ -1540,7 +1590,7 @@ fn the_microphones_settings_lead_to_its_test() {
     h.get_by_label("Eingabeeinstellungen").click();
     h.run_steps(4);
     assert!(!dialogs::open(&h.ctx));
-    h.get_by_label("Mikrofon testen und vergleichen").click();
+    h.get_by_label("Mikrofon testen").click();
     h.run_steps(4);
     assert!(dialogs::open(&h.ctx));
     assert!(h.query_by_label("Rauschfilter").is_none());
@@ -1576,9 +1626,9 @@ fn the_call_settings_choose_the_noise_filter() {
 }
 
 /// GEL-169: under the noise filter a line says what runs: the chosen
-/// filter's cost while it runs, and why another one runs when Strong fell
-/// back (DeepFilterNet3 too slow, RNNoise in its place), with the select
-/// still on the chosen one.
+/// filter's cost while it runs, and which runs instead when Strong fell
+/// back, why and what to do (GEL-233), with the select still on the
+/// chosen one.
 #[test]
 fn the_call_settings_say_under_the_noise_filter_what_runs() {
     use gelabber_call::NoiseFilterLevels;
@@ -1593,7 +1643,7 @@ fn the_call_settings_say_under_the_noise_filter_what_runs() {
     };
     let cost =
         "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.";
-    let slow = "Desktop-App: DeepFilterNet3 zu langsam für dieses Gerät, RNNoise als Ersatz";
+    let slow = "Statt „Stark“ läuft „Standard“. Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut.";
     let (client, call) = offline();
     let mut state = in_sofa(MicStatus::Live);
     state.noise_filter = filter(NoiseFilterUsed::Strong, StrongFilterState::Active);
@@ -1644,6 +1694,88 @@ fn before_a_call_the_settings_have_no_noise_filter() {
         h.get_by_label(field);
     }
     assert!(h.query_by_label("Rauschfilter").is_none());
+}
+
+fn noise_filter(
+    used: gelabber_call::logic::NoiseFilterUsed,
+    strong: gelabber_call::logic::StrongFilterState,
+) -> Option<gelabber_call::NoiseFilterLevels> {
+    Some(gelabber_call::NoiseFilterLevels {
+        used,
+        strong,
+        ms_per_block: 6.0,
+        max_ms: 7.0,
+    })
+}
+
+/// GEL-233: where another noise filter runs than the chosen one, the
+/// bar's microphone carries the mark and its settings say what runs, why,
+/// and offer to try again where that can help. While the chosen filter
+/// runs there is neither.
+#[test]
+fn a_filter_not_running_as_chosen_is_marked_with_the_way_back() {
+    use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
+    let mark = "Rauschfilter läuft nicht wie gewählt";
+    let retry = "Erneut versuchen";
+    let (client, call) = offline();
+    let mut state = in_sofa(MicStatus::Live);
+    state.noise_filter = noise_filter(NoiseFilterUsed::Strong, StrongFilterState::Active);
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), bar);
+    prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
+    h.run_steps(4);
+    assert!(h.query_by_label(mark).is_none());
+    assert!(!silent_mark(&mut h, "Stummschalten"));
+
+    // DeepFilterNet3 failed: Standard runs, and choosing it again may help.
+    state.noise_filter = noise_filter(NoiseFilterUsed::Standard, StrongFilterState::Failed);
+    call.set_state(state.clone());
+    h.run_steps(4);
+    h.get_by_label(mark);
+    assert!(silent_mark(&mut h, "Stummschalten"));
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(4);
+    let line = "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut.";
+    assert_eq!(
+        h.get_by_label(line).accesskit_node().role(),
+        egui::Role::Status
+    );
+    let said = h.get_by_label(line).rect();
+    let button = h.get_by_label(retry).rect();
+    assert!(button.top() >= said.bottom(), "{said:?} {button:?}");
+    h.get_by_label(retry).click();
+    h.run_steps(4);
+    assert_eq!(call.noise_filter_retries(), 1);
+    assert_eq!(prefs::get(&h.ctx).processing_mode, "strong");
+
+    // An app without DeepFilterNet3: trying again cannot help.
+    state.noise_filter = noise_filter(NoiseFilterUsed::Standard, StrongFilterState::Unavailable);
+    call.set_state(state.clone());
+    h.run_steps(4);
+    h.get_by_label(
+        "Statt „Stark“ läuft „Standard“. Diese Version der App enthält ihn nicht. Installiere die aktuelle Version.",
+    );
+    assert!(h.query_by_label(retry).is_none());
+
+    // While it loads it is on its way: the bar has no mark.
+    state.noise_filter = noise_filter(NoiseFilterUsed::Standard, StrongFilterState::Loading);
+    call.set_state(state.clone());
+    h.run_steps(4);
+    assert!(h.query_by_label(mark).is_none());
+    assert!(h.query_by_label(retry).is_none());
+
+    // In English.
+    state.noise_filter = noise_filter(NoiseFilterUsed::Standard, StrongFilterState::Slow);
+    call.set_state(state);
+    let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    h.run_steps(4);
+    h.get_by_label("Noise filter isn’t running as chosen");
+    h.get_by_label("Input settings").click();
+    h.run_steps(4);
+    h.get_by_label(
+        "“Standard” is running instead of “Strong”. This device is too slow for it. Close other programs and try again.",
+    );
+    h.get_by_label("Try again");
 }
 
 /// Whether the call bar's microphone carries the warning dot over its

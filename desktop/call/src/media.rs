@@ -560,6 +560,14 @@ pub(crate) fn retry_microphone(inner: &Arc<Inner>) {
     }
 }
 
+/// The same capture mode again: the core's `SetNoiseFilter` reloads Strong
+/// after it failed and starts it afresh after it was too slow.
+pub(crate) fn retry_noise_filter(inner: &Arc<Inner>) {
+    if let Some(session) = inner.media.current() {
+        spawn(inner, async move { session.restart_microphone().await });
+    }
+}
+
 pub(crate) fn dismiss_silent_mic(inner: &Arc<Inner>) {
     if let Some(session) = inner.media.current() {
         session.st.lock().silent_mic.dismiss();

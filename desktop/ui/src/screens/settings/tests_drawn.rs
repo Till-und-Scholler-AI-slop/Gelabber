@@ -192,6 +192,64 @@ fn the_call_settings_links_lead_to_the_page() {
     });
 }
 
+/// GEL-233: under the filter cards Settings › Audio says when the chosen
+/// filter does not run in the call: no filter at all on a microphone that
+/// does not run at 48 kHz, and how to fix it; Standard in Strong's place
+/// after it failed, with the way to try again. Nothing of it while the
+/// chosen filter runs.
+#[test]
+fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
+    use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
+    use gelabber_call::{CallState, CallStatus, MicStatus, NoiseFilterLevels};
+    with_config("filter-mismatch", || {
+        let (mut h, _world, _client, call) = harness("/settings/audio", settings_page("audio"));
+        let filter = |used, strong| {
+            Some(NoiseFilterLevels {
+                used,
+                strong,
+                ms_per_block: 6.0,
+                max_ms: 7.0,
+            })
+        };
+        let mut state = CallState {
+            status: CallStatus::Connected,
+            channel: Some(uuid::Uuid::nil()),
+            mic: MicStatus::Live,
+            noise_filter: filter(NoiseFilterUsed::Standard, StrongFilterState::Off),
+            ..CallState::default()
+        };
+        call.set_state(state.clone());
+        h.run_steps(4);
+        let none = "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Das Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes Mikrofon oder stelle es in den Toneinstellungen des Systems auf 48 kHz.";
+        assert!(h.query_by_label(none).is_none());
+        assert!(h.query_by_label("Erneut versuchen").is_none());
+
+        state.noise_filter = filter(NoiseFilterUsed::Off, StrongFilterState::Off);
+        call.set_state(state.clone());
+        h.run_steps(4);
+        assert_eq!(
+            h.get_by_label(none).accesskit_node().role(),
+            egui::Role::Status
+        );
+        // Another microphone or rate, not another try.
+        assert!(h.query_by_label("Erneut versuchen").is_none());
+
+        super::prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
+        state.noise_filter = filter(NoiseFilterUsed::Standard, StrongFilterState::Failed);
+        call.set_state(state);
+        h.run_steps(4);
+        h.get_by_label(
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut.",
+        );
+        // Further down the page than the window reaches.
+        h.get_by_label("Erneut versuchen").scroll_to_me();
+        h.run_steps(4);
+        h.get_by_label("Erneut versuchen").click();
+        h.run_steps(4);
+        assert_eq!(call.noise_filter_retries(), 1);
+    });
+}
+
 /// `/settings/audio#diagnostics`, as the web's hash: the page opens on
 /// the diagnostics, their heading focused.
 #[test]

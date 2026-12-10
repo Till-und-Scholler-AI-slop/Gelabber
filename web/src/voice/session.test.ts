@@ -1,5 +1,5 @@
 import * as callSounds from "./callSounds.ts";
-import { useAudioProcessing } from "./audioProcessing.ts";
+import { retryNoiseFilter, useAudioProcessing } from "./audioProcessing.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ClientFrame, ErrFrame, SigEvent } from "../ws/protocol.ts";
@@ -928,7 +928,13 @@ describe("voice session", () => {
   /** The join's replay of `owners`, each live: it comes before the own `j`. */
   function replayLives(emit: (event: SigEvent) => void, ...owners: string[]) {
     for (const u of owners) {
-      const base = { op: "sig" as const, s: "srv", c: "voice", u, replay: true };
+      const base = {
+        op: "sig" as const,
+        s: "srv",
+        c: "voice",
+        u,
+        replay: true,
+      };
       emit({ ...base, t: "j" });
       emit({ ...base, t: "p", k: "s" });
     }
@@ -1141,7 +1147,15 @@ describe("voice session", () => {
       expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
       expect(f.watchFrames()).toEqual({
         gateway: [
-          { op: "sig", t: "w", s: "srv", c: "voice", o: "ada", k: "s", on: true },
+          {
+            op: "sig",
+            t: "w",
+            s: "srv",
+            c: "voice",
+            o: "ada",
+            k: "s",
+            on: true,
+          },
         ],
         // A new media seat is told again; one that stayed still knows.
         media: keepMedia ? [] : [{ u: "ada", k: "s", on: true }],
@@ -1197,7 +1211,14 @@ describe("voice session", () => {
       watch: ["ada", "bob"],
     });
     // Ada's Live ended between the click and the join; Bob's runs.
-    emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "ada", replay: true });
+    emitSig({
+      op: "sig",
+      t: "j",
+      s: "srv",
+      c: "voice",
+      u: "ada",
+      replay: true,
+    });
     replayLives(emitSig, "bob");
     emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
     expect(useVoice.getState().sourceSubscriptions).toEqual({
@@ -2971,7 +2992,8 @@ describe("voice session", () => {
       expect(
         env.errors.some(
           (error) =>
-            error instanceof Error && error.message.includes("Browser-Ersatz"),
+            error instanceof Error &&
+            error.message.includes("die Filter des Browsers springen ein"),
         ),
       ).toBe(true);
       expect(useVoice.getState().status).toBe("joined");
@@ -3019,6 +3041,100 @@ describe("voice session", () => {
     } finally {
       globalThis.AudioContext = previousContext;
       globalThis.AudioWorkletNode = previousWorklet;
+    }
+  });
+
+  // GEL-233: "Erneut versuchen" brings the chosen filter back without a reload.
+  it("captures with the chosen filter again when the user retries after it failed", async () => {
+    const worklets: Array<{ onprocessorerror: (() => void) | null }> = [];
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        state = "running";
+        sampleRate = 48_000;
+        onstatechange: (() => void) | null = null;
+        audioWorklet = { addModule: async () => {} };
+        resume = async () => {};
+        close = async () => {
+          this.state = "closed";
+        };
+        createMediaStreamSource() {
+          return { connect() {}, disconnect() {} };
+        }
+        createGain() {
+          return { gain: { value: 1 }, connect() {}, disconnect() {} };
+        }
+        createMediaStreamDestination() {
+          return { stream: fakeStream(`processed-${worklets.length}`) };
+        }
+      },
+    );
+    vi.stubGlobal(
+      "AudioWorkletNode",
+      class {
+        onprocessorerror: (() => void) | null = null;
+        port = {
+          onmessage: null as
+            ((event: { data: { ready: boolean } }) => void) | null,
+          postMessage() {},
+          close() {},
+        };
+        constructor() {
+          worklets.push(this);
+          queueMicrotask(() =>
+            this.port.onmessage?.({ data: { ready: true } }),
+          );
+        }
+        connect() {}
+        disconnect() {}
+      },
+    );
+    const hash =
+      "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c";
+    const digest = vi
+      .spyOn(globalThis.crypto.subtle, "digest")
+      .mockImplementation(
+        async () =>
+          Uint8Array.from(hash.match(/../g)!, (part) => parseInt(part, 16))
+            .buffer,
+      );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
+      ),
+    );
+    try {
+      const asked: MediaStreamConstraints[] = [];
+      const env = install({
+        mediaStreamFor: (index, constraints) => {
+          asked.push(constraints);
+          return fakeStream(`mic-${index}`);
+        },
+      });
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      await until(() =>
+        expect(useAudioProcessing.getState().actual).toBe("enhanced"),
+      );
+      // RNNoise fails mid-call: the browser's filters stand in.
+      worklets.at(-1)!.onprocessorerror?.();
+      await until(() =>
+        expect(useAudioProcessing.getState()).toMatchObject({
+          actual: "browser",
+          standIn: "error",
+        }),
+      );
+      expect(asked.at(-1)?.audio).toMatchObject({ noiseSuppression: true });
+      expect(env.errors.length).toBeGreaterThan(0);
+      // "Erneut versuchen": Standard again, with the browser's filter off.
+      expect(retryNoiseFilter()).toBe(true);
+      await until(() =>
+        expect(useAudioProcessing.getState().actual).toBe("enhanced"),
+      );
+      expect(asked.at(-1)?.audio).toMatchObject({ noiseSuppression: false });
+    } finally {
+      digest.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 

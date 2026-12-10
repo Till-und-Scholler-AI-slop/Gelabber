@@ -163,7 +163,7 @@ for (const engine of engines) {
         .patch({ processingMode: "enhanced" });
     });
     await page
-      .getByRole("button", { name: "Mikrofon testen und vergleichen" })
+      .getByRole("button", { name: "Mikrofon testen", exact: true })
       .click();
     await page
       .getByRole("button", { name: "Test starten", exact: true })
