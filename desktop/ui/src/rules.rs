@@ -7,6 +7,8 @@ use gelabber_client::ApiError;
 use gelabber_client::store::SendStage;
 use gelabber_i18n::{auth, chat};
 
+use crate::screens::chat::time::format_clock;
+
 pub const PASSWORD_MIN: usize = 8;
 pub const PASSWORD_MAX: usize = 128;
 pub const NAME_MAX: usize = 64;
@@ -297,8 +299,7 @@ pub struct SendFailure {
 }
 
 /// Refusals whose reason the text names; the same send fails again.
-const SEND_FINAL: [&str; 8] = [
-    "quota_exceeded",
+const SEND_FINAL: [&str; 7] = [
     "dm_not_allowed",
     "message_request_limit",
     "message_request_pending",
@@ -318,8 +319,15 @@ const SEND_PASSING: [&str; 4] = [
 
 /// `sendFailure` (#581, GEL-216): why a send failed, where the server named
 /// a reason; otherwise the stage's text, with status and code for a refusal
-/// or a server fault's reference.
-pub fn send_failure(stage: SendStage, error: &ApiError, gif: bool) -> SendFailure {
+/// or a server fault's reference. `at` is when the failure came back: an
+/// upload limit names the local clock time it lets uploads through again
+/// (GEL-227).
+pub fn send_failure(
+    stage: SendStage,
+    error: &ApiError,
+    gif: bool,
+    at: chrono::DateTime<chrono::Utc>,
+) -> SendFailure {
     let fallback = stage.failed();
     let say = |text: String, retry: bool| SendFailure { text, retry };
     let ApiError::Api {
@@ -336,6 +344,24 @@ pub fn send_failure(stage: SendStage, error: &ApiError, gif: bool) -> SendFailur
         Some("invalid") => return say(chat::send_gif_gone().to_owned(), false),
         Some("unavailable") => return say(chat::send_gif_off().to_owned(), false),
         _ => {}
+    }
+    if code == "rate_limited" && error.scope() == Some(gelabber_client::LimitScope::Uploads) {
+        let text = match retry_after.filter(|wait| *wait > 0.0) {
+            Some(wait) => {
+                let until = at + chrono::Duration::milliseconds((wait * 1000.0).ceil() as i64);
+                chat::send_upload_rate_limited_wait(&format_clock(until))
+            }
+            None => chat::send_upload_rate_limited().to_owned(),
+        };
+        return say(text, true);
+    }
+    // The daily quota counts per UTC day: it resets at the next UTC
+    // midnight, the same send fails until then.
+    if code == "quota_exceeded" {
+        return say(
+            chat::send_quota_exceeded_at(&format_clock(next_utc_midnight(at))),
+            false,
+        );
     }
     if code == "rate_limited" {
         let text = match retry_after.filter(|wait| *wait > 0.0) {
@@ -417,6 +443,57 @@ pub fn format_size(bytes: u64) -> String {
         format!("{mb} MB")
     } else {
         format!("{} KB", ((bytes as f64 / 1024.0).round() as u64).max(1))
+    }
+}
+
+/// The first instant of the UTC day after `at`'s: when the daily upload
+/// quota starts again.
+pub fn next_utc_midnight(at: chrono::DateTime<chrono::Utc>) -> chrono::DateTime<chrono::Utc> {
+    (at.date_naive() + chrono::Days::new(1))
+        .and_time(chrono::NaiveTime::MIN)
+        .and_utc()
+}
+
+/// A size in the upload quota's line (GEL-227): "0 MB", whole KB under
+/// 1 MiB ("12 KB"), whole MB under 1 GiB ("320 MB"), else GB with at most
+/// one decimal ("1 GB", "1,5 GB"; "1.5 GB" in English). Binary units, no
+/// grouping.
+pub fn format_quota_bytes(bytes: u64) -> String {
+    use gelabber_i18n::{Locale, intl};
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * KIB;
+    const GIB: f64 = MIB * KIB;
+    let group = match gelabber_i18n::get() {
+        Locale::De => '.',
+        Locale::En => ',',
+    };
+    let value = bytes as f64;
+    let (number, unit) = if bytes == 0 {
+        (0.0, "MB")
+    } else if value < MIB {
+        ((value / KIB).round().max(1.0), "KB")
+    } else if value < GIB {
+        ((value / MIB).round(), "MB")
+    } else {
+        (value / GIB, "GB")
+    };
+    let digits = usize::from(unit == "GB");
+    let shown = intl::format_number(number, 0, digits).replace(group, "");
+    format!("{shown} {unit}")
+}
+
+/// `uploadQuota.used` / `uploadQuota.unlimited`: the settings line of
+/// today's uploads.
+pub fn upload_quota_line(quota: &gelabber_client::UploadQuota) -> String {
+    use gelabber_i18n::settings;
+    let used = format_quota_bytes(quota.used);
+    match quota.limit {
+        Some(limit) => settings::upload_quota_used(
+            &used,
+            &format_quota_bytes(limit),
+            &format_clock(quota.resets_at),
+        ),
+        None => settings::upload_quota_unlimited(&used),
     }
 }
 
@@ -620,6 +697,7 @@ pub fn link_token(fragment: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
 
     #[test]
     fn a_request_that_ran_out_of_time_is_not_a_lost_connection() {
@@ -1036,6 +1114,7 @@ mod tests {
             fields,
             retry_after: None,
             request_id: None,
+            scope: None,
         }
     }
 
@@ -1118,7 +1197,7 @@ mod tests {
         use gelabber_client::store::SendStage::{Bind, Presign, Upload};
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         let case = |error: &ApiError, gif: bool| {
-            let failure = send_failure(Bind, error, gif);
+            let failure = send_failure(Bind, error, gif, Utc::now());
             (failure.text, failure.retry)
         };
         use serde_json::json;
@@ -1179,7 +1258,6 @@ mod tests {
             ("The request was not valid.".into(), false)
         );
         for code in [
-            "quota_exceeded",
             "dm_not_allowed",
             "message_request_limit",
             "message_request_pending",
@@ -1213,16 +1291,21 @@ mod tests {
         );
         // A server fault at the upload names its reference.
         let fault = with_id(api(500, "internal", json!({})), "9f2c41d07ab3e815");
-        let upload = send_failure(Upload, &fault, false);
+        let upload = send_failure(Upload, &fault, false, Utc::now());
         assert_eq!(
             upload.text,
             "File upload failed. Reference: 9f2c41d07ab3e815"
         );
         assert!(upload.retry);
-        let without = send_failure(Presign, &api(500, "internal", json!({})), false);
+        let without = send_failure(Presign, &api(500, "internal", json!({})), false, Utc::now());
         assert_eq!(without.text, "Preparing the upload failed.");
         assert!(without.retry);
-        let lost = send_failure(Upload, &ApiError::Transport("reset".into()), false);
+        let lost = send_failure(
+            Upload,
+            &ApiError::Transport("reset".into()),
+            false,
+            Utc::now(),
+        );
         assert_eq!(lost.text, "File upload failed.");
         assert!(lost.retry);
         // A bind whose answer was lost: the stage's text and a reference.
@@ -1249,7 +1332,8 @@ mod tests {
             send_failure(
                 Bind,
                 &api(422, "validation_failed", json!({ "gif": "invalid" })),
-                true
+                true,
+                Utc::now()
             )
             .text,
             "Dieses GIF ist nicht mehr verfügbar."
@@ -1259,18 +1343,19 @@ mod tests {
             *retry_after = Some(1.0);
         }
         assert_eq!(
-            send_failure(Bind, &busy, false).text,
+            send_failure(Bind, &busy, false, Utc::now()).text,
             "Zu viele Nachrichten. Versuch es in 1 Sekunde noch mal."
         );
         assert_eq!(
-            send_failure(Bind, &api(404, "not_found", json!({})), false).text,
+            send_failure(Bind, &api(404, "not_found", json!({})), false, Utc::now()).text,
             "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
         );
         assert_eq!(
             send_failure(
                 Bind,
                 &api(422, "validation_failed", json!({ "content": "too_long" })),
-                false
+                false,
+                Utc::now()
             )
             .text,
             "Die Nachricht ist zu lang."
@@ -1279,10 +1364,154 @@ mod tests {
             send_failure(
                 Upload,
                 &with_id(api(500, "internal", json!({})), "9f2c41d07ab3e815"),
-                false
+                false,
+                Utc::now()
             )
             .text,
             "Dateiübertragung fehlgeschlagen. Referenz: 9f2c41d07ab3e815"
+        );
+    }
+
+    fn limited(
+        code: &str,
+        scope: Option<gelabber_client::LimitScope>,
+        wait: Option<f64>,
+    ) -> ApiError {
+        let mut error = api(429, code, serde_json::json!({}));
+        if let ApiError::Api {
+            retry_after,
+            scope: named,
+            ..
+        } = &mut error
+        {
+            *retry_after = wait;
+            *named = scope;
+        }
+        error
+    }
+
+    /// The hourly upload limit names the local time it lets uploads
+    /// through again, counted from when the refusal came back; the daily
+    /// quota names the next UTC midnight in local time (GEL-227).
+    #[test]
+    fn an_upload_limit_names_the_time_it_lifts() {
+        use gelabber_client::store::SendStage::{Bind, Presign};
+        let at: chrono::DateTime<Utc> = "2026-12-10T22:15:30Z".parse().unwrap();
+        let clock = crate::screens::chat::time::format_clock;
+        let hour = limited(
+            "rate_limited",
+            Some(gelabber_client::LimitScope::Uploads),
+            Some(1800.0),
+        );
+        let failure = send_failure(Presign, &hour, false, at);
+        assert_eq!(
+            failure.text,
+            format!(
+                "Upload-Limit erreicht. Versuch es um {} noch mal.",
+                clock("2026-12-10T22:45:30Z".parse().unwrap())
+            )
+        );
+        assert!(failure.retry, "the limit passes");
+        let no_wait = send_failure(
+            Presign,
+            &limited(
+                "rate_limited",
+                Some(gelabber_client::LimitScope::Uploads),
+                None,
+            ),
+            false,
+            at,
+        );
+        assert_eq!(
+            no_wait.text,
+            "Upload-Limit erreicht. Versuch es später noch mal."
+        );
+        assert!(no_wait.retry);
+        // Another limit keeps its own words, in seconds.
+        let messages = send_failure(Bind, &limited("rate_limited", None, Some(5.0)), false, at);
+        assert_eq!(
+            messages.text,
+            "Zu viele Nachrichten. Versuch es in 5 Sekunden noch mal."
+        );
+        let quota = send_failure(Presign, &limited("quota_exceeded", None, None), false, at);
+        let midnight = clock("2026-12-11T00:00:00Z".parse().unwrap());
+        assert_eq!(
+            quota.text,
+            format!("Tageslimit für Uploads erreicht. Es wird um {midnight} zurückgesetzt.")
+        );
+        assert!(!quota.retry, "the same upload fails until midnight UTC");
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            send_failure(Presign, &hour, false, at).text,
+            format!(
+                "Upload limit reached. Try again at {}.",
+                clock("2026-12-10T22:45:30Z".parse().unwrap())
+            )
+        );
+        assert_eq!(
+            send_failure(Presign, &limited("quota_exceeded", None, None), false, at).text,
+            format!("Daily upload limit reached. It resets at {midnight}.")
+        );
+    }
+
+    #[test]
+    fn the_quota_day_ends_at_utc_midnight() {
+        let at = |s: &str| s.parse::<chrono::DateTime<Utc>>().unwrap();
+        assert_eq!(
+            next_utc_midnight(at("2026-12-10T00:00:00Z")),
+            at("2026-12-11T00:00:00Z")
+        );
+        assert_eq!(
+            next_utc_midnight(at("2026-12-31T23:59:59Z")),
+            at("2027-01-01T00:00:00Z")
+        );
+    }
+
+    #[test]
+    fn quota_sizes_read_in_whole_units_below_a_gigabyte() {
+        const MIB: u64 = 1024 * 1024;
+        assert_eq!(format_quota_bytes(0), "0 MB");
+        assert_eq!(format_quota_bytes(1), "1 KB");
+        assert_eq!(format_quota_bytes(12 * 1024 + 100), "12 KB");
+        assert_eq!(format_quota_bytes(320 * MIB + 1000), "320 MB");
+        assert_eq!(format_quota_bytes(1024 * MIB), "1 GB");
+        assert_eq!(format_quota_bytes(1536 * MIB), "1,5 GB");
+        assert_eq!(format_quota_bytes(1600 * MIB), "1,6 GB");
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(format_quota_bytes(1536 * MIB), "1.5 GB");
+        assert_eq!(format_quota_bytes(2000 * 1024 * MIB), "2000 GB");
+    }
+
+    #[test]
+    fn the_quota_line_names_use_limit_and_reset() {
+        const MIB: u64 = 1024 * 1024;
+        let resets_at: chrono::DateTime<Utc> = "2026-12-11T00:00:00Z".parse().unwrap();
+        let time = crate::screens::chat::time::format_clock(resets_at);
+        let mut quota = gelabber_client::UploadQuota {
+            used: 320 * MIB,
+            limit: Some(1024 * MIB),
+            resets_at,
+        };
+        assert_eq!(
+            upload_quota_line(&quota),
+            format!("Heute hochgeladen: 320 MB von 1 GB, wird um {time} zurückgesetzt")
+        );
+        {
+            let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+            assert_eq!(
+                upload_quota_line(&quota),
+                format!("Uploaded today: 320 MB of 1 GB, resets at {time}")
+            );
+        }
+        quota.limit = None;
+        assert_eq!(
+            upload_quota_line(&quota),
+            "Heute hochgeladen: 320 MB. Kein Tageslimit."
+        );
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            upload_quota_line(&quota),
+            "Uploaded today: 320 MB. No daily limit."
         );
     }
 

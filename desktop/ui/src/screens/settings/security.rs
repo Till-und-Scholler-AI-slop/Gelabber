@@ -1,7 +1,8 @@
 //! Einstellungen → Sicherheit (pages/SecurityArea.tsx): "Angemeldet als",
 //! the section "Anmeldung" (sign_in.rs, #518), "Angemeldete Geräte" with
 //! one row per signed-in device and "Alle anderen Geräte abmelden"
-//! (GEL-139), and "Kontodaten" with the data export and deleting the
+//! (GEL-139), "Uploads" with today's uploads against the daily limit
+//! (GEL-227), and "Kontodaten" with the data export and deleting the
 //! account (#519). Every row is a settings action row (controls.rs
 //! `action_row`).
 
@@ -62,6 +63,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut SecurityState) {
         s.started = true;
         app.client.load_devices();
         app.client.load_export();
+        app.client.load_upload_quota();
         s.export.read_at = ui.input(|i| i.time);
     }
     // "Angemeldet als <b>{email}</b>": split first, then the address
@@ -78,6 +80,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut SecurityState) {
     crate::text::show(ui, &block);
     sign_in::section(ui, app, &mut s.sign_in);
     devices(ui, app, s);
+    upload_quota(ui, app);
     account_data(ui, app, s);
 }
 
@@ -562,6 +565,52 @@ fn sign_out_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
     if pending || dialog.sent.is_some() || dialog.confirm.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
+}
+
+// ---------------------------------------------------------- upload quota
+
+/// `UploadQuotaSection` (GEL-227): today's uploads against the daily limit,
+/// and that deleting files does not give any of it back.
+fn upload_quota(ui: &mut Ui, app: &mut AppCtx) {
+    section_heading(
+        ui,
+        settings_texts::upload_quota_title(),
+        None,
+        "upload-quota-heading",
+    );
+    let (quota, op) = app
+        .client
+        .with_state(|st| (st.upload_quota.clone(), st.op("upload_quota").cloned()));
+    let Some(quota) = quota else {
+        let failed = matches!(op, Some(OpState::Failed(_)));
+        let pending = matches!(op, Some(OpState::Pending));
+        if state_cell(
+            ui,
+            settings_texts::upload_quota_load_failed(),
+            failed,
+            pending,
+            1,
+        ) {
+            app.client.load_upload_quota();
+        }
+        return;
+    };
+    let theme = Theme::of(ui.ctx());
+    let width = ui.available_width();
+    ui.add_space(8.0);
+    let line = crate::rules::upload_quota_line(&quota);
+    let rect = controls::paragraph(ui, &line, text::UI, theme.c.text, width);
+    let response = ui.interact(rect, ui.scope_id().with("upload-quota"), Sense::hover());
+    crate::widgets::announce(&response, egui::Role::Label, &line);
+    announced_hint(ui, settings_texts::upload_quota_kept(), theme.c.muted);
+    ui.add_space(8.0);
+    crate::widgets::rule_h(
+        ui.painter(),
+        theme.c.border,
+        ui.cursor().min.x..=ui.cursor().min.x + width,
+        ui.cursor().min.y,
+    );
+    ui.add_space(1.0);
 }
 
 // --------------------------------------------------------- account data
@@ -1213,6 +1262,7 @@ mod tests {
             fields: serde_json::Value::Null,
             retry_after,
             request_id: None,
+            scope: None,
         };
         assert_eq!(
             export_request_error(&refusal("rate_limited", Some(5.0 * 3600.0 - 10.0))),
@@ -1295,8 +1345,31 @@ mod drawn {
             ("GET", "/auth/sessions") => Some(Reply::json(sessions(false))),
             ("GET", "/auth/methods") => Some(Reply::json(methods())),
             ("GET", "/me/export") => Some(Reply::json(no_export())),
+            ("GET", "/me/upload-quota") => Some(Reply::json(quota())),
             _ => None,
         }
+    }
+
+    /// 320 MB of 1 GB, reset at the next UTC midnight.
+    fn quota() -> Value {
+        json!({"used": 320 * 1024 * 1024, "limit": 1024 * 1024 * 1024,
+               "resets_at": "2036-11-12T00:00:00Z"})
+    }
+
+    /// Scrolls the area to its end, where "Konto löschen" is.
+    fn to_the_end(h: &mut Harness<'_, Launcher>) {
+        h.event(egui::Event::PointerMoved(egui::pos2(800.0, 400.0)));
+        for _ in 0..10 {
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -200.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.step();
+        }
+        h.run_steps(10);
     }
 
     fn button<'h>(h: &'h Harness<'_, Launcher>, label: &'h str) -> Vec<egui_kittest::Node<'h>> {
@@ -1453,6 +1526,42 @@ mod drawn {
         assert!(h.query_by_label("Alle anderen Geräte abmelden").is_none());
         assert_eq!(href(&mut h), "/settings/konto");
         assert!(!api.saw("POST /auth/logout"));
+    }
+
+    /// "Uploads" between the devices and Kontodaten: today's uploads against
+    /// the limit and when it resets, and that deleting files gives nothing
+    /// back; a failed read says so and "Erneut versuchen" reads again
+    /// (GEL-227).
+    #[test]
+    fn todays_uploads_against_the_limit() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-quota");
+        let down = Arc::new(AtomicBool::new(true));
+        let failing = down.clone();
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/me/upload-quota") if failing.load(Ordering::SeqCst) => {
+                Some(Reply::error(500, "internal"))
+            }
+            _ => page(method, path),
+        });
+        let mut h = launcher(&api, "/settings/konto");
+        let failed = "Die heutigen Uploads konnten nicht geladen werden.";
+        wait_for_label(&mut h, failed);
+        assert!(h.query_by_label("Uploads").is_some());
+        assert_eq!(button(&h, "Erneut versuchen").len(), 1);
+        down.store(false, Ordering::SeqCst);
+        press(&mut h, "Erneut versuchen", 0);
+        let time =
+            crate::screens::chat::time::format_clock("2036-11-12T00:00:00Z".parse().unwrap());
+        let line = format!("Heute hochgeladen: 320 MB von 1 GB, wird um {time} zurückgesetzt");
+        wait_for_label(&mut h, &line);
+        assert!(h.query_by_label(failed).is_none());
+        assert!(
+            h.query_by_label("Gelöschte Dateien geben das Kontingent nicht wieder frei.")
+                .is_some()
+        );
+        let y = |label: &str| h.get_by_label(label).rect().top();
+        assert!(y("Angemeldete Geräte") < y("Uploads"));
+        assert!(y("Uploads") < y("Kontodaten"));
     }
 
     /// A wrong password stays in the dialog; a failure of the request says
@@ -1670,6 +1779,7 @@ mod drawn {
         // The list of servers is in before the dialog decides.
         wait_for(&mut h, "the servers", |_| api.saw("GET /servers"));
         h.run_steps(3);
+        to_the_end(&mut h);
         press(&mut h, "Konto löschen", 0);
         wait_for_label(&mut h, "1 Mitglied");
         // Its row, beside the rail's tile.
@@ -1714,6 +1824,7 @@ mod drawn {
         });
         wait_for(&mut h, "the servers", |_| api.saw("GET /servers"));
         h.run_steps(3);
+        to_the_end(&mut h);
         press(&mut h, "Konto löschen", 0);
         wait_for_label(&mut h, "Konto endgültig löschen?");
         // Empty: nothing is sent.

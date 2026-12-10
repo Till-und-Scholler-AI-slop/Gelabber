@@ -1070,6 +1070,7 @@ impl Client {
                         row.uploaded.clear();
                     }
                     row.failed = Some(error);
+                    row.failed_at = chrono::Utc::now();
                 });
                 // The server may have taken it and counted it against a
                 // message request (#563): the DM's fetch says.
@@ -2159,6 +2160,7 @@ impl Client {
                         fields: serde_json::Value::Null,
                         retry_after: None,
                         request_id: None,
+                        scope: None,
                     });
                 }
                 match target {
@@ -2350,6 +2352,17 @@ impl Client {
             "export",
             async move { http.export_status().await },
             |s, e| s.export = Some(e),
+        );
+    }
+
+    /// Today's uploads against the daily limit (GEL-227). Op key
+    /// `upload_quota`.
+    pub fn load_upload_quota(&self) {
+        let http = self.http().clone();
+        self.run(
+            "upload_quota",
+            async move { http.upload_quota().await },
+            |s, q| s.upload_quota = Some(q),
         );
     }
 
@@ -2989,6 +3002,7 @@ fn owns_servers() -> ApiError {
         fields: serde_json::Value::Null,
         retry_after: None,
         request_id: None,
+        scope: None,
     }
 }
 
@@ -3537,6 +3551,7 @@ mod tests {
             fields: serde_json::Value::Null,
             retry_after: None,
             request_id: None,
+            scope: None,
         };
         let said = |client: &Client| {
             client

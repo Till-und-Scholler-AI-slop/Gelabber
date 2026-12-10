@@ -63,6 +63,8 @@ pub struct PendingMessage {
     pub files: Vec<OutgoingFile>,
     pub created_at: Timestamp,
     pub failed: Option<ApiError>,
+    /// When `failed` came back: a limit's wait counts from then.
+    pub failed_at: Timestamp,
     /// Where the send is, or where it stopped.
     pub stage: SendStage,
     /// The bind's answer did not come back (`status: "uncertain"`): the
@@ -86,6 +88,7 @@ impl PendingMessage {
             files: Vec::new(),
             created_at,
             failed: None,
+            failed_at: created_at,
             stage: SendStage::Bind,
             uncertain: false,
             uploaded: Vec::new(),
@@ -661,6 +664,9 @@ pub struct State {
     pub devices: Option<Vec<DeviceSession>>,
     /// The account's data export (`load_export`); `None` until read.
     pub export: Option<ExportStatus>,
+    /// Today's uploads against the daily limit (`load_upload_quota`);
+    /// `None` until read.
+    pub upload_quota: Option<UploadQuota>,
     /// The servers a refused deletion named (`409 owns_servers`).
     pub owned_servers: Option<Vec<OwnedServer>>,
     /// The account was deleted from here ("Dein Konto wurde gelöscht." on
@@ -2243,6 +2249,7 @@ mod tests {
             fields,
             retry_after: None,
             request_id: None,
+            scope: None,
         }
     }
 

@@ -25,7 +25,7 @@ pub use api::{FriendTarget, HistoryQuery};
 pub use commands::SettingTarget;
 pub use friends::FriendAction;
 pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
-pub use http::{ApiError, Download, DownloadError, Http, error_message};
+pub use http::{ApiError, Download, DownloadError, Http, LimitScope, error_message};
 pub use models::*;
 pub use store::{
     ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, Session, SessionEnd, State,

@@ -18,8 +18,8 @@ crate::strings! {
     area_profil_description = "Name, Bild und Profilkarte: so sehen dich andere."
         | "Name, picture and profile card: how others see you.";
     area_konto_label = "Sicherheit" | "Security";
-    area_konto_description = "Anmeldung, Geräte und Kontodaten."
-        | "Sign-in, devices and account data.";
+    area_konto_description = "Anmeldung, Geräte, Uploads und Kontodaten."
+        | "Sign-in, devices, uploads and account data.";
     area_blockiert_label = "Blockiert" | "Blocked";
     area_blockiert_description = "Wen du blockierst." | "People you block.";
     area_darstellung_label = "Darstellung" | "Appearance";
@@ -325,6 +325,33 @@ crate::strings! {
     security_sign_in_provider_disconnecting = "Trennen…" | "Disconnecting…";
     security_sign_in_provider_disconnected = "Getrennt." | "Disconnected.";
     security_sign_in_disconnect_confirm_label = "Trennen" | "Disconnect";
+
+    /// Today's uploads against the daily limit (`uploadQuota.*`, GEL-227).
+    upload_quota_title = "Uploads" | "Uploads";
+    upload_quota_kept = "Gelöschte Dateien geben das Kontingent nicht wieder frei."
+        | "Deleting files does not free up the quota.";
+    upload_quota_load_failed = "Die heutigen Uploads konnten nicht geladen werden."
+        | "Couldn't load today's uploads.";
+}
+
+/// `uploadQuota.used`: today's uploads, the daily limit and the local clock
+/// time it resets at.
+pub fn upload_quota_used(used: &str, limit: &str, time: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("Heute hochgeladen: {used} von {limit}, wird um {time} zurückgesetzt")
+        }
+        Locale::En => format!("Uploaded today: {used} of {limit}, resets at {time}"),
+    }
+}
+
+/// `uploadQuota.unlimited`: today's uploads where the instance sets no
+/// daily limit.
+pub fn upload_quota_unlimited(used: &str) -> String {
+    match get() {
+        Locale::De => format!("Heute hochgeladen: {used}. Kein Tageslimit."),
+        Locale::En => format!("Uploaded today: {used}. No daily limit."),
+    }
 }
 
 /// `security.signIn.password.none`.

@@ -162,11 +162,17 @@ pub fn validate_attachment_set(sizes: &[usize]) -> Option<(&'static str, &'stati
 
 /// `addFiles`: adds `next` to `files`, leaving out invalid ones and what
 /// would go over the message's limits; the note names every file left
-/// out ("<name>: <reason>", "Nicht angehängt: a, b. <reason>").
+/// out ("<name> ist leer.", "<name>: <reason>", "Nicht angehängt: a, b.
+/// <reason>").
 pub fn add_files(files: &mut Vec<OutgoingFile>, next: Vec<OutgoingFile>) -> Option<String> {
     let mut notes = Vec::new();
     let mut over: Vec<(String, Vec<String>)> = Vec::new();
     for mut candidate in next {
+        // Whatever its name or type: an empty file says so (GEL-227).
+        if candidate.data.is_empty() {
+            notes.push(gelabber_i18n::chat::composer_empty(&candidate.filename));
+            continue;
+        }
         if let Some((field, code)) = validate_attachment(&candidate) {
             notes.push(format!(
                 "{}: {}",
@@ -224,7 +230,7 @@ pub type Loaded = (Vec<OutgoingFile>, Vec<String>);
 pub type Loading = std::sync::Arc<parking_lot::Mutex<Option<Loaded>>>;
 
 /// Reads `sources` on a worker thread; a file over [`SIZE_MAX`] by its size
-/// on disk is named, not read.
+/// on disk is named, not read, and folders are named once, not opened.
 pub fn load(
     ctx: &egui::Context,
     sources: Vec<Source>,
@@ -236,6 +242,7 @@ pub fn load(
     let work = move || {
         let mut files = Vec::new();
         let mut notes = Vec::new();
+        let mut folder = false;
         for source in sources {
             match source {
                 Source::Path(path) => {
@@ -248,6 +255,7 @@ pub fn load(
                             "{filename}: {}",
                             crate::rules::field_message("size", "too_long")
                         )),
+                        Ok(meta) if meta.is_dir() => folder = true,
                         Ok(meta) if meta.is_file() => {
                             if let Ok(data) = std::fs::read(&path) {
                                 files.push(OutgoingFile {
@@ -263,6 +271,9 @@ pub fn load(
                 }
                 Source::Pasted(image) => files.extend(pasted_image(&image, now)),
             }
+        }
+        if folder {
+            notes.push(gelabber_i18n::chat::composer_folder().to_owned());
         }
         *out.lock() = Some((files, notes));
         ctx.request_repaint();
@@ -343,7 +354,7 @@ mod tests {
         );
         assert_eq!(
             note.as_deref(),
-            Some("seite.html: Dieser Dateityp ist nicht erlaubt. leer.txt: Die Datei ist leer.")
+            Some("seite.html: Dieser Dateityp ist nicht erlaubt. leer.txt ist leer.")
         );
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].content_type, "text/plain");
@@ -353,6 +364,58 @@ mod tests {
             note.as_deref(),
             Some("gross.zip: Die Datei ist zu groß (max. 25 MB).")
         );
+    }
+
+    /// An empty file says so, whatever its name or type, before any
+    /// upload; a folder is named once and not opened (GEL-227).
+    #[test]
+    fn empty_files_and_folders_are_left_out_with_their_reason() {
+        let mut files = Vec::new();
+        let note = add_files(&mut files, vec![file("notiz.xyz", 0), file("ok.txt", 1)]);
+        assert_eq!(note.as_deref(), Some("notiz.xyz ist leer."));
+        assert_eq!(files.len(), 1);
+        {
+            let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+            let note = add_files(&mut Vec::new(), vec![file("leer.txt", 0)]);
+            assert_eq!(note.as_deref(), Some("leer.txt is empty."));
+        }
+
+        let dir = std::env::temp_dir().join(format!("gelabber-attach-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (one, two) = (dir.join("Fotos"), dir.join("Musik"));
+        std::fs::create_dir_all(&one).unwrap();
+        std::fs::create_dir_all(&two).unwrap();
+        std::fs::write(dir.join("leer.txt"), b"").unwrap();
+        std::fs::write(dir.join("ok.txt"), b"hallo").unwrap();
+        let ctx = egui::Context::default();
+        let loading = load(
+            &ctx,
+            vec![
+                Source::Path(one),
+                Source::Path(dir.join("leer.txt")),
+                Source::Path(two),
+                Source::Path(dir.join("ok.txt")),
+            ],
+            chrono::Utc::now(),
+        );
+        let (loaded, mut notes) = loop {
+            if let Some(done) = loading.lock().take() {
+                break done;
+            }
+            std::thread::yield_now();
+        };
+        let mut files = Vec::new();
+        notes.extend(add_files(&mut files, loaded));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            notes,
+            [
+                "Ordner können nicht angehängt werden. Häng die Dateien darin an.",
+                "leer.txt ist leer.",
+            ]
+        );
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].filename, "ok.txt");
     }
 
     #[test]

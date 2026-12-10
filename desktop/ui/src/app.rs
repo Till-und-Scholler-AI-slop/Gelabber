@@ -1103,6 +1103,7 @@ mod tests {
                 fields: serde_json::Value::Null,
                 retry_after: None,
                 request_id: None,
+                scope: None,
             },
         );
         let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
