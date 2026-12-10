@@ -18,7 +18,9 @@ to fix a failure.
   chore); the pull request targets it and says `Fixes GEL-<n>`. One pull
   request per fix.
 - Merge only when the maintainer who owns the pull request says so, once
-  `ci-ok` is green.
+  `ci-ok` is green. The rafistack queue (`.agents/toolkit.json`) merges its
+  own pull requests into the development line once `ci-ok` is green and its
+  review gate approved them.
 
 ## Checks
 
