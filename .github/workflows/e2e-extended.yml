@@ -135,9 +135,7 @@ jobs:
         run: .github/workflows/scripts/start-minio.sh gelabber-rust-minio -e MINIO_API_CORS_ALLOW_ORIGIN='*'
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0 (branch)
-        with:
-          components: rustfmt
+        run: .github/workflows/scripts/rust-toolchain.sh rustfmt
 
       - name: Native build tools (Ubuntu)
         run: |
@@ -335,9 +333,7 @@ jobs:
 
       # rustfmt: mediasoup-sys formats the code it generates.
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0 (branch)
-        with:
-          components: rustfmt
+        run: .github/workflows/scripts/rust-toolchain.sh rustfmt
 
       - name: Native build tools
         run: |
