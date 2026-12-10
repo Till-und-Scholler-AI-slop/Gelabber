@@ -16,8 +16,9 @@
 //! single node.
 //!
 //! Denied requests are `429` with a stable error code (`rate_limited` or
-//! `quota_exceeded`) and `Retry-After`. The UI maps those codes; it does not
-//! spin.
+//! `quota_exceeded`) and `Retry-After`; the upload window's `rate_limited`
+//! says `scope: "uploads"`. The UI maps those codes; it does not spin.
+//! `GET /api/me/upload-quota` (`attachments::quota`) shows the day's bytes.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -498,7 +499,11 @@ pub async fn gate(
 
     if let Err((bucket, retry_after)) = outcome {
         state.metrics.rate_limited(bucket);
-        return Err(ApiError::RateLimited { retry_after });
+        return Err(if bucket == "up" {
+            ApiError::UploadRateLimited { retry_after }
+        } else {
+            ApiError::RateLimited { retry_after }
+        });
     }
 
     Ok(next.run(request).await)
