@@ -2,15 +2,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   captureMicrophone,
   createProcessor,
+  filterMismatch,
   gateConfig,
+  noteAudioProcessing,
+  onNoiseFilterRetry,
   resetNoiseModelForTests,
+  retryNoiseFilter,
   useInputGate,
+  type ProcessingInfo,
 } from "./audioProcessing.ts";
 import {
   DFN_MODEL_HASH,
   DFN_WASM_HASH,
-  onStrongRetry,
-  retryStrongFilter,
   setStrongBuilderForTests,
 } from "./deepFilterNet.ts";
 import { DEFAULT_MEDIA_SETTINGS } from "./settings.ts";
@@ -37,6 +40,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   resetNoiseModelForTests();
+  noteAudioProcessing(null);
 });
 describe("microphone processor ownership", () => {
   it.each(["enhanced", "strong", "browser", "original"] as const)(
@@ -102,6 +106,25 @@ describe("microphone processor ownership", () => {
     expect(result.processor.info.actual).toBe("browser");
     expect(result.processor.info.requested).toBe("enhanced");
     expect(result.processor.info.message).toContain("Browserfilter aktiv");
+    // Another try would not help in this browser.
+    expect(filterMismatch("enhanced", result.processor.info)).toEqual({
+      running: "browser",
+      reason: "unsupported",
+      retry: false,
+    });
+  });
+  it("says the browser's filters stand in after the filter failed in a call", async () => {
+    const { raw } = stream();
+    const result = await captureMicrophone(
+      async () => raw,
+      DEFAULT_MEDIA_SETTINGS,
+      true,
+    );
+    expect(filterMismatch("enhanced", result.processor.info)).toEqual({
+      running: "browser",
+      reason: "error",
+      retry: true,
+    });
   });
   it("stops a corrupt-model candidate and recaptures real browser filters", async () => {
     const contexts: Array<{ closed: boolean }> = [];
@@ -526,6 +549,69 @@ describe("noise model download", () => {
     await vi.advanceTimersByTimeAsync(100);
     expect((await third).processor.info.actual).toBe("enhanced");
   });
+
+  it("loads Standard again at once when the user tries again (GEL-233)", async () => {
+    vi.useFakeTimers();
+    enhancedGraph();
+    const stalled = trickle(100, MODEL, 2);
+    vi.stubGlobal("fetch", stalled);
+    const getMedia = vi.fn(async () => stream().raw);
+    const first = captureMicrophone(getMedia, DEFAULT_MEDIA_SETTINGS);
+    await vi.advanceTimersByTimeAsync(9_000);
+    const { processor } = await first;
+    expect(filterMismatch("enhanced", processor.info)).toEqual({
+      running: "browser",
+      reason: "load",
+      retry: true,
+    });
+    // "Erneut versuchen" ends the wait and asks the call to capture again.
+    noteAudioProcessing(processor.info);
+    const retried = vi.fn();
+    const stop = onNoiseFilterRetry(retried);
+    expect(retryNoiseFilter()).toBe(true);
+    expect(retried).toHaveBeenCalledOnce();
+    stop();
+    const loads = trickle(1, MODEL);
+    vi.stubGlobal("fetch", loads);
+    const second = captureMicrophone(getMedia, DEFAULT_MEDIA_SETTINGS);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(loads).toHaveBeenCalledOnce();
+    expect((await second).processor.info.actual).toBe("enhanced");
+  });
+});
+
+describe("filter mismatch (GEL-233)", () => {
+  const info = (
+    patch: Partial<ProcessingInfo>,
+  ): Parameters<typeof filterMismatch>[1] => ({
+    requested: "enhanced",
+    actual: "enhanced",
+    strong: null,
+    standIn: null,
+    noiseSuppression: true,
+    ...patch,
+  });
+
+  it("is nothing while the chosen filter runs, loads, or nothing captures", () => {
+    for (const mode of ["enhanced", "strong", "browser", "original"] as const)
+      expect(
+        filterMismatch(mode, info({ requested: mode, actual: mode })),
+      ).toBeNull();
+    // Another filter was just chosen: it still loads.
+    expect(
+      filterMismatch("strong", info({ standIn: "error", actual: "browser" })),
+    ).toBeNull();
+    expect(filterMismatch("enhanced", info({ actual: null }))).toBeNull();
+  });
+
+  it("says no filter runs where the browser's filters are off too", () => {
+    expect(
+      filterMismatch(
+        "enhanced",
+        info({ actual: "browser", standIn: "load", noiseSuppression: false }),
+      ),
+    ).toEqual({ running: "none", reason: "load", retry: true });
+  });
 });
 
 describe("input sensitivity gate", () => {
@@ -869,12 +955,18 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
       "Starker Filter auf Standard umgestellt: Gerät zu langsam",
     );
     expect(rebuilt.info.strong?.fallback).toBe("slow");
+    // In a call it says what runs instead of Strong, and why.
+    expect(filterMismatch("strong", info)).toEqual({
+      running: "enhanced",
+      reason: "slow",
+      retry: true,
+    });
     // Choosing Strong again (clicking it while it is chosen) tries again.
     const retried = vi.fn();
-    const stop = onStrongRetry(retried);
-    expect(retryStrongFilter()).toBe(true);
+    const stop = onNoiseFilterRetry(retried);
+    expect(retryNoiseFilter()).toBe(true);
     expect(retried).toHaveBeenCalledOnce();
-    expect(retryStrongFilter()).toBe(false);
+    expect(retryNoiseFilter()).toBe(false);
     stop();
     const retry = await createProcessor(stream().raw, strong, "strong");
     expect(nodes.at(-1)!.name).toBe("gelabber-strong");
@@ -937,10 +1029,10 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
     (await createProcessor(stream().raw, strong, "strong")).dispose();
     expect(build).toHaveBeenCalledOnce();
     // ... unless the user clicks Strong again.
-    expect(retryStrongFilter()).toBe(true);
+    expect(retryNoiseFilter()).toBe(true);
     const processor = await createProcessor(stream().raw, strong, "strong");
     expect(nodes.at(-1)!.name).toBe("gelabber-strong");
-    expect(retryStrongFilter()).toBe(false);
+    expect(retryNoiseFilter()).toBe(false);
     processor.dispose();
   });
 

@@ -13,7 +13,7 @@ export const voiceSettings = defineCatalog(
       "Änderungen gelten beim nächsten Start und werden, soweit unterstützt, auch auf laufende Streams angewendet.",
     "input.title": "Eingabe",
     "input.microphone": "Mikrofon",
-    "input.testMicrophone": "Mikrofon testen und vergleichen",
+    "input.testMicrophone": "Mikrofon testen",
     "input.gain": "Mikrofonverstärkung",
     "input.gainHint":
       "100 % fügt keine Verstärkung hinzu. Andere Werte laufen über Web Audio.",
@@ -222,6 +222,21 @@ export const voiceSettings = defineCatalog(
       "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.",
     "quick.filterHint.browser": "Der Rauschfilter deines Browsers.",
     "quick.filterHint.original": "Kein Filter: Stereo, für Musik.",
+    "fallback.running.enhanced": "Statt „{chosen}“ läuft „Standard“.",
+    "fallback.running.browser":
+      "Statt „{chosen}“ laufen die Rauschfilter des Browsers.",
+    "fallback.running.none":
+      "„{chosen}“ läuft nicht: Es ist gar kein Rauschfilter an.",
+    "fallback.reason.slow":
+      "Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut.",
+    "fallback.reason.underrun":
+      "Der Filter kam mit dem Ton nicht hinterher. Schließe andere Programme und versuche es erneut.",
+    "fallback.reason.error": "Der Filter ist ausgefallen. Versuche es erneut.",
+    "fallback.reason.load":
+      "Der Filter konnte nicht geladen werden. Prüfe deine Internetverbindung und versuche es erneut.",
+    "fallback.reason.unsupported":
+      "Dieser Browser kann ihn nicht ausführen. Nimm einen aktuellen Browser oder die Desktop-App.",
+    "fallback.retry": "Erneut versuchen",
   },
   {
     "diagnostics.title": "Diagnostics",
@@ -232,7 +247,7 @@ export const voiceSettings = defineCatalog(
       "Changes apply from the next start and, where supported, to running streams too.",
     "input.title": "Input",
     "input.microphone": "Microphone",
-    "input.testMicrophone": "Test and compare microphone",
+    "input.testMicrophone": "Test microphone",
     "input.gain": "Microphone gain",
     "input.gainHint": "100% adds no gain. Other values go through Web Audio.",
     "input.filter": "Noise filter",
@@ -438,5 +453,19 @@ export const voiceSettings = defineCatalog(
       "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.",
     "quick.filterHint.browser": "Your browser's own noise filter.",
     "quick.filterHint.original": "No filter: stereo, for music.",
+    "fallback.running.enhanced": "“Standard” is running instead of “{chosen}”.",
+    "fallback.running.browser":
+      "Your browser’s noise filters are running instead of “{chosen}”.",
+    "fallback.running.none": "“{chosen}” isn’t running: no noise filter is on.",
+    "fallback.reason.slow":
+      "This device is too slow for it. Close other programs and try again.",
+    "fallback.reason.underrun":
+      "The filter couldn’t keep up with the audio. Close other programs and try again.",
+    "fallback.reason.error": "The filter stopped working. Try again.",
+    "fallback.reason.load":
+      "The filter couldn’t be loaded. Check your internet connection and try again.",
+    "fallback.reason.unsupported":
+      "This browser can’t run it. Use a current browser or the desktop app.",
+    "fallback.retry": "Try again",
   },
 );

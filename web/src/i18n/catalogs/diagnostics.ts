@@ -23,7 +23,7 @@ export const diagnostics = defineCatalog(
       "Browser-Modus aktiv; Browser meldet keine Rauschfilter",
     "processing.resuming": "Audioverarbeitung pausiert; Wiederaufnahme läuft",
     "processing.processorFailed":
-      "Audioprozessor ausgefallen; {state} (Mikrofonverstärkung 100 %)",
+      "Rauschfilter ausgefallen; {state} (Mikrofonverstärkung 100 %)",
     "processing.noiseFilterUnsupported":
       "Lokaler Rauschfilter nicht unterstützt; {state}",
     "processing.noiseFilterUnavailable":
@@ -32,7 +32,7 @@ export const diagnostics = defineCatalog(
       "Audioverarbeitung nicht verfügbar; {state} (Mikrofonverstärkung 100 %)",
     "processing.micLost": "Mikrofon getrennt; Standardgerät wird aktiviert",
     "processing.processorFallback":
-      "Audioprozessor ausgefallen; Ersatzmikrofon wird aktiviert",
+      "Rauschfilter ausgefallen; Mikrofon wird mit den Filtern des Browsers neu gestartet",
     "processing.micFailed":
       "Mikrofon konnte nicht aktiviert werden; du hörst weiter zu",
     "processing.error.modelStalled": "Rauschfilter lädt nicht weiter",
@@ -50,7 +50,7 @@ export const diagnostics = defineCatalog(
     "processing.error.strongBuild": "Starker Filter startet nicht",
     "processing.error.cancelled": "Mikrofonanfrage abgebrochen",
     "processing.error.cancelledOrFailed":
-      "Mikrofonanfrage abgebrochen oder Audioprozessor ausgefallen",
+      "Mikrofonanfrage abgebrochen oder Rauschfilter ausgefallen",
     percent: "{percent} %",
     "value.unknown": "unbekannt",
     "export.note":
@@ -152,7 +152,7 @@ export const diagnostics = defineCatalog(
     "mic.gateAuto": "automatisch",
     "mic.gateManual": "Schwelle {db} dB",
     "mic.gateOff": "aus",
-    "mic.gateNone": "nicht aktiv (ohne Audio-Worklet)",
+    "mic.gateNone": "nicht aktiv",
     "mic.gateOpen": "offen",
     "mic.gateClosed": "zu",
     "mic.strong": "Starker Filter (DeepFilterNet3)",
@@ -242,7 +242,7 @@ export const diagnostics = defineCatalog(
       "Browser mode on; the browser reports no noise filters",
     "processing.resuming": "Audio processing paused; resuming",
     "processing.processorFailed":
-      "Audio processor failed; {state} (microphone gain 100%)",
+      "Noise filter failed; {state} (microphone gain 100%)",
     "processing.noiseFilterUnsupported":
       "Local noise filter not supported; {state}",
     "processing.noiseFilterUnavailable":
@@ -251,7 +251,7 @@ export const diagnostics = defineCatalog(
       "Audio processing unavailable; {state} (microphone gain 100%)",
     "processing.micLost": "Microphone disconnected; switching to the default",
     "processing.processorFallback":
-      "Audio processor failed; switching to a fallback microphone",
+      "Noise filter failed; restarting the microphone with the browser’s filters",
     "processing.micFailed":
       "Microphone could not be turned on; you can still listen",
     "processing.error.modelStalled": "Noise filter stopped loading",
@@ -268,7 +268,7 @@ export const diagnostics = defineCatalog(
     "processing.error.strongBuild": "Strong filter doesn’t start",
     "processing.error.cancelled": "Microphone request cancelled",
     "processing.error.cancelledOrFailed":
-      "Microphone request cancelled or audio processor failed",
+      "Microphone request cancelled or noise filter failed",
     percent: "{percent}%",
     "value.unknown": "unknown",
     "export.note": "Measurements are clues, not a proven cause of a fault.",
@@ -364,7 +364,7 @@ export const diagnostics = defineCatalog(
     "mic.gateAuto": "automatic",
     "mic.gateManual": "threshold {db} dB",
     "mic.gateOff": "off",
-    "mic.gateNone": "not active (no audio worklet)",
+    "mic.gateNone": "not active",
     "mic.gateOpen": "open",
     "mic.gateClosed": "closed",
     "mic.strong": "Strong filter (DeepFilterNet3)",

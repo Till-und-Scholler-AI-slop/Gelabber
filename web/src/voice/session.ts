@@ -10,8 +10,8 @@
 import {
   forgetStrongFallback,
   noteAudioProcessing,
+  onNoiseFilterRetry,
 } from "./audioProcessing.ts";
-import { onStrongRetry } from "./deepFilterNet.ts";
 import { readSenderPriority } from "./mediaPriority.ts";
 import {
   playCallSound,
@@ -218,8 +218,11 @@ function ensureBound(): void {
   gateway.onErr(onErr);
   gateway.onReady(onReady);
   onMediaSettingsChange(handleSettingsChange);
-  voice.unsubscribeStrongRetry?.();
-  voice.unsubscribeStrongRetry = onStrongRetry(() => {
+  voice.unsubscribeFilterRetry?.();
+  // "Erneut versuchen": the chosen filter again, also after it failed in
+  // the call and the browser's filters stood in.
+  voice.unsubscribeFilterRetry = onNoiseFilterRetry(() => {
+    voice.micForceBrowser = false;
     if (useVoice.getState().status === "joined") void refreshMic();
   });
   voice.unsubscribeUserVolumes?.();
@@ -1532,7 +1535,7 @@ export function resetVoiceForTests(): void {
   onMediaSettingsChange(null);
   previous.unsubscribeUserVolumes?.();
   previous.unsubscribePushToTalk?.();
-  previous.unsubscribeStrongRetry?.();
+  previous.unsubscribeFilterRetry?.();
   onPushToTalkGate(null);
   configurePushToTalk(null);
 }

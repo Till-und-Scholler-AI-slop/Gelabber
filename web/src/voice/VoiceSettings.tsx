@@ -1,5 +1,9 @@
-import { useAudioProcessing } from "./audioProcessing.ts";
-import { retryStrongFilter } from "./deepFilterNet.ts";
+import {
+  filterMismatch,
+  retryNoiseFilter,
+  useAudioProcessing,
+} from "./audioProcessing.ts";
+import { NoiseFilterFallback } from "./NoiseFilterFallback.tsx";
 import { InputSensitivity } from "./InputSensitivity.tsx";
 import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
@@ -43,6 +47,7 @@ import {
   VIDEO_FRAME_RATES,
   VIDEO_SEND_BUDGET,
   explicitStreamProfile,
+  isLocalFilter,
   type VideoResolution,
   type VideoFrameRate,
   formatVideoBitrate,
@@ -90,6 +95,7 @@ export function MediaSettingsForm({
   const chooseSpeaker = canChooseSpeaker();
   const capable = useCapabilities();
   const processingModes = AUDIO_PROCESSING;
+  const mismatch = filterMismatch(settings.processingMode, processing);
 
   return (
     <div className="media-settings-form text-left">
@@ -155,18 +161,30 @@ export function MediaSettingsForm({
                     description={t(processingModes[mode].hint)}
                     checked={settings.processingMode === mode}
                     onChange={() => settings.patch({ processingMode: mode })}
-                    // Strong clicked again after it fell back: try again.
+                    // Standard or Strong clicked again after it fell back:
+                    // try again.
                     onClick={() => {
-                      if (mode === "strong" && settings.processingMode === mode)
-                        retryStrongFilter();
+                      if (
+                        isLocalFilter(mode) &&
+                        settings.processingMode === mode
+                      )
+                        retryNoiseFilter();
                     }}
                   />
                 ),
               )}
             </div>
-            <p role="status" className="media-hint">
-              {processing.message}
-            </p>
+            {mismatch ? (
+              <NoiseFilterFallback
+                className="media-hint"
+                chosen={settings.processingMode}
+                mismatch={mismatch}
+              />
+            ) : (
+              <p role="status" className="media-hint">
+                {processing.message}
+              </p>
+            )}
           </SettingRow>
         </SettingsGroup>
       )}

@@ -3,6 +3,7 @@ import { translate } from "../i18n/catalog.ts";
 import { diagnostics } from "../i18n/catalogs/diagnostics.ts";
 import { fetchVerified, onceWithRetry } from "./audioAssets.ts";
 import {
+  clearStrongFailure,
   forgetStrongFallback,
   loadStrongFilter,
   strongFellBack,
@@ -97,7 +98,12 @@ export type ProcessingInfo = {
   /** "Enhanced voice: Strong" (GEL-28): DFN3's time per block and why it
    * runs as Standard. Null unless Strong was asked for. */
   strong: StrongInfo | null;
+  /** Why the browser's filters stand in for Standard or Strong: the filter
+   * failed while it ran ("error"), did not load ("load"), or this browser
+   * cannot run it ("unsupported"). Null where the chosen mode runs. */
+  standIn: StandIn | null;
 };
+export type StandIn = "error" | "load" | "unsupported";
 /** Its words in the language of the moment it is noted. */
 const inactive = (): ProcessingInfo => ({
   requested: "enhanced",
@@ -113,10 +119,62 @@ const inactive = (): ProcessingInfo => ({
   contextState: null,
   gate: null,
   strong: null,
+  standIn: null,
 });
 export const useAudioProcessing = create<ProcessingInfo>(() => inactive());
 export function noteAudioProcessing(info: ProcessingInfo | null): void {
   useAudioProcessing.setState(info ?? inactive());
+}
+
+/** The chosen filter does not run (GEL-233): what runs instead, why, and
+ * whether another try may help. */
+export type FilterMismatch = {
+  /** Standard for Strong, the browser's filters, or no filter at all. */
+  running: "enhanced" | "browser" | "none";
+  reason: StrongFallback | "unsupported";
+  retry: boolean;
+};
+/** Null while the chosen filter runs, while a new choice still loads, and
+ * without a capture. */
+export function filterMismatch(
+  chosen: AudioProcessingMode,
+  info: Pick<
+    ProcessingInfo,
+    "requested" | "actual" | "strong" | "standIn" | "noiseSuppression"
+  >,
+): FilterMismatch | null {
+  if (info.actual === null || info.requested !== chosen) return null;
+  if (info.actual === chosen) return null;
+  if (info.actual === "enhanced" && info.strong?.fallback)
+    return { running: "enhanced", reason: info.strong.fallback, retry: true };
+  if (info.actual === "browser" && info.standIn)
+    return {
+      running: info.noiseSuppression === false ? "none" : "browser",
+      reason: info.standIn,
+      retry: info.standIn !== "unsupported",
+    };
+  return null;
+}
+
+const retryListeners = new Set<() => void>();
+/** Called when the user asks the chosen filter to try again. */
+export function onNoiseFilterRetry(listener: () => void): () => void {
+  retryListeners.add(listener);
+  return () => retryListeners.delete(listener);
+}
+/** "Erneut versuchen", or the chosen filter clicked again: forget why
+ * Strong ran as Standard or RNNoise did not load, and have the captures try
+ * again. The back-off after repeated failed loads stays for captures that
+ * try on their own. False when nothing waited for another try. */
+export function retryNoiseFilter(): boolean {
+  const info = useAudioProcessing.getState();
+  const waiting = filterMismatch(info.requested, info)?.retry === true;
+  const strong = clearStrongFailure();
+  const standard = rnnoise.failed();
+  rnnoise.clearFailure();
+  if (!waiting && !strong && !standard) return false;
+  retryListeners.forEach((listener) => listener());
+  return true;
 }
 export type MicProcessor = {
   stream: MediaStream;
@@ -179,6 +237,7 @@ function infoFor(
     gate: actual === "original" ? "off" : null,
     // Only where DFN3 may run: never beside browser filters.
     strong: actual === "strong" ? strongInfo() : null,
+    standIn: null,
   };
 }
 
@@ -601,6 +660,13 @@ export async function captureMicrophone(
     (forceBrowser || unavailable) && local
       ? "browser"
       : settings.processingMode;
+  /** Why the browser's filters run where Standard or Strong was chosen. */
+  const standIn = (): StandIn | null => {
+    if (!local) return null;
+    if (forceBrowser) return "error";
+    if (unavailable) return "unsupported";
+    return rnnoise.failed() ? "load" : "error";
+  };
   let raw = await getMedia({
     audio: micConstraints(settings, actual),
     video: false,
@@ -624,7 +690,8 @@ export async function captureMicrophone(
       );
     }
     if (forceBrowser || (unavailable && local)) processor.nativeFallback = true;
-    if ((forceBrowser || unavailable) && local)
+    if ((forceBrowser || unavailable) && local) {
+      processor.info.standIn = standIn();
       processor.info.message = translate(
         diagnostics,
         forceBrowser
@@ -632,6 +699,7 @@ export async function captureMicrophone(
           : "processing.noiseFilterUnsupported",
         { state: processor.info.message },
       );
+    }
     return { raw, processor };
   } catch (error) {
     raw.getTracks().forEach((track) => track.stop());
@@ -663,6 +731,7 @@ export async function captureMicrophone(
         });
       }
       processor.nativeFallback = true;
+      processor.info.standIn = standIn();
       processor.info.message = translate(
         diagnostics,
         isLocalFilter(actual)

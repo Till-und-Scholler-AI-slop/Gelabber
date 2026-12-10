@@ -11,10 +11,12 @@ import {
   type ComparisonState,
   type ComparisonClips,
 } from "./microphoneComparison.ts";
-import { retryStrongFilter } from "./deepFilterNet.ts";
+import { filterMismatch, retryNoiseFilter } from "./audioProcessing.ts";
+import { NoiseFilterFallback } from "./NoiseFilterFallback.tsx";
 import { deviceChoices, useMediaDevices } from "./devices.ts";
 import {
   AUDIO_PROCESSING,
+  isLocalFilter,
   useMediaSettings,
   type AudioProcessingMode,
 } from "./settings.ts";
@@ -46,6 +48,14 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
   const patch = useMediaSettings((s) => s.patch);
   const modes = AUDIO_PROCESSING;
   const running = state.phase === "active" || state.phase === "pending";
+  const mismatch = state.processing
+    ? filterMismatch(processingMode, state.processing)
+    : null;
+  /** Standard or Strong again after it fell back: the test (and a call)
+   * try again. */
+  function retry() {
+    if ((retryNoiseFilter() || mismatch?.retry) && running) start();
+  }
   useEffect(() => () => session.current?.stop(), []);
   function start() {
     session.current?.stop();
@@ -126,22 +136,23 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
                   // A running test compares with the new mode straight away.
                   if (running) start();
                 }}
-                // Strong clicked again after it fell back: try again.
                 onClick={() => {
-                  if (
-                    mode === "strong" &&
-                    processingMode === mode &&
-                    retryStrongFilter() &&
-                    running
-                  )
-                    start();
+                  if (isLocalFilter(mode) && processingMode === mode) retry();
                 }}
               />
               {t(modes[mode].label)}
             </label>
           ))}
         </fieldset>
-        <p role="status">{state.message}</p>
+        {mismatch ? (
+          <NoiseFilterFallback
+            chosen={processingMode}
+            mismatch={mismatch}
+            onRetry={retry}
+          />
+        ) : (
+          <p role="status">{state.message}</p>
+        )}
         {levels.clipping && <p role="status">{t("micTest.clipping")}</p>}
         <div className="voice-microphone-test-actions">
           {running ? (

@@ -29,6 +29,7 @@ export const voice = defineCatalog(
     "controls.inputSettings": "Eingabeeinstellungen",
     "controls.outputSettings": "Ausgabeeinstellungen",
     "controls.micSilent": "Dein Mikrofon sendet keinen Ton",
+    "controls.filterFallback": "Dein Rauschfilter läuft nicht wie gewählt",
     "controls.camera": "Kamera",
     "controls.cameraOn": "Kamera einschalten",
     "controls.cameraOff": "Kamera ausschalten",
@@ -239,9 +240,9 @@ export const voice = defineCatalog(
       "Die Bildschirmaufnahme konnte nicht gestartet werden.",
     "video.rejoinToGoLive": "Betritt den Sprachkanal neu, um live zu gehen.",
     "mic.processorFallback":
-      "Audioprozessor ausgefallen; lokale Aufnahme beendet, Browser-Ersatz wird aktiviert",
+      "Der Rauschfilter ist ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen.",
     "mic.processorFailedBeforeSwitch":
-      "Audioprozessor vor Mikrofonwechsel ausgefallen; Browser-Ersatz wird aktiviert",
+      "Der Rauschfilter ist beim Mikrofonwechsel ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen.",
     "mic.lost": "Mikrofon getrennt – Standardgerät wird verwendet",
     "mic.switchFailed":
       "Mikrofonwechsel fehlgeschlagen; bisheriges Mikrofon bleibt aktiv",
@@ -307,6 +308,7 @@ export const voice = defineCatalog(
     "controls.inputSettings": "Input settings",
     "controls.outputSettings": "Output settings",
     "controls.micSilent": "Your microphone isn’t picking up any sound",
+    "controls.filterFallback": "Your noise filter isn’t running as chosen",
     "controls.camera": "Camera",
     "controls.cameraOn": "Turn camera on",
     "controls.cameraOff": "Turn camera off",
@@ -511,9 +513,9 @@ export const voice = defineCatalog(
     "video.screenFailed": "Screen capture could not be started.",
     "video.rejoinToGoLive": "Rejoin the voice channel to go live.",
     "mic.processorFallback":
-      "Audio processor failed; local capture ended, switching to the browser’s filters",
+      "The noise filter stopped working; your browser’s filters stand in. Try again from the arrow next to the microphone.",
     "mic.processorFailedBeforeSwitch":
-      "Audio processor failed before the microphone switch; switching to the browser’s filters",
+      "The noise filter stopped working while switching microphones; your browser’s filters stand in. Try again from the arrow next to the microphone.",
     "mic.lost": "Microphone disconnected – using the default device",
     "mic.switchFailed": "Couldn’t switch microphone; the previous one stays on",
     "mic.gainFailed":
