@@ -269,6 +269,44 @@ describe("composer sending", () => {
     await expect.element(list).not.toBeInTheDocument();
   });
 
+  it("leaves out an empty file and a dropped folder before any upload", async () => {
+    const { screen, field } = await renderComposer();
+    const pane = field.element().closest(".lr-message-pane")!;
+    const kept = picture("a.png");
+    const empty = new File([], "leer.txt", { type: "text/plain" });
+    // A real DataTransfer cannot hold a folder: this one reads like a drop
+    // from the file manager, where the folder's entry says what it is.
+    const folder = new File([], "Fotos");
+    const entries: [File, boolean][] = [
+      [kept, false],
+      [empty, false],
+      [folder, true],
+    ];
+    const data = {
+      types: ["Files"],
+      files: entries.map(([file]) => file),
+      items: entries.map(([file, isDirectory]) => ({
+        kind: "file",
+        getAsFile: () => file,
+        webkitGetAsEntry: () => ({ isDirectory }),
+      })),
+      dropEffect: "none",
+    };
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      const event = new DragEvent(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "dataTransfer", { value: data });
+      pane.dispatchEvent(event);
+    }
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    await expect.element(list.getByRole("listitem")).toHaveLength(1);
+    await expect.element(list.getByText("a.png")).toBeVisible();
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "Ordner können nicht angehängt werden. Häng die Dateien darin an. leer.txt ist leer.",
+      );
+  });
+
   it("attaches every file dropped on the conversation and sends them alone", async () => {
     const { screen, field } = await renderComposer();
     (document.activeElement as HTMLElement | null)?.blur();

@@ -240,15 +240,21 @@ export function Composer({
     Boolean(files.length > 0 && !canSendFiles) ||
     (emptyText && files.length === 0);
 
-  /** Add files to `base` (the composer's files): invalid ones are left
+  /** Add files to the composer's files: empty and invalid ones are left
    *  out, and so is whatever would go over the message's limits. One note
-   *  names every file left out. Returns the files the draft holds now. */
-  const addFiles = (next: File[], base: File[] = files): File[] => {
+   *  names every file left out, and the `folders` a drop brought along.
+   *  Returns the files the draft holds now. */
+  const addFiles = (next: File[], folders = 0): File[] => {
     fileNote.close();
-    let kept = [...base];
-    const notes: string[] = [];
+    let kept = [...files];
+    const notes: string[] = folders > 0 ? [t("composer.folder")] : [];
     const over = new Map<string, string[]>();
     for (const candidate of next) {
+      // Before any upload: the server would refuse it as a missing size.
+      if (candidate.size === 0) {
+        notes.push(t("composer.empty", { name: candidate.name }));
+        continue;
+      }
       const invalid = validateAttachment(candidate);
       if (invalid) {
         notes.push(
@@ -291,8 +297,8 @@ export function Composer({
 
   // Files dropped anywhere on the conversation attach like the paperclip.
   const [dropping, setDropping] = useState(false);
-  const attachDropped = useEffectEvent((next: File[]) => {
-    addFiles(next);
+  const attachDropped = useEffectEvent((next: File[], folders: number) => {
+    addFiles(next, folders);
     composerInput.current?.focus();
   });
   useEffect(() => {
@@ -325,8 +331,8 @@ export function Composer({
       event.preventDefault();
       depth = 0;
       show(false);
-      const dropped = droppedFiles(event.dataTransfer);
-      if (dropped.length > 0) attachDropped(dropped);
+      const { files, folders } = droppedFiles(event.dataTransfer);
+      if (files.length > 0 || folders > 0) attachDropped(files, folders);
     };
     pane.addEventListener("dragenter", enter);
     pane.addEventListener("dragover", over);

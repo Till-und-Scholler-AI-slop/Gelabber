@@ -19,7 +19,7 @@ export const settings = defineCatalog(
     "area.profil.description":
       "Name, Bild und Profilkarte: so sehen dich andere.",
     "area.konto.label": "Sicherheit",
-    "area.konto.description": "Anmeldung, Geräte und Kontodaten.",
+    "area.konto.description": "Anmeldung, Geräte, Uploads und Kontodaten.",
     "area.blockiert.label": "Blockiert",
     "area.blockiert.description": "Wen du blockierst.",
     "area.feedback.label": "Feedback",
@@ -149,6 +149,15 @@ export const settings = defineCatalog(
     "card.bio.count": "{length} / {max} Zeichen",
     "card.unsaved": "Ungespeicherte Änderungen",
 
+    "uploadQuota.title": "Uploads",
+    "uploadQuota.used":
+      "Heute hochgeladen: {used} von {limit}, wird um {time} zurückgesetzt",
+    "uploadQuota.unlimited": "Heute hochgeladen: {used}. Kein Tageslimit.",
+    "uploadQuota.kept":
+      "Gelöschte Dateien geben das Kontingent nicht wieder frei.",
+    "uploadQuota.loadFailed":
+      "Die heutigen Uploads konnten nicht geladen werden.",
+
     "presence.title": "Abwesend",
     "presence.system": "Eingaben am ganzen Computer zählen",
     "presence.systemHint":
@@ -193,7 +202,7 @@ export const settings = defineCatalog(
     "area.profil.description":
       "Name, picture and profile card: how others see you.",
     "area.konto.label": "Security",
-    "area.konto.description": "Sign-in, devices and account data.",
+    "area.konto.description": "Sign-in, devices, uploads and account data.",
     "area.blockiert.label": "Blocked",
     "area.blockiert.description": "People you block.",
     "area.feedback.label": "Feedback",
@@ -318,6 +327,12 @@ export const settings = defineCatalog(
     "card.bio": "About me",
     "card.bio.count": "{length} / {max} characters",
     "card.unsaved": "Unsaved changes",
+
+    "uploadQuota.title": "Uploads",
+    "uploadQuota.used": "Uploaded today: {used} of {limit}, resets at {time}",
+    "uploadQuota.unlimited": "Uploaded today: {used}. No daily limit.",
+    "uploadQuota.kept": "Deleting files does not free up the quota.",
+    "uploadQuota.loadFailed": "Couldn't load today's uploads.",
 
     "presence.title": "Away",
     "presence.system": "Count input anywhere on the computer",
