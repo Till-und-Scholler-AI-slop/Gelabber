@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use gelabber_i18n::{auth, shell as texts};
 
 use crate::models::CsrfResponse;
+use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -23,8 +24,10 @@ pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, thiserror::Error, Clone)]
 pub enum ApiError {
-    #[error("{}", texts::error_transport(.0))]
-    Transport(String),
+    /// No answer: the sentence comes from `fault`; `detail` is what the
+    /// system said, for "Details" and the log (GEL-540).
+    #[error("{fault:?}: {detail}")]
+    Transport { fault: NetworkFault, detail: String },
     /// The API's error envelope `{error, message, fields}`.
     #[error("{message}")]
     Api {
@@ -75,8 +78,11 @@ impl ApiError {
         match self {
             Self::Api { code, .. } if KNOWN_CODES.contains(&code.as_str()) => code,
             Self::Api { .. } | Self::Decode(_) => "internal",
-            Self::Transport(detail) if detail.starts_with(TIMEOUT_PREFIX) => "timeout",
-            Self::Transport(_) => "network",
+            Self::Transport {
+                fault: NetworkFault::TimedOut,
+                ..
+            } => "timeout",
+            Self::Transport { .. } => "network",
         }
     }
 
@@ -117,9 +123,30 @@ impl ApiError {
     }
 
     /// The text the web shows for the code (`auth/rules.ts`
-    /// `errorMessage`), in the interface's language.
+    /// `errorMessage`), in the interface's language; a request without an
+    /// answer says which fault it met.
     pub fn text(&self) -> &'static str {
-        error_message(self.code())
+        match self.fault() {
+            Some(fault) => fault.text(),
+            None => error_message(self.code()),
+        }
+    }
+
+    /// Why a request got no answer; `None` once the server answered.
+    pub fn fault(&self) -> Option<NetworkFault> {
+        match self {
+            Self::Transport { fault, .. } => Some(*fault),
+            _ => None,
+        }
+    }
+
+    /// What the system said, for "Details" and the log; never part of
+    /// [`Self::text`].
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Transport { detail, .. } | Self::Decode(detail) => Some(detail),
+            Self::Api { .. } => None,
+        }
     }
 
     pub fn is_unauthenticated(&self) -> bool {
@@ -144,25 +171,26 @@ impl ApiError {
         matches!(self.code(), "not_found" | "forbidden")
     }
 
+    /// A request that got no answer, by its fault.
+    pub fn network(fault: NetworkFault, detail: impl std::fmt::Display) -> Self {
+        Self::Transport {
+            fault,
+            detail: detail.to_string(),
+        }
+    }
+
     /// A request the client gave up on after its time limit.
     pub fn timeout(detail: impl std::fmt::Display) -> Self {
-        Self::Transport(format!("{TIMEOUT_PREFIX}{detail}"))
+        Self::network(NetworkFault::TimedOut, detail)
     }
 
     // Without the URL: a redirect's target can be a presigned link, a
     // credential that must not reach the error text or the log.
     fn from_reqwest(error: reqwest::Error) -> Self {
         let error = error.without_url();
-        if error.is_timeout() {
-            Self::timeout(error)
-        } else {
-            Self::Transport(error.to_string())
-        }
+        Self::network(NetworkFault::of(&error), network::detail(&error))
     }
 }
-
-// A marker `code()` reads, not text of its own.
-const TIMEOUT_PREFIX: &str = "Zeitüberschreitung: "; // i18n-ok
 
 const KNOWN_CODES: [&str; 49] = [
     "validation_failed",
@@ -382,7 +410,8 @@ impl reqwest::cookie::CookieStore for Cookies {
 
 impl Http {
     pub fn new(server: &str) -> Result<Self, ApiError> {
-        let base = url::Url::parse(server).map_err(|e| ApiError::Transport(e.to_string()))?;
+        let base =
+            url::Url::parse(server).map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         let jar = Arc::new(reqwest::cookie::Jar::default());
         let signing_out = Arc::new(AtomicUsize::new(0));
         let mut headers = header::HeaderMap::new();
@@ -400,18 +429,18 @@ impl Http {
             .user_agent(user_agent)
             .timeout(REQUEST_TIMEOUT)
             .build()
-            .map_err(|e| ApiError::Transport(e.to_string()))?;
+            .map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         let plain = reqwest::Client::builder()
             .user_agent(user_agent)
             .timeout(UPLOAD_TIMEOUT)
             .build()
-            .map_err(|e| ApiError::Transport(e.to_string()))?;
+            .map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         let foreign = reqwest::Client::builder()
             .user_agent(user_agent)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(UPLOAD_TIMEOUT)
             .build()
-            .map_err(|e| ApiError::Transport(e.to_string()))?;
+            .map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         Ok(Self {
             base,
             client,
@@ -1238,7 +1267,10 @@ mod tests {
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
         assert_eq!(api("x").field("email"), Some("invalid"));
-        assert_eq!(ApiError::Transport("x".into()).code(), "network");
+        assert_eq!(
+            ApiError::network(crate::NetworkFault::Interrupted, "x").code(),
+            "network"
+        );
         assert_eq!(ApiError::timeout("x").code(), "timeout");
         assert_eq!(api("banned").text(), "Du bist auf diesem Server gesperrt.");
     }
@@ -1282,7 +1314,10 @@ mod tests {
             Some(3.0),
         );
         assert_eq!(header_only.retry_after(), Some(3.0));
-        assert_eq!(ApiError::Transport("x".into()).retry_after(), None);
+        assert_eq!(
+            ApiError::network(crate::NetworkFault::Interrupted, "x").retry_after(),
+            None
+        );
         // Only the hourly upload limit names its scope (GEL-227).
         assert_eq!(limited.scope(), None);
         let uploads = envelope(
@@ -1325,7 +1360,10 @@ mod tests {
         );
         assert_eq!(older.code(), "internal");
         assert_eq!(older.reference(), None);
-        assert_eq!(ApiError::Transport("x".into()).reference(), None);
+        assert_eq!(
+            ApiError::network(crate::NetworkFault::Interrupted, "x").reference(),
+            None
+        );
     }
 
     /// Serves each connection with `answer(request head)`; what came in is

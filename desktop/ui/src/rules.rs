@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use gelabber_client::ApiError;
 use gelabber_client::store::SendStage;
+use gelabber_client::{ApiError, NetworkFault};
 use gelabber_i18n::{auth, chat};
 
 use crate::screens::chat::time::format_clock;
@@ -286,6 +286,9 @@ pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) ->
     if let Some(reference) = shown_reference(failure) {
         return auth::error_server(reference);
     }
+    if let Some(fault) = failure.network {
+        return fault.text().to_owned();
+    }
     error_message(&failure.code).to_owned()
 }
 
@@ -560,6 +563,9 @@ pub struct Failure {
     pub retry_after: Option<f64>,
     /// A server fault's reference (`ApiError::reference`, GEL-216).
     pub reference: Option<String>,
+    /// Why a request got no answer, which the text names instead of the
+    /// code's (GEL-540).
+    pub network: Option<NetworkFault>,
 }
 
 impl Failure {
@@ -586,9 +592,11 @@ impl Failure {
                             .collect()
                     })
                     .unwrap_or_default(),
+                network: None,
             },
-            ApiError::Transport(_) => Self {
+            ApiError::Transport { fault, .. } => Self {
                 code: error.code().into(),
+                network: Some(*fault),
                 ..Self::default()
             },
             ApiError::Decode(_) => Self {
@@ -708,7 +716,10 @@ mod tests {
             failure_message(&slow, now),
             "Der Server antwortet nicht. Bitte noch einmal versuchen."
         );
-        let lost = Failure::from_api(&ApiError::Transport("reset".into()));
+        let lost = Failure::from_api(&ApiError::network(
+            gelabber_client::NetworkFault::Interrupted,
+            "reset",
+        ));
         assert_eq!(lost.code, "network");
     }
 
@@ -1302,7 +1313,7 @@ mod tests {
         assert!(without.retry);
         let lost = send_failure(
             Upload,
-            &ApiError::Transport("reset".into()),
+            &ApiError::network(gelabber_client::NetworkFault::Interrupted, "reset"),
             false,
             Utc::now(),
         );
@@ -1314,7 +1325,10 @@ mod tests {
             "Saving the message failed. Reference: 9f2c41d07ab3e815"
         );
         assert_eq!(
-            uncertain_failure(Bind, &ApiError::Transport("reset".into())),
+            uncertain_failure(
+                Bind,
+                &ApiError::network(gelabber_client::NetworkFault::Interrupted, "reset")
+            ),
             "Saving the message failed."
         );
         let gateway = with_id(api(502, "upstream_unavailable", json!({})), "ab");

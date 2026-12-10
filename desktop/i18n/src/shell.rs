@@ -212,6 +212,17 @@ crate::strings! {
     notify_unknown_level = "Diese Stufe kennt diese Version von Gelabber nicht. Bitte wähle zuerst eine Stufe."
         | "This version of Gelabber doesn’t know this level. Please pick a level first.";
 
+    /// The desktop app's own: a request that found no server (refused, no
+    /// such host, no route), GEL-540.
+    network_unreachable = "Der Server ist nicht erreichbar. Prüfe die Verbindung."
+        | "The server can’t be reached. Check the connection.";
+    /// The desktop app's own: the secure connection to the server failed.
+    network_tls = "Die sichere Verbindung zum Server ist fehlgeschlagen."
+        | "The secure connection to the server failed.";
+    /// The desktop app's own: the connection broke off mid-request.
+    network_interrupted = "Die Verbindung zum Server ist abgebrochen. Bitte noch einmal versuchen."
+        | "The connection to the server broke off. Please try again.";
+
     /// The desktop app's own: an attachment upload the storage turned down.
     error_upload_failed = "Der Upload ist fehlgeschlagen." | "The upload failed.";
     /// The desktop app's own: an older page of history had nothing readable.
@@ -545,14 +556,6 @@ pub fn toast_open_live_label(place: &str, preview: &str) -> String {
     match get() {
         Locale::De => format!("Öffnen: {place}, {preview}"),
         Locale::En => format!("Open: {place}, {preview}"),
-    }
-}
-
-/// The desktop app's own: a request that did not reach the server.
-pub fn error_transport(detail: &str) -> String {
-    match get() {
-        Locale::De => format!("Keine Verbindung zum Server ({detail})"),
-        Locale::En => format!("No connection to the server ({detail})"),
     }
 }
 

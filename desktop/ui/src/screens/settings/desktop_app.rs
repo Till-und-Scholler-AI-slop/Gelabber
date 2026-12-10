@@ -81,6 +81,18 @@ fn updates(ui: &mut Ui, view: &SetupView) {
         width_text,
         Role::Status,
     );
+    if let Some(detail) = view.detail.as_deref() {
+        ui.add_space(6.0);
+        let line = gelabber_i18n::app::details(detail);
+        say(
+            ui,
+            "detail",
+            &line,
+            (controls::HINT, c.muted),
+            width_text,
+            Role::Label,
+        );
+    }
     let notice = view.notice.as_ref();
     if let Some(done) = notice.and_then(update::Notice::progress) {
         ui.add_space(6.0);

@@ -150,7 +150,7 @@ pub fn send_uncertain(stage: SendStage, error: &ApiError) -> bool {
                 false
             }
             ApiError::Api { status, .. } => *status == 0 || *status == 408 || *status >= 500,
-            ApiError::Transport(_) | ApiError::Decode(_) => true,
+            ApiError::Transport { .. } | ApiError::Decode(_) => true,
         }
 }
 
@@ -2256,7 +2256,7 @@ mod tests {
     #[test]
     fn a_lost_bind_answer_leaves_the_send_uncertain() {
         let none = serde_json::Value::Null;
-        let lost = ApiError::Transport("connection reset".into());
+        let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
         assert!(send_uncertain(SendStage::Bind, &lost));
         assert!(send_uncertain(
             SendStage::Bind,

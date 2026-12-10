@@ -198,6 +198,11 @@ impl Toasts {
     /// An error toast whose text came from `error`: a server fault's
     /// reference, which the text names, gets a button that copies it.
     fn error_of(&mut self, text: String, error: &ApiError) {
+        // The sentence leaves out what the system said; the log keeps it
+        // for the diagnostics (GEL-540).
+        if error.fault().is_some() {
+            tracing::warn!("{text} ({error})");
+        }
         let failure = crate::rules::Failure::from_api(error);
         let action = crate::rules::shown_reference(&failure).map(|reference| {
             (
@@ -650,10 +655,84 @@ mod tests {
             .as_deref(),
             Some("Name: Angabe fehlt.")
         );
-        assert_eq!(
-            error_text(&ApiError::Transport("reset".into())).as_deref(),
-            Some("Keine Verbindung zum Server.")
+    }
+
+    /// A request without an answer: a plain sentence by its fault, and
+    /// what the system said only in the detail (GEL-540).
+    #[test]
+    fn network_errors_are_plain_sentences() {
+        use gelabber_client::NetworkFault;
+        let raw = "Connection refused (os error 111)";
+        let cases = [
+            (
+                NetworkFault::Unreachable,
+                "Der Server ist nicht erreichbar. Prüfe die Verbindung.",
+            ),
+            (
+                NetworkFault::TimedOut,
+                "Der Server antwortet nicht. Bitte noch einmal versuchen.",
+            ),
+            (
+                NetworkFault::Tls,
+                "Die sichere Verbindung zum Server ist fehlgeschlagen.",
+            ),
+            (
+                NetworkFault::Interrupted,
+                "Die Verbindung zum Server ist abgebrochen. Bitte noch einmal versuchen.",
+            ),
+        ];
+        for (fault, sentence) in cases {
+            let error = ApiError::network(fault, raw);
+            assert_eq!(error_text(&error).as_deref(), Some(sentence));
+            assert_eq!(error.detail(), Some(raw));
+        }
+        let mut toasts = Toasts::default();
+        toasts.failure(
+            "Nachricht nicht gelöscht.",
+            None,
+            &ApiError::network(NetworkFault::Unreachable, raw),
         );
+        let text = &toasts.items[0].text;
+        assert_eq!(
+            text,
+            "Nachricht nicht gelöscht. Der Server ist nicht erreichbar. Prüfe die Verbindung."
+        );
+        assert!(!text.contains("os error"), "{text}");
+    }
+
+    /// The detail a toast leaves out goes to the log, at the level it
+    /// keeps by default.
+    #[test]
+    fn a_network_toast_logs_its_detail() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone, Default)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let error = ApiError::network(
+            gelabber_client::NetworkFault::Unreachable,
+            "Connection refused (os error 111)",
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            Toasts::default().failure("Nachricht nicht gelöscht.", None, &error);
+        });
+        let log = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("WARN"), "{log}");
+        assert!(log.contains("Connection refused (os error 111)"), "{log}");
     }
 
     /// Every optimistic write: its op fails in the store, the notice
