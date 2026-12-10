@@ -100,6 +100,14 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
     let running = matches!(test.phase, MicTestPhase::Active | MicTestPhase::Pending);
     let mut p = prefs::get(&ctx);
     let before = p.clone();
+    // The chosen filter does not run, and another try may bring it back
+    // (GEL-233): the test starts again, as the web's does.
+    let mismatch = |mode: &str| {
+        matches!(test.phase, MicTestPhase::Active)
+            .then(|| super::diagnostics::mismatch_of(mode, test.noise_filter))
+            .flatten()
+    };
+    let retry = mismatch(&p.processing_mode).is_some_and(|m| m.retry());
     let mut action: Option<bool> = None;
     let mut close = false;
     // Opened from the settings, the settings page's form look reaches it.
@@ -193,6 +201,9 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                     if running {
                         action = Some(true);
                     }
+                } else if response.clicked() && retry {
+                    // The chosen filter clicked again after it fell back.
+                    action = Some(true);
                 }
                 x += w + 16.0;
             }
@@ -227,24 +238,23 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                 legend.paint(painter, pos2(lx, frame.top() - legend.height() / 2.0));
             }
             ui.add_space(14.0);
+            // After a choice in this frame: the filter chosen now.
+            let mismatch = mismatch(&p.processing_mode);
             let message = match &test.phase {
                 MicTestPhase::Idle if stopped => texts::mic_test_stopped().to_owned(),
                 MicTestPhase::Idle => texts::mic_test_intro().into(),
                 MicTestPhase::Pending => texts::mic_test_starting().into(),
-                MicTestPhase::Active => {
-                    super::diagnostics::mismatch_of(&p.processing_mode, test.noise_filter)
-                        .map_or_else(
-                            || {
-                                super::diagnostics::processing_text(
-                                    &p.processing_mode,
-                                    test.noise_filter,
-                                    test.device.as_deref(),
-                                    &p.audio_input_id,
-                                )
-                            },
-                            |mismatch| mismatch.text(&p.processing_mode),
+                MicTestPhase::Active => mismatch.map_or_else(
+                    || {
+                        super::diagnostics::processing_text(
+                            &p.processing_mode,
+                            test.noise_filter,
+                            test.device.as_deref(),
+                            &p.audio_input_id,
                         )
-                }
+                    },
+                    |mismatch| mismatch.text(&p.processing_mode),
+                ),
                 MicTestPhase::Error(text) => text.clone(),
             };
             // A status, as the web's `<p role="status">`: it says which
@@ -252,6 +262,15 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
             let line = controls::paragraph(ui, &message, text::BODY, c.text, width);
             let status = ui.interact(line, Id::unique("gelabber-mic-test-status"), Sense::hover());
             crate::widgets::announce(&status, egui::Role::Status, &message);
+            if mismatch.is_some_and(|m| m.retry()) {
+                ui.add_space(8.0);
+                let label = common::try_again();
+                let w = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 26.0;
+                let r = Rect::from_min_size(ui.cursor().min, vec2(w, 32.0));
+                if ui.put(r, Button::new(label).small()).clicked() {
+                    action = Some(true);
+                }
+            }
             if test.clipping {
                 ui.add_space(14.0);
                 controls::paragraph(ui, texts::mic_test_clipping(), text::BODY, c.text, width);

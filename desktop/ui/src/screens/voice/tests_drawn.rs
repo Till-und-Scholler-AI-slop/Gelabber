@@ -616,6 +616,56 @@ fn the_microphone_test_says_silence_under_the_input_level() {
     assert_eq!(h.query_all_by_label(silent).count(), 1, "said once");
 }
 
+/// GEL-233: Strong that fell back in the microphone test says so in plain
+/// words with "Erneut versuchen", which starts the test again; nothing of
+/// it while the chosen filter runs.
+#[test]
+fn the_microphone_test_offers_another_try_when_the_filter_falls_back() {
+    use crate::screens::voice::dialogs;
+    use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
+    use gelabber_call::{MicTest, MicTestPhase, NoiseFilterLevels};
+    let (client, call) = offline();
+    let mut h = harness(client, call.clone(), dialogs::show);
+    prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
+    dialogs::open_mic_test(&h.ctx);
+    h.run_steps(4);
+    let levels = |used, strong| {
+        Some(NoiseFilterLevels {
+            used,
+            strong,
+            ms_per_block: 6.0,
+            max_ms: 7.0,
+        })
+    };
+    call.set_mic_test(MicTest {
+        phase: MicTestPhase::Active,
+        noise_filter: levels(NoiseFilterUsed::Strong, StrongFilterState::Active),
+        ..MicTest::default()
+    });
+    h.run_steps(4);
+    assert!(h.query_by_label("Erneut versuchen").is_none());
+
+    call.set_mic_test(MicTest {
+        phase: MicTestPhase::Active,
+        noise_filter: levels(NoiseFilterUsed::Standard, StrongFilterState::Failed),
+        ..MicTest::default()
+    });
+    h.run_steps(4);
+    assert_eq!(
+        h.get_by_label(
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut."
+        )
+        .accesskit_node()
+        .role(),
+        egui::accesskit::Role::Status
+    );
+    h.get_by_label("Erneut versuchen").click();
+    h.run_steps(4);
+    // The test started again (without the core here, it says it failed).
+    assert!(!matches!(call.mic_test().phase, MicTestPhase::Active));
+    assert!(h.query_by_label("Erneut versuchen").is_none());
+}
+
 /// GEL-515 (F21): "Mikrofon wählen" under "Kein Mikrofon" opens the
 /// microphone's settings at its arrow, as the silent microphone's notice
 /// does, not the settings page.
