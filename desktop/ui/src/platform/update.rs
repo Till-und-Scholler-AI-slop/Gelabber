@@ -1605,6 +1605,36 @@ mod tests {
         dir
     }
 
+    /// No server at the address: the plain sentence, and what the system
+    /// said only as the detail (GEL-540).
+    #[test]
+    fn a_download_without_a_server_says_so_plainly() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}/download/v0.9.1/setup.exe");
+        let dir = temp_dir("download-offline");
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
+        let http = download_client().unwrap();
+        let problem = client
+            .block_on(download(
+                &http,
+                &url,
+                SIG_A,
+                KEY_A,
+                "0.9.1",
+                &dir,
+                |_, _| {},
+            ))
+            .unwrap_err();
+        assert_eq!(problem.text, gelabber_i18n::shell::network_unreachable());
+        let detail = problem.detail.unwrap();
+        assert!(detail.to_lowercase().contains("refused"), "{detail}");
+        assert!(!dir.exists());
+    }
+
     #[test]
     fn a_signed_installer_is_downloaded_into_the_folder_and_a_forged_one_is_not() {
         let tampered = [INSTALLER, b"!"].concat();
