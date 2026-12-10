@@ -10,15 +10,26 @@
   },
   "queue": {
     "baseBranch": "v0.17",
-    "maxConcurrentSpecs": 1,
+    "maxConcurrentSpecs": 3,
     "maxConcurrentTickets": 5,
     "defaultMergeLevel": "B",
-    "harness": "",
-    "model": "",
-    "effort": "",
+    "harness": "claude",
+    "model": "opus",
+    "effort": "high",
     "review": {
-      "mode": "none",
-      "reviewers": []
+      "mode": "cross-provider",
+      "reviewers": [
+        {
+          "harness": "claude",
+          "model": "opus",
+          "effort": "high"
+        },
+        {
+          "harness": "antigravity",
+          "model": "gemini-4-neon",
+          "effort": "high"
+        }
+      ]
     }
   },
   "commands": {
