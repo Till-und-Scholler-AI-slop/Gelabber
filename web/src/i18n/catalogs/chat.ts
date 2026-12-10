@@ -110,6 +110,9 @@ export const chat = defineCatalog(
       other: "{count} Zeichen zu viel",
     },
     "composer.notAttached": "Nicht angehängt: {names}. {reason}",
+    "composer.empty": "{name} ist leer.",
+    "composer.folder":
+      "Ordner können nicht angehängt werden. Häng die Dateien darin an.",
     // A pasted picture without a file name.
     "composer.pastedImageName": "Bild-{stamp}",
     // A text over the limit goes as message.txt (GEL-185).
@@ -136,6 +139,12 @@ export const chat = defineCatalog(
       other: "Zu viele GIFs. Versuch es in {count} Sekunden noch mal.",
     },
     "send.rateLimited": "Zu viele Nachrichten. Warte einen Moment.",
+    "send.uploadRateLimited":
+      "Upload-Limit erreicht. Versuch es später noch mal.",
+    "send.uploadRateLimitedWait":
+      "Upload-Limit erreicht. Versuch es um {time} noch mal.",
+    "send.quotaExceededAt":
+      "Tageslimit für Uploads erreicht. Es wird um {time} zurückgesetzt.",
     "send.rateLimitedWait": {
       one: "Zu viele Nachrichten. Versuch es in {count} Sekunde noch mal.",
       other: "Zu viele Nachrichten. Versuch es in {count} Sekunden noch mal.",
@@ -402,6 +411,8 @@ export const chat = defineCatalog(
       other: "{count} characters too many",
     },
     "composer.notAttached": "Not attached: {names}. {reason}",
+    "composer.empty": "{name} is empty.",
+    "composer.folder": "Folders can't be attached. Attach the files inside.",
     "composer.pastedImageName": "Image-{stamp}",
     "composer.attachAsTextFile": "Attach as text file",
     "composer.pasteTooLong": "The pasted text is too long for one message.",
@@ -423,6 +434,9 @@ export const chat = defineCatalog(
       other: "Too many GIFs. Try again in {count} seconds.",
     },
     "send.rateLimited": "Too many messages. Wait a moment.",
+    "send.uploadRateLimited": "Upload limit reached. Try again later.",
+    "send.uploadRateLimitedWait": "Upload limit reached. Try again at {time}.",
+    "send.quotaExceededAt": "Daily upload limit reached. It resets at {time}.",
     "send.rateLimitedWait": {
       one: "Too many messages. Try again in {count} second.",
       other: "Too many messages. Try again in {count} seconds.",

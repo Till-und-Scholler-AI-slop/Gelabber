@@ -5,7 +5,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use gelabber_api::{AppState, Config, Workers, app};
 use serde_json::Value;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tower::ServiceExt;
 
 fn config(postgres: SocketAddr, redis: SocketAddr, ready_timeout_ms: u64) -> Config {
@@ -30,13 +30,19 @@ async fn get(state: AppState, path: &str) -> (StatusCode, Value) {
     (status, json)
 }
 
-/// A loopback port that refuses connections instead of hanging: bound but
-/// not listening, and kept bound while the socket lives, so nothing else
-/// takes it in between.
-fn closed_port() -> (SocketAddr, tokio::net::TcpSocket) {
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    (socket.local_addr().unwrap(), socket)
+/// A loopback port that refuses connections instead of hanging: the local
+/// end of a connection the guard keeps open. Nothing listens on it, so
+/// Linux and macOS both answer a connect with a reset, and the open
+/// connection keeps the port taken, so nothing else binds it in between. A
+/// socket that is only bound would also keep the port, but macOS drops
+/// connects to it until the caller gives up.
+async fn closed_port() -> (SocketAddr, (TcpListener, TcpStream, TcpStream)) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (remote, _) = listener.accept().await.unwrap();
+    (local.local_addr().unwrap(), (listener, local, remote))
 }
 
 /// A TCP server that accepts connections and never answers, simulating a
@@ -55,7 +61,7 @@ async fn silent_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
 
 #[tokio::test]
 async fn health_answers_without_dependencies() {
-    let (unreachable, _bound) = closed_port();
+    let (unreachable, _bound) = closed_port().await;
     let state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
 
     let (status, body) = get(state, "/health").await;
@@ -66,8 +72,8 @@ async fn health_answers_without_dependencies() {
 
 #[tokio::test]
 async fn ready_reports_each_refused_dependency() {
-    let (postgres, _postgres_bound) = closed_port();
-    let (redis, _redis_bound) = closed_port();
+    let (postgres, _postgres_bound) = closed_port().await;
+    let (redis, _redis_bound) = closed_port().await;
     let state = AppState::from_config(&config(postgres, redis, 2000)).unwrap();
 
     let started = Instant::now();
@@ -195,7 +201,7 @@ async fn ready_probes_once_for_a_burst() {
 
 #[tokio::test]
 async fn metrics_is_prometheus_text_and_health_stays_json() {
-    let (unreachable, _bound) = closed_port();
+    let (unreachable, _bound) = closed_port().await;
     let state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
     let app = app(state);
 
@@ -251,7 +257,7 @@ fn request_id(response: &axum::response::Response) -> String {
 /// the log (GEL-216); two requests never share an id.
 #[tokio::test]
 async fn every_response_carries_its_own_request_id() {
-    let (unreachable, _bound) = closed_port();
+    let (unreachable, _bound) = closed_port().await;
     let mut state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
     state.workers = Workers::none();
     let app = app(state);
@@ -274,7 +280,7 @@ async fn every_response_carries_its_own_request_id() {
 /// one that collides with another request's into the log.
 #[tokio::test]
 async fn an_incoming_request_id_is_replaced() {
-    let (unreachable, _bound) = closed_port();
+    let (unreachable, _bound) = closed_port().await;
     let mut state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
     state.workers = Workers::none();
     let app = app(state);
@@ -338,7 +344,7 @@ async fn the_access_line_names_the_request_id() {
         tracing_subscriber::EnvFilter::new("info"),
         log.clone(),
     ));
-    let (unreachable, _bound) = closed_port();
+    let (unreachable, _bound) = closed_port().await;
     let mut state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
     state.workers = Workers::none();
 
@@ -370,7 +376,7 @@ async fn a_server_fault_names_its_request_in_body_header_and_log() {
         log.clone(),
     ));
     // No database: looking up the session cookie fails.
-    let (unreachable, _bound) = closed_port();
+    let (unreachable, _bound) = closed_port().await;
     let mut state = AppState::from_config(&config(unreachable, unreachable, 300)).unwrap();
     state.workers = Workers::none();
     let app = app(state);

@@ -345,6 +345,11 @@ impl Http {
         self.send(Method::PUT, "/me/themes", doc).await
     }
 
+    /// `GET /api/me/upload-quota` (GEL-227).
+    pub async fn upload_quota(&self) -> Result<UploadQuota> {
+        self.get("/me/upload-quota").await
+    }
+
     /// `GET /api/me/export`.
     pub async fn export_status(&self) -> Result<ExportStatus> {
         self.get("/me/export").await

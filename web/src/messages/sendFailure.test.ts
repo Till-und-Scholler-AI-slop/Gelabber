@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ApiError, type FieldErrors } from "../api/client.ts";
 import { errorMessage, fieldMessage } from "../auth/rules.ts";
+import { formatTime } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
 import {
   sendFailure,
@@ -140,10 +141,38 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
     );
   });
 
-  it("says the daily upload quota is full", () => {
+  it("says when the daily upload quota resets: the next UTC midnight", () => {
+    setLocale("en", { persist: false });
+    const now = new Date("2026-12-10T18:30:00Z");
+    const reset = formatTime(new Date("2026-12-11T00:00:00Z"));
     expect(
-      sendFailure(refused(429, "quota_exceeded"), "presign", false),
-    ).toEqual({ text: errorMessage("quota_exceeded"), retry: false });
+      sendFailure(refused(429, "quota_exceeded"), "presign", false, now),
+    ).toEqual({
+      text: `Daily upload limit reached. It resets at ${reset}.`,
+      retry: false,
+    });
+  });
+
+  it("names the upload limit with the time it frees up, not seconds", () => {
+    setLocale("en", { persist: false });
+    const now = new Date("2026-12-10T18:30:00Z");
+    const uploads = (retryAfter: number | null) =>
+      new ApiError("rate_limited", 429, "server text", {}, retryAfter, {
+        error: "rate_limited",
+        scope: "uploads",
+      });
+    const at = formatTime(new Date("2026-12-10T19:15:00Z"));
+    expect(sendFailure(uploads(2700), "presign", false, now)).toEqual({
+      text: `Upload limit reached. Try again at ${at}.`,
+      retry: true,
+    });
+    expect(sendFailureText(uploads(null), "presign", false, now)).toBe(
+      "Upload limit reached. Try again later.",
+    );
+    setLocale("de", { persist: false });
+    expect(sendFailureText(uploads(2700), "presign", false, now)).toBe(
+      `Upload-Limit erreicht. Versuch es um ${formatTime(new Date("2026-12-10T19:15:00Z"))} noch mal.`,
+    );
   });
 
   it("says a message is too long", () => {

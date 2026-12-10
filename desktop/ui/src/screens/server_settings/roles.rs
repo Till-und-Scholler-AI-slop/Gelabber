@@ -1577,6 +1577,7 @@ mod tests {
             fields: serde_json::Value::Null,
             retry_after: None,
             request_id: None,
+            scope: None,
         }
     }
 
@@ -1753,6 +1754,7 @@ mod tests {
                     fields: serde_json::Value::Null,
                     retry_after: None,
                     request_id: None,
+                    scope: None,
                 },
             ]
         };

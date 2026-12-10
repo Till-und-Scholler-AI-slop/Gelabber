@@ -10,6 +10,7 @@
 pub mod cleanup;
 pub mod media;
 pub mod metadata;
+pub mod quota;
 pub mod sniff;
 pub mod validate;
 
@@ -56,6 +57,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/attachments/{id}", get(download))
         .route("/api/attachments/{id}/upload", put(upload))
         .route("/api/servers/{id}/attachments", get(shared_in_server))
+        .merge(quota::router())
 }
 
 /// What the server overview's "Geteilt" asks for when it does not say.

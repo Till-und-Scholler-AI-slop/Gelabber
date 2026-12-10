@@ -7,6 +7,7 @@ import { ApiError, type ApiErrorCode } from "../api/client.ts";
 import { errorMessage, fieldMessages, shownReference } from "../auth/rules.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { formatTime } from "../i18n/format.ts";
 import type { SendStage } from "./pending.ts";
 
 const generic = {
@@ -21,7 +22,6 @@ export type SendFailure = { text: string; retry: boolean };
 
 /** Refusals whose reason the copy names; the same send fails again. */
 const FINAL: readonly ApiErrorCode[] = [
-  "quota_exceeded",
   "dm_not_allowed",
   "message_request_limit",
   "message_request_pending",
@@ -42,6 +42,7 @@ export function sendFailure(
   error: unknown,
   stage: SendStage,
   gif: boolean,
+  now = new Date(),
 ): SendFailure {
   const fallback = translate(chat, generic[stage]);
   if (!(error instanceof ApiError)) return { text: fallback, retry: true };
@@ -49,6 +50,29 @@ export function sendFailure(
     return { text: translate(chat, "send.gifGone"), retry: false };
   if (error.fields.gif === "unavailable")
     return { text: translate(chat, "send.gifOff"), retry: false };
+  // The hourly upload window: its wait can be most of an hour, so it is
+  // named as a time of day (GEL-227).
+  if (error.code === "rate_limited" && error.body.scope === "uploads") {
+    const wait = error.retryAfter;
+    const text =
+      wait !== null && wait > 0
+        ? translate(chat, "send.uploadRateLimitedWait", {
+            time: formatTime(new Date(now.getTime() + wait * 1000)),
+          })
+        : translate(chat, "send.uploadRateLimited");
+    return { text, retry: true };
+  }
+  // The quota day is the UTC date, on the server as here.
+  if (error.code === "quota_exceeded") {
+    const reset = new Date(now);
+    reset.setUTCHours(24, 0, 0, 0);
+    return {
+      text: translate(chat, "send.quotaExceededAt", {
+        time: formatTime(reset),
+      }),
+      retry: false,
+    };
+  }
   if (error.code === "rate_limited") {
     const wait = error.retryAfter;
     if (wait !== null && wait > 0) {

@@ -99,6 +99,12 @@ crate::strings! {
     send_gone = "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
         | "This channel or conversation no longer exists, or you no longer have access to it.";
     send_too_long = "Die Nachricht ist zu lang." | "The message is too long.";
+    /// The hourly upload limit without a wait (`send.uploadRateLimited`).
+    send_upload_rate_limited = "Upload-Limit erreicht. Versuch es später noch mal."
+        | "Upload limit reached. Try again later.";
+    /// A dropped or chosen folder (`composer.folder`).
+    composer_folder = "Ordner können nicht angehängt werden. Häng die Dateien darin an."
+        | "Folders can't be attached. Attach the files inside.";
     upload_timed_out = "Der Upload hat zu lange gedauert und wurde abgebrochen."
         | "The upload took too long and was cancelled.";
     upload_aborted = "Der Upload wurde abgebrochen." | "The upload was cancelled.";
@@ -287,6 +293,24 @@ pub fn send_rate_limited_wait(gif: bool, seconds: u64) -> String {
     }
 }
 
+/// The hourly upload limit with the local clock time from which it lets
+/// uploads through again (`send.uploadRateLimitedWait`).
+pub fn send_upload_rate_limited_wait(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Upload-Limit erreicht. Versuch es um {time} noch mal."),
+        Locale::En => format!("Upload limit reached. Try again at {time}."),
+    }
+}
+
+/// The daily upload limit with the local clock time of the next UTC
+/// midnight, when it resets (`send.quotaExceededAt`).
+pub fn send_quota_exceeded_at(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Tageslimit für Uploads erreicht. Es wird um {time} zurückgesetzt."),
+        Locale::En => format!("Daily upload limit reached. It resets at {time}."),
+    }
+}
+
 /// "Nachricht von {name} löschen?".
 pub fn delete_title_other(name: &str) -> String {
     match get() {
@@ -419,6 +443,14 @@ pub fn composer_chars_over(count: u64) -> String {
             format!("{n} character too many"),
             format!("{n} characters too many"),
         ),
+    }
+}
+
+/// A file of no bytes, left out before any upload (`composer.empty`).
+pub fn composer_empty(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} ist leer."),
+        Locale::En => format!("{name} is empty."),
     }
 }
 

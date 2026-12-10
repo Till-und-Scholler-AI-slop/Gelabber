@@ -118,23 +118,25 @@ describe("dropped files", () => {
       file("strand.webp", "image/webp"),
     ];
     expectFiles(
-      droppedFiles({ getData: () => "file:///home/kim/urlaub.png", files }),
+      droppedFiles({ getData: () => "file:///home/kim/urlaub.png", files })
+        .files,
       files,
     );
   });
 
   it("finds nothing in a drag of text or links", () => {
-    expect(droppedFiles(null)).toEqual([]);
-    expect(droppedFiles(undefined)).toEqual([]);
-    expect(droppedFiles({})).toEqual([]);
-    expect(droppedFiles({ files: [] })).toEqual([]);
+    const none = { files: [], folders: 0 };
+    expect(droppedFiles(null)).toEqual(none);
+    expect(droppedFiles(undefined)).toEqual(none);
+    expect(droppedFiles({})).toEqual(none);
+    expect(droppedFiles({ files: [] })).toEqual(none);
     expect(
       droppedFiles({
         getData: () => "https://example.com/",
         files: [],
         items: [text, text],
       }),
-    ).toEqual([]);
+    ).toEqual(none);
   });
 
   it("names each unnamed drop and leaves the named ones alone", () => {
@@ -143,11 +145,28 @@ describe("dropped files", () => {
       { files: [file(""), named, file("", "image/gif")] },
       new Date("2026-10-09T08:00:01Z"),
     );
-    expect(dropped.map((entry) => entry.name)).toEqual([
+    expect(dropped.files.map((entry) => entry.name)).toEqual([
       "Bild-20261009-080001.png",
       "urlaub.png",
       "Bild-20261009-080001.gif",
     ]);
-    expect(dropped[1]).toBe(named);
+    expect(dropped.files[1]).toBe(named);
+  });
+
+  it("counts dropped folders apart from the files beside them", () => {
+    const photo = file("urlaub.png");
+    const notes = file("notizen.txt", "text/plain");
+    // What a browser hands over for a folder: a file with no type.
+    const folder = new File([], "Fotos");
+    const entry = (entry: File, isDirectory: boolean) => ({
+      ...item(entry),
+      webkitGetAsEntry: () => ({ isDirectory }),
+    });
+    const dropped = droppedFiles({
+      files: [photo, folder, notes],
+      items: [entry(photo, false), entry(folder, true), entry(notes, false)],
+    });
+    expectFiles(dropped.files, [photo, notes]);
+    expect(dropped.folders).toBe(1);
   });
 });

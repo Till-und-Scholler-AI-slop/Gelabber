@@ -39,9 +39,26 @@ pub enum ApiError {
         /// v0.17 send none. Boxed, so that `ApiError` stays small enough
         /// to return.
         request_id: Option<Box<str>>,
+        /// Which limit a `429 rate_limited` hit (`scope`); only the hourly
+        /// upload limit names one (GEL-227).
+        scope: Option<LimitScope>,
     },
     #[error("{}", texts::error_decode(.0))]
     Decode(String),
+}
+
+/// The limit a `429 rate_limited` names in its `scope`; a scope this app
+/// does not know reads as none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitScope {
+    /// `"uploads"`: the hourly upload limit.
+    Uploads,
+}
+
+impl LimitScope {
+    fn parse(value: &str) -> Option<Self> {
+        (value == "uploads").then_some(Self::Uploads)
+    }
 }
 
 impl ApiError {
@@ -78,6 +95,15 @@ impl ApiError {
     pub fn retry_after(&self) -> Option<f64> {
         match self {
             Self::Api { retry_after, .. } => *retry_after,
+            _ => None,
+        }
+    }
+
+    /// The limit a `429 rate_limited` names (`ApiError.scope`): the hourly
+    /// upload limit, `None` for the others.
+    pub fn scope(&self) -> Option<LimitScope> {
+        match self {
+            Self::Api { scope, .. } => *scope,
             _ => None,
         }
     }
@@ -780,6 +806,7 @@ impl Http {
                 fields: serde_json::Value::Null,
                 retry_after: None,
                 request_id: None,
+                scope: None,
             })
         }
     }
@@ -1108,6 +1135,10 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
             .get("request_id")
             .and_then(|v| v.as_str())
             .map(Box::from),
+        scope: value
+            .get("scope")
+            .and_then(|v| v.as_str())
+            .and_then(LimitScope::parse),
     }
 }
 
@@ -1202,6 +1233,7 @@ mod tests {
             fields: serde_json::json!({"email": "invalid"}),
             retry_after: None,
             request_id: None,
+            scope: None,
         };
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
@@ -1251,6 +1283,21 @@ mod tests {
         );
         assert_eq!(header_only.retry_after(), Some(3.0));
         assert_eq!(ApiError::Transport("x".into()).retry_after(), None);
+        // Only the hourly upload limit names its scope (GEL-227).
+        assert_eq!(limited.scope(), None);
+        let uploads = envelope(
+            StatusCode::TOO_MANY_REQUESTS,
+            br#"{"error":"rate_limited","retry_after":1800,"scope":"uploads"}"#,
+            None,
+        );
+        assert_eq!(uploads.scope(), Some(LimitScope::Uploads));
+        let other = envelope(
+            StatusCode::TOO_MANY_REQUESTS,
+            br#"{"error":"rate_limited","scope":"logins"}"#,
+            None,
+        );
+        assert_eq!(other.scope(), None);
+        assert_eq!(uploads.retry_after(), Some(1800.0));
     }
 
     /// A server fault names its request (GEL-216); a refusal and an answer
@@ -1552,6 +1599,7 @@ mod tests {
             fields: serde_json::Value::Null,
             retry_after: None,
             request_id: None,
+            scope: None,
         };
         for code in [
             "oidc_unavailable",
@@ -1581,6 +1629,7 @@ mod tests {
             fields: serde_json::Value::Null,
             retry_after: None,
             request_id: None,
+            scope: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for (code, text) in [
@@ -1731,6 +1780,7 @@ mod tests {
             fields: serde_json::Value::Null,
             retry_after: None,
             request_id: None,
+            scope: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         assert_eq!(api("owns_servers").code(), "owns_servers");
