@@ -16,6 +16,17 @@
     "harness": "claude",
     "model": "opus",
     "effort": "high",
+    "branch": {
+      "template": "{type}/{id}-{slug}",
+      "types": {
+        "Bug": "fix",
+        "Betrieb": "chore",
+        "Feature": "feature",
+        "Improvement": "feature"
+      },
+      "defaultType": "feature"
+    },
+    "prReference": "Fixes {id}",
     "review": {
       "mode": "cross-provider",
       "reviewers": [
