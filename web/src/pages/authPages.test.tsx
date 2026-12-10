@@ -336,10 +336,43 @@ describe("legal links under the card", () => {
   it("lists the published pages after the card, in the reference's order", () => {
     const html = frame(ALL);
     expect(html).toContain(
-      '<section class="lr-auth-card">Karte</section><nav class="auth-legal" aria-label="Rechtliches">' +
+      '<section class="lr-auth-card">Karte</section><div class="auth-meta"><nav class="auth-legal" aria-label="Rechtliches">' +
         '<a href="/de/impressum">Impressum</a>' +
         '<a href="/de/datenschutz">Datenschutz</a>' +
-        '<a href="/de/nutzungsbedingungen">Nutzungsbedingungen</a></nav></div>',
+        '<a href="/de/nutzungsbedingungen">Nutzungsbedingungen</a></nav>',
+    );
+  });
+
+  // Before sign-in the language setting is out of reach (GEL-246).
+  const SWITCH =
+    '<div role="group" class="auth-language" aria-label="Sprache">' +
+    '<span><button type="button" lang="de" aria-pressed="true">Deutsch</button></span>' +
+    '<span><span aria-hidden="true">·</span><button type="button" lang="en" aria-pressed="false">English</button></span>' +
+    "</div></div></div></main>";
+
+  it("offers Deutsch · English after the legal links", () => {
+    expect(frame(ALL)).toContain(
+      '<a href="/de/nutzungsbedingungen">Nutzungsbedingungen</a></nav>' +
+        SWITCH,
+    );
+  });
+
+  it("offers the switch without a published page too", () => {
+    expect(frame()).toContain(
+      '<section class="lr-auth-card">Karte</section><div class="auth-meta">' +
+        SWITCH,
+    );
+  });
+
+  it("names each language in its own and marks the shown one", () => {
+    setLocale("en", { persist: false });
+    const html = frame();
+    expect(html).toContain('aria-label="Language"');
+    expect(html).toContain(
+      '<button type="button" lang="de" aria-pressed="false">Deutsch</button>',
+    );
+    expect(html).toContain(
+      '<button type="button" lang="en" aria-pressed="true">English</button>',
     );
   });
 

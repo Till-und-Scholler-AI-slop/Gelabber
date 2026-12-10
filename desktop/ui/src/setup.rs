@@ -750,7 +750,7 @@ fn retry_page(ui: &mut Ui, retry: &Retry, now: Instant) -> Option<RetryAction> {
         .then(|| layout::bundled_artwork(&ctx))
         .flatten();
     let mut action = None;
-    layout::page(ui, "setup-retry", artwork.as_ref(), false, &[], |ui| {
+    let response = layout::page(ui, "setup-retry", artwork.as_ref(), false, &[], |ui| {
         let theme = Theme::of(ui.ctx());
         let width = ui.available_width();
         let title = texts::setup_cannot_reach(&host_of(&retry.origin));
@@ -799,6 +799,10 @@ fn retry_page(ui: &mut Ui, retry: &Retry, now: Instant) -> Option<RetryAction> {
             updates_section(ui, &view);
         }
     });
+    // No account here: the device's language, which the start reads.
+    if let Some(locale) = response.language {
+        crate::screens::settings::prefs::show_locale(&ctx, locale);
+    }
     action
 }
 
@@ -814,7 +818,7 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
         .then(|| layout::bundled_artwork(&ctx))
         .flatten();
     let mut action = None;
-    layout::page(ui, "setup", artwork.as_ref(), false, &[], |ui| {
+    let response = layout::page(ui, "setup", artwork.as_ref(), false, &[], |ui| {
         let theme = Theme::of(ui.ctx());
         let switching = setup.current.is_some() && !setup.retry;
         layout::heading(
@@ -897,6 +901,10 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
             updates_section(ui, &view);
         }
     });
+    // No account here: the device's language, which the start reads.
+    if let Some(locale) = response.language {
+        crate::screens::settings::prefs::show_locale(&ctx, locale);
+    }
     action
 }
 
@@ -1170,6 +1178,31 @@ mod tests {
         click_role(&mut harness, Role::Button, &use_label);
         wait_for(&mut harness, "the app", |h| !h.state().in_setup());
         assert!(good.saw("GET /auth/mail"));
+    }
+
+    /// The first start, before any server: "Deutsch · English" under the
+    /// card switches at once and the next start keeps it (GEL-246).
+    #[test]
+    fn the_first_start_switches_language() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("setup-language");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_max_steps(10_000)
+            .build_eframe(|cc| Launcher::setup(cc, None, None, Box::new(|_| {})));
+        harness.run();
+        assert!(harness.query_by_label("Verbinden").is_some());
+        harness
+            .get_by_role_and_label(Role::Button, "English")
+            .click();
+        wait_for_label(&mut harness, "Connect");
+        assert_eq!(gelabber_i18n::get(), gelabber_i18n::Locale::En);
+        // The prefs file is written off the UI thread.
+        assert!(crate::platform::paths::flush(Duration::from_secs(5)));
+        assert_eq!(
+            crate::screens::settings::prefs::stored_locale(),
+            Some(gelabber_i18n::Locale::En)
+        );
     }
 
     /// An address where something answers, but not Gelabber, is not taken.

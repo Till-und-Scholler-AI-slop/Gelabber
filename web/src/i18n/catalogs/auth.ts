@@ -296,7 +296,9 @@ export const auth = defineCatalog(
 
     // Unknown paths and pages that throw
     "notFound.title": "Seite nicht gefunden",
-    "notFound.body": "Diese Adresse gibt es in Gelabber nicht.",
+    "notFound.body":
+      "Diese Adresse gibt es in Gelabber nicht. Vielleicht ist der Link alt oder vertippt.",
+    "notFound.back": "Zurück",
     "notFound.home": "Zur Startseite",
     "routeError.title": "Etwas ist schiefgelaufen",
     "routeError.body": "Diese Seite konnte nicht angezeigt werden.",
@@ -588,7 +590,9 @@ export const auth = defineCatalog(
     "invite.askForNew": "Ask for a new link.",
 
     "notFound.title": "Page not found",
-    "notFound.body": "This address doesn’t exist in Gelabber.",
+    "notFound.body":
+      "This address doesn’t exist in Gelabber. The link may be old or mistyped.",
+    "notFound.back": "Go back",
     "notFound.home": "Go to the start page",
     "routeError.title": "Something went wrong",
     "routeError.body": "This page couldn’t be shown.",

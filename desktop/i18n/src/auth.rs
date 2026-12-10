@@ -236,8 +236,9 @@ crate::strings! {
 
     // Unknown paths
     not_found_title = "Seite nicht gefunden" | "Page not found";
-    not_found_body = "Diese Adresse gibt es in Gelabber nicht."
-        | "This address doesn’t exist in Gelabber.";
+    not_found_body = "Diese Adresse gibt es in Gelabber nicht. Vielleicht ist der Link alt oder vertippt."
+        | "This address doesn’t exist in Gelabber. The link may be old or mistyped.";
+    not_found_back = "Zurück" | "Go back";
     not_found_home = "Zur Startseite" | "Go to the start page";
 
     // The legal pages' links under the card (public-pages.json).

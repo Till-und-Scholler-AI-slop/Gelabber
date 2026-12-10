@@ -394,7 +394,7 @@ fn language_saving_id() -> Id {
 }
 
 /// Shows `next` at once and saves it with the account.
-fn choose_language(ctx: &egui::Context, client: &gelabber_client::Client, next: Locale) {
+pub(crate) fn choose_language(ctx: &egui::Context, client: &gelabber_client::Client, next: Locale) {
     prefs::show_locale(ctx, next);
     client.set_locale(next.as_str());
     ctx.data_mut(|d| d.insert_temp(language_saving_id(), next));
