@@ -80,14 +80,15 @@ pub const INLINE: [f32; 2] = [432.0, 240.0];
 
 /// Decoded pictures and frames kept at once, in bytes of RGBA.
 const BUDGET: usize = 256 * 1024 * 1024;
-/// What one animation may hold; a larger one shows its first frame.
+/// What one animation may hold; a larger one shows its first frame,
+/// marked as [`Images::capped`].
 const ANIMATION_MAX: usize = 64 * 1024 * 1024;
 /// Full-size frames one animation may make the decoder produce before it
 /// shows its first frame instead: a tiny file with a huge canvas and many
 /// frames must not keep a worker busy for minutes.
 const ANIMATION_WORK: usize = 1024 * 1024 * 1024;
 /// Larger pictures are not decoded at all (a 48 MP photo still is).
-const MAX_PIXELS: u64 = 50_000_000;
+pub const MAX_PIXELS: u64 = 50_000_000;
 /// The first wait before a failed picture is asked for again; it doubles
 /// with each failure up to [`RETRY_MAX`].
 const RETRY_FIRST: Duration = Duration::from_secs(30);
@@ -98,6 +99,8 @@ enum Kind {
     Ready {
         texture: TextureHandle,
         animation: Option<Arc<Animation>>,
+        /// An animation shown as its first frame because it is too large.
+        capped: bool,
         bytes: usize,
     },
     /// Dropped for the budget; fetched again when it is drawn.
@@ -315,9 +318,9 @@ impl Images {
                         .unwrap_or(Err(Undecodable::Unreadable))
                         .map_err(Some),
                 };
-                let (frames, never) = match decoded {
-                    Ok(frames) => (frames, None),
-                    Err(never) => (Vec::new(), never),
+                let (frames, capped, never) = match decoded {
+                    Ok(Decoded { frames, capped }) => (frames, capped, None),
+                    Err(never) => (Vec::new(), false, never),
                 };
                 let bytes: usize = frames.iter().map(|(i, _)| i.pixels.len() * 4).sum();
                 let name = match fit {
@@ -335,6 +338,7 @@ impl Images {
                         Kind::Ready {
                             texture: ctx.load_texture(name, image, PHOTO),
                             animation: None,
+                            capped,
                             bytes,
                         }
                     }
@@ -349,6 +353,7 @@ impl Images {
                         Kind::Ready {
                             texture: frames[0].0.clone(),
                             animation: Some(Arc::new(Animation { frames })),
+                            capped: false,
                             bytes,
                         }
                     }
@@ -437,6 +442,18 @@ impl Images {
                     never: Some(Undecodable::TooLarge),
                     ..
                 },
+                ..
+            })
+        )
+    }
+
+    /// Whether the picture at `fit` is an animation shown as its first
+    /// frame because it is too large to play, without counting as drawn.
+    pub fn capped(&self, url: &str, fit: Fit) -> bool {
+        matches!(
+            self.cache.lock().entries.get(&(url.to_owned(), fit)),
+            Some(Entry {
+                kind: Kind::Ready { capped: true, .. },
                 ..
             })
         )
@@ -719,27 +736,39 @@ fn frame_delay(delay: image::Delay) -> f64 {
     if ms <= 10.0 { 0.1 } else { ms / 1000.0 }
 }
 
-/// The frames of an animation, each scaled as it is decoded; `None` when
-/// it is no animation, broken, holds more than [`ANIMATION_MAX`], or has
-/// the decoder produce more than `work` bytes of full-size frames.
+/// What [`decode_animation`] made of a picture's frames.
+enum Frames {
+    /// Two frames or more, each with its delay.
+    Played(Vec<(ColorImage, f64)>),
+    /// No animation, or a broken one: shown as a still picture.
+    Still,
+    /// Holds more than [`ANIMATION_MAX`], or has the decoder produce more
+    /// than its work cap of full-size frames: shown as its first frame.
+    Capped,
+}
+
+/// The frames of an animation, each scaled as it is decoded; past
+/// `work_max` bytes of full-size frames it is [`Frames::Capped`].
 fn decode_animation(
     frames: image::Frames<'_>,
     width: u32,
     height: u32,
     limit: &Limit,
     work_max: usize,
-) -> Option<Vec<(ColorImage, f64)>> {
+) -> Frames {
     let [w, h] = fitted(width, height, limit);
     let mut out = Vec::new();
     let mut held = 0;
     let mut work = 0;
     for frame in frames {
-        let frame = frame.ok()?;
+        let Ok(frame) = frame else {
+            return Frames::Still;
+        };
         let delay = frame_delay(frame.delay());
         let buffer = frame.into_buffer();
         work += buffer.as_raw().len();
         if work > work_max {
-            return None;
+            return Frames::Capped;
         }
         let buffer = if [w, h] == [buffer.width(), buffer.height()] {
             buffer
@@ -748,11 +777,23 @@ fn decode_animation(
         };
         held += buffer.as_raw().len();
         if held > ANIMATION_MAX {
-            return None;
+            return Frames::Capped;
         }
         out.push((to_color(&buffer), delay));
     }
-    (out.len() > 1).then_some(out)
+    if out.len() > 1 {
+        Frames::Played(out)
+    } else {
+        Frames::Still
+    }
+}
+
+/// A picture [`decode_checked`] decoded: one frame at least.
+pub struct Decoded {
+    /// Every frame with its delay in seconds; one (delay 0) for a still.
+    pub frames: Vec<(ColorImage, f64)>,
+    /// An animation too large to play, kept as its first frame.
+    pub capped: bool,
 }
 
 /// Every frame of an animated GIF or WebP with its delay in seconds; one
@@ -760,11 +801,12 @@ fn decode_animation(
 /// large to decode. Every frame is scaled to `limit`, and the dimensions
 /// are read before anything is decoded.
 pub fn decode_fitted(bytes: &[u8], limit: &Limit) -> Vec<(ColorImage, f64)> {
-    decode_checked(bytes, limit).unwrap_or_default()
+    decode_checked(bytes, limit).map_or_else(|_| Vec::new(), |d| d.frames)
 }
 
-/// [`decode_fitted`], with why nothing came out; `Ok` has a frame at least.
-pub fn decode_checked(bytes: &[u8], limit: &Limit) -> Result<Vec<(ColorImage, f64)>, Undecodable> {
+/// [`decode_fitted`], with why nothing came out and whether an animation
+/// was too large to play.
+pub fn decode_checked(bytes: &[u8], limit: &Limit) -> Result<Decoded, Undecodable> {
     use image::{AnimationDecoder, ImageDecoder};
     let dimensions = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -784,20 +826,30 @@ pub fn decode_checked(bytes: &[u8], limit: &Limit) -> Result<Vec<(ColorImage, f6
         Ok(image::ImageFormat::Gif) => image::codecs::gif::GifDecoder::new(cursor())
             .ok()
             .and_then(|mut d| d.set_limits(limits()).ok().map(|()| d))
-            .and_then(|d| decode_animation(d.into_frames(), width, height, limit, ANIMATION_WORK)),
+            .map(|d| decode_animation(d.into_frames(), width, height, limit, ANIMATION_WORK)),
         Ok(image::ImageFormat::WebP) => image::codecs::webp::WebPDecoder::new(cursor())
             .ok()
             .filter(|d| d.has_animation())
             .and_then(|mut d| d.set_limits(limits()).ok().map(|()| d))
-            .and_then(|d| decode_animation(d.into_frames(), width, height, limit, ANIMATION_WORK)),
+            .map(|d| decode_animation(d.into_frames(), width, height, limit, ANIMATION_WORK)),
         _ => None,
     };
-    match frames {
-        Some(frames) => Ok(frames),
-        None => decode_still(bytes, limit)
-            .map(|i| vec![(i, 0.0)])
-            .ok_or(Undecodable::Unreadable),
-    }
+    let capped = match frames {
+        Some(Frames::Played(frames)) => {
+            return Ok(Decoded {
+                frames,
+                capped: false,
+            });
+        }
+        Some(Frames::Capped) => true,
+        Some(Frames::Still) | None => false,
+    };
+    decode_still(bytes, limit)
+        .map(|i| Decoded {
+            frames: vec![(i, 0.0)],
+            capped,
+        })
+        .ok_or(Undecodable::Unreadable)
 }
 
 /// A bundled image (assets/images), decoded once per context.
@@ -1286,7 +1338,7 @@ pub(crate) mod tests {
 
     /// A PNG that says it is `width`×`height` and holds no pixels: enough
     /// for its size to be read.
-    fn png_header(width: u32, height: u32) -> Vec<u8> {
+    pub(crate) fn png_header(width: u32, height: u32) -> Vec<u8> {
         fn crc(bytes: &[u8]) -> u32 {
             let mut c = !0u32;
             for b in bytes {
@@ -1359,7 +1411,10 @@ pub(crate) mod tests {
             Ok(image::Frame::new(buffer))
         });
         let frames = image::Frames::new(Box::new(frames));
-        assert!(decode_animation(frames, 2000, 2000, &ANY, ANIMATION_WORK).is_none());
+        assert!(matches!(
+            decode_animation(frames, 2000, 2000, &ANY, ANIMATION_WORK),
+            Frames::Capped
+        ));
         // Scaled to fit, the same frames stay.
         let frames = image::Frames::new(Box::new(
             (0..5).map(|_| Ok(image::Frame::new(image::RgbaImage::new(2000, 2000)))),
@@ -1368,7 +1423,10 @@ pub(crate) mod tests {
             max_side: 8192,
             cover: Some([432, 240]),
         };
-        let kept = decode_animation(frames, 2000, 2000, &small, ANIMATION_WORK).expect("frames");
+        let Frames::Played(kept) = decode_animation(frames, 2000, 2000, &small, ANIMATION_WORK)
+        else {
+            panic!("the scaled frames do not play");
+        };
         assert_eq!(kept.len(), 5);
         assert_eq!(kept[0].0.size, [432, 432]);
         // Small once scaled, but more full-size frames than the decoder
@@ -1376,7 +1434,49 @@ pub(crate) mod tests {
         let frames = image::Frames::new(Box::new(
             (0..5).map(|_| Ok(image::Frame::new(image::RgbaImage::new(2000, 2000)))),
         ));
-        assert!(decode_animation(frames, 2000, 2000, &small, 64 << 20).is_none());
+        assert!(matches!(
+            decode_animation(frames, 2000, 2000, &small, 64 << 20),
+            Frames::Capped
+        ));
+    }
+
+    /// A looping GIF89a with a `width`×`height` canvas and `frames` frames
+    /// of one pixel each (red, blue, red, …), 10 s each: the decoder
+    /// still produces every frame at the canvas size.
+    pub(crate) fn animated_gif(width: u16, height: u16, frames: usize) -> Vec<u8> {
+        let mut b = b"GIF89a".to_vec();
+        b.extend_from_slice(&width.to_le_bytes());
+        b.extend_from_slice(&height.to_le_bytes());
+        b.extend_from_slice(&[0xF1, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0]);
+        b.extend_from_slice(&[0x21, 0xFF, 0x0B]);
+        b.extend_from_slice(b"NETSCAPE2.0");
+        b.extend_from_slice(&[3, 1, 0, 0, 0]);
+        for i in 0..frames {
+            b.extend_from_slice(&[0x21, 0xF9, 4, 0, 0xE8, 0x03, 0, 0]);
+            b.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+            b.extend_from_slice(&[2, 2, if i % 2 == 0 { 0x44 } else { 0x4C }, 1, 0]);
+        }
+        b.push(0x3B);
+        b
+    }
+
+    /// An animation whose frames hold more than [`ANIMATION_MAX`] shows
+    /// its first frame and says it is capped; one that fits plays.
+    #[test]
+    fn an_animation_too_large_to_play_shows_its_first_frame() {
+        // Two 3000×3000 frames hold 72 MB.
+        let origin = serve(vec![
+            ("/large.gif", animated_gif(3000, 3000, 2)),
+            ("/small.gif", animated_gif(1, 1, 2)),
+        ]);
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let ready = |s: &ImageState| matches!(s, ImageState::Ready(_));
+        let large = run_until(&ctx, 16384, |ctx| images.get(ctx, "/large.gif"), ready);
+        assert_eq!(large.texture().expect("ready").size(), [3000, 3000]);
+        assert!(images.capped("/large.gif", Fit::Full));
+        run_until(&ctx, 16384, |ctx| images.get(ctx, "/small.gif"), ready);
+        assert!(!images.capped("/small.gif", Fit::Full));
     }
 
     #[test]
