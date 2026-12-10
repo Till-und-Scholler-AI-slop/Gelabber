@@ -602,6 +602,27 @@ mod tests {
         assert_eq!(t.texts(), ["a", "b", "c", "a"]);
     }
 
+    /// The 21st different reaction (`{"emoji": "limit"}`, GEL-539) says
+    /// the limit, as the web does.
+    #[test]
+    fn a_reaction_over_the_limit_says_the_limit() {
+        let limit = || api("validation_failed", serde_json::json!({"emoji": "limit"}));
+        let failed = || gelabber_client::store::failure_text("react:1").unwrap();
+        let mut t = Toasts::default();
+        let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        t.failure(failed(), None, &limit());
+        drop(german);
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        t.failure(failed(), None, &limit());
+        assert_eq!(
+            t.texts(),
+            [
+                "Reaktion nicht gespeichert. Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
+                "Reaction not saved. A message can have at most 20 different reactions.",
+            ]
+        );
+    }
+
     #[test]
     fn a_missing_message_is_named() {
         let mut t = Toasts::default();

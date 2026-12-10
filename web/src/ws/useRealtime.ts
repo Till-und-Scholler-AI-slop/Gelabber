@@ -453,6 +453,44 @@ export function leftMember(event: ChatEvent): string | null {
   return event.i;
 }
 
+/** This account's removal from a server, with the server's name as the
+ * cache held it before the removal dropped it (`undefined`: not cached). */
+export type Removal = {
+  reason: "kicked" | "banned";
+  server: string | undefined;
+};
+
+/** The server's name as cached, from the list or its detail. */
+export function cachedServerName(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  serverId: string,
+): string | undefined {
+  return (
+    client
+      .getQueryData<Server[]>(serverKeys.list(userId, generation))
+      ?.find((server) => server.id === serverId)?.name ??
+    client.getQueryData<ServerDetail>(
+      serverKeys.detail(userId, generation, serverId),
+    )?.name
+  );
+}
+
+/** "Du wurdest aus Lounge entfernt."; without a name, the general sentence. */
+export function removalNotice({ reason, server }: Removal): string {
+  if (server === undefined)
+    return translate(
+      shell,
+      reason === "banned" ? "removed.banned" : "removed.kicked",
+    );
+  return translate(
+    shell,
+    reason === "banned" ? "removed.bannedFrom" : "removed.kickedFrom",
+    { server },
+  );
+}
+
 /**
  * One gateway event into the cache, as the bridge applies it. Answers
  * whether this account was removed from the event's server, and how.
@@ -462,7 +500,7 @@ export function applyGatewayEvent(
   userId: string,
   generation: number,
   event: ChatEvent,
-): "kicked" | "banned" | null {
+): Removal | null {
   if (event.c) {
     applyChannelEvent(client, userId, generation, event);
     return null;
@@ -496,6 +534,8 @@ export function applyGatewayEvent(
       applyAccountDeleted(client, userId, generation, event.s, event.i);
     return null;
   }
+  // Read before the removal drops the server from the list.
+  const server = cachedServerName(client, userId, generation, event.s);
   const result = applyMemberRemoved(
     client,
     userId,
@@ -504,7 +544,7 @@ export function applyGatewayEvent(
     event.i,
   );
   if (result !== "self") return null;
-  return kind === "b" ? "banned" : "kicked";
+  return { reason: kind === "b" ? "banned" : "kicked", server };
 }
 
 export function useRealtimeBridge(
@@ -520,16 +560,11 @@ export function useRealtimeBridge(
     const userId = me;
     const alive = () => userId != null && stampHolds({ userId, generation });
 
-    const leave = (reason: "kicked" | "banned", serverId: string) => {
+    const leave = (removal: Removal, serverId: string) => {
       if (!userId || !alive()) return;
       dropVoice(serverId);
       onSelfRemoved?.(serverId);
-      notify(
-        translate(
-          shell,
-          reason === "banned" ? "removed.banned" : "removed.kicked",
-        ),
-      );
+      notify(removalNotice(removal));
       if (shouldLeaveView(viewingServerId, serverId)) {
         forgetServer(client, userId, serverId, { keepDetail: true });
         void navigate({ to: "/", replace: true }).then(() => {
@@ -551,8 +586,9 @@ export function useRealtimeBridge(
       if (removed) leave(removed, event.s);
     });
     const offErr = gateway.onErr((err) => {
-      if ((err.e === "kicked" || err.e === "banned") && err.s) {
-        leave(err.e, err.s);
+      if ((err.e === "kicked" || err.e === "banned") && err.s && userId) {
+        const server = cachedServerName(client, userId, generation, err.s);
+        leave({ reason: err.e, server }, err.s);
       }
       if (err.e === "server_blocked" && err.s && userId && alive()) {
         const serverId = err.s;

@@ -122,6 +122,8 @@ crate::strings! {
         | "A role already has this name.";
     field_error_too_many_roles = "Ein Server hat höchstens 50 Rollen."
         | "A server has at most 50 roles.";
+    field_error_reaction_limit = "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben."
+        | "A message can have at most 20 different reactions.";
     field_error_role_ids_invalid = "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal."
         | "A role was deleted in the meantime. Check the selection and save again.";
 
