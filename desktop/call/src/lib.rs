@@ -438,6 +438,8 @@ pub(crate) struct Inner {
     #[cfg(feature = "testing")]
     retries: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
+    filter_retries: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
     joins: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     last_join: Mutex<Option<(Uuid, Uuid, bool)>>,
@@ -693,6 +695,8 @@ impl Call {
                 #[cfg(feature = "testing")]
                 retries: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
+                filter_retries: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
                 joins: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 last_join: Mutex::new(None),
@@ -835,6 +839,17 @@ impl Call {
         media::retry_microphone(&self.inner);
     }
 
+    /// Tries the chosen noise filter again where it failed or was too slow
+    /// (GEL-233): the microphone opens again with the same settings, and
+    /// the core loads Strong again or gives it a clean history. Nothing
+    /// without a call.
+    pub fn retry_noise_filter(&self) {
+        #[cfg(feature = "testing")]
+        self.inner.filter_retries.fetch_add(1, Ordering::AcqRel);
+        #[cfg(feature = "media")]
+        media::retry_noise_filter(&self.inner);
+    }
+
     /// Puts away the notice of a microphone that sends no sound; its words
     /// stay away until a signal comes or the device changes, the mark on
     /// the microphone until a signal comes.
@@ -890,6 +905,12 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn microphone_retries(&self) -> u64 {
         self.inner.retries.load(Ordering::Acquire)
+    }
+
+    /// Tests: how often [`Self::retry_noise_filter`] was called.
+    #[cfg(feature = "testing")]
+    pub fn noise_filter_retries(&self) -> u64 {
+        self.inner.filter_retries.load(Ordering::Acquire)
     }
 
     /// The measurements of the running call, for the diagnostics tab.

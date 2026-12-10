@@ -193,6 +193,89 @@ pub fn effective_mode(mode: &str, filter: Option<NoiseFilterLevels>) -> &str {
     }
 }
 
+/// Why Standard runs where Strong was chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StrongFallback {
+    /// DeepFilterNet3 could not be built or failed on a block.
+    Failed,
+    /// Too slow for this machine.
+    Slow,
+    /// The core has no DeepFilterNet3.
+    Unavailable,
+}
+
+/// What runs instead of the chosen noise filter (web `filterMismatch`),
+/// said in plain words outside the diagnostics (GEL-233).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterMismatch {
+    /// Strong chosen, Standard (RNNoise) runs.
+    StandardForStrong(StrongFallback),
+    /// Standard or Strong chosen, the capture runs no filter: not at 48 kHz.
+    NoFilter,
+}
+
+impl FilterMismatch {
+    /// Choosing the filter again may bring it back: after it failed or was
+    /// too slow, not where the app lacks it or the device runs at another
+    /// rate.
+    pub fn retry(self) -> bool {
+        matches!(
+            self,
+            Self::StandardForStrong(StrongFallback::Failed | StrongFallback::Slow)
+        )
+    }
+
+    /// "<what runs> <why, and what to do>"; `chosen` the chosen mode.
+    pub fn text(self, chosen: &str) -> String {
+        use gelabber_i18n::voice_settings as words;
+        let name = crate::screens::settings::media::PROCESSING_MODES
+            .iter()
+            .find(|(mode, _, _)| *mode == chosen)
+            .map_or("", |(_, name, _)| name());
+        let (effect, reason) = match self {
+            Self::NoFilter => (
+                words::filter_mismatch_none(name),
+                words::filter_mismatch_rate(),
+            ),
+            Self::StandardForStrong(why) => (
+                words::filter_mismatch_standard(name),
+                match why {
+                    StrongFallback::Failed => words::filter_mismatch_failed(),
+                    StrongFallback::Slow => words::filter_mismatch_slow(),
+                    StrongFallback::Unavailable => words::filter_mismatch_unavailable(),
+                },
+            ),
+        };
+        format!("{effect} {reason}")
+    }
+}
+
+/// The mismatch of a running call's microphone: none without a live one,
+/// while the chosen filter runs, and while Strong still loads.
+pub fn filter_mismatch(chosen: &str, state: &CallState) -> Option<FilterMismatch> {
+    if state.channel.is_none() || state.mic != MicStatus::Live {
+        return None;
+    }
+    mismatch_of(chosen, state.noise_filter)
+}
+
+/// [`filter_mismatch`] of a capture whose last block the core reported as
+/// `filter` (also the microphone test's).
+pub fn mismatch_of(chosen: &str, filter: Option<NoiseFilterLevels>) -> Option<FilterMismatch> {
+    match effective_mode(chosen, filter) {
+        "none" => Some(FilterMismatch::NoFilter),
+        "enhanced" if chosen == "strong" => match filter?.strong {
+            StrongFilterState::Failed => Some(StrongFallback::Failed),
+            StrongFilterState::Slow => Some(StrongFallback::Slow),
+            StrongFilterState::Unavailable => Some(StrongFallback::Unavailable),
+            // Loading, warming up or switching over: it is on its way.
+            StrongFilterState::Loading | StrongFilterState::Active | StrongFilterState::Off => None,
+        }
+        .map(FilterMismatch::StandardForStrong),
+        _ => None,
+    }
+}
+
 /// The filter's buffer as the web counts it (`workletBufferMs` without
 /// the gate): 10 ms for Gelabber's own filters. DeepFilterNet3's own 10 ms
 /// over RNNoise are not a buffer; the mode's hint says so, as on the web.
@@ -1653,6 +1736,103 @@ mod tests {
         assert_eq!(
             processing_text("browser", none(StrongFilterState::Off), Some(""), ""),
             "Desktop-App: WebRTC-Rauschfilter im nativen Kern"
+        );
+    }
+
+    /// GEL-233: outside the diagnostics a call says in plain words what
+    /// runs instead of the chosen filter, why, and whether trying again can
+    /// help; nothing while the chosen one runs or Strong still loads.
+    #[test]
+    fn a_filter_that_does_not_run_as_chosen_says_why_and_what_to_do() {
+        use gelabber_call::NoiseFilterLevels;
+        use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
+        let mut state = CallState {
+            channel: Some(uuid::Uuid::nil()),
+            mic: MicStatus::Live,
+            ..CallState::default()
+        };
+        let mut mismatch = |chosen: &str, used, strong| {
+            state.noise_filter = Some(NoiseFilterLevels {
+                used,
+                strong,
+                ms_per_block: 6.0,
+                max_ms: 7.0,
+            });
+            filter_mismatch(chosen, &state)
+        };
+        let standard = |why| Some(FilterMismatch::StandardForStrong(why));
+        let (rnnoise, dfn3) = (NoiseFilterUsed::Standard, NoiseFilterUsed::Strong);
+        assert_eq!(
+            mismatch("strong", rnnoise, StrongFilterState::Failed),
+            standard(StrongFallback::Failed)
+        );
+        assert_eq!(
+            mismatch("strong", rnnoise, StrongFilterState::Slow),
+            standard(StrongFallback::Slow)
+        );
+        assert_eq!(
+            mismatch("strong", rnnoise, StrongFilterState::Unavailable),
+            standard(StrongFallback::Unavailable)
+        );
+        let off = NoiseFilterUsed::Off;
+        assert_eq!(
+            mismatch("strong", off, StrongFilterState::Active),
+            Some(FilterMismatch::NoFilter)
+        );
+        assert_eq!(
+            mismatch("enhanced", off, StrongFilterState::Off),
+            Some(FilterMismatch::NoFilter)
+        );
+        // As chosen, on its way, or a mode without Gelabber's own filter.
+        assert_eq!(mismatch("strong", dfn3, StrongFilterState::Active), None);
+        assert_eq!(
+            mismatch("strong", rnnoise, StrongFilterState::Loading),
+            None
+        );
+        assert_eq!(mismatch("enhanced", rnnoise, StrongFilterState::Off), None);
+        assert_eq!(mismatch("browser", off, StrongFilterState::Off), None);
+        assert_eq!(mismatch("original", off, StrongFilterState::Off), None);
+        // No live microphone, no capture to speak of.
+        state.mic = MicStatus::Unavailable;
+        state.noise_filter = Some(NoiseFilterLevels {
+            used: off,
+            strong: StrongFilterState::Off,
+            ms_per_block: 0.0,
+            max_ms: 0.0,
+        });
+        assert_eq!(filter_mismatch("enhanced", &state), None);
+
+        // Trying again helps where it failed or was too slow.
+        assert!(FilterMismatch::StandardForStrong(StrongFallback::Failed).retry());
+        assert!(FilterMismatch::StandardForStrong(StrongFallback::Slow).retry());
+        assert!(!FilterMismatch::StandardForStrong(StrongFallback::Unavailable).retry());
+        assert!(!FilterMismatch::NoFilter.retry());
+
+        // The words: what runs, then why and what to do.
+        assert_eq!(
+            FilterMismatch::StandardForStrong(StrongFallback::Slow).text("strong"),
+            "Statt „Stark“ läuft „Standard“. Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut."
+        );
+        assert_eq!(
+            FilterMismatch::StandardForStrong(StrongFallback::Failed).text("strong"),
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut."
+        );
+        assert_eq!(
+            FilterMismatch::StandardForStrong(StrongFallback::Unavailable).text("strong"),
+            "Statt „Stark“ läuft „Standard“. Diese Version der App enthält ihn nicht. Installiere die aktuelle Version."
+        );
+        assert_eq!(
+            FilterMismatch::NoFilter.text("enhanced"),
+            "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Das Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes Mikrofon oder stelle es in den Toneinstellungen des Systems auf 48 kHz."
+        );
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            FilterMismatch::StandardForStrong(StrongFallback::Failed).text("strong"),
+            "“Standard” is running instead of “Strong”. The filter stopped working. Try again."
+        );
+        assert_eq!(
+            FilterMismatch::NoFilter.text("strong"),
+            "“Strong” isn’t running: no noise filter is on. The microphone doesn’t run at 48 kHz. Choose another microphone or set it to 48 kHz in your system’s sound settings."
         );
     }
 

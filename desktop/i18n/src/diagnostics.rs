@@ -20,8 +20,8 @@ crate::strings! {
         | "Audio processing paused; resuming";
     processing_mic_lost = "Mikrofon getrennt; Standardgerät wird aktiviert"
         | "Microphone disconnected; switching to the default";
-    processing_processor_fallback = "Audioprozessor ausgefallen; Ersatzmikrofon wird aktiviert"
-        | "Audio processor failed; switching to a fallback microphone";
+    processing_processor_fallback = "Rauschfilter ausgefallen; Ersatzmikrofon wird aktiviert"
+        | "Noise filter failed; switching to a fallback microphone";
     processing_mic_failed = "Mikrofon konnte nicht aktiviert werden; du hörst weiter zu"
         | "Microphone could not be turned on; you can still listen";
     processing_error_model_stalled = "Rauschfilter lädt nicht weiter"
@@ -46,8 +46,8 @@ crate::strings! {
         | "Noise filter could not start";
     processing_error_cancelled = "Mikrofonanfrage abgebrochen"
         | "Microphone request cancelled";
-    processing_error_cancelled_or_failed = "Mikrofonanfrage abgebrochen oder Audioprozessor ausgefallen"
-        | "Microphone request cancelled or audio processor failed";
+    processing_error_cancelled_or_failed = "Mikrofonanfrage abgebrochen oder Rauschfilter ausgefallen"
+        | "Microphone request cancelled or noise filter failed";
     value_unknown = "unbekannt"
         | "unknown";
     export_note = "Messwerte sind Anhaltspunkte und keine bewiesene Fehlerursache."
@@ -300,11 +300,11 @@ crate::strings! {
     debug_desktop_app = "Desktop-App" | "Desktop app";
 }
 
-/// "Audioprozessor ausgefallen; {state} (Mikrofonverstärkung 100 %)".
+/// "Rauschfilter ausgefallen; {state} (Mikrofonverstärkung 100 %)".
 pub fn processing_processor_failed(state: &str) -> String {
     match get() {
-        Locale::De => format!("Audioprozessor ausgefallen; {state} (Mikrofonverstärkung 100 %)"),
-        Locale::En => format!("Audio processor failed; {state} (microphone gain 100%)"),
+        Locale::De => format!("Rauschfilter ausgefallen; {state} (Mikrofonverstärkung 100 %)"),
+        Locale::En => format!("Noise filter failed; {state} (microphone gain 100%)"),
     }
 }
 

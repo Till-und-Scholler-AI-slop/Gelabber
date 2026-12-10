@@ -754,12 +754,30 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 ui.add_space(6.0);
             }
             ui.add_space(2.0);
-            let processing = crate::screens::voice::diagnostics::processing_message(
-                &app.call.state(),
-                &p.processing_mode,
-                &p.audio_input_id,
-            );
-            hint(ui, &processing);
+            use crate::screens::voice::diagnostics;
+            let state = app.call.state();
+            // Where another filter runs: which, why and what to do (GEL-233).
+            if let Some(mismatch) = diagnostics::filter_mismatch(&p.processing_mode, &state) {
+                let words = mismatch.text(&p.processing_mode);
+                let w = ui.available_width();
+                let said = controls::paragraph(ui, &words, HINT, c.muted, w);
+                let status = ui.interact(
+                    said,
+                    Id::unique("gelabber-processing-mismatch"),
+                    Sense::hover(),
+                );
+                crate::widgets::announce(&status, egui::Role::Status, &words);
+                if mismatch.retry() {
+                    gap(ui);
+                    if button(ui, gelabber_i18n::common::try_again(), false, false) {
+                        app.call.retry_noise_filter();
+                    }
+                }
+            } else {
+                let processing =
+                    diagnostics::processing_message(&state, &p.processing_mode, &p.audio_input_id);
+                hint(ui, &processing);
+            }
         });
         ui.add_space(20.0);
 

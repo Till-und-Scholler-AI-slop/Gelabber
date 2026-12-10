@@ -231,12 +231,20 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                 MicTestPhase::Idle if stopped => texts::mic_test_stopped().to_owned(),
                 MicTestPhase::Idle => texts::mic_test_intro().into(),
                 MicTestPhase::Pending => texts::mic_test_starting().into(),
-                MicTestPhase::Active => super::diagnostics::processing_text(
-                    &p.processing_mode,
-                    test.noise_filter,
-                    test.device.as_deref(),
-                    &p.audio_input_id,
-                ),
+                MicTestPhase::Active => {
+                    super::diagnostics::mismatch_of(&p.processing_mode, test.noise_filter)
+                        .map_or_else(
+                            || {
+                                super::diagnostics::processing_text(
+                                    &p.processing_mode,
+                                    test.noise_filter,
+                                    test.device.as_deref(),
+                                    &p.audio_input_id,
+                                )
+                            },
+                            |mismatch| mismatch.text(&p.processing_mode),
+                        )
+                }
                 MicTestPhase::Error(text) => text.clone(),
             };
             // A status, as the web's `<p role="status">`: it says which
