@@ -1190,7 +1190,7 @@ impl Updater {
                 self.found = found;
             }
             Err(e) => {
-                tracing::info!("update check: {e}");
+                tracing::warn!("update check: {e}");
                 self.failed = Some(Instant::now());
                 self.error = Some(e.text);
                 self.detail = e.detail;
