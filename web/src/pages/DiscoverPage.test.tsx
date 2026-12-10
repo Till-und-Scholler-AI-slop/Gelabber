@@ -17,28 +17,34 @@ const fixture = vi.hoisted(() => ({
   enabled: [] as boolean[],
 }));
 
-vi.mock("@tanstack/react-router", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  // A plain anchor that says where it leads, without the router.
-  Link: ({
-    to,
-    params,
-    ...props
-  }: {
-    to: string;
-    params?: Record<string, string>;
-  } & Record<string, unknown>) => (
-    <a
-      data-to={to.replace(
-        /\$(\w+)/g,
-        (_, name: string) => params?.[name] ?? "",
-      )}
-      {...props}
-    />
-  ),
-  useNavigate: () => vi.fn(),
-  useSearch: () => fixture.search,
-}));
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const router =
+    await importOriginal<typeof import("@tanstack/react-router")>();
+  return {
+    ...router,
+    // The not-found card asks for a way back: a tab with one entry.
+    useRouter: () => ({ history: router.createMemoryHistory() }),
+    // A plain anchor that says where it leads, without the router.
+    Link: ({
+      to,
+      params,
+      ...props
+    }: {
+      to: string;
+      params?: Record<string, string>;
+    } & Record<string, unknown>) => (
+      <a
+        data-to={to.replace(
+          /\$(\w+)/g,
+          (_, name: string) => params?.[name] ?? "",
+        )}
+        {...props}
+      />
+    ),
+    useNavigate: () => vi.fn(),
+    useSearch: () => fixture.search,
+  };
+});
 vi.mock("../components/UserPanel.tsx", () => ({
   UserPanel: () => <footer data-user-panel="" />,
 }));

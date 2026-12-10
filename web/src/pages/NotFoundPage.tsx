@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
@@ -15,14 +16,26 @@ export function NotFoundPage() {
 }
 
 /** The same notice inside a layout whose `<Outlet />` already sits in a
- * `<main>`. */
+ * `<main>`. "Zurück" only when this tab has a page to go back to: one
+ * opened from a link elsewhere has none. */
 export function NotFoundCard() {
   const t = useT(auth);
+  const { history } = useRouter();
+  const [canGoBack] = useState(() => history.length > 1);
   return (
     <section className="lr-auth-card mx-auto w-full max-w-sm">
       <h1>{t("notFound.title")}</h1>
       <p className="auth-lead">{t("notFound.body")}</p>
-      <p className="auth-footer">
+      <p className="auth-footer auth-footer--actions">
+        {canGoBack ? (
+          <button
+            type="button"
+            className="auth-link"
+            onClick={() => history.back()}
+          >
+            {t("notFound.back")}
+          </button>
+        ) : null}
         <Link to="/" className="auth-link">
           {t("notFound.home")}
         </Link>
