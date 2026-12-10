@@ -133,8 +133,8 @@ crate::strings! {
     alt_save_failed = "Alt-Text nicht gespeichert." | "Alt text not saved.";
     composer_filter_pictures = "Bilder" | "Pictures";
     composer_filter_all = "Alle Dateien" | "All files";
-    /// The desktop app decodes pictures itself and leaves out huge ones.
-    attachment_image_too_large = "Bild ist zu groß zum Anzeigen." | "The image is too large to show.";
+    /// An animation too large to play, shown as its first frame.
+    attachment_animation_too_large = "Animation zu groß" | "Animation too large";
 
     // Link previews.
     preview_enlarge = "Bild vergrößern" | "Enlarge image";
@@ -491,6 +491,19 @@ pub fn attachment_more(count: usize) -> String {
     match get() {
         Locale::De => format!("{count} weitere Bilder"),
         Locale::En => format!("{count} more pictures"),
+    }
+}
+
+/// The desktop app decodes pictures itself and leaves out those over
+/// `megapixels`.
+pub fn attachment_image_too_large(megapixels: u64) -> String {
+    match get() {
+        Locale::De => format!(
+            "Bilder über {megapixels} Megapixel können hier nicht angezeigt werden. Lade es herunter, um es anzusehen."
+        ),
+        Locale::En => format!(
+            "Pictures over {megapixels} megapixels can't be shown here. Download it to view."
+        ),
     }
 }
 

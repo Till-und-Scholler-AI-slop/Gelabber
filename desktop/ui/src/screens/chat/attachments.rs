@@ -18,7 +18,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
-use crate::images::{Fit, ImageState, Images, TextState, cover_uv};
+use crate::images::{Fit, ImageState, Images, MAX_PIXELS, TextState, cover_uv};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 
@@ -684,6 +684,24 @@ fn paint_animated_badge(ui: &Ui, att: &Attachment, url: &str, rect: Rect) {
     block.paint(ui.painter(), pos2(badge.left() + 4.0, badge.top() + 1.0));
 }
 
+/// "Animation zu groß" at the top right of an animation shown as its
+/// first frame because it is too large to play.
+fn paint_capped_badge(ui: &Ui, images: &Images, url: &str, fit: Fit, rect: Rect) {
+    if !images.capped(url, fit) {
+        return;
+    }
+    let text = texts::attachment_animation_too_large();
+    let block = Block::single(ui, text, SIZE_STYLE, Color32::WHITE);
+    let badge = Rect::from_min_size(
+        pos2(rect.right() - 6.0 - block.width() - 8.0, rect.top() + 6.0),
+        vec2(block.width() + 8.0, block.height() + 2.0),
+    );
+    ui.painter()
+        .rect_filled(badge, corner(3.0), Color32::from_black_alpha(160));
+    block.paint(ui.painter(), pos2(badge.left() + 4.0, badge.top() + 1.0));
+    status(ui, badge, text);
+}
+
 /// "ALT" at the top left of a picture with an alt text (#575): hovering
 /// or focusing it shows the text below it. On my own picture a click
 /// changes it, and one without shows a dashed "ALT" on hover to add one.
@@ -925,11 +943,11 @@ fn paint_failed(
     name_job.wrap.max_rows = 1;
     let name = Block::new(ui, name_job, TextStyle::new(13.0, 400.0, 1.5));
     let said = if images.too_large(&attachment_url(att.id), Fit::Inline) {
-        texts::attachment_image_too_large()
+        texts::attachment_image_too_large(MAX_PIXELS / 1_000_000)
     } else {
-        texts::attachment_image_failed()
+        texts::attachment_image_failed().to_owned()
     };
-    let status = Block::wrapped(ui, said, STATE_STYLE, c.muted, inner.width());
+    let status = Block::wrapped(ui, &said, STATE_STYLE, c.muted, inner.width());
     let actions_h = STATE_STYLE.line_px();
     let total = 15.0 + 6.0 + name.height() + 6.0 + status.height() + 6.0 + actions_h;
     let mut y = rect.center().y - total / 2.0;
@@ -947,7 +965,7 @@ fn paint_failed(
     self::status(
         ui,
         Rect::from_min_size(pos2(inner.left(), y), status.size()),
-        said,
+        &said,
     );
     y += status.height() + 6.0;
     let mut action = None;
@@ -1071,6 +1089,7 @@ impl Media {
                     let rect = Rect::from_min_size(pos2(origin.x, top), *size);
                     paint_image(ui, images, att, url, rect, *cropped, play);
                     paint_animated_badge(ui, att, url, rect);
+                    paint_capped_badge(ui, images, url, Fit::Inline, rect);
                     let hovered = ui.rect_contains_pointer(rect);
                     if let Some(text) = upload_text(*upload) {
                         paint_upload_badge(ui, rect, text);
@@ -1131,6 +1150,7 @@ impl Media {
                         }
                         paint_image(ui, images, att, url, rect, true, play);
                         paint_animated_badge(ui, att, url, rect);
+                        paint_capped_badge(ui, images, url, Fit::Inline, rect);
                         let hovered = ui.rect_contains_pointer(rect);
                         if hidden > 0 {
                             paint_more(ui, rect, hidden);
@@ -1449,6 +1469,7 @@ pub fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> (b
                 egui::epaint::RectShape::filled(r, CornerRadius::same(7), Color32::WHITE)
                     .with_texture(t.id(), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))),
             );
+            paint_capped_badge(ui, images, &item.url, Fit::Full, r.intersect(stage));
             let picture = ui.interact(
                 r.intersect(stage),
                 egui::Id::unique("gelabber-lightbox-picture"),
@@ -1731,6 +1752,7 @@ pub fn paint_gif(
     if !playing {
         paint_gif_badge(ui, rect);
     }
+    paint_capped_badge(ui, images, url, Fit::Inline, rect);
     if !gif.title.is_empty() {
         crate::widgets::Tooltip::new(&gif.title)
             .on_hover(&response, crate::widgets::tooltip::Side::Above);
@@ -2236,6 +2258,7 @@ impl PictureCard {
             Stroke::new(1.0, c.border),
             StrokeKind::Inside,
         );
+        paint_capped_badge(ui, images, &self.image, Fit::Inline, rect);
         if self.animated {
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(
@@ -2385,7 +2408,16 @@ mod tests {
         attachments: Vec<Attachment>,
         uploads: Option<Vec<UploadState>>,
     ) -> (egui_kittest::Harness<'a>, Images) {
-        let client = gelabber_client::Client::new("http://127.0.0.1:9").expect("client");
+        served_harness(attachments, uploads, "http://127.0.0.1:9")
+    }
+
+    /// [`harness`] with pictures from `origin`.
+    fn served_harness<'a>(
+        attachments: Vec<Attachment>,
+        uploads: Option<Vec<UploadState>>,
+        origin: &str,
+    ) -> (egui_kittest::Harness<'a>, Images) {
+        let client = gelabber_client::Client::new(origin).expect("client");
         let images = Images::new(client);
         let drawn = images.clone();
         let harness = egui_kittest::Harness::builder()
@@ -2452,20 +2484,7 @@ mod tests {
 
     /// A GIF89a, 1×1, two frames (red, then blue), 10 s each, looping.
     fn two_frames() -> Vec<u8> {
-        let mut b = b"GIF89a".to_vec();
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&[0xF1, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0]);
-        b.extend_from_slice(&[0x21, 0xFF, 0x0B]);
-        b.extend_from_slice(b"NETSCAPE2.0");
-        b.extend_from_slice(&[3, 1, 0, 0, 0]);
-        for i in 0..2 {
-            b.extend_from_slice(&[0x21, 0xF9, 4, 0, 0xE8, 0x03, 0, 0]);
-            b.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
-            b.extend_from_slice(&[2, 2, if i == 0 { 0x44 } else { 0x4C }, 1, 0]);
-        }
-        b.push(0x3B);
-        b
+        crate::images::tests::animated_gif(1, 1, 2)
     }
 
     type Clicked = Arc<Mutex<Option<MediaAction>>>;
@@ -2604,6 +2623,31 @@ mod tests {
         assert!(harness.query_by_label("katze.gif vergrößern").is_none());
     }
 
+    /// An animated picture whose frames hold more than an animation may
+    /// stays still and says why.
+    #[test]
+    fn an_animation_too_large_to_play_says_so() {
+        // 100 frames of 432×432 hold 75 MB.
+        let origin = crate::images::tests::serve(vec![(
+            "/api/previews/x/y",
+            crate::images::tests::animated_gif(432, 432, 100),
+        )]);
+        let (mut harness, images, _) = preview_harness(
+            vec![picture_preview("https://pics.example/lang.gif", true)],
+            &origin,
+        );
+        settle(&mut harness, &images);
+        harness.get_by_label("Animation zu groß");
+
+        let origin = crate::images::tests::serve(vec![("/api/previews/x/y", two_frames())]);
+        let (mut harness, images, _) = preview_harness(
+            vec![picture_preview("https://pics.example/kurz.gif", true)],
+            &origin,
+        );
+        settle(&mut harness, &images);
+        assert!(harness.query_by_label("Animation zu groß").is_none());
+    }
+
     #[test]
     fn reduced_motion_waits_for_hover_or_click() {
         assert!(!picture_plays(None, true, false));
@@ -2674,6 +2718,30 @@ mod tests {
             images.get(&harness.ctx, &url),
             ImageState::Loading
         ));
+    }
+
+    /// A picture over the decoder's limit names it and points to the
+    /// download, in German and in English.
+    #[test]
+    fn a_picture_too_large_to_show_names_the_limit() {
+        let origin = crate::images::tests::serve(vec![(
+            "/api/attachments/00000000-0000-0000-0000-000000000001",
+            crate::images::tests::png_header(8000, 8000),
+        )]);
+        let (mut harness, images) = served_harness(
+            vec![attachment(1, "riesig.png", "image/png")],
+            None,
+            &origin,
+        );
+        settle(&mut harness, &images);
+        harness.get_by_label(
+            "Bilder über 50 Megapixel können hier nicht angezeigt werden. Lade es herunter, um es anzusehen.",
+        );
+        harness.get_by_label("Herunterladen");
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        harness.run_steps(2);
+        harness
+            .get_by_label("Pictures over 50 megapixels can't be shown here. Download it to view.");
     }
 
     #[test]
