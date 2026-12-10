@@ -1398,6 +1398,10 @@ mod language_switch {
         assert_eq!(gelabber_i18n::get(), Locale::En);
         assert!(pressed(&harness, "English"));
         assert!(harness.query_by_label("Language").is_some());
+        // The prefs file is written off the UI thread.
+        assert!(crate::platform::paths::flush(
+            std::time::Duration::from_secs(5)
+        ));
         assert_eq!(prefs::stored_locale(), Some(Locale::En));
         assert!(!api.saw("PUT /me/locale"), "no account to save it with");
     }

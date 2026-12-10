@@ -1197,6 +1197,8 @@ mod tests {
             .click();
         wait_for_label(&mut harness, "Connect");
         assert_eq!(gelabber_i18n::get(), gelabber_i18n::Locale::En);
+        // The prefs file is written off the UI thread.
+        assert!(crate::platform::paths::flush(Duration::from_secs(5)));
         assert_eq!(
             crate::screens::settings::prefs::stored_locale(),
             Some(gelabber_i18n::Locale::En)
