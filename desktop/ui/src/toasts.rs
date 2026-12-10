@@ -650,10 +650,49 @@ mod tests {
             .as_deref(),
             Some("Name: Angabe fehlt.")
         );
-        assert_eq!(
-            error_text(&ApiError::Transport("reset".into())).as_deref(),
-            Some("Keine Verbindung zum Server.")
+    }
+
+    /// A request without an answer: a plain sentence by its fault, and
+    /// what the system said only in the detail (GEL-540).
+    #[test]
+    fn network_errors_are_plain_sentences() {
+        use gelabber_client::NetworkFault;
+        let raw = "Connection refused (os error 111)";
+        let cases = [
+            (
+                NetworkFault::Unreachable,
+                "Der Server ist nicht erreichbar. Prüfe die Verbindung.",
+            ),
+            (
+                NetworkFault::TimedOut,
+                "Der Server antwortet nicht. Bitte noch einmal versuchen.",
+            ),
+            (
+                NetworkFault::Tls,
+                "Die sichere Verbindung zum Server ist fehlgeschlagen.",
+            ),
+            (
+                NetworkFault::Interrupted,
+                "Die Verbindung zum Server ist abgebrochen. Bitte noch einmal versuchen.",
+            ),
+        ];
+        for (fault, sentence) in cases {
+            let error = ApiError::network(fault, raw);
+            assert_eq!(error_text(&error).as_deref(), Some(sentence));
+            assert_eq!(error.detail(), Some(raw));
+        }
+        let mut toasts = Toasts::default();
+        toasts.failure(
+            "Nachricht nicht gelöscht.",
+            None,
+            &ApiError::network(NetworkFault::Unreachable, raw),
         );
+        let text = &toasts.items[0].text;
+        assert_eq!(
+            text,
+            "Nachricht nicht gelöscht. Der Server ist nicht erreichbar. Prüfe die Verbindung."
+        );
+        assert!(!text.contains("os error"), "{text}");
     }
 
     /// Every optimistic write: its op fails in the store, the notice

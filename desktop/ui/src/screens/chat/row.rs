@@ -2097,7 +2097,10 @@ mod tests {
         use gelabber_client::store::SendStage;
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), "Hallo".into(), chrono::Utc::now());
-        p.failed = Some(gelabber_client::ApiError::Transport("reset".into()));
+        p.failed = Some(gelabber_client::ApiError::network(
+            gelabber_client::NetworkFault::Interrupted,
+            "reset",
+        ));
         p.uncertain = true;
         let failure = failure_line(&p);
         assert!(!failure.retry, "a lost answer is not sent again");
@@ -2146,7 +2149,10 @@ mod tests {
             )
         );
         p.stage = SendStage::Upload;
-        p.failed = Some(gelabber_client::ApiError::Transport("timeout".into()));
+        p.failed = Some(gelabber_client::ApiError::network(
+            gelabber_client::NetworkFault::Interrupted,
+            "timeout",
+        ));
         let failure = failure_line(&p);
         assert_eq!(failure.text, "Dateiübertragung fehlgeschlagen.");
         assert!(failure.retry);

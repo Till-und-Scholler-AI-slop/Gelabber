@@ -548,6 +548,7 @@ fn render(out: &Path, only: Option<Vec<String>>) {
                                 available: u.available.clone(),
                                 checked: u.last_check.is_some(),
                                 error: None,
+                                detail: None,
                                 // The Windows setup's, as the Tauri app's.
                                 installs: true,
                                 notice: u.available.as_deref().map(|v| Notice {

@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Color32, Context, CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Vec2, pos2};
 use gelabber_client::Client;
+use gelabber_client::network::{self, NetworkFault};
 use gelabber_i18n::app as texts;
 use parking_lot::Mutex;
 use serde::Deserialize;
@@ -138,19 +139,64 @@ pub fn endpoint() -> String {
         .unwrap_or_else(|| ENDPOINT.to_owned())
 }
 
+/// Why a check or a download failed: the sentence people read, and what
+/// the system said, for the Details line and the log (GEL-540).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub text: String,
+    pub detail: Option<String>,
+}
+
+impl Problem {
+    /// A request that got no answer.
+    fn network(error: &reqwest::Error) -> Self {
+        Self {
+            text: NetworkFault::of(error).text().to_owned(),
+            detail: Some(network::detail(error)),
+        }
+    }
+
+    /// An error answer of the update server.
+    fn answered(file: &str, status: reqwest::StatusCode) -> Self {
+        Self {
+            text: texts::update_server_error().to_owned(),
+            detail: Some(format!("{file}: {status}")),
+        }
+    }
+}
+
+/// A failure on this device, which its text says in full.
+impl From<String> for Problem {
+    fn from(text: String) -> Self {
+        Self { text, detail: None }
+    }
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.detail {
+            Some(detail) => write!(f, "{} ({detail})", self.text),
+            None => f.write_str(&self.text),
+        }
+    }
+}
+
 /// One check over HTTPS.
-pub async fn check(http: reqwest::Client) -> Result<Option<Found>, String> {
+pub async fn check(http: reqwest::Client) -> Result<Option<Found>, Problem> {
     let response = http
         .get(endpoint())
         .timeout(Duration::from_secs(60))
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Problem::network(&e))?;
     if !response.status().is_success() {
-        return Err(format!("{MANIFEST}: {}", response.status()));
+        return Err(Problem::answered(MANIFEST, response.status()));
     }
-    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-    let latest: Latest = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let bytes = response.bytes().await.map_err(|e| Problem::network(&e))?;
+    let latest: Latest = serde_json::from_slice(&bytes).map_err(|e| Problem {
+        text: texts::update_unreadable().to_owned(),
+        detail: Some(format!("{MANIFEST}: {e}")),
+    })?;
     Ok(newer(&latest, env!("CARGO_PKG_VERSION"), &target()))
 }
 
@@ -210,6 +256,9 @@ pub struct SetupView {
     /// A check got an answer or failed.
     pub checked: bool,
     pub error: Option<String>,
+    /// What the system said about the last failure, for the Details line
+    /// under [`Self::status`].
+    pub detail: Option<String>,
     /// The Windows setup: the app downloads and installs updates itself.
     pub installs: bool,
     /// The update found: what it offers and how far its install is, also
@@ -380,7 +429,7 @@ pub async fn download(
     version: &str,
     dir: &Path,
     progress: impl Fn(u64, Option<u64>),
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Problem> {
     download_capped(
         http,
         url,
@@ -405,19 +454,23 @@ async fn download_capped(
     dir: &Path,
     cap: u64,
     progress: impl Fn(u64, Option<u64>),
-) -> Result<PathBuf, String> {
-    let mut response = http.get(url).send().await.map_err(|e| e.to_string())?;
+) -> Result<PathBuf, Problem> {
+    let mut response = http
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| Problem::network(&e))?;
     if !response.status().is_success() {
-        return Err(format!("{}: {}", file_name(url), response.status()));
+        return Err(Problem::answered(&file_name(url), response.status()));
     }
-    let too_big = || texts::update_too_large(&file_name(url));
+    let too_big = || Problem::from(texts::update_too_large(&file_name(url)));
     let total = response.content_length();
     if total.is_some_and(|total| total > cap) {
         return Err(too_big());
     }
     let mut bytes = Vec::with_capacity(total.unwrap_or(0) as usize);
     progress(0, total);
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+    while let Some(chunk) = response.chunk().await.map_err(|e| Problem::network(&e))? {
         if bytes.len() as u64 + chunk.len() as u64 > cap {
             return Err(too_big());
         }
@@ -904,13 +957,13 @@ pub struct Updater {
     last: Option<SystemTime>,
     /// When the last check failed, unless one answered since.
     failed: Option<Instant>,
-    checking: Option<Slot<Result<Option<Found>, String>>>,
+    checking: Option<Slot<Result<Option<Found>, Problem>>>,
     found: Option<Found>,
     /// "Später": no notice for this version until the next start.
     dismissed: Option<String>,
     phase: Phase,
     progress: Arc<Mutex<(u64, Option<u64>)>>,
-    downloading: Option<Slot<Result<PathBuf, String>>>,
+    downloading: Option<Slot<Result<PathBuf, Problem>>>,
     ready: Option<PathBuf>,
     /// "Neu starten" was clicked; the next tick starts the download.
     requested: bool,
@@ -920,6 +973,9 @@ pub struct Updater {
     key: &'static str,
     /// Why the last check failed, for the setup section.
     error: Option<String>,
+    /// What the system said about the last failed check or download, for
+    /// the Details line.
+    detail: Option<String>,
     /// `auto_check`, read once and then as the setup section switches it.
     auto: Option<bool>,
 }
@@ -949,6 +1005,7 @@ impl Updater {
             locked: false,
             key: pubkey(),
             error: None,
+            detail: None,
             auto: None,
         }
     }
@@ -1003,6 +1060,7 @@ impl Updater {
                 available: self.found.as_ref().map(|f| f.version.clone()),
                 checked: self.last.is_some() || self.failed.is_some(),
                 error: self.error.clone(),
+                detail: self.detail.clone(),
                 installs: self.updates_itself(),
                 notice,
             }),
@@ -1100,7 +1158,7 @@ impl Updater {
                 let result = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| Problem::from(e.to_string()))
                     .and_then(|runtime| runtime.block_on(check(download_client()?)));
                 *slot.lock() = Some(result);
                 wake();
@@ -1134,11 +1192,13 @@ impl Updater {
             Err(e) => {
                 tracing::info!("update check: {e}");
                 self.failed = Some(Instant::now());
-                self.error = Some(e);
+                self.error = Some(e.text);
+                self.detail = e.detail;
                 return;
             }
         }
         self.error = None;
+        self.detail = None;
     }
 
     /// The download on its own thread, like [`Self::start_check`], so the
@@ -1153,6 +1213,7 @@ impl Updater {
             return;
         };
         *self.progress.lock() = (0, None);
+        self.detail = None;
         self.phase = Phase::Downloading {
             downloaded: 0,
             total: None,
@@ -1183,7 +1244,7 @@ impl Updater {
                 let result = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| Problem::from(e.to_string()))
                     .and_then(|runtime| runtime.block_on(fetch));
                 *slot.lock() = Some(result);
                 wake();
@@ -1210,7 +1271,8 @@ impl Updater {
             }
             Err(e) => {
                 tracing::warn!("update: {e}");
-                self.phase = Phase::Failed(e);
+                self.phase = Phase::Failed(e.text);
+                self.detail = e.detail;
             }
         }
     }
@@ -1386,9 +1448,14 @@ mod tests {
     #[test]
     fn a_failed_check_is_tried_again_soon() {
         let mut updater = Updater::new(Install::Manual);
-        updater.checking = Some(Arc::new(Mutex::new(Some(Err("offline".into())))));
+        let offline = Problem {
+            text: "offline".into(),
+            detail: Some("refused".into()),
+        };
+        updater.checking = Some(Arc::new(Mutex::new(Some(Err(offline)))));
         updater.take_check();
         assert_eq!(updater.error.as_deref(), Some("offline"));
+        assert_eq!(updater.detail.as_deref(), Some("refused"));
         let (wall, now) = (SystemTime::now(), Instant::now());
         assert!(!updater.wants_check(wall, now));
         assert!(updater.wants_check(wall, now + RETRY_AFTER));
@@ -1456,7 +1523,7 @@ mod tests {
                 16,
                 |_, _| {},
             ));
-            assert!(result.unwrap_err().contains("zu groß"), "{url}");
+            assert!(result.unwrap_err().text.contains("zu groß"), "{url}");
         }
         assert!(!dir.exists());
     }
@@ -1583,6 +1650,7 @@ mod tests {
         assert!(
             forged
                 .unwrap_err()
+                .text
                 .starts_with("Die Signatur des Updates stimmt nicht")
         );
         assert!(!path.exists());
@@ -1595,7 +1663,11 @@ mod tests {
             &dir,
             |_, _| {},
         ));
-        assert!(missing.unwrap_err().contains("404"));
+        // The status sits behind Details, not in the sentence (GEL-540).
+        let missing = missing.unwrap_err();
+        assert_eq!(missing.text, texts::update_server_error());
+        let detail = missing.detail.unwrap();
+        assert!(detail.contains("404"), "{detail}");
         assert_eq!(
             asked.lock().as_ref().unwrap().as_slice(),
             ["/download/v0.9.1/gelabber-native-windows-x64-setup.exe"; 3]

@@ -3584,7 +3584,10 @@ mod tests {
         let client = Client::new("http://127.0.0.1:9").unwrap();
         let (server, role) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let key = format!("delete_role:{role}");
-        client.fail_op(&key, ApiError::Transport("earlier".into()));
+        client.fail_op(
+            &key,
+            ApiError::network(crate::NetworkFault::Interrupted, "earlier"),
+        );
         // Lets the workers go however the test ends, so a failure fails
         // instead of waiting for them.
         struct Release(Arc<std::sync::Barrier>);

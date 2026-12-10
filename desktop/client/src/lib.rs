@@ -10,6 +10,7 @@ mod friends;
 pub mod gateway;
 pub mod http;
 pub mod models;
+pub mod network;
 pub mod oidc;
 pub mod presence;
 pub mod store;
@@ -27,6 +28,7 @@ pub use friends::FriendAction;
 pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
 pub use http::{ApiError, Download, DownloadError, Http, LimitScope, error_message};
 pub use models::*;
+pub use network::NetworkFault;
 pub use store::{
     ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, Session, SessionEnd, State,
     View, VoiceOccupant, VoiceSelf,
@@ -152,7 +154,7 @@ impl Client {
             .thread_name("gelabber-client")
             .enable_all()
             .build()
-            .map_err(|e| ApiError::Transport(e.to_string()))?;
+            .map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         let http = Http::new(server)?;
         let client = Self {
             inner: Arc::new(Inner {

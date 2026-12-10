@@ -1530,7 +1530,7 @@ mod tests {
         };
         let hour = Terms { expiry: 0, uses: 0 };
         s.terms = hour;
-        let failed = ApiError::Transport("offline".into());
+        let failed = ApiError::network(gelabber_client::NetworkFault::Interrupted, "offline");
         assert_eq!(settle(&mut s, hour, Err(failed)), None);
         assert_eq!(s.terms, Terms::default());
         assert_eq!(shown_terms(&s), Terms::default());

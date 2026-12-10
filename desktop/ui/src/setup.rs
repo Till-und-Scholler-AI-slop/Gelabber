@@ -338,7 +338,7 @@ impl Launcher {
                 if let Stage::Setup(setup) = &mut self.stage {
                     setup.error = Some(Failure::new(
                         texts::setup_error_unreachable(),
-                        Some(e.to_string()),
+                        e.detail().map(str::to_owned),
                     ));
                 }
             }
@@ -764,7 +764,7 @@ fn retry_page(ui: &mut Ui, retry: &Retry, now: Instant) -> Option<RetryAction> {
         crate::widgets::announce(&shown, egui::Role::Alert, &retry.failure.message);
         if let Some(detail) = retry.failure.detail.as_deref() {
             ui.add_space(space::S1);
-            let line = texts::setup_details(detail);
+            let line = texts::details(detail);
             let block = Block::wrapped(ui, &line, text::META, theme.c.muted, width);
             let shown = text::show(ui, &block);
             crate::widgets::announce(&shown, egui::Role::Label, &line);
@@ -840,7 +840,7 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
         if let Some(detail) = error.as_ref().and_then(|e| e.detail.as_deref()) {
             // What the system said, for whoever runs the instance.
             ui.add_space(space::S1);
-            let line = texts::setup_details(detail);
+            let line = texts::details(detail);
             let width = ui.available_width();
             let block = Block::wrapped(ui, &line, text::META, theme.c.muted, width);
             let size = Vec2::new(width, layout_unit(block.height()));
@@ -927,6 +927,15 @@ fn updates_section(ui: &mut Ui, view: &SetupView) {
     let (rect, status) = ui.allocate_exact_size(size, Sense::hover());
     block.paint(ui.painter(), rect.min);
     crate::widgets::announce(&status, egui::Role::Status, &line);
+    if let Some(detail) = view.detail.as_deref() {
+        ui.add_space(space::S1);
+        let line = texts::details(detail);
+        let block = Block::wrapped(ui, &line, text::META, c.muted, width);
+        let size = Vec2::new(width, layout_unit(block.height()));
+        let (rect, shown) = ui.allocate_exact_size(size, Sense::hover());
+        block.paint(ui.painter(), rect.min);
+        crate::widgets::announce(&shown, egui::Role::Label, &line);
+    }
     if let Some(done) = view.notice.as_ref().and_then(|n| n.progress()) {
         ui.add_space(space::S1_5);
         let (track, _) = ui.allocate_exact_size(Vec2::new(width, 3.0), Sense::hover());

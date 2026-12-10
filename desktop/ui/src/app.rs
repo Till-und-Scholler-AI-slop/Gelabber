@@ -1604,7 +1604,10 @@ mod tests {
         let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
         client.fail_op(
             "logout",
-            gelabber_client::ApiError::Transport("refused".into()),
+            gelabber_client::ApiError::network(
+                gelabber_client::NetworkFault::Unreachable,
+                "refused",
+            ),
         );
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -1630,7 +1633,10 @@ mod tests {
         });
         client.fail_op(
             "logout",
-            gelabber_client::ApiError::Transport("refused".into()),
+            gelabber_client::ApiError::network(
+                gelabber_client::NetworkFault::Unreachable,
+                "refused",
+            ),
         );
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {

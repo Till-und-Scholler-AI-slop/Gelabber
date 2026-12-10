@@ -67,6 +67,13 @@ crate::strings! {
         | "Gelabber doesn’t restart during a call. The update comes after you hang up.";
     update_line_checking = " Suche läuft …" | " Checking…";
     update_line_latest = " Das ist die neueste Version." | " This is the latest version.";
+    /// The update server answered with an error (GEL-540); the status sits
+    /// behind Details.
+    update_server_error = "Der Update-Server hat mit einem Fehler geantwortet."
+        | "The update server answered with an error.";
+    /// The update server's answer could not be read.
+    update_unreadable = "Die Antwort des Update-Servers ist nicht lesbar."
+        | "The update server’s answer can’t be read.";
     update_installing = "Update wird installiert, Gelabber startet neu …"
         | "Installing the update, Gelabber is restarting…";
     update_restart = "Neu starten" | "Restart";
@@ -178,8 +185,9 @@ pub fn setup_cannot_reach(host: &str) -> String {
     }
 }
 
-/// What the system said about a failed setup check.
-pub fn setup_details(detail: &str) -> String {
+/// What the system said about a failure, on a muted line under the
+/// sentence people read: a setup check, an update check or download.
+pub fn details(detail: &str) -> String {
     match get() {
         Locale::De => format!("Details: {detail}"),
         Locale::En => format!("Details: {detail}"),
