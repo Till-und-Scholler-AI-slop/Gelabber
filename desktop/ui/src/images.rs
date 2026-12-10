@@ -750,7 +750,7 @@ enum Frames {
 /// The frames of an animation, each scaled as it is decoded; past
 /// `work_max` bytes of full-size frames it is [`Frames::Capped`].
 fn decode_animation(
-    frames: image::Frames<'_>,
+    mut frames: image::Frames<'_>,
     width: u32,
     height: u32,
     limit: &Limit,
@@ -760,7 +760,7 @@ fn decode_animation(
     let mut out = Vec::new();
     let mut held = 0;
     let mut work = 0;
-    for frame in frames {
+    while let Some(frame) = frames.next() {
         let Ok(frame) = frame else {
             return Frames::Still;
         };
@@ -768,7 +768,7 @@ fn decode_animation(
         let buffer = frame.into_buffer();
         work += buffer.as_raw().len();
         if work > work_max {
-            return Frames::Capped;
+            return over_cap(out.is_empty(), &mut frames);
         }
         let buffer = if [w, h] == [buffer.width(), buffer.height()] {
             buffer
@@ -777,7 +777,7 @@ fn decode_animation(
         };
         held += buffer.as_raw().len();
         if held > ANIMATION_MAX {
-            return Frames::Capped;
+            return over_cap(out.is_empty(), &mut frames);
         }
         out.push((to_color(&buffer), delay));
     }
@@ -785,6 +785,16 @@ fn decode_animation(
         Frames::Played(out)
     } else {
         Frames::Still
+    }
+}
+
+/// What a picture over a cap is: a large still when it went over on its
+/// `first` frame and no other follows, else a capped animation.
+fn over_cap(first: bool, rest: &mut image::Frames<'_>) -> Frames {
+    if first && !matches!(rest.next(), Some(Ok(_))) {
+        Frames::Still
+    } else {
+        Frames::Capped
     }
 }
 
@@ -1477,6 +1487,21 @@ pub(crate) mod tests {
         assert!(images.capped("/large.gif", Fit::Full));
         run_until(&ctx, 16384, |ctx| images.get(ctx, "/small.gif"), ready);
         assert!(!images.capped("/small.gif", Fit::Full));
+    }
+
+    /// A GIF of one frame is a still picture, however large: over the
+    /// cap of an animation it shows whole and is not marked capped.
+    #[test]
+    fn a_large_still_gif_is_not_a_capped_animation() {
+        // One 5000×4000 frame holds 80 MB, over what an animation may hold.
+        let decoded = decode_checked(&animated_gif(5000, 4000, 1), &ANY).expect("decodes");
+        assert!(!decoded.capped);
+        assert_eq!(decoded.frames.len(), 1);
+        assert_eq!(decoded.frames[0].0.size, [5000, 4000]);
+        // With a second frame the same picture is a capped animation.
+        let decoded = decode_checked(&animated_gif(5000, 4000, 2), &ANY).expect("decodes");
+        assert!(decoded.capped);
+        assert_eq!(decoded.frames.len(), 1);
     }
 
     #[test]
