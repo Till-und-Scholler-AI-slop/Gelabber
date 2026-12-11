@@ -67,6 +67,29 @@ describe("connection notice", () => {
     expect(shown).toEqual(["offline", "restored"]);
   });
 
+  it("names the account's socket limit at once and confirms the way back (GEL-541)", () => {
+    notices.update({ status: "open", online: true });
+    notices.update({ status: "limited", online: true });
+    expect(shown).toEqual(["limited"]);
+    // Every refused try reports the limit again; the sentence stays.
+    vi.advanceTimersByTime(NOTICE_DELAY_MS + RESTORED_MS);
+    notices.update({ status: "limited", online: true });
+    expect(shown).toEqual(["limited"]);
+    notices.update({ status: "open", online: true });
+    expect(shown).toEqual(["limited", "restored"]);
+    vi.advanceTimersByTime(RESTORED_MS);
+    expect(shown).toEqual(["limited", "restored", null]);
+  });
+
+  it("names the limit at once on a drop already waiting to be reported (GEL-541)", () => {
+    notices.update({ status: "open", online: true });
+    notices.update({ status: "reconnecting", online: true });
+    notices.update({ status: "limited", online: true });
+    expect(shown).toEqual(["limited"]);
+    vi.advanceTimersByTime(NOTICE_DELAY_MS);
+    expect(shown).toEqual(["limited"]);
+  });
+
   it("clears everything on sign-out", () => {
     notices.update({ status: "open", online: false });
     notices.update({ status: "idle", online: false });
