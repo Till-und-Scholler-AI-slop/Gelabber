@@ -201,6 +201,8 @@ crate::strings! {
     forgot_lead = "Du erhältst einen Link, um ein neues Passwort festzulegen."
         | "You’ll get a link to set a new password.";
     forgot_submit = "Link schicken" | "Send link";
+    forgot_no_mail = "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen."
+        | "This instance sends no email. Ask the person who runs it to reset your password.";
     forgot_mail_sent = "Falls zu <b>{email}</b> ein Konto existiert, wurde ein Link gesendet. Er gilt eine Stunde."
         | "If an account exists for <b>{email}</b>, a link has been sent. It is valid for one hour.";
 

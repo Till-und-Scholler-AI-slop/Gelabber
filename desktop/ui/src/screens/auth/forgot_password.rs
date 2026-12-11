@@ -20,6 +20,8 @@ pub struct State {
     pub email: String,
     pub errors: FormErrors,
     request: Request,
+    /// The request answered 404: the server has no mailer (GEL-219).
+    refused_for_no_mail: bool,
     sent_to: Option<String>,
     resend: Request,
     resend_until: Option<f64>,
@@ -33,6 +35,7 @@ impl State {
             email: email.to_owned(),
             errors: FormErrors::default(),
             request: None,
+            refused_for_no_mail: false,
             sent_to: None,
             resend: None,
             resend_until: None,
@@ -57,8 +60,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 s.sent_to = Some(s.email.trim().to_owned());
                 s.resend_until = Some(ui.input(|i| i.time) + RESEND_COOLDOWN_S);
             }
+            Err(error) if error.code() == "not_found" => s.refused_for_no_mail = true,
             Err(error) => fail(&mut s.errors, &error, &["email"]),
         }
+    }
+    // No mailer: the server says so, or answers the request 404.
+    if app.account_mail == Some(false) || s.refused_for_no_mail {
+        needs_operator(ui, app);
+        return;
     }
     if s.sent_to.is_some() {
         sent(ui, app, s);
@@ -101,6 +110,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         }
         focus_invalid(ui, &mut s.errors);
+        ui.add_space(space::S6);
+        if layout::link_line(ui, auth::page_back_to_sign_in()) {
+            app.nav.navigate("/login");
+        }
+    });
+}
+
+/// `ResetNeedsOperator`: without mail there is no link to send, the person
+/// who runs the instance resets the password.
+fn needs_operator(ui: &mut Ui, app: &mut AppCtx) {
+    layout::frame(ui, app, "forgot-password-no-mail", |ui, app| {
+        layout::heading(ui, auth::forgot_title());
+        layout::message_lead(ui, auth::forgot_no_mail());
         ui.add_space(space::S6);
         if layout::link_line(ui, auth::page_back_to_sign_in()) {
             app.nav.navigate("/login");

@@ -480,10 +480,24 @@ pub fn action_link(ui: &mut Ui, label: &str) -> bool {
 
 /// `.auth-lead` (margin-top 4): muted body text.
 pub fn lead(ui: &mut Ui, lead: &str) {
+    lead_block(ui, lead);
+}
+
+/// A lead that is the card's message, with no form after it: read out as
+/// a label too.
+pub fn message_lead(ui: &mut Ui, message: &str) {
+    let response = lead_block(ui, message);
+    crate::widgets::announce(&response, egui::Role::Label, message);
+}
+
+fn lead_block(ui: &mut Ui, lead: &str) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     ui.add_space(space::S1);
     let block = Block::wrapped(ui, lead, text::BODY, theme.c.muted, ui.available_width());
-    show_block(ui, &block);
+    let size = Vec2::new(ui.available_width(), layout_unit(block.height()));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    block.paint(ui.painter(), rect.min);
+    response
 }
 
 /// A lead sentence ending in a link ("Noch kein Konto? Registrieren");
