@@ -1105,7 +1105,7 @@ impl Updater {
         match take_ask(ctx) {
             Some(SetupAsk::AutoCheck(enabled)) => match set_auto_check(enabled) {
                 Ok(()) => self.auto = Some(enabled),
-                Err(e) => self.report("update setting", Problem::setting_not_saved(e)),
+                Err(e) => self.report(Problem::setting_not_saved(e)),
             },
             Some(SetupAsk::CheckNow) if self.checking.is_none() && self.at_rest() => {
                 let wake = ctx.clone();
@@ -1246,14 +1246,14 @@ impl Updater {
             });
         if let Err(e) = spawned {
             self.checking = None;
-            self.report("update check", Problem::not_started(&e));
+            self.report(Problem::not_started(&e));
         }
     }
 
     /// A failure for the setup section's line: the sentence, and what the
     /// system said for the Details line and the log.
-    fn report(&mut self, what: &str, problem: Problem) {
-        tracing::warn!("{what}: {problem}");
+    fn report(&mut self, problem: Problem) {
+        tracing::warn!("update check: {problem}");
         self.error = Some(problem.text);
         self.detail = problem.detail;
     }
@@ -1288,7 +1288,7 @@ impl Updater {
             }
             Err(e) => {
                 self.failed = Some(Instant::now());
-                self.report("update check", e);
+                self.report(e);
                 return;
             }
         }
