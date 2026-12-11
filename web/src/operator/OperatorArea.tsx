@@ -21,18 +21,18 @@ export function OperatorArea({
   entry?: string;
 }) {
   switch (page) {
-    case "server":
+    case "servers":
       // A new `?q=` ("Zum Server") starts the page over with that search.
       return <ServersPage key={q ?? ""} q={q} />;
-    case "meldungen":
+    case "reports":
       return <ReportsPage />;
-    case "konten":
+    case "accounts":
       return <AccountsPage />;
-    case "einladungen":
+    case "invites":
       return <InvitationsPage />;
     case "feedback":
       return <FeedbackPage entry={entry} />;
-    case "auslastung":
+    case "usage":
       return <UsagePage />;
   }
 }

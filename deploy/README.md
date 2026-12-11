@@ -477,7 +477,7 @@ Apply a changed value with `docker compose up -d web`. The pages are built only 
 
 ## Betrieb
 
-"Betrieb" is the operator area of the web app (`/betrieb`): beta invitations, accounts, servers, reports, feedback and usage of this instance. Only operators see it; other accounts get `404` from `/api/operator/*`, as if it did not exist. The native app has no operator pages; its user menu opens them in the browser.
+"Betrieb" is the operator area of the web app (`/operator`; the old address `/betrieb` forwards there): beta invitations, accounts, servers, reports, feedback and usage of this instance. Only operators see it; other accounts get `404` from `/api/operator/*`, as if it did not exist. The native app has no operator pages; its user menu opens them in the browser.
 
 **Operators** are named in `.env`, never in the app:
 

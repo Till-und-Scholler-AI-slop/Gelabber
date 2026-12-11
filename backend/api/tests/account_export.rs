@@ -608,7 +608,7 @@ async fn the_ready_mail_goes_out_only_with_mail_on(pool: PgPool) {
     assert_eq!(last.subject, "Your Gelabber data export is ready");
     assert!(
         last.body
-            .contains("\n\nhttps://chat.example.org/settings/konto\n\n"),
+            .contains("\n\nhttps://chat.example.org/settings/security\n\n"),
         "{}",
         last.body
     );
@@ -680,7 +680,7 @@ async fn feedback_entry(pool: &PgPool, user: Uuid, text: &str, image: Option<(&s
     sqlx::query_scalar(
         "INSERT INTO feedback (kind, user_id, client, os, app_version, locale, page, body, \
              image_key, image_type, image_bytes, created_at) \
-         VALUES ('problem', $1, 'desktop', 'windows', '0.10.0', 'en', '/settings/darstellung', \
+         VALUES ('problem', $1, 'desktop', 'windows', '0.10.0', 'en', '/settings/appearance', \
              $2, $3, CASE WHEN $3 IS NOT NULL THEN 'image/png' END, $4, clock_timestamp()) \
          RETURNING id",
     )
@@ -748,7 +748,7 @@ async fn the_archive_holds_the_persons_feedback_with_its_replies(pool: PgPool) {
                     "os": "windows",
                     "app_version": "0.10.0",
                     "locale": "en",
-                    "page": "/settings/darstellung",
+                    "page": "/settings/appearance",
                 },
                 "image": format!("feedback/{with_image}.png"),
                 "messages": [
@@ -775,7 +775,7 @@ async fn the_archive_holds_the_persons_feedback_with_its_replies(pool: PgPool) {
                     "os": "windows",
                     "app_version": "0.10.0",
                     "locale": "en",
-                    "page": "/settings/darstellung",
+                    "page": "/settings/appearance",
                 },
                 "image": null,
                 "messages": [],

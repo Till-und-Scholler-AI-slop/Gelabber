@@ -46,11 +46,12 @@ pub struct Definition {
 }
 
 impl Definition {
-    /// "Gelabber Dunkel", the default (theme/defaults.json).
+    /// "Gelabber Dunkel", the default (theme/defaults.json), named in the
+    /// interface's language.
     pub fn dark() -> Self {
         Self {
             id: "dark".into(),
-            name: "Gelabber Dunkel".into(), // i18n-ok
+            name: gelabber_i18n::themes::preset_dark().into(),
             mode: Mode::Dark,
             style: Style::Clear,
             colors: BaseColors {
@@ -66,11 +67,11 @@ impl Definition {
         }
     }
 
-    /// "Gelabber Hell".
+    /// "Gelabber Hell", named in the interface's language.
     pub fn light() -> Self {
         Self {
             id: "light".into(),
-            name: "Gelabber Hell".into(), // i18n-ok
+            name: gelabber_i18n::themes::preset_light().into(),
             mode: Mode::Light,
             style: Style::Clear,
             colors: BaseColors {

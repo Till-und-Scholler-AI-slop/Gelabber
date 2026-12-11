@@ -167,7 +167,7 @@ function MailEntry({
           defaultOpen
           onDeleted={() =>
             void navigate({
-              to: "/betrieb/$page",
+              to: "/operator/$page",
               params: { page: "feedback" },
               search: {},
               replace: true,

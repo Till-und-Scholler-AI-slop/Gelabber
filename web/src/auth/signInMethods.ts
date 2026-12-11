@@ -10,7 +10,7 @@ import { signInMethods } from "./session.ts";
 import type { AuthProvider, SignInMethods } from "./types.ts";
 
 /** Where a provider flow started from Sicherheit comes back to. */
-export const SECURITY_PATH = "/settings/konto";
+export const SECURITY_PATH = "/settings/security";
 
 /** The query key of an account's sign-in methods (`GET /api/auth/methods`). */
 export function signInMethodsKey(userId: string) {
@@ -26,7 +26,7 @@ export function useSignInMethods(userId: string) {
 }
 
 /**
- * What a provider flow reported when it came back to `/settings/konto`:
+ * What a provider flow reported when it came back to `/settings/security`:
  * `?connected={provider}` or `?oidc_error={code}` from a link, and
  * `?set_password=1` from the fresh sign-in "Passwort festlegen" asked for.
  */

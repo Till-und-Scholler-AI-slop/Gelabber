@@ -363,7 +363,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 channel_sidebar::brand(ui, sidebar);
             }
             panel(ui, app);
-            let path = Route::Operator(page.or(Some(operator::DEFAULT_PAGE.into()))).path();
+            let path = operator::web_path(page.as_deref());
             operator::show(ui, app, layout::page_rect(content, cols, false), &path);
         }
         _ => {

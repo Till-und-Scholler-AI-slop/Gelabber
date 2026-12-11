@@ -1199,7 +1199,7 @@ mod flows {
         // The provider's address equals the account's: it counts as
         // confirmed now.
         let res = web_sign_in(&issuer, &mut ada_client, link(Some(PASSWORD)), ada()).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
         assert!(res.set_cookie(common::SESSION).is_none());
         let verified: bool =
             sqlx::query_scalar("SELECT email_verified_at IS NOT NULL FROM users WHERE email = $1")
@@ -1226,7 +1226,10 @@ mod flows {
             StatusCode::OK
         );
         let res = web_sign_in(&issuer, &mut bob, link(Some(PASSWORD)), ada()).await;
-        assert_eq!(location(&res), "/settings/konto?oidc_error=identity_taken");
+        assert_eq!(
+            location(&res),
+            "/settings/security?oidc_error=identity_taken"
+        );
 
         // The browser signed in as someone else before coming back.
         let res = start(&mut bob, link(Some(PASSWORD))).await;
@@ -1236,7 +1239,10 @@ mod flows {
         );
         assert_eq!(bob.login(ADA, PASSWORD).await.status, StatusCode::OK);
         let res = follow(&mut bob, &callback).await;
-        assert_eq!(location(&res), "/settings/konto?oidc_error=session_changed");
+        assert_eq!(
+            location(&res),
+            "/settings/security?oidc_error=session_changed"
+        );
         assert_eq!(
             count(&pool, "SELECT count(*) FROM user_identities").await,
             1
@@ -1284,7 +1290,7 @@ mod flows {
         // their own Google account with the password they chose.
         let mut by_stranger = registered(&state, false).await;
         let res = web_sign_in(&issuer, &mut by_stranger, link_with_password(), stranger()).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
 
         // Mail is on now; the owner of the address resets the password.
         let mailer = with_mail(&mut state);
@@ -1305,7 +1311,7 @@ mod flows {
         let (issuer, mut state) = setup(pool.clone()).await;
         let mut ada_client = registered(&state, true).await;
         let res = web_sign_in(&issuer, &mut ada_client, link_with_password(), ada()).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
 
         let mailer = with_mail(&mut state);
         reset_by_mail(&state, &mailer).await;
@@ -1692,7 +1698,7 @@ mod flows {
 
         let link = json!({ "purpose": "link", "current_password": PASSWORD });
         let res = web_sign_in(&issuer, &mut ada_client, link, ada()).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
         let since: chrono::DateTime<chrono::Utc> =
             sqlx::query_scalar("SELECT created_at FROM user_identities")
                 .fetch_one(&pool)
@@ -1851,7 +1857,11 @@ mod flows {
             sent[0].subject,
             "Google is now connected to your Gelabber account"
         );
-        assert!(sent[0].body.contains("/settings/konto"), "{}", sent[0].body);
+        assert!(
+            sent[0].body.contains("/settings/security"),
+            "{}",
+            sent[0].body
+        );
 
         // A manual link, in German.
         let mut bob = browser(&state).await;
@@ -1871,7 +1881,7 @@ mod flows {
         let link = json!({ "purpose": "link", "current_password": PASSWORD });
         let bob_user = MockUser::verified("sub-bob", "bob@example.com", "Bob");
         let res = web_sign_in(&issuer, &mut bob, link, bob_user).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
         let sent = outbox(&mailer, 3).await;
         let notice = sent
             .iter()

@@ -91,7 +91,7 @@ describe("Festlegen on an account without a password", () => {
     );
     expect(oidc.start).toHaveBeenCalledWith("google", {
       purpose: "sign_in",
-      redirect: "/settings/konto?set_password=1",
+      redirect: "/settings/security?set_password=1",
     });
   });
 
@@ -122,7 +122,7 @@ describe("Konto löschen on an account without a password", () => {
     );
     expect(oidc.start).toHaveBeenCalledWith("google", {
       purpose: "sign_in",
-      redirect: "/settings/konto?delete=1",
+      redirect: "/settings/security?delete=1",
     });
   });
 });

@@ -1446,7 +1446,7 @@ mod drawn {
             }
             _ => page(method, path),
         });
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Gelabber für Linux");
         for label in [
             "Angemeldete Geräte",
@@ -1481,7 +1481,7 @@ mod drawn {
         });
         assert!(api.saw(&format!("DELETE /auth/sessions/{OTHER}")));
         assert!(h.query_by_label("Gelabber für Windows").is_some());
-        assert_eq!(href(&mut h), "/settings/konto");
+        assert_eq!(href(&mut h), "/settings/security");
     }
 
     /// "Alle anderen Geräte abmelden": one label on the row, its button and
@@ -1505,7 +1505,7 @@ mod drawn {
             }
             _ => page(method, path),
         });
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Gelabber für Linux");
         press(&mut h, "Alle anderen Geräte abmelden", 0);
         // The dialog's title, the row's title and its button, and the
@@ -1531,7 +1531,7 @@ mod drawn {
         assert!(h.query_by_label("Gelabber für Linux").is_some());
         // Alone now: the row is gone too.
         assert!(h.query_by_label("Alle anderen Geräte abmelden").is_none());
-        assert_eq!(href(&mut h), "/settings/konto");
+        assert_eq!(href(&mut h), "/settings/security");
         assert!(!api.saw("POST /auth/logout"));
     }
 
@@ -1550,7 +1550,7 @@ mod drawn {
             }
             _ => page(method, path),
         });
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         let failed = "Die heutigen Uploads konnten nicht geladen werden.";
         wait_for_label(&mut h, failed);
         assert!(h.query_by_label("Uploads").is_some());
@@ -1581,7 +1581,7 @@ mod drawn {
             ("GET", "/me/upload-quota") => Some(Reply::status(404, Value::Null)),
             _ => page(method, path),
         });
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Kontodaten");
         eventually("the quota read", || api.saw("GET /me/upload-quota"));
         wait_until_idle(&mut h);
@@ -1620,7 +1620,7 @@ mod drawn {
             }
             _ => page(method, path),
         });
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Gelabber für Linux");
         press(&mut h, "Alle anderen Geräte abmelden", 0);
         type_into(&mut h, "Aktuelles Passwort", "falsch");
@@ -1651,7 +1651,7 @@ mod drawn {
             "the dialog closed"
         );
         assert_eq!(button(&h, "Erneut versuchen").len(), 1);
-        assert_eq!(href(&mut h), "/settings/konto");
+        assert_eq!(href(&mut h), "/settings/security");
         down.store(false, Ordering::SeqCst);
         press(&mut h, "Erneut versuchen", 0);
         wait_for(&mut h, "the failure gone", |h| {
@@ -1660,7 +1660,7 @@ mod drawn {
         let bodies = bodies.lock().clone();
         assert_eq!(bodies.len(), 3, "{bodies:?}");
         assert_eq!(bodies[1], bodies[2], "the retry sends the same password");
-        assert_eq!(href(&mut h), "/settings/konto");
+        assert_eq!(href(&mut h), "/settings/security");
     }
 
     /// "Abmelden" on this device signs out as the user panel does.
@@ -1668,7 +1668,7 @@ mod drawn {
     fn this_device_signs_out_here() {
         let _config = crate::platform::paths::testing::TempConfig::new("security-this-device");
         let api = FakeApi::start(true, |method, path, _| page(method, path));
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Gelabber für Linux");
         press(&mut h, "Abmelden", 0);
         wait_for(&mut h, "the sign-in page", |h| {
@@ -1695,7 +1695,7 @@ mod drawn {
             }
             _ => page(method, path),
         });
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Export anfordern");
         press(&mut h, "Export anfordern", 0);
         wait_for_label(&mut h, "Wird erstellt. Das kann eine Weile dauern.");
@@ -1710,7 +1710,7 @@ mod drawn {
             }
             _ => page(method, path),
         });
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Export anfordern");
         press(&mut h, "Export anfordern", 0);
         crate::app::testkit::wait_for_text(
@@ -1732,7 +1732,7 @@ mod drawn {
         let dir = std::env::temp_dir().join(format!("gelabber-export-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         crate::platform::files::set_choosers(
             &h.ctx,
             crate::platform::files::Choosers {
@@ -1767,7 +1767,7 @@ mod drawn {
         let dir = std::env::temp_dir()
             .join(format!("gelabber-export-io-{}", std::process::id()))
             .join("not-there");
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         crate::platform::files::set_choosers(
             &h.ctx,
             crate::platform::files::Choosers {
@@ -1787,7 +1787,7 @@ mod drawn {
         h.state_mut()
             .app()
             .expect("app")
-            .navigate("/settings/profil");
+            .navigate("/settings/profile");
         crate::app::testkit::wait_for_text(&mut h, "Datei nicht gespeichert.");
         assert!(h.query_by_label_contains("nicht heruntergeladen").is_none());
         assert!(!dir.exists());
@@ -1801,7 +1801,7 @@ mod drawn {
         let api = FakeApi::start(true, |method, path, _| {
             page(method, path).or_else(|| workspace(method, path))
         });
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         wait_for(&mut h, "the page", |h| {
             !button(h, "Konto löschen").is_empty()
         });
@@ -1847,7 +1847,7 @@ mod drawn {
             )),
             _ => page(method, path),
         });
-        let mut h = launcher(&api, "/settings/konto");
+        let mut h = launcher(&api, "/settings/security");
         wait_for(&mut h, "the page", |h| {
             !button(h, "Konto löschen").is_empty()
         });

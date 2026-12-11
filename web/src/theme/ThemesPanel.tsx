@@ -14,7 +14,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { themes } from "../i18n/catalogs/themes.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import { blockThemeLeave, confirmDiscardThemeDraft } from "./discardDraft.ts";
-import { BUILTIN_THEMES, builtinTheme } from "./presets.ts";
+import { BUILTIN_THEMES, builtinTheme, themeName } from "./presets.ts";
 import {
   COLOR_KEYS,
   contrastIssues,
@@ -50,7 +50,9 @@ function copyTheme(theme: ThemeDefinition): ThemeDefinition {
   return {
     ...theme,
     id: `custom-${randomUuid()}`,
-    name: translate(themes, "copy.name", { name: theme.name.slice(0, 48) }),
+    name: translate(themes, "copy.name", {
+      name: themeName(theme).slice(0, 48),
+    }),
     colors: { ...theme.colors },
   };
 }
@@ -125,11 +127,10 @@ export function ThemesPanel() {
   const all = [...BUILTIN_THEMES, ...state.doc.customThemes];
   const active = state.doc.active;
   const selected = picked ?? active;
-  const themeName = (id: string) =>
+  const nameOf = (id: string) =>
     id === "system"
       ? t("system.name")
-      : (all.find((theme) => theme.id === id)?.name ??
-        builtinTheme("dark").name);
+      : themeName(all.find((theme) => theme.id === id) ?? builtinTheme("dark"));
   const chosen =
     selected === "system"
       ? builtinTheme(systemDark() ? "dark" : "light")
@@ -200,7 +201,7 @@ export function ThemesPanel() {
     setNotice(null);
   };
   const keep = async () => {
-    const name = themeName(selected);
+    const name = nameOf(selected);
     if (await changeTheme({ kind: "apply", id: selected })) {
       setPicked(null);
       setNotice({
@@ -222,7 +223,7 @@ export function ThemesPanel() {
             disabled={!canCreate || blocked}
             onClick={() => open(copyTheme(chosen), true)}
           >
-            {t("action.create")}
+            {t("action.copy")}
           </Button>
           <Button
             size="sm"
@@ -343,7 +344,7 @@ export function ThemesPanel() {
                   <>
                     <ThemePreview theme={theme} small />
                     <span className="theme-card-description">
-                      <strong>{theme.name}</strong>
+                      <strong>{themeName(theme)}</strong>
                       <span>
                         {t(`mode.${theme.mode}`)} · {t(`style.${theme.style}`)}
                       </span>
@@ -393,7 +394,7 @@ export function ThemesPanel() {
                 ? draft.name || t("workbench.newTheme")
                 : selected === "system"
                   ? t("system.title")
-                  : chosen.name}
+                  : themeName(chosen)}
             </h3>
           </header>
           <div className="theme-large-preview">
@@ -528,7 +529,7 @@ export function ThemesPanel() {
                 disabled={!canCreate || blocked}
                 onClick={() => open(copyTheme(chosen), true)}
               >
-                {t("action.template")}
+                {t("action.copy")}
               </Button>
               {chosen.id.startsWith("custom-") && selected !== "system" && (
                 <>
@@ -548,7 +549,7 @@ export function ThemesPanel() {
                     onClick={async () => {
                       if (
                         (await confirmAction({
-                          title: t("delete.title", { name: chosen.name }),
+                          title: t("delete.title", { name: themeName(chosen) }),
                           confirmLabel: tc("delete"),
                         })) &&
                         (await changeTheme({ kind: "delete", id: chosen.id }))
@@ -582,7 +583,7 @@ export function ThemesPanel() {
             <T
               catalog={themes}
               k="previewBar.showing"
-              params={{ name: themeName(selected) }}
+              params={{ name: nameOf(selected) }}
               tags={{ b: (text) => <strong>{text}</strong> }}
             />
           </span>
@@ -591,7 +592,7 @@ export function ThemesPanel() {
               {t("action.keep")}
             </Button>
             <Button variant="ghost" onClick={revert}>
-              {t("action.revert", { name: themeName(active) })}
+              {t("action.revert", { name: nameOf(active) })}
             </Button>
           </div>
         </div>

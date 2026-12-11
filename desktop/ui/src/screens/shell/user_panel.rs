@@ -208,7 +208,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     // voice room and in Settings → Audio (#570).
     let gear_response = icon_button(ui, gear, Icon::Gear, 21.0, shell::user_panel_settings());
     if gear_response.clicked() {
-        app.nav.navigate("/settings/darstellung");
+        app.nav.navigate("/settings/appearance");
     }
 
     if draft.open {
@@ -650,11 +650,10 @@ fn account_keys(ui: &Ui, ids: &[Id], field: Id) {
 /// What a chosen entry does.
 fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem) {
     match item {
-        MenuItem::Profile => app.nav.navigate("/settings/profil"),
-        MenuItem::Operator => super::operator::open_in_browser(
-            app,
-            &format!("/betrieb/{}", super::operator::DEFAULT_PAGE),
-        ),
+        MenuItem::Profile => app.nav.navigate("/settings/profile"),
+        MenuItem::Operator => {
+            super::operator::open_in_browser(app, &super::operator::web_path(None))
+        }
         MenuItem::SwitchServer => crate::setup::switch_server(ui.ctx()),
         MenuItem::SignOut => log_out(ui.ctx(), app),
         MenuItem::Feedback => {
@@ -1177,7 +1176,7 @@ mod tests {
         harness.run_steps(3);
         assert_eq!(focused(&harness), Some(super::item_id(Profile)));
         harness.key_press(egui::Key::Enter);
-        wait_for_path(&mut harness, "/settings/profil");
+        wait_for_path(&mut harness, "/settings/profile");
     }
 
     /// The modes (#590): Automatic is checked; another mode asks for how
@@ -1318,12 +1317,13 @@ mod tests {
         // The panel's gear keeps its name (the overview's room card has
         // the call's own gear).
         click_role(&mut harness, Role::Button, "Einstellungen");
-        wait_for_path(&mut harness, "/settings/darstellung");
+        wait_for_path(&mut harness, "/settings/appearance");
         assert_eq!(call.state().status, gelabber_call::CallStatus::Connected);
     }
 
     /// "Betrieb" is in the menu for operators only, after the profile, and
-    /// opens /betrieb/server in the browser; the app stays where it was.
+    /// opens the servers page in the browser, at its old address (see
+    /// `operator::web_path`); the app stays where it was.
     #[test]
     fn betrieb_shows_for_operators_and_opens_the_browser() {
         use crate::app::testkit::HOME;
@@ -1356,13 +1356,14 @@ mod tests {
         assert_eq!(route, crate::route::Route::Server(HOME.parse().unwrap()));
     }
 
-    /// `/betrieb/{page}`: operators get the hand-off card, which opens the
-    /// same page in the browser; anyone else meets "not found".
+    /// `/operator/{page}`: operators get the hand-off card, which opens the
+    /// same page in the browser at its old address, the only one a server
+    /// one minor version older knows; anyone else meets "not found".
     #[test]
     fn betrieb_in_the_app_hands_off_to_the_browser() {
         let _config = TempConfig::new("route-operator");
         let api = operator_api(true);
-        let mut harness = launcher(&api, "/betrieb/meldungen");
+        let mut harness = launcher(&api, "/operator/reports");
         let opened = crate::platform::open_testing::Recording::start();
         wait_for_label(&mut harness, "Im Browser öffnen");
         click_role(&mut harness, Role::Button, "Im Browser öffnen");
@@ -1373,8 +1374,43 @@ mod tests {
         );
 
         let api = operator_api(false);
-        let mut harness = launcher(&api, "/betrieb");
+        let mut harness = launcher(&api, "/operator");
         wait_for_label(&mut harness, "Zur Startseite");
         assert!(harness.query_by_label("Im Browser öffnen").is_none());
+    }
+
+    /// The area's old address (GEL-257), from an operator mail already
+    /// sent, becomes the new one in place, keeping its query and fragment;
+    /// anyone but an operator meets "not found" there, as before.
+    #[test]
+    fn an_old_operator_address_forwards() {
+        let _config = TempConfig::new("route-operator-old");
+        let api = operator_api(true);
+        let mut harness = launcher(&api, "/betrieb/konten?q=lena#x");
+        wait_for_label(&mut harness, "Im Browser öffnen");
+        crate::app::testkit::wait_until(&mut harness, "the new address", |h| {
+            h.state_mut()
+                .app()
+                .is_some_and(|app| app.nav().location().path == "/operator/accounts")
+        });
+        let app = harness.state_mut().app().unwrap();
+        let location = app.nav().location();
+        assert_eq!(location.href(), "/operator/accounts?q=lena");
+        assert_eq!(location.fragment, "x");
+        assert!(!app.nav().can_go_back());
+
+        let api = operator_api(false);
+        let mut harness = launcher(&api, "/betrieb/meldungen");
+        wait_for_label(&mut harness, "Zur Startseite");
+        assert!(harness.query_by_label("Im Browser öffnen").is_none());
+        let path = harness
+            .state_mut()
+            .app()
+            .unwrap()
+            .nav()
+            .location()
+            .path
+            .clone();
+        assert_eq!(path, "/betrieb/meldungen");
     }
 }

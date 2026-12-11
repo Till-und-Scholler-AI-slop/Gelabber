@@ -14,11 +14,18 @@ use crate::text::{self, Block};
 use crate::theme::{BaseColors, Theme, corner};
 use crate::widgets::{Link, eased, focus_ring, keyboard_focus, link};
 
-/// Each mode: id, label, hint. The presets' names are names, the same in
-/// every language.
+/// Each mode: id, label, hint. Light and dark name their Gelabber preset.
 const MODES: [(&str, Text, Text); 3] = [
-    ("light", texts::appearance_mode_light, || "Gelabber Hell"), // i18n-ok
-    ("dark", texts::appearance_mode_dark, || "Gelabber Dunkel"), // i18n-ok
+    (
+        "light",
+        texts::appearance_mode_light,
+        gelabber_i18n::themes::preset_light,
+    ),
+    (
+        "dark",
+        texts::appearance_mode_dark,
+        gelabber_i18n::themes::preset_dark,
+    ),
     (
         "system",
         texts::appearance_mode_system,
@@ -618,7 +625,7 @@ mod tab_tests {
         let _locale = gelabber_i18n::on_this_thread(Locale::De);
         let _config = TempConfig::new("language-saved");
         let api = language_api(true);
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Sprache");
         click(&mut harness, "English");
         harness.run_steps(2);
@@ -643,7 +650,7 @@ mod tab_tests {
         let _locale = gelabber_i18n::on_this_thread(Locale::De);
         let _config = TempConfig::new("language-failed");
         let api = language_api(false);
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Sprache");
         click(&mut harness, "English");
         // The fake server may answer within the click's frames, so the
@@ -679,7 +686,7 @@ mod tab_tests {
             }
             _ => workspace(method, path),
         });
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Sprache");
         click(&mut harness, "English");
         wait_for(&mut harness, "the save", |_| api.saw("PUT /me/locale"));
@@ -725,7 +732,7 @@ mod tab_tests {
             ("PUT", "/me/themes") => Some(Reply::json(serde_json::from_str(body).unwrap())),
             _ => workspace(method, path),
         });
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         let light = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
             h.get_by_label("Hell").accesskit_node().is_disabled()
         };
@@ -783,7 +790,7 @@ mod tab_tests {
     fn tab_reaches_every_control_once() {
         let _config = TempConfig::new("appearance-tab");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         // The account's document decides which radio is checked, and the
         // cards take no focus before it is there.
         wait_for(&mut harness, "the theme document", |h| {
@@ -806,7 +813,7 @@ mod tab_tests {
                 "Deutsch",
                 "Dunkel",
                 "Weitere Themes",
-                "Kompakt",
+                "Normal (100 %)",
                 "Kompakte Sprachkanäle",
                 "Bewegung reduzieren"
             ]

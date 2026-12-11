@@ -1,19 +1,37 @@
-// The pages of the operator area, by their (German) URL slug:
-// `/betrieb/<page>`. The order is the sidebar's.
+// The pages of the operator area, by their URL slug: `/operator/<page>`.
+// The order is the sidebar's.
 
 export const OPERATOR_PAGES = [
-  "einladungen",
-  "konten",
-  "server",
-  "meldungen",
+  "invites",
+  "accounts",
+  "servers",
+  "reports",
   "feedback",
-  "auslastung",
+  "usage",
 ] as const;
 
 export type OperatorPage = (typeof OPERATOR_PAGES)[number];
 
-/** Where `/betrieb` and the user menu's "Betrieb" lead. */
-export const DEFAULT_OPERATOR_PAGE: OperatorPage = "server";
+/** Where `/operator` and the user menu's "Betrieb" lead. */
+export const DEFAULT_OPERATOR_PAGE: OperatorPage = "servers";
+
+/**
+ * The area lived at `/betrieb/<page>` with German slugs until GEL-257.
+ * Operator mails already sent link there, so these forward for good.
+ */
+const OLD_OPERATOR_PAGES: ReadonlyMap<string, OperatorPage> = new Map([
+  ["einladungen", "invites"],
+  ["konten", "accounts"],
+  ["server", "servers"],
+  ["meldungen", "reports"],
+  ["feedback", "feedback"],
+  ["auslastung", "usage"],
+]);
+
+/** The page an old `/betrieb/<page>` slug now is, if it is one. */
+export function oldOperatorPage(slug: string): OperatorPage | undefined {
+  return OLD_OPERATOR_PAGES.get(slug);
+}
 
 export function isOperatorPage(value: unknown): value is OperatorPage {
   return (OPERATOR_PAGES as readonly unknown[]).includes(value);

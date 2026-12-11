@@ -518,7 +518,7 @@ pub fn format_day(at: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// `OIDC_ERRORS`: why a provider sign-in came back without signing in
-/// (the `?oidc_error=` of `/login`, `/register` and `/settings/konto`).
+/// (the `?oidc_error=` of `/login`, `/register` and `/settings/security`).
 pub const OIDC_ERRORS: [&str; 11] = [
     "cancelled",
     "expired",

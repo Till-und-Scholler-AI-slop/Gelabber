@@ -585,7 +585,7 @@ async fn web_link(
         notify_connected(state, &current.user, provider);
     }
     info!(provider = provider.id, user_id = %current.user.id, outcome = "linked", "oidc callback");
-    let location = format!("/settings/konto?connected={}", provider.id);
+    let location = format!("/settings/security?connected={}", provider.id);
     Ok(see_other(&location, [clear_binding(state)]))
 }
 
@@ -1107,7 +1107,7 @@ fn failure(state: &AppState, flow: &Flow, code: &'static str) -> Response {
     }
 }
 
-/// `/login?oidc_error=…`, `/settings/konto?oidc_error=…` for a link, or
+/// `/login?oidc_error=…`, `/settings/security?oidc_error=…` for a link, or
 /// `/register?oidc_error=…` (with the invitation kept) when the admission
 /// gate refused a new account. A sign-in keeps its target, so an invite or
 /// the page that asked for a fresh sign-in is not lost.
@@ -1115,7 +1115,7 @@ fn web_failure(state: &AppState, purpose: Purpose, code: &str, flow: Option<&Flo
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     query.append_pair("oidc_error", code);
     let page = match purpose {
-        Purpose::Link => "/settings/konto",
+        Purpose::Link => "/settings/security",
         Purpose::SignIn if matches!(code, "invitation_required" | "invitation_invalid") => {
             if let Some(invitation) = flow.and_then(|flow| flow.invitation.as_deref()) {
                 query.append_pair("invitation", invitation);

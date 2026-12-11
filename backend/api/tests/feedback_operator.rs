@@ -49,7 +49,7 @@ fn context() -> Value {
         "os": "linux",
         "app_version": "0.10.0",
         "locale": "de",
-        "page": "/settings/darstellung",
+        "page": "/settings/appearance",
     })
 }
 

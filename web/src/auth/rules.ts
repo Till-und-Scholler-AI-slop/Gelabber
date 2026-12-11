@@ -608,7 +608,7 @@ export function errorMessage(code: ApiErrorCode): string {
 
 /**
  * Why a provider sign-in came back without signing in: the
- * `?oidc_error=` of `/login`, `/register` and `/settings/konto`.
+ * `?oidc_error=` of `/login`, `/register` and `/settings/security`.
  */
 export const OIDC_ERRORS = [
   "cancelled",

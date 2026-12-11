@@ -1107,7 +1107,7 @@ mod tests {
     #[test]
     fn a_scene_with_a_user_agent_reads() {
         let scenes: Vec<Scene> = serde_json::from_value(serde_json::json!([
-            {"name": "settings-konto", "path": "/settings/konto", "user": "lena",
+            {"name": "settings-konto", "path": "/settings/security", "user": "lena",
              "userAgent": "Gelabber-Desktop/0.10.0 (linux)"}
         ]))
         .unwrap();
@@ -1120,7 +1120,7 @@ mod tests {
     fn a_web_only_scene_is_skipped() {
         let scenes: Vec<Scene> = serde_json::from_value(serde_json::json!([
             {"name": "register-invitation", "path": "/register?invitation=k7m2p9qrs4tx", "user": null},
-            {"name": "operator-server", "path": "/betrieb/server", "user": "lena", "webOnly": true}
+            {"name": "operator-server", "path": "/operator/servers", "user": "lena", "webOnly": true}
         ]))
         .unwrap();
         assert!(!scenes[0].web_only);

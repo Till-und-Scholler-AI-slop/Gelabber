@@ -2,7 +2,7 @@
 
 Target: egui 0.37 native client that matches the React web client pixel-for-pixel (SSIM >= 0.90).
 Every value below was read from the source; file:line refs are relative to `web/src/`.
-Units are CSS px at the default UI scale "Kompakt" (`--lr-ui-scale: 1`, `interface/preferences.ts:21`, `index.css:108-109,193-195`).
+Units are CSS px at the default UI scale "Normal" (`--lr-ui-scale: 1`, `interface/preferences.ts:21`, `index.css:108-109,193-195`).
 egui points == CSS px at scale 1 (set `pixels_per_point` to the OS scale factor only).
 
 Conventions:

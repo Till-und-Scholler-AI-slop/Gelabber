@@ -5,7 +5,7 @@ All paths below are relative to `web/src/`. `file:N` = line N, `file:N-M` = rang
 
 Reading rules for implementers
 
-- **px are CSS px at Textgröße "Kompakt" (zoom 1, the default).** The whole page is `zoom: var(--lr-ui-scale)` (`index.css:193-195`): Kompakt 1, Standard 1.125, Groß 1.25 (`interface/preferences.ts:6-10`). In egui: set `pixels_per_point` multiplier = scale; never scale individual widgets.
+- **px are CSS px at Textgröße "Normal" (zoom 1, the default).** The whole page is `zoom: var(--lr-ui-scale)` (`index.css:193-195`): Normal 1, Größer 1.125, Groß 1.25 (`interface/preferences.ts:6-10`). In egui: set `pixels_per_point` multiplier = scale; never scale individual widgets.
 - **Box model:** Tailwind preflight → every element `box-sizing: border-box`; headings/paragraphs/lists have margin 0 and inherit font size/weight; `strong`/`b` = weight 700; `html` font-size 16px, `line-height: 1.5` default; lists unstyled.
 - **Font:** `"Gelabber Inter"` = Inter 4.1 variable (files `fonts/InterVariable-latin.woff2`, `-latin-ext`, `-Italic-latin`; `index.css:46-78`), antialiased, `font-synthesis: none`. Theme style `terminal` swaps to `ui-monospace, "Cascadia Code", monospace` (`theme/model.ts:370-373`). Default presets are style `clear` → Inter.
 - **Line height** given as CSS multiplier; px line box = size × multiplier (e.g. 13px/1.35 = 17.55px).
@@ -557,7 +557,7 @@ Sidebar `.settings-sidebar` (224px, panel, border-right):
 | hover | bg hover, text |
 | current | bg selected, text, weight 600, plus accent bar: 3px wide, from y=7 to bottom−7, at x=0, radius 0 3 3 0 |
 
-Areas (order; `settingsAreas.ts:15-76`): Konto → **Profil** (`profil`; v0.15, GEL-101: holds the former Profilkarte, whose address `/settings/profilkarte` now opens Profil), **Sicherheit** (`konto`), **Feedback** (`feedback`, v0.10: only while `GET /api/feedback/status` says `enabled`; while a reply is unread its row carries the 8px accent `.unread-dot` at its right end, padding 10, and its name gains ", neue Antwort"; native `screens/settings/mod.rs` `AREAS: [Area; 10]`); App → **Darstellung** (`darstellung`, default for `/settings`), **Themes**, **Audio**, **Video**, **Benachrichtigungen**, **App** (only when installable — hidden in the desktop app). User panel at bottom (shell spec).
+Areas (order; `settingsAreas.ts:15-76`): Konto (`account`) → **Profil** (`profile`; v0.15, GEL-101: holds the former Profilkarte), **Sicherheit** (`security`), **Feedback** (`feedback`, v0.10: only while `GET /api/feedback/status` says `enabled`; while a reply is unread its row carries the 8px accent `.unread-dot` at its right end, padding 10, and its name gains ", neue Antwort"; native `screens/settings/mod.rs` `AREAS: [Area; 10]`); App → **Darstellung** (`appearance`, default for `/settings`), **Themes** (`themes`), **Audio** (`audio`), **Video** (`video`), **Benachrichtigungen** (`notifications`), **App** (`app`) (only when installable — hidden in the desktop app). User panel at bottom (shell spec). The addresses of v0.16 and earlier (`profil`, `profilkarte`, `konto`, `blockiert`, `darstellung`, `benachrichtigungen`) forward to these with `replace`, keeping query and fragment, so mails already sent still land (GEL-257).
 
 Main: `.settings-screen` column: header `.lr-channel-header` with h1 **"Einstellungen"** (gap 4); beside the sidebar the h1 is `sr-only` (the sidebar title names the page) and the header is an empty 52px bar with its bottom rule; on a phone (list first) it shows with the back button, then a scroll area containing `.settings-area`: max-width **1040**, padding **32 40 48** (left-aligned). Content width **912 @1280**, **960 @1600** (1312 − 80 > 1040 − 80).
 
@@ -611,7 +611,7 @@ Group **"Farbschema"** [FÜR DEIN KONTO]:
 - InlineStatus "Gespeichert." / "Nicht gespeichert – erneut versuchen".
 
 Group **"Ansicht"** [NUR DIESES GERÄT] (groups sit directly in `.settings-area`, not in a 560px `.settings-form`, so these rows and their bottom borders span the full content width: **912 @1280 / 960 @1600**; `AppearanceSettings.tsx:120-151`):
-- Stacked row (min-height 64, padding-y 12, border-bottom, column gap 10): **"Textgröße"** + small "Gilt für die ganze Oberfläche."; ChipGroup **"Kompakt"** (1.0, default), **"Standard"** (1.125), **"Groß"** (1.25). Applies zoom instantly.
+- Stacked row (min-height 64, padding-y 12, border-bottom, column gap 10): **"Textgröße"** + small "Gilt für die ganze Oberfläche."; ChipGroup **"Normal (100 %)"** (1.0, default), **"Größer (112,5 %)"** (1.125), **"Groß (125 %)"** (1.25); stored as `compact`, `standard`, `large`. Applies zoom instantly.
 - Switch row **"Kompakte Sprachkanäle"** / "Kleinere Avatare und weniger Abstand."
 - Switch row **"Bewegung reduzieren"** / "Berücksichtigt auch die Einstellung deines Geräts."
 
@@ -619,7 +619,7 @@ Group **"Ansicht"** [NUR DIESES GERÄT] (groups sit directly in `.settings-area`
 
 Vertical order: toolbar → (sync box) → notice → filter chips → two-column layout → (preview bar) → footnote.
 
-- Toolbar (flex space-between wrap gap 12/16): sm secondary **"+ Eigenes Theme"**, sm secondary **"Importieren"** (accepts `.json`; max 64 KiB; errors "Die Datei darf höchstens 64 KiB groß sein.", "Die Datei enthält kein gültiges JSON.", "Das Theme-Format ist ungültig oder wird noch nicht unterstützt.").
+- Toolbar (flex space-between wrap gap 12/16): sm secondary **"Als eigenes Theme kopieren"**, sm secondary **"Importieren"** (accepts `.json`; max 64 KiB; errors "Die Datei darf höchstens 64 KiB groß sein.", "Die Datei enthält kein gültiges JSON.", "Das Theme-Format ist ungültig oder wird noch nicht unterstützt.").
 - Sync box (`themes.css:404-416`; margin-top 16, padding 12/14, bg panel, border, radius 5, 13px/1.5): "Wird mit deinem Konto synchronisiert …" or the error; buttons sm "Erneut versuchen"/"Erneut anwenden" and "Gespeicherten Stand laden".
 - Notice: InlineStatus, margin-top 12 when not empty ("„{name}“ angewendet.", "Theme gespeichert und angewendet.", "Theme gelöscht.", "Nicht gespeichert – erneut versuchen").
 - Filter ChipGroup (margin 20 0 16): **"Alle"**, **"Hell"**, **"Dunkel"**, **"Eigene"**.
@@ -629,7 +629,7 @@ Vertical order: toolbar → (sync box) → notice → filter chips → two-colum
   - System card (first, only in "Alle"): min-height 180, padding 18, gap 9, column centred **vertically only** (text stays left-aligned): `ScreenIcon 32` accent-text, strong **"System"** (700 **16px**/1.5 — inherited page size; only the description `strong` is set to 13px), 12px muted **"Folgt dem Gerät"** (`ThemesPanel.tsx:362-370`, `themes.css:122-133`).
   - Empty "Eigene": "Keine eigenen Themes." (13px/1.6 muted).
 - Workbench (sticky top 0, column gap 16): eyebrow caps **"VORSCHAU"** / **"DEIN ENTWURF"**; h3 (margin-top 4, 600 16px) theme name, "Wie dein Gerät" for System, "Neues Theme" for an unnamed draft; large preview; contrast box when issues (margin-top 16, padding 12/14, panel, border, radius 5, 13px/1.5: strong **"Kontrast prüfen"**, issue lines muted margin 6 0 — "Text ist auf mindestens einer Fläche schwer lesbar.", "Sekundärtext braucht mehr Kontrast.", "Schrift auf der Akzentfarbe ist schwer lesbar.", "Links in der Akzentfarbe heben sich zu wenig ab.", "Rahmen von Eingabefeldern heben sich zu wenig ab." — plus sm **"Kontraste verbessern"** in a draft).
-  - Without draft: sm buttons **"Als Vorlage verwenden"**, [custom only] **"Bearbeiten"**, danger-outline **"Löschen"**, then **"Exportieren"** (downloads `{name}.gelabber-theme.json`).
+  - Without draft: sm buttons **"Als eigenes Theme kopieren"**, [custom only] **"Bearbeiten"**, danger-outline **"Löschen"**, then **"Exportieren"** (downloads `{name}.gelabber-theme.json`).
   - Draft editor (`themes.css:338-403`): column gap 16; labels column gap 6 12px; inputs/selects min-height 40, border 1 border-strong, radius 5, padding 8, bg **panel**: **"Name"** (max 60); pair (2 cols gap 10) **"Modus"** (Dunkel/Hell) and **"Stil"** (Klar/Weich/Terminal); fieldset legend **"Farben"** (600 13px, mb 10) with a 2-column grid (gap 10) of 8 colour fields in order **Hintergrund, Seitenleiste, Flächen, Serverleiste, Text, Sekundärtext, Akzent, Rahmen**: each label text + row (gap 5): colour swatch 32×36 (padding 2, panel bg, border-strong, radius 5) + hex input (monospace 11px, padding 5). Buttons: primary **"Speichern und anwenden"**, ghost **"Abbrechen"**. New theme name: "{orig ≤48 chars} – Eigene".
 - ThemePreview (large; drawn with **the previewed theme's own variables**; `ThemePreview.tsx:4-67`, `themes.css:173-291, 460-498`): grid columns 30%/70%, rows `1fr auto`, min-height 240, border 1 border, radius 7, theme font, shadow-card.
   - Sidebar (panel, padding 16/10, gap 15, border-right): "Gelabber" (700 16px), "KANÄLE" (10px muted), selected item (bg selected, accent-text, radius 5, padding 8/5, 11px) `ChatIcon 12` "Übersicht", then "# allgemein" (`HashIcon 12`), "Wohnzimmer" (`SpeakerIcon 12`) at 10px muted, icon gap 4.
@@ -774,7 +774,7 @@ Saving (`messages/notificationSettings.ts:26-56`): `PUT /servers/{id}/notificati
 
 ---
 
-## 10. Computed geometry summary (desktop, Kompakt)
+## 10. Computed geometry summary (desktop, Normal)
 
 | Screen | 1280×800 | 1600×900 |
 |---|---|---|

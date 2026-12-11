@@ -36,8 +36,8 @@ describe("where settings close to", () => {
       "/d/abc",
       "/d/friends",
       "/discover",
-      "/betrieb",
-      "/betrieb/server",
+      "/operator",
+      "/operator/servers",
     ])
       expect(isWorkspacePlace(path), path).toBe(true);
     for (const path of ["/s/s1/settings", "/settings/audio", "/login", "/dx"])

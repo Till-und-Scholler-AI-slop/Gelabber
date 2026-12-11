@@ -5,7 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({
   themes: {
     owner: "u1",
-    doc: { version: 1, revision: 1, active: "dark", customThemes: [] },
+    doc: {
+      version: 1,
+      revision: 1,
+      active: "dark",
+      customThemes: [] as { id: string; name: string }[],
+    },
     pending: { kind: "apply", id: "light" } as unknown,
     status: "conflict",
     error:
@@ -63,4 +68,44 @@ describe("appearance settings", () => {
       }
     },
   );
+
+  it("names the Gelabber presets in the interface language", () => {
+    const de = renderToStaticMarkup(<AppearanceSettings />);
+    expect(de).toContain("Dunkel<small>Gelabber Dunkel</small>");
+    expect(de).toContain("Hell<small>Gelabber Hell</small>");
+    setLocale("en", { persist: false });
+    try {
+      const en = renderToStaticMarkup(<AppearanceSettings />);
+      expect(en).toContain("Dark<small>Gelabber Dark</small>");
+      expect(en).toContain("Light<small>Gelabber Light</small>");
+    } finally {
+      setLocale("de", { persist: false });
+    }
+  });
+
+  it("names the active theme as the gallery does", () => {
+    const { doc } = fixture.themes;
+    const active = (id: string) => {
+      doc.active = id;
+      return renderToStaticMarkup(<AppearanceSettings />);
+    };
+    setLocale("en", { persist: false });
+    try {
+      // A custom theme keeps the name its owner gave it.
+      doc.customThemes = [
+        {
+          id: "custom-0b7e6c52-4d55-4c1e-9a43-3f1d8a2b9c10",
+          name: "Mein Abend",
+        },
+      ];
+      expect(active(doc.customThemes[0].id)).toContain(
+        "Active now: Mein Abend.",
+      );
+      expect(active("nord")).toContain("Active now: Nord.");
+    } finally {
+      doc.active = "dark";
+      doc.customThemes = [];
+      setLocale("de", { persist: false });
+    }
+  });
 });

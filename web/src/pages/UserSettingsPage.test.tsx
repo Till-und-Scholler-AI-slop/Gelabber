@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
-  params: { area: "darstellung" },
+  params: { area: "appearance" },
   feedback: undefined as { enabled: boolean; unread: number } | undefined,
   narrow: false,
 }));
@@ -56,7 +56,7 @@ describe("user settings page", () => {
   // The area forms are a chunk of their own; loaded, they render at once.
   beforeAll(() => SettingsAreaPart.preload());
   beforeEach(() => {
-    fixture.params = { area: "darstellung" };
+    fixture.params = { area: "appearance" };
     fixture.feedback = undefined;
     fixture.narrow = false;
   });
@@ -99,7 +99,7 @@ describe("user settings page", () => {
   });
 
   it("puts message notifications next to the account's lock-screen switch", () => {
-    fixture.params = { area: "benachrichtigungen" };
+    fixture.params = { area: "notifications" };
     const html = page();
     expect(html).toContain('id="message-toasts"');
     expect(html).toContain("Inhalt in Benachrichtigungen verbergen");
@@ -108,10 +108,22 @@ describe("user settings page", () => {
     );
   });
 
-  it("offers the text size, compact first", () => {
+  it("names the text sizes by their size, normal first", () => {
+    const sizes = (html: string, labels: string[]) => {
+      const at = labels.map((label) => html.indexOf(`>${label}<`));
+      expect(at.every((index) => index >= 0)).toBe(true);
+      expect([...at].sort((a, b) => a - b)).toEqual(at);
+    };
     const html = page();
     expect(html).toContain('aria-label="Textgröße"');
-    expect(html).toMatch(/aria-checked="true"[^>]*>Kompakt</);
+    expect(html).toMatch(/aria-checked="true"[^>]*>Normal \(100 %\)</);
+    sizes(html, ["Normal (100 %)", "Größer (112,5 %)", "Groß (125 %)"]);
+    setLocale("en", { persist: false });
+    try {
+      sizes(page(), ["Normal (100%)", "Larger (112.5%)", "Large (125%)"]);
+    } finally {
+      setLocale("de", { persist: false });
+    }
   });
 
   it("speaks English when the interface does", () => {

@@ -80,7 +80,7 @@ export function InvitationsPage() {
   );
 
   return (
-    <OperatorPageFrame page="einladungen">
+    <OperatorPageFrame page="invites">
       {overview ? <ModeNotice registration={overview.registration} /> : null}
       <InvitationCreator mail={overview?.mail ?? false} refresh={refresh} />
       <div className="operator-toolbar">

@@ -98,7 +98,7 @@ mod tests {
 
     fn open_settings(harness: &mut Harness) {
         click_role(harness, Role::Button, "Einstellungen");
-        wait_for_path(harness, "/settings/darstellung");
+        wait_for_path(harness, "/settings/appearance");
         wait_for_label(harness, "Einstellungen schließen");
     }
 
@@ -152,7 +152,7 @@ mod tests {
         wait_for_label(&mut harness, "Wirklich?");
         harness.key_press(Key::Escape);
         harness.run_steps(4);
-        assert_eq!(path(&mut harness), "/settings/darstellung");
+        assert_eq!(path(&mut harness), "/settings/appearance");
         assert!(harness.query_by_label("Wirklich?").is_none());
         harness.key_press(Key::Escape);
         wait_for_path(&mut harness, &channel);
@@ -166,20 +166,20 @@ mod tests {
         let (mut harness, _) = opened_from_allgemein(&api);
         harness.key_press_modifiers(Modifiers::SHIFT, Key::Escape);
         harness.run_steps(4);
-        assert_eq!(path(&mut harness), "/settings/darstellung");
+        assert_eq!(path(&mut harness), "/settings/appearance");
     }
 
     #[test]
     fn a_dirty_profile_asks_before_closing() {
         let _config = TempConfig::new("settings-close-dirty");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, "/settings/profil");
+        let mut harness = launcher(&api, "/settings/profile");
         wait_for_label(&mut harness, "Name");
         crate::screens::auth::tests::type_into(&mut harness, "Name", " Marie");
         wait_for_label(&mut harness, "Speichern");
         harness.key_press(Key::Escape);
         wait_for_label(&mut harness, "Ungespeicherte Änderungen verwerfen?");
-        assert_eq!(path(&mut harness), "/settings/profil");
+        assert_eq!(path(&mut harness), "/settings/profile");
         controls::answer_for_test(&harness.ctx.clone(), "card-leave", true);
         wait_until(&mut harness, "settings to close", |h| {
             let app = h.state_mut().app().expect("app");

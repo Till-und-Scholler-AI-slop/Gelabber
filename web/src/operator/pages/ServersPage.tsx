@@ -52,7 +52,7 @@ export function ServersPage({ q }: { q?: string }) {
   );
 
   return (
-    <OperatorPageFrame page="server">
+    <OperatorPageFrame page="servers">
       <div className="operator-toolbar">
         <SearchField
           label={t("servers.searchLabel")}

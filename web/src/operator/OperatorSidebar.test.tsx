@@ -54,12 +54,12 @@ describe("operator sidebar", () => {
     expect(html).toContain('<div class="sidebar-brand">Betrieb</div>');
     expect(html).toContain(">Diese Instanz</h2>");
     expect(rows(html)).toEqual([
-      ["/betrieb/einladungen", "Beta-Einladungen"],
-      ["/betrieb/konten", "Konten"],
-      ["/betrieb/server", "Server"],
-      ["/betrieb/meldungen", "Meldungen"],
-      ["/betrieb/feedback", "Feedback"],
-      ["/betrieb/auslastung", "Auslastung"],
+      ["/operator/invites", "Beta-Einladungen"],
+      ["/operator/accounts", "Konten"],
+      ["/operator/servers", "Server"],
+      ["/operator/reports", "Meldungen"],
+      ["/operator/feedback", "Feedback"],
+      ["/operator/usage", "Auslastung"],
     ]);
     // The user panel stays at the bottom, as in every sidebar.
     expect(html).toMatch(/<footer data-user-panel=""><\/footer><\/aside>$/);
@@ -69,7 +69,7 @@ describe("operator sidebar", () => {
     fixture.overview = { open_reports: 2 };
     const html = render();
     expect(html).toMatch(
-      /data-to="\/betrieb\/meldungen"[^>]*><span>Meldungen<\/span><span class="ui-badge ui-badge--count operator-nav-count" aria-hidden="true">2<\/span><span class="sr-only">2 offene Meldungen<\/span>/,
+      /data-to="\/operator\/reports"[^>]*><span>Meldungen<\/span><span class="ui-badge ui-badge--count operator-nav-count" aria-hidden="true">2<\/span><span class="sr-only">2 offene Meldungen<\/span>/,
     );
     expect(html.match(/ui-badge--count/g)).toHaveLength(1);
   });
@@ -78,7 +78,7 @@ describe("operator sidebar", () => {
     fixture.overview = { open_reports: 0, open_feedback: 1 };
     let html = render();
     expect(html).toMatch(
-      /data-to="\/betrieb\/feedback"[^>]*><span>Feedback<\/span><span class="ui-badge ui-badge--count operator-nav-count" aria-hidden="true">1<\/span><span class="sr-only">1 offener Eintrag im Feedback<\/span>/,
+      /data-to="\/operator\/feedback"[^>]*><span>Feedback<\/span><span class="ui-badge ui-badge--count operator-nav-count" aria-hidden="true">1<\/span><span class="sr-only">1 offener Eintrag im Feedback<\/span>/,
     );
     expect(html.match(/ui-badge--count/g)).toHaveLength(1);
     fixture.overview = { open_reports: 2, open_feedback: 120 };

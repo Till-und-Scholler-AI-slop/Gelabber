@@ -29,7 +29,7 @@ use crate::theme::{Theme, corner};
 use crate::widgets::{Button, FormError, Modal, StatusTone, TextField};
 
 /// Where a provider flow started from Sicherheit comes back to.
-pub const SECURITY_PATH: &str = "/settings/konto";
+pub const SECURITY_PATH: &str = "/settings/security";
 
 type Request<T> = Option<Pending<Result<T, ApiError>>>;
 

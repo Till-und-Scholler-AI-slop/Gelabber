@@ -39,7 +39,7 @@ export function OperatorNavigation({
   const t = useT(operator);
   // The pages that count what waits for an operator, and how they say it.
   const waiting = (page: OperatorPage): [number, string] =>
-    page === "meldungen"
+    page === "reports"
       ? [openReports, t("nav.reportsLabel", { count: openReports })]
       : page === "feedback"
         ? [openFeedback, t("nav.feedbackLabel", { count: openFeedback })]
@@ -56,7 +56,7 @@ export function OperatorNavigation({
             return (
               <li key={page}>
                 <Link
-                  to="/betrieb/$page"
+                  to="/operator/$page"
                   params={{ page }}
                   className="settings-nav-link"
                 >

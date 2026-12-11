@@ -62,6 +62,21 @@ impl Location {
         href
     }
 
+    /// This location's query and fragment on `path`: where an old address
+    /// forwards to, keeping what the link carries.
+    pub fn moved_to(&self, path: &str) -> String {
+        let mut href = Self {
+            path: path.to_owned(),
+            ..self.clone()
+        }
+        .href();
+        if !self.fragment.is_empty() {
+            href.push('#');
+            href.push_str(&self.fragment);
+        }
+        href
+    }
+
     pub fn query(&self, key: &str) -> Option<&str> {
         self.query
             .iter()
@@ -533,7 +548,14 @@ impl GelabberApp {
                     &[("redirect", &redirect), ("reason", reason)],
                 ));
             }
-            Route::Profile if signed_in => self.nav.replace("/settings/profil"),
+            Route::Profile if signed_in => self.nav.replace("/settings/profile"),
+            // The operator area's old address (GEL-257) forwards with its
+            // `?q=` or `?entry=`, for operators only, as on the web.
+            Route::Operator(_)
+                if self.session.operator() && location.path.starts_with("/betrieb") =>
+            {
+                self.nav.replace(&location.moved_to(&location.route.path()));
+            }
             _ => {}
         }
     }
@@ -1025,7 +1047,7 @@ mod tests {
         let mut nav = Nav::new(&channel);
         nav.navigate("/settings/audio");
         nav.navigate("/settings/video");
-        nav.replace("/settings/darstellung");
+        nav.replace("/settings/appearance");
         assert_eq!(nav.settings_origin(), Some(channel));
         let dm = format!("/d/{ROOM}");
         nav.navigate(&dm);
@@ -1047,7 +1069,7 @@ mod tests {
     fn the_login_page_is_no_origin() {
         let mut nav = Nav::new(&format!("/s/{PLACE}/c/{ROOM}"));
         nav.navigate("/login");
-        nav.navigate("/settings/konto");
+        nav.navigate("/settings/security");
         assert_eq!(nav.settings_origin(), None);
     }
 
@@ -1057,9 +1079,9 @@ mod tests {
     fn a_sign_in_in_place_of_settings_leaves_no_origin() {
         let channel = format!("/s/{PLACE}/c/{ROOM}");
         let mut nav = Nav::new(&channel);
-        nav.navigate("/settings/konto");
-        nav.replace("/login?redirect=/settings/konto");
-        nav.replace("/settings/konto");
+        nav.navigate("/settings/security");
+        nav.replace("/login?redirect=/settings/security");
+        nav.replace("/settings/security");
         assert_eq!(nav.settings_origin(), None);
         // What was opened since counts again.
         let dm = format!("/d/{ROOM}");

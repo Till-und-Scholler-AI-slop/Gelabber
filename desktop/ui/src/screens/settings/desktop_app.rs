@@ -216,7 +216,7 @@ mod tests {
     fn the_app_area_shows_the_updates_and_the_window() {
         let _config = TempConfig::new("settings-app");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Darstellung");
         harness.run_steps(3);
         assert!(

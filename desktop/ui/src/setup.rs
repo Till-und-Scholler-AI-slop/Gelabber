@@ -1019,7 +1019,7 @@ mod tests {
     fn the_shortcut_switches_servers() {
         let _config = TempConfig::new("setup-shortcut");
         let api = FakeApi::start(true, |_, _, _| None);
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Einstellungen");
         harness.key_press_modifiers(
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,

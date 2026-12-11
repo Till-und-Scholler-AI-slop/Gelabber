@@ -165,7 +165,7 @@ describe("account menu", () => {
     expect(markup.match(/<hr class="shell-menu-separator"\/>/g)).toHaveLength(
       2,
     );
-    expect(markup).toContain('href="/settings/profil"');
+    expect(markup).toContain('href="/settings/profile"');
   });
 
   it("offers Betrieb to an operator, before Abmelden", () => {
@@ -176,7 +176,7 @@ describe("account menu", () => {
       "Betrieb",
       "Abmelden",
     ]);
-    expect(markup).toContain('href="/betrieb/server"');
+    expect(markup).toContain('href="/operator/servers"');
   });
 
   it("puts Feedback geben after the profile while feedback is on", () => {
@@ -255,7 +255,7 @@ describe("user panel", () => {
       fixture.voice = { status };
       const markup = html();
       expect(markup).toMatch(
-        /<a href="\/settings\/darstellung" class="shell-icon-button" aria-label="Einstellungen"/,
+        /<a href="\/settings\/appearance" class="shell-icon-button" aria-label="Einstellungen"/,
       );
       expect(markup).not.toContain("Anrufeinstellungen");
     }
