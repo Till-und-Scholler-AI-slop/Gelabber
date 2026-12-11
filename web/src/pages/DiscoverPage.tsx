@@ -168,7 +168,7 @@ export function DiscoverPage({ q, lang }: DiscoverSearch) {
   return (
     <div className="discover-screen">
       {/* The shell's header line, empty here as in the reference. */}
-      <div className="discover-header" aria-hidden="true" />
+      <div className="page-header-line" aria-hidden="true" />
       <div className="discover-scroll">
         <section className="discover-page" aria-labelledby="discover-title">
           <header className="discover-page-head">

@@ -29,13 +29,6 @@
   min-height: 0;
   min-width: 0;
 }
-/* The look of the conversation header line, empty as in the reference. */
-.discover-header {
-  flex-shrink: 0;
-  height: var(--lr-header-height);
-  border-bottom: 1px solid var(--lr-border);
-  background: var(--lr-bg);
-}
 .discover-scroll {
   flex: 1;
   min-height: 0;
@@ -163,9 +156,6 @@
 
 /* Phones have the top bar with the drawer button instead. */
 @media (max-width: 800px) {
-  .discover-header {
-    display: none;
-  }
   .discover-page {
     padding: 20px 16px 32px;
   }

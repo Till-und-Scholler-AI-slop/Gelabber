@@ -79,6 +79,7 @@ crate::strings! {
     composer_attach_file = "Datei anhängen" | "Attach file";
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
     composer_send_gif = "GIF senden" | "Send GIF";
+    composer_gifs_off = "GIFs sind auf dieser Instanz ausgeschaltet." | "GIFs are switched off on this instance.";
     composer_send = "Senden" | "Send";
     composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
 
@@ -92,10 +93,18 @@ crate::strings! {
     send_upload_failed = "Dateiübertragung fehlgeschlagen." | "File upload failed.";
     send_bind_failed = "Nachricht speichern fehlgeschlagen." | "Saving the message failed.";
     send_gif_gone = "Dieses GIF ist nicht mehr verfügbar." | "This GIF is no longer available.";
-    send_gif_off = "GIFs sind auf diesem Server ausgeschaltet." | "GIFs are turned off on this server.";
     send_gif_rate_limited = "Zu viele GIFs. Warte einen Moment." | "Too many GIFs. Wait a moment.";
     send_rate_limited = "Zu viele Nachrichten. Warte einen Moment." | "Too many messages. Wait a moment.";
     send_forbidden = "Du darfst hier keine Nachrichten senden." | "You can't send messages here.";
+    send_gone = "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
+        | "This channel or conversation no longer exists, or you no longer have access to it.";
+    send_too_long = "Die Nachricht ist zu lang." | "The message is too long.";
+    /// The hourly upload limit without a wait (`send.uploadRateLimited`).
+    send_upload_rate_limited = "Upload-Limit erreicht. Versuch es später noch mal."
+        | "Upload limit reached. Try again later.";
+    /// A dropped or chosen folder (`composer.folder`).
+    composer_folder = "Ordner können nicht angehängt werden. Häng die Dateien darin an."
+        | "Folders can't be attached. Attach the files inside.";
     upload_timed_out = "Der Upload hat zu lange gedauert und wurde abgebrochen."
         | "The upload took too long and was cancelled.";
     upload_aborted = "Der Upload wurde abgebrochen." | "The upload was cancelled.";
@@ -124,8 +133,8 @@ crate::strings! {
     alt_save_failed = "Alt-Text nicht gespeichert." | "Alt text not saved.";
     composer_filter_pictures = "Bilder" | "Pictures";
     composer_filter_all = "Alle Dateien" | "All files";
-    /// The desktop app decodes pictures itself and leaves out huge ones.
-    attachment_image_too_large = "Bild ist zu groß zum Anzeigen." | "The image is too large to show.";
+    /// An animation too large to play, shown as its first frame.
+    attachment_animation_too_large = "Animation zu groß" | "Animation too large";
 
     // Link previews.
     preview_enlarge = "Bild vergrößern" | "Enlarge image";
@@ -247,6 +256,15 @@ pub fn pane_new_messages(count: u64, n: &str) -> String {
     }
 }
 
+/// `send.reference`: a server fault's reference after the stage's text
+/// (GEL-216).
+pub fn send_reference(reference: &str) -> String {
+    match get() {
+        Locale::De => format!("Referenz: {reference}"),
+        Locale::En => format!("Reference: {reference}"),
+    }
+}
+
 /// A refused send with the wait the server named (`send.gifRateLimitedWait`,
 /// `send.rateLimitedWait`).
 pub fn send_rate_limited_wait(gif: bool, seconds: u64) -> String {
@@ -272,6 +290,24 @@ pub fn send_rate_limited_wait(gif: bool, seconds: u64) -> String {
             format!("Too many messages. Try again in {n} second."),
             format!("Too many messages. Try again in {n} seconds."),
         ),
+    }
+}
+
+/// The hourly upload limit with the local clock time from which it lets
+/// uploads through again (`send.uploadRateLimitedWait`).
+pub fn send_upload_rate_limited_wait(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Upload-Limit erreicht. Versuch es um {time} noch mal."),
+        Locale::En => format!("Upload limit reached. Try again at {time}."),
+    }
+}
+
+/// The daily upload limit with the local clock time of the next UTC
+/// midnight, when it resets (`send.quotaExceededAt`).
+pub fn send_quota_exceeded_at(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Tageslimit für Uploads erreicht. Es wird um {time} zurückgesetzt."),
+        Locale::En => format!("Daily upload limit reached. It resets at {time}."),
     }
 }
 
@@ -410,6 +446,14 @@ pub fn composer_chars_over(count: u64) -> String {
     }
 }
 
+/// A file of no bytes, left out before any upload (`composer.empty`).
+pub fn composer_empty(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} ist leer."),
+        Locale::En => format!("{name} is empty."),
+    }
+}
+
 /// Files left out, with the reason.
 pub fn composer_not_attached(names: &str, reason: &str) -> String {
     match get() {
@@ -447,6 +491,19 @@ pub fn attachment_more(count: usize) -> String {
     match get() {
         Locale::De => format!("{count} weitere Bilder"),
         Locale::En => format!("{count} more pictures"),
+    }
+}
+
+/// The desktop app decodes pictures itself and leaves out those over
+/// `megapixels`.
+pub fn attachment_image_too_large(megapixels: u64) -> String {
+    match get() {
+        Locale::De => format!(
+            "Bilder über {megapixels} Megapixel können hier nicht angezeigt werden. Lade es herunter, um es anzusehen."
+        ),
+        Locale::En => format!(
+            "Pictures over {megapixels} megapixels can't be shown here. Download it to view."
+        ),
     }
 }
 

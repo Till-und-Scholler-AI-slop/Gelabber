@@ -36,6 +36,10 @@
   border-radius: var(--lr-radius-full);
   background: var(--lr-warning);
 }
+/* A sentence, not a status word: it wraps rather than overflow. */
+.gel-connection__pill--limited {
+  white-space: normal;
+}
 .gel-connection__pill--restored {
   color: var(--lr-online-text);
 }

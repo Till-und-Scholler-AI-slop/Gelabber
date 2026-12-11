@@ -163,6 +163,7 @@ export async function coreScenarios(h, f) {
     async () => {
       await navigate(f.owner, f.textPath, f.base);
       await f.member.page
+        .getByRole("navigation", { name: "Server", exact: true })
         .getByRole("link", { name: "Direktnachrichten", exact: true })
         .click();
       await f.member.page
@@ -211,6 +212,7 @@ export async function coreScenarios(h, f) {
       // In the app, so the member's gateway socket stays the one it has:
       // a new page would start a socket of its own after the request.
       await f.member.page
+        .getByRole("navigation", { name: "Server", exact: true })
         .getByRole("link", { name: "Direktnachrichten", exact: true })
         .click();
       await f.member.page.getByRole("link", { name: /^Anfragen/ }).click();
@@ -408,6 +410,15 @@ export async function coreScenarios(h, f) {
           { index: i, status: response.status },
         );
       }
+      // The pane takes where "Neu" goes from the unread snapshot it has when
+      // it opens, and the client asks for one only 750 ms after the latest
+      // event (readState.ts). Clicked before that, the channel counts as read
+      // and opens at its end (GEL-552). Its row says "ungelesen" once the
+      // snapshot counts the messages.
+      await f.watcher.page
+        .locator(`.channel-sidebar a[href="${path}"]`)
+        .and(f.watcher.page.getByRole("link", { name: /ungelesen/i }))
+        .waitFor();
       const pane = f.watcher.page.getByRole("log", { name: "Nachrichten" });
       const olderRequests = [];
       const onResponse = (response) => {

@@ -1,5 +1,5 @@
 // `/d/friends` (#563): the friend list (all · pending), adding a friend by
-// code, and the signed-in user's own code.
+// code, and the signed-in user's own code. The tab comes from the address.
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -9,6 +9,7 @@ import { ApiError } from "../api/client.ts";
 import { fieldMessages } from "../auth/rules.ts";
 import { stampHolds, takeStamp, useUserId } from "../auth/scope.ts";
 import { confirmAction } from "../components/confirm.ts";
+import { PlusIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { notify } from "../components/toasts.ts";
@@ -30,26 +31,31 @@ import {
   useWithdrawFriend,
 } from "./queries.ts";
 import type { Friend, FriendRequest } from "./types.ts";
+import type { FriendsTab } from "./search.ts";
 import "./friends.css";
 
-type Tab = "all" | "pending" | "add";
-
-export function FriendsPage() {
+export function FriendsPage({ tab = "all" }: { tab?: FriendsTab }) {
   const t = useT(friendsCatalog);
+  const navigate = useNavigate();
   const { data, isPending, isError, isFetching, refetch } = useFriends({
     live: true,
   });
   const pendingCount = data ? data.incoming.length : 0;
-  const [tab, setTab] = useState<Tab>("all");
+  const show = (next: FriendsTab) =>
+    void navigate({
+      to: "/d/friends",
+      search: next === "all" ? {} : { tab: next },
+      replace: true,
+    });
 
   return (
     <div className="friends-page">
       <header className="friends-page__header">
         <h1>{t("page.title")}</h1>
-        <ChipGroup<Tab>
+        <ChipGroup<FriendsTab>
           label={t("tabs.label")}
           value={tab}
-          onChange={setTab}
+          onChange={show}
           options={[
             { value: "all", label: t("tab.all") },
             {
@@ -78,7 +84,7 @@ export function FriendsPage() {
             onRetry={() => void refetch()}
           />
         ) : tab === "all" ? (
-          <FriendRows friends={data.friends} />
+          <FriendRows friends={data.friends} onAdd={() => show("add")} />
         ) : (
           <PendingRows incoming={data.incoming} outgoing={data.outgoing} />
         )}
@@ -87,10 +93,23 @@ export function FriendsPage() {
   );
 }
 
-function FriendRows({ friends }: { friends: Friend[] }) {
+function FriendRows({
+  friends,
+  onAdd,
+}: {
+  friends: Friend[];
+  onAdd: () => void;
+}) {
   const t = useT(friendsCatalog);
   if (friends.length === 0)
-    return <p className="friends-empty">{t("list.empty")}</p>;
+    return (
+      <div className="friends-empty">
+        <p>{t("list.empty")}</p>
+        <Button icon={<PlusIcon size={16} />} onClick={onAdd}>
+          {t("add.open")}
+        </Button>
+      </div>
+    );
   return (
     <ul className="friend-list" aria-label={t("tab.all")}>
       {friends.map((friend) => (
@@ -245,12 +264,15 @@ function PendingRows({
   );
 }
 
+/** The field "Hinzufügen" shows its errors at. */
+const CODE_FIELD = ["code"] as const;
+
 function AddFriend() {
   const t = useT(friendsCatalog);
   const id = useId();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const send = useSendFriendRequest();
+  const send = useSendFriendRequest(CODE_FIELD);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!code.trim()) return;

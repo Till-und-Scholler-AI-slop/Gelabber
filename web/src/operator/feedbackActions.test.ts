@@ -184,14 +184,14 @@ describe("technical details", () => {
         os: "windows",
         app_version: "0.10.0",
         locale: "en",
-        page: "/settings/darstellung",
+        page: "/settings/appearance",
       }),
     ).toEqual([
       ["App", "Desktop-App"],
       ["System", "Windows"],
       ["Version", "0.10.0"],
       ["Sprache", "English"],
-      ["Seite", "/settings/darstellung"],
+      ["Seite", "/settings/appearance"],
     ]);
     expect(
       rows({

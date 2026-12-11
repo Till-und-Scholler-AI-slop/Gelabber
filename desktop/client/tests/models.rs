@@ -241,20 +241,8 @@ fn an_invite_names_its_creator() {
     row["creator_name"] = "Jonas".into();
     row["creator_avatar_url"] = "/a.png".into();
     let invite: Invite = serde_json::from_value(row).unwrap();
-    assert_eq!(invite.creator_name.as_deref(), Some("Jonas"));
+    assert_eq!(invite.creator_name, "Jonas");
     assert_eq!(invite.creator_avatar_url.as_deref(), Some("/a.png"));
-}
-
-/// A v0.15 server sends no creator: the row still reads, without one,
-/// instead of being dropped from the list. remove in v0.17
-#[test]
-fn an_invite_of_a_v0_15_server_still_reads() {
-    let row = fixture("invite");
-    assert!(row.get("creator_name").is_none());
-    let Lenient(rows) =
-        serde_json::from_value::<Lenient<Invite>>(serde_json::json!([row])).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].creator_name, None);
 }
 
 /// Previews say what their link answered with (GEL-159). A server before
@@ -1026,7 +1014,7 @@ fn feedback_entries_status_and_bodies() {
         os: DeviceOs::Windows,
         app_version: "0.10.0".into(),
         locale: "en".into(),
-        page: "/settings/darstellung".into(),
+        page: "/settings/appearance".into(),
     };
     let with_image = NewFeedback {
         kind: FeedbackKind::Idea,
@@ -1039,7 +1027,7 @@ fn feedback_entries_status_and_bodies() {
         json!({"kind": "idea", "text": "Mehr Themes",
             "image": "00000000-0000-0000-0000-000000000005",
             "context": {"client": "desktop", "os": "windows", "app_version": "0.10.0",
-                "locale": "en", "page": "/settings/darstellung"}})
+                "locale": "en", "page": "/settings/appearance"}})
     );
     let without = NewFeedback {
         kind: FeedbackKind::Praise,
@@ -1057,12 +1045,12 @@ fn feedback_entries_status_and_bodies() {
 #[test]
 fn the_feedback_context_of_this_app() {
     let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-    let context = FeedbackContext::desktop("/betrieb/feedback?entry=1#x");
+    let context = FeedbackContext::desktop("/operator/feedback?entry=1#x");
     assert_eq!(context.client, FeedbackClient::Desktop);
     assert_eq!(context.os, DeviceOs::THIS_BUILD);
     assert_eq!(context.app_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(context.locale, "en");
-    assert_eq!(context.page, "/betrieb/feedback");
+    assert_eq!(context.page, "/operator/feedback");
     let expected = if cfg!(target_os = "windows") {
         "(windows)"
     } else if cfg!(target_os = "macos") {

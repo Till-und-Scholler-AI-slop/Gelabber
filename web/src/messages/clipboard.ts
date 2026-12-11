@@ -6,10 +6,17 @@
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 
+type TransferItem = {
+  kind: string;
+  getAsFile(): File | null;
+  /** A drop's entry, which says whether it is a folder. */
+  webkitGetAsEntry?(): { isDirectory: boolean } | null;
+};
+
 type ClipboardFiles = {
   getData?(format: string): string;
   files?: ArrayLike<File> | null;
-  items?: ArrayLike<{ kind: string; getAsFile(): File | null }> | null;
+  items?: ArrayLike<TransferItem> | null;
 };
 
 const EXT: Record<string, string> = {
@@ -34,12 +41,32 @@ export function pastedFiles(
   return files.map((file) => named(file, now));
 }
 
-/** The dropped files; a drag of text or links carries none. */
+/** The dropped files, and how many folders came with them. A drag of text
+ *  or links carries neither. A folder arrives as a file with no type and
+ *  no readable bytes; only its item's entry tells it apart (GEL-227). */
 export function droppedFiles(
   data: ClipboardFiles | null | undefined,
   now = new Date(),
-): File[] {
-  return Array.from(data?.files ?? []).map((file) => named(file, now));
+): { files: File[]; folders: number } {
+  const items = Array.from(data?.items ?? []).filter(
+    (item) => item.kind === "file",
+  );
+  if (items.length === 0)
+    return {
+      files: Array.from(data?.files ?? []).map((file) => named(file, now)),
+      folders: 0,
+    };
+  const files: File[] = [];
+  let folders = 0;
+  for (const item of items) {
+    if (item.webkitGetAsEntry?.()?.isDirectory) {
+      folders += 1;
+      continue;
+    }
+    const file = item.getAsFile();
+    if (file) files.push(named(file, now));
+  }
+  return { files, folders };
 }
 
 /** Whether a drag carries files, readable before the drop. */

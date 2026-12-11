@@ -421,6 +421,30 @@ pub fn apply(ctx: &Context, prefs: &Prefs) {
 mod tests {
     use super::*;
 
+    /// The text sizes say how large they are (GEL-257); what is stored
+    /// stays the web's `compact`, `standard` and `large`.
+    #[test]
+    fn the_text_sizes_describe_their_size() {
+        use gelabber_i18n::{Locale, on_this_thread};
+        for (locale, labels) in [
+            (
+                Locale::De,
+                ["Normal (100 %)", "Größer (112,5 %)", "Groß (125 %)"],
+            ),
+            (
+                Locale::En,
+                ["Normal (100%)", "Larger (112.5%)", "Large (125%)"],
+            ),
+        ] {
+            let _locale = on_this_thread(locale);
+            assert_eq!(UiScale::ALL.map(UiScale::label), labels);
+        }
+        assert_eq!(
+            UiScale::ALL.map(UiScale::key),
+            ["compact", "standard", "large"]
+        );
+    }
+
     #[test]
     fn round_trip_keeps_values_and_fills_defaults() {
         let p = Prefs {

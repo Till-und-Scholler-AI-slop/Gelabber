@@ -35,7 +35,9 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  angefordert. Hier kannst du es festlegen:\n\n\
                  {base}/reset-password#token={token}\n\n\
                  Der Link gilt eine Stunde und nur einmal. Danach bist du auf \
-                 allen Geräten abgemeldet.\n\n\
+                 allen Geräten abgemeldet. Eine Anmeldung über einen Anbieter wie \
+                 Google bleibt nur, wenn sie zu deiner bestätigten E-Mail-Adresse \
+                 gehört.\n\n\
                  Hast du nichts angefordert? Dann ignoriere diese Mail; dein \
                  Passwort bleibt, wie es ist.\n"
             ),
@@ -69,7 +71,7 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                 "Hallo,\n\n\
                  du kannst dich auf {instance} jetzt auch über {provider_name} bei \
                  deinem Gelabber-Konto anmelden.\n\n\
-                 Anmeldung verwalten: {base}/settings/konto\n\n\
+                 Anmeldung verwalten: {base}/settings/security\n\n\
                  Warst du das nicht? Dann melde dich an, trenne {provider_name} unter \
                  Einstellungen → Sicherheit und ändere dein Passwort.\n"
             ),
@@ -117,7 +119,8 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  {instance}. You can set it here:\n\n\
                  {base}/reset-password#token={token}\n\n\
                  The link is valid for one hour and works once. Afterwards you are \
-                 signed out on all devices.\n\n\
+                 signed out on all devices. A sign-in through a provider such as \
+                 Google stays only if it belongs to your confirmed email address.\n\n\
                  Didn't ask for this? Then ignore this email; your password stays \
                  as it is.\n"
             ),
@@ -151,7 +154,7 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                 "Hi,\n\n\
                  You can now also sign in to your Gelabber account on {instance} \
                  with {provider_name}.\n\n\
-                 Manage sign-in: {base}/settings/konto\n\n\
+                 Manage sign-in: {base}/settings/security\n\n\
                  Wasn't you? Then sign in, disconnect {provider_name} under \
                  Settings → Security and change your password.\n"
             ),
@@ -209,7 +212,7 @@ mod tests {
                 reply: false,
                 sender: "Tom (tom@example.org)".into(),
                 excerpt: "Es hakt".into(),
-                link: format!("{BASE}/betrieb/feedback?entry=abc"),
+                link: format!("{BASE}/operator/feedback?entry=abc"),
             },
             Mail::FeedbackAnswered,
             Mail::FeedbackReply {

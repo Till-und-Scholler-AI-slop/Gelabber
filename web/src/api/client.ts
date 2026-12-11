@@ -25,7 +25,10 @@ export type FieldCode =
   | "self"
   | "request_link"
   | "request_mention"
-  | "request_text_only";
+  | "request_text_only"
+  | "limit"
+  /** A friend code no account has (GEL-265). */
+  | "unknown";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 
@@ -106,6 +109,15 @@ export class ApiError extends Error {
     this.fields = fields;
     this.retryAfter = retryAfter;
     this.body = body;
+  }
+
+  /** The failed request's id (`request_id`), by which the server's log
+   * finds it: on a server fault (5xx) only (GEL-216). */
+  get reference(): string | null {
+    const id = this.body.request_id;
+    return this.status >= 500 && typeof id === "string" && id !== ""
+      ? id
+      : null;
   }
 }
 

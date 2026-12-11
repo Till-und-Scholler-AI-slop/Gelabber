@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::{fail, focus_invalid, form_error, layout, oidc, result_lines, submit_after};
 use crate::app::AppCtx;
-use crate::rules::{Failure, FormErrors, NAME_MAX, error_message, field_message, validate_name};
+use crate::rules::{Failure, FormErrors, NAME_MAX, failure_message, field_message, validate_name};
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::{Theme, space};
@@ -103,7 +103,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             layout::frame(ui, app, "sign-in-name-error", |ui, _app| {
                 layout::heading(ui, auth::sign_in_name_title());
                 ui.add_space(space::S5);
-                retry = crate::widgets::load_error(ui, error_message(&failure.code), reloading);
+                let message = failure_message(&failure, chrono::Utc::now());
+                retry = crate::widgets::load_error(ui, &message, reloading);
             });
             if retry && !reloading {
                 s.load = load(app, &token);
@@ -140,7 +141,7 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
 
         ui.add_space(space::S6);
         let name = TextField::new("name", &mut s.name)
-            .label(auth::sign_in_name_name_label())
+            .label(auth::field_label_name())
             .autofocus(true)
             .char_limit(NAME_MAX)
             .error(s.errors.field("name"))

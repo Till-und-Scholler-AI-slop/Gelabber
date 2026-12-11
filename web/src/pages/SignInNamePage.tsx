@@ -7,6 +7,7 @@ import { useLinkToken } from "../auth/mail.ts";
 import { completeNameStep, isDeadToken } from "../auth/nameStep.ts";
 import {
   NAME_MAX,
+  apiErrorMessage,
   errorMessage,
   fieldMessage,
   validateName,
@@ -47,11 +48,11 @@ export function SignInNamePage() {
         <SignInNameHeading />
         <div className="auth-result">
           <LoadError
-            message={errorMessage(
+            message={
               pending.error instanceof ApiError
-                ? pending.error.code
-                : "internal",
-            )}
+                ? apiErrorMessage(pending.error)
+                : errorMessage("internal")
+            }
             pending={pending.isFetching}
             onRetry={() => void pending.refetch()}
           />
@@ -113,7 +114,7 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
       <form ref={form} onSubmit={onSubmit} noValidate className="auth-form">
         <Field
           id="name"
-          label={t("signInName.nameLabel")}
+          label={t("fieldLabel.name")}
           type="text"
           autoComplete="nickname"
           autoFocus
@@ -126,7 +127,7 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
           error={errors.fields.name}
           hint={t("register.nameHint")}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <SubmitButton
           size="lg"
           pending={mutation.isPending}

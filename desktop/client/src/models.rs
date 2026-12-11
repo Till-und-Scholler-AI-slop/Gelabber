@@ -651,12 +651,8 @@ pub struct Invite {
     pub expires_at: Option<Timestamp>,
     pub max_uses: Option<i32>,
     pub uses: i32,
-    /// Who made the link. A v0.15 server does not send it: `None` then,
-    /// and encoding leaves both fields out as that server did.
-    /// remove in v0.17 (the field becomes `String`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub creator_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Who made the link.
+    pub creator_name: String,
     pub creator_avatar_url: Option<String>,
 }
 
@@ -742,6 +738,10 @@ pub struct DirectMessage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
 }
+
+/// How many messages a request may carry until it is accepted: the API's
+/// `MAX_MESSAGES` (backend/api/src/dms/request.rs).
+pub const REQUEST_MESSAGE_LIMIT: i64 = 3;
 
 /// A pending message request. `incoming`: the peer started it and waits
 /// for an answer. Otherwise the user sent it and may write `remaining`
@@ -1583,6 +1583,16 @@ impl ExportStatus {
             Some(ExportState::Pending | ExportState::Running)
         )
     }
+}
+
+/// `GET /api/me/upload-quota` (GEL-227): the bytes uploaded on this UTC
+/// day (reserved and stored, deleted files included), the daily limit
+/// (`None`: no limit) and the next UTC midnight, when it starts again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UploadQuota {
+    pub used: u64,
+    pub limit: Option<u64>,
+    pub resets_at: Timestamp,
 }
 
 /// How often the page reads a building export again (web `EXPORT_POLL_MS`).

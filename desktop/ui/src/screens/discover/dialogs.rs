@@ -225,7 +225,11 @@ fn buttons(ui: &mut Ui, submit: &str, sending: &str, pending: bool, cooldown: u6
 fn form_error(ui: &mut Ui, errors: &FormErrors) {
     if let Some(message) = &errors.form {
         let theme = Theme::of(ui.ctx());
-        ui.add(FormError::new(message).on(theme.c.elevated));
+        ui.add(
+            FormError::new(message)
+                .on(theme.c.elevated)
+                .reference(errors.reference.as_deref()),
+        );
     }
 }
 

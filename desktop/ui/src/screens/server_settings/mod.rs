@@ -22,7 +22,7 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::images::ImageState;
 use crate::initials::{tile_initials, tile_tone};
-use crate::rules::{Failure, FormErrors, error_message, field_message};
+use crate::rules::{Failure, FormErrors, failure_message, field_message};
 use crate::screens::auth::form_error;
 use crate::screens::settings::close;
 use crate::screens::settings::controls::{self, Confirm, Picked, Status};
@@ -99,18 +99,20 @@ const SECTIONS: [(&str, Text); 7] = [
 /// who sees which (web pages/serverSettingsSections.ts
 /// `serverSettingsSections`; later packages add their line here).
 /// `manage_server` edits the server; `moderate_members` kicks, bans and so
-/// sees the ban list; everyone sees the members and can leave. While the
-/// directory is on, the owner (the listing) and `moderate_members` (the
-/// join requests) see Verzeichnis, after Einladungen. The owner holds
-/// every right, as the web's `can`.
-fn sections(server: &Server, directory: bool) -> Vec<&'static str> {
+/// sees the ban list; everyone sees the members and can leave. The owner
+/// (the listing) and `moderate_members` (the join requests) see
+/// Verzeichnis, after Einladungen, once the instance answered whether it
+/// runs a directory: switched off, the section only says so (GEL-219).
+/// `directory` is that answer. The owner holds every right, as the web's
+/// `can`.
+fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
     let mut out = Vec::new();
     if manage {
         out.extend(["allgemein", "rollen", "einladungen"]);
     }
-    if directory && moderate {
+    if directory.is_some() && moderate {
         out.push("verzeichnis");
     }
     out.push("mitglieder");
@@ -293,10 +295,11 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let manage = detail.server.can(Permission::ManageServer);
     let moderate = detail.server.can(Permission::ModerateMembers);
     let owner = detail.server.role == Role::Owner;
-    let directory_on = crate::screens::discover::enabled(&ctx, app) == Some(true);
-    let shown = sections(&detail.server, directory_on);
+    let directory = crate::screens::discover::answered(&ctx, app);
+    let directory_on = directory == Some(true);
+    let shown = sections(&detail.server, directory);
     let shows = |id: &str| shown.contains(&id);
-    let languages = if shows("verzeichnis") {
+    let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
     } else {
         Vec::new()
@@ -315,7 +318,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         app,
         &mut s.directory,
         &detail,
-        shows("verzeichnis"),
+        directory_on && shows("verzeichnis"),
         owner,
     );
     let requests = s.directory.pending();
@@ -408,7 +411,15 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 controls::paragraph(col, title, text::TITLE, c.text, w);
                 if let Some(h) = hint {
                     col.add_space(4.0);
-                    controls::paragraph(col, h, text::BODY, c.muted, w);
+                    let rect = controls::paragraph(col, h, text::BODY, c.muted, w);
+                    // Read out, as the web's `<p>`: a section can be only
+                    // its hint (Verzeichnis switched off, GEL-219).
+                    let read = col.interact(
+                        rect,
+                        Id::unique(("server-settings-hint", id)),
+                        Sense::hover(),
+                    );
+                    crate::widgets::announce(&read, egui::Role::Label, h);
                 }
                 col.add_space(14.0);
             };
@@ -442,7 +453,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             );
             invites(&mut col, app, st, &detail);
         }
-        if shows("verzeichnis") {
+        if shows("verzeichnis") && directory_on {
             section(
                 &mut col,
                 "verzeichnis",
@@ -451,6 +462,15 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 st,
             );
             directory::section(&mut col, app, &mut st.directory, &detail, &languages, owner);
+        } else if shows("verzeichnis") {
+            // Switched off by the operator: only a note (GEL-219).
+            section(
+                &mut col,
+                "verzeichnis",
+                texts::section_directory(),
+                Some(texts::directory_off()),
+                st,
+            );
         }
         let title = texts::members_title(detail.members.len());
         let hint = manage.then(texts::members_hint);
@@ -680,9 +700,10 @@ fn poll_loads(
                 app.client.refresh_server(id);
                 app.client.refresh_servers();
             }
-            Err(e) => s
-                .icon_status
-                .error(ui, error_message(Failure::from_api(&e).code.as_str())),
+            Err(e) => s.icon_status.error(
+                ui,
+                failure_message(&Failure::from_api(&e), chrono::Utc::now()),
+            ),
         }
     }
     let key = format!("server_update:{id}");
@@ -1027,14 +1048,10 @@ fn expiry(at: Option<&chrono::DateTime<chrono::Utc>>, now_ms: f64) -> String {
 }
 
 /// The row's second line: "Jonas · erstellt am 01.12.2026 · 2/∞ benutzt ·
-/// läuft nie ab"; without a creator (a v0.15 server; remove in v0.17) only
-/// [`invite_line`].
+/// läuft nie ab".
 fn invite_hint(invite: &Invite, now_ms: f64) -> String {
     use chrono::{Datelike, Timelike};
     let line = invite_line(invite, now_ms);
-    let Some(name) = &invite.creator_name else {
-        return line;
-    };
     let local = invite.created_at.with_timezone(&chrono::Local);
     let date = gelabber_i18n::intl::format_date(
         &gelabber_i18n::intl::DateTime {
@@ -1047,7 +1064,10 @@ fn invite_hint(invite: &Invite, now_ms: f64) -> String {
         },
         gelabber_i18n::intl::DateStyle::Medium,
     );
-    format!("{} · {line}", texts::invites_created_by(name, &date))
+    format!(
+        "{} · {line}",
+        texts::invites_created_by(&invite.creator_name, &date)
+    )
 }
 
 /// "3/∞ benutzt · läuft in 6 Tagen ab" (servers/inviteText.ts `inviteLine`).
@@ -1103,17 +1123,13 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                     },
                     code_style,
                 );
-                // The creator's avatar leads the row, as in the ban rows; a
-                // v0.15 server names none (remove in v0.17).
-                let mut left = rect.left();
-                if let Some(name) = &inv.creator_name {
-                    let av =
-                        Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
-                    Avatar::new(name)
-                        .image(inv.creator_avatar_url.as_deref(), app.images)
-                        .paint(ui, av);
-                    left = av.right() + 12.0;
-                }
+                // The creator's avatar leads the row, as in the ban rows.
+                let av =
+                    Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
+                Avatar::new(&inv.creator_name)
+                    .image(inv.creator_avatar_url.as_deref(), app.images)
+                    .paint(ui, av);
+                let left = av.right() + 12.0;
                 // Actions right: Kopieren, Widerrufen.
                 let revoke_w =
                     Block::single(ui, texts::invites_revoke(), text::UI, c.text).width() + 26.0;
@@ -1480,12 +1496,12 @@ mod tests {
     use crate::app::testkit::{click, click_node, click_now, click_role, id_of};
 
     /// An invite row's second line (ServerSettingsPage.tsx `InviteRow`).
-    fn jonas_link(creator: Option<&str>) -> Invite {
+    fn jonas_link() -> Invite {
         serde_json::from_value(serde_json::json!({
             "code": "abcdefghjkmn", "server_id": Uuid::nil(), "created_by": Uuid::nil(),
             "created_at": "2026-12-01T12:00:00Z", "expires_at": null,
             "max_uses": null, "uses": 2,
-            "creator_name": creator, "creator_avatar_url": null
+            "creator_name": "Jonas", "creator_avatar_url": null
         }))
         .expect("invite")
     }
@@ -1494,23 +1510,13 @@ mod tests {
     fn invite_rows_name_creator_and_date() {
         let now = 1_000_000_000_000.0;
         assert_eq!(
-            invite_hint(&jonas_link(Some("Jonas")), now),
+            invite_hint(&jonas_link(), now),
             "Jonas · erstellt am 01.12.2026 · 2/∞ benutzt · läuft nie ab"
         );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
-            invite_hint(&jonas_link(Some("Jonas")), now),
+            invite_hint(&jonas_link(), now),
             "Jonas · created on 1 Dec 2026 · 2/∞ used · never expires"
-        );
-    }
-
-    /// A v0.15 server names no creator: the row keeps its line. remove in
-    /// v0.17
-    #[test]
-    fn an_invite_without_a_creator_keeps_its_line() {
-        assert_eq!(
-            invite_hint(&jonas_link(None), 1_000_000_000_000.0),
-            "2/∞ benutzt · läuft nie ab"
         );
     }
 
@@ -2161,7 +2167,7 @@ mod tests {
         };
         let member = |perms: &[&str]| server("member", perms);
         assert_eq!(
-            sections(&member(&["manage_server", "moderate_members"]), false),
+            sections(&member(&["manage_server", "moderate_members"]), None),
             [
                 "allgemein",
                 "rollen",
@@ -2172,7 +2178,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&["manage_server", "moderate_members"]), true),
+            sections(&member(&["manage_server", "moderate_members"]), Some(true)),
             [
                 "allgemein",
                 "rollen",
@@ -2184,7 +2190,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&["manage_server"]), true),
+            sections(&member(&["manage_server"]), Some(true)),
             [
                 "allgemein",
                 "rollen",
@@ -2194,18 +2200,30 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&["moderate_members"]), true),
+            sections(&member(&["moderate_members"]), Some(true)),
             ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
         );
         assert_eq!(
-            sections(&member(&["moderate_members"]), false),
+            sections(&member(&["moderate_members"]), None),
             ["mitglieder", "sperren", "gefahrenzone"]
         );
-        assert_eq!(sections(&member(&[]), true), ["mitglieder", "gefahrenzone"]);
+        // Switched off, it stays to say so (GEL-219); unknown, it waits.
+        assert_eq!(
+            sections(&member(&["moderate_members"]), Some(false)),
+            ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
+        );
+        assert_eq!(
+            sections(&member(&[]), Some(false)),
+            ["mitglieder", "gefahrenzone"]
+        );
+        assert_eq!(
+            sections(&member(&[]), Some(true)),
+            ["mitglieder", "gefahrenzone"]
+        );
         // The owner holds every right, as the web's `can`, even before the
         // list says so.
         assert_eq!(
-            sections(&server("owner", &[]), true),
+            sections(&server("owner", &[]), Some(true)),
             ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
         );
     }

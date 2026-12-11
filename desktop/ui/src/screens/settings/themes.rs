@@ -47,10 +47,19 @@ fn def(id: &str, name: &str, mode: Mode, style: Style, c: [u32; 8]) -> Definitio
     }
 }
 
-/// `BUILTIN_THEMES`, contrast already fixed (computed once).
+/// `BUILTIN_THEMES`, contrast already fixed (computed once); the
+/// Gelabber presets named in the current interface language.
 pub fn presets() -> Vec<Definition> {
     static PRESETS: std::sync::OnceLock<Vec<Definition>> = std::sync::OnceLock::new();
-    PRESETS.get_or_init(build_presets).clone()
+    let mut all = PRESETS.get_or_init(build_presets).clone();
+    for d in &mut all {
+        match d.id.as_str() {
+            "dark" => d.name = texts::preset_dark().into(),
+            "light" => d.name = texts::preset_light().into(),
+            _ => {}
+        }
+    }
+    all
 }
 
 fn build_presets() -> Vec<Definition> {
@@ -342,7 +351,7 @@ pub fn theme_name(doc: &ThemeDocument, id: &str) -> String {
                 .find(|t| t.id == id)
                 .map(|t| t.name.clone())
         })
-        .unwrap_or_else(|| "Gelabber Dunkel".into()) // i18n-ok
+        .unwrap_or_else(|| texts::preset_dark().into())
 }
 
 // ------------------------------------------------------------------ sync
@@ -1050,7 +1059,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     controls::row(ui, 8.0, 32.0, |ui| {
         if ui
             .add(
-                Button::new(texts::action_create())
+                Button::new(texts::action_copy())
                     .small()
                     .disabled(!can_create || blocked),
             )
@@ -1490,7 +1499,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         // Under the baseline, not at the bottom of the 1.6 line box.
         link::underline(ui.painter(), foot, r.top(), r.left(), r.right(), c.muted);
         if Link::interact(ui, r, Id::unique("gelabber-omarchy"), "Omarchy").clicked() {
-            crate::platform::open_url_logged(
+            crate::platform::open_link(
+                ui.ctx(),
                 "https://github.com/omacom/omarchy/tree/quattro/themes",
             );
         }
@@ -1644,7 +1654,7 @@ fn workbench(
     controls::row(ui, 8.0, 32.0, |ui| {
         if ui
             .add(
-                Button::new(texts::action_template())
+                Button::new(texts::action_copy())
                     .small()
                     .disabled(!can_create || blocked),
             )
@@ -1943,6 +1953,80 @@ mod tests {
         assert!(apply_op(&doc, &Op::Apply("nope".into())).is_err());
     }
 
+    /// The Gelabber presets are named in the interface's language, and so
+    /// is a copy of one; the other presets keep their proper names.
+    #[test]
+    fn the_gelabber_presets_speak_the_interface_language() {
+        use gelabber_i18n::{Locale, on_this_thread};
+        let doc = ThemeDocument::default();
+        for (locale, dark, light, copy) in [
+            (
+                Locale::De,
+                "Gelabber Dunkel",
+                "Gelabber Hell",
+                "Gelabber Dunkel – Eigene",
+            ),
+            (
+                Locale::En,
+                "Gelabber Dark",
+                "Gelabber Light",
+                "Gelabber Dark – Custom",
+            ),
+        ] {
+            let _locale = on_this_thread(locale);
+            assert_eq!(preset("dark").name, dark);
+            assert_eq!(preset("light").name, light);
+            assert_eq!(theme_name(&doc, "dark"), dark);
+            assert_eq!(theme_name(&doc, "light"), light);
+            assert_eq!(theme_name(&doc, "custom-gone"), dark);
+            assert_eq!(copy_theme(&preset("dark")).name, copy);
+            assert_eq!(preset("nord").name, "Nord");
+        }
+    }
+
+    /// Both ways to copy the chosen theme, in the toolbar and under the
+    /// theme, say the same, and the copy is named in English.
+    #[test]
+    fn both_ways_to_copy_a_theme_say_the_same() {
+        use crate::app::testkit::{FakeApi, english_account, launcher, wait_for, workspace};
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-copy-label");
+        let api = FakeApi::start(true, |method, path, _| {
+            english_account(method, path).or_else(|| workspace(method, path))
+        });
+        let mut harness = launcher(&api, "/settings/themes");
+        let copies = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_role_and_label(Role::Button, "Copy as custom theme")
+                .count()
+        };
+        wait_for(&mut harness, "both buttons", |h| copies(h) == 2);
+        for old in ["+ Custom theme", "Use as template"] {
+            assert!(harness.query_by_label(old).is_none(), "{old}");
+        }
+        // The toolbar's, the first.
+        crate::app::testkit::click_node(&mut harness, "Copy as custom theme", |h| {
+            h.query_all_by_role_and_label(Role::Button, "Copy as custom theme")
+                .next()
+                .map(crate::app::testkit::id_of)
+        });
+        wait_for(&mut harness, "the draft", |h| {
+            super::super::page_state(&h.ctx)
+                .lock()
+                .themes
+                .draft
+                .is_some()
+        });
+        let draft = super::super::page_state(&harness.ctx)
+            .lock()
+            .themes
+            .draft
+            .clone()
+            .expect("draft");
+        assert_eq!(draft.name, "Gelabber Dark – Custom");
+    }
+
     /// A theme change the server refuses, then a document it cannot read
     /// (theme/account.ts): the sync box says so and offers the retry.
     #[test]
@@ -1960,7 +2044,7 @@ mod tests {
             }
             _ => None,
         });
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Hell");
         // Once the account's document is loaded (the click waits for it),
         // one click on the card applies the theme.
@@ -2037,7 +2121,7 @@ mod tests {
             }
             _ => None,
         });
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Erneut versuchen");
         up.store(true, Ordering::SeqCst);
         // While the error shows: the app's own recovery of the workspace

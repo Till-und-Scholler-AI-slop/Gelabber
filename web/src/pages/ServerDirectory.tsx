@@ -279,7 +279,7 @@ function ListingForm({
           />
         </ul>
       </div>
-      <FormError message={errors.form} />
+      <FormError message={errors.form} reference={errors.reference} />
       <div className="settings-actions">
         <SubmitButton
           pending={save.isPending}

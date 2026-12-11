@@ -183,16 +183,17 @@ depends on the install:
 
 | Install | Detected by | Notice |
 |---|---|---|
-| Windows setup | `uninstall.exe` next to the binary, and a `windows-x86_64` entry | "Gelabber x.y.z ist da. Zum Installieren startet die App neu." with "Neu starten" and "Später" |
+| Windows setup | `uninstall.exe` next to the binary, and a `windows-x86_64` entry | "Gelabber x.y.z ist da. Zum Installieren startet die App neu." with "Update installieren" and "Später" |
 | pacman package | binary under `/opt/gelabber` (PKGBUILD) | "Gelabber x.y.z ist da. Updates kommen über pacman (Paket gelabber-desktop)." with "Später" |
-| anything else (tarball) | | "Gelabber x.y.z ist da." with "Herunterladen" (that version's release page) and "Später" |
+| anything else (tarball) | | "Gelabber x.y.z ist da." with "Update herunterladen" (that version's release page) and "Später" |
 
-"Neu starten" downloads the installer the manifest names (no time limit as
+"Update installieren" downloads the installer the manifest names (no time limit as
 a whole, 30 s to connect, 60 s per read), shows "Update wird geladen … N %",
 and keeps it only when `verify` passes: minisign by `desktop/packaging/updater.pub`
 (or `GELABBER_UPDATER_PUBKEY` at build time), the trusted comment naming the
 announced version (`requireSignedVersion`). A failure stands in the notice
-and the buttons work again. Then the window closes and, after
+as a sentence (refused, too large, signature, not stored), with the status
+or error behind Details in Settings › App, and the buttons work again. Then the window closes and, after
 `run_native` returned (state written, single instance released), `main.rs`
 starts the setup with ShellExecuteW as the updater plugin does:
 `/P /UPDATE /R /ARGS <the app's arguments> /D=<its folder>`, so it installs
@@ -202,14 +203,16 @@ AppUserModelID and starts the new version with the same arguments.
 The call lock works as the Tauri app's `Media::busy` did: during a call (joining,
 connected, reconnecting, a channel held) or the microphone test, and for a
 minute after, no notice shows. An installer downloaded when a call began
-waits and installs once the lock lifts. "Später" hides the version until the
-next start.
+waits and installs once the lock lifts. "Später" hides the notice for the
+version until the next start; the update stays in reach: a dot on the
+avatar and "Update installieren (x.y.z)" or "Update herunterladen (x.y.z)"
+in the user menu, above "Instanz wechseln …" (not for pacman's update).
 
 Settings › App holds the switch for the automatic check, "Nach Updates
 suchen" and the state ("Installiert: x. Verfügbar: y."), for every install,
-with what the update found offers ("Jetzt installieren" in the Windows
-setup, "Herunterladen", or pacman's line). The setup screen shows the state
-and "Jetzt installieren" only where the app installs itself; installing
+with what the update found offers ("Update installieren" in the Windows
+setup, "Update herunterladen", or pacman's line). The setup screen shows the state
+and "Update installieren" only where the app installs itself; installing
 from there needs no server (the download runs on a thread of its own) and
 no call holds it (the way to setup left the call). There the card shows the
 install, so the notice does not.

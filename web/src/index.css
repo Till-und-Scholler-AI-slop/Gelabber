@@ -457,6 +457,21 @@ summary {
   background: var(--lr-backdrop);
 }
 
+/* The look of the conversation header line, for a page without a title
+   bar of its own (Discover, the welcome): empty as in the reference, with
+   the channel list's button on it. Phones have the top bar instead. */
+.page-header-line {
+  flex-shrink: 0;
+  height: var(--lr-header-height);
+  border-bottom: 1px solid var(--lr-border);
+  background: var(--lr-bg);
+}
+@media (max-width: 800px) {
+  .page-header-line {
+    display: none;
+  }
+}
+
 /* The channel list's fold button and the sidebars' edges (GEL-34). Wide
    screens only: phones and narrow windows keep their drawers, and touch
    screens get the button but no edge to drag. The widths come from
@@ -1358,7 +1373,16 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   font: var(--lr-type-title-sm);
   font-size: 15px;
 }
-.dm-sidebar-empty {
+.dm-sidebar-heading-link {
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--lr-radius-sm);
+}
+.dm-sidebar-heading-link:hover {
+  text-decoration: underline;
+}
+/* An empty sidebar list with the step that fills it. */
+.sidebar-empty-action {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1426,6 +1450,21 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   overflow-y: auto;
   padding: 20px 12px calc(20px + var(--lr-safe-bottom));
 }
+.dm-index-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dm-index-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+/* "Freunde" and "Anfragen" above the empty state, as in the list. */
+.dm-index > .dm-nav {
+  padding: 20px 12px 8px;
+}
 .dm-index-list-heading {
   display: flex;
   align-items: center;
@@ -1436,7 +1475,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .dm-index-list h1 {
   font: var(--lr-type-title);
 }
-.dm-index-list .dm-row {
+.dm-index .dm-row {
   height: 52px;
   font-size: 16px;
   color: var(--lr-text);
@@ -1562,7 +1601,15 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-direction: column;
   gap: 2px;
 }
-/* Presence modes (#590): a dot per mode, durations indented below. */
+/* Presence modes (#590): a dot per mode, durations indented below, under
+   a heading in the look of the sidebar's section headings (GEL-250). */
+.presence-mode__heading {
+  padding: 6px 10px 2px;
+  font: var(--lr-type-caps);
+  letter-spacing: 0.06em;
+  color: var(--lr-muted);
+  text-transform: uppercase;
+}
 .presence-mode__dot {
   position: relative;
   flex-shrink: 0;

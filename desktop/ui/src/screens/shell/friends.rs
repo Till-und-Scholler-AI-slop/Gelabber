@@ -38,6 +38,13 @@ fn tab_id() -> Id {
     Id::unique("friends-tab")
 }
 
+/// "Freund hinzufügen", "Freundescode eingeben": the friends page with
+/// "Hinzufügen" open.
+pub fn open_add(ctx: &egui::Context, nav: &mut crate::app::Nav) {
+    ctx.data_mut(|d| d.insert_temp(tab_id(), Tab::Add));
+    nav.navigate(&crate::route::Route::Friends.path());
+}
+
 /// Reads `op` again once it is older than [`REFRESH`] on this page.
 fn refresh(ui: &Ui, key: &'static str, load: impl FnOnce()) {
     let id = Id::unique(("friends-loaded", key));
@@ -71,6 +78,8 @@ pub fn friends_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             controls::column(ui, width, |ui| {
                 let pending = list.as_ref().map_or(0, |l| l.incoming.len());
                 tabs(ui, &mut tab, pending);
+                // Before the page: its buttons may open another tab.
+                ui.data_mut(|d| d.insert_temp(tab_id(), tab));
                 ui.add_space(20.0);
                 match tab {
                     Tab::Add => {
@@ -100,7 +109,6 @@ pub fn friends_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             });
         });
     });
-    ui.data_mut(|d| d.insert_temp(tab_id(), tab));
 }
 
 /// "Alle · Ausstehend (n) · Hinzufügen" (`ChipGroup`).
@@ -194,6 +202,10 @@ fn pending_op(app: &AppCtx, key: &str) -> bool {
 fn friend_rows(ui: &mut Ui, app: &mut AppCtx, list: &FriendList, width: f32) {
     if list.friends.is_empty() {
         empty(ui, t::list_empty(), width);
+        ui.add_space(12.0);
+        if ui.add(Button::new(t::add_open())).clicked() {
+            open_add(ui.ctx(), app.nav);
+        }
         return;
     }
     let opening = pending_op(app, "dm");
@@ -584,3 +596,110 @@ pub fn outgoing_note(dm: &DirectMessage) -> Option<String> {
 
 /// The incoming-request bar's height.
 pub const BAR_HEIGHT: f32 = 76.0;
+
+#[cfg(test)]
+mod tests {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::app::testkit::{
+        FakeApi, Reply, click_role, launcher, wait_for_label, wait_until_idle,
+    };
+    use crate::platform::paths::testing::TempConfig;
+
+    /// GEL-261: under "Noch keine Freunde." the button opens "Hinzufügen".
+    #[test]
+    fn an_empty_friend_list_offers_to_add_a_friend() {
+        let _config = TempConfig::new("friends-empty");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/friends") => Some(Reply::json(serde_json::json!({
+                "friends": [], "incoming": [], "outgoing": []
+            }))),
+            _ => None,
+        });
+        let mut h = launcher(&api, "/d/friends");
+        wait_until_idle(&mut h);
+        assert!(h.query_by_label("Anfrage senden").is_none(), "on Alle");
+        click_role(&mut h, Role::Button, "Freund hinzufügen");
+        wait_for_label(&mut h, "Anfrage senden");
+    }
+
+    /// "Freund hinzufügen" with `code` typed and sent; the API refuses
+    /// `POST /friends/requests` with `status` and `body`.
+    fn send_code(
+        config: &str,
+        code: &str,
+        status: u16,
+        body: serde_json::Value,
+    ) -> (TempConfig, egui_kittest::Harness<'static, crate::Launcher>) {
+        let config = TempConfig::new(config);
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("POST", "/friends/requests") => Some(Reply::status(status, body.clone())),
+            ("GET", "/friends") => Some(Reply::json(serde_json::json!({
+                "friends": [], "incoming": [], "outgoing": []
+            }))),
+            _ => None,
+        });
+        let mut h = launcher(&api, "/d/friends");
+        wait_until_idle(&mut h);
+        click_role(&mut h, Role::Button, "Freund hinzufügen");
+        wait_for_label(&mut h, "Anfrage senden");
+        let field = |h: &egui_kittest::Harness<'static, crate::Launcher>| {
+            use egui_kittest::kittest::NodeT;
+            h.query_all_by_label("Freundescode")
+                .find(|n| n.accesskit_node().role() == Role::TextInput)
+                .expect("the field")
+                .accesskit_node()
+                .id()
+        };
+        let id = field(&h);
+        h.get_by(|n| n.id() == id).focus();
+        h.step();
+        h.get_by(|n| n.id() == id).type_text(code);
+        h.run_steps(2);
+        click_role(&mut h, Role::Button, "Anfrage senden");
+        (config, h)
+    }
+
+    /// GEL-265: an unknown code is said once, at the field: no toast.
+    #[test]
+    fn an_unknown_code_is_said_at_the_field_alone() {
+        let refusal = serde_json::json!({
+            "error": "validation_failed",
+            "message": "Some fields are invalid.",
+            "fields": {"code": "unknown"}
+        });
+        let (_config, mut h) = send_code("friends-unknown-code", "ZZZZ-ZZZZ", 422, refusal);
+        // The field's description, as aria-describedby on the web.
+        crate::app::testkit::wait_for(&mut h, "the field's error", |h| {
+            use egui_kittest::kittest::NodeT;
+            h.query_all_by_label("Freundescode")
+                .filter(|n| n.accesskit_node().role() == Role::TextInput)
+                .any(|n| {
+                    n.accesskit_node().description().as_deref()
+                        == Some("Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.")
+                })
+        });
+        wait_until_idle(&mut h);
+        assert!(
+            h.query_by_label_contains("Die Anfrage wurde nicht gesendet")
+                .is_none(),
+            "no toast"
+        );
+    }
+
+    /// GEL-265: after a decline the toast says when to ask again.
+    #[test]
+    fn a_declined_request_says_when_to_ask_again() {
+        let refusal = serde_json::json!({
+            "error": "friend_request_declined",
+            "message": "You can send a new friend request later.",
+            "retry_after": 2400
+        });
+        let (_config, mut h) = send_code("friends-declined", "K7QX-M2PD", 409, refusal);
+        wait_for_label(
+            &mut h,
+            "Die Anfrage wurde nicht gesendet. Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",
+        );
+    }
+}

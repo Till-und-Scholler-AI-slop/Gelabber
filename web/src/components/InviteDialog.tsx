@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useUserId } from "../auth/scope.ts";
-import { errorMessage } from "../auth/rules.ts";
+import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { inviteUrl, listOwnInvites } from "../servers/api.ts";
@@ -221,9 +221,10 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
     return (
       <LoadError
         message={t("invite.createFailed", {
-          reason: errorMessage(
-            create.error instanceof ApiError ? create.error.code : "internal",
-          ),
+          reason:
+            create.error instanceof ApiError
+              ? apiErrorMessage(create.error)
+              : errorMessage("internal"),
         })}
         pending={create.isPending}
         onRetry={() => session.current?.request(terms, false)}

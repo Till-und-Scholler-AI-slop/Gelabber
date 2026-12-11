@@ -15,8 +15,8 @@ use super::{
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{
-    Failure, FormErrors, PASSWORD_MIN, error_message, field_message, validate_email, validate_name,
-    validate_password,
+    Failure, FormErrors, PASSWORD_MIN, failure_message, field_message, validate_email,
+    validate_name, validate_password,
 };
 use crate::task::{Pending, poll};
 use crate::theme::space;
@@ -32,10 +32,15 @@ pub struct State {
     request: Request,
     /// Set once the server mailed a confirmation link.
     mailed_to: Option<String>,
-    resend: Request,
+    /// The "Postfach prüfen" card's sign-in in flight, and what asked for it.
+    inbox: Option<(Ask, Pending<Result<Value, ApiError>>)>,
     resend_until: Option<f64>,
+    /// When the card last asked whether the address is confirmed.
+    checked_at: Option<f64>,
+    /// Whether the window had the focus in the last frame.
+    focused: Option<bool>,
     status: Option<(String, StatusTone)>,
-    /// "Über Google anmelden" and its flow through the system browser.
+    /// "Über Google registrieren" and its flow through the system browser.
     pub provider: oidc::ProviderSignIn,
     /// The "Einladungscode" field (#517), pre-filled from `?invitation=`.
     pub invitation: String,
@@ -49,6 +54,21 @@ pub struct State {
 }
 
 const ORDER: [&str; 4] = ["name", "email", "password", "invitation"];
+
+/// The window coming back to the front asks at most this often.
+pub const CHECK_EVERY_S: f64 = 10.0;
+
+/// Why the "Postfach prüfen" card signs in: each signs in once the address
+/// is confirmed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// "Link erneut senden": an unconfirmed account gets a new link.
+    Resend,
+    /// "Ich habe bestätigt".
+    Confirmed,
+    /// The window came back to the front; quiet unless it signs in.
+    Focus,
+}
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let redirect = app.nav.location().redirect();
@@ -135,7 +155,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             invitation: typed,
             ..OidcStart::new(OidcPurpose::SignIn)
         };
-        if !s.provider.show(ui, app, &mut s.errors, start) {
+        if !s.provider.show(
+            ui,
+            app,
+            &mut s.errors,
+            layout::ProviderAction::SignUp,
+            start,
+        ) {
             ui.add_space(space::S6);
         }
         let name = TextField::new("name", &mut s.name)
@@ -243,31 +269,69 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     });
 }
 
-/// `MailSent`: what happens next, a resend, and a way back to fix the
-/// address.
+/// `MailSent`: what happens next, a resend, the check whether the address
+/// is confirmed by now (the window back in front, "Ich habe bestätigt"),
+/// and a way back to fix the address.
 fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str>) {
-    if let Some(result) = poll(&mut s.resend) {
+    let now = ui.input(|i| i.time);
+    let answer = s
+        .inbox
+        .as_ref()
+        .and_then(|(ask, pending)| Some((*ask, pending.take()?)));
+    if let Some((ask, result)) = answer {
+        s.inbox = None;
         match result {
             Ok(response) => {
-                // Confirmed meanwhile on another device: signed in now.
+                // Confirmed meanwhile, here or on another device: signed in.
                 app.session.adopt(&response);
                 app.nav.replace(redirect.unwrap_or("/"));
                 return;
             }
             Err(error) => {
                 let failure = Failure::from_api(&error);
-                if failure.code == "email_unverified" {
-                    s.resend_until = Some(ui.input(|i| i.time) + RESEND_COOLDOWN_S);
-                    s.status = Some((auth::page_new_link_sent().into(), StatusTone::Success));
-                } else {
-                    s.status = Some((error_message(&failure.code).into(), StatusTone::Error));
+                let unconfirmed = failure.code == "email_unverified";
+                match ask {
+                    Ask::Resend if unconfirmed => {
+                        s.resend_until = Some(now + RESEND_COOLDOWN_S);
+                        s.status = Some((auth::page_new_link_sent().into(), StatusTone::Success));
+                    }
+                    Ask::Confirmed if unconfirmed => {
+                        s.status =
+                            Some((auth::register_not_confirmed().into(), StatusTone::Neutral));
+                    }
+                    Ask::Resend | Ask::Confirmed => {
+                        s.status = Some((
+                            failure_message(&failure, chrono::Utc::now()),
+                            StatusTone::Error,
+                        ));
+                    }
+                    Ask::Focus => {}
                 }
             }
         }
     }
     let email = s.mailed_to.clone().unwrap_or_default();
+    // A server before v0.17 ignores `resend_confirmation`: each check would
+    // mail a new link and void the one before. There the card only resends,
+    // as before (remove in v0.18).
+    let checks = app
+        .client
+        .http()
+        .server_version()
+        .is_some_and(|v| gelabber_client::version::at_least(&v, 0, 17));
+    let focused = ui.input(|i| i.viewport().focused.unwrap_or(true));
+    let refocused = s.focused == Some(false) && focused;
+    s.focused = Some(focused);
+    if checks
+        && refocused
+        && s.inbox.is_none()
+        && s.checked_at.is_none_or(|at| now - at >= CHECK_EVERY_S)
+    {
+        s.checked_at = Some(now);
+        s.inbox = Some((Ask::Focus, sign_in(app, Ask::Focus, &email, &s.password)));
+    }
     let seconds = seconds_left(ui, s.resend_until);
-    let pending = s.resend.is_some();
+    let asked = s.inbox.as_ref().map(|(ask, _)| *ask);
     layout::frame(ui, app, "register-mail", |ui, app| {
         layout::focused_heading(ui, auth::page_check_inbox());
         result_with_strong(ui, auth::register_mail_sent(), &email);
@@ -279,23 +343,49 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
         let label = if seconds > 0 {
             auth::page_resend_in(seconds)
         } else {
-            auth::register_resend().to_owned()
+            auth::page_resend_link().to_owned()
         };
         let resend = ui.add(
             crate::widgets::Button::new(&label)
                 .large()
                 .fill()
                 .disabled(seconds > 0)
-                .pending(pending.then_some(auth::page_sending())),
+                .pending((asked == Some(Ask::Resend)).then_some(auth::page_sending())),
         );
-        if resend.clicked() {
-            // Signing in to an unconfirmed account sends a fresh link.
-            let http = app.client.http().clone();
-            let password = s.password.clone();
-            let email = email.clone();
-            s.resend = Some(Pending::spawn(app.client, async move {
-                http.login(&email, &password).await
-            }));
+        let confirmed = checks.then(|| {
+            ui.add_space(space::S2);
+            ui.add(
+                crate::widgets::Button::new(auth::register_confirmed())
+                    .large()
+                    .fill()
+                    .pending((asked == Some(Ask::Confirmed)).then_some(auth::login_submitting())),
+            )
+        });
+        let ask = if resend.clicked() {
+            Some(Ask::Resend)
+        } else if confirmed.is_some_and(|b| b.clicked()) {
+            Some(Ask::Confirmed)
+        } else {
+            None
+        };
+        match (ask, s.inbox.as_mut()) {
+            (Some(ask), None) => {
+                if ask == Ask::Confirmed {
+                    s.checked_at = Some(now);
+                }
+                s.status = None;
+                s.inbox = Some((ask, sign_in(app, ask, &email, &s.password)));
+            }
+            // The window's own check is on its way: its answer is the button's.
+            (Some(Ask::Confirmed), Some((running, _))) if *running == Ask::Focus => {
+                *running = Ask::Confirmed;
+            }
+            // A check mails nothing; the resend signs in just as well.
+            (Some(Ask::Resend), Some((running, _))) if *running != Ask::Resend => {
+                s.status = None;
+                s.inbox = Some((Ask::Resend, sign_in(app, Ask::Resend, &email, &s.password)));
+            }
+            _ => {}
         }
         ui.add_space(space::S2);
         let status = s.status.as_ref();
@@ -307,6 +397,8 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
         ui.add_space(space::S2);
         if wide_button(ui, auth::page_other_address(), true) {
             s.mailed_to = None;
+            s.inbox = None;
+            s.checked_at = None;
             s.status = None;
             ui.memory_mut(|m| m.request_focus(field_id("email")));
         }
@@ -318,4 +410,23 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
             ));
         }
     });
+}
+
+/// The card's sign-in with the registration's password. Only a resend
+/// mails a new link to an account still unconfirmed.
+fn sign_in(
+    app: &AppCtx,
+    ask: Ask,
+    email: &str,
+    password: &str,
+) -> Pending<Result<Value, ApiError>> {
+    let http = app.client.http().clone();
+    let (email, password) = (email.to_owned(), password.to_owned());
+    Pending::spawn(app.client, async move {
+        if ask == Ask::Resend {
+            http.login(&email, &password).await
+        } else {
+            http.login_if_confirmed(&email, &password).await
+        }
+    })
 }

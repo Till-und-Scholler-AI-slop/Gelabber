@@ -45,6 +45,8 @@ crate::strings! {
 
     permission_push_on = "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist."
         | "Notifications arrive even when Gelabber is closed.";
+    permission_push_not_set_up = "Benachrichtigungen bei geschlossenem Gelabber sind auf dieser Instanz nicht eingerichtet."
+        | "Notifications when Gelabber is closed are not set up on this instance.";
     permission_push_after_allow = "Danach kommen Benachrichtigungen auch bei geschlossener App an, sofern der Server das unterstützt."
         | "Then notifications arrive even when the app is closed, if the server supports it.";
     permission_while_running = "Auf diesem Gerät kommen Benachrichtigungen nur an, solange Gelabber im Hintergrund läuft."

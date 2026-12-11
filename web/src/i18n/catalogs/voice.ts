@@ -29,6 +29,7 @@ export const voice = defineCatalog(
     "controls.inputSettings": "Eingabeeinstellungen",
     "controls.outputSettings": "Ausgabeeinstellungen",
     "controls.micSilent": "Dein Mikrofon sendet keinen Ton",
+    "controls.filterFallback": "Dein Rauschfilter läuft nicht wie gewählt",
     "controls.camera": "Kamera",
     "controls.cameraOn": "Kamera einschalten",
     "controls.cameraOff": "Kamera ausschalten",
@@ -212,6 +213,8 @@ export const voice = defineCatalog(
     "error.unsupportedCodec":
       "Dein Browser kann kein Format senden, das dieser Sprachkanal empfängt.",
     "error.unavailable": "Kein freier Sprachplatz.",
+    "error.roomFull": "Dieser Sprachkanal ist voll.",
+    "error.tooManyDevices": "Du bist auf zu vielen Geräten in Anrufen.",
     "error.unauthorized":
       "Der Sprachserver hat die Verbindung nicht zugelassen.",
     "error.gone": "Der Sprachserver ist gerade nicht erreichbar.",
@@ -223,6 +226,12 @@ export const voice = defineCatalog(
       "Die Anruffunktion lädt gerade sehr langsam. Bitte gleich den Sprachkanal erneut betreten.",
     "error.reconnectFailed":
       "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.",
+    "error.serverDown":
+      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+    "error.networkBlocked":
+      "Die Verbindung wird wahrscheinlich auf deiner Seite blockiert. Prüfe Firewall und VPN und ob UDP erlaubt ist.",
+    "error.seatConflict":
+      "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert.",
     "error.streamFailed":
       "Der Stream konnte nicht verbunden werden. Der Sprachkanal bleibt aktiv.",
     "error.roomLoadFailed": "Der Sprachkanal konnte nicht geladen werden.",
@@ -239,9 +248,9 @@ export const voice = defineCatalog(
       "Die Bildschirmaufnahme konnte nicht gestartet werden.",
     "video.rejoinToGoLive": "Betritt den Sprachkanal neu, um live zu gehen.",
     "mic.processorFallback":
-      "Audioprozessor ausgefallen; lokale Aufnahme beendet, Browser-Ersatz wird aktiviert",
+      "Der Rauschfilter ist ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen.",
     "mic.processorFailedBeforeSwitch":
-      "Audioprozessor vor Mikrofonwechsel ausgefallen; Browser-Ersatz wird aktiviert",
+      "Der Rauschfilter ist beim Mikrofonwechsel ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen.",
     "mic.lost": "Mikrofon getrennt – Standardgerät wird verwendet",
     "mic.switchFailed":
       "Mikrofonwechsel fehlgeschlagen; bisheriges Mikrofon bleibt aktiv",
@@ -307,6 +316,7 @@ export const voice = defineCatalog(
     "controls.inputSettings": "Input settings",
     "controls.outputSettings": "Output settings",
     "controls.micSilent": "Your microphone isn’t picking up any sound",
+    "controls.filterFallback": "Your noise filter isn’t running as chosen",
     "controls.camera": "Camera",
     "controls.cameraOn": "Turn camera on",
     "controls.cameraOff": "Turn camera off",
@@ -487,6 +497,8 @@ export const voice = defineCatalog(
     "error.unsupportedCodec":
       "Your browser can’t send any format this voice channel receives.",
     "error.unavailable": "No free voice seat.",
+    "error.roomFull": "This voice channel is full.",
+    "error.tooManyDevices": "You are in calls on too many devices.",
     "error.unauthorized": "The voice server refused the connection.",
     "error.gone": "The voice server can’t be reached right now.",
     "error.connectionClosed": "The connection to the voice server dropped.",
@@ -496,6 +508,12 @@ export const voice = defineCatalog(
       "Calls are loading very slowly right now. Please join the voice channel again in a moment.",
     "error.reconnectFailed":
       "The voice connection could not be restored. Please join again.",
+    "error.serverDown":
+      "The voice server isn’t responding. Please try again later.",
+    "error.networkBlocked":
+      "The connection is probably blocked on your side. Check your firewall and VPN, and whether UDP is allowed.",
+    "error.seatConflict":
+      "Gelabber and the voice server disagree about your voice seat. Please join again, and tell the operator if it happens again.",
     "error.streamFailed":
       "The stream could not be connected. The voice channel stays active.",
     "error.roomLoadFailed": "The voice channel could not be loaded.",
@@ -511,9 +529,9 @@ export const voice = defineCatalog(
     "video.screenFailed": "Screen capture could not be started.",
     "video.rejoinToGoLive": "Rejoin the voice channel to go live.",
     "mic.processorFallback":
-      "Audio processor failed; local capture ended, switching to the browser’s filters",
+      "The noise filter stopped working; your browser’s filters stand in. Try again from the arrow next to the microphone.",
     "mic.processorFailedBeforeSwitch":
-      "Audio processor failed before the microphone switch; switching to the browser’s filters",
+      "The noise filter stopped working while switching microphones; your browser’s filters stand in. Try again from the arrow next to the microphone.",
     "mic.lost": "Microphone disconnected – using the default device",
     "mic.switchFailed": "Couldn’t switch microphone; the previous one stays on",
     "mic.gainFailed":

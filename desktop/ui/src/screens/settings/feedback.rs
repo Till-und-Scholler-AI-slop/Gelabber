@@ -718,7 +718,11 @@ fn reply(ui: &mut Ui, app: &AppCtx, form: &mut ReplyForm, id: Uuid) {
     }
     if let Some(message) = &form.errors.form {
         ui.add_space(space::S3);
-        ui.add(FormError::new(message).on(c.surface));
+        ui.add(
+            FormError::new(message)
+                .on(c.surface)
+                .reference(form.errors.reference.as_deref()),
+        );
     }
     ui.add_space(space::S3);
     let mut send = false;
@@ -1151,7 +1155,7 @@ mod tests {
         wait_for(&mut harness, "the status", |_| {
             api.saw("GET /feedback/status")
         });
-        crate::app::testkit::wait_for_path(&mut harness, "/settings/darstellung");
+        crate::app::testkit::wait_for_path(&mut harness, "/settings/appearance");
         assert!(
             harness
                 .query_by_role_and_label(Role::Link, "Feedback")

@@ -34,6 +34,9 @@ crate::strings! {
     /// The desktop app's own: the server turned the upgrade down.
     connection_refused = "Keine Verbindung – vom Server abgelehnt"
         | "No connection – refused by the server";
+    /// The account is over its socket limit (GEL-541).
+    connection_too_many = "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden."
+        | "Too many Gelabber windows are open for this account. Close one to connect.";
 
     user_panel_settings = "Einstellungen" | "Settings";
 
@@ -52,13 +55,13 @@ crate::strings! {
         | "No sounds, pop-ups or pushes. Unread messages still count.";
     presence_mode_hint_invisible = "Andere sehen dich offline. In einem Sprachkanal sieht dich jeder, der den Kanal sieht."
         | "Others see you offline. In a voice channel, everyone who can see it sees you.";
-    presence_mode_not_saved = "Status nicht geändert." | "Status not changed.";
+    presence_mode_not_saved = "Anwesenheit nicht geändert." | "Presence not changed.";
     user_panel_menu_label = "Benutzermenü" | "User menu";
     /// The avatar's popover: the status card and the account's entries.
     user_panel_account_label = "Benutzerkonto" | "User account";
     user_panel_edit_profile = "Profil bearbeiten" | "Edit profile";
     user_panel_sign_out = "Abmelden" | "Sign out";
-    user_panel_status = "Status" | "Status";
+    user_panel_status = "Statustext" | "Status text";
     user_panel_saving = "Speichert…" | "Saving…";
     /// The desktop app's own menu item: back to the instance setup.
     user_panel_switch_server = "Instanz wechseln …" | "Switch instance…";
@@ -143,6 +146,7 @@ crate::strings! {
     server_menu_leave = "Server verlassen" | "Leave server";
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
+    channels_empty_member = "Für dich gibt es hier noch keine Kanäle." | "There are no channels for you here yet.";
     channels_empty_category = "Leer" | "Empty";
     channels_key_hint_actions = "Pfeiltasten hoch und runter wechseln zwischen den Einträgen, links und rechts zwischen einem Eintrag und seinen Aktionen. Pos1 und Ende springen an den Anfang und das Ende der Zeile."
         | "The up and down arrow keys move between entries, left and right between an entry and its actions. Home and End jump to the start and end of the row.";
@@ -204,13 +208,24 @@ crate::strings! {
     server_gone = "Server nicht gefunden oder kein Zugriff."
         | "Server not found, or you have no access.";
     channels_load_failed = "Die Kanäle konnten nicht geladen werden." | "Couldn’t load the channels.";
-    dms_load_failed = "Die Unterhaltungen konnten nicht geladen werden."
-        | "Couldn’t load the conversations.";
+    dms_load_failed = "Die Direktnachrichten konnten nicht geladen werden."
+        | "Couldn’t load your direct messages.";
 
     /// The desktop app's own: a stored notification level this version
     /// does not know cannot be saved back.
     notify_unknown_level = "Diese Stufe kennt diese Version von Gelabber nicht. Bitte wähle zuerst eine Stufe."
         | "This version of Gelabber doesn’t know this level. Please pick a level first.";
+
+    /// The desktop app's own: a request that found no server (refused, no
+    /// such host, no route), GEL-540.
+    network_unreachable = "Der Server ist nicht erreichbar. Prüfe die Verbindung."
+        | "The server can’t be reached. Check the connection.";
+    /// The desktop app's own: the secure connection to the server failed.
+    network_tls = "Die sichere Verbindung zum Server ist fehlgeschlagen."
+        | "The secure connection to the server failed.";
+    /// The desktop app's own: the connection broke off mid-request.
+    network_interrupted = "Die Verbindung zum Server ist abgebrochen. Bitte noch einmal versuchen."
+        | "The connection to the server broke off. Please try again.";
 
     /// The desktop app's own: an attachment upload the storage turned down.
     error_upload_failed = "Der Upload ist fehlgeschlagen." | "The upload failed.";
@@ -226,6 +241,22 @@ crate::strings! {
     user_panel_feedback = "Feedback geben" | "Give feedback";
     /// The item's accessible suffix while a reply is unread.
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
+}
+
+/// "Du wurdest aus Lounge entfernt." (web `removed.kickedFrom`).
+pub fn removed_kicked_from(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Du wurdest aus {server} entfernt."),
+        Locale::En => format!("You were removed from {server}."),
+    }
+}
+
+/// "Du wurdest in Lounge gesperrt." (web `removed.bannedFrom`).
+pub fn removed_banned_from(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Du wurdest in {server} gesperrt."),
+        Locale::En => format!("You were banned from {server}."),
+    }
 }
 
 /// The desktop app's own: the server turned the upgrade down, with why
@@ -545,14 +576,6 @@ pub fn toast_open_live_label(place: &str, preview: &str) -> String {
     match get() {
         Locale::De => format!("Öffnen: {place}, {preview}"),
         Locale::En => format!("Open: {place}, {preview}"),
-    }
-}
-
-/// The desktop app's own: a request that did not reach the server.
-pub fn error_transport(detail: &str) -> String {
-    match get() {
-        Locale::De => format!("Keine Verbindung zum Server ({detail})"),
-        Locale::En => format!("No connection to the server ({detail})"),
     }
 }
 

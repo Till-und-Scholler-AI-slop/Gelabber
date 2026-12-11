@@ -44,6 +44,8 @@ export const notifications = defineCatalog(
 
     "permission.pushOn":
       "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist.",
+    "permission.pushNotSetUp":
+      "Benachrichtigungen bei geschlossenem Gelabber sind auf dieser Instanz nicht eingerichtet.",
     "permission.pushAfterAllow":
       "Danach kommen Benachrichtigungen auch bei geschlossener App an, sofern der Server das unterstützt.",
     "permission.whileRunning":
@@ -143,6 +145,8 @@ export const notifications = defineCatalog(
     "offer.failed": "Could not ask for permission. Try again.",
 
     "permission.pushOn": "Notifications arrive even when Gelabber is closed.",
+    "permission.pushNotSetUp":
+      "Notifications when Gelabber is closed are not set up on this instance.",
     "permission.pushAfterAllow":
       "Then notifications arrive even when the app is closed, if the server supports it.",
     "permission.whileRunning":

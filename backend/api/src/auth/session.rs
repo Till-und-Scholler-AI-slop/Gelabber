@@ -614,21 +614,47 @@ pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReas
     }
 }
 
-/// Closes the sockets and media tickets of sessions already deleted, and
-/// tells them `reason`. The reason goes to Redis first, so sockets on other
-/// API processes read it once their check finds the row gone.
+/// Ends the sessions `hashes` that `tx` deleted: leaves `reason` in Redis,
+/// commits, then closes their sockets and media tickets. The reason goes
+/// first: a socket whose own check finds its row gone reads it at once,
+/// on any API process (GEL-496).
+pub async fn end(
+    state: &AppState,
+    tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    hashes: &[Vec<u8>],
+    reason: EndReason,
+) -> Result<(), ApiError> {
+    leave_reason(state, hashes, reason).await;
+    tx.commit().await?;
+    close(state, hashes, reason).await;
+    Ok(())
+}
+
+/// [`end`] for sessions whose deletion has committed already. Only for
+/// reasons the account row says too ([`end_reason`]): a socket that finds
+/// its row gone before the reason reaches Redis still reads them.
 pub async fn disconnect(state: &AppState, hashes: &[Vec<u8>], reason: EndReason) {
+    debug_assert!(
+        matches!(reason, EndReason::Disabled | EndReason::Deleted),
+        "{reason:?} is only in Redis: use session::end"
+    );
+    leave_reason(state, hashes, reason).await;
+    close(state, hashes, reason).await;
+}
+
+/// Where the sockets of `hashes` on other API processes read why they
+/// ended once their check finds the row gone ([`end_reason`]).
+async fn leave_reason(state: &AppState, hashes: &[Vec<u8>], reason: EndReason) {
     if hashes.is_empty() {
         return;
     }
-    let keys: Vec<String> = hashes.iter().map(|hash| fingerprint(hash)).collect();
     let stored = tokio::time::timeout(
         Duration::from_millis(500),
         state.gateway.with_redis(|mut conn| {
             let mut pipe = redis::pipe();
-            for key in &keys {
+            for hash in hashes {
                 pipe.cmd("SET")
-                    .arg(end_key(key))
+                    .arg(end_key(&fingerprint(hash)))
                     .arg(reason.as_str())
                     .arg("EX")
                     .arg(END_REASON_TTL.as_secs())
@@ -641,7 +667,13 @@ pub async fn disconnect(state: &AppState, hashes: &[Vec<u8>], reason: EndReason)
     if !matches!(stored, Ok(Ok(()))) {
         warn!("session end reason not stored; other processes say expired");
     }
-    for key in keys {
+}
+
+/// Closes this process's sockets and media tickets of `hashes`, telling
+/// them `reason`, and has the other processes check theirs.
+async fn close(state: &AppState, hashes: &[Vec<u8>], reason: EndReason) {
+    for hash in hashes {
+        let key = fingerprint(hash);
         state.gateway.revoke_session(&key, reason).await;
         crate::media::cleanup_session(state.redis.clone(), key).await;
     }
@@ -655,10 +687,10 @@ pub async fn revoke_current(state: &AppState, raw: Option<&str>) -> Result<(), A
     };
     // The targeted DB revoke is durable even if Redis is unavailable. No other
     // session's expired-row cleanup delays this logout.
+    let mut tx = state.db.begin().await?;
     sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
         .bind(&hash)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
-    disconnect(state, std::slice::from_ref(&hash), EndReason::SignedOut).await;
-    Ok(())
+    end(state, tx, std::slice::from_ref(&hash), EndReason::SignedOut).await
 }

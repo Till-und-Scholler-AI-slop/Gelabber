@@ -11,7 +11,7 @@ use super::{
     oidc, oidc_error_line, seconds_left, submit_after,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
-use crate::rules::{Failure, FormErrors, error_message, field_message, validate_email};
+use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, space};
@@ -28,6 +28,17 @@ pub struct State {
     /// Why the last sign-in on this page was refused, for the help.
     refusal: Option<String>,
     help: Help,
+}
+
+impl State {
+    /// `email` is the location's `?email=`: the provider's address after
+    /// its refusal, for the confirmation help.
+    pub fn new(email: &str) -> Self {
+        Self {
+            email: email.to_owned(),
+            ..Self::default()
+        }
+    }
 }
 
 /// `ConfirmationHelp` (GEL-40): the way to a new confirmation link for an
@@ -90,6 +101,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         }
     }
     if s.provider.poll(ui, app, &mut s.errors, &ORDER) {
+        if let Some(email) = s.provider.take_address() {
+            // Already at this refusal's address: the page shows it again.
+            s.email = email;
+            s.refusal = None;
+        }
         return;
     }
     if let Some(code) = s.provider.take_refusal() {
@@ -133,7 +149,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             redirect: redirect.clone(),
             ..OidcStart::new(OidcPurpose::SignIn)
         };
-        if !s.provider.show(ui, app, &mut s.errors, start) {
+        if !s.provider.show(
+            ui,
+            app,
+            &mut s.errors,
+            layout::ProviderAction::SignIn,
+            start,
+        ) {
             ui.add_space(space::S6);
         }
         let email = TextField::new("email", &mut s.email)
@@ -218,7 +240,10 @@ fn confirmation_help(ui: &mut Ui, app: &mut AppCtx, s: &mut State, reason: HelpR
                 if let Some(wait) = failure.retry_after.filter(|w| *w > 0.0) {
                     s.help.until = Some(ui.input(|i| i.time) + wait.ceil());
                 }
-                (error_message(&failure.code).to_owned(), StatusTone::Error)
+                (
+                    failure_message(&failure, chrono::Utc::now()),
+                    StatusTone::Error,
+                )
             }
         });
     }
@@ -243,7 +268,7 @@ fn confirmation_help(ui: &mut Ui, app: &mut AppCtx, s: &mut State, reason: HelpR
     } else if reason == HelpReason::Provider {
         auth::confirm_help_send().to_owned()
     } else {
-        auth::register_resend().to_owned()
+        auth::page_resend_link().to_owned()
     };
     let pending = s.help.request.is_some();
     let send = ui.add(

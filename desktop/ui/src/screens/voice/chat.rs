@@ -30,8 +30,6 @@ pub struct Plan {
     /// How it opens: beside the stage where folding the member list makes
     /// room (design review F1), else as `layout`.
     pub opening: ChatLayout,
-    /// The server has a chat for the channel (`State::has_voice_chat`).
-    pub offered: bool,
     pub shown: bool,
 }
 
@@ -51,10 +49,9 @@ pub fn toggle_id() -> Id {
     Id::unique("gelabber-voice-chat-toggle")
 }
 
-/// Whether the chat shows (`chatShown`): not in Kino, and not where the
-/// server has none.
-fn shown(offered: bool, kino: bool, open: bool) -> bool {
-    offered && !kino && open
+/// Whether the chat shows (`chatShown`): not in Kino.
+fn shown(kino: bool, open: bool) -> bool {
+    !kino && open
 }
 
 /// Whether only the member list's room keeps the chat from standing
@@ -107,9 +104,8 @@ pub fn plan(
     let stage = stage_min(app, server, channel);
     let chat_layout = layout::chat_layout(page_width, chosen, stage);
     let opening = fold.map_or(chat_layout, |w| layout::chat_layout(w, chosen, stage));
-    let offered = app.client.with_state(|s| s.has_voice_chat(channel));
     let asked = ctx.data(|d| d.get_temp::<Uuid>(ask_id())) == Some(channel);
-    if asked && offered {
+    if asked {
         ctx.data_mut(|d| d.remove::<Uuid>(ask_id()));
         layout::reset_members_over_chat(ctx);
         layout::set_chat_shown(ctx, channel, opening, true);
@@ -118,8 +114,7 @@ pub fn plan(
         channel,
         layout: chat_layout,
         opening,
-        offered,
-        shown: shown(offered, kino, layout::chat_shown(ctx, channel, chat_layout)),
+        shown: shown(kino, layout::chat_shown(ctx, channel, chat_layout)),
     };
     ctx.data_mut(|d| d.insert_temp(plan_id(), plan));
     if plan.shown {
@@ -159,7 +154,7 @@ pub fn planned(ctx: &egui::Context) -> Option<Plan> {
 
 /// Whether the page has a chat for `channel`: its header gets the button.
 pub fn offered(ctx: &egui::Context, channel: Uuid) -> bool {
-    planned(ctx).is_some_and(|p| p.channel == channel && p.offered)
+    planned(ctx).is_some_and(|p| p.channel == channel)
 }
 
 /// Whether the page showed the chat of `channel` in the last pass: the
@@ -172,9 +167,7 @@ pub fn showing(ctx: &egui::Context, channel: Uuid) -> bool {
 /// (`viewedConversation`): its messages are announced like those of any
 /// other channel, over its stage.
 pub fn closed_on_page(ctx: &egui::Context) -> Option<Uuid> {
-    planned(ctx)
-        .filter(|p| p.offered && !p.shown)
-        .map(|p| p.channel)
+    planned(ctx).filter(|p| !p.shown).map(|p| p.channel)
 }
 
 /// The fragment of a voice channel's path that opens its chat.
@@ -237,8 +230,7 @@ pub fn chat_key(
 /// is open or a picture fills the window.
 pub fn keys(ui: &Ui, plan: Plan) {
     let ctx = ui.ctx();
-    if !plan.offered
-        || ctx.egui_wants_keyboard_input()
+    if ctx.egui_wants_keyboard_input()
         || crate::screens::shell::dialog_open(ctx)
         || super::dialogs::open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
@@ -275,9 +267,8 @@ pub fn keys(ui: &Ui, plan: Plan) {
 
 /// The header's Chat button (`VoiceChatToggle`), ending at `right`: lit
 /// while the chat is open, with the unread badge while it is closed.
-/// Nothing where the server has no chat for the channel.
 pub fn button(ui: &mut Ui, app: &AppCtx, channel: Uuid, right: f32, mid: f32) {
-    let Some(plan) = planned(ui.ctx()).filter(|p| p.channel == channel && p.offered) else {
+    let Some(plan) = planned(ui.ctx()).filter(|p| p.channel == channel) else {
         return;
     };
     let theme = Theme::of(ui.ctx());
@@ -458,7 +449,7 @@ const OFF_HEIGHT: f32 = 32.0;
 /// ausschalten" on the card turns the setting off.
 pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32) {
     let ctx = ui.ctx().clone();
-    let Some(plan) = planned(&ctx).filter(|p| p.offered && !p.shown) else {
+    let Some(plan) = planned(&ctx).filter(|p| !p.shown) else {
         return;
     };
     let now = ctx.input(|i| i.time);
@@ -592,13 +583,11 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_shows_only_where_the_server_has_one_and_not_in_kino() {
-        assert!(shown(true, false, true));
-        assert!(!shown(true, false, false));
+    fn an_open_chat_shows_but_not_in_kino() {
+        assert!(shown(false, true));
+        assert!(!shown(false, false));
         // Kino hides everything but the stage.
-        assert!(!shown(true, true, true));
-        // A v0.15 server has no chat for a voice channel.
-        assert!(!shown(false, false, true));
+        assert!(!shown(true, true));
     }
 
     #[test]
@@ -660,7 +649,6 @@ mod tests {
             channel: lobby,
             layout: ChatLayout::Panel,
             opening: ChatLayout::Panel,
-            offered: true,
             shown: false,
         };
         set_shown(&ctx, plan, true);
@@ -700,7 +688,6 @@ mod tests {
                         channel: lobby,
                         layout: ChatLayout::Panel,
                         opening: ChatLayout::Panel,
-                        offered: true,
                         shown,
                     },
                 )

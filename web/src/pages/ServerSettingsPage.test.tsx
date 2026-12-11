@@ -228,7 +228,7 @@ describe("server settings sections", () => {
   const sections = (permissions: Permission[], owner = false) =>
     serverSettingsSections(
       { role: owner ? "owner" : "member", permissions },
-      false,
+      undefined,
     );
 
   it("follow manage_server and moderate_members", () => {
@@ -591,7 +591,7 @@ describe("server settings Verzeichnis", () => {
     setLocale("de", { persist: false });
   });
 
-  it("is a section after Einladungen for the owner and moderate_members, while the directory is on", () => {
+  it("is a section after Einladungen for the owner and moderate_members, once the instance answered", () => {
     const sections = (permissions: Permission[], owner = false, on = true) =>
       serverSettingsSections(
         { role: owner ? "owner" : "member", permissions },
@@ -615,10 +615,20 @@ describe("server settings Verzeichnis", () => {
     // manage_server alone does not answer requests.
     expect(sections(["manage_server"])).not.toContain("verzeichnis");
     expect(sections(["send_messages"])).not.toContain("verzeichnis");
-    expect(sections([], true, false)).not.toContain("verzeichnis");
+    // Switched off, it stays to say so (GEL-219); unknown, it waits.
+    expect(sections([], true, false)).toContain("verzeichnis");
+    expect(sections(["moderate_members"], false, false)).toContain(
+      "verzeichnis",
+    );
+    expect(sections(["send_messages"], false, false)).not.toContain(
+      "verzeichnis",
+    );
+    expect(
+      serverSettingsSections({ role: "owner", permissions: [] }, undefined),
+    ).not.toContain("verzeichnis");
   });
 
-  it("shows in the anchor row only when the directory is on", () => {
+  it("shows in the anchor row once the instance answered", () => {
     expect(anchors(owner())).toEqual([
       "Allgemein",
       "Rollen",
@@ -629,8 +639,24 @@ describe("server settings Verzeichnis", () => {
       "Gefahrenzone",
     ]);
     expect(anchors(page(["send_messages"]))).not.toContain("Verzeichnis");
-    fixture.directory = { enabled: false, languages: [] };
+    fixture.directory = undefined;
     expect(anchors(owner())).not.toContain("Verzeichnis");
+  });
+
+  // GEL-219: the section stayed away, and nobody knew why.
+  it("only says so where the instance switched the directory off", () => {
+    fixture.directory = { enabled: false, languages: [] };
+    const html = owner();
+    expect(anchors(html)).toContain("Verzeichnis");
+    expect(text(html)).toContain(
+      "Verzeichnis Das Verzeichnis ist auf dieser Instanz ausgeschaltet.",
+    );
+    expect(html).not.toContain("Im Verzeichnis zeigen");
+    expect(html).not.toContain("Kai");
+    setLocale("en", { persist: false });
+    expect(text(owner())).toContain(
+      "The directory is switched off on this instance.",
+    );
   });
 
   it("gives the owner the listing form, filled from the saved listing", () => {
@@ -783,7 +809,7 @@ describe("Gefahrenzone: Server übergeben", () => {
       /<span[^>]*class="settings-action-row__title">Server übergeben<\/span>/,
     );
     expect(html).toContain(
-      "Ein anderes Mitglied wird Eigentümer. Du bleibst Mitglied.",
+      "Ein anderes Mitglied wird Inhaber. Du bleibst Mitglied.",
     );
     const button = transferButton(html);
     expect(button).not.toBeNull();
@@ -841,7 +867,7 @@ describe("Gefahrenzone: Server übergeben", () => {
       />,
     );
     expect(html).toContain(">Server übergeben</h2>");
-    expect(html).toMatch(/<label for="transfer-member"[^>]*>Neuer Eigentümer/);
+    expect(html).toMatch(/<label for="transfer-member"[^>]*>Neuer Inhaber/);
     const options = [
       ...html.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)</g),
     ].map((match) => [match[1], match[2]]);

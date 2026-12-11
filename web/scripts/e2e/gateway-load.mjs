@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { setTimeout as pause } from "node:timers/promises";
 import { api, check, navigate, until } from "./harness.mjs";
+import { watchPage } from "./page-evidence.mjs";
 
 async function rawReader(f, channel, runtime) {
   const cookies = await f.watcher.context.cookies(f.base);
@@ -79,6 +80,11 @@ export async function gatewayLoadScenarios(h, f, runtime) {
     const path = await f.channel("E2E raw TCP backpressure", "Text");
     const channel = path.split("/").at(-1);
     await navigate(f.member, path, f.base);
+    // Before the burst, so a stuck probe's row shows what the page went
+    // through (GEL-555).
+    const member = await watchPage(f.member.page, {
+      selector: '[role="log"][aria-label="Nachrichten"]',
+    });
     const raw = await rawReader(f, channel, runtime);
     try {
       raw.command("control");
@@ -167,19 +173,26 @@ export async function gatewayLoadScenarios(h, f, runtime) {
         "fixture-healthy-client-write-failed",
       );
       const pane = f.member.page.getByRole("log", { name: "Nachrichten" });
-      await until(
-        async () => {
-          // The real virtualized history can keep its scroll anchor during a
-          // large burst. Move its viewport to the newest row without a reload.
-          await pane.evaluate((el) => {
-            el.scrollTop = el.scrollHeight;
-          });
-          return pane.getByText(marker, { exact: true }).isVisible();
-        },
-        Boolean,
-        "healthy-app-client-no-progress-after-raw-disconnect",
-        12_000,
-      );
+      try {
+        await until(
+          async () => {
+            // The real virtualized history can keep its scroll anchor during
+            // a large burst. Move its viewport to the newest row without a
+            // reload.
+            await pane.evaluate((el) => {
+              el.scrollTop = el.scrollHeight;
+            });
+            return pane.getByText(marker, { exact: true }).isVisible();
+          },
+          Boolean,
+          "healthy-app-client-no-progress-after-raw-disconnect",
+          12_000,
+        );
+      } catch (error) {
+        if (error && typeof error === "object")
+          error.evidence = { memberPage: await member.evidence() };
+        throw error;
+      }
       return {
         rawReceiveBufferBytes: raw.ready.receiveBufferBytes,
         noReadsAfterPause: true,
@@ -220,6 +233,7 @@ export async function gatewayLoadScenarios(h, f, runtime) {
           "observed samples of the manifest-matched own API child under this load; no general memory bound",
       };
     } finally {
+      member.stop();
       await raw.close();
     }
   });

@@ -116,6 +116,9 @@ Web retry on CSRF failure (`client.ts:498-563`): when a non-GET answers `403` wi
 | `fields` | object `{field: field_code}` | only when non-empty (`skip_serializing_if = BTreeMap::is_empty`) |
 | `retry_after` | integer seconds | only for `rate_limited` and `upstream_quota`, where the same value is also sent as `Retry-After` header; and (v0.10) for `join_request_declined`, (v0.11) `friend_request_declined`, in the body only |
 | `servers` | `[{id, name, member_count}]` | only for `owns_servers` (v0.10, §3.4) |
+| `request_id` | string, 16 lowercase hex characters | (v0.17) only on 5xx answers; the same id is in the `x-request-id` header and in the API's log lines for the request |
+
+Every answer of the API (v0.17) carries its request's id in the `x-request-id` header; the API makes the id itself and ignores an `x-request-id` the client sends. A 5xx answer that is not an `ApiError` (`/ready`'s 503, a draining `/ws`) has the header only. Clients show the id as the error's reference (`web/src/auth/rules.ts` `shownReference`, desktop `rules.rs` `shown_reference`) where the code has no sentence of its own, so `upstream_unavailable`, `upstream_quota` and `oidc_unavailable` keep theirs. A server before v0.17 sends neither.
 
 | `error` | HTTP | `message` (server, English) | German UI text (`web/src/auth/rules.ts:369-413`) |
 |---|---|---|---|
@@ -171,15 +174,15 @@ Web retry on CSRF failure (`client.ts:498-563`): when a non-GET answers `403` wi
 
 Non-JSON error bodies exist: `DefaultBodyLimit` overflow on raw-byte routes (avatar/banner/icon) and axum's own 405/404-for-unknown-route answer plain text; the web maps any unknown/unparseable body to code `internal` with the real HTTP status (`client.ts:349-353, 453-462`, test `client.test.ts:119-124`).
 
-Forms (`web/src/auth/useFormErrors.ts:19-23, 65-95`): `rate_limited` with a non-zero `retry_after` → form text `Zu viele Versuche. Bitte ${ceil(seconds)} Sekunden warten.`, no field errors, and a cooldown of that many seconds that disables submit; otherwise field codes → per-field text. Form line by number of field errors: **0** → `errorMessage(code)` (table above); **exactly 1** → no form line at all (focus moves to the invalid field); **> 1** → `Bitte die markierten Felder prüfen.`. A thrown non-`ApiError` → form line `Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.`; an `AbortError` → errors left unchanged.
+Forms (`web/src/auth/useFormErrors.ts:19-23, 65-95`): `rate_limited` with a non-zero `retry_after` → form text `Zu viele Versuche. Bitte ${ceil(seconds)} Sekunden warten.`, no field errors, and a cooldown of that many seconds that disables submit; otherwise field codes → per-field text. Form line by number of field errors: **0** → `apiErrorMessage(error)`: `errorMessage(code)` (table above), or for a server fault with a reference (§1.5, `shownReference`) `Auf dem Server ist etwas schiefgelaufen. Referenz: ${request_id}` with a button `Referenz kopieren` beside it; **exactly 1** → no form line at all (focus moves to the invalid field); **> 1** → `Bitte die markierten Felder prüfen.`. A thrown non-`ApiError` → form line `Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.`; an `AbortError` → errors left unchanged.
 
 Field codes (`web/src/api/client.ts:8-20`): `required`, `invalid`, `too_short`, `too_long`, `taken`, `wrong`, `stale`, `exclusive`, `unavailable`, `not_editable`, `too_large`, `mismatch`; the server also emits `limit` (reactions) and the fields `attachment_ids.N` (N = 0..9). German per-field copy (`web/src/auth/rules.ts:281-366`):
 
 | Code | Text |
 |---|---|
-| `required` | `${label} fehlt.` |
-| `too_short` | password: `Mindestens 8 Zeichen.`; else `${label} ist zu kurz.` |
-| `too_long` | size: `Die Datei ist zu groß (max. 25 MB).`; attachment_ids: `Höchstens 10 Dateien pro Nachricht.`; else `${label} ist zu lang.` |
+| `required` | invitation: `Zum Registrieren brauchst du eine Einladung.`; size: `Die Datei ist leer.`; else `${label}: Angabe fehlt.` |
+| `too_short` | password: `Mindestens 8 Zeichen.`; else `${label}: zu kurz.` |
+| `too_long` | size: `Die Datei ist zu groß (max. 25 MB).`; attachment_ids: `Höchstens 10 Dateien pro Nachricht.`; attachment_ids.N: `Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).`; else `${label}: zu lang.` |
 | `too_large` | `Alle Dateien zusammen sind zu groß (max. 100 MB).` |
 | `mismatch` | `Der Inhalt der Datei passt nicht zu ihrem Typ.` |
 | `taken` | `Diese E-Mail-Adresse ist schon registriert.` |
@@ -188,9 +191,9 @@ Field codes (`web/src/api/client.ts:8-20`): `required`, `invalid`, `too_short`, 
 | `exclusive` | `Ein GIF wird ohne Text und Anhang gesendet.` |
 | `unavailable` | `GIFs sind auf diesem Server nicht eingerichtet.` |
 | `not_editable` | `Ein GIF lässt sich nicht bearbeiten.` |
-| `invalid` | email: `Das sieht nicht wie eine E-Mail-Adresse aus.`; avatar_url: `Bitte eine vollständige https-URL angeben.`; accent_color/banner_color: `Bitte eine Farbe im Format #rrggbb wählen.`; bio: `Nur Text und Zeilenumbrüche, keine Steuerzeichen.`; pronouns/status_text: `Nur eine Zeile Text, keine Steuerzeichen.`; content_type: `Dieser Dateityp ist nicht erlaubt.`; else `${label} ist ungültig.` |
+| `invalid` | email: `Das sieht nicht wie eine E-Mail-Adresse aus.`; avatar_url: `Bitte eine vollständige https-URL angeben.`; accent_color/banner_color: `Bitte eine Farbe im Format #rrggbb wählen.`; bio: `Nur Text und Zeilenumbrüche, keine Steuerzeichen.`; pronouns/status_text: `Nur eine Zeile Text, keine Steuerzeichen.`; content_type: `Dieser Dateityp ist nicht erlaubt.`; else `${label}: ungültige Angabe.` |
 
-Labels: email `E-Mail-Adresse`, password `Passwort`, current_password `Aktuelles Passwort`, name `Name`, avatar_url `Avatar-URL`, bio `Über mich`, pronouns `Pronomen`, status_text `Status`, accent_color `Akzentfarbe`, banner_color `Bannerfarbe`, banner_url `Banner`, avatar_decoration `Avatar-Rahmen`, kind `Kanaltyp`, category_id `Kategorie`, member_permissions `Rechte`, max_uses `Maximale Nutzungen`, expires_in_hours `Gültigkeit`, content `Nachricht`, before/after `Cursor`, limit `Anzahl`, user_id `Nutzer`, filename `Dateiname`, content_type `Dateityp`, size `Datei`, attachment_ids `Anhang`, gif `GIF`, q `Suche`, token `Link`; unknown field → `Eingabe`.
+Labels: email `E-Mail-Adresse`, password `Passwort`, current_password `Aktuelles Passwort`, name `Name`, avatar_url `Avatar-URL`, bio `Über mich`, pronouns `Pronomen`, status_text `Statustext`, accent_color `Akzentfarbe`, banner_color `Bannerfarbe`, banner_url `Banner`, avatar_decoration `Avatar-Rahmen`, kind `Kanaltyp`, category_id `Kategorie`, member_permissions `Rechte`, max_uses `Wie oft nutzbar`, expires_in_hours `Läuft ab nach`, expires_in_days `Gültig`, content/message/text `Nachricht`, details `Details`, reason `Grund`, description `Beschreibung`, language `Sprache`, note `Notiz`, filename `Dateiname`, content_type `Dateityp`, size `Datei`, attachment_ids `Anhang`, gif `GIF`, q `Suche`, token `Link`. Fields no form shows get a sentence without a label: before/after/limit/offset/filter → `Diese Liste konnte nicht geladen werden.`; user_id → `Diese Person wurde nicht gefunden.`; any other field → `Die Anfrage war ungültig.`.
 
 Not-found semantics: a server/channel/message the caller cannot see is `404`, never `403` (`error.rs:14-16`). `403 forbidden` only appears once membership is proven.
 
@@ -303,8 +306,8 @@ An account may have no password (created through a provider). Its password login
 
 - Signed in: session and CSRF cookies set, `gelabber_oidc` cleared, `Location: {redirect or /}`.
 - New account: `Location: /sign-in/name#token=<64 hex>` (a result valid 30 min; `pending`, then `complete`).
-- Link done: `Location: /settings/konto?connected={provider}`.
-- Sign-in error: `/login?oidc_error={code}`; refused by the admission gate: `/register?oidc_error=invitation_required|invitation_invalid` with `invitation` kept. Both keep the flow's `redirect`. Link error: `/settings/konto?oidc_error={code}`.
+- Link done: `Location: /settings/security?connected={provider}`.
+- Sign-in error: `/login?oidc_error={code}`; refused by the admission gate: `/register?oidc_error=invitation_required|invitation_invalid` with `invitation` kept. Both keep the flow's `redirect`. Link error: `/settings/security?oidc_error={code}`.
 - Codes: `cancelled` (the person declined at the provider), `expired` (unknown, used or expired state, or a missing or foreign `gelabber_oidc`), `failed` (provider error, token exchange or `id_token` check failed, provider turned off meanwhile), `email_unverified`, `account_unverified`, `identity_taken`, `invitation_required`, `invitation_invalid`, `account_disabled`, `insecure_transport`, `session_changed`.
 
 **Desktop flow** (no cookie; the app proves with PKCE that it started the flow):
@@ -420,7 +423,7 @@ In the background a worker then deletes its messages (replies to them render as 
 | `POST /api/me/export` | none (CSRF) | `202 {"export": ExportView, "mail": bool}` with `state: "pending"`; replaces a `failed` export, a ready one requested 24 h ago or more, and one past `expires_at` (its archive is deleted) | `401`; `409 export_pending` (one is `pending` or `running`); `429 rate_limited` with `retry_after`/`Retry-After` = seconds until 24 h after the ready export's `requested_at` |
 | `GET /api/me/export/download` | — | the ready archive, `application/zip`, `Content-Disposition: attachment; filename="gelabber-export-YYYY-MM-DD.zip"` (UTC date of `finished_at`). Redirect mode: `307` to MinIO, `Vary: Cookie`, `Cache-Control: private, no-store`; proxy mode: `200`/`206` stream as an attachment download (§9.2) | `401`; `404` (none ready, or past `expires_at`); `416` |
 
-While an export is `pending` or `running`, clients poll `GET /api/me/export` (the web every 10 s while the page is visible). A build that fails is retried a minute later and is `failed` after its third attempt. An archive larger than `API_EXPORT_MAX_BYTES` (default 10 GiB) is `failed` at once. A ready archive is kept `API_EXPORT_RETENTION_HOURS` (default 168) and then deleted. With account mail on, the account gets a mail when it is ready that links to `/settings/konto` (no token: the download needs the session). A native client streams the download to the file the person picked rather than holding it in memory.
+While an export is `pending` or `running`, clients poll `GET /api/me/export` (the web every 10 s while the page is visible). A build that fails is retried a minute later and is `failed` after its third attempt. An archive larger than `API_EXPORT_MAX_BYTES` (default 10 GiB) is `failed` at once. A ready archive is kept `API_EXPORT_RETENTION_HOURS` (default 168) and then deleted. With account mail on, the account gets a mail when it is ready that links to `/settings/security` (no token: the download needs the session). A native client streams the download to the file the person picked rather than holding it in memory.
 
 **Archive layout.** Stored (uncompressed) ZIP entries. JSON is UTF-8 and pretty-printed; times are RFC 3339 UTC.
 
@@ -635,7 +638,7 @@ Members can report, and while the directory is on (§4.7) so can anyone who can 
 
 ### 4.6 Operator area "Betrieb" (v0.10, web only)
 
-`/api/operator/*` serves the web pages under `/betrieb`. A client without a session gets `401`, an account that is not an operator `404` on every one of these routes. The native app has no operator pages: for an operator (`SessionResponse.operator`) its user menu entry "Betrieb" opens `<instance origin>/betrieb/<page>` in the system browser, with `page` one of `einladungen`, `konten`, `server`, `meldungen`, `auslastung`.
+`/api/operator/*` serves the web pages under `/operator` (v0.17; the old `/betrieb/<page>` addresses forward there). A client without a session gets `401`, an account that is not an operator `404` on every one of these routes. The native app has no operator pages: for an operator (`SessionResponse.operator`) its user menu entry "Betrieb" opens `<instance origin>/betrieb/<page>` in the system browser, with `page` one of `einladungen`, `konten`, `server`, `meldungen`, `feedback`, `auslastung`: the old addresses, which servers of v0.16 know and v0.17 forwards to `/operator/<page>` (`invites`, `accounts`, `servers`, `reports`, `feedback`, `usage`). From v0.18 it opens `/operator/<page>`.
 
 | Method & path | Request | Success |
 |---|---|---|
@@ -725,7 +728,7 @@ Messages, reads, notification settings and attachments of a DM use the channel r
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
 | `GET /api/friends` | — | `200 FriendList` | 401 |
-| `POST /api/friends/requests` | `{user_id}` (someone whose card the caller can see) **or** `{code}` (`K7QX-M2PD`, case and dash optional) | `201 {status: "pending", peer: Person}` for a new request; `200` with `"pending"` when it was pending already, or `"friends"` when the other person had asked the caller (that accepts theirs) | `422` `user_id: required\|invalid\|self`, `code: invalid\|self\|exclusive` (both given); `404` unknown, deleted or not visible; `409 already_friends`; `409 friend_request_declined` with `retry_after` (1 h after a decline); `409 friend_requests_full` (50 outgoing pending); `429 rate_limited` for code lookups (20 per hour and account) |
+| `POST /api/friends/requests` | `{user_id}` (someone whose card the caller can see) **or** `{code}` (`K7QX-M2PD`, case and dash optional) | `201 {status: "pending", peer: Person}` for a new request; `200` with `"pending"` when it was pending already, or `"friends"` when the other person had asked the caller (that accepts theirs) | `422` `user_id: required\|invalid\|self`, `code: invalid\|self\|exclusive` (both given), (v0.17) `code: unknown` for a code no account has, of a deleted account or of someone who blocks the caller (before: `404`); `404` `user_id` unknown, deleted or not visible; `409 already_friends`; `409 friend_request_declined` with `retry_after` (1 h after a decline); `409 friend_requests_full` (50 outgoing pending); `429 rate_limited` for code lookups (20 per hour and account) |
 | `POST /api/friends/requests/{user}/accept` | — | `204`; a pending message request between the two is accepted too | `404` no pending request from `{user}` |
 | `POST /api/friends/requests/{user}/decline` | — | `204`; not silent, the request leaves both lists, and `{user}` may ask again after 1 h | `404` |
 | `DELETE /api/friends/requests/{user}` | — | `204`, the caller withdraws their request. Asking again within 1 h is quiet: no second push | `404` |
@@ -836,7 +839,7 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 
 | Key | Type |
 |---|---|
-| `channel_id` | uuid (text channel, DM, or with `voice=1` a voice channel) |
+| `channel_id` | uuid (text channel, DM or voice channel) |
 | `server_id` | nullable uuid (null for DMs) |
 | `read_message_id` | nullable uuid |
 | `read_at` | nullable ts |
@@ -851,7 +854,7 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 
 | Method & path | Web fn | Request | Success | Notes |
 |---|---|---|---|---|
-| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM, and for every voice channel (its chat, v0.16, GEL-211) | The desktop app asks with `?voice=1`: without it a request with `User-Agent: Gelabber-Desktop/…` gets no voice channel rows, so a v0.15 app does not count a chat it cannot show (until v0.17). Every other client gets them without asking. The v0.16 app offers a voice channel's chat only where the list holds a row for it: a v0.15 server ignores the query and lists none, and the app then shows the stage alone (until v0.17) |
+| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM, and for every voice channel (its chat, v0.16, GEL-211) | From v0.17 every client gets the voice channel rows. A v0.16 server sends them to a request with `User-Agent: Gelabber-Desktop/…` only with `?voice=1`, so the desktop app keeps asking (remove in v0.18); a v0.17 server ignores the query |
 | `PUT /api/channels/{id}/read` | `markChannelRead` / `markRead` | `{}` (to newest since joining) or `{message_id}`; JSON body required | `200 ReadState` | position only moves forward; `404` message not in channel |
 | `PUT /api/servers/{id}/read` | `markServerRead` | no body | `200 ReadState[]` (only rows that moved) | `read_bulk` limit |
 | `PUT /api/messages/read-all` | `markAllRead` | `{scope: "all" \| "dms"}` (default `all`) | `200 ReadState[]` (moved rows) | `read_bulk` limit |

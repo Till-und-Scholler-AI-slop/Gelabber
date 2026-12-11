@@ -103,12 +103,14 @@ pub fn with_dot(rgba: &[u8], width: u32, height: u32, color: [u8; 4]) -> Vec<u8>
 }
 
 /// The tray icon's picture: the app icon, small, RGBA.
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) struct Picture {
     pub rgba: Vec<u8>,
     pub width: u32,
     pub height: u32,
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 impl Picture {
     pub fn app(size: u32) -> Option<Self> {
         let image = image::load_from_memory(include_bytes!("../../../assets/images/icon-192.png"))
@@ -134,6 +136,7 @@ pub type Events = Arc<Mutex<Vec<Event>>>;
 
 /// The menu's entries, [`Event::Show`] and [`Event::Quit`], in the
 /// interface's language.
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn menu_labels() -> [&'static str; 2] {
     [
         gelabber_i18n::app::tray_open(),
@@ -160,17 +163,17 @@ impl Tray {
         let inner = sni::Sni::start(events, wake)?;
         #[cfg(windows)]
         let inner = win::Win::start(events, wake)?;
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            let _ = (events, wake);
-            return None;
-        }
         #[cfg(any(windows, target_os = "linux"))]
-        Some(Self {
+        return Some(Self {
             inner,
             shown: Unread::default(),
             locale: gelabber_i18n::get(),
-        })
+        });
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = (events, wake);
+            None
+        }
     }
 
     /// A host shows it right now (Linux: a StatusNotifierWatcher runs).
@@ -285,6 +288,11 @@ mod tests {
             .title(),
             "(99) Gelabber"
         );
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn the_tray_picture_is_the_app_icon_and_takes_the_dot() {
         let picture = Picture::app(32).unwrap();
         assert_eq!(picture.rgba.len(), 32 * 32 * 4);
         assert_ne!(picture.dotted(Some(ALERT)), picture.rgba);

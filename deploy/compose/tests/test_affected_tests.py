@@ -17,6 +17,8 @@ import tomllib
 import unittest
 from unittest import mock
 
+import workflow_data
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/rust_tests.py'
 
@@ -150,17 +152,36 @@ class Workflows(unittest.TestCase):
         self.assertIn("steps.select.outputs.all == 'true'", typing)
         self.assertIn("contains(fromJSON(steps.select.outputs.packages), 'gelabber-api')", typing)
 
+    def nextest_filters(self, core_tests):
+        """desktop-native.yml's Linux test step, run with a fake cargo:
+        {nextest profile: its -E filter}."""
+        step = next(step for step in workflow_data.load('desktop-native.yml')['jobs']['core-linux']['steps']
+                    if step['name'] == 'Loopback call against mediasoup 0.33')
+        self.assertEqual(step['env']['CORE_TESTS'], '${{ inputs.core_tests }}')
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'cargo.log'
+            cargo = Path(tmp) / 'cargo'
+            cargo.write_text('#!/bin/sh\nfor arg in "$@"; do printf "%s\\n" "$arg"; done >> "$CARGO_LOG"\n'
+                             'echo --- >> "$CARGO_LOG"\n')
+            cargo.chmod(0o755)
+            env = {**os.environ, **step['env'], 'CORE_TESTS': 'true' if core_tests else 'false',
+                   'CARGO_LOG': str(log), 'PATH': f'{tmp}{os.pathsep}{os.environ["PATH"]}'}
+            subprocess.run(['bash', '-c', step['run']], env=env, check=True, capture_output=True)
+            calls = [call.strip('\n').split('\n') for call in log.read_text().split('---\n') if call.strip()]
+        return {call[call.index('--profile') + 1]: call[call.index('-E') + 1] for call in calls if 'nextest' in call}
+
     def test_desktop_media_tests_run_alone_and_the_others_side_by_side(self):
-        native = (ROOT / '.github/workflows/desktop-native.yml').read_text()
         profiles = tomllib.loads((ROOT / 'desktop/.config/nextest.toml').read_text())['profile']
         self.assertEqual(profiles['ci-media']['test-threads'], 1)
         self.assertNotIn('test-threads', profiles['ci'])
-        media = re.search(r'MEDIA_TESTS: (.*)\n', native).group(1)
-        self.assertIn('package(gelabber-media-core)', media)
-        self.assertIn('--profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$MEDIA_TESTS"',
-                      native)
-        self.assertIn('--profile ci --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "not ($MEDIA_TESTS)"',
-                      native)
+        media = 'package(gelabber-media-core) | package(gelabber-call)'
+        self.assertEqual(self.nextest_filters(core_tests=True), {'ci-media': media, 'ci': f'not ({media})'})
+
+    def test_without_the_core_tests_the_call_crate_still_runs_alone(self):
+        # GEL-559: the core's own tests are left out, and still not run side by side.
+        media = 'package(gelabber-media-core) | package(gelabber-call)'
+        self.assertEqual(self.nextest_filters(core_tests=False),
+                         {'ci-media': 'package(gelabber-call)', 'ci': f'not ({media})'})
 
 
 if __name__ == '__main__':

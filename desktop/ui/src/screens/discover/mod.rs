@@ -191,6 +191,15 @@ pub fn enabled(ctx: &egui::Context, app: &AppCtx) -> Option<bool> {
     })
 }
 
+/// What the instance answered, `None` until it did and after a failed read
+/// with no answer (`useDirectoryStatus().data?.enabled`), unlike
+/// [`enabled`]: the server settings show Verzeichnis switched off only on
+/// an answer (GEL-219).
+pub fn answered(ctx: &egui::Context, app: &AppCtx) -> Option<bool> {
+    enabled(ctx, app)?;
+    with(ctx, |s| s.status.value.as_ref().map(|v| v.enabled))
+}
+
 /// The /discover route's check (`requireDirectory`): as [`enabled`], but
 /// on the way in a failed read with no answer is read again first, as
 /// `ensureQueryData` fetches what it does not have.
@@ -588,9 +597,7 @@ fn take_answers(ctx: &egui::Context, app: &mut AppCtx, s: &mut State, search: &D
             Some(OpState::Failed(error)) => {
                 s.joining.remove(&server);
                 app.client.clear_op(key);
-                if let Some(text) = crate::toasts::error_text(&error) {
-                    app.toasts.error(text);
-                }
+                app.toasts.api_error(&error);
                 s.list.stale = true;
             }
             Some(OpState::Pending) => {}
@@ -611,9 +618,7 @@ fn take_answers(ctx: &egui::Context, app: &mut AppCtx, s: &mut State, search: &D
                 l.retry_at = None;
             }),
             Err(error) => {
-                if let Some(text) = crate::toasts::error_text(&error) {
-                    app.toasts.error(text);
-                }
+                app.toasts.api_error(&error);
                 s.list.stale = true;
             }
         }

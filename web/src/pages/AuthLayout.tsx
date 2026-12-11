@@ -1,15 +1,23 @@
 // The frame around sign-in, invite and mail-link pages: the app icon and
 // wordmark over one centred card, with the Living Room artwork behind it on
 // wide screens. No app header; these pages are the front door. Under the
-// card, the links to the legal pages this instance published.
+// card, the links to the legal pages this instance published and the
+// switch between German and English.
 
 import { Link, Outlet } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 
+import { useSession } from "../auth/store.ts";
+import { changeAccountLocale } from "../i18n/account.ts";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { language } from "../i18n/catalogs/language.ts";
-import { useCurrentLocale } from "../i18n/locale.ts";
+import {
+  LOCALES,
+  setLocale,
+  useCurrentLocale,
+  type Locale,
+} from "../i18n/locale.ts";
 import {
   legalPageUrl,
   usePublicPages,
@@ -49,7 +57,10 @@ export function AuthFrame({ children }: { children: ReactNode }) {
           </Link>
         )}
         {children}
-        <LegalLinks legal={pages.legal} />
+        <div className="auth-meta">
+          <LegalLinks legal={pages.legal} />
+          <LanguageSwitch />
+        </div>
       </div>
     </main>
   );
@@ -76,6 +87,40 @@ function LegalLinks({ legal }: { legal: PublicPages["legal"] }) {
         </a>
       ))}
     </nav>
+  );
+}
+
+/**
+ * "Deutsch · English", each in its own language. Signed out it switches
+ * this device (remembered for the next visit, and a new account takes it);
+ * signed in, as on an invite or a mailed link, it changes the account's
+ * language like the "Sprache" setting.
+ */
+function LanguageSwitch() {
+  const t = useT(language);
+  const current = useCurrentLocale();
+  const signedIn = useSession((state) => state.user !== null);
+  const choose = (locale: Locale) => {
+    if (locale === current) return;
+    if (signedIn) void changeAccountLocale(locale);
+    else setLocale(locale);
+  };
+  return (
+    <div role="group" className="auth-language" aria-label={t("section.title")}>
+      {LOCALES.map((locale, i) => (
+        <span key={locale}>
+          {i > 0 ? <span aria-hidden="true">{/* i18n-ok */}·</span> : null}
+          <button
+            type="button"
+            lang={locale}
+            aria-pressed={locale === current}
+            onClick={() => choose(locale)}
+          >
+            {t(`option.${locale}`)}
+          </button>
+        </span>
+      ))}
+    </div>
   );
 }
 

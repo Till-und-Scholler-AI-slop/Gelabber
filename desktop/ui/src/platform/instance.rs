@@ -99,7 +99,16 @@ fn read_line<S: Timed>(stream: &mut S, deadline: Instant) -> Option<String> {
         let left = deadline
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())?;
-        stream.set_timeout(Some(left)).ok()?;
+        match stream.set_timeout(Some(left)) {
+            Ok(()) => {}
+            // macOS refuses it (EINVAL) once the other end closed; a read
+            // then returns what was sent, or the end, without waiting.
+            Err(e)
+                if cfg!(target_os = "macos")
+                    && e.kind() == std::io::ErrorKind::InvalidInput
+                    && e.raw_os_error().is_some() => {}
+            Err(_) => return None,
+        }
         match stream.read(&mut byte) {
             Ok(0) => return None,
             Ok(_) if byte[0] == b'\n' => return String::from_utf8(line).ok(),
@@ -428,6 +437,19 @@ mod tests {
         assert!(set, "woken before show was set");
         assert!(instance.take_show(), "woken, but nothing to show");
         assert!(!instance.take_show());
+    }
+
+    /// The running app answers and closes its end at once: the second
+    /// start still reads the answer (macOS refuses a read timeout on a
+    /// socket whose other end closed).
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_is_read_after_the_other_side_closed() {
+        let (mut app, mut asking) = std::os::unix::net::UnixStream::pair().unwrap();
+        writeln!(app, "{ANSWER}").unwrap();
+        drop(app);
+        let line = read_line(&mut asking, Instant::now() + WAIT);
+        assert_eq!(line.as_deref(), Some(ANSWER));
     }
 
     #[cfg(unix)]

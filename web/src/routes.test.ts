@@ -14,8 +14,15 @@ import { settingsOrigin } from "./pages/settingsClose.ts";
 import { router, signedInTarget, validateAuthSearch } from "./routes.tsx";
 import { queryClient, setQueryScope } from "./queryClient.ts";
 
+/** What a route's guard gets of the address: its query and hash. */
+type At = { search?: Record<string, unknown>; hash?: string };
+
 /** Runs a route's guard and returns what it threw, if anything. */
-function guard(routeId: string, params: Record<string, string> = {}) {
+function guard(
+  routeId: string,
+  params: Record<string, string> = {},
+  { search = {}, hash = "" }: At = {},
+) {
   const beforeLoad = (
     router.routesById as Record<
       string,
@@ -23,11 +30,22 @@ function guard(routeId: string, params: Record<string, string> = {}) {
     >
   )[routeId].options.beforeLoad;
   try {
-    beforeLoad?.({ params });
+    beforeLoad?.({ params, search, location: { search, hash } });
   } catch (thrown) {
     return thrown;
   }
   return undefined;
+}
+
+/** The address a guard's redirect leads to, query and hash included. */
+function redirectedTo(thrown: unknown): string {
+  expect(isRedirect(thrown)).toBe(true);
+  const { options } = thrown as {
+    options: Parameters<typeof router.buildLocation>[0] & { replace?: boolean };
+  };
+  // Forwarding replaces the old address, so Back skips it.
+  expect(options.replace).toBe(true);
+  return router.buildLocation(options).href;
 }
 
 describe("router", () => {
@@ -105,10 +123,13 @@ describe("router", () => {
     };
     try {
       expect(
-        await target({ oidc_error: "cancelled", redirect: "/settings/konto" }),
-      ).toBe("/settings/konto?oidc_error=cancelled");
-      expect(await target({ redirect: "/settings/konto" })).toBe(
-        "/settings/konto",
+        await target({
+          oidc_error: "cancelled",
+          redirect: "/settings/security",
+        }),
+      ).toBe("/settings/security?oidc_error=cancelled");
+      expect(await target({ redirect: "/settings/security" })).toBe(
+        "/settings/security",
       );
       // Elsewhere a signed-in visitor still just goes on.
       expect(
@@ -221,14 +242,21 @@ describe("where a signed-in visitor of the login page goes", () => {
     expect(signedInTarget({})).toBe("/");
     expect(signedInTarget({ redirect: "/d" })).toBe("/d");
     expect(
-      signedInTarget({ redirect: "/settings/konto", oidc_error: "failed" }),
-    ).toBe("/settings/konto?oidc_error=failed");
+      signedInTarget({ redirect: "/settings/security", oidc_error: "failed" }),
+    ).toBe("/settings/security?oidc_error=failed");
+    expect(
+      signedInTarget({
+        redirect: "/settings/security?delete=1",
+        oidc_error: "failed",
+      }),
+    ).toBe("/settings/security?delete=1&oidc_error=failed");
+    // A flow a tab of the previous version started names the old area.
     expect(
       signedInTarget({
         redirect: "/settings/konto?delete=1",
         oidc_error: "failed",
       }),
-    ).toBe("/settings/konto?delete=1&oidc_error=failed");
+    ).toBe("/settings/security?delete=1&oidc_error=failed");
     expect(signedInTarget({ redirect: "/d", oidc_error: "failed" })).toBe("/d");
   });
 });
@@ -253,24 +281,59 @@ describe("settings routes", () => {
     ).toBe(true);
   });
 
-  it("sends old profile links to the profile area", () => {
-    const thrown = guard("/profile");
-    expect(isRedirect(thrown)).toBe(true);
-    expect(thrown).toMatchObject({
-      options: { to: "/settings/$area", params: { area: "profil" } },
-    });
+  it("has English addresses", () => {
+    expect(SETTINGS_AREAS.map(({ id }) => id)).toEqual([
+      "profile",
+      "security",
+      "feedback",
+      "blocked",
+      "appearance",
+      "themes",
+      "audio",
+      "video",
+      "notifications",
+      "app",
+      "about",
+    ]);
   });
 
-  it("sends the old Profilkarte area to the merged profile area", () => {
-    const thrown = guard("/workspace/settings/$area", { area: "profilkarte" });
-    expect(isRedirect(thrown)).toBe(true);
-    expect(thrown).toMatchObject({
-      options: {
-        to: "/settings/$area",
-        params: { area: "profil" },
-        replace: true,
-      },
-    });
+  it("sends old profile links to the profile area", () => {
+    expect(redirectedTo(guard("/profile"))).toBe("/settings/profile");
+  });
+
+  it("forwards every old area address, with what the link carries", () => {
+    // Mails already sent link to the German addresses, so they stay.
+    for (const [old, now] of [
+      ["profil", "profile"],
+      ["profilkarte", "profile"],
+      ["konto", "security"],
+      ["blockiert", "blocked"],
+      ["darstellung", "appearance"],
+      ["benachrichtigungen", "notifications"],
+    ]) {
+      expect(
+        redirectedTo(guard("/workspace/settings/$area", { area: old })),
+      ).toBe(`/settings/${now}`);
+    }
+    // After linking a provider, and a failed one.
+    expect(
+      redirectedTo(
+        guard(
+          "/workspace/settings/$area",
+          { area: "konto" },
+          { search: { connected: "google" } },
+        ),
+      ),
+    ).toBe("/settings/security?connected=google");
+    expect(
+      redirectedTo(
+        guard(
+          "/workspace/settings/$area",
+          { area: "konto" },
+          { search: { oidc_error: "cancelled" }, hash: "devices" },
+        ),
+      ),
+    ).toBe("/settings/security?oidc_error=cancelled#devices");
     // Names an object's own keys do not count as old areas.
     expect(
       isNotFound(guard("/workspace/settings/$area", { area: "constructor" })),
@@ -279,11 +342,9 @@ describe("settings routes", () => {
 
   it("opens Darstellung where the sidebar already lists the areas", () => {
     // No window in this test, so it counts as a wide screen.
-    const thrown = guard("/workspace/settings");
-    expect(isRedirect(thrown)).toBe(true);
-    expect(thrown).toMatchObject({
-      options: { params: { area: "darstellung" }, replace: true },
-    });
+    expect(redirectedTo(guard("/workspace/settings"))).toBe(
+      "/settings/appearance",
+    );
   });
 });
 
@@ -303,14 +364,23 @@ describe("settings origin", () => {
 });
 
 describe("operator routes", () => {
+  type OperatorRoute =
+    | "/workspace/operator"
+    | "/workspace/operator/$page"
+    | "/workspace/betrieb"
+    | "/workspace/betrieb/$page";
+
   /** Runs an async guard and returns what it threw, if anything. */
   async function guardAsync(
-    routeId: "/workspace/betrieb" | "/workspace/betrieb/$page",
+    routeId: OperatorRoute,
     params: Record<string, string> = {},
+    { search = {}, hash = "" }: At = {},
   ) {
     try {
       await router.routesById[routeId].options.beforeLoad?.({
         params,
+        search,
+        location: { search, hash },
       } as never);
     } catch (thrown) {
       return thrown;
@@ -328,40 +398,87 @@ describe("operator routes", () => {
     useSession.setState({ status: "anonymous", user: null, operator: false }),
   );
 
+  /** The German page slugs of `/betrieb/<page>` and where they went. */
+  const OLD_PAGES = [
+    ["einladungen", "invites"],
+    ["konten", "accounts"],
+    ["server", "servers"],
+    ["meldungen", "reports"],
+    ["feedback", "feedback"],
+    ["auslastung", "usage"],
+  ] as const;
+
   it("gives every page of Betrieb its own address inside the workspace", async () => {
     signIn(true);
+    expect(OPERATOR_PAGES).toEqual(OLD_PAGES.map(([, now]) => now));
     for (const page of OPERATOR_PAGES) {
-      const matches = router.matchRoutes(`/betrieb/${page}`, {});
+      const matches = router.matchRoutes(`/operator/${page}`, {});
       expect(matches.map((match) => match.routeId)).toEqual([
         "__root__",
         "/workspace",
-        "/workspace/betrieb/$page",
+        "/workspace/operator/$page",
       ]);
       expect(
-        await guardAsync("/workspace/betrieb/$page", { page }),
+        await guardAsync("/workspace/operator/$page", { page }),
       ).toBeUndefined();
     }
   });
 
-  it("opens Server for /betrieb", async () => {
+  it("opens Server for /operator", async () => {
     signIn(true);
-    const thrown = await guardAsync("/workspace/betrieb");
-    expect(isRedirect(thrown)).toBe(true);
-    expect(thrown).toMatchObject({
-      options: {
-        to: "/betrieb/$page",
-        params: { page: "server" },
-        replace: true,
-      },
-    });
+    expect(redirectedTo(await guardAsync("/workspace/operator"))).toBe(
+      "/operator/servers",
+    );
+  });
+
+  it("forwards every old address, with its search and mail entry", async () => {
+    signIn(true);
+    expect(redirectedTo(await guardAsync("/workspace/betrieb"))).toBe(
+      "/operator",
+    );
+    for (const [old, now] of OLD_PAGES) {
+      expect(router.matchRoutes(`/betrieb/${old}`, {}).at(-1)?.routeId).toBe(
+        "/workspace/betrieb/$page",
+      );
+      expect(
+        redirectedTo(
+          await guardAsync("/workspace/betrieb/$page", { page: old }),
+        ),
+      ).toBe(`/operator/${now}`);
+    }
+    // "Zum Server" from Meldungen, and the entry an operator mail names.
+    expect(
+      redirectedTo(
+        await guardAsync(
+          "/workspace/betrieb/$page",
+          { page: "server" },
+          { search: { q: "Wohnzimmer" } },
+        ),
+      ),
+    ).toBe("/operator/servers?q=Wohnzimmer");
+    const entry = "0b7e6c52-4d55-4c1e-9a43-3f1d8a2b9c10";
+    expect(
+      redirectedTo(
+        await guardAsync(
+          "/workspace/betrieb/$page",
+          { page: "feedback" },
+          { search: { entry } },
+        ),
+      ),
+    ).toBe(`/operator/feedback?entry=${entry}`);
   });
 
   it("is not found for anyone but an operator", async () => {
     signIn(false);
+    expect(isNotFound(await guardAsync("/workspace/operator"))).toBe(true);
     expect(isNotFound(await guardAsync("/workspace/betrieb"))).toBe(true);
     for (const page of OPERATOR_PAGES)
       expect(
-        isNotFound(await guardAsync("/workspace/betrieb/$page", { page })),
+        isNotFound(await guardAsync("/workspace/operator/$page", { page })),
+      ).toBe(true);
+    for (const [old] of OLD_PAGES)
+      expect(
+        isNotFound(await guardAsync("/workspace/betrieb/$page", { page: old })),
       ).toBe(true);
   });
 
@@ -369,9 +486,13 @@ describe("operator routes", () => {
     signIn(true);
     expect(
       isNotFound(
-        await guardAsync("/workspace/betrieb/$page", { page: "audit" }),
+        await guardAsync("/workspace/operator/$page", { page: "audit" }),
       ),
     ).toBe(true);
+    for (const page of ["audit", "constructor"])
+      expect(
+        isNotFound(await guardAsync("/workspace/betrieb/$page", { page })),
+      ).toBe(true);
   });
 });
 
@@ -431,6 +552,16 @@ describe("the directory route", () => {
   });
 });
 
+describe("the friends page", () => {
+  it("opens the tab its address names, and Alle for any other", () => {
+    const tabOf = (search: string) =>
+      router.matchRoutes("/d/friends", { tab: search }).at(-1)?.search;
+    expect(tabOf("add")).toEqual({ tab: "add" });
+    expect(tabOf("pending")).toEqual({ tab: "pending" });
+    expect(tabOf("blocked")).toEqual({ tab: undefined });
+  });
+});
+
 describe("the feedback settings area", () => {
   async function guardFeedback() {
     try {
@@ -475,7 +606,7 @@ describe("the feedback settings area", () => {
     const beforeLoad =
       router.routesById["/workspace/settings/$area"].options.beforeLoad;
     expect(
-      beforeLoad?.({ params: { area: "konto" } } as never),
+      beforeLoad?.({ params: { area: "security" } } as never),
     ).toBeUndefined();
   });
 });

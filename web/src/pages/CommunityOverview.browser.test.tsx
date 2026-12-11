@@ -1,7 +1,21 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import { StreamVideo } from "./CommunityOverview.tsx";
+// The app's tokens and sheets: the card is measured as the app draws it.
+import "../theme/startup.ts";
+import "../index.css";
+import type { MissedCard } from "../servers/overview.ts";
+import type { Channel, ServerDetail } from "../servers/types.ts";
+import { MissedChannel, StreamVideo } from "./CommunityOverview.tsx";
 
 class Sentinel extends EventTarget {
   release = vi.fn(async () => {
@@ -101,5 +115,96 @@ describe("screen wake lock of a Live's card", () => {
     await expect.poll(() => request.mock.calls.length).toBe(1);
     await screen.unmount();
     await expect.poll(() => sentinels[0]?.release.mock.calls.length).toBe(1);
+  });
+});
+
+/** A busy channel's card, one line (GEL-75), with the real router. */
+async function mountMissedCard() {
+  const channel: Channel = {
+    id: "c1",
+    server_id: "s1",
+    category_id: null,
+    name: "allgemein",
+    kind: "text",
+    created_at: "2026-01-01T00:00:00Z",
+    limited: false,
+    role_ids: [],
+  };
+  const card: MissedCard = {
+    channel,
+    unread: 42,
+    mentioned: false,
+    latest: 42,
+    readOrder: 0,
+    busy: true,
+  };
+  const server = { id: "s1" } as ServerDetail;
+  const root = createRootRoute({
+    component: () => (
+      <MissedChannel
+        server={server}
+        card={card}
+        messages={undefined}
+        alone={false}
+        reply={null}
+        members={[]}
+      />
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: "/s/$serverId/c/$channelId",
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await router.load();
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+// GEL-250: the card's read button says what the rest of the app says.
+describe("a missed channel's card", () => {
+  it("names its read button as the chat does", async () => {
+    await mountMissedCard();
+    await expect
+      .element(page.getByRole("button", { name: "Als gelesen markieren" }))
+      .toBeVisible();
+  });
+
+  it("keeps to the card at phone width, the read button its check alone", async () => {
+    await page.viewport(360, 800);
+    const screen = await mountMissedCard();
+    const button = page.getByRole("button", { name: "Als gelesen markieren" });
+    await expect.element(button).toBeVisible();
+    const card = screen.container.querySelector<HTMLElement>(".overview-card")!;
+    const head = card.querySelector<HTMLElement>(".overview-card__head")!;
+    const name = card.querySelector<HTMLElement>(".overview-card__name")!;
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+    expect(head.scrollWidth).toBeLessThanOrEqual(head.clientWidth);
+    // The channel keeps more than its icon beside the count and buttons.
+    expect(name.getBoundingClientRect().width).toBeGreaterThan(40);
+    await expect
+      .element(page.getByRole("link", { name: "Öffnen" }))
+      .toBeVisible();
+    await expect
+      .element(button)
+      .toHaveAttribute("title", "Als gelesen markieren");
+    await expect
+      .element(page.getByText("Als gelesen markieren", { exact: true }))
+      .not.toBeVisible();
+  });
+
+  it("shows the read button's words where there is room", async () => {
+    await page.viewport(1280, 800);
+    await mountMissedCard();
+    await expect
+      .element(page.getByText("Als gelesen markieren", { exact: true }))
+      .toBeVisible();
   });
 });

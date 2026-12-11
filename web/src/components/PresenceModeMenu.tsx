@@ -2,7 +2,7 @@
 // Away, Do not disturb, Invisible. A mode other than Automatic asks for how
 // long first (1 h, 8 h, 24 h, until changed), right below its row.
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import {
   MODE_DURATIONS,
@@ -37,6 +37,7 @@ export function PresenceModeMenu({ onDone }: { onDone: () => void }) {
   const t = useT(shell);
   const current = usePresenceMode((state) => modeAt(state));
   const [asking, setAsking] = useState<PresenceMode | null>(null);
+  const heading = useId();
 
   const choose = (mode: PresenceMode, duration?: ModeDuration) => {
     setAsking(null);
@@ -47,7 +48,11 @@ export function PresenceModeMenu({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <div role="group" aria-label={t("presenceMode.label")}>
+    <div role="group" aria-labelledby={heading}>
+      {/* A heading, not an entry: the menu's arrow keys step over it. */}
+      <div id={heading} className="presence-mode__heading">
+        {t("presenceMode.label")}
+      </div>
       {PRESENCE_MODES.map((mode) => {
         const open = asking === mode;
         const hint =

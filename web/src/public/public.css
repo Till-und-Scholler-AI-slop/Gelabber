@@ -312,6 +312,14 @@ html {
   color: var(--lr-muted);
   font-size: 13px;
 }
+.lp-note + .lp-note {
+  margin-top: var(--lr-space-2);
+}
+.lp-note a {
+  color: var(--lr-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 
 /* The table and its monitors. The side monitors turn in towards the
    middle; every monitor stands on the table's top edge. */

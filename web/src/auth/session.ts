@@ -347,8 +347,21 @@ async function signInSession<T extends SessionResponse>(
   }
 }
 
-export async function login(email: string, password: string): Promise<User> {
-  return (await signIn("/auth/login", { email, password })) as User;
+/**
+ * Signs in with a password. An unconfirmed account is refused with
+ * `email_unverified` and, unless `resendConfirmation` is false, mailed a new
+ * confirmation link.
+ */
+export async function login(
+  email: string,
+  password: string,
+  { resendConfirmation = true }: { resendConfirmation?: boolean } = {},
+): Promise<User> {
+  return (await signIn("/auth/login", {
+    email,
+    password,
+    resend_confirmation: resendConfirmation,
+  })) as User;
 }
 
 /**
@@ -388,16 +401,18 @@ export async function verifyEmail(
 
 /**
  * Sets a new password through a mailed reset link. Every session of the
- * account ends; this tab is signed in with a fresh one.
+ * account ends; this tab is signed in with a fresh one. `providersRemoved`
+ * counts the provider sign-ins the reset dropped because they did not
+ * belong to the confirmed address.
  */
 export async function resetPassword(
   token: string,
   password: string,
-): Promise<User> {
-  return (await signIn("/auth/password-reset/confirm", {
-    token,
-    password,
-  })) as User;
+): Promise<{ user: User; providersRemoved: number }> {
+  const session = await signInSession<
+    SessionResponse & { user: User; providers_removed: number }
+  >("/auth/password-reset/confirm", { token, password });
+  return { user: session.user, providersRemoved: session.providers_removed };
 }
 
 /**

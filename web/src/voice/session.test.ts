@@ -1,5 +1,5 @@
 import * as callSounds from "./callSounds.ts";
-import { useAudioProcessing } from "./audioProcessing.ts";
+import { retryNoiseFilter, useAudioProcessing } from "./audioProcessing.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ClientFrame, ErrFrame, SigEvent } from "../ws/protocol.ts";
@@ -46,6 +46,7 @@ import {
 import { videoBitrateCeiling } from "./videoLimits.ts";
 import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { QUIET_MS } from "./testTiming.ts";
+import { MEDIA_REQUEST_DEADLINE_MS } from "./mediaPeer.ts";
 import { resetVoiceRoster, useVoiceRoster, voiceOf } from "./roster.ts";
 import {
   resetMediaSettingsForTests,
@@ -928,7 +929,13 @@ describe("voice session", () => {
   /** The join's replay of `owners`, each live: it comes before the own `j`. */
   function replayLives(emit: (event: SigEvent) => void, ...owners: string[]) {
     for (const u of owners) {
-      const base = { op: "sig" as const, s: "srv", c: "voice", u, replay: true };
+      const base = {
+        op: "sig" as const,
+        s: "srv",
+        c: "voice",
+        u,
+        replay: true,
+      };
       emit({ ...base, t: "j" });
       emit({ ...base, t: "p", k: "s" });
     }
@@ -1141,7 +1148,15 @@ describe("voice session", () => {
       expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
       expect(f.watchFrames()).toEqual({
         gateway: [
-          { op: "sig", t: "w", s: "srv", c: "voice", o: "ada", k: "s", on: true },
+          {
+            op: "sig",
+            t: "w",
+            s: "srv",
+            c: "voice",
+            o: "ada",
+            k: "s",
+            on: true,
+          },
         ],
         // A new media seat is told again; one that stayed still knows.
         media: keepMedia ? [] : [{ u: "ada", k: "s", on: true }],
@@ -1197,7 +1212,14 @@ describe("voice session", () => {
       watch: ["ada", "bob"],
     });
     // Ada's Live ended between the click and the join; Bob's runs.
-    emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "ada", replay: true });
+    emitSig({
+      op: "sig",
+      t: "j",
+      s: "srv",
+      c: "voice",
+      u: "ada",
+      replay: true,
+    });
     replayLives(emitSig, "bob");
     emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
     expect(useVoice.getState().sourceSubscriptions).toEqual({
@@ -2971,7 +2993,8 @@ describe("voice session", () => {
       expect(
         env.errors.some(
           (error) =>
-            error instanceof Error && error.message.includes("Browser-Ersatz"),
+            error instanceof Error &&
+            error.message.includes("die Filter des Browsers springen ein"),
         ),
       ).toBe(true);
       expect(useVoice.getState().status).toBe("joined");
@@ -3019,6 +3042,100 @@ describe("voice session", () => {
     } finally {
       globalThis.AudioContext = previousContext;
       globalThis.AudioWorkletNode = previousWorklet;
+    }
+  });
+
+  // GEL-233: "Erneut versuchen" brings the chosen filter back without a reload.
+  it("captures with the chosen filter again when the user retries after it failed", async () => {
+    const worklets: Array<{ onprocessorerror: (() => void) | null }> = [];
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        state = "running";
+        sampleRate = 48_000;
+        onstatechange: (() => void) | null = null;
+        audioWorklet = { addModule: async () => {} };
+        resume = async () => {};
+        close = async () => {
+          this.state = "closed";
+        };
+        createMediaStreamSource() {
+          return { connect() {}, disconnect() {} };
+        }
+        createGain() {
+          return { gain: { value: 1 }, connect() {}, disconnect() {} };
+        }
+        createMediaStreamDestination() {
+          return { stream: fakeStream(`processed-${worklets.length}`) };
+        }
+      },
+    );
+    vi.stubGlobal(
+      "AudioWorkletNode",
+      class {
+        onprocessorerror: (() => void) | null = null;
+        port = {
+          onmessage: null as
+            ((event: { data: { ready: boolean } }) => void) | null,
+          postMessage() {},
+          close() {},
+        };
+        constructor() {
+          worklets.push(this);
+          queueMicrotask(() =>
+            this.port.onmessage?.({ data: { ready: true } }),
+          );
+        }
+        connect() {}
+        disconnect() {}
+      },
+    );
+    const hash =
+      "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c";
+    const digest = vi
+      .spyOn(globalThis.crypto.subtle, "digest")
+      .mockImplementation(
+        async () =>
+          Uint8Array.from(hash.match(/../g)!, (part) => parseInt(part, 16))
+            .buffer,
+      );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
+      ),
+    );
+    try {
+      const asked: MediaStreamConstraints[] = [];
+      const env = install({
+        mediaStreamFor: (index, constraints) => {
+          asked.push(constraints);
+          return fakeStream(`mic-${index}`);
+        },
+      });
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      await until(() =>
+        expect(useAudioProcessing.getState().actual).toBe("enhanced"),
+      );
+      // RNNoise fails mid-call: the browser's filters stand in.
+      worklets.at(-1)!.onprocessorerror?.();
+      await until(() =>
+        expect(useAudioProcessing.getState()).toMatchObject({
+          actual: "browser",
+          standIn: "error",
+        }),
+      );
+      expect(asked.at(-1)?.audio).toMatchObject({ noiseSuppression: true });
+      expect(env.errors.length).toBeGreaterThan(0);
+      // "Erneut versuchen": Standard again, with the browser's filter off.
+      expect(retryNoiseFilter()).toBe(true);
+      await until(() =>
+        expect(useAudioProcessing.getState().actual).toBe("enhanced"),
+      );
+      expect(asked.at(-1)?.audio).toMatchObject({ noiseSuppression: false });
+    } finally {
+      digest.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 
@@ -3731,13 +3848,73 @@ describe("source and transport continuity", () => {
       expect(useVoice.getState().status).toBe("joined");
       expect(useVoice.getState().connection).toBe("connected");
     }
-    // The fourth within a minute: the call ends with a way back.
+    // The fourth within a minute: the call ends with a way back, and says
+    // that the servers disagree, not that the seat was refused (GEL-237).
     env.emitMedia({ op: "err", e: "unauthorized" });
     expect(useVoice.getState().status).toBe("idle");
-    expect(useVoice.getState().lostCall).not.toBeNull();
-    expect(env.errors).toEqual([new MediaError("unauthorized")]);
+    expect(useVoice.getState().lostCall?.cause).toBe("seatConflict");
+    expect(messages(env.errors)).toEqual([
+      "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert.",
+    ]);
     await vi.advanceTimersByTimeAsync(QUIET_MS);
     expect(env.peers).toHaveLength(4);
+  });
+
+  /** Fails each seat's send transport until the call gives up; how many
+   * seats it built. */
+  async function failEachSeat(env: Awaited<ReturnType<typeof connected>>) {
+    let seat = 0;
+    while (useVoice.getState().status === "joined") {
+      await until(() => expect(env.peers[seat]?.audio).toBeTruthy());
+      env.peers[seat]!.setTransportState("send", "failed");
+      // The ICE restart's deadline, then the rebuild's backoff.
+      await vi.advanceTimersByTimeAsync(15_000);
+      seat += 1;
+    }
+    return seat;
+  }
+
+  it("GEL-237: a join whose media never connects ends as blocked on the person's side", async () => {
+    const env = await connected();
+    expect(await failEachSeat(env)).toBe(8);
+    expect(useVoice.getState().lostCall?.cause).toBe("networkBlocked");
+    expect(messages(env.errors)).toEqual([
+      "Die Verbindung wird wahrscheinlich auf deiner Seite blockiert. Prüfe Firewall und VPN und ob UDP erlaubt ist.",
+    ]);
+  });
+
+  it("GEL-237: a join whose media connected once is not called blocked", async () => {
+    const env = await connected();
+    env.peers[0]!.setTransportState("send", "connected");
+    expect(await failEachSeat(env)).toBe(8);
+    expect(useVoice.getState().lostCall?.cause).toBe("connectionLost");
+    expect(messages(env.errors)).toEqual([
+      "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.",
+    ]);
+  });
+
+  it("GEL-237: a media server that stops answering ends the call as not responding", async () => {
+    // The first seat works; every later socket closes without an answer.
+    const env = await connected({ refuseMedia: (index) => index > 0 });
+    env.peers[0]!.setTransportState("send", "connected");
+    env.closeMedia();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(useVoice.getState().status).toBe("idle");
+    expect(useVoice.getState().lostCall?.cause).toBe("serverDown");
+    expect(messages(env.errors)).toEqual([
+      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+    ]);
+  });
+
+  it("GEL-237: a first join the media server leaves unanswered says it is not responding", async () => {
+    const env = install({ holdJoin: true });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await vi.advanceTimersByTimeAsync(MEDIA_REQUEST_DEADLINE_MS + 1_000);
+    expect(useVoice.getState().status).toBe("idle");
+    expect(useVoice.getState().lostCall?.cause).toBe("serverDown");
+    expect(messages(env.errors)).toEqual([
+      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+    ]);
   });
 
   it("does not toast each ICE failure but still rebuilds on unauthorized", async () => {
@@ -4253,10 +4430,12 @@ describe("authoritative mediasoup session lifecycle", () => {
     const state = useVoice.getState();
     expect(state.status).toBe("idle");
     expect(state.connection).toBe("failed");
+    // Offline, no seat reached the media server: no cause to name.
     expect(state.lostCall).toEqual({
       serverId: "srv",
       channelId: "voice",
       channelName: "Voice",
+      cause: "connectionLost",
     });
     expect(messages(env.errors)).toContain(
       "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.",
@@ -4268,7 +4447,12 @@ describe("authoritative mediasoup session lifecycle", () => {
     leaveVoice();
     useVoice.setState({
       connection: "failed",
-      lostCall: { serverId: "srv", channelId: "voice", channelName: "Voice" },
+      lostCall: {
+        serverId: "srv",
+        channelId: "voice",
+        channelName: "Voice",
+        cause: "connectionLost",
+      },
     });
     dismissLostCall();
     expect(useVoice.getState()).toMatchObject({

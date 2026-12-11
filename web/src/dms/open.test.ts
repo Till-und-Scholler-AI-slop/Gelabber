@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../api/client.ts";
-import { isGoneError, lastDmStillListed, shouldOpenLastDm } from "./open.ts";
+import { isGoneError, lastDmStillListed } from "./open.ts";
 import type { DirectMessage } from "./types.ts";
 
 const dm = (id: string): DirectMessage => ({
@@ -25,12 +25,5 @@ describe("DM open targets", () => {
     expect(lastDmStillListed("dm-1", [dm("dm-2")])).toBe(false);
     expect(lastDmStillListed("dm-1", undefined)).toBe(false);
     expect(lastDmStillListed(null, [dm("dm-1")])).toBe(false);
-  });
-
-  it("does not auto-open last-DM after a failed detail fetch", () => {
-    expect(shouldOpenLastDm("dm-1", [dm("dm-1")], false)).toBe(true);
-    expect(shouldOpenLastDm("dm-1", [dm("dm-1")], true)).toBe(false);
-    expect(shouldOpenLastDm("dm-1", [dm("other")], false)).toBe(false);
-    expect(shouldOpenLastDm("dm-1", undefined, false)).toBe(false);
   });
 });

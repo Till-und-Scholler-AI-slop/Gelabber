@@ -245,7 +245,15 @@ pub struct CallState {
     /// wieder", for a few seconds ([`logic::SILENT_MIC_BACK`]).
     pub mic_back: bool,
     /// The call whose connection was lost, to offer joining it again.
-    pub lost_call: Option<(Uuid, Uuid)>,
+    pub lost_call: Option<LostCall>,
+}
+
+/// A call whose connection was lost: where it was, and why (GEL-237).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LostCall {
+    pub server: Uuid,
+    pub channel: Uuid,
+    pub cause: logic::LostCause,
 }
 
 /// The newest decoded picture of a video, I420.
@@ -437,6 +445,8 @@ pub(crate) struct Inner {
     gate: Mutex<ptt::Gate>,
     #[cfg(feature = "testing")]
     retries: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
+    filter_retries: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     joins: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
@@ -693,6 +703,8 @@ impl Call {
                 #[cfg(feature = "testing")]
                 retries: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
+                filter_retries: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
                 joins: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 last_join: Mutex::new(None),
@@ -816,10 +828,14 @@ impl Call {
         self.inner.write(|s| {
             if let (Some(server), Some(channel)) = (s.server, s.channel) {
                 *s = CallState {
-                    status: CallStatus::Failed(logic::lost_call_message().into()),
+                    status: CallStatus::Failed(logic::LostCause::ConnectionLost.message().into()),
                     devices: std::mem::take(&mut s.devices),
                     push_to_talk_open: s.push_to_talk_open,
-                    lost_call: Some((server, channel)),
+                    lost_call: Some(LostCall {
+                        server,
+                        channel,
+                        cause: logic::LostCause::ConnectionLost,
+                    }),
                     ..CallState::default()
                 };
             }
@@ -833,6 +849,17 @@ impl Call {
         self.inner.retries.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
         media::retry_microphone(&self.inner);
+    }
+
+    /// Tries the chosen noise filter again where it failed or was too slow
+    /// (GEL-233): the microphone opens again with the same settings, and
+    /// the core loads Strong again or gives it a clean history. Nothing
+    /// without a call.
+    pub fn retry_noise_filter(&self) {
+        #[cfg(feature = "testing")]
+        self.inner.filter_retries.fetch_add(1, Ordering::AcqRel);
+        #[cfg(feature = "media")]
+        media::retry_noise_filter(&self.inner);
     }
 
     /// Puts away the notice of a microphone that sends no sound; its words
@@ -890,6 +917,12 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn microphone_retries(&self) -> u64 {
         self.inner.retries.load(Ordering::Acquire)
+    }
+
+    /// Tests: how often [`Self::retry_noise_filter`] was called.
+    #[cfg(feature = "testing")]
+    pub fn noise_filter_retries(&self) -> u64 {
+        self.inner.filter_retries.load(Ordering::Acquire)
     }
 
     /// The measurements of the running call, for the diagnostics tab.

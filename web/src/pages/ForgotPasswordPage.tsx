@@ -3,7 +3,13 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client.ts";
-import { errorMessage, fieldMessage, validateEmail } from "../auth/rules.ts";
+import { useAccountMailStatus } from "../auth/mail.ts";
+import {
+  apiErrorMessage,
+  errorMessage,
+  fieldMessage,
+  validateEmail,
+} from "../auth/rules.ts";
 import { requestPasswordReset, useSession } from "../auth/session.ts";
 import { RESEND_COOLDOWN_S, useCooldown } from "../auth/useCooldown.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
@@ -32,6 +38,10 @@ export function ForgotPasswordPage() {
     onSuccess: () => setSentTo(email.trim()),
     onError: fromError,
   });
+  // No mailer: the server says so, or answers the request 404 (GEL-219).
+  const mailOff =
+    useAccountMailStatus() === false ||
+    (mutation.error instanceof ApiError && mutation.error.code === "not_found");
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -42,6 +52,8 @@ export function ForgotPasswordPage() {
     }
     mutation.mutate();
   };
+
+  if (mailOff) return <ResetNeedsOperator />;
 
   if (sentTo !== null) {
     return (
@@ -76,7 +88,7 @@ export function ForgotPasswordPage() {
           }}
           error={errors.fields.email}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <SubmitButton
           size="lg"
           pending={mutation.isPending}
@@ -95,7 +107,24 @@ export function ForgotPasswordPage() {
   );
 }
 
-function ResetMailSent({
+/** Without mail there is no link to send: the person who runs the
+ * instance resets the password. */
+function ResetNeedsOperator() {
+  const t = useT(auth);
+  return (
+    <section className="lr-auth-card">
+      <h1>{t("forgot.title")}</h1>
+      <p className="auth-lead">{t("forgot.noMail")}</p>
+      <p className="auth-footer">
+        <Link to="/login" className="auth-link">
+          {t("page.backToSignIn")}
+        </Link>
+      </p>
+    </section>
+  );
+}
+
+export function ResetMailSent({
   email,
   onOtherAddress,
 }: {
@@ -122,9 +151,10 @@ function ResetMailSent({
         start(Math.ceil(error.retryAfter));
       show({
         tone: "error",
-        message: errorMessage(
-          error instanceof ApiError ? error.code : "internal",
-        ),
+        message:
+          error instanceof ApiError
+            ? apiErrorMessage(error)
+            : errorMessage("internal"),
       });
     },
   });
@@ -153,7 +183,7 @@ function ResetMailSent({
           pendingLabel={t("page.sending")}
           onClick={() => resend.mutate()}
         >
-          {seconds > 0 ? t("page.resendIn", { seconds }) : t("forgot.resend")}
+          {seconds > 0 ? t("page.resendIn", { seconds }) : t("page.resendLink")}
         </Button>
         <InlineStatus status={status} />
         <Button variant="ghost" size="lg" onClick={onOtherAddress}>

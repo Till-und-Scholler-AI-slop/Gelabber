@@ -135,7 +135,7 @@ async fn notice(
         sender,
         excerpt: excerpt(&text),
         link: format!(
-            "{}/betrieb/feedback?entry={feedback_id}",
+            "{}/operator/feedback?entry={feedback_id}",
             mailer.public_url()
         ),
     };

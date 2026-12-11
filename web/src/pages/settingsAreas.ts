@@ -7,34 +7,34 @@ import { NAVIGATION_DRAWER_MAX_WIDTH } from "../components/WorkspaceNavigation.t
 
 // Labels and descriptions are in the `settings` catalog, as
 // `group.<id>`, `area.<id>.label` and `area.<id>.description`.
-export const SETTINGS_GROUPS = [{ id: "konto" }, { id: "app" }] as const;
+export const SETTINGS_GROUPS = [{ id: "account" }, { id: "app" }] as const;
 
 export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]["id"];
 
 export const SETTINGS_AREAS = [
   {
-    id: "profil",
+    id: "profile",
     scope: "account",
-    group: "konto",
+    group: "account",
   },
   {
-    id: "konto",
+    id: "security",
     scope: "account",
-    group: "konto",
+    group: "account",
   },
   // Only while the instance takes feedback (`GET /api/feedback/status`).
   {
     id: "feedback",
     scope: "account",
-    group: "konto",
+    group: "account",
   },
   {
-    id: "blockiert",
+    id: "blocked",
     scope: "account",
-    group: "konto",
+    group: "account",
   },
   {
-    id: "darstellung",
+    id: "appearance",
     group: "app",
   },
   {
@@ -53,7 +53,7 @@ export const SETTINGS_AREAS = [
     group: "app",
   },
   {
-    id: "benachrichtigungen",
+    id: "notifications",
     group: "app",
   },
   // Last: installing is done once; About is reference.
@@ -77,14 +77,20 @@ export type SettingsArea = (typeof SETTINGS_AREAS)[number]["id"];
 export type SettingsAreaInfo = (typeof SETTINGS_AREAS)[number];
 
 /** Where `/settings` and the gear lead. */
-export const DEFAULT_SETTINGS_AREA: SettingsArea = "darstellung";
+export const DEFAULT_SETTINGS_AREA: SettingsArea = "appearance";
 
 /**
- * Old area ids that still reach their page: "Profilkarte" became part of
- * "Profil" in v0.15 (GEL-101), and links and bookmarks to it stay.
+ * Old area ids that still reach their page. The areas had German ids until
+ * GEL-257, and mails already sent link to them, so these stay. "Profilkarte"
+ * became part of "Profil" in v0.15 (GEL-101).
  */
 const SETTINGS_AREA_ALIASES: ReadonlyMap<string, SettingsArea> = new Map([
-  ["profilkarte", "profil"],
+  ["profil", "profile"],
+  ["profilkarte", "profile"],
+  ["konto", "security"],
+  ["blockiert", "blocked"],
+  ["darstellung", "appearance"],
+  ["benachrichtigungen", "notifications"],
 ]);
 
 /** The area an old id now leads to, if it is one. */

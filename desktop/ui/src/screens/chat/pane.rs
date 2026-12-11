@@ -557,10 +557,14 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         history.messages.iter().map(|m| (m, None, None)).collect();
     for (p, m) in history.pending.iter().zip(pending.iter()) {
         let state = match &p.failed {
-            Some(_) => SendState::Failed {
-                error: row::failure_line(p),
-                uncertain: p.uncertain,
-            },
+            Some(_) => {
+                let failure = row::failure_line(p);
+                SendState::Failed {
+                    error: failure.text,
+                    uncertain: p.uncertain,
+                    retry: failure.retry,
+                }
+            }
             None => SendState::Sending {
                 visible: (input.now - p.created_at).num_milliseconds() >= 400,
             },

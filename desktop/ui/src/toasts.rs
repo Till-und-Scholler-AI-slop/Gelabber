@@ -27,8 +27,17 @@ struct Toast {
     counted: Option<f64>,
     hover: bool,
     focus: bool,
-    /// A button such as "Ansehen": its label and the address it opens.
-    action: Option<(String, String)>,
+    /// A button such as "Ansehen": its label and what it does.
+    action: Option<(String, Action)>,
+}
+
+/// What a toast's button does.
+#[derive(Clone, Debug, PartialEq)]
+enum Action {
+    /// Opens an address in the app.
+    Open(String),
+    /// Copies a server fault's reference (GEL-216).
+    Copy(String),
 }
 
 impl Toast {
@@ -153,7 +162,24 @@ impl Toasts {
         label: impl Into<String>,
         href: impl Into<String>,
     ) {
-        self.push(text.into(), false, Some((label.into(), href.into())));
+        self.push(
+            text.into(),
+            false,
+            Some((label.into(), Action::Open(href.into()))),
+        );
+    }
+
+    /// The notices queued on the context since the last pass
+    /// ([`crate::platform::files::notice`]): where a save went or why not,
+    /// a link the system could not open.
+    pub fn take_queued(&mut self, ctx: &egui::Context) {
+        for (text, failed) in crate::platform::files::take_notices(ctx) {
+            if failed {
+                self.error(text);
+            } else {
+                self.notify(text);
+            }
+        }
     }
 
     /// `notifyError`: an error toast with the warning icon.
@@ -170,11 +196,37 @@ impl Toasts {
             .map(str::to_owned)
             .or_else(|| error_text(error));
         if let Some(text) = text {
-            self.error(format!("{failed} {text}"));
+            self.error_of(format!("{failed} {text}"), error);
         }
     }
 
-    fn push(&mut self, text: String, error: bool, action: Option<(String, String)>) {
+    /// `notifyError(error)`: the error toast of `error` alone; none for a
+    /// lost session.
+    pub fn api_error(&mut self, error: &ApiError) {
+        if let Some(text) = error_text(error) {
+            self.error_of(text, error);
+        }
+    }
+
+    /// An error toast whose text came from `error`: a server fault's
+    /// reference, which the text names, gets a button that copies it.
+    fn error_of(&mut self, text: String, error: &ApiError) {
+        // The sentence leaves out what the system said; the log keeps it
+        // for the diagnostics (GEL-540).
+        if error.fault().is_some() {
+            tracing::warn!("{text} ({error})");
+        }
+        let failure = crate::rules::Failure::from_api(error);
+        let action = crate::rules::shown_reference(&failure).map(|reference| {
+            (
+                gelabber_i18n::auth::error_copy_reference().to_owned(),
+                Action::Copy(reference.to_owned()),
+            )
+        });
+        self.push(text, true, action);
+    }
+
+    fn push(&mut self, text: String, error: bool, action: Option<(String, Action)>) {
         // A burst of the same notice shows once; a fourth error is dropped.
         // One with an action is its own.
         if action.is_none()
@@ -260,6 +312,7 @@ impl Toasts {
         let right = composer.map_or(screen.right(), |r| r.right()) - 16.0;
         let mut closed = None;
         let mut acted = None;
+        let mut copy = None;
         let mut holds = Vec::new();
         let mut span: Option<(f32, f32)> = None;
         // Info toasts sit above the error toasts.
@@ -285,9 +338,9 @@ impl Toasts {
                     };
                     // `.ui-toast__action`: a small ghost button in the accent's
                     // text colour, 12px before the close button.
-                    let action = toast.action.as_ref().map(|(label, href)| {
+                    let action = toast.action.as_ref().map(|(label, action)| {
                         let button = Button::new(label).ghost().small().text_color(c.accent_text);
-                        (button.natural_width(ui), label, href)
+                        (button.natural_width(ui), label, action)
                     });
                     let action_w = action.as_ref().map_or(0.0, |(w, _, _)| w + 12.0);
                     let text_w = width - left_pad - 12.0 - 32.0 - 9.0 - action_w;
@@ -371,7 +424,7 @@ impl Toasts {
                     }
                     let mut hover = button.hovered();
                     let mut focus = button.has_focus();
-                    if let Some((w, label, href)) = action {
+                    if let Some((w, label, action)) = action {
                         let at = Rect::from_min_size(
                             pos2(close.left() - 12.0 - w, rect.center().y - 16.0),
                             Vec2::new(w, 32.0),
@@ -385,7 +438,12 @@ impl Toasts {
                                 .text_color(c.accent_text),
                         );
                         if pressed.clicked() {
-                            acted = Some(href.clone());
+                            match action {
+                                Action::Open(href) => acted = Some(href.clone()),
+                                Action::Copy(reference) => {
+                                    copy = Some((reference.clone(), toast.text.clone()));
+                                }
+                            }
                             closed = Some(toast.id);
                         }
                         hover |= pressed.hovered();
@@ -413,6 +471,15 @@ impl Toasts {
         if let Some(id) = closed {
             self.items.retain(|t| t.id != id);
         }
+        // `copyReference`: "Kopiert" says it worked; if it did not, the
+        // error comes back to be read off.
+        if let Some((reference, text)) = copy {
+            if crate::screens::chat::clipboard::copy(&ctx, &reference) {
+                self.notify(gelabber_i18n::common::copied());
+            } else {
+                self.error(text);
+            }
+        }
         if let Some(next) = self
             .items
             .iter()
@@ -437,6 +504,8 @@ mod tests {
             message: String::new(),
             fields,
             retry_after: None,
+            request_id: None,
+            scope: None,
         }
     }
 
@@ -551,6 +620,27 @@ mod tests {
         assert_eq!(t.texts(), ["a", "b", "c", "a"]);
     }
 
+    /// The 21st different reaction (`{"emoji": "limit"}`, GEL-539) says
+    /// the limit, as the web does.
+    #[test]
+    fn a_reaction_over_the_limit_says_the_limit() {
+        let limit = || api("validation_failed", serde_json::json!({"emoji": "limit"}));
+        let failed = || gelabber_client::store::failure_text("react:1").unwrap();
+        let mut t = Toasts::default();
+        let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        t.failure(failed(), None, &limit());
+        drop(german);
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        t.failure(failed(), None, &limit());
+        assert_eq!(
+            t.texts(),
+            [
+                "Reaktion nicht gespeichert. Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
+                "Reaction not saved. A message can have at most 20 different reactions.",
+            ]
+        );
+    }
+
     #[test]
     fn a_missing_message_is_named() {
         let mut t = Toasts::default();
@@ -597,12 +687,86 @@ mod tests {
                 serde_json::json!({"name": "required"})
             ))
             .as_deref(),
-            Some("Name fehlt.")
+            Some("Name: Angabe fehlt.")
         );
+    }
+
+    /// A request without an answer: a plain sentence by its fault, and
+    /// what the system said only in the detail (GEL-540).
+    #[test]
+    fn network_errors_are_plain_sentences() {
+        use gelabber_client::NetworkFault;
+        let raw = "Connection refused (os error 111)";
+        let cases = [
+            (
+                NetworkFault::Unreachable,
+                "Der Server ist nicht erreichbar. Prüfe die Verbindung.",
+            ),
+            (
+                NetworkFault::TimedOut,
+                "Der Server antwortet nicht. Bitte noch einmal versuchen.",
+            ),
+            (
+                NetworkFault::Tls,
+                "Die sichere Verbindung zum Server ist fehlgeschlagen.",
+            ),
+            (
+                NetworkFault::Interrupted,
+                "Die Verbindung zum Server ist abgebrochen. Bitte noch einmal versuchen.",
+            ),
+        ];
+        for (fault, sentence) in cases {
+            let error = ApiError::network(fault, raw);
+            assert_eq!(error_text(&error).as_deref(), Some(sentence));
+            assert_eq!(error.detail(), Some(raw));
+        }
+        let mut toasts = Toasts::default();
+        toasts.failure(
+            "Nachricht nicht gelöscht.",
+            None,
+            &ApiError::network(NetworkFault::Unreachable, raw),
+        );
+        let text = &toasts.items[0].text;
         assert_eq!(
-            error_text(&ApiError::Transport("reset".into())).as_deref(),
-            Some("Keine Verbindung zum Server.")
+            text,
+            "Nachricht nicht gelöscht. Der Server ist nicht erreichbar. Prüfe die Verbindung."
         );
+        assert!(!text.contains("os error"), "{text}");
+    }
+
+    /// The detail a toast leaves out goes to the log, at the level it
+    /// keeps by default.
+    #[test]
+    fn a_network_toast_logs_its_detail() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone, Default)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let error = ApiError::network(
+            gelabber_client::NetworkFault::Unreachable,
+            "Connection refused (os error 111)",
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            Toasts::default().failure("Nachricht nicht gelöscht.", None, &error);
+        });
+        let log = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("WARN"), "{log}");
+        assert!(log.contains("Connection refused (os error 111)"), "{log}");
     }
 
     /// Every optimistic write: its op fails in the store, the notice
@@ -676,5 +840,105 @@ mod tests {
             }
         }
         assert!(t.texts().is_empty());
+    }
+
+    thread_local! {
+        static COPIED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn record(_: &egui::Context, text: &str) -> bool {
+        COPIED.with(|c| c.borrow_mut().push(text.to_owned()));
+        true
+    }
+
+    fn fault(status: u16, code: &str) -> ApiError {
+        ApiError::Api {
+            status,
+            code: code.into(),
+            message: String::new(),
+            fields: serde_json::Value::Null,
+            retry_after: None,
+            request_id: Some("9f2c41d07ab3e815".into()),
+            scope: None,
+        }
+    }
+
+    /// `notifyError` (toasts.test.ts, GEL-216): a server fault's toast
+    /// names its reference and copies it; the toast closes, "Kopiert" says
+    /// it worked. A fault with a sentence of its own has no button.
+    #[test]
+    fn a_server_faults_toast_copies_its_reference() {
+        use egui_kittest::kittest::Queryable as _;
+        let toasts = std::cell::RefCell::new(Toasts::default());
+        toasts
+            .borrow_mut()
+            .failure("Nachricht nicht gelöscht.", None, &fault(500, "internal"));
+        toasts.borrow_mut().failure(
+            "GIF nicht gesendet.",
+            None,
+            &fault(502, "upstream_unavailable"),
+        );
+        let gateway = format!(
+            "GIF nicht gesendet. {}",
+            gelabber_i18n::auth::error_upstream_unavailable()
+        );
+        assert_eq!(
+            toasts.borrow().texts(),
+            [
+                "Nachricht nicht gelöscht. Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815",
+                gateway.as_str(),
+            ]
+        );
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 400.0))
+            .with_step_dt(0.1)
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), Theme::dark());
+                crate::screens::chat::clipboard::set_copier(ui.ctx(), record);
+                assert_eq!(toasts.borrow_mut().show(ui, true), None);
+            });
+        harness.run_steps(2);
+        assert_eq!(harness.query_all_by_label("Referenz kopieren").count(), 1);
+        harness.get_by_label("Referenz kopieren").click();
+        harness.run_steps(2);
+        assert_eq!(COPIED.with(|c| c.borrow().clone()), ["9f2c41d07ab3e815"]);
+        assert_eq!(toasts.borrow().texts(), [gateway.as_str(), "Kopiert"]);
+        // The other ways to an error toast carry it too.
+        let mut t = Toasts::default();
+        t.api_error(&fault(500, "internal"));
+        assert_eq!(
+            t.texts(),
+            ["Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
+        );
+        assert!(
+            matches!(&t.items[0].action, Some((_, Action::Copy(id))) if id == "9f2c41d07ab3e815")
+        );
+        t.api_error(&fault(401, "unauthenticated"));
+        assert_eq!(t.texts().len(), 1);
+    }
+
+    /// Where the clipboard fails, the error comes back to be read off.
+    #[test]
+    fn a_reference_that_could_not_be_copied_comes_back() {
+        use egui_kittest::kittest::Queryable as _;
+        let toasts = std::cell::RefCell::new(Toasts::default());
+        toasts.borrow_mut().api_error(&fault(500, "internal"));
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 400.0))
+            .with_step_dt(0.1)
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), Theme::dark());
+                crate::screens::chat::clipboard::set_copier(ui.ctx(), |_, _| false);
+                toasts.borrow_mut().show(ui, true);
+            });
+        harness.run_steps(2);
+        harness.get_by_label("Referenz kopieren").click();
+        harness.run_steps(2);
+        assert_eq!(
+            toasts.borrow().texts(),
+            ["Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
+        );
     }
 }

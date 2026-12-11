@@ -52,8 +52,13 @@ pub enum SendState {
     /// Still on its way; the status shows after 400ms.
     Sending { visible: bool },
     /// Not sent; `uncertain`: the answer to the bind was lost, so the
-    /// message may be saved and is not offered again (`"uncertain"`).
-    Failed { error: String, uncertain: bool },
+    /// message may be saved and is not offered again (`"uncertain"`);
+    /// `retry`: sending the same again can help (`attempt.retry`).
+    Failed {
+        error: String,
+        uncertain: bool,
+        retry: bool,
+    },
 }
 
 impl SendState {
@@ -74,7 +79,9 @@ impl SendState {
     pub fn failure(&self) -> Option<String> {
         match self {
             Self::Sending { .. } => None,
-            Self::Failed { error, uncertain } => Some(if *uncertain {
+            Self::Failed {
+                error, uncertain, ..
+            } => Some(if *uncertain {
                 format!("{error} {}", texts::row_uncertain_hint())
             } else {
                 error.clone()
@@ -83,15 +90,19 @@ impl SendState {
     }
 }
 
-/// `attempt.error`: the server's reason (`sendFailureText`), or
-/// "{stage} fehlgeschlagen." and the uploads the server turned down, by
-/// file name.
-pub fn failure_line(pending: &gelabber_client::PendingMessage) -> String {
+/// `attempt.error` and `attempt.retry`: the server's reason
+/// (`sendFailure`), or "{stage} fehlgeschlagen." and the uploads the server
+/// turned down, by file name; a lost answer gets the stage's text
+/// (`uncertainFailure`).
+pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::SendFailure {
     let mut line = pending.stage.failed().to_owned();
     let Some(error) = &pending.failed else {
-        return line;
+        return crate::rules::SendFailure {
+            text: line,
+            retry: true,
+        };
     };
-    match gelabber_client::store::rejected_uploads(error) {
+    let retry = match gelabber_client::store::rejected_uploads(error) {
         // A rejection naming its files says why itself.
         Some(rejected) => {
             for (index, field, code) in rejected {
@@ -104,16 +115,22 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> String {
                     ));
                 }
             }
+            crate::rules::upload_retry_helps(error)
+        }
+        None if gelabber_client::store::send_uncertain(pending.stage, error) => {
+            line = crate::rules::uncertain_failure(pending.stage, error);
+            false
         }
         None => {
-            line = gelabber_client::store::send_failure_text(
+            return crate::rules::send_failure(
                 pending.stage,
                 error,
                 pending.gif.is_some(),
+                pending.failed_at,
             );
         }
-    }
-    line
+    };
+    crate::rules::SendFailure { text: line, retry }
 }
 
 pub struct RowCx<'a> {
@@ -432,7 +449,12 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         let top = stack.add(2.0, block.height(), 0.0);
         out.status_line = Some((top, block));
     }
-    if let Some(send @ SendState::Failed { uncertain, .. }) = &cx.send {
+    if let Some(
+        send @ SendState::Failed {
+            uncertain, retry, ..
+        },
+    ) = &cx.send
+    {
         let text = Block::wrapped(
             ui,
             &send.failure().unwrap_or_default(),
@@ -447,8 +469,8 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             top,
             Failure {
                 text,
-                // Sending again could save it twice.
-                retry: !uncertain,
+                // Sending again could save it twice, or fail the same.
+                retry: !uncertain && *retry,
                 edit: msg.gif.is_none(),
             },
         ));
@@ -616,7 +638,22 @@ impl BarItem {
 
 pub struct BarButton {
     pub item: BarItem,
+    /// Its accessible name.
     pub label: String,
+    /// What it shows on hover: its name, but "Bearbeiten" as the menu says
+    /// for "Nachricht bearbeiten" (GEL-250) and the hint for "Löschen".
+    pub tooltip: String,
+}
+
+impl BarButton {
+    /// A button whose tooltip is its name.
+    fn named(item: BarItem, label: String) -> Self {
+        Self {
+            item,
+            tooltip: label.clone(),
+            label,
+        }
+    }
 }
 
 /// What a click on a bar button asks for; `at` is the button's rect,
@@ -659,31 +696,32 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
                 .reactions
                 .iter()
                 .any(|r| r.emoji == *emoji && r.users.contains(&cx.me));
-            out.push(BarButton {
-                label: if given {
+            out.push(BarButton::named(
+                BarItem::React {
+                    emoji: emoji.clone(),
+                    given,
+                },
+                if given {
                     texts::menu_remove_reaction(emoji)
                 } else {
                     texts::menu_react_with(emoji)
                 },
-                item: BarItem::React {
-                    emoji: emoji.clone(),
-                    given,
-                },
-            });
+            ));
         }
-        out.push(BarButton {
-            item: BarItem::Picker,
-            label: texts::reactions_add().to_owned(),
-        });
-        out.push(BarButton {
-            item: BarItem::Reply,
-            label: texts::row_reply().to_owned(),
-        });
+        out.push(BarButton::named(
+            BarItem::Picker,
+            texts::reactions_add().to_owned(),
+        ));
+        out.push(BarButton::named(
+            BarItem::Reply,
+            texts::row_reply().to_owned(),
+        ));
     }
     if show_edit {
         out.push(BarButton {
             item: BarItem::Edit,
             label: texts::row_edit_label().to_owned(),
+            tooltip: texts::row_edit().to_owned(),
         });
     }
     // Shift on my own message (GEL-177): between edit and more, so "more"
@@ -692,12 +730,13 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
         out.push(BarButton {
             item: BarItem::Delete,
             label: common::delete().to_owned(),
+            tooltip: texts::menu_delete_hint().to_owned(),
         });
     }
-    out.push(BarButton {
-        item: BarItem::More,
-        label: texts::row_more_label().to_owned(),
-    });
+    out.push(BarButton::named(
+        BarItem::More,
+        texts::row_more_label().to_owned(),
+    ));
     out
 }
 
@@ -1184,12 +1223,7 @@ fn paint_bar(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if !(menu_open && more) {
-            let tip = if delete {
-                texts::menu_delete_hint()
-            } else {
-                button.label.as_str()
-            };
-            Tooltip::new(tip).on_hover(&response, Side::Above);
+            Tooltip::new(&button.tooltip).on_hover(&response, Side::Above);
         }
         if response.clicked() {
             let shift = ui.input(|i| i.modifiers.shift);
@@ -1623,6 +1657,36 @@ mod tests {
         assert_eq!(bar_ids(&held), bar_ids(&f.cx()));
     }
 
+    /// GEL-250: the bar's tooltips are its names, but "Nachricht bearbeiten"
+    /// shows "Bearbeiten" as the menu names it, and "Löschen" its hint.
+    #[test]
+    fn the_bar_shows_its_names_as_tooltips_but_edit_and_delete() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let f = Fixture::new();
+        let held = RowCx {
+            shift: true,
+            ..f.cx()
+        };
+        let buttons = bar_buttons(&held);
+        let edit = buttons
+            .iter()
+            .find(|b| b.item == BarItem::Edit)
+            .expect("edit");
+        assert_eq!(edit.label, "Nachricht bearbeiten");
+        assert_eq!(edit.tooltip, "Bearbeiten");
+        let delete = buttons
+            .iter()
+            .find(|b| b.item == BarItem::Delete)
+            .expect("delete");
+        assert_eq!(delete.label, "Löschen");
+        assert_eq!(delete.tooltip, "Löschen (Umschalt: ohne Nachfrage)");
+        for button in &buttons {
+            if !matches!(button.item, BarItem::Edit | BarItem::Delete) {
+                assert_eq!(button.tooltip, button.label, "{:?}", button.item);
+            }
+        }
+    }
+
     #[test]
     fn a_click_on_a_bar_button_asks_for_its_action() {
         let id = Uuid::from_u128(7);
@@ -2025,10 +2089,15 @@ mod tests {
             message: String::new(),
             fields: serde_json::json!({"gif": "invalid"}),
             retry_after: None,
+            request_id: None,
+            scope: None,
         });
+        let failure = failure_line(&p);
+        assert!(!failure.retry, "the same GIF is refused again");
         let state = SendState::Failed {
-            error: failure_line(&p),
+            error: failure.text,
             uncertain: false,
+            retry: failure.retry,
         };
         assert_eq!(state.status(), "Nicht gesendet");
         assert_eq!(
@@ -2037,16 +2106,50 @@ mod tests {
         );
     }
 
+    /// The upload limit's time counts from when the refusal came back, so
+    /// the row says the same time on every frame (GEL-227).
+    #[test]
+    fn an_upload_limit_names_the_time_from_the_refusal() {
+        use gelabber_client::store::SendStage;
+        let mut p =
+            gelabber_client::PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
+        p.stage = SendStage::Presign;
+        p.failed = Some(gelabber_client::ApiError::Api {
+            status: 429,
+            code: "rate_limited".into(),
+            message: String::new(),
+            fields: serde_json::Value::Null,
+            retry_after: Some(1800.0),
+            request_id: None,
+            scope: Some(gelabber_client::LimitScope::Uploads),
+        });
+        p.failed_at = "2026-12-10T08:00:00Z".parse().unwrap();
+        let failure = failure_line(&p);
+        let time =
+            crate::screens::chat::time::format_clock("2026-12-10T08:30:00Z".parse().unwrap());
+        assert_eq!(
+            failure.text,
+            format!("Upload-Limit erreicht. Versuch es um {time} noch mal.")
+        );
+        assert!(failure.retry);
+    }
+
     #[test]
     fn a_lost_answer_reads_as_unknown() {
         use gelabber_client::store::SendStage;
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), "Hallo".into(), chrono::Utc::now());
-        p.failed = Some(gelabber_client::ApiError::Transport("reset".into()));
+        p.failed = Some(gelabber_client::ApiError::network(
+            gelabber_client::NetworkFault::Interrupted,
+            "reset",
+        ));
         p.uncertain = true;
+        let failure = failure_line(&p);
+        assert!(!failure.retry, "a lost answer is not sent again");
         let state = SendState::Failed {
-            error: failure_line(&p),
+            error: failure.text,
             uncertain: p.uncertain,
+            retry: failure.retry,
         };
         assert_eq!(state.status(), "Status unklar – Verlauf prüfen");
         assert_eq!(
@@ -2070,10 +2173,15 @@ mod tests {
             message: String::new(),
             fields: serde_json::json!({"attachment_ids.0": "mismatch"}),
             retry_after: None,
+            request_id: None,
+            scope: None,
         });
+        let failure = failure_line(&p);
+        assert!(!failure.retry, "the same file is refused again");
         let state = SendState::Failed {
-            error: failure_line(&p),
+            error: failure.text,
             uncertain: false,
+            retry: failure.retry,
         };
         assert_eq!(state.status(), "Nicht gesendet");
         assert_eq!(
@@ -2083,8 +2191,13 @@ mod tests {
             )
         );
         p.stage = SendStage::Upload;
-        p.failed = Some(gelabber_client::ApiError::Transport("timeout".into()));
-        assert_eq!(failure_line(&p), "Dateiübertragung fehlgeschlagen.");
+        p.failed = Some(gelabber_client::ApiError::network(
+            gelabber_client::NetworkFault::Interrupted,
+            "timeout",
+        ));
+        let failure = failure_line(&p);
+        assert_eq!(failure.text, "Dateiübertragung fehlgeschlagen.");
+        assert!(failure.retry);
     }
 
     #[test]
@@ -2102,5 +2215,82 @@ mod tests {
             "hi @Jonas und @Unbekannt"
         );
         assert_eq!(readable_mentions("a <@x> b", &names), "a <@x> b");
+    }
+
+    /// A failed row offers "Erneut senden" only where sending the same
+    /// again can help; "Bearbeiten" and "Verwerfen" stay (GEL-216).
+    #[test]
+    fn a_failed_row_offers_a_retry_only_where_it_helps() {
+        use egui_kittest::kittest::Queryable as _;
+        let me = Uuid::from_u128(1);
+        let msg: Message = serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(2),
+            "channel_id": Uuid::nil(),
+            "author": {"id": me, "name": "Lena", "avatar_url": null},
+            "content": "Hallo",
+            "created_at": "2026-11-05T16:21:00Z",
+            "edited_at": null,
+            "revision": 0,
+            "created_order": 1,
+        }))
+        .expect("message");
+        let names = HashMap::new();
+        let revealed = HashSet::new();
+        let images =
+            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let quick = quick_reactions(Vec::new());
+        for retry in [true, false] {
+            let send = SendState::Failed {
+                error: "Du darfst hier keine Nachrichten senden.".into(),
+                uncertain: false,
+                retry,
+            };
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(700.0, 300.0))
+                .build_ui(|ui| {
+                    crate::fonts::install(ui.ctx());
+                    let cx = RowCx {
+                        msg: &msg,
+                        continued: false,
+                        mine: true,
+                        mentioned: false,
+                        send: Some(send.clone()),
+                        can_send: true,
+                        can_delete: true,
+                        me,
+                        names: &names,
+                        now: chrono::Utc::now(),
+                        revealed: &revealed,
+                        copied: None,
+                        images: &images,
+                        reactions: Vec::new(),
+                        edit: None,
+                        edit_error: None,
+                        edit_suggestions: &[],
+                        highlight: 0.0,
+                        gif_url: None,
+                        uploads: None,
+                        actions: true,
+                        quick: &quick,
+                        shift: false,
+                        pad_x: PAD_X,
+                    };
+                    let laid = layout(ui, &cx, 600.0);
+                    let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));
+                    let look = Look {
+                        hovered: false,
+                        menu_open: false,
+                    };
+                    paint(ui, &cx, &laid, rect, look, None);
+                });
+            harness.run_steps(2);
+            assert_eq!(
+                harness.query_all_by_label("Erneut senden").count(),
+                usize::from(retry),
+                "retry {retry}"
+            );
+            assert_eq!(harness.query_all_by_label("Bearbeiten").count(), 1);
+            assert_eq!(harness.query_all_by_label("Verwerfen").count(), 1);
+        }
     }
 }

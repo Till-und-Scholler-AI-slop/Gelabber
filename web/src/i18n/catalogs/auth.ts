@@ -36,6 +36,9 @@ export const auth = defineCatalog(
     "error.network": "Keine Verbindung zum Server.",
     "error.internal":
       "Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.",
+    "error.server":
+      "Auf dem Server ist etwas schiefgelaufen. Referenz: {reference}",
+    "error.copyReference": "Referenz kopieren",
     "error.malformedAnswer":
       "Die Antwort des Servers war unvollständig. Es kann trotzdem geklappt haben.",
     "error.invitationRequired": "Zum Registrieren brauchst du eine Einladung.",
@@ -80,6 +83,10 @@ export const auth = defineCatalog(
     "error.alreadyFriends": "Ihr seid schon befreundet.",
     "error.friendRequestDeclined":
       "Eine neue Freundschaftsanfrage geht erst später wieder.",
+    "error.friendRequestDeclinedIn":
+      "Eine neue Freundschaftsanfrage geht {when} wieder.",
+    "error.friendRequestDeclinedFrom":
+      "Eine neue Freundschaftsanfrage geht ab {time} wieder.",
     "error.friendRequestsFull":
       "Du hast zu viele offene Freundschaftsanfragen. Warte erst auf Antworten.",
     "error.blocked":
@@ -96,7 +103,7 @@ export const auth = defineCatalog(
     "fieldLabel.avatarUrl": "Avatar-URL",
     "fieldLabel.bio": "Über mich",
     "fieldLabel.pronouns": "Pronomen",
-    "fieldLabel.statusText": "Status",
+    "fieldLabel.statusText": "Statustext",
     "fieldLabel.accentColor": "Akzentfarbe",
     "fieldLabel.bannerColor": "Bannerfarbe",
     "fieldLabel.bannerUrl": "Banner",
@@ -104,12 +111,9 @@ export const auth = defineCatalog(
     "fieldLabel.kind": "Kanaltyp",
     "fieldLabel.categoryId": "Kategorie",
     "fieldLabel.memberPermissions": "Rechte",
-    "fieldLabel.maxUses": "Maximale Nutzungen",
-    "fieldLabel.expiresInHours": "Gültigkeit",
+    "fieldLabel.maxUses": "Wie oft nutzbar",
+    "fieldLabel.expiresInHours": "Läuft ab nach",
     "fieldLabel.content": "Nachricht",
-    "fieldLabel.cursor": "Cursor",
-    "fieldLabel.limit": "Anzahl",
-    "fieldLabel.userId": "Nutzer",
     "fieldLabel.filename": "Dateiname",
     "fieldLabel.contentType": "Dateityp",
     "fieldLabel.size": "Datei",
@@ -117,21 +121,27 @@ export const auth = defineCatalog(
     "fieldLabel.gif": "GIF",
     "fieldLabel.q": "Suche",
     "fieldLabel.token": "Link",
-    "fieldLabel.other": "Eingabe",
     "fieldLabel.color": "Farbe",
     "fieldLabel.roles": "Rollen",
     "fieldLabel.roleIds": "Zugriff",
     "fieldLabel.invitation": "Einladungscode",
+    "fieldLabel.details": "Details",
+    "fieldLabel.reason": "Grund",
+    "fieldLabel.description": "Beschreibung",
+    "fieldLabel.language": "Sprache",
+    "fieldLabel.note": "Notiz",
+    "fieldLabel.expiresInDays": "Gültig",
 
     // Field codes (auth/rules.ts `fieldMessage`).
-    "fieldError.required": "{label} fehlt.",
+    "fieldError.required": "{label}: Angabe fehlt.",
     "fieldError.passwordTooShort": "Mindestens {min} Zeichen.",
-    "fieldError.tooShort": "{label} ist zu kurz.",
+    "fieldError.tooShort": "{label}: zu kurz.",
+    "fieldError.fileEmpty": "Die Datei ist leer.",
     "fieldError.fileTooLarge": "Die Datei ist zu groß (max. 25 MB).",
     "fieldError.tooManyFiles": "Höchstens 10 Dateien pro Nachricht.",
     "fieldError.tooManyPixels":
       "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).",
-    "fieldError.tooLong": "{label} ist zu lang.",
+    "fieldError.tooLong": "{label}: zu lang.",
     "fieldError.tooLarge": "Alle Dateien zusammen sind zu groß (max. 100 MB).",
     "fieldError.mismatch": "Der Inhalt der Datei passt nicht zu ihrem Typ.",
     "fieldError.taken": "Diese E-Mail-Adresse ist schon registriert.",
@@ -150,6 +160,8 @@ export const auth = defineCatalog(
       "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
     "fieldError.friendCodeInvalid":
       "Ein Freundescode hat acht Zeichen, etwa K7QX-M2PD.",
+    "fieldError.friendCodeUnknown":
+      "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.",
     "fieldError.emailInvalid": "Das sieht nicht wie eine E-Mail-Adresse aus.",
     "fieldError.avatarUrlInvalid": "Bitte eine vollständige https-URL angeben.",
     "fieldError.colorInvalid": "Bitte eine Farbe im Format #rrggbb wählen.",
@@ -157,9 +169,15 @@ export const auth = defineCatalog(
       "Nur Text und Zeilenumbrüche, keine Steuerzeichen.",
     "fieldError.lineInvalid": "Nur eine Zeile Text, keine Steuerzeichen.",
     "fieldError.contentTypeInvalid": "Dieser Dateityp ist nicht erlaubt.",
-    "fieldError.invalid": "{label} ist ungültig.",
+    "fieldError.invalid": "{label}: ungültige Angabe.",
+    // Fields no form shows: what failed, not the field (GEL-216).
+    "fieldError.list": "Diese Liste konnte nicht geladen werden.",
+    "fieldError.person": "Diese Person wurde nicht gefunden.",
+    "fieldError.request": "Die Anfrage war ungültig.",
     "fieldError.roleNameTaken": "Diesen Namen hat schon eine Rolle.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
+    "fieldError.reactionLimit":
+      "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
     "fieldError.roleIdsInvalid":
       "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.",
 
@@ -195,6 +213,7 @@ export const auth = defineCatalog(
     "page.sending": "Wird gesendet…",
     "page.newLinkSent": "Neuer Link gesendet.",
     "page.resendIn": "Erneut senden ({seconds} s)",
+    "page.resendLink": "Link erneut senden",
     "page.checkInbox": "Postfach prüfen",
     "page.noMail":
       "Keine Mail erhalten? Prüfe den Spam-Ordner oder sende den Link erneut.",
@@ -226,7 +245,7 @@ export const auth = defineCatalog(
     "login.oidcAccountUnverified":
       "Zu dieser E-Mail-Adresse gibt es schon ein Konto, dessen Adresse nie bestätigt wurde. Bestätige sie, dann klappt auch die Anmeldung über den Anbieter.",
     "confirmHelp.providerLead":
-      "Gib oben deine E-Mail-Adresse ein, dann schicken wir dir einen Bestätigungslink. Weißt du dein Passwort nicht mehr, setz ein neues: Das bestätigt die Adresse auch.",
+      "Wir schicken dir einen Bestätigungslink an die Adresse oben. Weißt du dein Passwort nicht mehr, setz ein neues: Das bestätigt die Adresse auch.",
     "confirmHelp.send": "Bestätigungsmail senden",
     "confirmHelp.sent":
       "Falls zu dieser Adresse ein unbestätigtes Konto gehört, ist ein Link unterwegs. Er gilt 24 Stunden.",
@@ -241,24 +260,31 @@ export const auth = defineCatalog(
     "register.mailSent":
       "Bestätigungslink an <b>{email}</b> gesendet. Er gilt 24 Stunden.",
     "register.thenInvite": "Danach geht es weiter zur Einladung.",
-    "register.resend": "Link erneut senden",
+    "register.confirmed": "Ich habe bestätigt",
+    "register.notConfirmed":
+      "Noch nicht bestätigt. Öffne den Link aus der Mail.",
     "register.invitationOnly": "Gelabber ist gerade nur mit Einladung offen.",
 
     // /forgot-password
     "forgot.title": "Passwort vergessen",
     "forgot.lead": "Du erhältst einen Link, um ein neues Passwort festzulegen.",
     "forgot.submit": "Link schicken",
+    "forgot.noMail":
+      "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.",
     "forgot.mailSent":
       "Falls zu <b>{email}</b> ein Konto existiert, wurde ein Link gesendet. Er gilt eine Stunde.",
-    "forgot.resend": "Erneut senden",
 
     // /reset-password
     "reset.title": "Neues Passwort",
-    "reset.lead": "Danach bist du auf allen anderen Geräten abgemeldet.",
+    "reset.lead":
+      "Danach bist du auf allen anderen Geräten abgemeldet. Eine Anmeldung über einen Anbieter wie Google bleibt nur, wenn sie zu deiner bestätigten E-Mail-Adresse gehört.",
     "reset.passwordLabel": "Neues Passwort",
     "reset.submit": "Passwort speichern",
     "reset.submitting": "Wird gespeichert…",
     "reset.done": "Passwort geändert. Andere Geräte sind abgemeldet.",
+    "reset.providersRemoved":
+      "Die Anmeldung über einen Anbieter wurde entfernt. Du kannst sie unter Einstellungen › Sicherheit neu verbinden.",
+    "reset.toSecurity": "Sicherheit öffnen",
     "reset.requestNew": "Neuen Link anfordern",
 
     // /verify-email
@@ -286,7 +312,9 @@ export const auth = defineCatalog(
 
     // Unknown paths and pages that throw
     "notFound.title": "Seite nicht gefunden",
-    "notFound.body": "Diese Adresse gibt es in Gelabber nicht.",
+    "notFound.body":
+      "Diese Adresse gibt es in Gelabber nicht. Vielleicht ist der Link alt oder vertippt.",
+    "notFound.back": "Zurück",
     "notFound.home": "Zur Startseite",
     "routeError.title": "Etwas ist schiefgelaufen",
     "routeError.body": "Diese Seite konnte nicht angezeigt werden.",
@@ -299,6 +327,8 @@ export const auth = defineCatalog(
     "oidc.signInWith": "Mit {provider} anmelden",
     // Google's own German wording for its "Sign in with Google" button.
     "oidc.signInWithGoogle": "Über Google anmelden",
+    "oidc.signUpWith": "Mit {provider} registrieren",
+    "oidc.signUpWithGoogle": "Über Google registrieren",
     "oidc.redirecting": "Weiter zu {provider}…",
     "oidc.or": "oder",
     "oidc.error.cancelled": "Anmeldung abgebrochen.",
@@ -308,11 +338,10 @@ export const auth = defineCatalog(
       "Die Anmeldung beim Anbieter hat nicht geklappt. Bitte noch einmal versuchen.",
 
     // /sign-in/name: a first sign-in through a provider picks its name
-    "signInName.title": "Anzeigenamen wählen",
+    "signInName.title": "Name wählen",
     "signInName.lead":
       "Dein Konto ist gleich fertig. Wähle den Namen, den andere sehen.",
     "signInName.signedInAs": "Angemeldet mit {provider} als <b>{email}</b>",
-    "signInName.nameLabel": "Anzeigename",
     "signInName.submit": "Konto anlegen",
     "signInName.submitting": "Konto wird angelegt…",
     "signInName.expiredTitle": "Anmeldung abgelaufen",
@@ -344,6 +373,9 @@ export const auth = defineCatalog(
     "error.timeout": "The server isn’t responding. Please try again.",
     "error.network": "No connection to the server.",
     "error.internal": "Something went wrong. Please try again.",
+    "error.server":
+      "Something went wrong on the server. Reference: {reference}",
+    "error.copyReference": "Copy reference",
     "error.malformedAnswer":
       "The server's answer was incomplete. It may have worked anyway.",
     "error.invitationRequired": "You need an invitation to register.",
@@ -385,6 +417,10 @@ export const auth = defineCatalog(
       "You can send more once the request is accepted.",
     "error.alreadyFriends": "You are already friends.",
     "error.friendRequestDeclined": "You can send a new friend request later.",
+    "error.friendRequestDeclinedIn":
+      "You can send a new friend request {when}.",
+    "error.friendRequestDeclinedFrom":
+      "You can send a new friend request from {time}.",
     "error.friendRequestsFull":
       "You have too many open friend requests. Wait for some answers first.",
     "error.blocked": "You blocked this person. Unblock them to write.",
@@ -398,7 +434,7 @@ export const auth = defineCatalog(
     "fieldLabel.avatarUrl": "Avatar URL",
     "fieldLabel.bio": "About me",
     "fieldLabel.pronouns": "Pronouns",
-    "fieldLabel.statusText": "Status",
+    "fieldLabel.statusText": "Status text",
     "fieldLabel.accentColor": "Accent colour",
     "fieldLabel.bannerColor": "Banner colour",
     "fieldLabel.bannerUrl": "Banner",
@@ -406,12 +442,9 @@ export const auth = defineCatalog(
     "fieldLabel.kind": "Channel type",
     "fieldLabel.categoryId": "Category",
     "fieldLabel.memberPermissions": "Permissions",
-    "fieldLabel.maxUses": "Maximum uses",
-    "fieldLabel.expiresInHours": "Validity",
+    "fieldLabel.maxUses": "How many uses",
+    "fieldLabel.expiresInHours": "Expires after",
     "fieldLabel.content": "Message",
-    "fieldLabel.cursor": "Cursor",
-    "fieldLabel.limit": "Count",
-    "fieldLabel.userId": "User",
     "fieldLabel.filename": "File name",
     "fieldLabel.contentType": "File type",
     "fieldLabel.size": "File",
@@ -419,20 +452,26 @@ export const auth = defineCatalog(
     "fieldLabel.gif": "GIF",
     "fieldLabel.q": "Search",
     "fieldLabel.token": "Link",
-    "fieldLabel.other": "Input",
     "fieldLabel.color": "Colour",
     "fieldLabel.roles": "Roles",
     "fieldLabel.roleIds": "Access",
     "fieldLabel.invitation": "Invitation code",
+    "fieldLabel.details": "Details",
+    "fieldLabel.reason": "Reason",
+    "fieldLabel.description": "Description",
+    "fieldLabel.language": "Language",
+    "fieldLabel.note": "Note",
+    "fieldLabel.expiresInDays": "Valid for",
 
-    "fieldError.required": "{label} is missing.",
+    "fieldError.required": "{label}: required.",
     "fieldError.passwordTooShort": "At least {min} characters.",
-    "fieldError.tooShort": "{label} is too short.",
+    "fieldError.tooShort": "{label}: too short.",
+    "fieldError.fileEmpty": "The file is empty.",
     "fieldError.fileTooLarge": "The file is too large (max. 25 MB).",
     "fieldError.tooManyFiles": "At most 10 files per message.",
     "fieldError.tooManyPixels":
       "The image has too many pixels (max. 16384 px per side, 64 megapixels).",
-    "fieldError.tooLong": "{label} is too long.",
+    "fieldError.tooLong": "{label}: too long.",
     "fieldError.tooLarge": "All files together are too large (max. 100 MB).",
     "fieldError.mismatch": "The file’s content doesn’t match its type.",
     "fieldError.taken": "This email address is already registered.",
@@ -450,6 +489,8 @@ export const auth = defineCatalog(
       "A message request is text only, no files or GIFs.",
     "fieldError.friendCodeInvalid":
       "A friend code has eight characters, like K7QX-M2PD.",
+    "fieldError.friendCodeUnknown":
+      "No account has this code. Check that it is right.",
     "fieldError.emailInvalid": "That doesn’t look like an email address.",
     "fieldError.avatarUrlInvalid": "Please enter a full https URL.",
     "fieldError.colorInvalid": "Please pick a colour in the format #rrggbb.",
@@ -457,9 +498,14 @@ export const auth = defineCatalog(
       "Only text and line breaks, no control characters.",
     "fieldError.lineInvalid": "Only one line of text, no control characters.",
     "fieldError.contentTypeInvalid": "This file type isn’t allowed.",
-    "fieldError.invalid": "{label} is invalid.",
+    "fieldError.invalid": "{label}: not valid.",
+    "fieldError.list": "This list could not be loaded.",
+    "fieldError.person": "This person could not be found.",
+    "fieldError.request": "The request was not valid.",
     "fieldError.roleNameTaken": "A role already has this name.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
+    "fieldError.reactionLimit":
+      "A message can have at most 20 different reactions.",
     "fieldError.roleIdsInvalid":
       "A role was deleted in the meantime. Check the selection and save again.",
 
@@ -488,6 +534,7 @@ export const auth = defineCatalog(
     "page.sending": "Sending…",
     "page.newLinkSent": "New link sent.",
     "page.resendIn": "Send again ({seconds} s)",
+    "page.resendLink": "Send link again",
     "page.checkInbox": "Check your inbox",
     "page.noMail": "No email? Check your spam folder or send the link again.",
     "page.otherAddress": "Use a different address",
@@ -516,7 +563,7 @@ export const auth = defineCatalog(
     "login.oidcAccountUnverified":
       "There’s already an account with this email address, but the address was never confirmed. Confirm it, and signing in through the provider works too.",
     "confirmHelp.providerLead":
-      "Enter your email address above and we’ll send you a confirmation link. If you no longer know your password, set a new one: that confirms the address too.",
+      "We’ll send a confirmation link to the address above. If you no longer know your password, set a new one: that confirms the address too.",
     "confirmHelp.send": "Send confirmation email",
     "confirmHelp.sent":
       "If this address belongs to an unconfirmed account, a link is on its way. It’s valid for 24 hours.",
@@ -530,22 +577,28 @@ export const auth = defineCatalog(
     "register.mailSent":
       "Confirmation link sent to <b>{email}</b>. It is valid for 24 hours.",
     "register.thenInvite": "After that, you’ll continue to the invite.",
-    "register.resend": "Send link again",
+    "register.confirmed": "I’ve confirmed it",
+    "register.notConfirmed": "Not confirmed yet. Open the link in the email.",
     "register.invitationOnly": "Gelabber is open by invitation only for now.",
 
     "forgot.title": "Forgot password",
     "forgot.lead": "You’ll get a link to set a new password.",
     "forgot.submit": "Send link",
+    "forgot.noMail":
+      "This instance sends no email. Ask the person who runs it to reset your password.",
     "forgot.mailSent":
       "If an account exists for <b>{email}</b>, a link has been sent. It is valid for one hour.",
-    "forgot.resend": "Send again",
 
     "reset.title": "New password",
-    "reset.lead": "Afterwards you’ll be signed out on all other devices.",
+    "reset.lead":
+      "Afterwards you are signed out on all other devices. A sign-in through a provider such as Google stays only if it belongs to your confirmed email address.",
     "reset.passwordLabel": "New password",
     "reset.submit": "Save password",
     "reset.submitting": "Saving…",
     "reset.done": "Password changed. Other devices are signed out.",
+    "reset.providersRemoved":
+      "Sign-in through a provider was removed. You can connect it again in Settings › Security.",
+    "reset.toSecurity": "Open Security",
     "reset.requestNew": "Request a new link",
 
     "verify.title": "Confirm email address",
@@ -569,7 +622,9 @@ export const auth = defineCatalog(
     "invite.askForNew": "Ask for a new link.",
 
     "notFound.title": "Page not found",
-    "notFound.body": "This address doesn’t exist in Gelabber.",
+    "notFound.body":
+      "This address doesn’t exist in Gelabber. The link may be old or mistyped.",
+    "notFound.back": "Go back",
     "notFound.home": "Go to the start page",
     "routeError.title": "Something went wrong",
     "routeError.body": "This page couldn’t be shown.",
@@ -579,6 +634,8 @@ export const auth = defineCatalog(
 
     "oidc.signInWith": "Sign in with {provider}",
     "oidc.signInWithGoogle": "Sign in with Google",
+    "oidc.signUpWith": "Sign up with {provider}",
+    "oidc.signUpWithGoogle": "Sign up with Google",
     "oidc.redirecting": "Continuing to {provider}…",
     "oidc.or": "or",
     "oidc.error.cancelled": "Sign-in cancelled.",
@@ -587,11 +644,10 @@ export const auth = defineCatalog(
     "oidc.error.failed":
       "Signing in with the provider didn’t work. Please try again.",
 
-    "signInName.title": "Choose a display name",
+    "signInName.title": "Choose your name",
     "signInName.lead":
       "Your account is almost ready. Choose the name others will see.",
     "signInName.signedInAs": "Signed in with {provider} as <b>{email}</b>",
-    "signInName.nameLabel": "Display name",
     "signInName.submit": "Create account",
     "signInName.submitting": "Creating account…",
     "signInName.expiredTitle": "Sign-in expired",

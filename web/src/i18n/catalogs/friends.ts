@@ -33,6 +33,7 @@ export const friends = defineCatalog(
     "action.withdraw": "Zurückziehen",
     "action.failed": "Das hat nicht geklappt.",
     "add.title": "Freund hinzufügen",
+    "add.open": "Freund hinzufügen",
     "add.hint":
       "Gib den Freundescode einer Person ein, etwa K7QX-M2PD. Sie sieht deine Anfrage unter „Freunde“.",
     "add.label": "Freundescode",
@@ -59,7 +60,7 @@ export const friends = defineCatalog(
     "card.friends": "Befreundet",
     "requests.title": "Nachrichtenanfragen",
     "requests.hint":
-      "Leute von deinen Servern, die dir schreiben möchten. Erst wenn du annimmst, landen sie bei deinen Nachrichten.",
+      "Leute von deinen Servern, die dir schreiben möchten. Erst wenn du annimmst, landen sie bei deinen Direktnachrichten.",
     "requests.empty": "Keine Nachrichtenanfragen.",
     "requests.loadFailed": "Die Anfragen konnten nicht geladen werden.",
     "requests.open": "Ansehen",
@@ -73,6 +74,8 @@ export const friends = defineCatalog(
     "bar.outgoingFull":
       "Nachrichtenanfrage: Warte, bis {name} annimmt. Mehr Nachrichten gehen erst danach.",
     "newMessage.request": "Nachrichtenanfrage · {servers}",
+    "newMessage.requestRule":
+      "Bis zur Annahme {count} Nachrichten, nur Text ohne Links",
     "newMessage.friend": "Freund",
   },
   {
@@ -103,6 +106,7 @@ export const friends = defineCatalog(
     "action.withdraw": "Withdraw",
     "action.failed": "That didn’t work.",
     "add.title": "Add a friend",
+    "add.open": "Add a friend",
     "add.hint":
       "Enter someone’s friend code, like K7QX-M2PD. They see your request under “Friends”.",
     "add.label": "Friend code",
@@ -127,7 +131,7 @@ export const friends = defineCatalog(
     "card.friends": "Friends",
     "requests.title": "Message requests",
     "requests.hint":
-      "People from your servers who want to message you. They join your messages only once you accept.",
+      "People from your servers who want to message you. They join your direct messages only once you accept.",
     "requests.empty": "No message requests.",
     "requests.loadFailed": "Couldn’t load the requests.",
     "requests.open": "View",
@@ -141,6 +145,8 @@ export const friends = defineCatalog(
     "bar.outgoingFull":
       "Message request: wait until {name} accepts. More messages can go after that.",
     "newMessage.request": "Message request · {servers}",
+    "newMessage.requestRule":
+      "{count} messages until they accept, text only without links",
     "newMessage.friend": "Friend",
   },
 );

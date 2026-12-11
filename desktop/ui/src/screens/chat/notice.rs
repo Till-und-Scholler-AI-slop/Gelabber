@@ -147,6 +147,8 @@ mod tests {
             message: String::new(),
             fields: serde_json::Value::Null,
             retry_after: None,
+            request_id: None,
+            scope: None,
         }
     }
 

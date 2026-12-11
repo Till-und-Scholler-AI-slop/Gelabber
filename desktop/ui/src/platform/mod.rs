@@ -27,7 +27,7 @@ pub mod update;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
-pub use open::{open_url, open_url_logged};
+pub use open::{open_link, open_url};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -358,7 +358,7 @@ impl Platform {
             self.show_unread(ctx, tray::Unread::default(), "Gelabber".into());
             // The call ended with the app: the global key goes with it.
             self.ptt.stop(ctx);
-            // "Jetzt installieren" on the setup screen: no call to wait for.
+            // "Update installieren" on the setup screen: no call to wait for.
             if self.updates.tick_setup(ctx) {
                 self.quitting = true;
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));
@@ -813,7 +813,6 @@ mod tests {
                         chat: 320.0,
                         max: 480.0,
                     },
-                    offered: true,
                     shown,
                 },
             );

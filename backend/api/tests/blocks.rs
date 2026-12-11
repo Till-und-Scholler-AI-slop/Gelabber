@@ -236,13 +236,19 @@ async fn new_ways_in_are_closed_both_ways(pool: PgPool) {
         StatusCode::NOT_FOUND,
         "not_found",
     );
+    // By code the answer is a code no one has, to the byte (GEL-265).
     let code = w.ada.send(Method::GET, "/api/me/friend-code", None).await;
     let code = code.body["code"].as_str().unwrap().to_owned();
+    let blocked = ask(&mut w.bob, json!({ "code": code })).await;
+    let unknown = ask(&mut w.bob, json!({ "code": "ZZZZ-ZZZZ" })).await;
     refused(
-        &ask(&mut w.bob, json!({ "code": code })).await,
-        StatusCode::NOT_FOUND,
-        "not_found",
+        &blocked,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation_failed",
     );
+    assert_eq!(blocked.body["fields"]["code"], "unknown");
+    assert_eq!(blocked.status, unknown.status);
+    assert_eq!(blocked.body, unknown.body);
     refused(
         &ask(&mut w.ada, json!({ "user_id": bob })).await,
         StatusCode::FORBIDDEN,

@@ -119,6 +119,8 @@ describe("public page templates", () => {
         PUBLIC_URLS.includes(href) ||
         href === "/" ||
         href === "/login" ||
+        // The app's Settings › App, behind sign-in.
+        href === "/settings/app" ||
         href === "#self-host" ||
         /^(mailto:)?\{\{[A-Z_]+\}\}(\?subject=[^"]+)?$/.test(href);
       expect(known, href).toBe(true);
@@ -175,6 +177,16 @@ describe("public page templates", () => {
         `src="/images/landing/app-${locale}.png" width="1280" height="800"`,
       );
       expect(html).toContain('id="self-host"');
+    },
+  );
+
+  it.each(["de", "en"] as const)(
+    "the %s landing page points to the desktop app (GEL-274)",
+    (locale) => {
+      const link = publicPages[locale]["landing.desktop.link"];
+      expect(page(`${locale}/index.html`)).toContain(
+        `<a href="/settings/app">${link}</a>`,
+      );
     },
   );
 

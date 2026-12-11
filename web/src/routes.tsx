@@ -26,6 +26,7 @@ import { DmChannelPage } from "./pages/DmChannelPage.tsx";
 import { DmIndexPage } from "./pages/DmIndexPage.tsx";
 import { FriendsPage } from "./friends/FriendsPage.tsx";
 import { RequestsPage } from "./friends/RequestsPage.tsx";
+import { validateFriendsSearch } from "./friends/search.ts";
 import { AppPlaceholder, AuthLayout } from "./pages/AuthLayout.tsx";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.tsx";
 import { InvitePage } from "./pages/InvitePage.tsx";
@@ -62,6 +63,7 @@ import { operator } from "./i18n/catalogs/operator.ts";
 import {
   DEFAULT_OPERATOR_PAGE,
   isOperatorPage,
+  oldOperatorPage,
   validateOperatorSearch,
 } from "./operator/areas.ts";
 
@@ -163,10 +165,11 @@ export function signedInTarget(search: AuthSearch): string {
   if (!search.oidc_error) return target;
   // Also from the Konto löschen dialog, which comes back with `?delete=1`.
   const [path, query] = target.split("?", 2);
-  if (path !== SECURITY_PATH) return target;
+  // `/settings/konto`: a flow a v0.16 tab started. Remove in v0.18.
+  if (path !== SECURITY_PATH && path !== "/settings/konto") return target;
   const params = new URLSearchParams(query);
   params.set("oidc_error", search.oidc_error);
-  return `${path}?${params}`;
+  return `${SECURITY_PATH}?${params}`;
 }
 
 // The profile became the first settings area; old links and bookmarks land
@@ -177,7 +180,7 @@ const profileRoute = createRoute({
   beforeLoad: () => {
     throw redirect({
       to: "/settings/$area",
-      params: { area: "profil" },
+      params: { area: "profile" },
       replace: true,
     });
   },
@@ -320,12 +323,16 @@ const userSettingsRoute = createRoute({
 const userSettingsAreaRoute = createRoute({
   getParentRoute: () => workspaceLayout,
   path: "/settings/$area",
-  beforeLoad: ({ params }) => {
+  beforeLoad: ({ params, location }) => {
+    // Old ids forward with what the link carries, such as
+    // `?connected=google` after linking a provider.
     const alias = settingsAreaAlias(params.area);
     if (alias)
       throw redirect({
         to: "/settings/$area",
         params: { area: alias },
+        search: location.search,
+        hash: location.hash,
         replace: true,
       });
     if (!isSettingsArea(params.area)) throw notFound();
@@ -351,7 +358,10 @@ const dmRoute = createRoute({
 const friendsRoute = createRoute({
   getParentRoute: () => workspaceLayout,
   path: "/d/friends",
-  component: FriendsPage,
+  validateSearch: validateFriendsSearch,
+  component: function FriendsRoute() {
+    return <FriendsPage {...friendsRoute.useSearch()} />;
+  },
 });
 
 const dmRequestsRoute = createRoute({
@@ -372,11 +382,11 @@ async function requireOperator(page?: string) {
 
 const operatorRoute = createRoute({
   getParentRoute: () => workspaceLayout,
-  path: "/betrieb",
+  path: "/operator",
   beforeLoad: async () => {
     await requireOperator();
     throw redirect({
-      to: "/betrieb/$page",
+      to: "/operator/$page",
       params: { page: DEFAULT_OPERATOR_PAGE },
       replace: true,
     });
@@ -385,7 +395,7 @@ const operatorRoute = createRoute({
 
 const operatorPageRoute = createRoute({
   getParentRoute: () => workspaceLayout,
-  path: "/betrieb/$page",
+  path: "/operator/$page",
   validateSearch: validateOperatorSearch,
   beforeLoad: ({ params }) => requireOperator(params.page),
   component: function OperatorPageRoute() {
@@ -399,6 +409,39 @@ const operatorPageRoute = createRoute({
         fallback={<MainSkeleton kind="list" />}
       />
     ) : null;
+  },
+});
+
+// The operator area's address until GEL-257. Operator mails already sent
+// link there, so old addresses forward for good, behind the same guard.
+const oldOperatorRoute = createRoute({
+  getParentRoute: () => workspaceLayout,
+  path: "/betrieb",
+  beforeLoad: async ({ location }) => {
+    await requireOperator();
+    throw redirect({
+      to: "/operator",
+      search: location.search,
+      hash: location.hash,
+      replace: true,
+    });
+  },
+});
+
+const oldOperatorPageRoute = createRoute({
+  getParentRoute: () => workspaceLayout,
+  path: "/betrieb/$page",
+  beforeLoad: async ({ params, location }) => {
+    await requireOperator();
+    const page = oldOperatorPage(params.page);
+    if (!page) throw notFound();
+    throw redirect({
+      to: "/operator/$page",
+      params: { page },
+      search: location.search,
+      hash: location.hash,
+      replace: true,
+    });
   },
 });
 
@@ -455,6 +498,8 @@ const routeTree = rootRoute.addChildren([
     dmRoute,
     operatorRoute,
     operatorPageRoute,
+    oldOperatorRoute,
+    oldOperatorPageRoute,
     discoverRoute,
   ]),
 ]);

@@ -16,6 +16,7 @@ pub struct Link<'a> {
     style: TextStyle,
     disabled: bool,
     color: Option<Color32>,
+    external: bool,
 }
 
 impl<'a> Link<'a> {
@@ -26,7 +27,14 @@ impl<'a> Link<'a> {
             style: text::BODY.weight(500.0),
             disabled: false,
             color: None,
+            external: false,
         }
+    }
+
+    /// A link that opens the browser: the mark after the label.
+    pub fn external(mut self) -> Self {
+        self.external = true;
+        self
     }
 
     pub fn style(mut self, style: TextStyle) -> Self {
@@ -93,22 +101,35 @@ impl Widget for Link<'_> {
         } else {
             Sense::click()
         };
+        let mark_w = if self.external {
+            super::external::ROOM
+        } else {
+            0.0
+        };
         let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(block.width(), block.height()), sense);
+            ui.allocate_exact_size(Vec2::new(block.width() + mark_w, block.height()), sense);
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Link, !self.disabled, self.label)
         });
+        if self.external {
+            super::external::describe(&response);
+        }
         if ui.is_rect_visible(rect) {
             block.paint(ui.painter(), rect.min);
             if !self.disabled {
+                let text_right = rect.left() + block.width();
                 underline(
                     ui.painter(),
                     self.style,
                     rect.top(),
                     rect.left(),
-                    rect.right(),
+                    text_right,
                     color,
                 );
+            }
+            if self.external {
+                let mid_y = rect.center().y;
+                super::external::paint(ui.painter(), rect.right(), mid_y, theme.c.muted);
             }
             if response.has_focus() && keyboard_focus(ui.ctx()) {
                 focus_ring(ui.painter(), rect, 0.0, &theme);

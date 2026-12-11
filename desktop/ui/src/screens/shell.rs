@@ -135,10 +135,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }
         _ => None,
     };
-    let chat_room = matches!(route, Route::Channel(_, c)
-        if fold.is_some()
-            && layout::sidebars(ui.ctx()).chat_open
-            && app.client.with_state(|s| s.has_voice_chat(c)));
+    let chat_room = matches!(route, Route::Channel(..))
+        && fold.is_some()
+        && layout::sidebars(ui.ctx()).chat_open;
     layout::set_members_chat_room(ui.ctx(), chat_room);
     let members_shown = match route {
         // The overview's panel opens and closes as on the channel pages.
@@ -363,7 +362,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 channel_sidebar::brand(ui, sidebar);
             }
             panel(ui, app);
-            let path = Route::Operator(page.or(Some(operator::DEFAULT_PAGE.into()))).path();
+            let path = operator::web_path(page.as_deref());
             operator::show(ui, app, layout::page_rect(content, cols, false), &path);
         }
         _ => {

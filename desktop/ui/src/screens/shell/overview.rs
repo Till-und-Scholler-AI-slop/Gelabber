@@ -31,6 +31,7 @@ use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
+use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{Button, hairline_h};
 
 /// `.overview__body`: padding 24px 32px (GEL-75: compact).
@@ -1370,8 +1371,8 @@ fn missed(
     y
 }
 
-/// One card: the channel's head with "Gelesen" and "Öffnen", its newest
-/// unread messages, "x weitere" and, on the first card, the reply field.
+/// One card: the channel's head with "Als gelesen markieren" and "Öffnen",
+/// its newest unread messages, "x weitere" and, on the first card, the reply field.
 #[allow(clippy::too_many_arguments)]
 fn missed_card(
     ui: &mut Ui,
@@ -1401,7 +1402,6 @@ fn missed_card(
 
     // Head (42 high): "# name", "@", "x neu", then the actions.
     let cy = y + 21.0;
-    let actions_left = card_actions(ui, app, theme, channel, &open, inner_right, cy);
     let new = Block::single(
         ui,
         &servers::overview_new(card.unread as u64),
@@ -1410,8 +1410,17 @@ fn missed_card(
     );
     let at_pill = (card.mentions > 0)
         .then(|| Block::single(ui, "@", TextStyle::new(11.0, 700.0, 1.0), c.accent_ink));
-    let extras = 8.0 + new.width() + at_pill.as_ref().map_or(0.0, |b| 8.0 + b.width() + 14.0);
-    let name_max = (actions_left - 12.0 - extras - (inner_left + 24.0)).max(24.0);
+    let fixed = card_fixed(new.width(), at_pill.as_ref().map(Block::width));
+    let actions_left = card_actions(
+        ui,
+        app,
+        theme,
+        channel,
+        &open,
+        (inner_left, inner_right, cy),
+        fixed,
+    );
+    let name_max = (actions_left - inner_left - fixed).max(24.0);
     let mut x = card_name(ui, app, theme, card, &open, (inner_left, cy), name_max) + 8.0;
     if let Some(pill) = &at_pill {
         let r = Rect::from_min_size(pos2(x, cy - 10.0), vec2(pill.width() + 14.0, 20.0));
@@ -1524,37 +1533,87 @@ fn missed_card(
     y
 }
 
-/// A card's "Gelesen" and "Öffnen" (ghosts, 30 high) ending at `right`,
-/// on `cy`; returns their left edge.
+/// The room a card's channel name keeps at least before "Als gelesen
+/// markieren" gives up its text (GEL-250).
+const NAME_MIN: f32 = 96.0;
+/// The gap between "Als gelesen markieren" and "Öffnen".
+const ACTIONS_GAP: f32 = 2.0;
+/// "Als gelesen markieren" as its check alone: padding 10, the 15px icon.
+const READ_COMPACT: f32 = 10.0 + 15.0 + 10.0;
+
+/// What a card's head holds beside the name and the actions: the name's
+/// icon and gap, "x neu" (`new`) and "@" (`at`, its pill) after their 8px
+/// gaps, and the 12px before the actions.
+fn card_fixed(new: f32, at: Option<f32>) -> f32 {
+    24.0 + 8.0 + new + at.map_or(0.0, |w| 8.0 + w + 14.0) + 12.0
+}
+
+/// The same for the one-line card: the name's icon and gap, "x neu" after
+/// 8px, and 8px either side of the preview, which takes only what is left.
+fn line_fixed(new: f32) -> f32 {
+    24.0 + 8.0 + new + 8.0 + 8.0
+}
+
+/// How wide the one-line card's channel name may be in the `room` left of
+/// the actions, beside its icon and "x neu" (`new`): half the room, the
+/// preview takes the rest. Where half leaves the name less than `NAME_MIN`
+/// the preview gives way first, as the web's does (its name shrinks only
+/// after the preview is gone); the name never runs past the room.
+fn line_name_max(room: f32, new: f32) -> f32 {
+    let beside = 24.0 + 8.0 + new;
+    (room / 2.0 - beside)
+        .max(NAME_MIN)
+        .min(room - beside)
+        .max(24.0)
+}
+
+/// Whether a card's read button is its check alone (GEL-250), as the web's
+/// `.overview-card__action-text` goes on a narrow card: with its text
+/// (`read` wide) the channel name would keep less than `NAME_MIN` of the
+/// `inner` width beside the head's `fixed` parts and "Öffnen" (`open`).
+fn read_compact(inner: f32, fixed: f32, open: f32, read: f32) -> bool {
+    inner - fixed - open - ACTIONS_GAP - read < NAME_MIN
+}
+
+/// A card's "Als gelesen markieren" and "Öffnen" (ghosts, 30 high) ending
+/// at `right`, on `cy`; the read button is its check alone where the name
+/// would keep too little room beside `fixed` ([`read_compact`]). Both name
+/// it in full and show it as their tooltip. Returns their left edge.
 fn card_actions(
     ui: &Ui,
     app: &mut AppCtx,
     theme: &Theme,
     channel: Uuid,
     open: &str,
-    right: f32,
-    cy: f32,
+    (left, right, cy): (f32, f32, f32),
+    fixed: f32,
 ) -> f32 {
     let open_label = servers::overview_open();
     let read_label = servers::overview_mark_read();
     let open_w = ghost_width(ui, open_label);
     let open_r = Rect::from_min_size(pos2(right - open_w, cy - 15.0), vec2(open_w, 30.0));
-    let read_w = ghost_width(ui, read_label);
+    let full_w = ghost_width(ui, read_label);
+    let compact = read_compact(right - left, fixed, open_w, full_w);
+    let read_w = if compact { READ_COMPACT } else { full_w };
     let read_r = Rect::from_min_size(
-        pos2(open_r.left() - 2.0 - read_w, cy - 15.0),
+        pos2(open_r.left() - ACTIONS_GAP - read_w, cy - 15.0),
         vec2(read_w, 30.0),
     );
-    if ghost(
+    let read = ghost(
         ui,
         theme,
         read_r,
         Id::unique(("overview-read", channel)),
         read_label,
         Icon::Check,
-        false,
-    )
-    .clicked()
-    {
+        if compact {
+            IconAt::Alone
+        } else {
+            IconAt::Before
+        },
+    );
+    Tooltip::new(read_label).on_hover(&read, Side::Above);
+    if read.clicked() {
         app.client.mark_conversation_read(channel);
     }
     if ghost(
@@ -1564,7 +1623,7 @@ fn card_actions(
         Id::unique(("overview-open", channel)),
         open_label,
         Icon::ArrowRight,
-        true,
+        IconAt::After,
     )
     .clicked()
     {
@@ -1618,8 +1677,8 @@ fn card_name(
 
 /// `.overview-card--line` (GEL-75): a busy channel without a mention in one
 /// 44-high line: "# name", "x neu", the newest message as plain text
-/// ("Gondolf: …", cut with an ellipsis), "Gelesen" and "Öffnen". Returns
-/// the bottom.
+/// ("Gondolf: …", cut with an ellipsis), "Als gelesen markieren" and
+/// "Öffnen". Returns the bottom.
 #[allow(clippy::too_many_arguments)]
 fn missed_line(
     ui: &mut Ui,
@@ -1644,16 +1703,23 @@ fn missed_line(
     let inner_right = left + width - 20.0;
     let cy = rect.center().y;
     let open = card_path(server, card);
-    let actions_left = card_actions(ui, app, theme, card.channel, &open, inner_right, cy);
     let new = Block::single(
         ui,
         &servers::overview_new(card.unread as u64),
         SMALL,
         c.muted,
     );
-    // The name keeps up to half the room; the preview takes the rest.
+    let actions_left = card_actions(
+        ui,
+        app,
+        theme,
+        card.channel,
+        &open,
+        (inner_left, inner_right, cy),
+        line_fixed(new.width()),
+    );
     let room = (actions_left - 8.0 - inner_left).max(0.0);
-    let name_max = (room / 2.0 - 24.0 - 8.0 - new.width()).max(24.0);
+    let name_max = line_name_max(room, new.width());
     let x = card_name(ui, app, theme, card, &open, (inner_left, cy), name_max) + 8.0;
     paint_mid(ui.painter(), &new, x, cy);
     let x = x + new.width() + 8.0;
@@ -1797,7 +1863,7 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
             } else {
                 url
             };
-            crate::platform::open_url_logged(&full);
+            crate::platform::open_link(ui.ctx(), &full);
             None
         }
         // Only the own messages' alt texts, which the chat edits.
@@ -1934,8 +2000,17 @@ fn ghost_width(ui: &Ui, label: &str) -> f32 {
     Block::single(ui, label, SMALL, Color32::WHITE).width() + 20.0 + 15.0 + 6.0
 }
 
+/// Where a ghost button's icon goes: before its label, after it, or alone
+/// with the label only as its name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IconAt {
+    Before,
+    After,
+    Alone,
+}
+
 /// `.overview-card__action`: muted, the card's hover fill under the
-/// pointer; the icon before the label, or after it (`after`).
+/// pointer; the icon before the label, after it, or alone (`at`).
 fn ghost(
     ui: &Ui,
     theme: &Theme,
@@ -1943,7 +2018,7 @@ fn ghost(
     id: Id,
     label: &str,
     icon: Icon,
-    after: bool,
+    at: IconAt,
 ) -> egui::Response {
     let c = theme.c;
     let response = common::click(ui, rect, id);
@@ -1954,26 +2029,37 @@ fn ghost(
             .rect_filled(rect, corner(theme.radius.sm), c.hover);
     }
     let color = if hot { c.text } else { c.muted };
-    let block = Block::single(ui, label, SMALL, color);
     let cy = rect.center().y;
-    if after {
-        paint_mid(ui.painter(), &block, rect.left() + 10.0, cy);
-        icons::paint(
-            ui.painter(),
-            icon,
-            pos2(rect.left() + 10.0 + block.width() + 6.0, cy - 7.5),
-            15.0,
-            color,
-        );
-    } else {
-        icons::paint(
+    match at {
+        IconAt::Alone => icons::paint(
             ui.painter(),
             icon,
             pos2(rect.left() + 10.0, cy - 7.5),
             15.0,
             color,
-        );
-        paint_mid(ui.painter(), &block, rect.left() + 10.0 + 15.0 + 6.0, cy);
+        ),
+        IconAt::After => {
+            let block = Block::single(ui, label, SMALL, color);
+            paint_mid(ui.painter(), &block, rect.left() + 10.0, cy);
+            icons::paint(
+                ui.painter(),
+                icon,
+                pos2(rect.left() + 10.0 + block.width() + 6.0, cy - 7.5),
+                15.0,
+                color,
+            );
+        }
+        IconAt::Before => {
+            let block = Block::single(ui, label, SMALL, color);
+            icons::paint(
+                ui.painter(),
+                icon,
+                pos2(rect.left() + 10.0, cy - 7.5),
+                15.0,
+                color,
+            );
+            paint_mid(ui.painter(), &block, rect.left() + 10.0 + 15.0 + 6.0, cy);
+        }
     }
     common::focus_visible(ui, &response, rect, theme.radius.sm);
     response
@@ -2473,6 +2559,64 @@ mod tests {
             .map(|f| f.attachment.id.as_u128())
             .collect();
         assert_eq!(ids, [2, 4, 5, 6]);
+    }
+
+    /// GEL-250: "Als gelesen markieren" keeps its text where the channel
+    /// name keeps `NAME_MIN` beside it, and is the check alone on a narrow
+    /// card; either way name, marks and buttons do not overlap. The narrowest
+    /// window (`MIN_SIZE` 480, `PAGE_MIN` 440) leaves a card 312–336 inside;
+    /// 540 is the left column at 1000 px, 895 the one column just below.
+    #[test]
+    fn the_read_button_gives_up_its_text_on_a_narrow_card() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let widths = std::rc::Rc::new(std::cell::Cell::new([0.0_f32; 4]));
+        let out = widths.clone();
+        let mut harness = egui_kittest::Harness::builder().build_ui(move |ui| {
+            crate::fonts::install(ui.ctx());
+            let width = |words: &str, style: TextStyle| {
+                Block::single(ui, words, style, Color32::WHITE).width()
+            };
+            out.set([
+                ghost_width(ui, servers::overview_open()),
+                ghost_width(ui, servers::overview_mark_read()),
+                width(&servers::overview_new(42), SMALL),
+                width("@", TextStyle::new(11.0, 700.0, 1.0)),
+            ]);
+        });
+        harness.run_steps(3);
+        let [open, read, new, at] = widths.get();
+        assert!(read > READ_COMPACT, "the text is measured: {read}");
+        for (kind, fixed) in [
+            ("card", card_fixed(new, Some(at))),
+            ("line", line_fixed(new)),
+        ] {
+            for inner in [312.0, 336.0] {
+                assert!(read_compact(inner, fixed, open, read), "{kind} at {inner}");
+                let name = inner - fixed - open - ACTIONS_GAP - READ_COMPACT;
+                assert!(name >= 24.0, "{kind} at {inner}: the name keeps {name}");
+            }
+            for inner in [540.0, 895.0] {
+                assert!(!read_compact(inner, fixed, open, read), "{kind} at {inner}");
+            }
+        }
+        // The one-line card as `missed_line` lays it out, at every width from
+        // the narrowest card up: the name's icon, the name and "x neu" end
+        // before the actions, and beside the button's text the name itself
+        // keeps `NAME_MIN` (the preview gives way first, as on the web).
+        let fixed = line_fixed(new);
+        for inner in (312..=1000).map(|w| w as f32) {
+            let compact = read_compact(inner, fixed, open, read);
+            let read_w = if compact { READ_COMPACT } else { read };
+            let room = inner - open - ACTIONS_GAP - read_w - 8.0;
+            let name = line_name_max(room, new);
+            assert!(
+                24.0 + name + 8.0 + new <= room,
+                "at {inner}: name {name} and \"x neu\" run into the actions"
+            );
+            if !compact {
+                assert!(name >= NAME_MIN, "at {inner}: the name keeps {name}");
+            }
+        }
     }
 
     #[test]

@@ -12,6 +12,12 @@
 //! never leak their cause into the body; the detail goes to the `error!`
 //! log line.
 //!
+//! A 5xx body also carries `request_id`, the id of the request that failed
+//! (`request_id.rs`, also in every response's `x-request-id` header and in
+//! the request's log lines), so a person can name the fault to whoever
+//! reads the log. Nothing else about the failure is in the body; a 4xx has
+//! no `request_id`.
+//!
 //! The `Forbidden` message and `NotFound` are the only per-resource signals:
 //! a server the caller is not a member of answers `404`, never `403`, so the
 //! API does not confirm that a foreign server id exists.
@@ -64,6 +70,10 @@ pub enum ApiError {
     Banned,
     /// 429: a request window (auth / API / messages / uploads) is exhausted.
     RateLimited { retry_after: u64 },
+    /// 429 `rate_limited` with `scope: "uploads"`: the hourly upload window
+    /// is exhausted. The scope lets clients name the upload limit instead
+    /// of a generic "too many requests" (GEL-227).
+    UploadRateLimited { retry_after: u64 },
     /// 429: the caller's daily upload byte quota is full.
     QuotaExceeded,
     /// 502: an outside service the API relays (the GIF provider) failed.
@@ -94,7 +104,8 @@ pub enum ApiError {
     OidcEmailUnverified,
     /// 409: an account with the provider's address exists but was never
     /// confirmed; its owner signs in with the password and connects there.
-    OidcAccountUnverified,
+    /// `email` is the provider's address, for the client's confirmation form.
+    OidcAccountUnverified { email: String },
     /// 409: the provider account is already connected to another account,
     /// or this account already has one from that provider.
     IdentityTaken,
@@ -162,8 +173,18 @@ pub struct ErrorBody {
     pub fields: FieldErrors,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<u64>,
+    /// Which limit a `rate_limited` is about, where clients name it:
+    /// `uploads` for the hourly upload window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub servers: Option<Vec<OwnedServer>>,
+    /// The provider's address on `oidc_account_unverified`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// The failed request's id, on a 5xx only (set by `into_response`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 impl ApiError {
@@ -183,7 +204,7 @@ impl ApiError {
             Self::ThemeConflict => "theme_conflict",
             Self::InviteInvalid => "invite_invalid",
             Self::Banned => "banned",
-            Self::RateLimited { .. } => "rate_limited",
+            Self::RateLimited { .. } | Self::UploadRateLimited { .. } => "rate_limited",
             Self::QuotaExceeded => "quota_exceeded",
             Self::Upstream(_) => "upstream_unavailable",
             Self::UpstreamQuota { .. } => "upstream_quota",
@@ -194,7 +215,7 @@ impl ApiError {
             Self::ServerBlocked => "server_blocked",
             Self::OidcUnavailable(_) => "oidc_unavailable",
             Self::OidcEmailUnverified => "oidc_email_unverified",
-            Self::OidcAccountUnverified => "oidc_account_unverified",
+            Self::OidcAccountUnverified { .. } => "oidc_account_unverified",
             Self::IdentityTaken => "identity_taken",
             Self::PasswordRequired => "password_required",
             Self::ReauthRequired => "reauth_required",
@@ -231,7 +252,9 @@ impl ApiError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::EmailTaken | Self::ThemeConflict => StatusCode::CONFLICT,
             Self::InviteInvalid | Self::TokenInvalid => StatusCode::GONE,
-            Self::RateLimited { .. } | Self::QuotaExceeded => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimited { .. } | Self::UploadRateLimited { .. } | Self::QuotaExceeded => {
+                StatusCode::TOO_MANY_REQUESTS
+            }
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
             Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -241,7 +264,7 @@ impl ApiError {
             Self::ServerBlocked => StatusCode::FORBIDDEN,
             Self::OidcUnavailable(_) => StatusCode::BAD_GATEWAY,
             Self::OidcEmailUnverified => StatusCode::FORBIDDEN,
-            Self::OidcAccountUnverified => StatusCode::CONFLICT,
+            Self::OidcAccountUnverified { .. } => StatusCode::CONFLICT,
             Self::IdentityTaken => StatusCode::CONFLICT,
             Self::PasswordRequired => StatusCode::CONFLICT,
             Self::ReauthRequired => StatusCode::FORBIDDEN,
@@ -283,6 +306,7 @@ impl ApiError {
             Self::InviteInvalid => "This invite link has expired or been used up.",
             Self::Banned => "You are banned from this server.",
             Self::RateLimited { .. } => "Too many requests. Try again in a moment.",
+            Self::UploadRateLimited { .. } => "Upload limit reached. Try again later.",
             Self::QuotaExceeded => "Daily upload quota reached.",
             Self::Upstream(_) => "The GIF service did not answer. Try again in a moment.",
             Self::UpstreamQuota { .. } => {
@@ -297,7 +321,7 @@ impl ApiError {
                 "The sign-in provider did not answer. Try again in a moment."
             }
             Self::OidcEmailUnverified => "The provider has not verified this e-mail address.",
-            Self::OidcAccountUnverified => {
+            Self::OidcAccountUnverified { .. } => {
                 "An account with this address exists but was never confirmed. Sign in with its password and connect the provider there."
             }
             Self::IdentityTaken => "This provider account is already connected to an account.",
@@ -348,13 +372,22 @@ impl ApiError {
         };
         let retry_after = match self {
             Self::RateLimited { retry_after }
+            | Self::UploadRateLimited { retry_after }
             | Self::UpstreamQuota { retry_after }
             | Self::JoinRequestDeclined { retry_after }
             | Self::FriendRequestDeclined { retry_after } => Some(*retry_after),
             _ => None,
         };
+        let scope = match self {
+            Self::UploadRateLimited { .. } => Some("uploads"),
+            _ => None,
+        };
         let servers = match self {
             Self::OwnsServers(servers) => Some(servers.clone()),
+            _ => None,
+        };
+        let email = match self {
+            Self::OidcAccountUnverified { email } => Some(email.clone()),
             _ => None,
         };
         ErrorBody {
@@ -362,29 +395,45 @@ impl ApiError {
             message: self.message(),
             fields,
             retry_after,
+            scope,
             servers,
+            email,
+            request_id: None,
         }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        // The id is named on the line itself: a line from inside a nested
+        // span does not show the `http_request` span's fields.
+        let request_id = crate::request_id::current();
+        let id = request_id.as_deref();
         match &self {
-            Self::Internal(detail) => error!(error = %detail, "request failed"),
-            Self::Upstream(detail) => tracing::warn!(error = %detail, "upstream failed"),
-            Self::BadRequest(detail) => tracing::debug!(error = %detail, "bad request"),
+            Self::Internal(detail) => error!(error = %detail, request_id = id, "request failed"),
+            Self::Upstream(detail) => {
+                tracing::warn!(error = %detail, request_id = id, "upstream failed")
+            }
+            Self::BadRequest(detail) => {
+                tracing::debug!(error = %detail, request_id = id, "bad request")
+            }
             Self::OidcUnavailable(detail) => {
-                tracing::warn!(error = %detail, "oidc provider failed")
+                tracing::warn!(error = %detail, request_id = id, "oidc provider failed")
             }
             _ => {}
         }
         let retry_after = match &self {
-            Self::RateLimited { retry_after } | Self::UpstreamQuota { retry_after } => {
-                Some(*retry_after)
-            }
+            Self::RateLimited { retry_after }
+            | Self::UploadRateLimited { retry_after }
+            | Self::UpstreamQuota { retry_after } => Some(*retry_after),
             _ => None,
         };
-        let mut response = (self.status(), Json(self.body())).into_response();
+        let status = self.status();
+        let mut body = self.body();
+        if status.is_server_error() {
+            body.request_id = request_id;
+        }
+        let mut response = (status, Json(body)).into_response();
         if let Some(seconds) = retry_after
             && let Ok(value) = HeaderValue::from_str(&seconds.to_string())
         {
@@ -435,6 +484,19 @@ mod tests {
         assert_eq!(json["error"], "rate_limited");
         assert_eq!(json["retry_after"], 12);
         assert_eq!(err.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(json.get("scope").is_none());
+    }
+
+    #[test]
+    fn upload_rate_limited_is_rate_limited_for_uploads() {
+        let err = ApiError::UploadRateLimited { retry_after: 1800 };
+        let json = serde_json::to_value(err.body()).unwrap();
+        assert_eq!(json["error"], "rate_limited");
+        assert_eq!(json["scope"], "uploads");
+        assert_eq!(json["retry_after"], 1800);
+        let response = err.into_response();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[RETRY_AFTER], "1800");
     }
 
     #[test]
@@ -457,7 +519,9 @@ mod tests {
             ApiError::ServerBlocked,
             ApiError::OidcUnavailable("discovery: timeout".into()),
             ApiError::OidcEmailUnverified,
-            ApiError::OidcAccountUnverified,
+            ApiError::OidcAccountUnverified {
+                email: "ada@example.com".into(),
+            },
             ApiError::IdentityTaken,
             ApiError::PasswordRequired,
             ApiError::ReauthRequired,
@@ -521,5 +585,42 @@ mod tests {
         // Not a rate limit: no Retry-After header.
         let response = ApiError::JoinRequestDeclined { retry_after: 60 }.into_response();
         assert!(response.headers().get(RETRY_AFTER).is_none());
+    }
+
+    /// A 5xx names its request, so the person who reads it can report it
+    /// (GEL-216); nothing else about the fault reaches the body.
+    #[tokio::test]
+    async fn a_server_fault_names_its_request_and_nothing_else() {
+        let id = "0123456789abcdef".to_owned();
+        let (internal, not_found, invalid) = crate::request_id::CURRENT
+            .scope(id, async {
+                let body = |err: ApiError| async move {
+                    let bytes = axum::body::to_bytes(err.into_response().into_body(), 1 << 16)
+                        .await
+                        .unwrap();
+                    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+                };
+                (
+                    body(ApiError::Internal("connection reset by peer".into())).await,
+                    body(ApiError::NotFound).await,
+                    body(ApiError::Validation(BTreeMap::from([("email", "invalid")]))).await,
+                )
+            })
+            .await;
+        assert_eq!(internal["request_id"], "0123456789abcdef");
+        assert!(
+            !internal.to_string().contains("connection reset"),
+            "{internal}"
+        );
+        assert!(not_found.get("request_id").is_none(), "{not_found}");
+        assert!(invalid.get("request_id").is_none(), "{invalid}");
+        // Outside a request (a worker) a fault answers without an id.
+        let response = ApiError::Internal("boom".into()).into_response();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let outside: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(outside["error"], "internal");
+        assert!(outside.get("request_id").is_none(), "{outside}");
     }
 }

@@ -242,8 +242,8 @@ try {
     const { context, page } = await open(`/s/${SERVER}/c/${VOICE}`);
     await page.locator(".voice-room").waitFor();
     console.log("PASS: voice channel shows the voice room");
-    await page.goto(`${ORIGIN}/settings/darstellung`);
-    await page.getByText("Kompakt", { exact: true }).first().waitFor();
+    await page.goto(`${ORIGIN}/settings/appearance`);
+    await page.getByText("Normal (100 %)", { exact: true }).first().waitFor();
     console.log("PASS: settings area renders");
     await page.goto(`${ORIGIN}/s/${SERVER}/settings`);
     await page
@@ -255,7 +255,7 @@ try {
   // 3. A chunk the server no longer has: the error in place, no reload.
   {
     const { context, page, blocked } = await open(
-      `/settings/darstellung`,
+      `/settings/appearance`,
       /SettingsAreaContent-/,
     );
     await page
@@ -284,7 +284,7 @@ try {
     );
     blocked.on = false;
     await page.getByRole("button", { name: "Seite neu laden" }).click();
-    await page.getByText("Kompakt", { exact: true }).first().waitFor();
+    await page.getByText("Normal (100 %)", { exact: true }).first().waitFor();
     console.log(
       "PASS: a missing chunk shows the error in place, no automatic reload; the reload button recovers",
     );

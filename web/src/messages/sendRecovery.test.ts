@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { login, resetSessionForTests } from "../auth/session.ts";
 import { takeStamp } from "../auth/scope.ts";
 import { releaseUserScope } from "../auth/release.ts";
+import { errorMessage } from "../auth/rules.ts";
 import { clearToasts, useToasts } from "../components/toasts.ts";
 import {
   resetPendingMessages,
@@ -238,6 +239,38 @@ describe("durable send attempts with controlled HTTP responses", () => {
     expect(failed.error).toBe("Dieses GIF ist nicht mehr verfügbar.");
   });
 
+  // The API asks the GIF service before it saves anything, so its own
+  // answer about that service leaves no doubt (GEL-216).
+  it.each([
+    [502, "upstream_unavailable"],
+    [503, "upstream_quota"],
+  ] as const)(
+    "offers a GIF again after %s %s, which saved nothing",
+    async (status, code) => {
+      routes(() => json(status, { error: code }));
+      await login(user.email, "password");
+      const gif = {
+        slug: "hello-hi-662--kgmD1VZja",
+        query: "hello",
+        gif: {
+          provider: "klipy",
+          slug: "hello-hi-662--kgmD1VZja",
+          title: "Hello",
+          url: "https://static.klipy.com/a.webp",
+          still: null,
+          width: 220,
+          height: 220,
+        },
+      };
+      await sendMessageAttempt("c", author, { content: "", gif }).catch(
+        () => undefined,
+      );
+      expect(attempts()).toMatchObject([
+        { status: "failed", error: errorMessage(code), retry: true },
+      ]);
+    },
+  );
+
   it("leaves no failed row when the user blocks the peer (#619)", async () => {
     routes(() => json(403, { error: "blocked" }));
     await login(user.email, "password");
@@ -287,6 +320,78 @@ describe("durable send attempts with controlled HTTP responses", () => {
     expect(presigns).toBe(3);
     expect(requests.filter((k) => k.startsWith("PUT"))).toHaveLength(3);
   });
+  // GEL-216: the stored attempt says whether "Erneut senden" can help.
+  it.each([
+    [
+      "a file whose content the server refused",
+      { "attachment_ids.0": "mismatch" },
+      false,
+    ],
+    ["uploads that expired", { attachment_ids: "invalid" }, true],
+    ["uploads of the wrong size", { size: "invalid" }, true],
+  ] as const)(
+    "offers the retry after %s only where it helps",
+    async (_name, fields, retry) => {
+      routes((key) => {
+        if (key.endsWith("/attachments"))
+          return json(200, {
+            id: "attachment",
+            upload_url: "https://objects.test/put",
+            headers: {},
+          });
+        if (key.startsWith("PUT")) return new Response(null, { status: 200 });
+        return json(422, { error: "validation_failed", fields });
+      });
+      await login(user.email, "password");
+      await sendMessageAttempt("c", author, {
+        content: "",
+        files: [new File(["a"], "a.png", { type: "image/png" })],
+      }).catch(() => undefined);
+      expect(attempts()).toMatchObject([
+        { status: "failed", stage: "bind", uploadedIds: [], retry },
+      ]);
+    },
+  );
+
+  it("offers no retry for a file the server finds too large", async () => {
+    routes((key) =>
+      key.endsWith("/attachments")
+        ? json(422, {
+            error: "validation_failed",
+            fields: { size: "too_long" },
+          })
+        : json(200, row("server")),
+    );
+    await login(user.email, "password");
+    await sendMessageAttempt("c", author, {
+      content: "",
+      files: [new File(["a"], "a.png", { type: "image/png" })],
+    }).catch(() => undefined);
+    expect(attempts()).toMatchObject([
+      {
+        status: "failed",
+        stage: "presign",
+        error: "Die Datei ist zu groß (max. 25 MB).",
+        retry: false,
+      },
+    ]);
+  });
+
+  it("offers no retry while a bind's outcome is unknown", async () => {
+    routes(() => json(500, { error: "internal" }));
+    await login(user.email, "password");
+    await sendMessageAttempt("c", author, { content: "maybe" }).catch(
+      () => undefined,
+    );
+    expect(attempts()).toMatchObject([
+      {
+        status: "uncertain",
+        error: "Nachricht speichern fehlgeschlagen.",
+        retry: false,
+      },
+    ]);
+  });
+
   it.each(["presign", "upload"])(
     "stops after account release during held %s",
     async (stage) => {

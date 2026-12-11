@@ -38,6 +38,10 @@ crate::strings! {
         | "PTT";
     controls_mic_silent = "Dein Mikrofon sendet keinen Ton"
         | "Your microphone isn’t picking up any sound";
+    /// The mark on the call bar's microphone where another noise filter
+    /// runs than the one chosen (GEL-233).
+    controls_filter_mismatch = "Rauschfilter läuft nicht wie gewählt"
+        | "Noise filter isn’t running as chosen";
     controls_input_settings = "Eingabeeinstellungen"
         | "Input settings";
     controls_output_settings = "Ausgabeeinstellungen"
@@ -310,10 +314,10 @@ crate::strings! {
         | "Screen capture could not be started.";
     video_rejoin_to_go_live = "Betritt den Sprachkanal neu, um live zu gehen."
         | "Rejoin the voice channel to go live.";
-    mic_processor_fallback = "Audioprozessor ausgefallen; lokale Aufnahme beendet, Browser-Ersatz wird aktiviert"
-        | "Audio processor failed; local capture ended, switching to the browser’s filters";
-    mic_processor_failed_before_switch = "Audioprozessor vor Mikrofonwechsel ausgefallen; Browser-Ersatz wird aktiviert"
-        | "Audio processor failed before the microphone switch; switching to the browser’s filters";
+    mic_processor_fallback = "Der Rauschfilter ist ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen."
+        | "The noise filter stopped working; your browser’s filters stand in. Try again from the arrow next to the microphone.";
+    mic_processor_failed_before_switch = "Der Rauschfilter ist beim Mikrofonwechsel ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen."
+        | "The noise filter stopped working while switching microphones; your browser’s filters stand in. Try again from the arrow next to the microphone.";
     mic_lost = "Mikrofon getrennt – Standardgerät wird verwendet"
         | "Microphone disconnected – using the default device";
     mic_switch_failed = "Mikrofonwechsel fehlgeschlagen; bisheriges Mikrofon bleibt aktiv"

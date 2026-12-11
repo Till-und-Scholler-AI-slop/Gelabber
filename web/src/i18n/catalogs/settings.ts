@@ -13,21 +13,21 @@ export const settings = defineCatalog(
     closeLabel: "Einstellungen schließen",
     "areaPart.failed": "Dieser Bereich konnte nicht geladen werden.",
 
-    "group.konto": "Konto",
+    "group.account": "Konto",
     "group.app": "App",
-    "area.profil.label": "Profil",
-    "area.profil.description":
+    "area.profile.label": "Profil",
+    "area.profile.description":
       "Name, Bild und Profilkarte: so sehen dich andere.",
-    "area.konto.label": "Sicherheit",
-    "area.konto.description": "Anmeldung, Geräte und Kontodaten.",
-    "area.blockiert.label": "Blockiert",
-    "area.blockiert.description": "Wen du blockierst.",
+    "area.security.label": "Sicherheit",
+    "area.security.description": "Anmeldung, Geräte, Uploads und Kontodaten.",
+    "area.blocked.label": "Blockiert",
+    "area.blocked.description": "Wen du blockierst.",
     "area.feedback.label": "Feedback",
     "area.feedback.description":
       "Was du geschickt hast und die Antworten darauf.",
     "area.feedback.unread": "neue Antwort",
-    "area.darstellung.label": "Darstellung",
-    "area.darstellung.description":
+    "area.appearance.label": "Darstellung",
+    "area.appearance.description":
       "Sprache, Farbschema, Textgröße und Bewegung.",
     "area.themes.label": "Themes",
     "area.themes.description": "Farbpaletten und eigene Themes.",
@@ -35,8 +35,8 @@ export const settings = defineCatalog(
     "area.audio.description": "Mikrofon, Lautsprecher und Lautstärke.",
     "area.video.label": "Video",
     "area.video.description": "Kamera, Live gehen und Bildqualität.",
-    "area.benachrichtigungen.label": "Benachrichtigungen",
-    "area.benachrichtigungen.description":
+    "area.notifications.label": "Benachrichtigungen",
+    "area.notifications.description":
       "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
     "area.app.label": "App",
     "area.app.description": "Desktop-App und Web-App installieren.",
@@ -54,9 +54,9 @@ export const settings = defineCatalog(
     "appearance.view": "Ansicht",
     "appearance.textSize": "Textgröße",
     "appearance.textSizeHint": "Gilt für die ganze Oberfläche.",
-    "appearance.scale.compact": "Kompakt",
-    "appearance.scale.standard": "Standard",
-    "appearance.scale.large": "Groß",
+    "appearance.scale.compact": "Normal (100 %)",
+    "appearance.scale.standard": "Größer (112,5 %)",
+    "appearance.scale.large": "Groß (125 %)",
     "appearance.compactRooms": "Kompakte Sprachkanäle",
     "appearance.compactRoomsHint": "Kleinere Avatare und weniger Abstand.",
     "appearance.reducedMotion": "Bewegung reduzieren",
@@ -143,11 +143,20 @@ export const settings = defineCatalog(
     "card.decoration.none": "Keiner",
     "card.pronouns": "Pronomen",
     "card.pronouns.placeholder": "z. B. sie/ihr",
-    "card.status": "Status",
+    "card.status": "Statustext",
     "card.status.hint": "Steht in der Mitgliederliste unter deinem Namen.",
     "card.bio": "Über mich",
     "card.bio.count": "{length} / {max} Zeichen",
     "card.unsaved": "Ungespeicherte Änderungen",
+
+    "uploadQuota.title": "Uploads",
+    "uploadQuota.used":
+      "Heute hochgeladen: {used} von {limit}, wird um {time} zurückgesetzt",
+    "uploadQuota.unlimited": "Heute hochgeladen: {used}. Kein Tageslimit.",
+    "uploadQuota.kept":
+      "Gelöschte Dateien geben das Kontingent nicht wieder frei.",
+    "uploadQuota.loadFailed":
+      "Die heutigen Uploads konnten nicht geladen werden.",
 
     "presence.title": "Abwesend",
     "presence.system": "Eingaben am ganzen Computer zählen",
@@ -187,20 +196,20 @@ export const settings = defineCatalog(
     closeLabel: "Close settings",
     "areaPart.failed": "This area could not be loaded.",
 
-    "group.konto": "Account",
+    "group.account": "Account",
     "group.app": "App",
-    "area.profil.label": "Profile",
-    "area.profil.description":
+    "area.profile.label": "Profile",
+    "area.profile.description":
       "Name, picture and profile card: how others see you.",
-    "area.konto.label": "Security",
-    "area.konto.description": "Sign-in, devices and account data.",
-    "area.blockiert.label": "Blocked",
-    "area.blockiert.description": "People you block.",
+    "area.security.label": "Security",
+    "area.security.description": "Sign-in, devices, uploads and account data.",
+    "area.blocked.label": "Blocked",
+    "area.blocked.description": "People you block.",
     "area.feedback.label": "Feedback",
     "area.feedback.description": "What you sent and the replies to it.",
     "area.feedback.unread": "new reply",
-    "area.darstellung.label": "Appearance",
-    "area.darstellung.description":
+    "area.appearance.label": "Appearance",
+    "area.appearance.description":
       "Language, colour scheme, text size and motion.",
     "area.themes.label": "Themes",
     "area.themes.description": "Colour palettes and custom themes.",
@@ -208,8 +217,8 @@ export const settings = defineCatalog(
     "area.audio.description": "Microphone, speakers and volume.",
     "area.video.label": "Video",
     "area.video.description": "Camera, Go Live and picture quality.",
-    "area.benachrichtigungen.label": "Notifications",
-    "area.benachrichtigungen.description":
+    "area.notifications.label": "Notifications",
+    "area.notifications.description":
       "Alerts for new messages and when you count as away.",
     "area.app.label": "App",
     "area.app.description": "Install the desktop app and the web app.",
@@ -227,9 +236,9 @@ export const settings = defineCatalog(
     "appearance.view": "View",
     "appearance.textSize": "Text size",
     "appearance.textSizeHint": "Applies to the whole interface.",
-    "appearance.scale.compact": "Compact",
-    "appearance.scale.standard": "Standard",
-    "appearance.scale.large": "Large",
+    "appearance.scale.compact": "Normal (100%)",
+    "appearance.scale.standard": "Larger (112.5%)",
+    "appearance.scale.large": "Large (125%)",
     "appearance.compactRooms": "Compact voice channels",
     "appearance.compactRoomsHint": "Smaller avatars and less spacing.",
     "appearance.reducedMotion": "Reduce motion",
@@ -313,11 +322,17 @@ export const settings = defineCatalog(
     "card.decoration.none": "None",
     "card.pronouns": "Pronouns",
     "card.pronouns.placeholder": "e.g. she/her",
-    "card.status": "Status",
+    "card.status": "Status text",
     "card.status.hint": "Shown under your name in the member list.",
     "card.bio": "About me",
     "card.bio.count": "{length} / {max} characters",
     "card.unsaved": "Unsaved changes",
+
+    "uploadQuota.title": "Uploads",
+    "uploadQuota.used": "Uploaded today: {used} of {limit}, resets at {time}",
+    "uploadQuota.unlimited": "Uploaded today: {used}. No daily limit.",
+    "uploadQuota.kept": "Deleting files does not free up the quota.",
+    "uploadQuota.loadFailed": "Couldn't load today's uploads.",
 
     "presence.title": "Away",
     "presence.system": "Count input anywhere on the computer",

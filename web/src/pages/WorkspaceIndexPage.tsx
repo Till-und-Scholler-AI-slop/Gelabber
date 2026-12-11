@@ -63,60 +63,67 @@ export function WorkspaceIndexPage() {
   }
 
   return (
-    <section className="welcome">
-      <h1 className="welcome__title">
-        {user
-          ? t("welcome.titleNamed", { name: user.name })
-          : t("welcome.title")}
-      </h1>
-      {isError ? (
-        // Its own element, mounted with the failure: a role added to an
-        // existing node together with its text is not reliably announced.
-        <div className="welcome__error">
-          <p key="error" role="alert">
-            {t("welcome.loadFailed")}
-          </p>
-          <Button
-            size="sm"
-            pending={isFetching}
-            pendingLabel={tc("loading")}
-            onClick={() => void refetch()}
-          >
-            {tc("tryAgain")}
-          </Button>
-        </div>
-      ) : null}
-      <div className="welcome__choices">
-        <article className="welcome-card">
-          <h2>{t("welcome.create.title")}</h2>
-          <p>{t("welcome.create.lead")}</p>
-          <Button
-            variant="primary"
-            size="lg"
-            className="welcome-card__action"
-            onClick={() => setCreating(true)}
-          >
-            {t("welcome.create.action")}
-          </Button>
-        </article>
-        <article className="welcome-card">
-          <h2>{t("welcome.join.title")}</h2>
-          <JoinServerForm inline />
-        </article>
-      </div>
-      <div className="welcome__next">
-        {user && !user.avatar_url ? (
-          <Link
-            to="/settings/$area"
-            params={{ area: "profil" }}
-            className="welcome__next-link"
-          >
-            {t("welcome.setAvatar")}
-          </Link>
+    <>
+      {/* The header line other pages have, with the channel list's button. */}
+      <div className="page-header-line" aria-hidden="true" />
+      <section className="welcome">
+        <h1 className="welcome__title">
+          {user
+            ? t("welcome.titleNamed", { name: user.name })
+            : t("welcome.title")}
+        </h1>
+        {isError ? (
+          // Its own element, mounted with the failure: a role added to an
+          // existing node together with its text is not reliably announced.
+          <div className="welcome__error">
+            <p key="error" role="alert">
+              {t("welcome.loadFailed")}
+            </p>
+            <Button
+              size="sm"
+              pending={isFetching}
+              pendingLabel={tc("loading")}
+              onClick={() => void refetch()}
+            >
+              {tc("tryAgain")}
+            </Button>
+          </div>
         ) : null}
-        {installHint ? <InstallDisclosure /> : null}
-      </div>
-      <CreateServerDialog open={creating} onClose={() => setCreating(false)} />
-    </section>
+        <div className="welcome__choices">
+          <article className="welcome-card">
+            <h2>{t("welcome.create.title")}</h2>
+            <p>{t("welcome.create.lead")}</p>
+            <Button
+              variant="primary"
+              size="lg"
+              className="welcome-card__action"
+              onClick={() => setCreating(true)}
+            >
+              {t("welcome.create.action")}
+            </Button>
+          </article>
+          <article className="welcome-card">
+            <h2>{t("welcome.join.title")}</h2>
+            <JoinServerForm inline />
+          </article>
+        </div>
+        <div className="welcome__next">
+          {user && !user.avatar_url ? (
+            <Link
+              to="/settings/$area"
+              params={{ area: "profile" }}
+              className="welcome__next-link"
+            >
+              {t("welcome.setAvatar")}
+            </Link>
+          ) : null}
+          {installHint ? <InstallDisclosure /> : null}
+        </div>
+        <CreateServerDialog
+          open={creating}
+          onClose={() => setCreating(false)}
+        />
+      </section>
+    </>
   );
 }

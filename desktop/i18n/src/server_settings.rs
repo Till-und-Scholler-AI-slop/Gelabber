@@ -92,8 +92,8 @@ crate::strings! {
     members_no_roles = "Noch keine Rollen." | "No roles yet.";
 
     bans_title = "Gesperrte Konten" | "Banned accounts";
-    bans_hint = "Gesperrte User können auch mit einem Einladungslink nicht wieder beitreten."
-        | "Banned people can’t rejoin, not even with an invite link.";
+    bans_hint = "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten."
+        | "Banned accounts can’t rejoin, not even with an invite link.";
     bans_loading = "Lade Sperren…" | "Loading bans…";
     bans_load_failed = "Die Sperren konnten nicht geladen werden." | "The bans couldn’t be loaded.";
     bans_empty = "Niemand ist gesperrt." | "Nobody is banned.";
@@ -130,12 +130,12 @@ crate::strings! {
 
     // Handing the server on (web serverSettings transfer.*, #519).
     transfer_title = "Server übergeben" | "Transfer server";
-    transfer_hint = "Ein anderes Mitglied wird Eigentümer. Du bleibst Mitglied."
+    transfer_hint = "Ein anderes Mitglied wird Inhaber. Du bleibst Mitglied."
         | "Another member becomes the owner. You stay a member.";
     transfer_no_member = "Lade zuerst jemanden ein, dem du den Server übergeben kannst."
         | "Invite someone first who you can hand the server to.";
     transfer_open = "Übergeben…" | "Transfer…";
-    transfer_member = "Neuer Eigentümer" | "New owner";
+    transfer_member = "Neuer Inhaber" | "New owner";
     transfer_submit = "Übergeben" | "Transfer";
     transfer_pending = "Wird übergeben…" | "Transferring…";
     transfer_confirm_message = "Du kannst das nicht selbst rückgängig machen."
@@ -145,6 +145,8 @@ crate::strings! {
     section_directory = "Verzeichnis" | "Directory";
     directory_hint = "Ob und wie dein Server unter Entdecken erscheint."
         | "Whether and how your server appears in Discover.";
+    directory_off = "Das Verzeichnis ist auf dieser Instanz ausgeschaltet."
+        | "The directory is switched off on this instance.";
     directory_loading = "Lade den Eintrag…" | "Loading the listing…";
     directory_load_failed = "Der Eintrag konnte nicht geladen werden."
         | "The listing couldn’t be loaded.";

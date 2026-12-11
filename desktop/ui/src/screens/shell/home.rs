@@ -134,11 +134,15 @@ fn welcome_error(ui: &mut Ui, app: &mut AppCtx, left: f32, top: f32, width: f32)
     rect.height() + 20.0
 }
 
-/// `.welcome`: padding 40 32 32, the greeting and two 360px cards.
+/// `.welcome`: the header line, then padding 40 32 32, the greeting and two
+/// 360px cards.
 pub fn welcome(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     ui.painter().rect_filled(rect, 0.0, c.bg);
+    // The header line other pages have, with the channel list's button.
+    crate::screens::settings::controls::header(ui, rect, "", None);
+    let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
     let name = app.client.with_state(|s| s.me().map(|m| m.name.clone()));
     let title = match name {
         Some(name) => shell::welcome_title_named(&name),
@@ -269,20 +273,18 @@ mod tests {
         let fail = Arc::new(AtomicBool::new(true));
         let api = failing(fail.clone());
         let mut harness = launcher(&api, "/d");
-        let page = "Die Direktnachrichten konnten nicht geladen werden.";
-        wait_for_label(&mut harness, page);
-        assert!(
-            harness
-                .query_by_label("Die Unterhaltungen konnten nicht geladen werden.")
-                .is_some()
-        );
+        // Page and sidebar say the same sentence (GEL-250).
+        let failed = "Die Direktnachrichten konnten nicht geladen werden.";
+        wait_for(&mut harness, "two alerts", |h| {
+            h.query_all_by_label(failed).count() == 2
+        });
         assert!(harness.query_by_label("Navigation").is_some());
         fail.store(false, Ordering::SeqCst);
         click_node(&mut harness, "a retry button", |h| {
             h.query_all_by_label("Erneut versuchen").next().map(id_of)
         });
         wait_for(&mut harness, "the list", |h| {
-            h.query_by_label(page).is_none()
+            h.query_all_by_label(failed).next().is_none()
         });
     }
 
@@ -309,18 +311,33 @@ mod tests {
             }
         });
         let mut harness = launcher(&api, "/d");
-        let page = "Die Direktnachrichten konnten nicht geladen werden.";
-        wait_for_label(&mut harness, page);
+        use egui_kittest::kittest::NodeT;
+        // Page and sidebar say the same sentence (GEL-250); the sidebar's
+        // is the left one.
+        let failed = "Die Direktnachrichten konnten nicht geladen werden.";
+        let lefts = |h: &egui_kittest::Harness<'_, crate::Launcher>| -> Vec<f64> {
+            h.query_all_by_label(failed)
+                .filter_map(|n| n.accesskit_node().bounding_box())
+                .map(|alert| alert.x0)
+                .collect()
+        };
+        wait_for(&mut harness, "two alerts", |h| lefts(h).len() == 2);
+        let sidebar = lefts(&harness).into_iter().fold(f64::MAX, f64::min);
         phase.store(1, Ordering::SeqCst);
         click_node(&mut harness, "a retry button", |h| {
             h.query_all_by_label("Erneut versuchen").next().map(id_of)
         });
         wait_for_label(&mut harness, "Wird geladen…");
         harness.run_steps(5);
-        assert!(harness.query_by_label(page).is_some());
+        // The page keeps its alert while the retry runs.
+        let now = lefts(&harness);
+        assert!(
+            now.iter().any(|x| *x > sidebar),
+            "{now:?} right of {sidebar}"
+        );
         phase.store(2, Ordering::SeqCst);
         wait_for(&mut harness, "the list", |h| {
-            h.query_by_label(page).is_none()
+            h.query_all_by_label(failed).next().is_none()
         });
     }
 

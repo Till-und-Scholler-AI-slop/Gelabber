@@ -21,16 +21,21 @@ DISPATCH_TAG = {'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/ta
                 'github.event.release.tag_name': '', 'inputs.release_tag': 'v0.14.1'}
 MODES = {
     'pull request': ('ci.yml', 'desktop', PULL_REQUEST,
-                     {'needs.changes.outputs.candidate': 'false'}),
+                     {'needs.changes.outputs.candidate': 'false', 'needs.changes.outputs.desktop-core': 'true'}),
+    # A pull request that changes nothing the media core's tests read (GEL-559).
+    'app pull request': ('ci.yml', 'desktop', PULL_REQUEST,
+                         {'needs.changes.outputs.candidate': 'false',
+                          'needs.changes.outputs.desktop-core': 'false'}),
     'release candidate': ('ci.yml', 'desktop', PULL_REQUEST,
-                          {'needs.changes.outputs.candidate': 'true'}),
+                          {'needs.changes.outputs.candidate': 'true', 'needs.changes.outputs.desktop-core': 'true'}),
+    # A push whose diff leaves the core's tests out still runs them.
     'push to v*': ('ci.yml', 'desktop', {'github.event_name': 'push', 'github.ref': 'refs/heads/v0.14'},
-                   {'needs.changes.outputs.candidate': ''}),
+                   {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'false'}),
     'push to main': ('ci.yml', 'desktop', {'github.event_name': 'push', 'github.ref': 'refs/heads/main'},
-                     {'needs.changes.outputs.candidate': ''}),
+                     {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'true'}),
     'manual run': ('ci.yml', 'desktop', {'github.event_name': 'workflow_dispatch',
                                         'github.ref': 'refs/heads/ci/gel-395-x'},
-                   {'needs.changes.outputs.candidate': ''}),
+                   {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'true'}),
     # release.yml dispatches desktop-release.yml on the tag.
     'release build': ('desktop-release.yml', 'build', DISPATCH_TAG, {'needs.candidate.outputs.run': ''}),
     'release from prebuilt': ('desktop-release.yml', 'build', DISPATCH_TAG,
@@ -39,7 +44,9 @@ MODES = {
 ALL = frozenset(MODES)
 CI = frozenset(mode for mode, (caller, *_) in MODES.items() if caller == 'ci.yml')
 BUILT = ALL - {'release from prebuilt'}
-PACKAGED = ALL - {'pull request'}
+PACKAGED = ALL - {'pull request', 'app pull request'}
+# With the media core's own tests.
+CORE_TESTS = ALL - {'app pull request'}
 # Signed with the run's own Authenticode certificate, so never what a release ships.
 TEST_SIGNED = {'push to v*', 'push to main', 'manual run'}
 
@@ -50,6 +57,8 @@ JOBS = {
     'core-linux': BUILT,
     'notices': BUILT,
     'core-windows': BUILT,
+    # A release build runs no tests of the app; CI ran them on the same tree.
+    'app-tests-windows': CI,
     'prebuilt': {'release from prebuilt'},
     # The pacman repository: not for a candidate, which desktop-release.yml repeats.
     'arch-repo': PACKAGED - {'release candidate'},
@@ -63,7 +72,10 @@ STEPS = {
     # A release build runs one loopback call; CI ran the rest on the same tree.
     **{('core-linux', step): CI for step in (
         'Format', 'Clippy', 'Install cargo-nextest', 'Loopback call against mediasoup 0.33',
-        'Flaky tests', 'Upload the test report', 'Loopback call with the GStreamer H264 encoder',
+        'Flaky tests', 'Upload the test report')},
+    # An app pull request skips the core's own tests (GEL-559).
+    **{('core-linux', step): CI & CORE_TESTS for step in (
+        'Loopback call with the GStreamer H264 encoder',
         'Loopback call with the GStreamer H264 decoder', 'Loopback call with GStreamer AV1 codecs',
         'Loopback call with failing GStreamer AV1 codecs', 'Screen capture through the ScreenCast portal',
         'Voice through PulseAudio devices')},
@@ -71,6 +83,11 @@ STEPS = {
     ('core-linux', 'Loopback call of the release build'): {'release build'},
     ('core-linux', 'Package the native app'): PACKAGED - {'release from prebuilt'},
     ('core-linux', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
+    # The Windows core from the cache of earlier checks (GEL-560): a release
+    # and its candidate build it, and pull requests only read the cache.
+    **{('core-windows', step): CI - {'release candidate'} for step in (
+        'Native core cache key', 'Restore the native core')},
+    ('core-windows', 'Save the native core'): {'push to v*', 'push to main'},
     **{('core-windows', step): PACKAGED - {'release from prebuilt'} for step in (
         'Stage the native installer', 'Native installer', 'Checksum of the setup')},
     **{('core-windows', step): TEST_SIGNED for step in (
@@ -81,8 +98,13 @@ STEPS = {
     ('core-windows', 'Install, update and remove like a user'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Loopback call with libwebrtc logs'): set(),
-    **{('core-windows', step): CI for step in (
-        'Install cargo-nextest', 'Platform tests of the app', 'Flaky tests', 'Upload the test report')},
+    # Without the core's tests no worker is built, so a failing run keeps no
+    # cache either; pull requests write none anyway.
+    **{('core-windows', step): BUILT & CORE_TESTS for step in (
+        'Tests of the core with their mediasoup worker (build)', 'Rust cache also from a run that fails from here on',
+        'Address for the loopback call', 'Loopback call against mediasoup 0.33')},
+    # Only the runs that save the Rust cache app-tests-windows reads.
+    ('core-windows', 'Platform tests of the app (build, for the cache)'): {'push to v*', 'push to main'},
     ('core-windows', 'Clippy'): CI,
     ('arch-repo', 'Rebuild the repository for upload'): {'release build', 'release from prebuilt'},
 }
@@ -194,6 +216,11 @@ class Modes(unittest.TestCase):
                     found[(job_id, step['name'])] = modes
         self.assertEqual(found, {key: set(modes) for key, modes in STEPS.items()})
 
+    def test_only_a_pull_request_that_changes_none_of_their_inputs_skips_the_core_tests(self):
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                self.assertIs(inputs_from(mode)[0]['core_tests'], mode in CORE_TESTS)
+
     def test_step_names_are_unique_in_a_job(self):
         for job_id, job in load(WORKFLOW)['jobs'].items():
             names = [step.get('name') for step in job.get('steps', [])]
@@ -244,6 +271,35 @@ class WindowsSigning(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertEqual(evaluate(value, lambda path: inputs[path.removeprefix('inputs.')]),
                                  'test' if mode in TEST_SIGNED else '')
+
+
+class WindowsCoreCache(unittest.TestCase):
+    """The Windows core that check runs keep in an Actions cache (GEL-560).
+    Every cache step of core-windows counts, except the libwebrtc package
+    that the job is handed over, so a new one cannot slip past."""
+
+    @classmethod
+    def setUpClass(cls):
+        steps = load(WORKFLOW)['jobs']['core-windows']['steps']
+        cls.caches = {step['name']: step['uses'] for step in steps
+                      if step.get('uses', '').startswith('actions/cache')
+                      and not str(step['with']['key']).startswith('${{ needs.')}
+
+    def test_there_is_one_to_restore_and_one_to_save(self):
+        self.assertEqual(sorted(uses.split('@')[0] for uses in self.caches.values()),
+                         ['actions/cache/restore', 'actions/cache/save'])
+
+    def test_a_release_and_its_candidate_never_read_or_write_it(self):
+        for mode in ('release candidate', 'release build'):
+            with self.subTest(mode=mode):
+                self.assertEqual([step for step in runs(mode)['core-windows'] if step in self.caches], [])
+
+    def test_only_pushes_save_it(self):
+        saves = {name for name, uses in self.caches.items() if uses.startswith('actions/cache/save@')}
+        for mode in JOBS['core-windows']:
+            with self.subTest(mode=mode):
+                ran = saves & set(runs(mode)['core-windows'])
+                self.assertEqual(bool(ran), MODES[mode][2]['github.event_name'] == 'push')
 
 
 class WindowsPackage(unittest.TestCase):

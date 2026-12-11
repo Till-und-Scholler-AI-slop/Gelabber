@@ -132,7 +132,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
             the voice room and in Settings → Audio (#570). */}
         <Link
           to="/settings/$area"
-          params={{ area: "darstellung" }}
+          params={{ area: "appearance" }}
           className="shell-icon-button"
           aria-label={t("userPanel.settings")}
           title={t("userPanel.settings")}
@@ -145,8 +145,8 @@ export function UserPanel({ contextId }: { contextId?: string }) {
 }
 
 /** The account's entries under the status card: the presence modes
- * (#590), then profile, feedback, operator, then signing out after a
- * line. */
+ * (#590), then profile, feedback, the desktop app on Windows and Linux,
+ * operator, then signing out after a line. */
 export function AccountMenu({
   feedback,
   unread,
@@ -161,6 +161,7 @@ export function AccountMenu({
   const t = useT(shell);
   const operator = useSession((state) => state.operator);
   const standalone = useInstallation((state) => state.standalone);
+  const desktop = useInstallation((state) => state.desktop);
   const navigate = useNavigate();
   return (
     <div
@@ -172,7 +173,7 @@ export function AccountMenu({
       <hr className="shell-menu-separator" />
       <Link
         to="/settings/$area"
-        params={{ area: "profil" }}
+        params={{ area: "profile" }}
         role="menuitem"
         className="shell-menu-item"
         onClick={onDone}
@@ -198,9 +199,20 @@ export function AccountMenu({
           ) : null}
         </button>
       ) : null}
+      {desktop ? (
+        <Link
+          to="/settings/$area"
+          params={{ area: "app" }}
+          role="menuitem"
+          className="shell-menu-item"
+          onClick={onDone}
+        >
+          {t("userPanel.desktopApp")}
+        </Link>
+      ) : null}
       {operator ? (
         <Link
-          to="/betrieb/$page"
+          to="/operator/$page"
           params={{ page: DEFAULT_OPERATOR_PAGE }}
           role="menuitem"
           className="shell-menu-item"

@@ -24,7 +24,7 @@ import {
   syncThemes,
   useAccountThemes,
 } from "../theme/account.ts";
-import { BUILTIN_THEMES, builtinTheme } from "../theme/presets.ts";
+import { BUILTIN_THEMES, builtinTheme, themeName } from "../theme/presets.ts";
 
 // Under Hell and Dunkel, the theme's name, which stays as it is.
 const MODES = ["light", "dark", "system"] as const;
@@ -149,7 +149,7 @@ export function AppearanceSettings() {
                 <small>
                   {mode === "system"
                     ? t("appearance.mode.systemHint")
-                    : builtinTheme(mode).name}
+                    : themeName(builtinTheme(mode))}
                 </small>
               </span>
             </label>
@@ -165,7 +165,7 @@ export function AppearanceSettings() {
         ) : null}
         <p className="settings-hint">
           {otherTheme
-            ? `${t("appearance.activeTheme", { name: otherTheme.name })} `
+            ? `${t("appearance.activeTheme", { name: themeName(otherTheme) })} `
             : null}
           <Link
             to="/settings/$area"

@@ -63,7 +63,18 @@ export function DmSidebar({
       className="channel-sidebar dm-sidebar"
     >
       <header className="dm-sidebar-heading">
-        <h2>{t("sidebar.title")}</h2>
+        {/* The way to the overview (`/d`), with Freunde, while the rail's
+            tile opens the last conversation (GEL-265). */}
+        <h2>
+          <Link
+            to="/d"
+            className="dm-sidebar-heading-link"
+            activeOptions={{ exact: true }}
+            activeProps={{ "aria-current": "page" }}
+          >
+            {t("sidebar.title")}
+          </Link>
+        </h2>
         <IconButton
           label={t("newMessage")}
           icon={<PlusIcon size={18} />}
@@ -73,7 +84,7 @@ export function DmSidebar({
       </header>
       <FriendNav />
       {dms.length === 0 ? (
-        <div className="sidebar-empty dm-sidebar-empty">
+        <div className="sidebar-empty sidebar-empty-action">
           <p>{t("sidebar.empty")}</p>
           <Button size="sm" icon={<PlusIcon size={16} />} onClick={startNew}>
             {t("newMessage")}
@@ -97,7 +108,7 @@ export function DmSidebar({
 }
 
 /** "Freunde" and "Anfragen" above the conversations (#563), with counts. */
-function FriendNav() {
+export function FriendNav() {
   const t = useT(friendsCatalog);
   const { data: list } = useFriends();
   const { data: requests } = useDmRequests();

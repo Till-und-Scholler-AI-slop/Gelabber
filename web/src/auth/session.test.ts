@@ -254,6 +254,30 @@ describe("session store", () => {
     expect(getCsrfToken()).toBe("c2");
   });
 
+  it("asks for a confirmation mail unless the sign-in is only a check (GEL-243)", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
+    });
+    const fetch = vi.mocked(globalThis.fetch);
+    const lastBody = (): unknown =>
+      JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body));
+
+    await login("ada@example.com", "password123");
+    expect(lastBody()).toEqual({
+      email: "ada@example.com",
+      password: "password123",
+      resend_confirmation: true,
+    });
+    await login("ada@example.com", "password123", {
+      resendConfirmation: false,
+    });
+    expect(lastBody()).toEqual({
+      email: "ada@example.com",
+      password: "password123",
+      resend_confirmation: false,
+    });
+  });
+
   it("login failure leaves the store anonymous and rethrows the ApiError", async () => {
     fakeApi({
       "GET /api/auth/session": () =>
@@ -388,14 +412,17 @@ describe("session store", () => {
         json(200, { user: null, csrf_token: "c0" }),
       "POST /api/auth/password-reset": () => json(202, {}),
       "POST /api/auth/password-reset/confirm": () =>
-        json(200, { user: ada, csrf_token: "c5" }),
+        json(200, { user: ada, csrf_token: "c5", providers_removed: 1 }),
     });
     await ensureSession();
 
     await requestPasswordReset("ada@example.com");
     expect(useSession.getState().status).toBe("anonymous");
 
-    expect(await resetPassword("f".repeat(64), "password123")).toEqual(ada);
+    expect(await resetPassword("f".repeat(64), "password123")).toEqual({
+      user: ada,
+      providersRemoved: 1,
+    });
     expect(useSession.getState().status).toBe("authenticated");
     expect(calls).toContain("POST /api/auth/password-reset/confirm");
   });

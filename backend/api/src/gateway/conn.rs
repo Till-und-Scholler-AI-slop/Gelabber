@@ -155,8 +155,7 @@ async fn next_inbound(
     }
 }
 
-/// `voice_chat`: [`crate::client_version::knows_voice_chat`].
-pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, voice_chat: bool) {
+pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let user = &session.user;
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
@@ -297,7 +296,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, vo
                 match incoming {
                     Inbound::Text(frame) => {
                         last_client = Instant::now();
-                        match handle_text(&state, &mut session_guard, user, (conn, voice_chat), frame, &mut reply).await {
+                        match handle_text(&state, &mut session_guard, user, conn, frame, &mut reply).await {
                             Ok(FrameEffect::Liveness) => {
                                 let _ = state.gateway.touch_presence(conn).await;
                             }
@@ -544,6 +543,28 @@ fn session_ended(reason: EndReason) -> CloseFrame {
     }
 }
 
+/// The close code of an upgrade over the account's socket limit (GEL-541),
+/// with the reason `too_many_connections`. Sent right after the upgrade,
+/// before any frame, to a client that announced `limit` among its `caps`.
+/// Documented in `docs/native/protocol-gateway.md` §1.5.
+pub(super) const TOO_MANY_CONNECTIONS: u16 = 4429;
+
+/// Closes a socket over the account's limit: it holds no slot and never
+/// attaches. The client's close reply is awaited briefly, so it sees a clean
+/// close rather than a dropped connection.
+pub(super) async fn refuse_over_limit(mut socket: WebSocket) {
+    let close = CloseFrame {
+        code: TOO_MANY_CONNECTIONS,
+        reason: Utf8Bytes::from_static("too_many_connections"),
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        if socket.send(Message::Close(Some(close))).await.is_ok() {
+            while let Some(Ok(_)) = socket.recv().await {}
+        }
+    })
+    .await;
+}
+
 /// The close frame of a socket whose check found its session gone.
 async fn ended(state: &AppState, session: &CurrentSession) -> CloseFrame {
     let reason = crate::auth::session::end_reason(state, &session.hash, session.user.id).await;
@@ -664,7 +685,7 @@ async fn handle_text(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     user: &User,
-    (conn, voice_chat): (ConnId, bool),
+    conn: ConnId,
     frame: Option<ClientFrame>,
     reply: &mut Reply,
 ) -> Result<FrameEffect, ApiError> {
@@ -688,9 +709,7 @@ async fn handle_text(
         ClientFrame::Subscribe { s, c, n, ep } => {
             // The scope tells the client which subscribe to retry. A database
             // error also fails the frame's commit, which ends the socket.
-            if let Err(err) =
-                subscribe(state, db, user, (conn, voice_chat), (s, c), (n, ep), reply).await
-            {
+            if let Err(err) = subscribe(state, db, user, conn, (s, c), (n, ep), reply).await {
                 state.gateway.unsubscribe(conn, Topic::of(s, c)).await;
                 warn!(error = err.code(), user_id = %user.id, "ws subscribe failed");
                 reply
@@ -707,21 +726,11 @@ async fn handle_text(
             super::signal::handle(state, db, user, conn, frame, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)
         }
-        ClientFrame::Focus { on, c, n } => {
-            // A v0.15 app gets no voice chat (`client_version::knows_voice_chat`)
-            // but claims the voice channel on its page: the chat there is not
-            // read on it, and its mentions are pushed (GEL-510).
-            // For v0.15 apps, remove in v0.17.
-            let channel = match c {
-                Some(channel) if !voice_chat && is_voice(db, channel).await? => None,
-                other => other,
-            };
-            Ok(FrameEffect::Focus {
-                on,
-                channel,
-                native: n,
-            })
-        }
+        ClientFrame::Focus { on, c, n } => Ok(FrameEffect::Focus {
+            on,
+            channel: c,
+            native: n,
+        }),
         ClientFrame::Presence { st } => Ok(match st {
             Some(PresenceStatus::Idle) => FrameEffect::Idle,
             _ => FrameEffect::Activity,
@@ -733,16 +742,6 @@ async fn handle_text(
     }
 }
 
-/// Whether `channel_id` is a voice channel.
-async fn is_voice(db: &mut sqlx::PgConnection, channel_id: Uuid) -> Result<bool, ApiError> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels WHERE id=$1 AND kind='voice')")
-            .bind(channel_id)
-            .fetch_one(db)
-            .await?,
-    )
-}
-
 /// Check and register a subscribe and read everything it sends, under the
 /// server row lock. Nothing is written here: [`write_reply`] does that once
 /// the frame's transaction has ended.
@@ -750,7 +749,7 @@ async fn subscribe(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     user: &User,
-    (conn, voice_chat): (ConnId, bool),
+    conn: ConnId,
     scope: (Uuid, Option<Uuid>),
     resume: (Option<u64>, Option<Uuid>),
     reply: &mut Reply,
@@ -770,8 +769,8 @@ async fn subscribe(
             Err(err) => return Err(err),
         }
     };
-    let kind = match authorize(&mut *db, user.id, server_id, channel_id).await {
-        Ok(kind) => kind,
+    match authorize(&mut *db, user.id, server_id, channel_id).await {
+        Ok(()) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             reply
                 .frames
@@ -779,12 +778,7 @@ async fn subscribe(
             return Ok(());
         }
         Err(other) => return Err(other),
-    };
-    // A v0.15 app subscribes the voice channel of its call; the channel's
-    // chat (GEL-211) is not for it (`client_version::knows_voice_chat`). The
-    // subscribe is answered as before, without the topic's events.
-    // For v0.15 apps, remove in v0.17.
-    let silent = !voice_chat && kind == Some(ChannelKind::Voice);
+    }
 
     if _guard.is_some() {
         state
@@ -796,9 +790,7 @@ async fn subscribe(
     }
     let topic = Topic::of(server_id, channel_id);
     state.gateway.watch_topic(conn, server_id, topic).await;
-    if !silent {
-        state.gateway.begin_catch_up(conn, topic).await;
-    }
+    state.gateway.begin_catch_up(conn, topic).await;
 
     let (current, epoch, plan) = state
         .gateway
@@ -807,7 +799,6 @@ async fn subscribe(
         .await?;
     let mut texts = Vec::new();
     match plan {
-        _ if silent => {}
         CatchUp::None => {}
         CatchUp::Replay(events) => {
             for event in events {
@@ -1004,17 +995,16 @@ async fn typing(
 /// Membership + (optional) channel belongs to that server and is visible to
 /// the caller — or the caller is a participant of a 1:1 DM. For DMs the
 /// protocol `s` is the channel id. Same 404 semantics as the REST API:
-/// unknown, foreign and hidden are indistinguishable. Returns the
-/// channel's kind, `None` for a server scope.
+/// unknown, foreign and hidden are indistinguishable.
 async fn authorize(
     db: &mut sqlx::PgConnection,
     user_id: Uuid,
     server_id: Uuid,
     channel_id: Option<Uuid>,
-) -> Result<Option<ChannelKind>, ApiError> {
+) -> Result<(), ApiError> {
     let Some(channel_id) = channel_id else {
         membership::load(&mut *db, server_id, user_id).await?;
-        return Ok(None);
+        return Ok(());
     };
     let channel = channel::get(&mut *db, channel_id)
         .await?
@@ -1031,7 +1021,7 @@ async fn authorize(
         .fetch_one(&mut *db)
         .await?;
         return if participant {
-            Ok(Some(channel.kind))
+            Ok(())
         } else {
             Err(ApiError::NotFound)
         };
@@ -1043,7 +1033,7 @@ async fn authorize(
     if !member.sees(&channel) {
         return Err(ApiError::NotFound);
     }
-    Ok(Some(channel.kind))
+    Ok(())
 }
 
 /// Frames already queued behind `first` share its dequeue check: one session

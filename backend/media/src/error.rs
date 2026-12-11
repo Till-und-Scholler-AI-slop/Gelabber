@@ -1,5 +1,6 @@
-//! Closed SFU failures. The WebSocket adapter maps [`SfuError::code`] onto
-//! `ServerFrame::Err`. Native detail stays on [`Display`] for `warn!`.
+//! Closed SFU failures. The WebSocket adapter maps [`SfuError::code`] and
+//! [`SfuError::detail`] onto `ServerFrame::Err`. Native detail stays on
+//! [`Display`] for `warn!`.
 
 use std::fmt;
 
@@ -13,6 +14,10 @@ pub enum SfuError {
     UnsupportedCodec,
     /// Native worker/listener is unavailable.
     Unavailable,
+    /// The room holds `PEERS_PER_ROOM` peers.
+    RoomFull,
+    /// The user holds `PEERS_PER_USER` peers across all rooms.
+    TooManyDevices,
     /// Authority revoked: member/channel generation or session mismatch,
     /// expiry, or peer removed.
     Revoked,
@@ -38,11 +43,21 @@ impl SfuError {
             Self::Forbidden => "forbidden",
             Self::ProtocolVersion => "unsupported_media_version",
             Self::UnsupportedCodec => "unsupported_codec",
-            Self::Unavailable => "unavailable",
+            Self::Unavailable | Self::RoomFull | Self::TooManyDevices => "unavailable",
             Self::Revoked => "unauthorized",
             Self::Gone => "gone",
             Self::Negotiation(_) => "negotiation_failed",
             Self::Ice(_) => "ice_failed",
+        }
+    }
+
+    /// Sent beside [`Self::code`] as `detail`. Clients before v0.17 read
+    /// only the code.
+    pub fn detail(&self) -> Option<&'static str> {
+        match self {
+            Self::RoomFull => Some("room_full"),
+            Self::TooManyDevices => Some("too_many_devices"),
+            _ => None,
         }
     }
 }
@@ -56,6 +71,8 @@ impl fmt::Display for SfuError {
             Self::ProtocolVersion => write!(f, "unsupported media protocol version"),
             Self::UnsupportedCodec => write!(f, "unsupported media codec"),
             Self::Unavailable => write!(f, "unavailable"),
+            Self::RoomFull => write!(f, "room full"),
+            Self::TooManyDevices => write!(f, "user holds too many peers"),
             Self::Revoked => write!(f, "revoked"),
             Self::Gone => write!(f, "gone"),
             Self::Negotiation(source) | Self::Ice(source) => write!(f, "{source}"),

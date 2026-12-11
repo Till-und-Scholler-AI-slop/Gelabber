@@ -23,7 +23,7 @@ import {
   avatarImageMessage,
   prepareAvatar,
 } from "../auth/avatarImage.ts";
-import { errorMessage, fieldMessage } from "../auth/rules.ts";
+import { apiErrorMessage, fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -249,7 +249,7 @@ function useCurrentSection(
 function Settings({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const { data: directory } = useDirectoryStatus();
-  const sections = serverSettingsSections(server, directory?.enabled ?? false);
+  const sections = serverSettingsSections(server, directory?.enabled);
   const shows = (id: SectionId) => sections.includes(id);
   const scroller = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
@@ -304,11 +304,16 @@ function Settings({ server }: { server: ServerDetail }) {
           {shows("allgemein") ? <NameSection server={server} /> : null}
           {shows("rollen") ? <RolesSection server={server} /> : null}
           {shows("einladungen") ? <InvitesSection server={server} /> : null}
-          {shows("verzeichnis") ? (
-            <DirectorySection
-              server={server}
-              languages={directory?.languages ?? []}
-            />
+          {shows("verzeichnis") && directory ? (
+            directory.enabled ? (
+              <DirectorySection
+                server={server}
+                languages={directory.languages}
+              />
+            ) : (
+              // Switched off by the operator: only a note (GEL-219).
+              <Section id="verzeichnis" hint={t("directory.off")} />
+            )
           ) : null}
           <MembersSection
             server={server}
@@ -333,7 +338,7 @@ function Section({
   title?: string;
   hint?: string;
   className?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const t = useT(serverSettings);
   return (
@@ -399,7 +404,7 @@ function NameSection({ server }: { server: ServerDetail }) {
           }}
           error={errors.fields.name}
         />
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-actions">
           <SubmitButton
             pending={update.isPending}
@@ -441,7 +446,7 @@ function IconRow({ server }: { server: ServerDetail }) {
             error instanceof AvatarImageError
               ? avatarImageMessage(error)
               : error instanceof ApiError
-                ? errorMessage(error.code)
+                ? apiErrorMessage(error)
                 : tc("notSaved"),
         }),
     });
@@ -953,7 +958,7 @@ export function TransferDialog({
             ))}
           </Select>
         </FormField>
-        <FormError message={errors.form} />
+        <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <Button

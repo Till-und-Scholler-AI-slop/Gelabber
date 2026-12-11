@@ -29,6 +29,12 @@ on:
         type: string
         required: false
         default: ""
+      # Off for a pull request that changes nothing they read (ci.yml, GEL-559).
+      core_tests:
+        description: Run the media core's own tests (loopback calls, screen capture, voice)
+        type: boolean
+        required: false
+        default: true
     # Release runs only (desktop-release.yml passes them by name).
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
@@ -153,7 +159,7 @@ jobs:
       # summary says whether it changed, the artifact holds the file to commit.
       - name: Rust toolchain (notices)
         if: steps.build.outcome == 'success'
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0 (branch)
+        run: .github/workflows/scripts/rust-toolchain.sh
 
       - name: Renew the third-party notices
         id: notices
@@ -319,9 +325,7 @@ jobs:
             xvfb xauth mesa-vulkan-drivers gdb
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0 (branch)
-        with:
-          components: rustfmt, clippy
+        run: .github/workflows/scripts/rust-toolchain.sh rustfmt clippy
 
       # The mediasoup worker (dev-dependency) takes minutes to build.
       # Written by pushes to main and the release branches, read by pull
@@ -364,15 +368,19 @@ jobs:
       # loopback call must use it. Profile ci retries a failed test once and
       # writes JUnit (desktop/.config/nextest.toml); nextest skips doctests.
       # The media tests run one at a time, the others side by side (GEL-393).
+      # Without core_tests, ci-media runs the call crate's tests alone (GEL-559).
       - name: Loopback call against mediasoup 0.33
         if: inputs.release_tag == ''
         env:
           GELABBER_EXPECT_H264: "1"
           MEDIA_TESTS: package(gelabber-media-core) | package(gelabber-call)
+          CORE_TESTS: ${{ inputs.core_tests }}
         run: |
           set -uo pipefail
           status=0
-          cargo nextest run --profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$MEDIA_TESTS" || status=1
+          media="$MEDIA_TESTS"
+          if [ "$CORE_TESTS" != true ]; then media='package(gelabber-call)'; fi
+          cargo nextest run --profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$media" || status=1
           cargo nextest run --profile ci --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "not ($MEDIA_TESTS)" || status=1
           cargo test --locked --manifest-path desktop/Cargo.toml --doc || status=1
           exit "$status"
@@ -396,7 +404,7 @@ jobs:
           retention-days: 7
 
       - name: Loopback call with the GStreamer H264 encoder
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         env:
           GELABBER_EXPECT_H264: "1"
           GELABBER_H264_ENCODER: x264enc
@@ -405,7 +413,7 @@ jobs:
         run: cargo test --locked --manifest-path desktop/Cargo.toml --test mediasoup_loopback -- --nocapture
 
       - name: Loopback call with the GStreamer H264 decoder
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         env:
           GELABBER_EXPECT_H264: "1"
           GELABBER_H264_DECODER: avdec_h264
@@ -416,7 +424,7 @@ jobs:
       # AV1 through GStreamer in front of libaom and dav1d: av1enc and av1dec
       # (libaom in gst-plugins-bad) stand in for NVENC/VA-API/NVDEC.
       - name: Loopback call with GStreamer AV1 codecs
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         env:
           GELABBER_EXPECT_H264: "1"
           GELABBER_AV1_ENCODER: av1enc
@@ -431,7 +439,7 @@ jobs:
       # decoder it cannot link AV1 to videoconvert, so it does not start.
       # libaom and dav1d take over.
       - name: Loopback call with failing GStreamer AV1 codecs
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         env:
           GELABBER_EXPECT_H264: "1"
           GELABBER_AV1_ENCODER: identity
@@ -444,7 +452,7 @@ jobs:
       # Real xdg-desktop-portal frontend and PipeWire, with a test backend
       # whose monitor is a shared-memory test stream (no compositor or GPU here).
       - name: Screen capture through the ScreenCast portal
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         timeout-minutes: 15
         env:
           GELABBER_TEST_SCREEN: "1"
@@ -460,7 +468,7 @@ jobs:
       # the speakers. Covers device selection, the three processing modes
       # (RNNoise included), Opus through mediasoup and playout.
       - name: Voice through PulseAudio devices
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         id: voice
         timeout-minutes: 10
         env:
@@ -535,7 +543,7 @@ jobs:
           persist-credentials: false
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0 (branch)
+        run: .github/workflows/scripts/rust-toolchain.sh
 
       - name: Notices are current
         run: python3 desktop/packaging/third-party-notices.py --check
@@ -623,9 +631,8 @@ jobs:
 
       - name: Rust toolchain
         id: toolchain
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0 (branch)
-        with:
-          components: rustfmt, clippy
+        shell: bash
+        run: .github/workflows/scripts/rust-toolchain.sh rustfmt clippy
 
       # MSVC stops at 260 characters: a short target directory two levels above
       # the checkout. clang-cl compiles, Visual Studio's libraries link.
@@ -644,13 +651,15 @@ jobs:
 
       # Written once per key by the first push run without it, never refreshed:
       # it must hold the release dependencies and the tests' mediasoup worker.
-      # Raise `key` to start over. MESON_ARGS is in the key because the worker's
-      # build script does not tell cargo it reads it. Pull requests only read.
+      # Raise the number in `shared-key` to start over. MESON_ARGS is in the
+      # key because the worker's build script does not tell cargo it reads it.
+      # Pull requests only read. app-tests-windows reads it under the same key,
+      # the one `key: "1"` and this job's id made before (GEL-558).
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop -> ../../../t
-          key: "1"
+          shared-key: 1-core-windows
           env-vars: MESON_ARGS
           save-if: ${{ github.event_name == 'push' }}
 
@@ -659,11 +668,83 @@ jobs:
       - name: Updater key
         run: ./desktop/packaging/native/windows/updater-key.ps1
 
+      # Checks reuse the core of an earlier run while what its build reads is
+      # unchanged: libwebrtc, the sources and build scripts, the crates that
+      # run CMake and find MSVC, and the runner's clang-cl, CMake, Ninja, MSVC
+      # and Windows SDK (GEL-560). A release and its candidate build it.
+      - name: Native core cache key
+        id: core-key
+        if: inputs.release_tag == '' && !inputs.candidate
+        env:
+          LIBWEBRTC: ${{ needs.libwebrtc-windows.outputs.key }}
+          # With the libmediasoupclient patches, which CMake applies and
+          # build.rs does not watch.
+          SOURCES: ${{ hashFiles('desktop/core/build.rs', 'desktop/native/windows-build.env', 'desktop/native/CMakeLists.txt', 'desktop/native/libwebrtc.env', 'desktop/native/gelabber_media.map', 'desktop/native/include/**', 'desktop/native/src/**', 'desktop/native/cmake/**', 'desktop/native/patches/libmediasoupclient/**') }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          if (-not $vs) { throw 'no Visual Studio installation' }
+          $inputs = @(
+            "libwebrtc: $env:LIBWEBRTC"
+            "sources: $env:SOURCES"
+            [regex]::Matches((Get-Content -Raw desktop/Cargo.lock), '(?m)^name = "(cmake|cc|find-msvc-tools)"\r?\nversion = "[^"]+"').Value
+            clang-cl --version
+            cmake --version
+            ninja --version
+            "MSVC: $(Get-Content (Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt'))"
+            "Windows SDK: $(Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Lib') -Name | Sort-Object)"
+          )
+          $inputs
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($inputs -join "`n")))
+          "key=media-core-windows-x64-$($hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          'dir=C:\gelabber-media-core' >> $env:GITHUB_OUTPUT
+
+      - name: Restore the native core
+        id: core-cache
+        if: steps.core-key.outcome == 'success'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.core-key.outputs.dir }}
+          key: ${{ steps.core-key.outputs.key }}
+
       # The C++ core alone first: its compile and link errors come up before
-      # the long Rust builds.
+      # the long Rust builds. With a cache key the steps after this one take
+      # the core from the cache's directory, restored or filled here: build.rs
+      # through GELABBER_MEDIA_LIB_DIR, the tests through PATH, as cargo puts
+      # only a core in the target directory on it.
       - name: Native core (gelabber_media.dll)
         id: core
-        run: cargo build --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core
+        env:
+          CORE_DIR: ${{ steps.core-key.outputs.dir }}
+          CORE_RESTORED: ${{ steps.core-cache.outputs.cache-hit }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $build = 'build', '--release', '--locked', '--manifest-path', 'desktop/Cargo.toml', '-p', 'gelabber-media-core'
+          if (-not $env:CORE_DIR) {
+            cargo @build
+          } else {
+            if ($env:CORE_RESTORED -ne 'true') {
+              # The core's OUT_DIR, from cargo's report on its build script.
+              $out = @(cargo @build --message-format=json-render-diagnostics | ForEach-Object { ConvertFrom-Json $_ } |
+                Where-Object { $_.reason -eq 'build-script-executed' -and $_.package_id -like '*gelabber-media-core*' } |
+                ForEach-Object out_dir)
+              if ($out.Count -ne 1) { throw "cargo reported $($out.Count) runs of the core's build script, not 1" }
+              New-Item -ItemType Directory -Force $env:CORE_DIR | Out-Null
+              Copy-Item (Join-Path $out[0] 'build\gelabber_media.dll'), (Join-Path $out[0] 'build\gelabber_media.lib') $env:CORE_DIR
+            }
+            Add-Content $env:GITHUB_ENV "GELABBER_MEDIA_LIB_DIR=$env:CORE_DIR"
+            Add-Content $env:GITHUB_PATH $env:CORE_DIR
+            Get-ChildItem $env:CORE_DIR
+          }
+
+      # Pull requests only read, as with the Rust cache.
+      - name: Save the native core
+        if: github.event_name == 'push' && steps.core-cache.outcome == 'success' && steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.core-key.outputs.dir }}
+          key: ${{ steps.core-key.outputs.key }}
 
       # The app (desktop/gelabber); its build script puts gelabber_media.dll
       # next to the binary.
@@ -774,7 +855,7 @@ jobs:
       # worker is there.
       - name: Tests of the core with their mediasoup worker (build)
         id: worker
-        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.core_tests && steps.core.outcome == 'success' }}
         timeout-minutes: 45
         run: cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --no-run
 
@@ -787,7 +868,7 @@ jobs:
       # libwebrtc sends from the machine's address, which Windows may not route
       # to 127.0.0.1: the script moves the tests' server if needed.
       - name: Address for the loopback call
-        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.core_tests && steps.core.outcome == 'success' }}
         run: ./desktop/packaging/native/windows/loopback-address.ps1
 
       # The Linux job's call through an in-process mediasoup worker. H264 only
@@ -821,37 +902,14 @@ jobs:
           cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --test mediasoup_loopback --test screen_capture -- --nocapture --test-threads=1
           exit 0
 
-      - name: Install cargo-nextest
-        if: ${{ !cancelled() && inputs.release_tag == '' && steps.toolchain.outcome == 'success' }}
-        shell: bash
-        run: .github/workflows/scripts/install-nextest.sh
-
-      # The UI's platform tests (tray, toasts, push-to-talk hook, paths) on the
-      # system they are written for; no GPU, no core. Without `media`, the call
-      # crate's test of a call without the core compiles here, and nowhere else.
-      # Profile ci ends a hung test and retries a failed one (GEL-497).
-      - name: Platform tests of the app
-        if: ${{ !cancelled() && inputs.release_tag == '' && steps.toolchain.outcome == 'success' }}
+      # app-tests-windows only reads this job's cache, so the pushes that
+      # write it build what those tests need: their dev-dependencies and the
+      # dependencies without `media` are compiled by nothing else here, and a
+      # new lock file would leave them out of the cache (GEL-558).
+      - name: Platform tests of the app (build, for the cache)
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.toolchain.outcome == 'success' }}
         timeout-minutes: 30
-        run: |
-          cargo nextest run --profile ci --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-fail-fast --test-threads 1 platform:: tests::without_the_core_a_call_says_why
-
-      - name: Flaky tests
-        if: ${{ !cancelled() && inputs.release_tag == '' }}
-        env:
-          JOB_LABEL: Native core and app (Windows x64)
-          # A panic message's non-ASCII would not fit Windows' cp1252 stdout.
-          PYTHONUTF8: "1"
-        run: python .github/workflows/scripts/flaky_tests.py summary desktop/target/nextest/ci/junit.xml
-
-      - name: Upload the test report
-        if: ${{ !cancelled() && inputs.release_tag == '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: junit-desktop-windows
-          path: desktop/target/nextest/ci/junit.xml
-          if-no-files-found: ignore
-          retention-days: 7
+        run: cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-run
 
       # The core alone: with the app, features unify and the worker rebuilds.
       # The empty core directory keeps the build scripts from compiling the C++ again.
@@ -863,6 +921,86 @@ jobs:
           $env:GELABBER_MEDIA_LIB_DIR = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'no-core')).FullName
           cargo clippy --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --all-targets -- -D warnings
           cargo clippy --release --locked --manifest-path desktop/Cargo.toml -p gelabber -p gelabber-ui -p gelabber-call -p gelabber-client -p gelabber-i18n --all-targets -- -D warnings
+
+  # The app's platform tests (tray, toasts, push-to-talk hook, paths) on the
+  # system they are written for, beside core-windows: they need neither
+  # libwebrtc nor the core, and took that job 220 s (GEL-558).
+  app-tests-windows:
+    name: Platform tests of the app (Windows x64)
+    if: inputs.prebuilt_run == '' && inputs.release_tag == ''
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # core-windows' build settings (static C runtime): the same build, and
+      # the same Rust cache key.
+      - name: Build settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          tr -d '\r' < desktop/native/windows-build.env | grep -Ev '^(#|$)' | tee -a "$GITHUB_ENV"
+
+      # flaky_tests.py reads TOML (Python 3.11 and later); 3.12 as in core-windows.
+      - name: Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Rust toolchain
+        shell: bash
+        run: .github/workflows/scripts/rust-toolchain.sh
+
+      # As in core-windows: MSVC stops at 260 characters.
+      - name: Target directory
+        run: |
+          $target = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE '..\..\t'))
+          Add-Content $env:GITHUB_ENV "CARGO_TARGET_DIR=$target"
+          "target directory: $target"
+
+      # core-windows' cache, read only: same inputs, same hashed environment.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop -> ../../../t
+          shared-key: 1-core-windows
+          env-vars: MESON_ARGS
+          save-if: false
+
+      - name: Install cargo-nextest
+        shell: bash
+        run: .github/workflows/scripts/install-nextest.sh
+
+      # No GPU, no core. Without `media`, the call crate's test of a call
+      # without the core compiles here, and nowhere else. Profile ci ends a
+      # hung test and retries a failed one (GEL-497).
+      - name: Platform tests of the app
+        timeout-minutes: 30
+        run: |
+          cargo nextest run --profile ci --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-fail-fast --test-threads 1 platform:: tests::without_the_core_a_call_says_why
+
+      - name: Flaky tests
+        if: ${{ !cancelled() }}
+        env:
+          JOB_LABEL: Platform tests of the app (Windows x64)
+          # A panic message's non-ASCII would not fit Windows' cp1252 stdout.
+          PYTHONUTF8: "1"
+        run: python .github/workflows/scripts/flaky_tests.py summary desktop/target/nextest/ci/junit.xml
+
+      - name: Upload the test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-desktop-windows
+          path: desktop/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
   # A release whose pull request packaged its apps (candidate, GEL-358): the
   # installer gets the release key's signature here, and nothing built runs.

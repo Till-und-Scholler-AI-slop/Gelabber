@@ -5,7 +5,7 @@ All paths below are relative to `web/src/`. `file:N` = line N, `file:N-M` = rang
 
 Reading rules for implementers
 
-- **px are CSS px at Textgröße "Kompakt" (zoom 1, the default).** The whole page is `zoom: var(--lr-ui-scale)` (`index.css:193-195`): Kompakt 1, Standard 1.125, Groß 1.25 (`interface/preferences.ts:6-10`). In egui: set `pixels_per_point` multiplier = scale; never scale individual widgets.
+- **px are CSS px at Textgröße "Normal" (zoom 1, the default).** The whole page is `zoom: var(--lr-ui-scale)` (`index.css:193-195`): Normal 1, Größer 1.125, Groß 1.25 (`interface/preferences.ts:6-10`). In egui: set `pixels_per_point` multiplier = scale; never scale individual widgets.
 - **Box model:** Tailwind preflight → every element `box-sizing: border-box`; headings/paragraphs/lists have margin 0 and inherit font size/weight; `strong`/`b` = weight 700; `html` font-size 16px, `line-height: 1.5` default; lists unstyled.
 - **Font:** `"Gelabber Inter"` = Inter 4.1 variable (files `fonts/InterVariable-latin.woff2`, `-latin-ext`, `-Italic-latin`; `index.css:46-78`), antialiased, `font-synthesis: none`. Theme style `terminal` swaps to `ui-monospace, "Cascadia Code", monospace` (`theme/model.ts:370-373`). Default presets are style `clear` → Inter.
 - **Line height** given as CSS multiplier; px line box = size × multiplier (e.g. 13px/1.35 = 17.55px).
@@ -143,7 +143,7 @@ Input with `padding-right 48px`; toggle IconButton absolutely at right 0, centre
 
 ### 1.5 FormError (`components/FormError.tsx:7-14`, `ui.css:518-535`)
 
-Renders nothing when there is no message (no gap is taken in the flex column). Block: padding `10px 12px`, `border-left 3px solid danger`, radius 5, bg danger-bg 18% (see 0.1), colour danger, font body 14px/1.5. `LoadError` (`components/LoadError.tsx:3-24`) = same box as column, gap 12, message text colour **text**, then secondary sm button "Erneut versuchen" (pending "Wird geladen…").
+Renders nothing when there is no message (no gap is taken in the flex column). With a server fault's reference (§3.9) the block holds the message and, beside it, a ghost sm copy button "Referenz kopieren" (`CopyIcon 14`; "Kopiert" after a copy that worked) that copies the reference alone; only the message is the alert. Block: padding `10px 12px`, `border-left 3px solid danger`, radius 5, bg danger-bg 18% (see 0.1), colour danger, font body 14px/1.5. `LoadError` (`components/LoadError.tsx:3-24`) = same box as column, gap 12, message text colour **text**, then secondary sm button "Erneut versuchen" (pending "Wird geladen…").
 
 ### 1.6 InlineStatus (`ui/InlineStatus.tsx`, `ui.css:501-517`)
 
@@ -253,7 +253,7 @@ Stack: fixed, `right 16px`, column, align end, gap 8, width `min(380px, 100vw �
 
 Card: flex, centre, gap 12, padding `12px 8px 12px 12px`, border 1 border, radius 10, bg elevated, shadow-2, font 14px/1.5. Error: `border-left 3px danger` + leading `WarningIcon 16` in danger. Message flex 1, wraps anywhere. Optional action: ghost sm button, text accent-text 600, margin-y −6. Close: IconButton sm 32 `CloseIcon 16` "Schließen", margin-y −6.
 Timing: info 4000ms, error ≥10000ms; hover/focus pauses; resume ≥1500ms left. Duplicate (same tone+text, no action) suppressed; max 3 errors. Enter: opacity 0 + translateY 8px → 0 over 180ms; exit opacity→0 scale .98 130ms.
-Toast texts in this area: "Passwort geändert. Andere Geräte sind abgemeldet." (`pages/ResetPasswordPage.tsx:29`), "E-Mail-Adresse bestätigt." (`pages/VerifyEmailPage.tsx:35`), "Server nicht gefunden oder kein Zugriff." (`pages/WorkspaceLayout.tsx:230`). Error toasts use `notifyError` (`toasts.ts:153-160`): optional prefix + `errorMessage(code)` (§3.9).
+Toast texts in this area: "Passwort geändert. Andere Geräte sind abgemeldet." (`pages/ResetPasswordPage.tsx:29`), "E-Mail-Adresse bestätigt." (`pages/VerifyEmailPage.tsx:35`), "Server nicht gefunden oder kein Zugriff." (`pages/WorkspaceLayout.tsx:230`). Error toasts use `notifyError` (`toasts.ts:153-160`): optional prefix + `apiErrorMessage(error)` (§3.9). A server fault that names its reference carries the action "Referenz kopieren": it copies the reference alone and closes the toast; "Kopiert" follows, or the same error toast without the action if the clipboard refused.
 
 ### 2.3a New-message toasts (top right) (`components/MessageToasts.tsx:12-91`, `messages/toasts.ts`, `messages/notify.ts:136-170`, `ui.css:915-1046, 1074-1079`)
 
@@ -325,7 +325,7 @@ Form fields:
 | 4 | submit | **Anmelden** (pending **"Anmelden…"**) | primary lg, full width | cooldown label **"Erneut versuchen in {n} s"** |
 | 5 | recovery line | link **"Passwort vergessen?"** (passes typed email) if server mail is on; text **"Passwort vergessen? Frag die Person, die diesen Gelabber-Server betreibt."** if off; empty (20px) while unknown | | |
 
-Client validation: email via `validateEmail`, password non-empty → "Passwort fehlt.".
+Client validation: email via `validateEmail`, password non-empty → "Passwort: Angabe fehlt.".
 
 Confirmation help (v0.13, GEL-40; `pages/ConfirmationHelp.tsx`): only while server mail is on, between the error line and the submit button. A muted line, a secondary button and an inline status:
 
@@ -372,7 +372,7 @@ Dead invite (not_found/invite_invalid/banned): h1 **"Einladung nicht nutzbar"** 
 
 ### 3.8 Misc front-door states
 
-- Not found (`pages/NotFoundPage.tsx:6-28`): auth card centred `max-width 384`, h1 **"Seite nicht gefunden"**, lead **"Diese Adresse gibt es in Gelabber nicht."**, footer link **"Zur Startseite"**. Whole page: container max 768, padding 40/24.
+- Not found (`pages/NotFoundPage.tsx:6-28`): auth card centred `max-width 384`, h1 **"Seite nicht gefunden"**, lead **"Diese Adresse gibt es in Gelabber nicht. Vielleicht ist der Link alt oder vertippt."**, footer links **"Zurück"** (only with a page before it in the tab) and **"Zur Startseite"**, 24px apart. Whole page: container max 768, padding 40/24.
 - Boot placeholder (`AuthLayout.tsx:49-64`, `auth.css:184-215`): centred grid gap 12: icon 48×48 radius 12, **"Gelabber"** 700 20px/1.2 ls −.02em, **"Verbinde…"** 500 13px muted. Non-first appearance fades in after 300ms (span after 600ms).
 - Session check failed (`components/SessionRecoveryNotice.tsx:50-109`): auth frame card, h1 **"Server antwortet nicht"** (offline: **"Keine Verbindung zu Gelabber"**), lead "Gelabber ist nicht erreichbar. Möglicherweise startet der Server neu." / "Dein Gerät ist offline. Sobald es wieder verbunden ist, geht es weiter.", status line (min-height 20, margin-top 12, 13px muted): "Wird geprüft…" or "Neuer Versuch in {s} s", primary lg **"Jetzt erneut versuchen"**.
 - Logout failed strip (`SessionRecoveryNotice.tsx:112-138`, `auth.css:223-236`): margin 12/16, padding 12/16, border 1 border + left 3px warning, radius 7, bg elevated, 13px; message + sm **"Erneut abmelden"** (pending "Wird abgemeldet…").
@@ -381,22 +381,22 @@ Dead invite (not_found/invite_invalid/banned): h1 **"Einladung nicht nutzbar"** 
 
 Field limits (`auth/rules.ts:8-15`): password 8–128 chars; name ≤64 (trimmed, no control chars); email ≤254, one `@`, domain with an inner dot; avatar URL ≤2048 `https://…`; bio ≤190; pronouns ≤40; status ≤80; server/category/channel name ≤100 (`servers/rules.ts`).
 
-`fieldMessage(field, code)` — label table: email "E-Mail-Adresse", password "Passwort", current_password "Aktuelles Passwort", name "Name", avatar_url "Avatar-URL", bio "Über mich", pronouns "Pronomen", status_text "Status", accent_color "Akzentfarbe", banner_color "Bannerfarbe", banner_url "Banner", avatar_decoration "Avatar-Rahmen", kind "Kanaltyp", category_id "Kategorie", member_permissions "Rechte", max_uses "Maximale Nutzungen", expires_in_hours "Gültigkeit", content "Nachricht", before/after "Cursor", limit "Anzahl", user_id "Nutzer", filename "Dateiname", content_type "Dateityp", size "Datei", attachment_ids "Anhang", gif "GIF", q "Suche", token "Link", unknown field "Eingabe" (`auth/rules.ts:280-311`).
+`fieldMessage(field, code)` — label table: email "E-Mail-Adresse", password "Passwort", current_password "Aktuelles Passwort", name "Name", avatar_url "Avatar-URL", bio "Über mich", pronouns "Pronomen", status_text "Statustext", accent_color "Akzentfarbe", banner_color "Bannerfarbe", banner_url "Banner", avatar_decoration "Avatar-Rahmen", kind "Kanaltyp", category_id "Kategorie", member_permissions "Rechte", max_uses "Wie oft nutzbar", expires_in_hours "Läuft ab nach", expires_in_days "Gültig", content/message/text "Nachricht", details "Details", reason "Grund", description "Beschreibung", language "Sprache", note "Notiz", filename "Dateiname", content_type "Dateityp", size "Datei", attachment_ids "Anhang", gif "GIF", q "Suche", token "Link". Fields no form shows get a sentence without a label: before/after/limit/offset/filter → "Diese Liste konnte nicht geladen werden."; user_id → "Diese Person wurde nicht gefunden."; any other field → "Die Anfrage war ungültig." (`auth/rules.ts:280-311`).
 
 | code | message |
 |---|---|
-| required | "{Label} fehlt." |
-| too_short | password: "Mindestens 8 Zeichen." else "{Label} ist zu kurz." |
-| too_long | "{Label} ist zu lang." (size: "Die Datei ist zu groß (max. 25 MB)."; attachment_ids: "Höchstens 10 Dateien pro Nachricht.") |
+| required | "{Label}: Angabe fehlt." (invitation: "Zum Registrieren brauchst du eine Einladung."; size: "Die Datei ist leer.") |
+| too_short | password: "Mindestens 8 Zeichen." else "{Label}: zu kurz." |
+| too_long | "{Label}: zu lang." (size: "Die Datei ist zu groß (max. 25 MB)."; attachment_ids: "Höchstens 10 Dateien pro Nachricht."; attachment_ids.N: "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).") |
 | too_large | "Alle Dateien zusammen sind zu groß (max. 100 MB)." |
 | mismatch | "Der Inhalt der Datei passt nicht zu ihrem Typ." |
 | exclusive / unavailable / not_editable | "Ein GIF wird ohne Text und Anhang gesendet." / "GIFs sind auf diesem Server nicht eingerichtet." / "Ein GIF lässt sich nicht bearbeiten." |
 | taken | "Diese E-Mail-Adresse ist schon registriert." |
 | wrong | "Das Passwort stimmt nicht." |
 | stale | "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu." |
-| invalid | email "Das sieht nicht wie eine E-Mail-Adresse aus."; avatar_url "Bitte eine vollständige https-URL angeben."; colours "Bitte eine Farbe im Format #rrggbb wählen."; bio "Nur Text und Zeilenumbrüche, keine Steuerzeichen."; pronouns/status "Nur eine Zeile Text, keine Steuerzeichen."; content_type "Dieser Dateityp ist nicht erlaubt."; else "{Label} ist ungültig." |
+| invalid | email "Das sieht nicht wie eine E-Mail-Adresse aus."; avatar_url "Bitte eine vollständige https-URL angeben."; colours "Bitte eine Farbe im Format #rrggbb wählen."; bio "Nur Text und Zeilenumbrüche, keine Steuerzeichen."; pronouns/status "Nur eine Zeile Text, keine Steuerzeichen."; content_type "Dieser Dateityp ist nicht erlaubt."; else "{Label}: ungültige Angabe." |
 
-`errorMessage(code)` (form-level): invalid_credentials "E-Mail oder Passwort ist falsch." · email_taken "Diese E-Mail-Adresse ist schon registriert." · email_unverified "Bitte bestätige zuerst deine E-Mail-Adresse. Wir haben dir gerade einen neuen Link geschickt." · token_invalid "Dieser Link ist abgelaufen oder wurde schon benutzt." · unauthenticated "Bitte melde dich erneut an." · csrf_invalid "Sicherheits-Token abgelaufen. Bitte noch einmal versuchen." · insecure_transport "Anmelden geht nur über eine verschlüsselte Verbindung. Öffne Gelabber mit https:// (oder auf diesem Rechner über http://localhost)." · forbidden "Dafür fehlt dir die Berechtigung." · not_found "Das gibt es nicht (mehr)." · invite_invalid "Diese Einladung ist abgelaufen oder aufgebraucht." · banned "Du bist auf diesem Server gesperrt." · rate_limited "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen." · theme_conflict "Auf einem anderen Gerät geändert. Bitte erneut versuchen." · validation_failed "Bitte die markierten Felder prüfen." · timeout "Der Server antwortet nicht. Bitte noch einmal versuchen." · network "Keine Verbindung zum Server." · bad_request/internal "Da ist etwas schiefgelaufen. Bitte noch einmal versuchen." · quota_exceeded "Tageslimit für Uploads erreicht." · upstream_unavailable "Der GIF-Dienst antwortet gerade nicht. Bitte gleich noch einmal versuchen." · upstream_quota "Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte später noch einmal versuchen." (`auth/rules.ts:368-412`).
+`apiErrorMessage(error)` (form-level) is `errorMessage(code)`, except that a server fault whose body names a `request_id` and whose code has no sentence of its own reads "Auf dem Server ist etwas schiefgelaufen. Referenz: {request_id}" (`shownReference`: the same rule shows the copy button). `errorMessage(code)`: invalid_credentials "E-Mail oder Passwort ist falsch." · email_taken "Diese E-Mail-Adresse ist schon registriert." · email_unverified "Bitte bestätige zuerst deine E-Mail-Adresse. Wir haben dir gerade einen neuen Link geschickt." · token_invalid "Dieser Link ist abgelaufen oder wurde schon benutzt." · unauthenticated "Bitte melde dich erneut an." · csrf_invalid "Sicherheits-Token abgelaufen. Bitte noch einmal versuchen." · insecure_transport "Anmelden geht nur über eine verschlüsselte Verbindung. Öffne Gelabber mit https:// (oder auf diesem Rechner über http://localhost)." · forbidden "Dafür fehlt dir die Berechtigung." · not_found "Das gibt es nicht (mehr)." · invite_invalid "Diese Einladung ist abgelaufen oder aufgebraucht." · banned "Du bist auf diesem Server gesperrt." · rate_limited "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen." · theme_conflict "Auf einem anderen Gerät geändert. Bitte erneut versuchen." · validation_failed "Bitte die markierten Felder prüfen." · timeout "Der Server antwortet nicht. Bitte noch einmal versuchen." · network "Keine Verbindung zum Server." · bad_request/internal "Da ist etwas schiefgelaufen. Bitte noch einmal versuchen." · quota_exceeded "Tageslimit für Uploads erreicht." · upstream_unavailable "Der GIF-Dienst antwortet gerade nicht. Bitte gleich noch einmal versuchen." · upstream_quota "Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte später noch einmal versuchen." (`auth/rules.ts:368-412`).
 
 Form behaviour (`auth/useFormErrors.ts:40-90`): ≥2 field errors → FormError "Bitte die markierten Felder prüfen."; one field error → no FormError, focus jumps to that field. Rate limit with Retry-After → FormError **"Zu viele Versuche. Bitte {n} Sekunden warten."** and the submit counts down "Erneut versuchen in {n} s". Typing in a field clears its error and the form error.
 
@@ -557,7 +557,7 @@ Sidebar `.settings-sidebar` (224px, panel, border-right):
 | hover | bg hover, text |
 | current | bg selected, text, weight 600, plus accent bar: 3px wide, from y=7 to bottom−7, at x=0, radius 0 3 3 0 |
 
-Areas (order; `settingsAreas.ts:15-76`): Konto → **Profil** (`profil`; v0.15, GEL-101: holds the former Profilkarte, whose address `/settings/profilkarte` now opens Profil), **Sicherheit** (`konto`), **Feedback** (`feedback`, v0.10: only while `GET /api/feedback/status` says `enabled`; while a reply is unread its row carries the 8px accent `.unread-dot` at its right end, padding 10, and its name gains ", neue Antwort"; native `screens/settings/mod.rs` `AREAS: [Area; 10]`); App → **Darstellung** (`darstellung`, default for `/settings`), **Themes**, **Audio**, **Video**, **Benachrichtigungen**, **App** (only when installable — hidden in the desktop app). User panel at bottom (shell spec).
+Areas (order; `settingsAreas.ts:15-76`): Konto (`account`) → **Profil** (`profile`; v0.15, GEL-101: holds the former Profilkarte), **Sicherheit** (`security`), **Feedback** (`feedback`, v0.10: only while `GET /api/feedback/status` says `enabled`; while a reply is unread its row carries the 8px accent `.unread-dot` at its right end, padding 10, and its name gains ", neue Antwort"; native `screens/settings/mod.rs` `AREAS: [Area; 10]`); App → **Darstellung** (`appearance`, default for `/settings`), **Themes** (`themes`), **Audio** (`audio`), **Video** (`video`), **Benachrichtigungen** (`notifications`), **App** (`app`) (only when installable — hidden in the desktop app). User panel at bottom (shell spec). The addresses of v0.16 and earlier (`profil`, `profilkarte`, `konto`, `blockiert`, `darstellung`, `benachrichtigungen`) forward to these with `replace`, keeping query and fragment, so mails already sent still land (GEL-257).
 
 Main: `.settings-screen` column: header `.lr-channel-header` with h1 **"Einstellungen"** (gap 4); beside the sidebar the h1 is `sr-only` (the sidebar title names the page) and the header is an empty 52px bar with its bottom rule; on a phone (list first) it shows with the back button, then a scroll area containing `.settings-area`: max-width **1040**, padding **32 40 48** (left-aligned). Content width **912 @1280**, **960 @1600** (1312 − 80 > 1040 − 80).
 
@@ -611,7 +611,7 @@ Group **"Farbschema"** [FÜR DEIN KONTO]:
 - InlineStatus "Gespeichert." / "Nicht gespeichert – erneut versuchen".
 
 Group **"Ansicht"** [NUR DIESES GERÄT] (groups sit directly in `.settings-area`, not in a 560px `.settings-form`, so these rows and their bottom borders span the full content width: **912 @1280 / 960 @1600**; `AppearanceSettings.tsx:120-151`):
-- Stacked row (min-height 64, padding-y 12, border-bottom, column gap 10): **"Textgröße"** + small "Gilt für die ganze Oberfläche."; ChipGroup **"Kompakt"** (1.0, default), **"Standard"** (1.125), **"Groß"** (1.25). Applies zoom instantly.
+- Stacked row (min-height 64, padding-y 12, border-bottom, column gap 10): **"Textgröße"** + small "Gilt für die ganze Oberfläche."; ChipGroup **"Normal (100 %)"** (1.0, default), **"Größer (112,5 %)"** (1.125), **"Groß (125 %)"** (1.25); stored as `compact`, `standard`, `large`. Applies zoom instantly.
 - Switch row **"Kompakte Sprachkanäle"** / "Kleinere Avatare und weniger Abstand."
 - Switch row **"Bewegung reduzieren"** / "Berücksichtigt auch die Einstellung deines Geräts."
 
@@ -619,7 +619,7 @@ Group **"Ansicht"** [NUR DIESES GERÄT] (groups sit directly in `.settings-area`
 
 Vertical order: toolbar → (sync box) → notice → filter chips → two-column layout → (preview bar) → footnote.
 
-- Toolbar (flex space-between wrap gap 12/16): sm secondary **"+ Eigenes Theme"**, sm secondary **"Importieren"** (accepts `.json`; max 64 KiB; errors "Die Datei darf höchstens 64 KiB groß sein.", "Die Datei enthält kein gültiges JSON.", "Das Theme-Format ist ungültig oder wird noch nicht unterstützt.").
+- Toolbar (flex space-between wrap gap 12/16): sm secondary **"Als eigenes Theme kopieren"**, sm secondary **"Importieren"** (accepts `.json`; max 64 KiB; errors "Die Datei darf höchstens 64 KiB groß sein.", "Die Datei enthält kein gültiges JSON.", "Das Theme-Format ist ungültig oder wird noch nicht unterstützt.").
 - Sync box (`themes.css:404-416`; margin-top 16, padding 12/14, bg panel, border, radius 5, 13px/1.5): "Wird mit deinem Konto synchronisiert …" or the error; buttons sm "Erneut versuchen"/"Erneut anwenden" and "Gespeicherten Stand laden".
 - Notice: InlineStatus, margin-top 12 when not empty ("„{name}“ angewendet.", "Theme gespeichert und angewendet.", "Theme gelöscht.", "Nicht gespeichert – erneut versuchen").
 - Filter ChipGroup (margin 20 0 16): **"Alle"**, **"Hell"**, **"Dunkel"**, **"Eigene"**.
@@ -629,7 +629,7 @@ Vertical order: toolbar → (sync box) → notice → filter chips → two-colum
   - System card (first, only in "Alle"): min-height 180, padding 18, gap 9, column centred **vertically only** (text stays left-aligned): `ScreenIcon 32` accent-text, strong **"System"** (700 **16px**/1.5 — inherited page size; only the description `strong` is set to 13px), 12px muted **"Folgt dem Gerät"** (`ThemesPanel.tsx:362-370`, `themes.css:122-133`).
   - Empty "Eigene": "Keine eigenen Themes." (13px/1.6 muted).
 - Workbench (sticky top 0, column gap 16): eyebrow caps **"VORSCHAU"** / **"DEIN ENTWURF"**; h3 (margin-top 4, 600 16px) theme name, "Wie dein Gerät" for System, "Neues Theme" for an unnamed draft; large preview; contrast box when issues (margin-top 16, padding 12/14, panel, border, radius 5, 13px/1.5: strong **"Kontrast prüfen"**, issue lines muted margin 6 0 — "Text ist auf mindestens einer Fläche schwer lesbar.", "Sekundärtext braucht mehr Kontrast.", "Schrift auf der Akzentfarbe ist schwer lesbar.", "Links in der Akzentfarbe heben sich zu wenig ab.", "Rahmen von Eingabefeldern heben sich zu wenig ab." — plus sm **"Kontraste verbessern"** in a draft).
-  - Without draft: sm buttons **"Als Vorlage verwenden"**, [custom only] **"Bearbeiten"**, danger-outline **"Löschen"**, then **"Exportieren"** (downloads `{name}.gelabber-theme.json`).
+  - Without draft: sm buttons **"Als eigenes Theme kopieren"**, [custom only] **"Bearbeiten"**, danger-outline **"Löschen"**, then **"Exportieren"** (downloads `{name}.gelabber-theme.json`).
   - Draft editor (`themes.css:338-403`): column gap 16; labels column gap 6 12px; inputs/selects min-height 40, border 1 border-strong, radius 5, padding 8, bg **panel**: **"Name"** (max 60); pair (2 cols gap 10) **"Modus"** (Dunkel/Hell) and **"Stil"** (Klar/Weich/Terminal); fieldset legend **"Farben"** (600 13px, mb 10) with a 2-column grid (gap 10) of 8 colour fields in order **Hintergrund, Seitenleiste, Flächen, Serverleiste, Text, Sekundärtext, Akzent, Rahmen**: each label text + row (gap 5): colour swatch 32×36 (padding 2, panel bg, border-strong, radius 5) + hex input (monospace 11px, padding 5). Buttons: primary **"Speichern und anwenden"**, ghost **"Abbrechen"**. New theme name: "{orig ≤48 chars} – Eigene".
 - ThemePreview (large; drawn with **the previewed theme's own variables**; `ThemePreview.tsx:4-67`, `themes.css:173-291, 460-498`): grid columns 30%/70%, rows `1fr auto`, min-height 240, border 1 border, radius 7, theme font, shadow-card.
   - Sidebar (panel, padding 16/10, gap 15, border-right): "Gelabber" (700 16px), "KANÄLE" (10px muted), selected item (bg selected, accent-text, radius 5, padding 8/5, 11px) `ChatIcon 12` "Übersicht", then "# allgemein" (`HashIcon 12`), "Wohnzimmer" (`SpeakerIcon 12`) at 10px muted, icon gap 4.
@@ -774,7 +774,7 @@ Saving (`messages/notificationSettings.ts:26-56`): `PUT /servers/{id}/notificati
 
 ---
 
-## 10. Computed geometry summary (desktop, Kompakt)
+## 10. Computed geometry summary (desktop, Normal)
 
 | Screen | 1280×800 | 1600×900 |
 |---|---|---|

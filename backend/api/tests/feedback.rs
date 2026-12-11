@@ -71,7 +71,7 @@ fn context() -> Value {
         "os": "linux",
         "app_version": "0.10.0",
         "locale": "de",
-        "page": "/settings/darstellung",
+        "page": "/settings/appearance",
     })
 }
 
@@ -828,7 +828,7 @@ async fn operator_notices_go_to_confirmed_enabled_operators_in_their_language(po
     );
     assert!(
         sent[0].body.contains(&format!(
-            "https://chat.example.org/betrieb/feedback?entry={id}\n"
+            "https://chat.example.org/operator/feedback?entry={id}\n"
         )),
         "{}",
         sent[0].body

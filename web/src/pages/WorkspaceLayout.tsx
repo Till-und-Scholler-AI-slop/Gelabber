@@ -104,7 +104,7 @@ function Workspace() {
   // Only for an operator: everyone else sees "not found" in the plain frame.
   const operator = useSession((state) => state.operator);
   const onOperator =
-    operator && (pathname === "/betrieb" || pathname.startsWith("/betrieb/"));
+    operator && (pathname === "/operator" || pathname.startsWith("/operator/"));
   // Only while the directory is on: otherwise the page is "not found".
   const { data: directory } = useDirectoryStatus();
   const onDiscover = pathname === "/discover" && directory?.enabled === true;

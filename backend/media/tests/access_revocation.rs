@@ -537,7 +537,7 @@ async fn join_claim(
 
 #[tokio::test]
 async fn one_user_holds_at_most_eight_peers_and_gets_them_back_on_leave() {
-    let (_, redis, sfu) = serve().await;
+    let (addr, redis, sfu) = serve().await;
     let first = Authority::new(&redis).await;
     // A second channel of the same user counts towards the same share.
     let mut second = Authority::new(&redis).await;
@@ -554,8 +554,13 @@ async fn one_user_holds_at_most_eight_peers_and_gets_them_back_on_leave() {
     }
     assert!(matches!(
         join_claim(&sfu, &first, &mut held).await,
-        Err(gelabber_media::error::SfuError::Unavailable)
+        Err(gelabber_media::error::SfuError::TooManyDevices)
     ));
+    let (_ws, refused) = join(addr, &first.mint().await).await;
+    assert_eq!(
+        refused,
+        json!({"op":"err","id":1,"e":"unavailable","detail":"too_many_devices"})
+    );
     sfu.leave(peers[0], first.claim.claim.c).await;
     join_claim(&sfu, &first, &mut held).await.unwrap();
     first.cleanup().await;
@@ -564,7 +569,7 @@ async fn one_user_holds_at_most_eight_peers_and_gets_them_back_on_leave() {
 
 #[tokio::test]
 async fn a_room_holds_at_most_256_peers() {
-    let (_, redis, sfu) = serve().await;
+    let (addr, redis, sfu) = serve().await;
     let room = Authority::new(&redis).await;
     let mut held = Vec::new();
     let mut members = Vec::new();
@@ -579,8 +584,13 @@ async fn a_room_holds_at_most_256_peers() {
     }
     assert!(matches!(
         join_claim(&sfu, &room, &mut held).await,
-        Err(gelabber_media::error::SfuError::Unavailable)
+        Err(gelabber_media::error::SfuError::RoomFull)
     ));
+    let (_ws, refused) = join(addr, &room.mint().await).await;
+    assert_eq!(
+        refused,
+        json!({"op":"err","id":1,"e":"unavailable","detail":"room_full"})
+    );
     for member in &members {
         member.cleanup().await;
     }

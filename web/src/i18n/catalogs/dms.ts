@@ -6,8 +6,8 @@ export const dms = defineCatalog(
   "dms",
   {
     "sidebar.label": "Direktnachrichten",
-    "sidebar.title": "Nachrichten",
-    "sidebar.empty": "Noch keine Unterhaltungen.",
+    "sidebar.title": "Direktnachrichten",
+    "sidebar.empty": "Noch keine Direktnachrichten.",
     "list.label": "Unterhaltungen",
     newMessage: "Neue Nachricht",
     "newMessage.person": "Person",
@@ -16,6 +16,8 @@ export const dms = defineCatalog(
     "newMessage.nobody":
       "Keine Personen. Schreiben kannst du Freunden und Mitgliedern deiner Server.",
     "newMessage.notFound": "Niemand gefunden für „{query}“.",
+    "newMessage.friendCode": "Freundescode eingeben",
+    "newMessage.discover": "Server entdecken",
     "open.failed": "Unterhaltung nicht geöffnet.",
     "conversation.loadFailed":
       "Diese Unterhaltung konnte nicht geladen werden.",
@@ -24,12 +26,14 @@ export const dms = defineCatalog(
       "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde.",
     "index.loadFailed": "Die Direktnachrichten konnten nicht geladen werden.",
     "index.pick": "Wähle eine Unterhaltung.",
-    "index.empty": "Keine Unterhaltungen",
+    "index.empty": "Keine Direktnachrichten",
+    "index.emptyHint":
+      "Schreiben kannst du Freunden und Mitgliedern deiner Server.",
   },
   {
     "sidebar.label": "Direct messages",
-    "sidebar.title": "Messages",
-    "sidebar.empty": "No conversations yet.",
+    "sidebar.title": "Direct messages",
+    "sidebar.empty": "No direct messages yet.",
     "list.label": "Conversations",
     newMessage: "New message",
     "newMessage.person": "Person",
@@ -38,6 +42,8 @@ export const dms = defineCatalog(
     "newMessage.nobody":
       "Nobody here. You can message friends and members of your servers.",
     "newMessage.notFound": "Nobody found for “{query}”.",
+    "newMessage.friendCode": "Enter a friend code",
+    "newMessage.discover": "Discover servers",
     "open.failed": "Conversation not opened.",
     "conversation.loadFailed": "Couldn’t load this conversation.",
     "conversation.profileOf": "{name}’s profile",
@@ -45,6 +51,7 @@ export const dms = defineCatalog(
       "This conversation no longer exists, for example because the other account was deleted.",
     "index.loadFailed": "Couldn’t load your direct messages.",
     "index.pick": "Pick a conversation.",
-    "index.empty": "No conversations",
+    "index.empty": "No direct messages",
+    "index.emptyHint": "You can message friends and members of your servers.",
   },
 );

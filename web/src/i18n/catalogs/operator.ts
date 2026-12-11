@@ -12,20 +12,19 @@ export const operator = defineCatalog(
       one: "{count} offene Meldung",
       other: "{count} offene Meldungen",
     },
-    "page.einladungen.title": "Beta-Einladungen",
-    "page.einladungen.description":
+    "page.invites.title": "Beta-Einladungen",
+    "page.invites.description":
       "Einladungen zur Registrierung. Nur für Betreiber sichtbar.",
-    "page.konten.title": "Konten",
-    "page.konten.description":
+    "page.accounts.title": "Konten",
+    "page.accounts.description":
       "Alle Konten auf dieser Instanz. Nur für Betreiber sichtbar.",
-    "page.server.title": "Server",
-    "page.server.description":
+    "page.servers.title": "Server",
+    "page.servers.description":
       "Alle Server auf dieser Instanz. Nur für Betreiber sichtbar.",
-    "page.meldungen.title": "Meldungen",
-    "page.meldungen.description":
-      "Gemeldete Server. Nur für Betreiber sichtbar.",
-    "page.auslastung.title": "Auslastung",
-    "page.auslastung.description":
+    "page.reports.title": "Meldungen",
+    "page.reports.description": "Gemeldete Server. Nur für Betreiber sichtbar.",
+    "page.usage.title": "Auslastung",
+    "page.usage.description":
       "Was diese Instanz gerade trägt. Nur für Betreiber sichtbar.",
     lazyPartFailed: "Der Bereich Betrieb konnte nicht geladen werden.",
     "cell.none": "–",
@@ -168,6 +167,7 @@ export const operator = defineCatalog(
     "invitations.form.expires.day30": "30 Tage",
     "invitations.form.expires.never": "Unbegrenzt",
     "invitations.form.sendMail": "Per E-Mail schicken",
+    "invitations.form.noMail": "Diese Instanz verschickt keine E-Mails.",
     "invitations.form.submit": "Einladung erstellen",
     "invitations.created.linkLabel": "Neuer Einladungslink",
     "invitations.created.mailed": "Die Einladung geht per E-Mail an {email}.",
@@ -329,20 +329,20 @@ export const operator = defineCatalog(
       one: "{count} open report",
       other: "{count} open reports",
     },
-    "page.einladungen.title": "Beta invitations",
-    "page.einladungen.description":
+    "page.invites.title": "Beta invitations",
+    "page.invites.description":
       "Invitations to register. Only operators can see this.",
-    "page.konten.title": "Accounts",
-    "page.konten.description":
+    "page.accounts.title": "Accounts",
+    "page.accounts.description":
       "Every account on this instance. Only operators can see this.",
-    "page.server.title": "Servers",
-    "page.server.description":
+    "page.servers.title": "Servers",
+    "page.servers.description":
       "Every server on this instance. Only operators can see this.",
-    "page.meldungen.title": "Reports",
-    "page.meldungen.description":
+    "page.reports.title": "Reports",
+    "page.reports.description":
       "Servers people have reported. Only operators can see this.",
-    "page.auslastung.title": "Usage",
-    "page.auslastung.description":
+    "page.usage.title": "Usage",
+    "page.usage.description":
       "What this instance is carrying right now. Only operators can see this.",
     lazyPartFailed: "The operations area couldn’t be loaded.",
     "cell.none": "–",
@@ -484,6 +484,7 @@ export const operator = defineCatalog(
     "invitations.form.expires.day30": "30 days",
     "invitations.form.expires.never": "No limit",
     "invitations.form.sendMail": "Send by email",
+    "invitations.form.noMail": "This instance sends no email.",
     "invitations.form.submit": "Create invitation",
     "invitations.created.linkLabel": "New invitation link",
     "invitations.created.mailed": "The invitation is being emailed to {email}.",

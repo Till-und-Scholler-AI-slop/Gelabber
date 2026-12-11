@@ -1,31 +1,32 @@
-// `/d`: no conversation picked yet — jump to the last DM when we still
-// have it, otherwise offer to start one.
+// `/d`: no conversation picked yet. The overview stays: whoever opens it
+// (the sidebar heading, a link, the back button) wants it, not the last DM,
+// which the rail's tile opens itself (GEL-265). It offers to start a
+// conversation or to add a friend.
 
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
-import { DmRow } from "../components/DmSidebar.tsx";
+import { DmRow, FriendNav } from "../components/DmSidebar.tsx";
 import { PlusIcon } from "../components/Icons.tsx";
 import { NewMessageDialog } from "../components/NewMessageDialog.tsx";
-import { Redirect } from "../components/Redirect.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { buttonClass } from "../components/ui/buttonClass.ts";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { NAVIGATION_DRAWER_MAX_WIDTH } from "../components/WorkspaceNavigation.tsx";
 import { lastDmId, useLastDm } from "../dms/lastDm.ts";
-import {
-  isGoneError,
-  lastDmStillListed,
-  shouldOpenLastDm,
-} from "../dms/open.ts";
+import { isGoneError, lastDmStillListed } from "../dms/open.ts";
 import { forgetDm, useDm, useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
+import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 
 export function DmIndexPage() {
   const t = useT(dmsCatalog);
+  const tf = useT(friendsCatalog);
   const client = useQueryClient();
   const userId = useUserId();
   const { data: dms, isPending, isError, isFetching, refetch } = useDms();
@@ -33,7 +34,7 @@ export function DmIndexPage() {
   const lastId = lastDmId(byUser, userId);
   const forgetLast = useLastDm((s) => s.forget);
   // Read-only: do not refetch last-DM from the index. A failed detail
-  // stays in cache and must block the auto-open Redirect.
+  // says it is gone, so the rail stops opening it.
   const lastDetail = useDm(lastId ?? undefined, false);
   const detailFailed = Boolean(lastId && lastDetail.isError);
   // Where the sidebar sits in a closed drawer, this page lists the DMs. Only
@@ -53,9 +54,6 @@ export function DmIndexPage() {
     }
   }, [lastId, dms, detailFailed, lastDetail.error, client, forgetLast, userId]);
 
-  if (lastId && shouldOpenLastDm(lastId, dms, detailFailed)) {
-    return <Redirect to="/d/$channelId" params={{ channelId: lastId }} />;
-  }
   if (isPending && !isError) return <MainSkeleton kind="list" />;
   if (isError)
     return (
@@ -85,15 +83,18 @@ export function DmIndexPage() {
     return (
       <div className="dm-index">
         {drawer ? (
-          <nav aria-label={t("list.label")} className="dm-index-list">
+          <div className="dm-index-list">
             <div className="dm-index-list-heading">
               <h1>{t("sidebar.title")}</h1>
               {start}
             </div>
-            {dms.map((dm) => (
-              <DmRow key={dm.id} dm={dm} active={false} />
-            ))}
-          </nav>
+            <FriendNav />
+            <nav aria-label={t("list.label")} className="dm-index-rows">
+              {dms.map((dm) => (
+                <DmRow key={dm.id} dm={dm} active={false} />
+              ))}
+            </nav>
+          </div>
         ) : (
           <div className="dm-index-hint">
             <p>{t("index.pick")}</p>
@@ -103,11 +104,23 @@ export function DmIndexPage() {
       </div>
     );
 
+  // "Anfragen" is reached from here on a phone even without conversations.
   return (
     <div className="dm-index">
+      {drawer ? <FriendNav /> : null}
       <div className="dm-index-hint">
         <h1>{t("index.empty")}</h1>
-        {start}
+        <p>{t("index.emptyHint")}</p>
+        <div className="dm-index-actions">
+          {start}
+          <Link
+            to="/d/friends"
+            search={{ tab: "add" }}
+            className={buttonClass()}
+          >
+            {tf("add.open")}
+          </Link>
+        </div>
       </div>
     </div>
   );

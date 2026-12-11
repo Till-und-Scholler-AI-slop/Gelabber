@@ -182,8 +182,14 @@ impl Http {
     /// `POST /api/auth/oidc/desktop/exchange`: trades the code the loopback
     /// receiver got, proven by the flow's PKCE verifier. `signed_in` puts
     /// the session cookie into the jar and rotates CSRF, as [`Self::sign_in`].
-    pub async fn oidc_exchange(&self, code: &str, verifier: &str) -> Result<OidcExchange> {
-        self.send(
+    /// A refusal keeps its body: `oidc_account_unverified` names the
+    /// provider's address in `email`.
+    pub async fn oidc_exchange(
+        &self,
+        code: &str,
+        verifier: &str,
+    ) -> std::result::Result<OidcExchange, Box<(ApiError, serde_json::Value)>> {
+        self.send_keeping_refusal(
             Method::POST,
             "/auth/oidc/desktop/exchange",
             &json!({"code": code, "verifier": verifier}),
@@ -343,6 +349,11 @@ impl Http {
     /// when another device saved meanwhile.
     pub async fn put_themes(&self, doc: &ThemeDocument) -> Result<ThemeDocument> {
         self.send(Method::PUT, "/me/themes", doc).await
+    }
+
+    /// `GET /api/me/upload-quota` (GEL-227).
+    pub async fn upload_quota(&self) -> Result<UploadQuota> {
+        self.get("/me/upload-quota").await
     }
 
     /// `GET /api/me/export`.
@@ -556,8 +567,8 @@ impl Http {
     /// The newest files of the server's text channels and voice channel
     /// chats the user may read, newest message first (the overview's
     /// "Geteilt"); `limit` 1..=50. `voice=1`: this app shows the chats of
-    /// voice channels (GEL-211), so their files too (GEL-512); remove in
-    /// v0.17, as for [`Self::unread`].
+    /// voice channels (GEL-211), so their files too (GEL-512); for v0.16
+    /// servers, remove in v0.18, as for [`Self::unread`].
     pub async fn shared_files(&self, server: Uuid, limit: u32) -> Result<Vec<SharedFile>> {
         let qs = query(&[
             ("limit", Some(limit.to_string())),
@@ -803,8 +814,8 @@ impl Http {
     // -------------------------------------------------------- read state
 
     /// `voice=1`: this app shows the chats of voice channels (GEL-211) and
-    /// takes their rows. A server from v0.17 on sends them to every app;
-    /// remove in v0.17.
+    /// takes their rows. A v0.16 server sends them only to an app that
+    /// asks; from v0.17 on every app gets them. remove in v0.18.
     pub async fn unread(&self) -> Result<Vec<ReadState>> {
         self.get("/messages/unread?voice=1")
             .await

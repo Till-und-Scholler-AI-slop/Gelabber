@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   links: [] as string[],
   registration: undefined as "open" | "invitation" | undefined,
   providers: [] as { id: string; name: string }[],
+  desktop: null as "windows" | "linux" | null,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -39,6 +40,21 @@ vi.mock("@tanstack/react-router", () => ({
     );
   },
 }));
+// A server render reads a store's first state: the system comes from here.
+vi.mock("../pwa/install.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../pwa/install.ts")>();
+  type State = ReturnType<typeof real.useInstallation.getState>;
+  return {
+    ...real,
+    useInstallation: <T,>(select?: (state: State) => T) => {
+      const state = {
+        ...real.useInstallation.getInitialState(),
+        desktop: fixture.desktop,
+      };
+      return select ? select(state) : state;
+    },
+  };
+});
 vi.mock("../auth/mail.ts", () => ({
   useAccountMailStatus: () => fixture.mail,
 }));
@@ -77,6 +93,7 @@ beforeEach(() => {
   fixture.links = [];
   fixture.registration = undefined;
   fixture.providers = [];
+  fixture.desktop = null;
 });
 
 describe("login page", () => {
@@ -150,6 +167,28 @@ describe("login page", () => {
   it("lets the password be shown", () => {
     const html = render(<LoginPage />);
     expect(html).toMatch(/aria-label="Passwort anzeigen" aria-pressed="false"/);
+  });
+});
+
+describe("the desktop app on the sign-in page (GEL-274)", () => {
+  const SERVER = "https://gelabber.example";
+  beforeEach(() => vi.stubGlobal("window", { location: { origin: SERVER } }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("offers it on Windows and Linux, with this server's address", () => {
+    for (const [desktop, name] of [
+      ["windows", "Windows"],
+      ["linux", "Linux"],
+    ] as const) {
+      fixture.desktop = desktop;
+      const html = render(<LoginPage />);
+      expect(html).toContain(`<summary>Desktop-App für ${name}`);
+      expect(html).toContain(`<code>${SERVER}</code>`);
+    }
+  });
+
+  it("says nothing of it elsewhere", () => {
+    expect(render(<LoginPage />)).not.toContain("Desktop-App");
   });
 });
 
@@ -279,6 +318,21 @@ describe("mail sent", () => {
     expect(html).toContain(">Andere Adresse verwenden</button>");
     expect(html).toContain('role="status"');
   });
+
+  it("offers to go on once the address is confirmed (GEL-243)", () => {
+    const html = render(<MailSent {...props} redirect={undefined} />);
+    expect(html).toMatch(
+      /<button type="button"[^>]*>Ich habe bestätigt<\/button>/,
+    );
+    setLocale("en", { persist: false });
+    try {
+      expect(render(<MailSent {...props} redirect={undefined} />)).toMatch(
+        /<button type="button"[^>]*>I’ve confirmed it<\/button>/,
+      );
+    } finally {
+      setLocale("de", { persist: false });
+    }
+  });
 });
 
 describe("in English", () => {
@@ -336,10 +390,43 @@ describe("legal links under the card", () => {
   it("lists the published pages after the card, in the reference's order", () => {
     const html = frame(ALL);
     expect(html).toContain(
-      '<section class="lr-auth-card">Karte</section><nav class="auth-legal" aria-label="Rechtliches">' +
+      '<section class="lr-auth-card">Karte</section><div class="auth-meta"><nav class="auth-legal" aria-label="Rechtliches">' +
         '<a href="/de/impressum">Impressum</a>' +
         '<a href="/de/datenschutz">Datenschutz</a>' +
-        '<a href="/de/nutzungsbedingungen">Nutzungsbedingungen</a></nav></div>',
+        '<a href="/de/nutzungsbedingungen">Nutzungsbedingungen</a></nav>',
+    );
+  });
+
+  // Before sign-in the language setting is out of reach (GEL-246).
+  const SWITCH =
+    '<div role="group" class="auth-language" aria-label="Sprache">' +
+    '<span><button type="button" lang="de" aria-pressed="true">Deutsch</button></span>' +
+    '<span><span aria-hidden="true">·</span><button type="button" lang="en" aria-pressed="false">English</button></span>' +
+    "</div></div></div></main>";
+
+  it("offers Deutsch · English after the legal links", () => {
+    expect(frame(ALL)).toContain(
+      '<a href="/de/nutzungsbedingungen">Nutzungsbedingungen</a></nav>' +
+        SWITCH,
+    );
+  });
+
+  it("offers the switch without a published page too", () => {
+    expect(frame()).toContain(
+      '<section class="lr-auth-card">Karte</section><div class="auth-meta">' +
+        SWITCH,
+    );
+  });
+
+  it("names each language in its own and marks the shown one", () => {
+    setLocale("en", { persist: false });
+    const html = frame();
+    expect(html).toContain('aria-label="Language"');
+    expect(html).toContain(
+      '<button type="button" lang="de" aria-pressed="false">Deutsch</button>',
+    );
+    expect(html).toContain(
+      '<button type="button" lang="en" aria-pressed="true">English</button>',
     );
   });
 
@@ -386,8 +473,10 @@ describe("legal links under the card", () => {
 
 describe("sign-in through a provider", () => {
   const GOOGLE = { id: "google", name: "Google" };
-  const BUTTON =
-    /<button type="button" class="ui-button ui-button--secondary ui-button--lg auth-provider auth-provider--google auth-provider--light"><svg class="auth-provider__logo" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true" focusable="false">(<path fill="#[0-9A-F]{6}" d="[^"]+"><\/path>){4}<\/svg>Über Google anmelden<\/button>/;
+  const button = (label: string) =>
+    new RegExp(
+      `<button type="button" class="ui-button ui-button--secondary ui-button--lg auth-provider auth-provider--google auth-provider--light"><svg class="auth-provider__logo" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true" focusable="false">(<path fill="#[0-9A-F]{6}" d="[^"]+"></path>){4}</svg>${label}</button>`,
+    );
   const DIVIDER = '<p class="auth-divider">oder</p>';
 
   afterEach(() => setLocale("de", { persist: false }));
@@ -404,7 +493,7 @@ describe("sign-in through a provider", () => {
     fixture.providers = [GOOGLE];
     for (const page of [<LoginPage />, <RegisterPage />]) {
       const html = render(page);
-      expect(html).toMatch(BUTTON);
+      expect(html).toMatch(button("Über Google (anmelden|registrieren)"));
       expect(html).toContain(DIVIDER);
       expect(html.indexOf("auth-lead")).toBeLessThan(
         html.indexOf("auth-provider"),
@@ -422,6 +511,22 @@ describe("sign-in through a provider", () => {
     expect(html).toMatch(
       /<button type="button" class="ui-button ui-button--secondary ui-button--lg auth-provider"><span class="auth-provider__mark" aria-hidden="true">A<\/span>Mit acme anmelden<\/button>/,
     );
+  });
+
+  it("says sign up on the register page and sign in on the login page (GEL-243)", () => {
+    fixture.providers = [GOOGLE, { id: "acme", name: "acme" }];
+    const register = render(<RegisterPage />);
+    expect(register).toMatch(button("Über Google registrieren"));
+    expect(register).toContain(">Mit acme registrieren</button>");
+    expect(register).not.toContain("anmelden</button>");
+    const login = render(<LoginPage />);
+    expect(login).toMatch(button("Über Google anmelden"));
+    expect(login).toContain(">Mit acme anmelden</button>");
+    expect(login).not.toContain("registrieren</button>");
+    setLocale("en", { persist: false });
+    expect(render(<RegisterPage />)).toContain(">Sign up with Google</button>");
+    expect(render(<RegisterPage />)).toContain(">Sign up with acme</button>");
+    expect(render(<LoginPage />)).toContain(">Sign in with Google</button>");
   });
 
   it("speaks English too", () => {
@@ -501,7 +606,7 @@ describe("an address that was never confirmed (GEL-40)", () => {
     );
     expect(html).not.toContain("Einstellungen → Sicherheit");
     expect(html).toContain(
-      "Gib oben deine E-Mail-Adresse ein, dann schicken wir dir einen Bestätigungslink.",
+      "Wir schicken dir einen Bestätigungslink an die Adresse oben.",
     );
     expect(html).toContain(">Bestätigungsmail senden</button>");
     expect(html).toMatch(
@@ -511,6 +616,27 @@ describe("an address that was never confirmed (GEL-40)", () => {
     expect(html.indexOf("Bestätigungsmail senden")).toBeLessThan(
       html.indexOf('type="submit"'),
     );
+  });
+
+  it("fills in the address the provider refused, ready to send (GEL-243)", () => {
+    fixture.mail = true;
+    fixture.search = {
+      oidc_error: "account_unverified",
+      email: "lena@example.test",
+    };
+    const html = render(<LoginPage />);
+    expect(html).toMatch(/<input[^>]*id="email"[^>]*value="lena@example.test"/);
+    expect(html).toContain(">Bestätigungsmail senden</button>");
+    // The help holds the same address: its reset link carries it on.
+    expect(html).toMatch(
+      /<a href="\/forgot-password\?email=lena%40example.test" class="ui-button[^"]*">Passwort vergessen\?<\/a>/,
+    );
+  });
+
+  it("starts with an empty address when nothing carried one", () => {
+    fixture.mail = true;
+    fixture.search = { oidc_error: "account_unverified" };
+    expect(render(<LoginPage />)).toMatch(/<input[^>]*id="email"[^>]*value=""/);
   });
 
   it("keeps the old advice without account mail", () => {

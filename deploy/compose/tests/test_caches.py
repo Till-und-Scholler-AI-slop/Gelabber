@@ -2,6 +2,7 @@
 from datetime import datetime
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -42,6 +43,12 @@ class KindTest(unittest.TestCase):
     def test_different_caches_have_different_kinds(self):
         self.assertNotEqual(caches.kind('v0-rust-core-linux-Linux-x64-2d3e5bdd-947bdb6b'),
                             caches.kind('v0-rust-1-core-windows-Windows_NT-x64-744a7afe-578b7d58'))
+
+    def test_generations_of_the_windows_core_share_a_kind(self):
+        # The core desktop-native.yml keeps for checks (GEL-560); its generations differ in the hash.
+        prefix = re.search(r'"key=([\w-]+-)\$\(', (ROOT / '.github/workflows/desktop-native.yml').read_text())[1]
+        self.assertIsNotNone(caches.kind(prefix + 'a' * 64))
+        self.assertEqual(caches.kind(prefix + 'a' * 64), caches.kind(prefix + '0123abcd' * 8))
 
     def test_buildkit_layers_are_left_alone(self):
         self.assertIsNone(caches.kind('index-media-1-f921bd05#28'))

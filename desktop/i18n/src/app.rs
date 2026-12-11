@@ -57,7 +57,6 @@ crate::strings! {
         | "This makes you leave the voice channel.";
     setup_switch_in_call_confirm = "Instanz wechseln" | "Switch instance";
     setup_updates_title = "Updates" | "Updates";
-    setup_install_now = "Jetzt installieren" | "Install now";
     setup_installing = "Wird installiert…" | "Installing…";
     setup_check_updates = "Nach Updates suchen" | "Check for updates";
     setup_checking_updates = "Suche läuft…" | "Checking…";
@@ -67,10 +66,33 @@ crate::strings! {
         | "Gelabber doesn’t restart during a call. The update comes after you hang up.";
     update_line_checking = " Suche läuft …" | " Checking…";
     update_line_latest = " Das ist die neueste Version." | " This is the latest version.";
+    /// The update server answered with an error (GEL-540); the status sits
+    /// behind Details.
+    update_server_error = "Der Update-Server hat mit einem Fehler geantwortet."
+        | "The update server answered with an error.";
+    /// The update server's answer could not be read.
+    update_unreadable = "Die Antwort des Update-Servers ist nicht lesbar."
+        | "The update server’s answer can’t be read.";
+    // Why a download failed (GEL-270): the sentence; the file, status or
+    // what the system said sit behind Details.
+    update_download_rejected = "Der Server hat den Download des Updates abgelehnt."
+        | "The server refused the update download.";
+    update_too_large = "Das Update ist zu groß." | "The update is too large.";
+    update_bad_signature = "Die Signatur des Updates stimmt nicht. Es wird nicht installiert."
+        | "The update’s signature doesn’t match. It won’t be installed.";
+    update_not_stored = "Das Update konnte nicht gespeichert werden."
+        | "The update couldn’t be saved.";
+    /// The thread or runtime of a check or download did not start.
+    update_not_started = "Die Update-Funktion konnte nicht starten."
+        | "The updater couldn’t start.";
     update_installing = "Update wird installiert, Gelabber startet neu …"
         | "Installing the update, Gelabber is restarting…";
-    update_restart = "Neu starten" | "Restart";
-    update_download = "Herunterladen" | "Download";
+    // One name per action wherever it is offered: the notice, Settings ›
+    // App, the setup screen and the user menu (GEL-270).
+    update_install = "Update installieren" | "Install update";
+    update_download = "Update herunterladen" | "Download update";
+    /// The user menu's button while an update waits for a click.
+    update_ready = "Update bereit" | "Update ready";
     update_later = "Später" | "Later";
     // This app and the server more than one minor version apart (GEL-283).
     version_app_too_old = "Diese App ist zu alt für diesen Server. Lade die neue Version herunter."
@@ -81,6 +103,15 @@ crate::strings! {
     update_required_title = "Update nötig" | "Update needed";
     update_required_lead = "Dieser Server unterstützt diese Version von Gelabber nicht mehr. Lade die neue Version herunter, dann geht es weiter."
         | "This server no longer supports this version of Gelabber. Download the new version to carry on.";
+
+    // A link the system could not open (GEL-270): the address goes to the
+    // clipboard instead.
+    open_browser_failed = "Der Browser ließ sich nicht öffnen." | "The browser couldn’t be opened.";
+    open_mail_failed = "Das Mailprogramm ließ sich nicht öffnen."
+        | "The mail program couldn’t be opened.";
+    open_address_copied = "Die Adresse ist in der Zwischenablage." | "The address is on the clipboard.";
+    /// The description of an entry that opens the browser.
+    opens_in_browser = "Öffnet im Browser" | "Opens in the browser";
 
     // The tray (native only).
     tray_unread = "Gelabber: ungelesene Nachrichten" | "Gelabber: unread messages";
@@ -178,8 +209,9 @@ pub fn setup_cannot_reach(host: &str) -> String {
     }
 }
 
-/// What the system said about a failed setup check.
-pub fn setup_details(detail: &str) -> String {
+/// What the system said about a failure, on a muted line under the
+/// sentence people read: a setup check, an update check or download.
+pub fn details(detail: &str) -> String {
     match get() {
         Locale::De => format!("Details: {detail}"),
         Locale::En => format!("Details: {detail}"),
@@ -226,19 +258,11 @@ pub fn update_line_error(error: &str) -> String {
     }
 }
 
-/// A download over the size cap.
-pub fn update_too_large(file: &str) -> String {
+/// The user menu's entry of an update: its action and version.
+pub fn update_entry(action: &str, version: &str) -> String {
     match get() {
-        Locale::De => format!("{file}: das Update ist zu groß"),
-        Locale::En => format!("{file}: the update is too large"),
-    }
-}
-
-/// A download whose signature does not check out.
-pub fn update_bad_signature(error: &str) -> String {
-    match get() {
-        Locale::De => format!("Die Signatur des Updates stimmt nicht: {error}"),
-        Locale::En => format!("The update’s signature doesn’t match: {error}"),
+        Locale::De => format!("{action} ({version})"),
+        Locale::En => format!("{action} ({version})"),
     }
 }
 
@@ -278,7 +302,7 @@ pub fn update_downloading(percent: &str) -> String {
     }
 }
 
-/// The update's signature names no version.
+/// The update's signature names no version; a detail behind Details.
 pub fn update_signed_without_version() -> &'static str {
     match get() {
         Locale::De => "ohne Version signiert",
@@ -286,7 +310,8 @@ pub fn update_signed_without_version() -> &'static str {
     }
 }
 
-/// The update's signature names another version than the one offered.
+/// The update's signature names another version than the one offered; a
+/// detail behind Details.
 pub fn update_signed_for(signed: &str, version: &str) -> String {
     match get() {
         Locale::De => format!("signiert für {signed}, nicht {version}"),

@@ -913,7 +913,7 @@ try {
       });
       await tabTo(gear);
       await page.keyboard.press("Enter");
-      await page.waitForURL((url) => url.pathname === "/settings/darstellung");
+      await page.waitForURL((url) => url.pathname === "/settings/appearance");
       await dock.waitFor();
       await page.goBack();
       const leave = dock.getByRole("button", {

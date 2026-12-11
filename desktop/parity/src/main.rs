@@ -150,7 +150,7 @@ struct SetupState {
 #[derive(Deserialize)]
 struct UpdateState {
     available: String,
-    /// Where a click on "Neu starten" gets to: "downloading" with
+    /// Where a click on "Update installieren" gets to: "downloading" with
     /// `downloaded` of `total` bytes, or "installing".
     #[serde(default)]
     phase: String,
@@ -548,6 +548,7 @@ fn render(out: &Path, only: Option<Vec<String>>) {
                                 available: u.available.clone(),
                                 checked: u.last_check.is_some(),
                                 error: None,
+                                detail: None,
                                 // The Windows setup's, as the Tauri app's.
                                 installs: true,
                                 notice: u.available.as_deref().map(|v| Notice {
@@ -561,6 +562,7 @@ fn render(out: &Path, only: Option<Vec<String>>) {
                                     },
                                     ..Notice::new(v, Offer::Restart)
                                 }),
+                                in_call: false,
                             });
                     shell
                 });
@@ -1106,7 +1108,7 @@ mod tests {
     #[test]
     fn a_scene_with_a_user_agent_reads() {
         let scenes: Vec<Scene> = serde_json::from_value(serde_json::json!([
-            {"name": "settings-konto", "path": "/settings/konto", "user": "lena",
+            {"name": "settings-konto", "path": "/settings/security", "user": "lena",
              "userAgent": "Gelabber-Desktop/0.10.0 (linux)"}
         ]))
         .unwrap();
@@ -1119,7 +1121,7 @@ mod tests {
     fn a_web_only_scene_is_skipped() {
         let scenes: Vec<Scene> = serde_json::from_value(serde_json::json!([
             {"name": "register-invitation", "path": "/register?invitation=k7m2p9qrs4tx", "user": null},
-            {"name": "operator-server", "path": "/betrieb/server", "user": "lena", "webOnly": true}
+            {"name": "operator-server", "path": "/operator/servers", "user": "lena", "webOnly": true}
         ]))
         .unwrap();
         assert!(!scenes[0].web_only);

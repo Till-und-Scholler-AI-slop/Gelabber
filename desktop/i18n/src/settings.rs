@@ -12,18 +12,18 @@ crate::strings! {
     title = "Einstellungen" | "Settings";
     close_label = "Einstellungen schließen" | "Close settings";
 
-    group_konto = "Konto" | "Account";
+    group_account = "Konto" | "Account";
     group_app = "App" | "App";
-    area_profil_label = "Profil" | "Profile";
-    area_profil_description = "Name, Bild und Profilkarte: so sehen dich andere."
+    area_profile_label = "Profil" | "Profile";
+    area_profile_description = "Name, Bild und Profilkarte: so sehen dich andere."
         | "Name, picture and profile card: how others see you.";
-    area_konto_label = "Sicherheit" | "Security";
-    area_konto_description = "Anmeldung, Geräte und Kontodaten."
-        | "Sign-in, devices and account data.";
-    area_blockiert_label = "Blockiert" | "Blocked";
-    area_blockiert_description = "Wen du blockierst." | "People you block.";
-    area_darstellung_label = "Darstellung" | "Appearance";
-    area_darstellung_description = "Sprache, Farbschema, Textgröße und Bewegung."
+    area_security_label = "Sicherheit" | "Security";
+    area_security_description = "Anmeldung, Geräte, Uploads und Kontodaten."
+        | "Sign-in, devices, uploads and account data.";
+    area_blocked_label = "Blockiert" | "Blocked";
+    area_blocked_description = "Wen du blockierst." | "People you block.";
+    area_appearance_label = "Darstellung" | "Appearance";
+    area_appearance_description = "Sprache, Farbschema, Textgröße und Bewegung."
         | "Language, colour scheme, text size and motion.";
     area_themes_label = "Themes" | "Themes";
     area_themes_description = "Farbpaletten und eigene Themes." | "Colour palettes and custom themes.";
@@ -33,8 +33,8 @@ crate::strings! {
     area_video_label = "Video" | "Video";
     area_video_description = "Kamera, Live gehen und Bildqualität."
         | "Camera, Go Live and picture quality.";
-    area_benachrichtigungen_label = "Benachrichtigungen" | "Notifications";
-    area_benachrichtigungen_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
+    area_notifications_label = "Benachrichtigungen" | "Notifications";
+    area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
     area_app_label = "App" | "App";
     /// The desktop app's "App" area: its updates and its window.
     area_app_description_desktop = "Updates und was beim Schließen des Fensters passiert."
@@ -64,9 +64,9 @@ crate::strings! {
     appearance_view = "Ansicht" | "View";
     appearance_text_size = "Textgröße" | "Text size";
     appearance_text_size_hint = "Gilt für die ganze Oberfläche." | "Applies to the whole interface.";
-    appearance_scale_compact = "Kompakt" | "Compact";
-    appearance_scale_standard = "Standard" | "Standard";
-    appearance_scale_large = "Groß" | "Large";
+    appearance_scale_compact = "Normal (100 %)" | "Normal (100%)";
+    appearance_scale_standard = "Größer (112,5 %)" | "Larger (112.5%)";
+    appearance_scale_large = "Groß (125 %)" | "Large (125%)";
     appearance_compact_rooms = "Kompakte Sprachkanäle" | "Compact voice channels";
     appearance_compact_rooms_hint = "Kleinere Avatare und weniger Abstand."
         | "Smaller avatars and less spacing.";
@@ -133,7 +133,7 @@ crate::strings! {
     card_decoration_stars = "Sterne" | "Stars";
     card_pronouns = "Pronomen" | "Pronouns";
     card_pronouns_placeholder = "z. B. sie/ihr" | "e.g. she/her";
-    card_status = "Status" | "Status";
+    card_status = "Statustext" | "Status text";
     card_status_hint = "Steht in der Mitgliederliste unter deinem Namen."
         | "Shown under your name in the member list.";
     card_bio = "Über mich" | "About me";
@@ -268,9 +268,7 @@ crate::strings! {
     app_auto_check = "Beim Start und alle 6 Stunden nach Updates suchen"
         | "Check for updates at start and every 6 hours";
     app_restart_note = "Zum Installieren startet die App neu." | "The app restarts to install.";
-    app_install_now = "Jetzt installieren" | "Install now";
     app_installing = "Wird installiert…" | "Installing…";
-    app_download = "Herunterladen" | "Download";
     app_check_updates = "Nach Updates suchen" | "Check for updates";
     app_checking_updates = "Suche läuft…" | "Checking…";
     app_window_title = "Fenster" | "Window";
@@ -325,6 +323,33 @@ crate::strings! {
     security_sign_in_provider_disconnecting = "Trennen…" | "Disconnecting…";
     security_sign_in_provider_disconnected = "Getrennt." | "Disconnected.";
     security_sign_in_disconnect_confirm_label = "Trennen" | "Disconnect";
+
+    /// Today's uploads against the daily limit (`uploadQuota.*`, GEL-227).
+    upload_quota_title = "Uploads" | "Uploads";
+    upload_quota_kept = "Gelöschte Dateien geben das Kontingent nicht wieder frei."
+        | "Deleting files does not free up the quota.";
+    upload_quota_load_failed = "Die heutigen Uploads konnten nicht geladen werden."
+        | "Couldn't load today's uploads.";
+}
+
+/// `uploadQuota.used`: today's uploads, the daily limit and the local clock
+/// time it resets at.
+pub fn upload_quota_used(used: &str, limit: &str, time: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("Heute hochgeladen: {used} von {limit}, wird um {time} zurückgesetzt")
+        }
+        Locale::En => format!("Uploaded today: {used} of {limit}, resets at {time}"),
+    }
+}
+
+/// `uploadQuota.unlimited`: today's uploads where the instance sets no
+/// daily limit.
+pub fn upload_quota_unlimited(used: &str) -> String {
+    match get() {
+        Locale::De => format!("Heute hochgeladen: {used}. Kein Tageslimit."),
+        Locale::En => format!("Uploaded today: {used}. No daily limit."),
+    }
 }
 
 /// `security.signIn.password.none`.

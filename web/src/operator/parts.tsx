@@ -271,7 +271,7 @@ function ReasonForm({
         }}
         error={errors.fields[request.field]}
       />
-      <FormError message={errors.form} />
+      <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
         <Button

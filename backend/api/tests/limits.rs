@@ -158,6 +158,8 @@ async fn message_rate_limit_clears_without_a_hang(pool: PgPool) {
         denied.body
     );
     assert_eq!(denied.body["error"], "rate_limited");
+    // Only the upload window names its scope.
+    assert!(denied.body.get("scope").is_none(), "{}", denied.body);
 }
 
 #[sqlx::test]
@@ -228,6 +230,110 @@ async fn avatar_uploads_count_against_the_upload_rate(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
     assert_eq!(body["error"], "rate_limited");
+    // The clients name the upload limit and when it frees up (GEL-227).
+    assert_eq!(body["scope"], "uploads", "{body}");
+    let wait = body["retry_after"].as_u64().expect("retry_after");
+    assert!(wait > 60 && wait <= 3600, "{body}");
+}
+
+#[sqlx::test]
+async fn attachment_uploads_name_the_upload_limit(pool: PgPool) {
+    let mut client = Client::from_state(state_with(pool, &[("API_RATE_UPLOAD_PER_HOUR", "1")]));
+    client.bootstrap().await;
+    let res = client
+        .register("ada@example.com", "password123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let server = create_server(&mut client).await;
+    let channel = text_channel_id(&server);
+    let presign = json!({ "filename": "a.txt", "content_type": "text/plain", "size": 3 });
+
+    let ok = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/attachments"),
+            Some(presign.clone()),
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::CREATED, "{}", ok.body);
+    let denied = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/attachments"),
+            Some(presign),
+        )
+        .await;
+    assert_eq!(
+        denied.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        denied.body
+    );
+    assert_eq!(denied.body["error"], "rate_limited");
+    assert_eq!(denied.body["scope"], "uploads");
+    assert!(denied.body["retry_after"].as_u64().unwrap() > 60);
+}
+
+/// `GET /api/me/upload-quota` as the clients read it.
+async fn upload_quota(client: &mut Client) -> Value {
+    let res = client.send(Method::GET, "/api/me/upload-quota", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+}
+
+#[sqlx::test]
+async fn upload_quota_counts_todays_bytes_until_utc_midnight(pool: PgPool) {
+    let mut client = Client::from_state(state_with(
+        pool,
+        &[("API_UPLOAD_QUOTA_BYTES_PER_DAY", "100")],
+    ));
+    client.bootstrap().await;
+    let res = client
+        .register("ada@example.com", "password123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let fresh = upload_quota(&mut client).await;
+    assert_eq!(fresh["used"], 0, "{fresh}");
+    assert_eq!(fresh["limit"], 100, "{fresh}");
+    let resets_at: chrono::DateTime<chrono::Utc> =
+        fresh["resets_at"].as_str().unwrap().parse().unwrap();
+    let left = resets_at - chrono::Utc::now();
+    assert!(
+        left > chrono::TimeDelta::zero() && left <= chrono::TimeDelta::days(1),
+        "{fresh}"
+    );
+    assert_eq!(resets_at.time(), chrono::NaiveTime::MIN, "{fresh}");
+
+    // A signed upload counts at once, before its bytes arrive.
+    let server = create_server(&mut client).await;
+    let channel = text_channel_id(&server);
+    let ok = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/attachments"),
+            Some(json!({ "filename": "a.txt", "content_type": "text/plain", "size": 80 })),
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::CREATED, "{}", ok.body);
+    let after = upload_quota(&mut client).await;
+    assert_eq!(after["used"], 80, "{after}");
+    assert_eq!(after["limit"], 100, "{after}");
+}
+
+#[sqlx::test]
+async fn upload_quota_without_a_daily_limit_has_none(pool: PgPool) {
+    let mut client =
+        Client::from_state(state_with(pool, &[("API_UPLOAD_QUOTA_BYTES_PER_DAY", "0")]));
+    client.bootstrap().await;
+    let res = client
+        .register("ada@example.com", "password123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let quota = upload_quota(&mut client).await;
+    assert_eq!(quota["used"], 0, "{quota}");
+    assert!(quota["limit"].is_null(), "{quota}");
 }
 
 #[sqlx::test]

@@ -14,12 +14,22 @@ crate::strings! {
     error_gone = "Der Sprachserver ist gerade nicht erreichbar."
         | "The voice server can’t be reached right now.";
     error_unavailable = "Kein freier Sprachplatz." | "No free voice seat.";
+    error_room_full = "Dieser Sprachkanal ist voll." | "This voice channel is full.";
+    error_too_many_devices = "Du bist auf zu vielen Geräten in Anrufen."
+        | "You are in calls on too many devices.";
     error_forbidden = "Dafür fehlt dir die Berechtigung."
         | "You don’t have permission for that.";
     error_stream_failed = "Der Stream konnte nicht verbunden werden. Der Sprachkanal bleibt aktiv."
         | "The stream could not be connected. The voice channel stays active.";
     error_reconnect_failed = "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten."
         | "The voice connection could not be restored. Please join again.";
+    // Why a call lost its media for good (GEL-237).
+    error_server_down = "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen."
+        | "The voice server isn’t responding. Please try again later.";
+    error_network_blocked = "Die Verbindung wird wahrscheinlich auf deiner Seite blockiert. Prüfe Firewall und VPN und ob UDP erlaubt ist."
+        | "The connection is probably blocked on your side. Check your firewall and VPN, and whether UDP is allowed.";
+    error_seat_conflict = "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert."
+        | "Gelabber and the voice server disagree about your voice seat. Please join again, and tell the operator if it happens again.";
 
     // Live and the camera.
     live_not_allowed = "In diesem Server darfst du nicht live gehen."
