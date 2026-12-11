@@ -65,10 +65,11 @@ pub enum Icon {
     Stop,
     Compass,
     Image,
+    External,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 61] = [
+    pub const ALL: [Icon; 62] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -130,6 +131,7 @@ impl Icon {
         Icon::Stop,
         Icon::Compass,
         Icon::Image,
+        Icon::External,
     ];
 
     /// The SVG source, drawn in white so a tint gives it its colour.
@@ -196,6 +198,7 @@ impl Icon {
             Icon::Stop => include_bytes!("../assets/icons/stop.svg"),
             Icon::Compass => include_bytes!("../assets/icons/compass.svg"),
             Icon::Image => include_bytes!("../assets/icons/image.svg"),
+            Icon::External => include_bytes!("../assets/icons/external.svg"),
         }
     }
 }

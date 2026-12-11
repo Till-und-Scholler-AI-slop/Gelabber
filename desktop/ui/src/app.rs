@@ -62,6 +62,21 @@ impl Location {
         href
     }
 
+    /// This location's query and fragment on `path`: where an old address
+    /// forwards to, keeping what the link carries.
+    pub fn moved_to(&self, path: &str) -> String {
+        let mut href = Self {
+            path: path.to_owned(),
+            ..self.clone()
+        }
+        .href();
+        if !self.fragment.is_empty() {
+            href.push('#');
+            href.push_str(&self.fragment);
+        }
+        href
+    }
+
     pub fn query(&self, key: &str) -> Option<&str> {
         self.query
             .iter()
@@ -419,10 +434,10 @@ pub struct GelabberApp {
     mail_retry: Option<(usize, f64)>,
     account_mail: Option<bool>,
     toasts: Toasts,
-    /// The client's workspace (lists, gateway) was started for this sign-in.
-    workspace: bool,
-    /// The client's own session was signed in last frame.
-    client_signed_in: bool,
+    /// The client's workspace (lists, gateway) was started for this
+    /// sign-in, at this epoch of the client's state: a client signed out
+    /// since then has let the account go, however briefly it was signed in.
+    workspace: Option<u64>,
     /// The server ended the session: the way to the login page says why.
     ended: Option<gelabber_client::SessionEnd>,
     /// The video tiles' pipeline is installed in the renderer.
@@ -472,8 +487,7 @@ impl GelabberApp {
             mail_retry: None,
             account_mail: None,
             toasts: Toasts::default(),
-            workspace: false,
-            client_signed_in: false,
+            workspace: None,
             ended: None,
             video_ready: false,
             background: std::cell::Cell::new(Theme::dark().c.bg),
@@ -533,7 +547,14 @@ impl GelabberApp {
                     &[("redirect", &redirect), ("reason", reason)],
                 ));
             }
-            Route::Profile if signed_in => self.nav.replace("/settings/profil"),
+            Route::Profile if signed_in => self.nav.replace("/settings/profile"),
+            // The operator area's old address (GEL-257) forwards with its
+            // `?q=` or `?entry=`, for operators only, as on the web.
+            Route::Operator(_)
+                if self.session.operator() && location.path.starts_with("/betrieb") =>
+            {
+                self.nav.replace(&location.moved_to(&location.route.path()));
+            }
             _ => {}
         }
     }
@@ -543,16 +564,21 @@ impl GelabberApp {
     /// and follows the client when the server ends the session.
     fn sync_workspace(&mut self) {
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
-        let (client_signed_in, ended, deleted) = self.client.with_state(|s| {
+        let (client_signed_in, epoch, ended, deleted) = self.client.with_state(|s| {
             (
                 matches!(s.session, gelabber_client::Session::Authenticated(_)),
+                s.epoch(),
                 s.session_ended,
                 s.account_deleted,
             )
         });
-        if signed_in && self.client_signed_in && !client_signed_in {
+        // Every sign-out of the client resets its account, which moves the
+        // epoch: one that came and went between two frames counts too, and
+        // so does a session check that finds no user (GEL-553).
+        let lost = self.workspace.is_some_and(|started| started != epoch);
+        if signed_in && lost && !client_signed_in {
             self.session.adopt(&Value::Null);
-            self.workspace = false;
+            self.workspace = None;
             self.ended = ended;
             // Deleted from Sicherheit (`deleteAndLeave`): the call ends and
             // the sign-in page says why.
@@ -560,8 +586,8 @@ impl GelabberApp {
                 self.call.leave();
                 self.nav.navigate("/login?reason=deleted");
             }
-        } else if signed_in && !self.workspace {
-            self.workspace = true;
+        } else if signed_in && self.workspace.is_none() {
+            self.workspace = Some(epoch);
             self.ended = None;
             if client_signed_in {
                 self.client.bootstrap();
@@ -569,9 +595,8 @@ impl GelabberApp {
                 self.client.restore_session();
             }
         } else if !signed_in {
-            self.workspace = false;
+            self.workspace = None;
         }
-        self.client_signed_in = client_signed_in;
     }
 
     /// Shows the account's language whenever the signed-in account or its
@@ -680,6 +705,7 @@ impl GelabberApp {
                 public_pages: self.client.with_state(|s| s.public_pages.clone()),
             };
             screens::auth::update_required::show(ui, &mut app);
+            self.show_toasts(ui);
             return;
         }
 
@@ -699,6 +725,7 @@ impl GelabberApp {
             } else {
                 screens::auth::layout::placeholder(ui);
             }
+            self.show_toasts(ui);
             return;
         }
 
@@ -742,19 +769,18 @@ impl GelabberApp {
         screens::shell::version_notice::show(&ctx, &self.client);
         // A file choice that no desktop chooser took: the path field.
         crate::platform::files::show_in_app(&ctx);
-        // Where a save went, or why it did not.
-        for (text, failed) in crate::platform::files::take_notices(&ctx) {
-            if failed {
-                self.toasts.error(text);
-            } else {
-                self.toasts.notify(text);
-            }
-        }
-        // A toast's action ("Ansehen") opens its page.
+        self.show_toasts(ui);
+        crate::widgets::opener::restore(&ctx);
+    }
+
+    /// The toasts, with the notices queued on the context since the last
+    /// pass: where a save went or why not, a link the system could not
+    /// open. A toast's action ("Ansehen") opens its page.
+    fn show_toasts(&mut self, ui: &mut Ui) {
+        self.toasts.take_queued(ui.ctx());
         if let Some(href) = self.toasts.show(ui, !is_workspace(self.nav.route())) {
             self.nav.navigate(&href);
         }
-        crate::widgets::opener::restore(&ctx);
     }
 }
 
@@ -1025,7 +1051,7 @@ mod tests {
         let mut nav = Nav::new(&channel);
         nav.navigate("/settings/audio");
         nav.navigate("/settings/video");
-        nav.replace("/settings/darstellung");
+        nav.replace("/settings/appearance");
         assert_eq!(nav.settings_origin(), Some(channel));
         let dm = format!("/d/{ROOM}");
         nav.navigate(&dm);
@@ -1047,7 +1073,7 @@ mod tests {
     fn the_login_page_is_no_origin() {
         let mut nav = Nav::new(&format!("/s/{PLACE}/c/{ROOM}"));
         nav.navigate("/login");
-        nav.navigate("/settings/konto");
+        nav.navigate("/settings/security");
         assert_eq!(nav.settings_origin(), None);
     }
 
@@ -1057,9 +1083,9 @@ mod tests {
     fn a_sign_in_in_place_of_settings_leaves_no_origin() {
         let channel = format!("/s/{PLACE}/c/{ROOM}");
         let mut nav = Nav::new(&channel);
-        nav.navigate("/settings/konto");
-        nav.replace("/login?redirect=/settings/konto");
-        nav.replace("/settings/konto");
+        nav.navigate("/settings/security");
+        nav.replace("/login?redirect=/settings/security");
+        nav.replace("/settings/security");
         assert_eq!(nav.settings_origin(), None);
         // What was opened since counts again.
         let dm = format!("/d/{ROOM}");
@@ -1103,6 +1129,7 @@ mod tests {
                 fields: serde_json::Value::Null,
                 retry_after: None,
                 request_id: None,
+                scope: None,
             },
         );
         let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
@@ -1379,7 +1406,11 @@ mod tests {
             .expect("app")
             .call()
             .set_state(gelabber_call::CallState {
-                lost_call: Some((HOME.parse().unwrap(), uuid::Uuid::from_u128(0xb1))),
+                lost_call: Some(gelabber_call::LostCall {
+                    server: HOME.parse().unwrap(),
+                    channel: uuid::Uuid::from_u128(0xb1),
+                    cause: gelabber_call::logic::LostCause::ConnectionLost,
+                }),
                 ..gelabber_call::CallState::default()
             });
         wait_for(&mut harness, "the sign-in page", |h| {
@@ -1449,7 +1480,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        use testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label, workspace};
+        use testkit::{FakeApi, HOME, Reply, launcher, wait_for_label, wait_until, workspace};
         let _config = crate::platform::paths::testing::TempConfig::new("app-expired");
         let ended = Arc::new(AtomicBool::new(false));
         let gone = ended.clone();
@@ -1460,8 +1491,15 @@ mod tests {
             workspace(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        wait_for(&mut harness, "the shell", |h| {
+        // The shell shows on the app's own session check; the session ends
+        // once the client is signed in, as only then does a 401 end it.
+        wait_until(&mut harness, "the shell, the client signed in", |h| {
             h.query_all_by_label("Wohnzimmer").next().is_some()
+                && h.state_mut().app().is_some_and(|app| {
+                    app.client.with_state(|s| {
+                        matches!(s.session, gelabber_client::Session::Authenticated(_))
+                    })
+                })
         });
         ended.store(true, Ordering::SeqCst);
         let app = harness.state_mut().app().expect("app");
@@ -1481,6 +1519,98 @@ mod tests {
                 .query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
                 .is_none()
         );
+    }
+
+    /// A session that ends before the app draws a frame with the client
+    /// signed in still leads to the login page with "Sitzung abgelaufen",
+    /// and signing in there again keeps the workspace (GEL-553).
+    #[test]
+    fn a_session_that_ends_between_two_frames_says_so_on_the_login_page() {
+        use egui_kittest::kittest::Queryable;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use testkit::{
+            FakeApi, HOME, Reply, eventually, launcher, lena, wait_for, wait_for_label, wait_until,
+            workspace,
+        };
+        let _config = crate::platform::paths::testing::TempConfig::new("app-ended-unseen");
+        let checks = Arc::new(AtomicUsize::new(0));
+        // The client's session check waits while `held`; while `gone`
+        // every other request answers 401.
+        let held = Arc::new(AtomicBool::new(true));
+        let gone = Arc::new(AtomicBool::new(false));
+        let (counted, holding, ending) = (checks.clone(), held.clone(), gone.clone());
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/auth/session") => {
+                // The app's own check comes first; the client's after it.
+                if counted.fetch_add(1, Ordering::SeqCst) > 0 {
+                    while holding.load(Ordering::SeqCst) {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+                None
+            }
+            ("POST", "/auth/login") => Some(Reply::json(
+                serde_json::json!({"user": lena(), "csrf_token": "csrf", "operator": false}),
+            )),
+            _ if ending.load(Ordering::SeqCst) => Some(Reply::error(401, "unauthenticated")),
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_until(&mut harness, "the client's session check", |_| {
+            checks.load(Ordering::SeqCst) > 1
+        });
+        // No frame runs from here until the session has ended: the client
+        // signs in and loses the session between two of the app's frames.
+        let client = harness.state_mut().app().expect("app").client().clone();
+        gone.store(true, Ordering::SeqCst);
+        held.store(false, Ordering::SeqCst);
+        eventually("the client to lose the session", || {
+            api.answering() == 0
+                && !client.busy()
+                && client
+                    .with_state(|s| s.session_ended == Some(gelabber_client::SessionEnd::Expired))
+        });
+        wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+        let app = harness.state_mut().app().expect("app");
+        assert_eq!(app.nav().route(), &Route::Login);
+
+        // Signing in again: the end of the last session is no new one.
+        gone.store(false, Ordering::SeqCst);
+        crate::screens::auth::tests::type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+        crate::screens::auth::tests::type_into(&mut harness, "Passwort", "parity-pass-123");
+        testkit::click_role(&mut harness, egui::accesskit::Role::Button, "Anmelden");
+        wait_for(&mut harness, "the shell", |h| {
+            h.query_all_by_label("Wohnzimmer").next().is_some()
+        });
+        testkit::wait_until_idle(&mut harness);
+        let app = harness.state_mut().app().expect("app");
+        assert_ne!(app.nav().route(), &Route::Login);
+    }
+
+    /// The app's session check finds the user and the client's check just
+    /// after it finds none: the app follows the client to the login page
+    /// (GEL-553).
+    #[test]
+    fn a_session_the_clients_check_does_not_find_leads_to_the_login_page() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use testkit::{FakeApi, HOME, Reply, wait_for_path};
+        let _config = crate::platform::paths::testing::TempConfig::new("app-ended-unfound");
+        let checks = Arc::new(AtomicUsize::new(0));
+        let counted = checks.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            if (method, path) == ("GET", "/auth/session")
+                && counted.fetch_add(1, Ordering::SeqCst) > 0
+            {
+                return Some(Reply::json(
+                    serde_json::json!({"user": null, "csrf_token": "csrf", "operator": false}),
+                ));
+            }
+            testkit::workspace(method, path)
+        });
+        let mut harness = testkit::launcher(&api, &format!("/s/{HOME}"));
+        wait_for_path(&mut harness, "/login");
     }
 
     /// The app on a stand-in API whose session answer names `version`
@@ -1513,14 +1643,14 @@ mod tests {
     fn an_app_too_old_for_its_server_says_so() {
         use egui_kittest::kittest::Queryable;
         let (_config, _api, mut harness) = on_server_of_version(Some("99.0.0"), "app-version-old");
-        testkit::wait_for_label(&mut harness, "Herunterladen");
+        testkit::wait_for_label(&mut harness, "Update herunterladen");
         assert!(
             harness
                 .query_by_label_contains("Diese App ist zu alt für diesen Server")
                 .is_some()
         );
         let recording = crate::platform::open_testing::Recording::start();
-        harness.get_by_label("Herunterladen").click();
+        harness.get_by_label("Update herunterladen").click();
         harness.run_steps(2);
         assert_eq!(
             recording.opened(),
@@ -1529,7 +1659,7 @@ mod tests {
         // "Später" puts it away.
         harness.get_by_label("Später").click();
         harness.run_steps(2);
-        assert!(harness.query_by_label("Herunterladen").is_none());
+        assert!(harness.query_by_label("Update herunterladen").is_none());
     }
 
     /// A server more than one minor version behind: the server has to
@@ -1545,7 +1675,7 @@ mod tests {
                 .query_by_label_contains("Dieser Server ist zu alt für diese App")
                 .is_some()
         );
-        assert!(harness.query_by_label("Herunterladen").is_none());
+        assert!(harness.query_by_label("Update herunterladen").is_none());
     }
 
     /// A server of a supported version, or one from before v0.15 that
@@ -1578,21 +1708,29 @@ mod tests {
     #[test]
     fn a_server_that_refuses_this_version_asks_for_an_update() {
         use egui_kittest::kittest::Queryable;
-        use testkit::{FakeApi, Reply, launcher, wait_for_label};
+        use testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label};
         let _config = crate::platform::paths::testing::TempConfig::new("app-update-required");
         let api = FakeApi::start(true, |_, _, _| Some(Reply::error(426, "update_required")));
         let mut harness = launcher(&api, "/");
         // The heading "Update nötig" is painted; its button is in the tree.
-        wait_for_label(&mut harness, "Herunterladen");
+        wait_for_label(&mut harness, "Update herunterladen");
         // Not the page for a server that does not answer.
         assert!(harness.query_by_label("Jetzt erneut versuchen").is_none());
         let recording = crate::platform::open_testing::Recording::start();
-        harness.get_by_label("Herunterladen").click();
+        harness.get_by_label("Update herunterladen").click();
         harness.run_steps(2);
         assert_eq!(
             recording.opened(),
             vec![crate::platform::update::latest_release_page()]
         );
+        drop(recording);
+        // A browser that does not start: the page says so (GEL-270).
+        let _failing = crate::platform::open_testing::Recording::failing();
+        harness.get_by_label("Update herunterladen").click();
+        wait_for(&mut harness, "the toast", |h| {
+            h.query_by_label_contains("Der Browser ließ sich nicht öffnen.")
+                .is_some()
+        });
     }
 
     /// The click on "Abmelden" runs in a frame whose page session is still
@@ -1603,7 +1741,10 @@ mod tests {
         let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
         client.fail_op(
             "logout",
-            gelabber_client::ApiError::Transport("refused".into()),
+            gelabber_client::ApiError::network(
+                gelabber_client::NetworkFault::Unreachable,
+                "refused",
+            ),
         );
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -1629,7 +1770,10 @@ mod tests {
         });
         client.fail_op(
             "logout",
-            gelabber_client::ApiError::Transport("refused".into()),
+            gelabber_client::ApiError::network(
+                gelabber_client::NetworkFault::Unreachable,
+                "refused",
+            ),
         );
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {

@@ -1,7 +1,8 @@
 //! Themes (web/src/i18n/catalogs/themes.ts): the gallery and editor
 //! (Einstellungen → Themes), the theme sync's messages and the small
-//! preview of the app. The presets' names ("Gelabber Dunkel") are names
-//! and stay as they are, in both languages.
+//! preview of the app. The two Gelabber presets are named in the
+//! interface's language; the other presets' names (Nord, Catppuccin) are
+//! proper names and stay as they are, and custom themes keep their own.
 
 use crate::{Locale, get};
 
@@ -25,6 +26,9 @@ crate::strings! {
     filter_dark = "Dunkel" | "Dark";
     filter_own = "Eigene" | "Custom";
 
+    preset_dark = "Gelabber Dunkel" | "Gelabber Dark";
+    preset_light = "Gelabber Hell" | "Gelabber Light";
+
     gallery_label = "Themes" | "Themes";
     gallery_empty = "Keine eigenen Themes." | "No custom themes.";
     gallery_active = "Aktiv" | "Active";
@@ -36,12 +40,12 @@ crate::strings! {
     /// "System" with the desktop's accent colour.
     system_source_accent = "Akzentfarbe des Geräts" | "Your device’s accent colour";
 
-    action_create = "+ Eigenes Theme" | "+ Custom theme";
+    /// The toolbar's and the chosen theme's way to a copy of it.
+    action_copy = "Als eigenes Theme kopieren" | "Copy as custom theme";
     action_import = "Importieren" | "Import";
     action_import_label = "Theme-Datei importieren" | "Import theme file";
     /// The desktop app's save dialog for an exported theme.
     action_export_title = "Theme exportieren" | "Export theme";
-    action_template = "Als Vorlage verwenden" | "Use as template";
     action_edit = "Bearbeiten" | "Edit";
     action_export = "Exportieren" | "Export";
     action_retry_apply = "Erneut anwenden" | "Apply again";

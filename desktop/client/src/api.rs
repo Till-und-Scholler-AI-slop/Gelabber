@@ -182,8 +182,14 @@ impl Http {
     /// `POST /api/auth/oidc/desktop/exchange`: trades the code the loopback
     /// receiver got, proven by the flow's PKCE verifier. `signed_in` puts
     /// the session cookie into the jar and rotates CSRF, as [`Self::sign_in`].
-    pub async fn oidc_exchange(&self, code: &str, verifier: &str) -> Result<OidcExchange> {
-        self.send(
+    /// A refusal keeps its body: `oidc_account_unverified` names the
+    /// provider's address in `email`.
+    pub async fn oidc_exchange(
+        &self,
+        code: &str,
+        verifier: &str,
+    ) -> std::result::Result<OidcExchange, Box<(ApiError, serde_json::Value)>> {
+        self.send_keeping_refusal(
             Method::POST,
             "/auth/oidc/desktop/exchange",
             &json!({"code": code, "verifier": verifier}),
@@ -343,6 +349,11 @@ impl Http {
     /// when another device saved meanwhile.
     pub async fn put_themes(&self, doc: &ThemeDocument) -> Result<ThemeDocument> {
         self.send(Method::PUT, "/me/themes", doc).await
+    }
+
+    /// `GET /api/me/upload-quota` (GEL-227).
+    pub async fn upload_quota(&self) -> Result<UploadQuota> {
+        self.get("/me/upload-quota").await
     }
 
     /// `GET /api/me/export`.

@@ -114,7 +114,7 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
       <form ref={form} onSubmit={onSubmit} noValidate className="auth-form">
         <Field
           id="name"
-          label={t("signInName.nameLabel")}
+          label={t("fieldLabel.name")}
           type="text"
           autoComplete="nickname"
           autoFocus

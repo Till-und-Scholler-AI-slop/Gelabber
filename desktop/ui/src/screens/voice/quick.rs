@@ -270,7 +270,7 @@ pub fn call_sound(ui: &mut Ui, rect: Rect, deafened: bool) -> Rect {
 /// A way out of the popover at its end.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Link {
-    /// "Mikrofon testen und vergleichen": its dialog.
+    /// "Mikrofon testen": its dialog.
     Test,
     /// "Alle Audioeinstellungen →": Settings → Audio.
     All,
@@ -427,11 +427,28 @@ fn noise_filter(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, width: f32) {
         .map(|(mode, name, _)| ((*mode).to_owned(), name().to_owned()))
         .collect();
     controls::select(ui, "quick-filter", &filters, &mut p.processing_mode);
-    // What runs (`noiseFilterStatus`): the chosen filter's short hint, else
-    // the line of Settings → Audio, which says why another one runs
-    // (Strong loads or fell back to Standard).
+    // What runs (`noiseFilterStatus`): where it is not the chosen one, what
+    // runs instead, why and what to do (GEL-233); else the chosen filter's
+    // short hint, or that Strong loads.
     let state = app.call.state();
-    if let Some(s) = filter_status(&state, &p.processing_mode, &p.audio_input_id) {
+    if let Some(mismatch) = super::diagnostics::filter_mismatch(&p.processing_mode, &state) {
+        ui.add_space(6.0);
+        let words = mismatch.text(&p.processing_mode);
+        warning(ui, &words, width, egui::Role::Status);
+        if mismatch.retry() {
+            ui.add_space(8.0);
+            let label = gelabber_i18n::common::try_again();
+            let c = Theme::of(ui.ctx()).c;
+            let w = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 26.0;
+            let r = Rect::from_min_size(ui.cursor().min, vec2(w, 32.0));
+            if ui
+                .put(r, crate::widgets::Button::new(label).small())
+                .clicked()
+            {
+                app.call.retry_noise_filter();
+            }
+        }
+    } else if let Some(s) = filter_status(&state, &p.processing_mode, &p.audio_input_id) {
         ui.add_space(6.0);
         note(ui, &s, width);
     }

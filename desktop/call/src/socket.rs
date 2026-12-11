@@ -131,13 +131,9 @@ impl MediaSocket {
         let id = frame["id"].as_u64().and_then(|id| u32::try_from(id).ok());
         match (frame["op"].as_str(), id) {
             (Some("result"), Some(id)) => self.answer(id, Ok(frame["data"].clone())),
-            (Some("err"), Some(id)) => {
-                let code = frame["e"].as_str().unwrap_or("bad_request");
-                self.answer(id, Err(MediaError::new(code)));
-            }
+            (Some("err"), Some(id)) => self.answer(id, Err(MediaError::new(error_code(&frame)))),
             (Some("err"), None) => {
-                let code = frame["e"].as_str().unwrap_or("bad_request").to_owned();
-                let _ = events.send(SocketEvent::Error(code));
+                let _ = events.send(SocketEvent::Error(error_code(&frame).to_owned()));
             }
             (Some(_), _) => {
                 let _ = events.send(SocketEvent::Event(frame));
@@ -220,6 +216,16 @@ impl MediaSocket {
     }
 }
 
+/// An `err` frame's code: its `detail` when this client knows it, else `e`.
+/// The server sends `detail` beside `e: "unavailable"`, which clients before
+/// v0.17 read.
+fn error_code(frame: &Value) -> &str {
+    match frame["detail"].as_str() {
+        Some(detail @ ("room_full" | "too_many_devices")) => detail,
+        _ => frame["e"].as_str().unwrap_or("bad_request"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +256,12 @@ mod tests {
                         json!({"op": "result", "id": id, "data": {"v": 4}})
                     }
                     "slow" => continue,
+                    "full" => {
+                        json!({"op": "err", "id": id, "e": "unavailable", "detail": "room_full"})
+                    }
+                    "busy" => {
+                        json!({"op": "err", "id": id, "e": "unavailable", "detail": "queue_full"})
+                    }
                     "boom" => json!({"op": "err", "e": "gone"}),
                     _ => json!({"op": "err", "id": id, "e": "forbidden"}),
                 };
@@ -274,6 +286,10 @@ mod tests {
         }
         let refused = socket.request("w", json!({})).await;
         assert_eq!(refused, Err(MediaError::new("forbidden")));
+        let full = socket.request("full", json!({})).await;
+        assert_eq!(full, Err(MediaError::new("room_full")));
+        let unknown_detail = socket.request("busy", json!({})).await;
+        assert_eq!(unknown_detail, Err(MediaError::new("unavailable")));
         socket.notify("boom", json!({}));
         match events.recv().await.unwrap() {
             SocketEvent::Error(code) => assert_eq!(code, "gone"),

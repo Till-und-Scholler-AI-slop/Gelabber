@@ -113,12 +113,44 @@ fn settings_page(area: &'static str) -> impl FnMut(&mut Ui, &mut AppCtx) {
 fn more_themes_leads_to_the_themes_area() {
     with_config("more-themes", || {
         let (mut h, world, _client, _call) =
-            harness("/settings/darstellung", settings_page("darstellung"));
+            harness("/settings/appearance", settings_page("appearance"));
         h.run_steps(4);
         h.get_by_label("Weitere Themes").click();
         h.run_steps(4);
         assert_eq!(world.borrow().nav.location().path, "/settings/themes");
     });
+}
+
+/// The areas' German addresses until GEL-257, which mails already sent
+/// carry, forward to the English ones in place, with the query and the
+/// fragment (`?connected=google` after linking a provider).
+#[test]
+fn old_area_addresses_forward_with_what_they_carry() {
+    for (old, new) in [
+        ("profil", "profile"),
+        ("profilkarte", "profile"),
+        ("konto", "security"),
+        ("blockiert", "blocked"),
+        ("darstellung", "appearance"),
+        ("benachrichtigungen", "notifications"),
+    ] {
+        with_config(&format!("old-area-{old}"), || {
+            let (mut h, world, _client, _call) = harness(
+                &format!("/settings/{old}?connected=google#x"),
+                settings_page(old),
+            );
+            h.run_steps(4);
+            let w = world.borrow();
+            let location = w.nav.location();
+            assert_eq!(
+                location.href(),
+                format!("/settings/{new}?connected=google"),
+                "{old}"
+            );
+            assert_eq!(location.fragment, "x", "{old}");
+            assert!(!w.nav.can_go_back(), "{old} stays in the history");
+        });
+    }
 }
 
 /// While "Taste festlegen" records, the window's back and forward leave the
@@ -153,8 +185,8 @@ fn recording_a_key_claims_the_side_buttons() {
 #[test]
 fn the_call_settings_links_lead_to_the_page() {
     with_config("media-links", || {
-        let mut page = settings_page("darstellung");
-        let (mut h, world, _client, _call) = harness("/settings/darstellung", move |ui, app| {
+        let mut page = settings_page("appearance");
+        let (mut h, world, _client, _call) = harness("/settings/appearance", move |ui, app| {
             page(ui, app);
             crate::screens::voice::dialogs::show(ui, app);
         });
@@ -189,6 +221,64 @@ fn the_call_settings_links_lead_to_the_page() {
             h.ctx.memory(|m| m.focused()),
             Some(super::media::diagnostics_heading_id())
         );
+    });
+}
+
+/// GEL-233: under the filter cards Settings › Audio says when the chosen
+/// filter does not run in the call: no filter at all on a microphone that
+/// does not run at 48 kHz, and how to fix it; Standard in Strong's place
+/// after it failed, with the way to try again. Nothing of it while the
+/// chosen filter runs.
+#[test]
+fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
+    use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
+    use gelabber_call::{CallState, CallStatus, MicStatus, NoiseFilterLevels};
+    with_config("filter-mismatch", || {
+        let (mut h, _world, _client, call) = harness("/settings/audio", settings_page("audio"));
+        let filter = |used, strong| {
+            Some(NoiseFilterLevels {
+                used,
+                strong,
+                ms_per_block: 6.0,
+                max_ms: 7.0,
+            })
+        };
+        let mut state = CallState {
+            status: CallStatus::Connected,
+            channel: Some(uuid::Uuid::nil()),
+            mic: MicStatus::Live,
+            noise_filter: filter(NoiseFilterUsed::Standard, StrongFilterState::Off),
+            ..CallState::default()
+        };
+        call.set_state(state.clone());
+        h.run_steps(4);
+        let none = "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Das Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes Mikrofon oder stelle es in den Toneinstellungen des Systems auf 48 kHz.";
+        assert!(h.query_by_label(none).is_none());
+        assert!(h.query_by_label("Erneut versuchen").is_none());
+
+        state.noise_filter = filter(NoiseFilterUsed::Off, StrongFilterState::Off);
+        call.set_state(state.clone());
+        h.run_steps(4);
+        assert_eq!(
+            h.get_by_label(none).accesskit_node().role(),
+            egui::Role::Status
+        );
+        // Another microphone or rate, not another try.
+        assert!(h.query_by_label("Erneut versuchen").is_none());
+
+        super::prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
+        state.noise_filter = filter(NoiseFilterUsed::Standard, StrongFilterState::Failed);
+        call.set_state(state);
+        h.run_steps(4);
+        h.get_by_label(
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut.",
+        );
+        // Further down the page than the window reaches.
+        h.get_by_label("Erneut versuchen").scroll_to_me();
+        h.run_steps(4);
+        h.get_by_label("Erneut versuchen").click();
+        h.run_steps(4);
+        assert_eq!(call.noise_filter_retries(), 1);
     });
 }
 
@@ -229,12 +319,12 @@ fn the_language_section_follows_the_interface_language() {
         use gelabber_i18n::Locale;
         let _locale = gelabber_i18n::on_this_thread(Locale::De);
         // The navigation column beside the page, as the shell lays them out.
-        let mut page = settings_page("darstellung");
-        let (mut h, world, _client, _call) = harness("/settings/darstellung", move |ui, app| {
+        let mut page = settings_page("appearance");
+        let (mut h, world, _client, _call) = harness("/settings/appearance", move |ui, app| {
             let column = ui.max_rect();
             let (nav, rest) = column.split_left_right_at_x(column.left() + 240.0);
             ui.scope_builder(egui::UiBuilder::new().max_rect(nav), |ui| {
-                super::sidebar(ui, app, Some("darstellung"));
+                super::sidebar(ui, app, Some("appearance"));
             });
             ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| page(ui, app));
         });
@@ -280,7 +370,7 @@ fn sign_in_methods(password: bool, connected: bool) -> gelabber_client::SignInMe
 
 /// Sicherheit with these sign-in methods.
 fn security_with(methods: gelabber_client::SignInMethods) -> H {
-    let (mut h, _world, _client, _call) = harness("/settings/konto", settings_page("konto"));
+    let (mut h, _world, _client, _call) = harness("/settings/security", settings_page("security"));
     h.run_steps(2);
     super::page_state(&h.ctx).lock().security.sign_in =
         super::sign_in::SignInState::with_methods(methods);
@@ -418,7 +508,7 @@ fn disconnecting_a_provider_after_the_question() {
         )),
         _ => workspace(method, path),
     });
-    let mut h = launcher(&api, "/settings/konto");
+    let mut h = launcher(&api, "/settings/security");
     wait_for_label(&mut h, "Trennen");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Trennen")
         .click();

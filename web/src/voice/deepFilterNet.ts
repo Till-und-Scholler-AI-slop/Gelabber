@@ -133,19 +133,12 @@ export function strongRemembered(): {
 export function forgetStrongFallback(): void {
   slow = null;
 }
-const retryListeners = new Set<() => void>();
-/** Called when Strong is chosen again while it runs as Standard. */
-export function onStrongRetry(listener: () => void): () => void {
-  retryListeners.add(listener);
-  return () => retryListeners.delete(listener);
-}
-/** Strong clicked again while it ran as Standard: forget why (or end the
- * wait after a failed load) and have the captures try again. False when
- * there was nothing to retry. */
-export function retryStrongFilter(): boolean {
+/** Strong clicked again, or "Erneut versuchen", while it ran as Standard:
+ * forget why (or end the wait after a failed load). False when there was
+ * nothing to forget. */
+export function clearStrongFailure(): boolean {
   if (!slow && !strongFilter.failed()) return false;
   slow = null;
   strongFilter.clearFailure();
-  retryListeners.forEach((listener) => listener());
   return true;
 }

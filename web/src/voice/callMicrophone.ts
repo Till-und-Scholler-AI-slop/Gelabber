@@ -636,6 +636,8 @@ async function applyInputGain(): Promise<void> {
         voice.deps?.onError?.(new Error(translate(texts, "mic.gainLost")));
       return;
     }
+    // The browser's filters with gain still stand in for the chosen one.
+    insert.info.standIn = voice.activeMicGain?.info.standIn ?? null;
     voice.activeMicGain?.dispose();
     voice.activeMicGain = insert;
     voice.localStream = insert.stream;

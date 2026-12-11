@@ -246,6 +246,7 @@ A message carries up to 10 files, at most 25 MiB each and 100 MiB together. Uplo
 - The size is reserved when the upload is signed.
 - An upload that never joins a message waits up to one hour for it (ten files go up one after another on slow lines), plus 15 minutes for an unfinished transfer. Only then is it removed: bytes that never arrived go back to the quota, bytes that did stay counted.
 - So a user who abandons a large set can see "quota exceeded" for up to 75 minutes afterwards.
+- Users see the day's total under Settings → Account ("Uploaded today: 320 MB of 1 GB, resets at 01:00", in their local time; the day ends at midnight UTC). Deleting files does not give quota back. A refused upload names the limit it hit: the daily quota with its reset time, or the hourly upload count (`API_RATE_UPLOAD_PER_HOUR`) with the time it frees up.
 - Avatar and banner uploads count against the same quota. Their bytes are counted when the image is uploaded and stay counted, even if storing it fails. A user who has used up the day's quota cannot upload a new avatar or banner until the next UTC day; removing either, or setting an avatar link, still works.
 
 ## Link previews
@@ -476,7 +477,7 @@ Apply a changed value with `docker compose up -d web`. The pages are built only 
 
 ## Betrieb
 
-"Betrieb" is the operator area of the web app (`/betrieb`): beta invitations, accounts, servers, reports, feedback and usage of this instance. Only operators see it; other accounts get `404` from `/api/operator/*`, as if it did not exist. The native app has no operator pages; its user menu opens them in the browser.
+"Betrieb" is the operator area of the web app (`/operator`; the old address `/betrieb` forwards there): beta invitations, accounts, servers, reports, feedback and usage of this instance. Only operators see it; other accounts get `404` from `/api/operator/*`, as if it did not exist. The native app has no operator pages; its user menu opens them in the browser.
 
 **Operators** are named in `.env`, never in the app:
 

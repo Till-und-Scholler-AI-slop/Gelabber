@@ -56,8 +56,8 @@ export function ReportsPage() {
     return {
       open: () =>
         void navigate({
-          to: "/betrieb/$page",
-          params: { page: "server" },
+          to: "/operator/$page",
+          params: { page: "servers" },
           search: { q: report.server.name },
         }),
       dismiss: () => actions.ask(dismissRequest(report, actions.refresh)),
@@ -67,7 +67,7 @@ export function ReportsPage() {
   };
 
   return (
-    <OperatorPageFrame page="meldungen">
+    <OperatorPageFrame page="reports">
       <div className="operator-toolbar">
         <ChipGroup
           label={t("reports.filterLabel")}

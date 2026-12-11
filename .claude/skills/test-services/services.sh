@@ -7,7 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 note() { echo "$*" >&2; }
 
-if ! pg_isready -q -h 127.0.0.1 -p 5432 2>/dev/null; then
+# own-postgres.sh brings a server of its own.
+if [ -z "${SERVICES_WITHOUT_POSTGRES:-}" ] && ! pg_isready -q -h 127.0.0.1 -p 5432 2>/dev/null; then
   if command -v pg_ctlcluster >/dev/null; then
     pg_ctlcluster "$(pg_lsclusters -h | awk 'NR==1{print $1}')" main start
   else
@@ -16,8 +17,9 @@ if ! pg_isready -q -h 127.0.0.1 -p 5432 2>/dev/null; then
 fi
 
 if ! redis-cli -p 6379 ping >/dev/null 2>&1; then
-  # From /tmp, so a snapshot (dump.rdb) never lands in the repository.
-  (cd /tmp && redis-server --daemonize yes >/dev/null)
+  # Its snapshot (dump.rdb) goes to /tmp, never into the repository. Started
+  # from here, so mise finds the version mise.toml pins.
+  redis-server --daemonize yes --dir /tmp >/dev/null
 fi
 
 # The pinned MinIO image of the deployment.

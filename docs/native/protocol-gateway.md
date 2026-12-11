@@ -42,14 +42,15 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 
 | Item | Value | Ref |
 |---|---|---|
-| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The app opens `/ws?caps=vc` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
-| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1, the app with v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. To a socket of a desktop app (`User-Agent: Gelabber-Desktop/…`) opened without it, the server sends neither the message events (`e` with `c`) nor the typing (`y`) of a voice channel's topic: a v0.15 app would count them as unread without a way to read them. Its subscribe is still answered `ok`. Every other client gets them, the web client without asking. A v0.15 server does not read the query; the server stops looking at it in v0.17 | `backend/api/src/gateway/mod.rs` (`upgrade`), `backend/api/src/client_version.rs` (`knows_voice_chat`) |
+| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The web client opens `/ws?caps=limit`, the app `/ws?caps=vc,limit` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
+| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1, the app with v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. To a socket of a desktop app (`User-Agent: Gelabber-Desktop/…`) opened without it, the server sends neither the message events (`e` with `c`) nor the typing (`y`) of a voice channel's topic: a v0.15 app would count them as unread without a way to read them. Its subscribe is still answered `ok`. Every other client gets them, the web client without asking. A v0.15 server does not read the query; the server stops looking at it in v0.17. `limit` (v0.17, GEL-541): the client knows close code `4429` (§1.5), so an upgrade over the socket limit is accepted and closed instead of refused with HTTP 429 | `backend/api/src/gateway/mod.rs` (`upgrade`), `backend/api/src/client_version.rs` (`knows_voice_chat`) |
 | Method | HTTP GET upgrade | `backend/api/src/gateway/mod.rs:44-46` |
 | Auth | Cookie `gelabber_session=<raw token>` (the raw token from the login/register `Set-Cookie`) | `backend/api/src/cookies.rs:8`, `backend/api/src/auth/session.rs:282` |
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
 | `Origin` header | Optional. If **absent** the upgrade passes (non-browser clients: "future native apps"). If present it must equal `Host` (scheme default ports ignored); `null` or non-ASCII is refused. Behind TLS (`API_COOKIE_SECURE=true`) an `http://` origin is refused unless loopback. **Native client: send no `Origin`.** | `backend/api/src/gateway/mod.rs:75-117` |
 | Failure: no/expired session | HTTP 401 (`CurrentSession` extractor), no upgrade | `backend/api/src/gateway/mod.rs:48-53` |
 | Failure: desktop app too old | HTTP 426 `update_required` (v0.15, GEL-419) before anything else, for a `User-Agent: Gelabber-Desktop/{version}` older than the server's previous minor version, as on REST. The app sends its `User-Agent` on the upgrade from v0.15; older apps send none, so only their REST requests are refused | `backend/api/src/client_version.rs` |
+| Failure: socket limit | An account holds at most 16 sockets per API process (`MAX_SOCKETS_PER_ACCOUNT`). With `limit` among the `caps` the next upgrade succeeds and closes at once with `4429` (§1.5); without it HTTP 429 `rate_limited`, `Retry-After: 5`, until v0.18 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
 | Failure: origin mismatch | HTTP 403, body error `"Cross-origin WebSocket is not allowed."` | `backend/api/src/gateway/mod.rs:54-71` |
 | Max inbound text frame | 16 KiB (16384 bytes); larger → `{"op":"err","e":"bad_request"}`, socket stays | `backend/api/src/gateway/conn.rs:22,114-117` |
 
@@ -183,6 +184,15 @@ kept until the 401 that follows (handshake or REST) signs the client out, and
 the sign-in page then says why (`/login?reason=<reason>`); a socket that
 opens again forgets it, and a 401 without one shows `expired`. Older clients
 treat `4401` like any other close. REST 401s still drive the logout.
+
+A socket over the account's limit (§1.1) closes with code **`4429`** reason
+`too_many_connections` (v0.17, GEL-541), right after the upgrade and before
+any frame; it never attaches and holds no place. The client sees `open`, then
+the close, so it counts the connection as open only at the first server frame.
+After a `4429` it waits 30 s (jittered to 50–100 %) instead of the §1.4
+backoff, or tries at once when its window comes to the front, and says that
+too many windows are open. Only clients that send `limit` get it; the others
+get HTTP 429 on the upgrade until v0.18.
 
 ---
 
@@ -865,6 +875,7 @@ Every client frame carries `"id"` (u32). Rules (`ws.rs:288-337`):
 - `id` must be > 0 and strictly greater than the previous id on this socket, else `{"op":"err","id":<id>,"e":"bad_request"}`.
 - Success: `{"op":"result","id":<id>,"data":<object>}`.
 - Failure: `{"op":"err","id":<id>,"e":"<code>"}`; unsolicited/connection errors have no `id`.
+- An `err` may carry `"detail"`, a code that narrows `e` (§8.6). It is absent when there is none. Clients from v0.17 read a `detail` they know as the code and fall back to `e`; clients before v0.17 read only `e`. Example: `{"op":"err","id":1,"e":"unavailable","detail":"room_full"}`.
 - Unknown fields are rejected (`deny_unknown_fields`): the frame fails to decode → `err` (with `id` if one was readable) — `protocol.rs:61-62`, `ws.rs:128-138`.
 - Before a successful `j`, any other op → `{"op":"err","id":<id>,"e":"unauthorized"}`, and because `unauthorized` is terminal the server **closes the socket** right after (`ws.rs:113-115,330-336`). Never send anything before the `j` result.
 - `j` with `v ≠ 4` is answered before the id check: with `id > 0` → `{"op":"err","id":<id>,"e":"update_required"}`, with `id` 0/absent → `{"op":"err","e":"update_required"}`; terminal either way (`ws.rs:296-305`).
@@ -881,7 +892,7 @@ deadline `MEDIA_REQUEST_DEADLINE_MS = 10 000` → local `request_timeout`
 
 | op | Exact request | `data` of result | Server notes | Ref |
 |---|---|---|---|---|
-| `j` | `{"op":"j","id":1,"tk":"<ticket>","v":4}` | `{"c":"<chan>","u":"<user>","v":4,"generation":"<uuid>","routerRtpCapabilities":{…}}` | `v ≠ 4` → `update_required` (terminal) before the ticket is consumed; bad/used/expired ticket → `unauthorized` (terminal); second `j` → `bad_request` | `ws.rs:296-364`, `sfu/mod.rs:691-697` |
+| `j` | `{"op":"j","id":1,"tk":"<ticket>","v":4}` | `{"c":"<chan>","u":"<user>","v":4,"generation":"<uuid>","routerRtpCapabilities":{…}}` | `v ≠ 4` → `update_required` (terminal) before the ticket is consumed; bad/used/expired ticket → `unauthorized` (terminal); second `j` → `bad_request`; room at 256 peers → `unavailable` with `detail` `room_full`; user at 8 peers across all rooms → `unavailable` with `detail` `too_many_devices` | `ws.rs:296-364`, `sfu/mod.rs:691-697` |
 | `capabilities` | `{"op":"capabilities","id":2,"rtp":<RtpCapabilities>}` | `{"codecs":{"video":["video/vp8",…],"revision":3}}` | once per peer (second → `bad_request`); ≤64 codecs, ≤32 header exts; triggers consumer attach | `rpc.rs:34-53` |
 | `transport` | `{"op":"transport","id":3,"direction":"recv"}` (or `"send"`) | `{"id":"<transportId>","iceParameters":{…},"iceCandidates":[…],"dtlsParameters":{…}}` | one per direction (second → `bad_request`); recv creation triggers attach | `rpc.rs:54-100` |
 | `connect` | `{"op":"connect","id":4,"transportId":"…","dtls":<DtlsParameters>}` | `{}` | | `rpc.rs:101-117` |
@@ -907,7 +918,7 @@ Mic (`a`) and camera (`v`) are consumed automatically by every other peer; no wa
 | op | Exact JSON | Client action (web `mediasoupConnection.ts:990-1200`) |
 |---|---|---|
 | `result` | `{"op":"result","id":7,"data":{…}}` | resolve pending request |
-| `err` | `{"op":"err","id":7,"e":"forbidden"}` / `{"op":"err","e":"gone"}` | reject request; or room-level handling (§8.6) |
+| `err` | `{"op":"err","id":7,"e":"forbidden"}` / `{"op":"err","e":"gone"}` / `{"op":"err","id":1,"e":"unavailable","detail":"room_full"}` | reject request with `detail` if known, else `e`; or room-level handling (§8.6) |
 | `consumer` | `{"op":"consumer","consumerId":"…","producerId":"…","owner":"<uuid>","k":"v","epoch":"<uuid>","generation":"<uuid>"[,"parent":"…"],"kind":"video","rtpParameters":{…},"paused":false}` | validate (`kind` must be `audio` for `a`/`sa`, `video` for `v`/`s`; `sa` needs `parent`); queue until recv transport exists; `recvTransport.consume(...)`; pause locally if `paused`; then `consumerReady`; on failure `consumerFailed` |
 | `consumerClosed` | `{"op":"consumerClosed","consumerId":"…","generation":"<uuid>"}` | remove consumer (if generation matches); drop queued events for it |
 | `consumerState` | `{"op":"consumerState","consumerId":"…","generation":"<uuid>","paused":true}` | pause/resume local consumer |
@@ -927,12 +938,21 @@ Server codes (`backend/media/src/error.rs:32-43`, `ws.rs:113-115`):
 | `forbidden` | not allowed (go-live bit, replace mismatch, watch self) | no |
 | `unsupported_media_version` | | no |
 | `unsupported_codec` | | no |
-| `unavailable` | SFU worker/router unavailable, room full | no |
+| `unavailable` | SFU worker/router unavailable; on `j` also a refused seat, narrowed by `detail` | no |
 | `unauthorized` | ticket invalid, or access revoked mid-call | **yes** |
 | `negotiation_failed` | mediasoup rejected parameters | no |
 | `ice_failed` | | no |
 | `update_required` | client protocol version ≠ 4 | **yes** |
 | `gone` | SFU shutting down | **yes** |
+
+`detail` codes (`error.rs`), sent only on the `j` answer beside `e: "unavailable"`. Clients before v0.17 show `unavailable`'s text for both:
+
+| `detail` | Meaning | Web and desktop message (DE / EN) |
+|---|---|---|
+| `room_full` | the room holds 256 peers | `Dieser Sprachkanal ist voll.` / `This voice channel is full.` |
+| `too_many_devices` | the user holds 8 peers across all rooms (tabs, devices) | `Du bist auf zu vielen Geräten in Anrufen.` / `You are in calls on too many devices.` |
+
+A refused first `j` ends the call with that message, as `unavailable` does; during a seat rebuild it schedules the next attempt.
 
 Web reactions to unsolicited errors (`web/src/voice/session.ts:1149-1199`):
 

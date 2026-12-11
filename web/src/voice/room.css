@@ -1721,6 +1721,17 @@ a.voice-session-link:hover > span {
 .voice-quick-field > .voice-quick-note {
   margin-top: 0;
 }
+/* A noise filter that fell back (NoiseFilterFallback.tsx): its line, and
+   "Erneut versuchen" under it where another try may help. */
+.voice-filter-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.voice-quick-field > .voice-filter-fallback > .voice-quick-note {
+  margin-top: 0;
+}
 .voice-quick-more {
   justify-content: flex-start;
   width: 100%;

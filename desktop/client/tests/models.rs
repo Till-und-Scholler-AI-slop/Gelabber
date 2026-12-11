@@ -1026,7 +1026,7 @@ fn feedback_entries_status_and_bodies() {
         os: DeviceOs::Windows,
         app_version: "0.10.0".into(),
         locale: "en".into(),
-        page: "/settings/darstellung".into(),
+        page: "/settings/appearance".into(),
     };
     let with_image = NewFeedback {
         kind: FeedbackKind::Idea,
@@ -1039,7 +1039,7 @@ fn feedback_entries_status_and_bodies() {
         json!({"kind": "idea", "text": "Mehr Themes",
             "image": "00000000-0000-0000-0000-000000000005",
             "context": {"client": "desktop", "os": "windows", "app_version": "0.10.0",
-                "locale": "en", "page": "/settings/darstellung"}})
+                "locale": "en", "page": "/settings/appearance"}})
     );
     let without = NewFeedback {
         kind: FeedbackKind::Praise,
@@ -1057,12 +1057,12 @@ fn feedback_entries_status_and_bodies() {
 #[test]
 fn the_feedback_context_of_this_app() {
     let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-    let context = FeedbackContext::desktop("/betrieb/feedback?entry=1#x");
+    let context = FeedbackContext::desktop("/operator/feedback?entry=1#x");
     assert_eq!(context.client, FeedbackClient::Desktop);
     assert_eq!(context.os, DeviceOs::THIS_BUILD);
     assert_eq!(context.app_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(context.locale, "en");
-    assert_eq!(context.page, "/betrieb/feedback");
+    assert_eq!(context.page, "/operator/feedback");
     let expected = if cfg!(target_os = "windows") {
         "(windows)"
     } else if cfg!(target_os = "macos") {

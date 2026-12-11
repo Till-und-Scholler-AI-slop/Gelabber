@@ -44,9 +44,23 @@ describe("desktop app panel", () => {
     expect(html).toContain(`href="${WINDOWS_SETUP_URL}"`);
   });
 
-  it("names this server for the app's first start", () => {
+  it("names this server for the app's first start, ready to copy", () => {
     for (const platform of ["windows", "linux"] as const) {
-      expect(own(render(platform))).toContain(`<code>${SERVER}</code>`);
+      expect(own(render(platform))).toMatch(
+        new RegExp(
+          `<div class="desktop-app-command"><code>${SERVER}</code><button[^>]*>.*?Kopieren`,
+        ),
+      );
     }
+  });
+
+  it("lists what the app adds over the browser", () => {
+    const html = own(render("windows"));
+    for (const perk of [
+      "Push-to-Talk wirkt auch, wenn ein anderes Programm vorne ist.",
+      "Ein Video in einem eigenen Fenster",
+      "Ein Symbol im Infobereich",
+    ])
+      expect(html).toContain(perk);
   });
 });

@@ -122,6 +122,8 @@ crate::strings! {
         | "A role already has this name.";
     field_error_too_many_roles = "Ein Server hat höchstens 50 Rollen."
         | "A server has at most 50 roles.";
+    field_error_reaction_limit = "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben."
+        | "A message can have at most 20 different reactions.";
     field_error_role_ids_invalid = "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal."
         | "A role was deleted in the meantime. Check the selection and save again.";
 
@@ -141,6 +143,7 @@ crate::strings! {
     page_check_inbox = "Postfach prüfen" | "Check your inbox";
     page_no_mail = "Keine Mail erhalten? Prüfe den Spam-Ordner oder sende den Link erneut."
         | "No email? Check your spam folder or send the link again.";
+    page_resend_link = "Link erneut senden" | "Send link again";
     page_other_address = "Andere Adresse verwenden" | "Use a different address";
     page_to_sign_in = "Zur Anmeldung" | "Go to sign-in";
     page_back_to_sign_in = "Zurück zur Anmeldung" | "Back to sign-in";
@@ -171,8 +174,8 @@ crate::strings! {
     // An address that was never confirmed (GEL-40), with account mail on.
     login_oidc_account_unverified = "Zu dieser E-Mail-Adresse gibt es schon ein Konto, dessen Adresse nie bestätigt wurde. Bestätige sie, dann klappt auch die Anmeldung über den Anbieter."
         | "There’s already an account with this email address, but the address was never confirmed. Confirm it, and signing in through the provider works too.";
-    confirm_help_provider_lead = "Gib oben deine E-Mail-Adresse ein, dann schicken wir dir einen Bestätigungslink. Weißt du dein Passwort nicht mehr, setz ein neues: Das bestätigt die Adresse auch."
-        | "Enter your email address above and we’ll send you a confirmation link. If you no longer know your password, set a new one: that confirms the address too.";
+    confirm_help_provider_lead = "Wir schicken dir einen Bestätigungslink an die Adresse oben. Weißt du dein Passwort nicht mehr, setz ein neues: Das bestätigt die Adresse auch."
+        | "We’ll send a confirmation link to the address above. If you no longer know your password, set a new one: that confirms the address too.";
     confirm_help_send = "Bestätigungsmail senden" | "Send confirmation email";
     confirm_help_sent = "Falls zu dieser Adresse ein unbestätigtes Konto gehört, ist ein Link unterwegs. Er gilt 24 Stunden."
         | "If this address belongs to an unconfirmed account, a link is on its way. It’s valid for 24 hours.";
@@ -188,26 +191,32 @@ crate::strings! {
         | "Confirmation link sent to <b>{email}</b>. It is valid for 24 hours.";
     register_then_invite = "Danach geht es weiter zur Einladung."
         | "After that, you’ll continue to the invite.";
-    register_resend = "Link erneut senden" | "Send link again";
+    // The "Postfach prüfen" card asks again whether the address is confirmed.
+    register_confirmed = "Ich habe bestätigt" | "I’ve confirmed it";
+    register_not_confirmed = "Noch nicht bestätigt. Öffne den Link aus der Mail."
+        | "Not confirmed yet. Open the link in the email.";
 
     // /forgot-password
     forgot_title = "Passwort vergessen" | "Forgot password";
     forgot_lead = "Du erhältst einen Link, um ein neues Passwort festzulegen."
         | "You’ll get a link to set a new password.";
     forgot_submit = "Link schicken" | "Send link";
+    forgot_no_mail = "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen."
+        | "This instance sends no email. Ask the person who runs it to reset your password.";
     forgot_mail_sent = "Falls zu <b>{email}</b> ein Konto existiert, wurde ein Link gesendet. Er gilt eine Stunde."
         | "If an account exists for <b>{email}</b>, a link has been sent. It is valid for one hour.";
-    forgot_resend = "Erneut senden" | "Send again";
 
     // /reset-password
     reset_title = "Neues Passwort" | "New password";
-    reset_lead = "Danach bist du auf allen anderen Geräten abgemeldet."
-        | "Afterwards you’ll be signed out on all other devices.";
+    reset_lead = "Danach bist du auf allen anderen Geräten abgemeldet. Eine Anmeldung über einen Anbieter wie Google bleibt nur, wenn sie zu deiner bestätigten E-Mail-Adresse gehört."
+        | "Afterwards you are signed out on all other devices. A sign-in through a provider such as Google stays only if it belongs to your confirmed email address.";
     reset_password_label = "Neues Passwort" | "New password";
     reset_submit = "Passwort speichern" | "Save password";
     reset_submitting = "Wird gespeichert…" | "Saving…";
     reset_done = "Passwort geändert. Andere Geräte sind abgemeldet."
         | "Password changed. Other devices are signed out.";
+    reset_providers_removed = "Die Anmeldung über einen Anbieter wurde entfernt. Du kannst sie unter Einstellungen › Sicherheit neu verbinden."
+        | "Sign-in through a provider was removed. You can connect it again in Settings › Security.";
     reset_request_new = "Neuen Link anfordern" | "Request a new link";
 
     // /verify-email
@@ -236,8 +245,9 @@ crate::strings! {
 
     // Unknown paths
     not_found_title = "Seite nicht gefunden" | "Page not found";
-    not_found_body = "Diese Adresse gibt es in Gelabber nicht."
-        | "This address doesn’t exist in Gelabber.";
+    not_found_body = "Diese Adresse gibt es in Gelabber nicht. Vielleicht ist der Link alt oder vertippt."
+        | "This address doesn’t exist in Gelabber. The link may be old or mistyped.";
+    not_found_back = "Zurück" | "Go back";
     not_found_home = "Zur Startseite" | "Go to the start page";
 
     // The legal pages' links under the card (public-pages.json).
@@ -323,17 +333,17 @@ crate::strings! {
     // own wording for its button, the divider above the form, and, native
     // only, the card while the system browser has the sign-in.
     oidc_sign_in_with_google = "Über Google anmelden" | "Sign in with Google";
+    oidc_sign_up_with_google = "Über Google registrieren" | "Sign up with Google";
     oidc_or = "oder" | "or";
     oidc_waiting = "Weiter im Browser …" | "Continue in your browser …";
     // /sign-in/name: a first sign-in through a provider picks its name.
-    sign_in_name_title = "Anzeigenamen wählen" | "Choose a display name";
+    sign_in_name_title = "Name wählen" | "Choose your name";
     sign_in_name_lead = "Dein Konto ist gleich fertig. Wähle den Namen, den andere sehen."
         | "Your account is almost ready. Choose the name others will see.";
     /// Split with [`crate::pieces`]; `{provider}` and `{email}` are filled
     /// in afterwards.
     sign_in_name_signed_in_as = "Angemeldet mit {provider} als <b>{email}</b>"
         | "Signed in with {provider} as <b>{email}</b>";
-    sign_in_name_name_label = "Anzeigename" | "Display name";
     sign_in_name_submit = "Konto anlegen" | "Create account";
     sign_in_name_submitting = "Konto wird angelegt…" | "Creating account…";
     sign_in_name_expired_title = "Anmeldung abgelaufen" | "Sign-in expired";
@@ -350,6 +360,15 @@ pub fn oidc_sign_in_with(provider: &str) -> String {
     match get() {
         Locale::De => format!("Mit {provider} anmelden"),
         Locale::En => format!("Sign in with {provider}"),
+    }
+}
+
+/// `oidc.signUpWith`: the button of a provider other than Google on
+/// /register.
+pub fn oidc_sign_up_with(provider: &str) -> String {
+    match get() {
+        Locale::De => format!("Mit {provider} registrieren"),
+        Locale::En => format!("Sign up with {provider}"),
     }
 }
 

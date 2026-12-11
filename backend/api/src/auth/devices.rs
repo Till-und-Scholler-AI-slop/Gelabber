@@ -109,21 +109,23 @@ pub(super) async fn revoke(
         let body = sign_out_body(&body)?;
         confirm_owner(&state, &current, body.current_password).await?;
     }
+    let mut tx = state.db.begin().await?;
     let deleted = sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
         .bind(&hash)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
     if deleted == 0 {
         // Expired or signed out elsewhere in the meantime.
         return Err(ApiError::NotFound);
     }
-    session::disconnect(
+    session::end(
         &state,
+        tx,
         std::slice::from_ref(&hash),
         session::EndReason::SignedOut,
     )
-    .await;
+    .await?;
     info!(user_id = %current.user.id, session_id = %id, "device signed out");
     if this_one {
         return Ok(super::signed_out(&state));
@@ -140,14 +142,15 @@ pub(super) async fn revoke_others(
     Body(body): Body<SignOutBody>,
 ) -> Result<StatusCode, ApiError> {
     confirm_owner(&state, &current, body.current_password).await?;
+    let mut tx = state.db.begin().await?;
     let revoked: Vec<Vec<u8>> = sqlx::query_scalar(
         "DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2 RETURNING token_hash",
     )
     .bind(current.user.id)
     .bind(&current.hash)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
-    session::disconnect(&state, &revoked, session::EndReason::SignedOut).await;
+    session::end(&state, tx, &revoked, session::EndReason::SignedOut).await?;
     info!(user_id = %current.user.id, sessions = revoked.len(), "other devices signed out");
     Ok(StatusCode::NO_CONTENT)
 }

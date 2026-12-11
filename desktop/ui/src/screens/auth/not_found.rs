@@ -56,8 +56,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         layout::heading(ui, auth::not_found_title());
         layout::lead(ui, auth::not_found_body());
         ui.add_space(space::S6);
-        if layout::link_line(ui, auth::not_found_home()) {
-            app.nav.navigate("/");
+        // "Zurück" only with a page before this one in the app.
+        let back = app.nav.can_go_back();
+        let links: &[&str] = if back {
+            &[auth::not_found_back(), auth::not_found_home()]
+        } else {
+            &[auth::not_found_home()]
+        };
+        match layout::links_line(ui, links) {
+            Some(0) if back => {
+                app.nav.back();
+            }
+            Some(_) => app.nav.navigate("/"),
+            None => {}
         }
     });
 }

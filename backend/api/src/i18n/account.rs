@@ -53,7 +53,7 @@ pub fn export_ready(
                     "Hallo,\n\n\
                      dein Datenexport auf {instance} ist fertig. Melde dich an und lade \
                      das Archiv hier herunter:\n\n\
-                     {base}/settings/konto\n\n\
+                     {base}/settings/security\n\n\
                      Es steht bis {until} bereit und wird danach gelöscht.\n\n\
                      Hast du keinen Export angefordert? Dann melde dich an und ändere \
                      dein Passwort.\n"
@@ -68,7 +68,7 @@ pub fn export_ready(
                     "Hi,\n\n\
                      Your data export on {instance} is ready. Sign in and download the \
                      archive here:\n\n\
-                     {base}/settings/konto\n\n\
+                     {base}/settings/security\n\n\
                      It is available until {until} and is deleted afterwards.\n\n\
                      Didn't ask for an export? Then sign in and change your password.\n"
                 ),
@@ -153,7 +153,7 @@ mod tests {
         assert_eq!(en_subject, "Your Gelabber data export is ready");
         for body in [&de_body, &en_body] {
             assert!(
-                body.contains("\n\nhttps://chat.example.org/settings/konto\n\n"),
+                body.contains("\n\nhttps://chat.example.org/settings/security\n\n"),
                 "{body}"
             );
             assert!(body.contains("on chat.example.org") || body.contains("auf chat.example.org"));

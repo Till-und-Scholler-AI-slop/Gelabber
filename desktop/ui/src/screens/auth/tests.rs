@@ -102,6 +102,47 @@ fn forgot_password_waits_out_a_rate_limit() {
     assert_cooldown(&mut harness);
 }
 
+const RESET_NEEDS_OPERATOR: &str = "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.";
+
+/// The card without mail (GEL-219): the heading, who resets the password
+/// and the way back, no form that can only fail.
+fn assert_reset_needs_operator(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
+    wait_for_text(harness, RESET_NEEDS_OPERATOR);
+    assert!(harness.query_by_label("E-Mail-Adresse").is_none());
+    assert!(harness.query_by_label("Link schicken").is_none());
+    assert_eq!(
+        harness
+            .get_by_label("Zurück zur Anmeldung")
+            .accesskit_node()
+            .role(),
+        Role::Link
+    );
+}
+
+#[test]
+fn forgot_password_without_mail_says_who_resets_it() {
+    let _config = TempConfig::new("auth-forgot-no-mail");
+    let api = FakeApi::start(false, |method, at, _| {
+        (method == "GET" && at == "/auth/mail")
+            .then(|| Reply::json(serde_json::json!({"enabled": false})))
+    });
+    let mut harness = launcher(&api, "/forgot-password");
+    assert_reset_needs_operator(&mut harness);
+}
+
+/// The stand-in answers the request as a server without a mailer does:
+/// 404 `not_found`.
+#[test]
+fn forgot_password_answered_404_says_who_resets_it() {
+    let _config = TempConfig::new("auth-forgot-404");
+    let api = FakeApi::start(false, |_, _, _| None);
+    let mut harness = launcher(&api, "/forgot-password");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    click_role(&mut harness, Role::Button, "Link schicken");
+    assert_reset_needs_operator(&mut harness);
+}
+
 /// Without a wait the generic text, and the button stays.
 #[test]
 fn a_rate_limit_without_a_wait_says_so_generically() {
@@ -470,9 +511,10 @@ fn the_setup_screen_shows_no_legal_links() {
     assert!(harness.query_by_label("Rechtliches").is_none());
 }
 
-/// The column centres itself with the link row and the Google button
-/// counted in, as the web's `.auth-shell` with both: as much room above
-/// the brand as below the links, and it stays put.
+/// The column centres itself with the link row (the language switch at its
+/// end) and the Google button counted in, as the web's `.auth-shell` with
+/// both: as much room above the brand as below the switch, and it stays
+/// put.
 #[test]
 fn the_column_is_centred_with_the_legal_links() {
     let _config = TempConfig::new("auth-legal-centred");
@@ -489,17 +531,17 @@ fn the_column_is_centred_with_the_legal_links() {
             .accesskit_node()
             .bounding_box()
             .expect("placed");
-        let links = harness
-            .get_by_role_and_label(Role::Link, "Impressum")
+        let last = harness
+            .get_by_role_and_label(Role::Button, "English")
             .accesskit_node()
             .bounding_box()
             .expect("placed");
-        (brand.y0, links.y1)
+        (brand.y0, last.y1)
     };
     let (top, bottom) = place(&harness);
     assert!(
         (top - (800.0 - bottom)).abs() <= 1.0,
-        "brand at {top}, links end at {bottom}"
+        "brand at {top}, the switch ends at {bottom}"
     );
     harness.run_steps(4);
     assert_eq!(place(&harness), (top, bottom));
@@ -624,7 +666,8 @@ fn back_to_the_app(body: &str, code: &str) -> Reply {
 }
 
 /// The provider button and the divider show only once the server lists a
-/// provider, in both languages.
+/// provider, in both languages; it signs in on /login and signs up on
+/// /register.
 #[test]
 fn the_google_button_shows_when_a_provider_is_listed() {
     let _config = TempConfig::new("auth-oidc-button");
@@ -636,16 +679,27 @@ fn the_google_button_shows_when_a_provider_is_listed() {
     assert!(harness.query_by_label("oder").is_none());
 
     let api = FakeApi::start(false, |method, at, _| google(method, at));
-    for route in ["/login", "/register"] {
+    let pages = [
+        ("/login", "Über Google anmelden", "Über Google registrieren"),
+        (
+            "/register",
+            "Über Google registrieren",
+            "Über Google anmelden",
+        ),
+    ];
+    for (route, label, other) in pages {
         let mut harness = launcher(&api, route);
-        wait_for_label(&mut harness, "Über Google anmelden");
-        let button = harness.get_by_label("Über Google anmelden");
+        wait_for_label(&mut harness, label);
+        let button = harness.get_by_label(label);
         assert_eq!(button.accesskit_node().role(), Role::Button);
+        assert!(harness.query_by_label(other).is_none(), "{route}");
         assert!(api.saw("GET /auth/providers"));
     }
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
     let mut harness = launcher(&api, "/login");
     wait_for_label(&mut harness, "Sign in with Google");
+    let mut harness = launcher(&api, "/register");
+    wait_for_label(&mut harness, "Sign up with Google");
 }
 
 /// A click opens the provider's page in the browser; the card waits with
@@ -719,7 +773,7 @@ fn a_provider_sign_in_signs_in() {
         ("POST", "/auth/oidc/google/start") => {
             let start: serde_json::Value = serde_json::from_str(body).expect("body");
             assert_eq!(start["purpose"], "sign_in");
-            assert_eq!(start["redirect"], "/settings/profil");
+            assert_eq!(start["redirect"], "/settings/profile");
             assert_eq!(
                 start["desktop"]["challenge"].as_str().map(str::len),
                 Some(43)
@@ -742,7 +796,7 @@ fn a_provider_sign_in_signs_in() {
         }
         _ => google(method, at),
     });
-    let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofil");
+    let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
     browser(&harness, true);
     wait_for_label(&mut harness, "Über Google anmelden");
     click(&mut harness, "Über Google anmelden");
@@ -757,7 +811,7 @@ fn a_provider_sign_in_signs_in() {
         .location()
         .path
         .clone();
-    assert_eq!(path, "/settings/profil");
+    assert_eq!(path, "/settings/profile");
 }
 
 /// A refusal of the exchange is the form's error, in the web's words; an
@@ -780,8 +834,13 @@ fn a_refused_provider_sign_in_says_why() {
         &mut harness,
         "Zu dieser E-Mail-Adresse gibt es schon ein Konto, dessen Adresse nie bestätigt wurde.",
     );
-    // With account mail, the way to confirm it (GEL-40).
-    wait_for_text(&mut harness, "Gib oben deine E-Mail-Adresse ein");
+    // With account mail, the way to confirm it (GEL-40); a server before
+    // v0.17 names no address, so the page stays and the field stays empty
+    // (remove in v0.18).
+    wait_for_text(
+        &mut harness,
+        "Wir schicken dir einen Bestätigungslink an die Adresse oben.",
+    );
     // The button is back for another try.
     harness.get_by_label("Über Google anmelden");
 
@@ -814,20 +873,22 @@ fn a_provider_sign_in_without_an_invitation_goes_to_register() {
         )),
         _ => google(method, at),
     });
-    for (from, to) in [
+    for (from, button, to) in [
         (
-            "/login?redirect=%2Fsettings%2Fprofil",
-            "/register?oidc_error=invitation_required&redirect=/settings/profil",
+            "/login?redirect=%2Fsettings%2Fprofile",
+            "Über Google anmelden",
+            "/register?oidc_error=invitation_required&redirect=/settings/profile",
         ),
         (
             "/register?redirect=%2Finvite%2Fx",
+            "Über Google registrieren",
             "/register?oidc_error=invitation_required&redirect=/invite/x",
         ),
     ] {
         let mut harness = launcher(&api, from);
         browser(&harness, true);
-        wait_for_label(&mut harness, "Über Google anmelden");
-        click(&mut harness, "Über Google anmelden");
+        wait_for_label(&mut harness, button);
+        click(&mut harness, button);
         wait_for_text(&mut harness, "Zum Registrieren brauchst du eine Einladung.");
         let href = harness
             .state_mut()
@@ -898,17 +959,16 @@ fn a_first_provider_sign_in_picks_its_name() {
     });
     let mut harness = launcher(&api, "/register");
     browser(&harness, true);
-    wait_for_label(&mut harness, "Über Google anmelden");
-    click(&mut harness, "Über Google anmelden");
-    // The provider's name for the person is the suggestion.
-    wait_for_label(&mut harness, "Anzeigename");
+    wait_for_label(&mut harness, "Über Google registrieren");
+    click(&mut harness, "Über Google registrieren");
+    // The provider's name for the person is the suggestion, in the field
+    // "Name" with the hint of /register.
+    wait_for(&mut harness, "the name step", |h| painted(h, "Name wählen"));
     assert_eq!(
-        input(&harness, "Anzeigename")
-            .accesskit_node()
-            .value()
-            .as_deref(),
+        input(&harness, "Name").accesskit_node().value().as_deref(),
         Some("Neu Ling")
     );
+    assert!(painted(&harness, "Für andere sichtbar."));
     let path = harness
         .state_mut()
         .app()
@@ -919,7 +979,7 @@ fn a_first_provider_sign_in_picks_its_name() {
     assert_eq!(path, "/sign-in/name");
     click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for(&mut harness, "account created", |h| {
-        created.load(Ordering::SeqCst) && h.query_by_label("Anzeigename").is_none()
+        created.load(Ordering::SeqCst) && !painted(h, "Name wählen")
     });
 }
 
@@ -1204,7 +1264,10 @@ fn an_unconfirmed_address_gets_its_link_after_a_provider_refused() {
             .query_by_label_contains("Einstellungen → Sicherheit")
             .is_none()
     );
-    wait_for_text(&mut harness, "Gib oben deine E-Mail-Adresse ein");
+    wait_for_text(
+        &mut harness,
+        "Wir schicken dir einen Bestätigungslink an die Adresse oben.",
+    );
 
     // Without an address focus moves to the field and nothing is sent.
     click_role(&mut harness, Role::Button, "Bestätigungsmail senden");
@@ -1355,4 +1418,619 @@ fn a_dead_invite_offers_no_retry() {
             "{code}"
         );
     }
+}
+
+/// Before sign-in: "Deutsch · English" under the card (GEL-246).
+mod language_switch {
+    use std::sync::{Arc, Mutex};
+
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use gelabber_i18n::Locale;
+
+    use super::type_into;
+    use crate::app::testkit::{
+        FakeApi, Reply, click_role, launcher, lena, wait_for, wait_for_label,
+    };
+    use crate::platform::paths::testing::TempConfig;
+    use crate::screens::settings::prefs;
+
+    fn pressed(harness: &egui_kittest::Harness<'_, crate::Launcher>, name: &str) -> bool {
+        harness
+            .get_by_role_and_label(Role::Button, name)
+            .accesskit_node()
+            .toggled()
+            == Some(Toggled::True)
+    }
+
+    /// The page changes at once, and the next start shows it too.
+    #[test]
+    fn switches_the_sign_in_page_and_remembers_it() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("auth-language-switch");
+        let api = FakeApi::start(false, |_, _, _| None);
+        let mut harness = launcher(&api, "/login");
+        wait_for_label(&mut harness, "Sprache");
+        assert!(pressed(&harness, "Deutsch"));
+        assert!(!pressed(&harness, "English"));
+
+        click_role(&mut harness, Role::Button, "English");
+
+        wait_for_label(&mut harness, "Sign in");
+        assert_eq!(gelabber_i18n::get(), Locale::En);
+        assert!(pressed(&harness, "English"));
+        assert!(harness.query_by_label("Language").is_some());
+        // The prefs file is written off the UI thread.
+        assert!(crate::platform::paths::flush(
+            std::time::Duration::from_secs(5)
+        ));
+        assert_eq!(prefs::stored_locale(), Some(Locale::En));
+        assert!(!api.saw("PUT /me/locale"), "no account to save it with");
+    }
+
+    /// A registration after the switch creates the account in English.
+    #[test]
+    fn a_new_account_takes_the_chosen_language() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("auth-language-register");
+        let sent = Arc::new(Mutex::new(None::<serde_json::Value>));
+        let seen = sent.clone();
+        let api = FakeApi::start(false, move |method, path, body| {
+            if method == "POST" && path == "/auth/register" {
+                *seen.lock().unwrap() = serde_json::from_str(body).ok();
+                return Some(Reply::error(429, "rate_limited"));
+            }
+            None
+        });
+        let mut harness = launcher(&api, "/register");
+        wait_for_label(&mut harness, "Sprache");
+        click_role(&mut harness, Role::Button, "English");
+        wait_for_label(&mut harness, "Register");
+        type_into(&mut harness, "Name", "Lena");
+        type_into(&mut harness, "Email address", "lena@example.test");
+        type_into(&mut harness, "Password", "parity-pass-123");
+        click_role(&mut harness, Role::Button, "Register");
+        wait_for(&mut harness, "the registration", |_| {
+            sent.lock().unwrap().is_some()
+        });
+        assert_eq!(sent.lock().unwrap().as_ref().unwrap()["locale"], "en");
+    }
+
+    /// Signed in, as on an invite, it is the account's language.
+    #[test]
+    fn signed_in_it_saves_the_account_language() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("auth-language-account");
+        let user = lena();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(
+                serde_json::json!({"user": user, "csrf_token": "csrf", "operator": false}),
+            )),
+            ("GET", "/invites/k7xm2pqrstuv") => Some(Reply::json(serde_json::json!({
+                "code": "k7xm2pqrstuv",
+                "server": {"id": "s1", "name": "Spieleabend", "member_count": 3},
+                "expires_at": null,
+                "member": false,
+            }))),
+            ("PUT", "/me/locale") => {
+                let body: serde_json::Value = serde_json::from_str(body).unwrap();
+                Some(Reply::json(serde_json::json!({"locale": body["locale"]})))
+            }
+            _ => None,
+        });
+        let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+        wait_for_label(&mut harness, "Beitreten");
+        click_role(&mut harness, Role::Button, "English");
+        wait_for(&mut harness, "the save", |_| api.saw("PUT /me/locale"));
+        wait_for_label(&mut harness, "Join");
+        assert_eq!(gelabber_i18n::get(), Locale::En);
+    }
+}
+
+/// An address the app does not know (GEL-246).
+mod not_found {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+
+    use super::painted;
+    use crate::app::testkit::{FakeApi, click_role, launcher, wait_for, wait_for_label};
+    use crate::platform::paths::testing::TempConfig;
+
+    #[test]
+    fn says_why_and_goes_back_to_the_page_before() {
+        let _config = TempConfig::new("auth-not-found-back");
+        let api = FakeApi::start(false, |_, _, _| None);
+        let mut harness = launcher(&api, "/login");
+        wait_for_label(&mut harness, "Passwort");
+        harness
+            .state_mut()
+            .app()
+            .expect("the app")
+            .navigate("/gibt-es-nicht");
+        wait_for_label(&mut harness, "Zurück");
+        assert!(painted(
+            &harness,
+            "Vielleicht ist der Link alt oder vertippt."
+        ));
+        click_role(&mut harness, Role::Link, "Zurück");
+        wait_for_label(&mut harness, "Passwort");
+    }
+
+    #[test]
+    fn offers_only_the_start_page_without_a_page_before() {
+        let _config = TempConfig::new("auth-not-found-start");
+        let api = FakeApi::start(false, |_, _, _| None);
+        let mut harness = launcher(&api, "/gibt-es-nicht");
+        wait_for_label(&mut harness, "Zur Startseite");
+        assert!(harness.query_by_label("Zurück").is_none());
+        click_role(&mut harness, Role::Link, "Zur Startseite");
+        wait_for(&mut harness, "the start page", |h| {
+            h.query_by_label("Zur Startseite").is_none()
+        });
+    }
+}
+
+// ------------------------------------------------------------- GEL-243
+
+/// Where the app is now, as `path?query`.
+fn href(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) -> String {
+    harness
+        .state_mut()
+        .app()
+        .expect("app")
+        .nav()
+        .location()
+        .href()
+}
+
+/// "Link erneut senden" on the forgot-password card too, once its minute
+/// is over.
+#[test]
+fn both_resend_buttons_say_send_link_again() {
+    let _config = TempConfig::new("auth-forgot-resend");
+    let api = FakeApi::start(false, |method, at, _| {
+        (method == "POST" && at == "/auth/password-reset")
+            .then(|| Reply::status(202, serde_json::json!({})))
+    });
+    let mut harness = launcher(&api, "/forgot-password");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    click_role(&mut harness, Role::Button, "Link schicken");
+    wait_for_text(&mut harness, "Erneut senden (");
+    harness.input_mut().time = Some(100_000.0);
+    wait_for_label(&mut harness, "Link erneut senden");
+    assert_eq!(
+        harness
+            .get_by_label("Link erneut senden")
+            .accesskit_node()
+            .role(),
+        Role::Button
+    );
+}
+
+/// The exchange refuses an account whose address was never confirmed and
+/// names the provider's address: the app goes to /login, as the web's
+/// callback does, with the address in the field, and the help sends the
+/// link there at once.
+#[test]
+fn a_provider_refusal_fills_in_the_providers_address() {
+    let _config = TempConfig::new("auth-oidc-unverified-address");
+    let resent: std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let kept = resent.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/oidc/google/start") => Some(back_to_the_app(body, &"a".repeat(64))),
+        ("POST", "/auth/oidc/desktop/exchange") => Some(Reply::status(
+            409,
+            serde_json::json!({
+                "error": "oidc_account_unverified",
+                "message": "x",
+                "email": "neu+google@example.test"
+            }),
+        )),
+        ("POST", "/auth/verify-email/resend") => {
+            kept.lock().push(serde_json::from_str(body).expect("body"));
+            Some(Reply::status(202, serde_json::json!({})))
+        }
+        _ => google(method, at),
+    });
+    let mut harness = launcher(&api, "/register?redirect=%2Fsettings%2Fprofile");
+    browser(&harness, true);
+    wait_for_label(&mut harness, "Über Google registrieren");
+    click(&mut harness, "Über Google registrieren");
+    wait_for_label(&mut harness, "Bestätigungsmail senden");
+    assert_eq!(
+        href(&mut harness),
+        "/login?oidc_error=account_unverified&email=neu%2Bgoogle%40example.test&redirect=/settings/profile"
+    );
+    assert_eq!(
+        input(&harness, "E-Mail-Adresse")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("neu+google@example.test")
+    );
+    wait_for_text(
+        &mut harness,
+        "Wir schicken dir einen Bestätigungslink an die Adresse oben.",
+    );
+    click_role(&mut harness, Role::Button, "Bestätigungsmail senden");
+    wait_for_text(
+        &mut harness,
+        "Falls zu dieser Adresse ein unbestätigtes Konto gehört, ist ein Link unterwegs.",
+    );
+    assert_eq!(
+        resent.lock().as_slice(),
+        [serde_json::json!({"email": "neu+google@example.test"})]
+    );
+}
+
+/// The stand-in API for a reset that answers `providers_removed`.
+fn reset_api(providers_removed: u64) -> FakeApi {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    FakeApi::start(false, move |method, at, _| match (method, at) {
+        ("POST", "/auth/password-reset/confirm") => {
+            done.store(true, Ordering::SeqCst);
+            Some(Reply::json(serde_json::json!({
+                "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false,
+                "providers_removed": providers_removed
+            })))
+        }
+        ("GET", "/auth/session") if done.load(Ordering::SeqCst) => Some(Reply::json(
+            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
+        )),
+        ("GET", "/me") if done.load(Ordering::SeqCst) => {
+            Some(Reply::json(crate::app::testkit::lena()))
+        }
+        _ => None,
+    })
+}
+
+fn save_new_password(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
+    wait_for_label(harness, "Neues Passwort");
+    assert!(painted(
+        harness,
+        "Eine Anmeldung über einen Anbieter wie Google bleibt nur, wenn sie zu"
+    ));
+    type_into(harness, "Neues Passwort", "parity-pass-123");
+    click_role(harness, Role::Button, "Passwort speichern");
+    wait_for_text(harness, "Passwort geändert. Andere Geräte sind abgemeldet.");
+}
+
+/// A reset that removed a provider's sign-in says so and leads to
+/// Einstellungen › Sicherheit; one that removed none says nothing of it.
+#[test]
+fn a_reset_that_removed_a_provider_sign_in_says_so() {
+    let _config = TempConfig::new("auth-reset-providers");
+    let api = reset_api(1);
+    let mut harness = launcher(&api, &format!("/reset-password{LINK}"));
+    save_new_password(&mut harness);
+    wait_for_text(
+        &mut harness,
+        "Die Anmeldung über einen Anbieter wurde entfernt. Du kannst sie unter Einstellungen › Sicherheit neu verbinden.",
+    );
+    click_role(&mut harness, Role::Button, "Sicherheit");
+    wait_for(&mut harness, "Einstellungen › Sicherheit", |h| {
+        h.query_by_label("Passwort geändert. Andere Geräte sind abgemeldet. Die Anmeldung über einen Anbieter wurde entfernt. Du kannst sie unter Einstellungen › Sicherheit neu verbinden.").is_none()
+    });
+    assert_eq!(href(&mut harness), "/settings/security");
+
+    let api = reset_api(0);
+    let mut harness = launcher(&api, &format!("/reset-password{LINK}"));
+    save_new_password(&mut harness);
+    assert!(
+        harness
+            .query_by_label_contains("Die Anmeldung über einen Anbieter wurde entfernt.")
+            .is_none()
+    );
+}
+
+/// The registration's card while the address waits for its confirmation:
+/// each `POST /auth/login` body it sends, and whether the address is
+/// confirmed by now.
+fn inbox_api(
+    confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (
+    FakeApi,
+    std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
+) {
+    inbox_api_of("0.17.0", confirmed)
+}
+
+/// The session answer of a server of `version`, nobody signed in.
+fn signed_out_session(version: &str) -> Reply {
+    Reply::json(serde_json::json!({
+        "user": null, "csrf_token": "csrf", "operator": false, "server_version": version
+    }))
+}
+
+/// [`inbox_api`] of a server that names `version`.
+fn inbox_api_of(
+    version: &'static str,
+    confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (
+    FakeApi,
+    std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
+) {
+    use std::sync::atomic::Ordering;
+    let logins: std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let seen = logins.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("GET", "/auth/registration") => Some(Reply::json(serde_json::json!({"mode": "open"}))),
+        ("POST", "/auth/register") => Some(mailed()),
+        ("POST", "/auth/login") => {
+            seen.lock().push(serde_json::from_str(body).expect("body"));
+            Some(if confirmed.load(Ordering::SeqCst) {
+                Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
+                }))
+            } else {
+                Reply::error(403, "email_unverified")
+            })
+        }
+        ("GET", "/auth/session") if confirmed.load(Ordering::SeqCst) => Some(Reply::json(
+            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
+        )),
+        ("GET", "/auth/session") => Some(signed_out_session(version)),
+        ("GET", "/me") if confirmed.load(Ordering::SeqCst) => {
+            Some(Reply::json(crate::app::testkit::lena()))
+        }
+        _ => None,
+    });
+    (api, logins)
+}
+
+fn window_focus(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, on: bool) {
+    harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .focused = Some(on);
+    harness.run_steps(2);
+}
+
+/// "Postfach prüfen" asks again when the window comes back to the front,
+/// at most every 10 s, without another mail; once the address is
+/// confirmed that signs in.
+#[test]
+fn the_inbox_card_signs_in_once_the_window_is_back() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-inbox-focus");
+    let confirmed = std::sync::Arc::new(AtomicBool::new(false));
+    let (api, logins) = inbox_api(confirmed.clone());
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Ich habe bestätigt");
+    harness.input_mut().time = Some(1_000.0);
+    harness.run_steps(2);
+    assert!(
+        logins.lock().is_empty(),
+        "no check before the window leaves"
+    );
+
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    wait_for(&mut harness, "the check", |_| logins.lock().len() == 1);
+    assert_eq!(
+        logins.lock()[0],
+        serde_json::json!({
+            "email": "mira@example.test",
+            "password": "parity-pass-123",
+            "resend_confirmation": false
+        })
+    );
+    crate::app::testkit::wait_until_idle(&mut harness);
+    // Still unconfirmed: the card says nothing.
+    assert!(harness.query_by_label("Neuer Link gesendet.").is_none());
+    assert!(
+        harness
+            .query_by_label("Noch nicht bestätigt. Öffne den Link aus der Mail.")
+            .is_none()
+    );
+
+    // Back again within 10 s: no check.
+    harness.input_mut().time = Some(1_009.0);
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    crate::app::testkit::wait_until_idle(&mut harness);
+    assert_eq!(logins.lock().len(), 1);
+
+    confirmed.store(true, Ordering::SeqCst);
+    harness.input_mut().time = Some(1_010.0);
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("Ich habe bestätigt").is_none()
+    });
+    assert_eq!(logins.lock().len(), 2);
+    assert_eq!(logins.lock()[1]["resend_confirmation"], false);
+    assert_eq!(href(&mut harness), "/");
+}
+
+/// A v0.16 server ignores `resend_confirmation` and would mail a new link,
+/// voiding the last one, on every check: there the card neither checks on
+/// focus nor offers "Ich habe bestätigt", and the resend still signs in
+/// (remove in v0.18).
+#[test]
+fn the_inbox_card_of_a_v0_16_server_only_resends() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-inbox-old-server");
+    let confirmed = std::sync::Arc::new(AtomicBool::new(false));
+    let (api, logins) = inbox_api_of("0.16.0", confirmed.clone());
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    assert!(harness.query_by_label("Ich habe bestätigt").is_none());
+
+    harness.input_mut().time = Some(100_000.0);
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    crate::app::testkit::wait_until_idle(&mut harness);
+    assert!(logins.lock().is_empty(), "no check on focus");
+
+    confirmed.store(true, Ordering::SeqCst);
+    wait_for_label(&mut harness, "Link erneut senden");
+    click_role(&mut harness, Role::Button, "Link erneut senden");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("Andere Adresse verwenden").is_none()
+    });
+    assert_eq!(logins.lock().len(), 1);
+    assert_eq!(logins.lock()[0]["resend_confirmation"], true);
+    assert_eq!(href(&mut harness), "/");
+}
+
+/// "Ich habe bestätigt" asks without a mail and says when the address is
+/// not confirmed yet; "Link erneut senden" still mails a new link.
+#[test]
+fn the_inbox_card_says_when_the_address_is_not_confirmed_yet() {
+    let _config = TempConfig::new("auth-inbox-button");
+    let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (api, logins) = inbox_api(confirmed);
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Ich habe bestätigt");
+    click_role(&mut harness, Role::Button, "Ich habe bestätigt");
+    wait_for_text(
+        &mut harness,
+        "Noch nicht bestätigt. Öffne den Link aus der Mail.",
+    );
+    assert_eq!(logins.lock().len(), 1);
+    assert_eq!(logins.lock()[0]["resend_confirmation"], false);
+    assert!(harness.query_by_label("Neuer Link gesendet.").is_none());
+
+    // The minute after the registration's mail is over.
+    harness.input_mut().time = Some(100_000.0);
+    wait_for_label(&mut harness, "Link erneut senden");
+    click_role(&mut harness, Role::Button, "Link erneut senden");
+    wait_for_text(&mut harness, "Neuer Link gesendet.");
+    assert_eq!(logins.lock().len(), 2);
+    assert_eq!(logins.lock()[1]["resend_confirmation"], true);
+}
+
+/// A second provider refusal while /login already shows the first one:
+/// the navigation changes nothing, so the page itself fills the provider's
+/// address in again and offers the link, after a wrong password too.
+#[test]
+fn a_second_provider_refusal_on_login_fills_the_address_again() {
+    let _config = TempConfig::new("auth-oidc-unverified-again");
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/oidc/google/start") => Some(back_to_the_app(body, &"a".repeat(64))),
+        ("POST", "/auth/oidc/desktop/exchange") => Some(Reply::status(
+            409,
+            serde_json::json!({
+                "error": "oidc_account_unverified",
+                "message": "x",
+                "email": "neu@example.test"
+            }),
+        )),
+        ("POST", "/auth/login") => Some(Reply::error(401, "invalid_credentials")),
+        _ => google(method, at),
+    });
+    let mut harness = launcher(
+        &api,
+        "/login?oidc_error=account_unverified&email=neu%40example.test",
+    );
+    browser(&harness, true);
+    let help = "Wir schicken dir einen Bestätigungslink an die Adresse oben.";
+    wait_for_text(&mut harness, help);
+    type_into(&mut harness, "E-Mail-Adresse", "x");
+    type_into(&mut harness, "Passwort", "falsches-passwort");
+    click_role(&mut harness, Role::Button, "Anmelden");
+    wait_for_text(&mut harness, "E-Mail oder Passwort ist falsch.");
+    assert!(!painted(&harness, help));
+
+    click(&mut harness, "Über Google anmelden");
+    wait_for_text(&mut harness, help);
+    assert_eq!(
+        input(&harness, "E-Mail-Adresse")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("neu@example.test")
+    );
+}
+
+/// "Link erneut senden" while the window's own check is on its way: the
+/// check mails nothing, so the resend goes out in its place.
+#[test]
+fn a_resend_during_the_windows_check_still_mails() {
+    use std::sync::Arc;
+    let _config = TempConfig::new("auth-inbox-resend-during-check");
+    let gate = Arc::new((parking_lot::Mutex::new(false), parking_lot::Condvar::new()));
+    let held = gate.clone();
+    let logins: Arc<parking_lot::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let seen = logins.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("GET", "/auth/registration") => Some(Reply::json(serde_json::json!({"mode": "open"}))),
+        ("POST", "/auth/register") => Some(mailed()),
+        ("POST", "/auth/login") => {
+            let body: serde_json::Value = serde_json::from_str(body).expect("body");
+            let check = body["resend_confirmation"] == false;
+            seen.lock().push(body);
+            if check {
+                // The check stays on its way until the test lets it go.
+                let (open, opened) = &*held;
+                let mut open = open.lock();
+                while !*open {
+                    opened.wait(&mut open);
+                }
+            }
+            Some(Reply::error(403, "email_unverified"))
+        }
+        ("GET", "/auth/session") => Some(signed_out_session("0.17.0")),
+        _ => None,
+    });
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Ich habe bestätigt");
+    // The minute after the registration's mail is over.
+    harness.input_mut().time = Some(100_000.0);
+    wait_for_label(&mut harness, "Link erneut senden");
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    wait_for(&mut harness, "the check", |_| logins.lock().len() == 1);
+
+    // Not `click_role`: that waits for the check, which the gate holds.
+    click_role_now(&mut harness, Role::Button, "Link erneut senden");
+    wait_for_text(&mut harness, "Neuer Link gesendet.");
+    let (open, opened) = &*gate;
+    *open.lock() = true;
+    opened.notify_all();
+    assert_eq!(logins.lock().len(), 2);
+    assert_eq!(logins.lock()[1]["resend_confirmation"], true);
+}
+
+/// "Andere Adresse verwenden" starts over: the next address is checked as
+/// soon as the window is back, whenever the old one was.
+#[test]
+fn another_address_is_checked_when_the_window_is_back() {
+    let _config = TempConfig::new("auth-inbox-other-address");
+    let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (api, logins) = inbox_api(confirmed);
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Ich habe bestätigt");
+    harness.input_mut().time = Some(1_000.0);
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    wait_for(&mut harness, "the first check", |_| {
+        logins.lock().len() == 1
+    });
+    crate::app::testkit::wait_until_idle(&mut harness);
+
+    click_role(&mut harness, Role::Button, "Andere Adresse verwenden");
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Ich habe bestätigt");
+    harness.input_mut().time = Some(1_005.0);
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    wait_for(&mut harness, "the new address's check", |_| {
+        logins.lock().len() == 2
+    });
 }

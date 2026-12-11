@@ -560,6 +560,14 @@ pub(crate) fn retry_microphone(inner: &Arc<Inner>) {
     }
 }
 
+/// The same capture mode again: the core's `SetNoiseFilter` reloads Strong
+/// after it failed and starts it afresh after it was too slow.
+pub(crate) fn retry_noise_filter(inner: &Arc<Inner>) {
+    if let Some(session) = inner.media.current() {
+        spawn(inner, async move { session.restart_microphone().await });
+    }
+}
+
 pub(crate) fn dismiss_silent_mic(inner: &Arc<Inner>) {
     if let Some(session) = inner.media.current() {
         session.st.lock().silent_mic.dismiss();
@@ -866,6 +874,9 @@ struct St {
     renewed: bool,
     /// When a working seat was revoked unasked, for the bound on rebuilds.
     revocations: Vec<Instant>,
+    /// What this join learned about its way to the media server; it names
+    /// the cause when the seat cannot be built again (GEL-237).
+    path: logic::MediaPath,
 }
 
 pub(crate) struct Session {
@@ -907,8 +918,8 @@ enum Leave {
     Refused(String),
     /// The connection could not be rebuilt: offer to join again.
     Lost,
-    /// Lost, with the media error's own message.
-    LostWith(String),
+    /// The API and the media server kept disagreeing about the seat.
+    SeatConflict,
 }
 
 impl Session {
@@ -1021,6 +1032,7 @@ impl Session {
         let Some(engine) = self.engine() else { return };
         let generation = self.seats.fetch_add(1, Ordering::AcqRel) + 1;
         let _connecting = Connecting::start(self, generation);
+        self.st.lock().path.signalling = None;
         let client = inner.client().clone();
         let ticket = match client.http().media_ticket(self.channel).await {
             Ok(ticket) => ticket,
@@ -1041,6 +1053,7 @@ impl Session {
             Ok(sock) => sock,
             Err(e) => {
                 tracing::debug!("media socket: {e}");
+                self.st.lock().path.signalling = Some(logic::Signalling::Silent);
                 self.schedule_rebuild(generation);
                 return;
             }
@@ -1053,7 +1066,10 @@ impl Session {
             )
             .await;
         let joined = match joined {
-            Ok(joined) => joined,
+            Ok(joined) => {
+                self.st.lock().path.signalling = Some(logic::Signalling::Answered);
+                joined
+            }
             Err(e) => {
                 sock.close();
                 self.on_media_error(generation, e.code(), logic::MediaStage::Join);
@@ -2497,6 +2513,7 @@ impl Session {
                 let mut st = self.st.lock();
                 st.recovery.remove(direction);
                 st.attempts = 0;
+                st.path.connected = true;
                 st.recovery.is_empty()
             };
             if calm {
@@ -2602,12 +2619,16 @@ impl Session {
             return;
         }
         tracing::debug!("media error {code}");
+        if stage != logic::MediaStage::Seat {
+            self.st.lock().path.signalling =
+                logic::signalling_silent(code).then_some(logic::Signalling::Silent);
+        }
         let rebuilding = self.st.lock().attempts > 0;
         // Revoked again and again while the tickets keep coming: bounded
         // apart from `attempts`, which every connected transport resets.
         let revoked = stage == logic::MediaStage::Seat && matches!(code, "unauthorized" | "gone");
         if revoked && logic::revoked_too_often(&mut self.st.lock().revocations, Instant::now()) {
-            self.give_up(Leave::LostWith(logic::media_error_message(code).into()));
+            self.give_up(Leave::SeatConflict);
             return;
         }
         match logic::media_error_action(code, stage, rebuilding) {
@@ -2646,13 +2667,21 @@ impl Session {
         self.stop();
         inner.client().voice_leave();
         inner.drop_frames();
-        let (message, lost) = match why {
-            Leave::Refused(message) => (message, None),
-            Leave::Lost => (
-                logic::lost_call_message().to_owned(),
-                Some((self.server, self.channel)),
+        let cause = match why {
+            Leave::Refused(message) => Err(message),
+            Leave::Lost => Ok(logic::lost_cause(self.st.lock().path)),
+            Leave::SeatConflict => Ok(logic::LostCause::SeatConflict),
+        };
+        let (message, lost) = match cause {
+            Err(message) => (message, None),
+            Ok(cause) => (
+                cause.message().to_owned(),
+                Some(crate::LostCall {
+                    server: self.server,
+                    channel: self.channel,
+                    cause,
+                }),
             ),
-            Leave::LostWith(message) => (message, Some((self.server, self.channel))),
         };
         inner.write(|s| {
             *s = CallState {
@@ -4603,11 +4632,23 @@ mod tests {
         session.on_media_error(1, "unauthorized", logic::MediaStage::Seat);
         assert!(call.inner.media.current().is_none());
         let (status, lost) = call.inner.read(|s| (s.status.clone(), s.lost_call));
+        // The servers disagree: no refusal of the person (GEL-237).
         assert_eq!(
             status,
-            CallStatus::Failed("Der Sprachserver hat die Verbindung nicht zugelassen.".into())
+            CallStatus::Failed(
+                "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. \
+                 Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert."
+                    .into()
+            )
         );
-        assert_eq!(lost, Some((session.server, session.channel)));
+        assert_eq!(
+            lost,
+            Some(crate::LostCall {
+                server: session.server,
+                channel: session.channel,
+                cause: logic::LostCause::SeatConflict,
+            })
+        );
         assert!(
             call.inner.read(|s| s.push_to_talk_open),
             "no gate outside a call"

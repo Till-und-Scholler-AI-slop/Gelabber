@@ -1,3 +1,10 @@
+# Profile `default` (`cargo nextest run`), for local runs: a hung test ends
+# after 2 minutes with its name in the log, as in `ci`, instead of holding
+# the run until someone stops it (GEL-550: three tests waited 52 minutes on
+# a macOS file dialog). Media tests take longer; run them with `ci-media`.
+[profile.default]
+slow-timeout = { period = "30s", terminate-after = 4 }
+
 # Profile `ci` (`cargo nextest run --profile ci`), as CI runs the tests.
 
 # Retry and report (GEL-389): a failed test runs once more; if it then

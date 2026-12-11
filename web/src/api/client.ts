@@ -25,7 +25,8 @@ export type FieldCode =
   | "self"
   | "request_link"
   | "request_mention"
-  | "request_text_only";
+  | "request_text_only"
+  | "limit";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 

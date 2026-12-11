@@ -62,13 +62,22 @@ afterEach(() => setLocale("de", { persist: false }));
 describe("the name step of a first sign-in", () => {
   it("names the provider and the address, and suggests the provider's name", () => {
     const html = render(LENA);
-    expect(html).toContain("<h1>Anzeigenamen wählen</h1>");
+    expect(html).toContain("<h1>Name wählen</h1>");
     expect(html).toContain(
       "Angemeldet mit Google als <strong>lena@example.test</strong>",
     );
-    expect(html).toMatch(/<label[^>]*for="name"[^>]*>Anzeigename<\/label>/);
     expect(html).toMatch(/<input[^>]*id="name"[^>]*value="Lena Example"/);
     expect(html).toMatch(/<button type="submit"[^>]*>Konto anlegen<\/button>/);
+  });
+
+  it("asks for the name as registration does, with its hint (GEL-243)", () => {
+    const html = render(LENA);
+    expect(html).toMatch(/<label[^>]*for="name"[^>]*>Name<\/label>/);
+    expect(html).toContain("Für andere sichtbar.");
+    setLocale("en", { persist: false });
+    const english = render(LENA);
+    expect(english).toMatch(/<label[^>]*for="name"[^>]*>Name<\/label>/);
+    expect(english).toContain("Visible to others.");
   });
 
   it("starts with an empty name when the provider gave none", () => {
@@ -103,7 +112,7 @@ describe("the name step of a first sign-in", () => {
 
   it("offers a retry when the step could not be read", () => {
     const html = render(undefined, new ApiError("network", 0, "offline"));
-    expect(html).toContain("<h1>Anzeigenamen wählen</h1>");
+    expect(html).toContain("<h1>Name wählen</h1>");
     expect(html).not.toContain("Anmeldung abgelaufen");
     expect(html).not.toContain("<form");
   });
@@ -111,7 +120,7 @@ describe("the name step of a first sign-in", () => {
   it("speaks English too", () => {
     setLocale("en", { persist: false });
     const html = render(LENA);
-    expect(html).toContain("<h1>Choose a display name</h1>");
+    expect(html).toContain("<h1>Choose your name</h1>");
     expect(html).toContain(
       "Signed in with Google as <strong>lena@example.test</strong>",
     );

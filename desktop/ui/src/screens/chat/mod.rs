@@ -540,7 +540,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .iter()
         .map(|m| (m.id.to_string(), m.name.clone()))
         .collect();
-    let gifs = client.with_state(|s| s.gifs.as_ref().is_some_and(|g| g.enabled));
+    let gifs =
+        composer::Gifs::from_enabled(client.with_state(|s| s.gifs.as_ref().map(|g| g.enabled)));
     let unsent = client.with_state(|s| {
         s.messages(channel).map_or(0, |h| {
             h.pending.iter().filter(|p| p.failed.is_some()).count()
@@ -1147,7 +1148,7 @@ fn row_action(
         // Taken by `jump_to` before the rows' actions get here.
         RowAction::JumpTo(_) => {}
         RowAction::Content(id, content) => match content {
-            ContentAction::OpenLink(href) => crate::platform::open_url_logged(&href),
+            ContentAction::OpenLink(href) => crate::platform::open_link(ui.ctx(), &href),
             ContentAction::RevealSpoiler(n) => {
                 pane.revealed.entry(id).or_default().insert(n);
             }
@@ -1184,7 +1185,7 @@ fn row_action(
                 } else {
                     url
                 };
-                crate::platform::open_url_logged(&full);
+                crate::platform::open_link(ui.ctx(), &full);
             }
             attachments::MediaAction::Download { url, name } => {
                 attachments::download(ui.ctx(), client, &url, &name);
@@ -1493,7 +1494,7 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                 }
                 MenuChoice::Entry(MenuEntry::OpenLink) => {
                     if let Some(link) = &target.link {
-                        crate::platform::open_url_logged(link);
+                        crate::platform::open_link(&ctx, link);
                     }
                 }
                 MenuChoice::Entry(MenuEntry::Reply) => {

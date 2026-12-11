@@ -18,7 +18,9 @@ to fix a failure.
   chore); the pull request targets it and says `Fixes GEL-<n>`. One pull
   request per fix.
 - Merge only when the maintainer who owns the pull request says so, once
-  `ci-ok` is green.
+  `ci-ok` is green. The rafistack queue (`.agents/toolkit.json`) merges its
+  own pull requests into the development line once `ci-ok` is green and its
+  review gate approved them.
 
 ## Checks
 
@@ -27,11 +29,15 @@ to fix a failure.
   `npm run test:checks`, `npm run build`.
 - Backend (`backend/`): `cargo fmt --all -- --check`,
   `cargo clippy --locked --workspace --all-targets -- -D warnings`; tests
-  need Postgres, Redis and MinIO, and one Postgres server per concurrent run:
-  `eval "$(.claude/skills/test-services/services.sh)" && cd backend && cargo nextest run --locked --workspace`.
+  need Postgres, Redis and MinIO, and one Postgres server per concurrent run,
+  which `.claude/skills/test-services/own-postgres.sh` starts:
+  `.claude/skills/test-services/own-postgres.sh sh -c 'cd backend && cargo nextest run --locked --workspace'`.
 - Deploy and CI scripts: `python3 -m unittest discover -s deploy/compose/tests`
   with the PyYAML that `deploy/compose/tests/requirements.txt` pins.
 - Desktop: `desktop/README.md`.
+- Git hooks (`git config core.hooksPath .githooks`): the fast checks on
+  commit, and on push the checks `.agents/toolkit.json` lists for each
+  package the pushed commits change.
 
 ## Judgment
 

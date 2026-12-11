@@ -62,6 +62,10 @@ import {
 import { MicrophoneTest } from "../voice/MicrophoneTest.tsx";
 import { useSilentMic } from "../voice/silentMic.ts";
 import {
+  filterMismatch,
+  useAudioProcessing,
+} from "../voice/audioProcessing.ts";
+import {
   CallSoundButton,
   MicrophoneSettings,
   OutputSettings,
@@ -109,12 +113,23 @@ export function VoiceAudioToggles({
   // A microphone that sends nothing keeps a mark, also after its notice was
   // put away (silentMic.ts); the tooltip says why.
   const silent = useSilentMic((s) => s.silent) && !micOff;
+  // So does a noise filter that runs other than chosen (GEL-233); the
+  // microphone's settings say which and why.
+  const chosenFilter = useMediaSettings((s) => s.processingMode);
+  const filterFallback = useAudioProcessing(
+    (info) => filterMismatch(chosenFilter, info) !== null,
+  );
+  const marks = [
+    silent ? t("controls.micSilent") : null,
+    filterFallback ? t("controls.filterFallback") : null,
+  ].filter((mark) => mark !== null);
+  const marked = marks.length > 0;
   const muteCall = callTip("mute", micOff, pushToTalk ? pttKey : null);
   const muteTip = useTooltip(
-    silent
+    marked
       ? {
           label: muteCall.label,
-          detail: `${t("controls.micSilent")} · ${muteCall.detail}`,
+          detail: [...marks, muteCall.detail].join(" · "),
         }
       : muteCall,
   );
@@ -138,11 +153,11 @@ export function VoiceAudioToggles({
           aria-label={t("controls.mute")}
           aria-keyshortcuts={callShortcutKeys("mute")}
           onClick={() => toggleMute()}
-          aria-description={silent ? t("controls.micSilent") : undefined}
-          className={`${className}${micOff ? " is-off" : ""}${talking ? " is-talking" : ""}${idle ? " is-ptt-idle" : ""}${silent ? " has-dot" : ""}`}
+          aria-description={marked ? marks.join(". ") : undefined}
+          className={`${className}${micOff ? " is-off" : ""}${talking ? " is-talking" : ""}${idle ? " is-ptt-idle" : ""}${marked ? " has-dot" : ""}`}
         >
           {micOff ? <MicOffIcon size={17} /> : <MicIcon size={17} />}
-          {silent ? (
+          {marked ? (
             <span className="voice-control-dot" aria-hidden="true" />
           ) : null}
           {words && muted && !deafened ? (

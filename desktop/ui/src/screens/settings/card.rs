@@ -1222,7 +1222,7 @@ mod tests {
         });
         let client = gelabber_client::Client::new(&api.origin).expect("client");
         let watched = client.clone();
-        let mut harness = crate::app::testkit::launcher_with(&api, client, "/settings/profil");
+        let mut harness = crate::app::testkit::launcher_with(&api, client, "/settings/profile");
         wait_for(&mut harness, "the card", |h| {
             h.query_by_label("Bannerbild hochladen").is_some()
         });
@@ -1282,7 +1282,7 @@ mod tests {
         let _config = TempConfig::new("profilkarte-alias");
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/settings/profilkarte");
-        wait_for_path(&mut harness, "/settings/profil");
+        wait_for_path(&mut harness, "/settings/profile");
         wait_for(&mut harness, "name and card on one page", |h| {
             h.query_by_label("Name").is_some()
                 && h.query_by_label("Bannerbild hochladen").is_some()
@@ -1302,7 +1302,7 @@ mod tests {
         let (api, patches) = profile_api(serde_json::json!({
             "avatar_url": "https://cdn.example/lena.png"
         }));
-        let mut harness = launcher(&api, "/settings/profil");
+        let mut harness = launcher(&api, "/settings/profile");
         wait_for(&mut harness, "the page", |h| {
             h.query_by_label("Name").is_some()
         });
@@ -1321,7 +1321,7 @@ mod tests {
     fn name_and_card_fields_save_together() {
         let _config = TempConfig::new("profile-save-together");
         let (api, patches) = profile_api(serde_json::json!({}));
-        let mut harness = launcher(&api, "/settings/profil");
+        let mut harness = launcher(&api, "/settings/profile");
         wait_for(&mut harness, "the page", |h| {
             h.query_by_label("Name").is_some()
         });

@@ -145,6 +145,8 @@ crate::strings! {
     section_directory = "Verzeichnis" | "Directory";
     directory_hint = "Ob und wie dein Server unter Entdecken erscheint."
         | "Whether and how your server appears in Discover.";
+    directory_off = "Das Verzeichnis ist auf dieser Instanz ausgeschaltet."
+        | "The directory is switched off on this instance.";
     directory_loading = "Lade den Eintrag…" | "Loading the listing…";
     directory_load_failed = "Der Eintrag konnte nicht geladen werden."
         | "The listing couldn’t be loaded.";

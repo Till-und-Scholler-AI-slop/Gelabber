@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Color32, Context, CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Vec2, pos2};
 use gelabber_client::Client;
+use gelabber_client::network::{self, NetworkFault};
 use gelabber_i18n::app as texts;
 use parking_lot::Mutex;
 use serde::Deserialize;
@@ -44,7 +45,7 @@ pub fn latest_release_page() -> String {
     format!("{REPOSITORY}/releases/latest")
 }
 
-/// Where "Herunterladen" leads: the release page of `version` (as
+/// Where "Update herunterladen" leads: the release page of `version` (as
 /// [`newer`] reports it, without `v`).
 pub fn release_page(version: &str) -> String {
     format!(
@@ -138,19 +139,99 @@ pub fn endpoint() -> String {
         .unwrap_or_else(|| ENDPOINT.to_owned())
 }
 
+/// Why a check or a download failed: the sentence people read, and what
+/// the system said, for the Details line and the log (GEL-540). Only the
+/// constructors make one, so the sentence is always a translated one
+/// (GEL-270).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    text: String,
+    detail: Option<String>,
+}
+
+impl Problem {
+    fn new(text: &str, detail: String) -> Self {
+        Self {
+            text: text.to_owned(),
+            detail: Some(detail),
+        }
+    }
+
+    /// A request that got no answer.
+    fn network(error: &reqwest::Error) -> Self {
+        Self {
+            text: NetworkFault::of(error).text().to_owned(),
+            detail: Some(network::detail(error)),
+        }
+    }
+
+    /// An error answer of the update server to the manifest.
+    fn answered(file: &str, status: reqwest::StatusCode) -> Self {
+        Self::new(texts::update_server_error(), format!("{file}: {status}"))
+    }
+
+    /// An error answer to the download of the update.
+    fn rejected(file: &str, status: reqwest::StatusCode) -> Self {
+        Self::new(
+            texts::update_download_rejected(),
+            format!("{file}: {status}"),
+        )
+    }
+
+    /// A download over `cap` bytes.
+    fn too_large(file: &str, cap: u64) -> Self {
+        Self::new(texts::update_too_large(), format!("{file}: > {cap} bytes"))
+    }
+
+    /// A download whose signature does not hold, and why ([`verify`]).
+    fn bad_signature(why: String) -> Self {
+        Self::new(texts::update_bad_signature(), why)
+    }
+
+    /// The download could not be written to `path`.
+    fn not_stored(path: &Path, error: &std::io::Error) -> Self {
+        Self::new(
+            texts::update_not_stored(),
+            format!("{}: {error}", path.display()),
+        )
+    }
+
+    /// The thread, runtime or HTTP client of a check or download.
+    fn not_started(error: &dyn std::fmt::Display) -> Self {
+        Self::new(texts::update_not_started(), error.to_string())
+    }
+
+    /// The automatic check could not be switched in update.json.
+    fn setting_not_saved(error: String) -> Self {
+        Self::new(gelabber_i18n::settings::app_setting_failed(), error)
+    }
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.detail {
+            Some(detail) => write!(f, "{} ({detail})", self.text),
+            None => f.write_str(&self.text),
+        }
+    }
+}
+
 /// One check over HTTPS.
-pub async fn check(http: reqwest::Client) -> Result<Option<Found>, String> {
+pub async fn check(http: reqwest::Client) -> Result<Option<Found>, Problem> {
     let response = http
         .get(endpoint())
         .timeout(Duration::from_secs(60))
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Problem::network(&e))?;
     if !response.status().is_success() {
-        return Err(format!("{MANIFEST}: {}", response.status()));
+        return Err(Problem::answered(MANIFEST, response.status()));
     }
-    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-    let latest: Latest = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let bytes = response.bytes().await.map_err(|e| Problem::network(&e))?;
+    let latest: Latest = serde_json::from_slice(&bytes).map_err(|e| Problem {
+        text: texts::update_unreadable().to_owned(),
+        detail: Some(format!("{MANIFEST}: {e}")),
+    })?;
     Ok(newer(&latest, env!("CARGO_PKG_VERSION"), &target()))
 }
 
@@ -210,11 +291,17 @@ pub struct SetupView {
     /// A check got an answer or failed.
     pub checked: bool,
     pub error: Option<String>,
+    /// What the system said about the last failure, for the Details line
+    /// under [`Self::status`].
+    pub detail: Option<String>,
     /// The Windows setup: the app downloads and installs updates itself.
     pub installs: bool,
     /// The update found: what it offers and how far its install is, also
     /// after "Später".
     pub notice: Option<Notice>,
+    /// A call holds the app ([`CallLock`]): no install starts, and the
+    /// notice and the user menu's entry wait for its end.
+    pub in_call: bool,
 }
 
 impl SetupView {
@@ -244,11 +331,21 @@ impl SetupView {
         }
     }
 
-    /// An install that can start now: "Jetzt installieren" works.
+    /// An install that can start now: "Update installieren" works.
     pub fn can_install(&self) -> bool {
         self.notice
             .as_ref()
             .is_some_and(|n| n.offer == Offer::Restart && n.enabled())
+    }
+
+    /// The update found while it waits for a click, also after "Später":
+    /// the install or the release page; not pacman's, which the app does
+    /// not install, nor while an install is at work or a call holds the
+    /// app (a click then would only fail, unseen).
+    pub fn waiting(&self) -> Option<&Notice> {
+        self.notice
+            .as_ref()
+            .filter(|n| !self.in_call && n.offer.action().is_some() && n.enabled())
     }
 
     /// An install at work (downloading, then installing).
@@ -265,7 +362,7 @@ impl SetupView {
 pub enum SetupAsk {
     AutoCheck(bool),
     CheckNow,
-    /// "Jetzt installieren": download, check and install the update found.
+    /// "Update installieren": download, check and install the update found.
     Install,
 }
 
@@ -340,13 +437,13 @@ impl Install {
 
 /// The HTTP client of a download: no limit for the whole (a big installer on
 /// a slow line), but it must not stall (the Tauri app's `configure_client`).
-pub fn download_client() -> Result<reqwest::Client, String> {
+pub fn download_client() -> Result<reqwest::Client, Problem> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))
         .user_agent(concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| Problem::not_started(&e))
 }
 
 /// The file name of a download: the URL's last segment when it is a plain
@@ -380,7 +477,7 @@ pub async fn download(
     version: &str,
     dir: &Path,
     progress: impl Fn(u64, Option<u64>),
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Problem> {
     download_capped(
         http,
         url,
@@ -405,29 +502,33 @@ async fn download_capped(
     dir: &Path,
     cap: u64,
     progress: impl Fn(u64, Option<u64>),
-) -> Result<PathBuf, String> {
-    let mut response = http.get(url).send().await.map_err(|e| e.to_string())?;
+) -> Result<PathBuf, Problem> {
+    let mut response = http
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| Problem::network(&e))?;
     if !response.status().is_success() {
-        return Err(format!("{}: {}", file_name(url), response.status()));
+        return Err(Problem::rejected(&file_name(url), response.status()));
     }
-    let too_big = || texts::update_too_large(&file_name(url));
+    let too_big = || Problem::too_large(&file_name(url), cap);
     let total = response.content_length();
     if total.is_some_and(|total| total > cap) {
         return Err(too_big());
     }
     let mut bytes = Vec::with_capacity(total.unwrap_or(0) as usize);
     progress(0, total);
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+    while let Some(chunk) = response.chunk().await.map_err(|e| Problem::network(&e))? {
         if bytes.len() as u64 + chunk.len() as u64 > cap {
             return Err(too_big());
         }
         bytes.extend_from_slice(&chunk);
         progress(bytes.len() as u64, total);
     }
-    verify(&bytes, signature, pubkey, version).map_err(|e| texts::update_bad_signature(&e))?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    verify(&bytes, signature, pubkey, version).map_err(Problem::bad_signature)?;
+    std::fs::create_dir_all(dir).map_err(|e| Problem::not_stored(dir, &e))?;
     let path = dir.join(file_name(url));
-    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&path, &bytes).map_err(|e| Problem::not_stored(&path, &e))?;
     Ok(path)
 }
 
@@ -601,15 +702,25 @@ pub fn call_busy(call: &gelabber_call::Call) -> bool {
 /// What the notice's main button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offer {
-    /// "Neu starten": download, check and install (the Windows setup).
+    /// "Update installieren": download, check and install (the Windows setup).
     Restart,
-    /// "Herunterladen": the release page.
+    /// "Update herunterladen": the release page.
     Download,
     /// Only "Später": pacman updates the package.
     PackageManager,
 }
 
 impl Offer {
+    /// What the click does, by one name wherever it is offered (GEL-270);
+    /// pacman's update has none.
+    pub fn action(self) -> Option<&'static str> {
+        match self {
+            Self::Restart => Some(texts::update_install()),
+            Self::Download => Some(texts::update_download()),
+            Self::PackageManager => None,
+        }
+    }
+
     pub fn for_install(install: &Install, found: &Found) -> Self {
         match install {
             Install::Setup { .. } if found.package.is_some() => Self::Restart,
@@ -694,12 +805,16 @@ impl Notice {
 
     /// The buttons, the primary first.
     pub fn buttons(&self) -> Vec<(&'static str, Click)> {
-        let later = (texts::update_later(), Click::Later);
-        match self.offer {
-            Offer::Restart => vec![(texts::update_restart(), Click::Restart), later],
-            Offer::Download => vec![(texts::update_download(), Click::Download), later],
-            Offer::PackageManager => vec![later],
-        }
+        let click = match self.offer {
+            Offer::Restart => Click::Restart,
+            Offer::Download => Click::Download,
+            Offer::PackageManager => Click::Later,
+        };
+        let primary = self.offer.action().map(|action| (action, click));
+        primary
+            .into_iter()
+            .chain([(texts::update_later(), Click::Later)])
+            .collect()
     }
 
     /// Off while the update is at work, as the BANNER disables them.
@@ -724,10 +839,14 @@ impl Notice {
     /// composer and the call dock ([`paint_notice`]).
     pub fn paint(&self, ctx: &Context) -> Option<Click> {
         let buttons = self.buttons();
-        let labels: Vec<(&str, bool)> = buttons
+        let labels: Vec<NoticeButton> = buttons
             .iter()
             .enumerate()
-            .map(|(i, (label, click))| (*label, i == 0 && *click != Click::Later))
+            .map(|(i, (label, click))| NoticeButton {
+                label,
+                primary: i == 0 && *click != Click::Later,
+                external: *click == Click::Download,
+            })
             .collect();
         paint_notice(
             ctx,
@@ -742,10 +861,17 @@ impl Notice {
     }
 }
 
+/// A button of [`paint_notice`].
+pub struct NoticeButton<'a> {
+    pub label: &'a str,
+    pub primary: bool,
+    /// Opens the browser: the mark after the label (GEL-270).
+    pub external: bool,
+}
+
 /// The BANNER's box (14px/1.4, padding 10px 12px, gap 10px) in the theme's
 /// colours, centred at `top`: a line of `text`, an optional progress bar
-/// under it and `buttons` as (label, primary). Returns the index of the
-/// button clicked. The update notice and the version notice
+/// under it and `buttons`. Returns the index of the button clicked. The update notice and the version notice
 /// (`screens::shell::version_notice`) share it.
 pub fn paint_notice(
     ctx: &Context,
@@ -753,7 +879,7 @@ pub fn paint_notice(
     top: f32,
     text: &str,
     progress: Option<f32>,
-    buttons: &[(&str, bool)],
+    buttons: &[NoticeButton],
     enabled: bool,
 ) -> Option<usize> {
     let theme = crate::theme::Theme::of(ctx);
@@ -774,30 +900,39 @@ pub fn paint_notice(
         .constrain(false)
         .show(ctx, |ui| {
             let (pad_x, pad_y, gap, line) = (12.0, 10.0, 10.0, style.line_px());
-            let buttons: Vec<(Block, usize, bool)> = buttons
+            let buttons: Vec<(Block, usize, &NoticeButton)> = buttons
                 .iter()
                 .enumerate()
-                .map(|(i, &(label, primary))| {
-                    let (weight, ink) = if primary {
+                .map(|(i, button)| {
+                    let (weight, ink) = if button.primary {
                         (600.0, c.accent_ink)
                     } else {
                         (400.0, c.text)
                     };
-                    (
-                        Block::single(ui, label, style.weight(weight), dim(ink)),
-                        i,
-                        primary,
-                    )
+                    let block = Block::single(ui, button.label, style.weight(weight), dim(ink));
+                    (block, i, button)
                 })
                 .collect();
+            // The label, and the browser's mark after it.
+            let content_w = |block: &Block, button: &NoticeButton| {
+                let mark = if button.external {
+                    crate::widgets::external::ROOM
+                } else {
+                    0.0
+                };
+                block.width() + mark
+            };
             // padding 6px 12px; the secondary button's 1px border.
-            let button_size = |block: &Block, primary: bool| {
-                let border = if primary { 0.0 } else { 2.0 };
-                Vec2::new(block.width() + 24.0 + border, line + 12.0 + border)
+            let button_size = |block: &Block, button: &NoticeButton| {
+                let border = if button.primary { 0.0 } else { 2.0 };
+                Vec2::new(
+                    content_w(block, button) + 24.0 + border,
+                    line + 12.0 + border,
+                )
             };
             let buttons_w: f32 = buttons
                 .iter()
-                .map(|(b, _, p)| button_size(b, *p).x + gap)
+                .map(|(b, _, button)| button_size(b, button).x + gap)
                 .sum();
             // max-width: calc(100vw - 32px); the text wraps first.
             let screen = ctx.content_rect();
@@ -808,7 +943,7 @@ pub fn paint_notice(
             }
             let row_h = buttons
                 .iter()
-                .map(|(b, _, p)| button_size(b, *p).y)
+                .map(|(b, _, button)| button_size(b, button).y)
                 .fold(block.height(), f32::max);
             let size = Vec2::new(
                 block.width() + buttons_w + 2.0 * (pad_x + 1.0),
@@ -854,11 +989,11 @@ pub fn paint_notice(
                 painter.rect_filled(bar, CornerRadius::same(2), c.accent);
             }
             x += block.width();
-            for (label, click, primary) in &buttons {
+            for (label, click, look) in &buttons {
                 x += gap;
-                let size = button_size(label, *primary);
+                let size = button_size(label, look);
                 let button = Rect::from_min_size(pos2(x, middle - size.y / 2.0), size);
-                let (fill, stroke) = if *primary {
+                let (fill, stroke) = if look.primary {
                     (dim(c.accent), Stroke::NONE)
                 } else {
                     (Color32::TRANSPARENT, Stroke::new(1.0, dim(c.border_strong)))
@@ -871,14 +1006,17 @@ pub fn paint_notice(
                     StrokeKind::Inside,
                 );
                 let inner = button.center();
-                label.paint(
-                    painter,
-                    pos2(inner.x - label.width() / 2.0, inner.y - line / 2.0),
-                );
+                let left = inner.x - content_w(label, look) / 2.0;
+                label.paint(painter, pos2(left, inner.y - line / 2.0));
                 let name = label.galley.text().to_owned();
                 let response = ui.interact(button, Id::unique((key, *click)), Sense::click());
                 response
                     .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+                if look.external {
+                    let right = left + content_w(label, look);
+                    let ink = if look.primary { c.accent_ink } else { c.text };
+                    crate::widgets::external::mark(painter, &response, right, inner.y, dim(ink));
+                }
                 if response.hovered() && enabled {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -904,15 +1042,15 @@ pub struct Updater {
     last: Option<SystemTime>,
     /// When the last check failed, unless one answered since.
     failed: Option<Instant>,
-    checking: Option<Slot<Result<Option<Found>, String>>>,
+    checking: Option<Slot<Result<Option<Found>, Problem>>>,
     found: Option<Found>,
     /// "Später": no notice for this version until the next start.
     dismissed: Option<String>,
     phase: Phase,
     progress: Arc<Mutex<(u64, Option<u64>)>>,
-    downloading: Option<Slot<Result<PathBuf, String>>>,
+    downloading: Option<Slot<Result<PathBuf, Problem>>>,
     ready: Option<PathBuf>,
-    /// "Neu starten" was clicked; the next tick starts the download.
+    /// "Update installieren" was clicked; the next tick starts the download.
     requested: bool,
     lock: CallLock,
     locked: bool,
@@ -920,6 +1058,9 @@ pub struct Updater {
     key: &'static str,
     /// Why the last check failed, for the setup section.
     error: Option<String>,
+    /// What the system said about the last failed check or download, for
+    /// the Details line.
+    detail: Option<String>,
     /// `auto_check`, read once and then as the setup section switches it.
     auto: Option<bool>,
 }
@@ -949,6 +1090,7 @@ impl Updater {
             locked: false,
             key: pubkey(),
             error: None,
+            detail: None,
             auto: None,
         }
     }
@@ -967,7 +1109,7 @@ impl Updater {
         match take_ask(ctx) {
             Some(SetupAsk::AutoCheck(enabled)) => match set_auto_check(enabled) {
                 Ok(()) => self.auto = Some(enabled),
-                Err(e) => self.error = Some(e),
+                Err(e) => self.report(Problem::setting_not_saved(e)),
             },
             Some(SetupAsk::CheckNow) if self.checking.is_none() && self.at_rest() => {
                 let wake = ctx.clone();
@@ -981,7 +1123,7 @@ impl Updater {
                         .map(|f| Offer::for_install(&self.install, f))
                         == Some(Offer::Restart) =>
             {
-                // As "Neu starten" in the notice, which shows how far it is.
+                // As "Update installieren" in the notice, which shows how far it is.
                 self.requested = true;
                 self.dismissed = None;
                 ctx.request_repaint();
@@ -1003,8 +1145,10 @@ impl Updater {
                 available: self.found.as_ref().map(|f| f.version.clone()),
                 checked: self.last.is_some() || self.failed.is_some(),
                 error: self.error.clone(),
+                detail: self.detail.clone(),
                 installs: self.updates_itself(),
                 notice,
+                in_call: self.locked,
             }),
         );
     }
@@ -1044,7 +1188,7 @@ impl Updater {
     }
 
     /// Every pass of the setup screen: no app and no call there, so an
-    /// install asked for ("Jetzt installieren") runs at once; true when the
+    /// install asked for ("Update installieren") runs at once; true when the
     /// app is to end for its installer.
     pub fn tick_setup(&mut self, ctx: &Context) -> bool {
         // The way to setup left the call: its minute after does not hold.
@@ -1077,7 +1221,7 @@ impl Updater {
             && let (Some(installer), Install::Setup { dir }) = (self.ready.clone(), &self.install)
         {
             // A call that began during the download refuses, as in the Tauri
-            // app: the installer stays for the next "Neu starten".
+            // app: the installer stays for the next "Update installieren".
             if self.locked {
                 self.phase = Phase::Failed(in_call().into());
             } else {
@@ -1100,15 +1244,31 @@ impl Updater {
                 let result = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| Problem::not_started(&e))
                     .and_then(|runtime| runtime.block_on(check(download_client()?)));
                 *slot.lock() = Some(result);
                 wake();
             });
         if let Err(e) = spawned {
             self.checking = None;
-            self.error = Some(e.to_string());
+            self.report(Problem::not_started(&e));
         }
+    }
+
+    /// A failure for the setup section's line: the sentence, and what the
+    /// system said for the Details line and the log.
+    fn report(&mut self, problem: Problem) {
+        tracing::warn!("update check: {problem}");
+        self.error = Some(problem.text);
+        self.detail = problem.detail;
+    }
+
+    /// A download that failed: the notice says why, Details what the
+    /// system said.
+    fn download_failed(&mut self, problem: Problem) {
+        tracing::warn!("update: {problem}");
+        self.phase = Phase::Failed(problem.text);
+        self.detail = problem.detail;
     }
 
     /// No accepted update at work: a check may replace what was found.
@@ -1132,13 +1292,13 @@ impl Updater {
                 self.found = found;
             }
             Err(e) => {
-                tracing::info!("update check: {e}");
                 self.failed = Some(Instant::now());
-                self.error = Some(e);
+                self.report(e);
                 return;
             }
         }
         self.error = None;
+        self.detail = None;
     }
 
     /// The download on its own thread, like [`Self::start_check`], so the
@@ -1153,6 +1313,7 @@ impl Updater {
             return;
         };
         *self.progress.lock() = (0, None);
+        self.detail = None;
         self.phase = Phase::Downloading {
             downloaded: 0,
             total: None,
@@ -1183,14 +1344,14 @@ impl Updater {
                 let result = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| Problem::not_started(&e))
                     .and_then(|runtime| runtime.block_on(fetch));
                 *slot.lock() = Some(result);
                 wake();
             });
         if let Err(e) = spawned {
             self.downloading = None;
-            self.phase = Phase::Failed(e.to_string());
+            self.download_failed(Problem::not_started(&e));
         }
     }
 
@@ -1208,10 +1369,7 @@ impl Updater {
                 self.ready = Some(installer);
                 self.phase = Phase::Ready;
             }
-            Err(e) => {
-                tracing::warn!("update: {e}");
-                self.phase = Phase::Failed(e);
-            }
+            Err(e) => self.download_failed(e),
         }
     }
 
@@ -1234,7 +1392,7 @@ impl Updater {
         match notice.paint(ctx) {
             Some(Click::Later) => self.dismissed = Some(notice.version),
             Some(Click::Download) => {
-                super::open_url_logged(&release_page(&notice.version));
+                super::open_link(ctx, &release_page(&notice.version));
             }
             Some(Click::Restart) => {
                 self.requested = true;
@@ -1386,9 +1544,14 @@ mod tests {
     #[test]
     fn a_failed_check_is_tried_again_soon() {
         let mut updater = Updater::new(Install::Manual);
-        updater.checking = Some(Arc::new(Mutex::new(Some(Err("offline".into())))));
+        let offline = Problem {
+            text: "offline".into(),
+            detail: Some("refused".into()),
+        };
+        updater.checking = Some(Arc::new(Mutex::new(Some(Err(offline)))));
         updater.take_check();
         assert_eq!(updater.error.as_deref(), Some("offline"));
+        assert_eq!(updater.detail.as_deref(), Some("refused"));
         let (wall, now) = (SystemTime::now(), Instant::now());
         assert!(!updater.wants_check(wall, now));
         assert!(updater.wants_check(wall, now + RETRY_AFTER));
@@ -1456,7 +1619,12 @@ mod tests {
                 16,
                 |_, _| {},
             ));
-            assert!(result.unwrap_err().contains("zu groß"), "{url}");
+            let problem = result.unwrap_err();
+            assert_eq!(problem.text, "Das Update ist zu groß.", "{url}");
+            assert_eq!(
+                problem.detail.as_deref(),
+                Some("gelabber-setup.exe: > 16 bytes")
+            );
         }
         assert!(!dir.exists());
     }
@@ -1538,6 +1706,36 @@ mod tests {
         dir
     }
 
+    /// No server at the address: the plain sentence, and what the system
+    /// said only as the detail (GEL-540).
+    #[test]
+    fn a_download_without_a_server_says_so_plainly() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}/download/v0.9.1/setup.exe");
+        let dir = temp_dir("download-offline");
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
+        let http = download_client().unwrap();
+        let problem = client
+            .block_on(download(
+                &http,
+                &url,
+                SIG_A,
+                KEY_A,
+                "0.9.1",
+                &dir,
+                |_, _| {},
+            ))
+            .unwrap_err();
+        assert_eq!(problem.text, gelabber_i18n::shell::network_unreachable());
+        let detail = problem.detail.unwrap();
+        assert!(detail.to_lowercase().contains("refused"), "{detail}");
+        assert!(!dir.exists());
+    }
+
     #[test]
     fn a_signed_installer_is_downloaded_into_the_folder_and_a_forged_one_is_not() {
         let tampered = [INSTALLER, b"!"].concat();
@@ -1580,11 +1778,12 @@ mod tests {
             &dir,
             |_, _| {},
         ));
-        assert!(
-            forged
-                .unwrap_err()
-                .starts_with("Die Signatur des Updates stimmt nicht")
+        let forged = forged.unwrap_err();
+        assert_eq!(
+            forged.text,
+            "Die Signatur des Updates stimmt nicht. Es wird nicht installiert."
         );
+        assert!(forged.detail.is_some());
         assert!(!path.exists());
         let missing = client.block_on(download(
             &http,
@@ -1595,12 +1794,115 @@ mod tests {
             &dir,
             |_, _| {},
         ));
-        assert!(missing.unwrap_err().contains("404"));
+        // The status sits behind Details, not in the sentence (GEL-540).
+        let missing = missing.unwrap_err();
+        assert_eq!(missing.text, texts::update_download_rejected());
+        let detail = missing.detail.unwrap();
+        assert!(detail.contains("404"), "{detail}");
         assert_eq!(
             asked.lock().as_ref().unwrap().as_slice(),
             ["/download/v0.9.1/gelabber-native-windows-x64-setup.exe"; 3]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each failure is a sentence people read, without what the system
+    /// said: that sits behind Details (GEL-270).
+    #[test]
+    fn a_problem_says_its_cause_only_behind_details() {
+        let raw = "RAW-CAUSE 0x2a";
+        let io = std::io::Error::other(raw);
+        let status = reqwest::StatusCode::FORBIDDEN;
+        for problem in [
+            Problem::answered("latest-native.json", status),
+            Problem::rejected("setup-RAW-CAUSE.exe", status),
+            Problem::too_large("setup-RAW-CAUSE.exe", 16),
+            Problem::bad_signature(raw.into()),
+            Problem::not_stored(Path::new("/tmp/RAW-CAUSE"), &io),
+            Problem::not_started(&raw),
+            Problem::setting_not_saved(raw.into()),
+        ] {
+            assert!(!problem.text.contains("RAW-CAUSE"), "{problem:?}");
+            assert!(!problem.text.contains("403"), "{problem:?}");
+            assert!(problem.text.ends_with('.'), "a sentence: {problem:?}");
+            let detail = problem.detail.as_deref().unwrap_or_default();
+            assert!(
+                detail.contains("RAW-CAUSE") || detail.contains("403"),
+                "{problem:?}"
+            );
+        }
+    }
+
+    /// One answer, as raw HTTP, to the first request.
+    fn answer(response: Vec<u8>) -> std::net::SocketAddr {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(&response);
+            }
+        });
+        addr
+    }
+
+    /// A refused, forged or oversized download: the notice says why in a
+    /// sentence, the Details line what the server or the check said
+    /// (GEL-270).
+    #[test]
+    fn a_failed_download_says_why_in_plain_words() {
+        let _pending = PENDING_TESTS.lock();
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
+        let ok = |body: &[u8]| {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            [head.as_bytes(), body].concat()
+        };
+        let cases = [
+            (
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .to_vec(),
+                texts::update_download_rejected(),
+                "setup.exe: 403 Forbidden",
+            ),
+            (
+                ok(&[INSTALLER, b"!"].concat()),
+                texts::update_bad_signature(),
+                "",
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\nContent-Length: 1073741824\r\nConnection: close\r\n\r\n"
+                    .to_vec(),
+                texts::update_too_large(),
+                "setup.exe: > 536870912 bytes",
+            ),
+        ];
+        for (response, text, detail) in cases {
+            let addr = answer(response);
+            let mut updater = Updater::new(Install::Setup {
+                dir: temp_dir("failed-download"),
+            });
+            updater.key = KEY_A;
+            updater.next = Instant::now() + Duration::from_secs(3600);
+            updater.set_found(Some(Found {
+                version: "0.9.1".into(),
+                notes: None,
+                package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
+            }));
+            updater.requested = true;
+            assert!(!updater.tick(&client, Instant::now(), false));
+            assert!(!until_downloaded(&mut updater, &client));
+            assert_eq!(updater.phase, Phase::Failed(text.into()), "{text}");
+            let shown = updater.detail.clone().expect("the detail");
+            assert!(shown.contains(detail), "{shown}");
+            assert!(!text.contains(&shown), "{text}");
+            assert_eq!(updater.notice().unwrap().text(), text);
+            assert_eq!(*PENDING.lock(), None);
+        }
     }
 
     #[test]
@@ -1725,9 +2027,9 @@ mod tests {
         assert!(
             banner.contains("`Gelabber ${version} ist da. Zum Installieren startet die App neu.`")
         );
-        assert_eq!(notice.buttons()[0].0, "Neu starten");
+        assert_eq!(notice.buttons()[0].0, "Update installieren");
         assert_eq!(notice.buttons()[1].0, "Später");
-        assert!(banner.contains(r#"button("Neu starten", true)"#));
+        assert!(banner.contains(r#"button("Update installieren", true)"#));
         assert!(banner.contains(r#"button("Später", false)"#));
         assert!(notice.enabled());
         notice.phase = Phase::Downloading {
@@ -1771,7 +2073,7 @@ mod tests {
 
         let link = Notice::new("0.9.1", Offer::Download);
         assert_eq!(link.text(), "Gelabber 0.9.1 ist da.");
-        assert_eq!(link.buttons()[0].0, "Herunterladen");
+        assert_eq!(link.buttons()[0].0, "Update herunterladen");
         let pacman = Notice::new("0.9.1", Offer::PackageManager);
         assert!(pacman.text().contains("pacman (Paket gelabber-desktop)"));
         assert_eq!(pacman.buttons(), [("Später", Click::Later)]);
@@ -1793,6 +2095,7 @@ mod tests {
     #[test]
     fn a_call_hides_the_notice_and_refuses_the_install_as_the_tauri_app() {
         let _pending = PENDING_TESTS.lock();
+        let _config = crate::platform::paths::testing::TempConfig::new("update-lock");
         let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
         let dir = temp_dir("lock");
         let mut updater = Updater::new(Install::Setup { dir: dir.clone() });
@@ -1804,9 +2107,15 @@ mod tests {
         updater.next = Instant::now() + Duration::from_secs(3600);
         assert!(!updater.tick(&client, Instant::now(), false));
         assert_eq!(updater.notice().unwrap().offer, Offer::Restart);
-        // In a call: no notice, and "Neu starten" cannot have been clicked.
+        // In a call: no notice, and "Update installieren" cannot have been clicked.
         assert!(!updater.tick(&client, Instant::now(), true));
         assert_eq!(updater.notice(), None);
+        // Nor an entry in the user menu, whose click would fail unseen.
+        let ctx = egui::Context::default();
+        updater.setup(&ctx);
+        let view = setup_view(&ctx).unwrap();
+        assert!(view.in_call);
+        assert_eq!(view.waiting(), None);
         // The download was done when a call began: refused, not put off.
         updater.ready = Some(dir.join("setup.exe"));
         updater.phase = Phase::Ready;
@@ -1820,7 +2129,7 @@ mod tests {
         let notice = updater.notice().unwrap();
         assert_eq!(notice.text(), in_call());
         assert!(notice.enabled());
-        // "Neu starten" again: the loaded installer, into the same folder.
+        // "Update installieren" again: the loaded installer, into the same folder.
         updater.requested = true;
         assert!(updater.tick(&client, Instant::now(), false));
         assert_eq!(updater.phase, Phase::Installing);
@@ -1863,13 +2172,14 @@ mod tests {
             "Installiert: 0.9.0. Das ist die neueste Version."
         );
         // A failed check knows of no newer version, so it claims none (GEL-72).
+        let failed = Some(texts::update_server_error());
         assert_eq!(
-            view(false, None, true, Some("404")).line(),
-            "Installiert: 0.9.0. Letzte Suche: 404"
+            view(false, None, true, failed).line(),
+            "Installiert: 0.9.0. Letzte Suche: Der Update-Server hat mit einem Fehler geantwortet."
         );
         assert_eq!(
-            view(false, Some("0.9.1"), true, Some("404")).line(),
-            "Installiert: 0.9.0. Verfügbar: 0.9.1. Letzte Suche: 404"
+            view(false, Some("0.9.1"), true, failed).line(),
+            "Installiert: 0.9.0. Verfügbar: 0.9.1. Letzte Suche: Der Update-Server hat mit einem Fehler geantwortet."
         );
 
         let mut downloading = view(false, Some("0.9.1"), true, None);
@@ -1896,7 +2206,7 @@ mod tests {
         manual.setup(&ctx);
         let tarball = setup_view(&ctx).unwrap();
         assert!(!tarball.installs, "the tarball does not install itself");
-        // Its update links the release page; "Jetzt installieren" does nothing.
+        // Its update links the release page; "Update installieren" does nothing.
         manual.set_found(Some(Found {
             version: "0.9.1".into(),
             notes: None,
@@ -1965,7 +2275,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(download_dir("0.9.1"));
     }
 
-    /// "Jetzt installieren" on the setup screen: no app, no server's
+    /// "Update installieren" on the setup screen: no app, no server's
     /// client; the same download and check, then the app is to end.
     #[test]
     fn the_setup_screen_installs_without_an_app() {
@@ -2035,6 +2345,41 @@ mod tests {
         assert_eq!(*PENDING.lock(), None);
     }
 
+    /// "Später" puts the notice away, not the update: the setup view, which
+    /// Settings › App and the user menu read, still offers it (GEL-270).
+    #[test]
+    fn later_hides_the_notice_and_keeps_the_update() {
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("update-later");
+        let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
+        updater.lock().set_found(Some(Found {
+            version: "0.9.1".into(),
+            notes: None,
+            package: None,
+        }));
+        let u = updater.clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                let mut updater = u.lock();
+                updater.setup(ui.ctx());
+                updater.paint(ui.ctx());
+            });
+        harness.run_steps(3);
+        harness.get_by_label("Update herunterladen");
+        harness.get_by_label("Später").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Update herunterladen").is_none());
+        assert_eq!(updater.lock().notice(), None);
+        let view = setup_view(&harness.ctx).unwrap();
+        let waiting = view.waiting().expect("the update, after Später");
+        assert_eq!(
+            (waiting.version.as_str(), waiting.offer),
+            ("0.9.1", Offer::Download)
+        );
+    }
+
     #[test]
     fn the_notice_paints_and_its_buttons_answer() {
         use egui_kittest::kittest::Queryable;
@@ -2051,7 +2396,7 @@ mod tests {
                 }
             });
         harness.run_steps(3);
-        harness.get_by_label("Neu starten").click();
+        harness.get_by_label("Update installieren").click();
         harness.run_steps(2);
         harness.get_by_label("Später").click();
         harness.run_steps(2);
@@ -2063,7 +2408,7 @@ mod tests {
         };
         harness.run_steps(2);
         harness.get_by_label("Update wird geladen … 50 %");
-        harness.get_by_label("Neu starten").click();
+        harness.get_by_label("Update installieren").click();
         harness.run_steps(2);
         assert_eq!(clicks.lock().len(), 2);
     }

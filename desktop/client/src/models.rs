@@ -1585,6 +1585,16 @@ impl ExportStatus {
     }
 }
 
+/// `GET /api/me/upload-quota` (GEL-227): the bytes uploaded on this UTC
+/// day (reserved and stored, deleted files included), the daily limit
+/// (`None`: no limit) and the next UTC midnight, when it starts again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UploadQuota {
+    pub used: u64,
+    pub limit: Option<u64>,
+    pub resets_at: Timestamp,
+}
+
 /// How often the page reads a building export again (web `EXPORT_POLL_MS`).
 pub const EXPORT_POLL: std::time::Duration = std::time::Duration::from_secs(10);
 

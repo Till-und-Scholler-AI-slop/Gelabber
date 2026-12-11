@@ -70,6 +70,10 @@ pub enum ApiError {
     Banned,
     /// 429: a request window (auth / API / messages / uploads) is exhausted.
     RateLimited { retry_after: u64 },
+    /// 429 `rate_limited` with `scope: "uploads"`: the hourly upload window
+    /// is exhausted. The scope lets clients name the upload limit instead
+    /// of a generic "too many requests" (GEL-227).
+    UploadRateLimited { retry_after: u64 },
     /// 429: the caller's daily upload byte quota is full.
     QuotaExceeded,
     /// 502: an outside service the API relays (the GIF provider) failed.
@@ -100,7 +104,8 @@ pub enum ApiError {
     OidcEmailUnverified,
     /// 409: an account with the provider's address exists but was never
     /// confirmed; its owner signs in with the password and connects there.
-    OidcAccountUnverified,
+    /// `email` is the provider's address, for the client's confirmation form.
+    OidcAccountUnverified { email: String },
     /// 409: the provider account is already connected to another account,
     /// or this account already has one from that provider.
     IdentityTaken,
@@ -168,8 +173,15 @@ pub struct ErrorBody {
     pub fields: FieldErrors,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<u64>,
+    /// Which limit a `rate_limited` is about, where clients name it:
+    /// `uploads` for the hourly upload window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub servers: Option<Vec<OwnedServer>>,
+    /// The provider's address on `oidc_account_unverified`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     /// The failed request's id, on a 5xx only (set by `into_response`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -192,7 +204,7 @@ impl ApiError {
             Self::ThemeConflict => "theme_conflict",
             Self::InviteInvalid => "invite_invalid",
             Self::Banned => "banned",
-            Self::RateLimited { .. } => "rate_limited",
+            Self::RateLimited { .. } | Self::UploadRateLimited { .. } => "rate_limited",
             Self::QuotaExceeded => "quota_exceeded",
             Self::Upstream(_) => "upstream_unavailable",
             Self::UpstreamQuota { .. } => "upstream_quota",
@@ -203,7 +215,7 @@ impl ApiError {
             Self::ServerBlocked => "server_blocked",
             Self::OidcUnavailable(_) => "oidc_unavailable",
             Self::OidcEmailUnverified => "oidc_email_unverified",
-            Self::OidcAccountUnverified => "oidc_account_unverified",
+            Self::OidcAccountUnverified { .. } => "oidc_account_unverified",
             Self::IdentityTaken => "identity_taken",
             Self::PasswordRequired => "password_required",
             Self::ReauthRequired => "reauth_required",
@@ -240,7 +252,9 @@ impl ApiError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::EmailTaken | Self::ThemeConflict => StatusCode::CONFLICT,
             Self::InviteInvalid | Self::TokenInvalid => StatusCode::GONE,
-            Self::RateLimited { .. } | Self::QuotaExceeded => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimited { .. } | Self::UploadRateLimited { .. } | Self::QuotaExceeded => {
+                StatusCode::TOO_MANY_REQUESTS
+            }
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
             Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -250,7 +264,7 @@ impl ApiError {
             Self::ServerBlocked => StatusCode::FORBIDDEN,
             Self::OidcUnavailable(_) => StatusCode::BAD_GATEWAY,
             Self::OidcEmailUnverified => StatusCode::FORBIDDEN,
-            Self::OidcAccountUnverified => StatusCode::CONFLICT,
+            Self::OidcAccountUnverified { .. } => StatusCode::CONFLICT,
             Self::IdentityTaken => StatusCode::CONFLICT,
             Self::PasswordRequired => StatusCode::CONFLICT,
             Self::ReauthRequired => StatusCode::FORBIDDEN,
@@ -292,6 +306,7 @@ impl ApiError {
             Self::InviteInvalid => "This invite link has expired or been used up.",
             Self::Banned => "You are banned from this server.",
             Self::RateLimited { .. } => "Too many requests. Try again in a moment.",
+            Self::UploadRateLimited { .. } => "Upload limit reached. Try again later.",
             Self::QuotaExceeded => "Daily upload quota reached.",
             Self::Upstream(_) => "The GIF service did not answer. Try again in a moment.",
             Self::UpstreamQuota { .. } => {
@@ -306,7 +321,7 @@ impl ApiError {
                 "The sign-in provider did not answer. Try again in a moment."
             }
             Self::OidcEmailUnverified => "The provider has not verified this e-mail address.",
-            Self::OidcAccountUnverified => {
+            Self::OidcAccountUnverified { .. } => {
                 "An account with this address exists but was never confirmed. Sign in with its password and connect the provider there."
             }
             Self::IdentityTaken => "This provider account is already connected to an account.",
@@ -357,13 +372,22 @@ impl ApiError {
         };
         let retry_after = match self {
             Self::RateLimited { retry_after }
+            | Self::UploadRateLimited { retry_after }
             | Self::UpstreamQuota { retry_after }
             | Self::JoinRequestDeclined { retry_after }
             | Self::FriendRequestDeclined { retry_after } => Some(*retry_after),
             _ => None,
         };
+        let scope = match self {
+            Self::UploadRateLimited { .. } => Some("uploads"),
+            _ => None,
+        };
         let servers = match self {
             Self::OwnsServers(servers) => Some(servers.clone()),
+            _ => None,
+        };
+        let email = match self {
+            Self::OidcAccountUnverified { email } => Some(email.clone()),
             _ => None,
         };
         ErrorBody {
@@ -371,7 +395,9 @@ impl ApiError {
             message: self.message(),
             fields,
             retry_after,
+            scope,
             servers,
+            email,
             request_id: None,
         }
     }
@@ -397,9 +423,9 @@ impl IntoResponse for ApiError {
             _ => {}
         }
         let retry_after = match &self {
-            Self::RateLimited { retry_after } | Self::UpstreamQuota { retry_after } => {
-                Some(*retry_after)
-            }
+            Self::RateLimited { retry_after }
+            | Self::UploadRateLimited { retry_after }
+            | Self::UpstreamQuota { retry_after } => Some(*retry_after),
             _ => None,
         };
         let status = self.status();
@@ -458,6 +484,19 @@ mod tests {
         assert_eq!(json["error"], "rate_limited");
         assert_eq!(json["retry_after"], 12);
         assert_eq!(err.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(json.get("scope").is_none());
+    }
+
+    #[test]
+    fn upload_rate_limited_is_rate_limited_for_uploads() {
+        let err = ApiError::UploadRateLimited { retry_after: 1800 };
+        let json = serde_json::to_value(err.body()).unwrap();
+        assert_eq!(json["error"], "rate_limited");
+        assert_eq!(json["scope"], "uploads");
+        assert_eq!(json["retry_after"], 1800);
+        let response = err.into_response();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[RETRY_AFTER], "1800");
     }
 
     #[test]
@@ -480,7 +519,9 @@ mod tests {
             ApiError::ServerBlocked,
             ApiError::OidcUnavailable("discovery: timeout".into()),
             ApiError::OidcEmailUnverified,
-            ApiError::OidcAccountUnverified,
+            ApiError::OidcAccountUnverified {
+                email: "ada@example.com".into(),
+            },
             ApiError::IdentityTaken,
             ApiError::PasswordRequired,
             ApiError::ReauthRequired,

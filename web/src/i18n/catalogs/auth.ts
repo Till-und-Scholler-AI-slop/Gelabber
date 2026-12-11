@@ -170,6 +170,8 @@ export const auth = defineCatalog(
     "fieldError.request": "Die Anfrage war ungültig.",
     "fieldError.roleNameTaken": "Diesen Namen hat schon eine Rolle.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
+    "fieldError.reactionLimit":
+      "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
     "fieldError.roleIdsInvalid":
       "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.",
 
@@ -205,6 +207,7 @@ export const auth = defineCatalog(
     "page.sending": "Wird gesendet…",
     "page.newLinkSent": "Neuer Link gesendet.",
     "page.resendIn": "Erneut senden ({seconds} s)",
+    "page.resendLink": "Link erneut senden",
     "page.checkInbox": "Postfach prüfen",
     "page.noMail":
       "Keine Mail erhalten? Prüfe den Spam-Ordner oder sende den Link erneut.",
@@ -236,7 +239,7 @@ export const auth = defineCatalog(
     "login.oidcAccountUnverified":
       "Zu dieser E-Mail-Adresse gibt es schon ein Konto, dessen Adresse nie bestätigt wurde. Bestätige sie, dann klappt auch die Anmeldung über den Anbieter.",
     "confirmHelp.providerLead":
-      "Gib oben deine E-Mail-Adresse ein, dann schicken wir dir einen Bestätigungslink. Weißt du dein Passwort nicht mehr, setz ein neues: Das bestätigt die Adresse auch.",
+      "Wir schicken dir einen Bestätigungslink an die Adresse oben. Weißt du dein Passwort nicht mehr, setz ein neues: Das bestätigt die Adresse auch.",
     "confirmHelp.send": "Bestätigungsmail senden",
     "confirmHelp.sent":
       "Falls zu dieser Adresse ein unbestätigtes Konto gehört, ist ein Link unterwegs. Er gilt 24 Stunden.",
@@ -251,24 +254,31 @@ export const auth = defineCatalog(
     "register.mailSent":
       "Bestätigungslink an <b>{email}</b> gesendet. Er gilt 24 Stunden.",
     "register.thenInvite": "Danach geht es weiter zur Einladung.",
-    "register.resend": "Link erneut senden",
+    "register.confirmed": "Ich habe bestätigt",
+    "register.notConfirmed":
+      "Noch nicht bestätigt. Öffne den Link aus der Mail.",
     "register.invitationOnly": "Gelabber ist gerade nur mit Einladung offen.",
 
     // /forgot-password
     "forgot.title": "Passwort vergessen",
     "forgot.lead": "Du erhältst einen Link, um ein neues Passwort festzulegen.",
     "forgot.submit": "Link schicken",
+    "forgot.noMail":
+      "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.",
     "forgot.mailSent":
       "Falls zu <b>{email}</b> ein Konto existiert, wurde ein Link gesendet. Er gilt eine Stunde.",
-    "forgot.resend": "Erneut senden",
 
     // /reset-password
     "reset.title": "Neues Passwort",
-    "reset.lead": "Danach bist du auf allen anderen Geräten abgemeldet.",
+    "reset.lead":
+      "Danach bist du auf allen anderen Geräten abgemeldet. Eine Anmeldung über einen Anbieter wie Google bleibt nur, wenn sie zu deiner bestätigten E-Mail-Adresse gehört.",
     "reset.passwordLabel": "Neues Passwort",
     "reset.submit": "Passwort speichern",
     "reset.submitting": "Wird gespeichert…",
     "reset.done": "Passwort geändert. Andere Geräte sind abgemeldet.",
+    "reset.providersRemoved":
+      "Die Anmeldung über einen Anbieter wurde entfernt. Du kannst sie unter Einstellungen › Sicherheit neu verbinden.",
+    "reset.toSecurity": "Sicherheit öffnen",
     "reset.requestNew": "Neuen Link anfordern",
 
     // /verify-email
@@ -296,7 +306,9 @@ export const auth = defineCatalog(
 
     // Unknown paths and pages that throw
     "notFound.title": "Seite nicht gefunden",
-    "notFound.body": "Diese Adresse gibt es in Gelabber nicht.",
+    "notFound.body":
+      "Diese Adresse gibt es in Gelabber nicht. Vielleicht ist der Link alt oder vertippt.",
+    "notFound.back": "Zurück",
     "notFound.home": "Zur Startseite",
     "routeError.title": "Etwas ist schiefgelaufen",
     "routeError.body": "Diese Seite konnte nicht angezeigt werden.",
@@ -309,6 +321,8 @@ export const auth = defineCatalog(
     "oidc.signInWith": "Mit {provider} anmelden",
     // Google's own German wording for its "Sign in with Google" button.
     "oidc.signInWithGoogle": "Über Google anmelden",
+    "oidc.signUpWith": "Mit {provider} registrieren",
+    "oidc.signUpWithGoogle": "Über Google registrieren",
     "oidc.redirecting": "Weiter zu {provider}…",
     "oidc.or": "oder",
     "oidc.error.cancelled": "Anmeldung abgebrochen.",
@@ -318,11 +332,10 @@ export const auth = defineCatalog(
       "Die Anmeldung beim Anbieter hat nicht geklappt. Bitte noch einmal versuchen.",
 
     // /sign-in/name: a first sign-in through a provider picks its name
-    "signInName.title": "Anzeigenamen wählen",
+    "signInName.title": "Name wählen",
     "signInName.lead":
       "Dein Konto ist gleich fertig. Wähle den Namen, den andere sehen.",
     "signInName.signedInAs": "Angemeldet mit {provider} als <b>{email}</b>",
-    "signInName.nameLabel": "Anzeigename",
     "signInName.submit": "Konto anlegen",
     "signInName.submitting": "Konto wird angelegt…",
     "signInName.expiredTitle": "Anmeldung abgelaufen",
@@ -479,6 +492,8 @@ export const auth = defineCatalog(
     "fieldError.request": "The request was not valid.",
     "fieldError.roleNameTaken": "A role already has this name.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
+    "fieldError.reactionLimit":
+      "A message can have at most 20 different reactions.",
     "fieldError.roleIdsInvalid":
       "A role was deleted in the meantime. Check the selection and save again.",
 
@@ -507,6 +522,7 @@ export const auth = defineCatalog(
     "page.sending": "Sending…",
     "page.newLinkSent": "New link sent.",
     "page.resendIn": "Send again ({seconds} s)",
+    "page.resendLink": "Send link again",
     "page.checkInbox": "Check your inbox",
     "page.noMail": "No email? Check your spam folder or send the link again.",
     "page.otherAddress": "Use a different address",
@@ -535,7 +551,7 @@ export const auth = defineCatalog(
     "login.oidcAccountUnverified":
       "There’s already an account with this email address, but the address was never confirmed. Confirm it, and signing in through the provider works too.",
     "confirmHelp.providerLead":
-      "Enter your email address above and we’ll send you a confirmation link. If you no longer know your password, set a new one: that confirms the address too.",
+      "We’ll send a confirmation link to the address above. If you no longer know your password, set a new one: that confirms the address too.",
     "confirmHelp.send": "Send confirmation email",
     "confirmHelp.sent":
       "If this address belongs to an unconfirmed account, a link is on its way. It’s valid for 24 hours.",
@@ -549,22 +565,28 @@ export const auth = defineCatalog(
     "register.mailSent":
       "Confirmation link sent to <b>{email}</b>. It is valid for 24 hours.",
     "register.thenInvite": "After that, you’ll continue to the invite.",
-    "register.resend": "Send link again",
+    "register.confirmed": "I’ve confirmed it",
+    "register.notConfirmed": "Not confirmed yet. Open the link in the email.",
     "register.invitationOnly": "Gelabber is open by invitation only for now.",
 
     "forgot.title": "Forgot password",
     "forgot.lead": "You’ll get a link to set a new password.",
     "forgot.submit": "Send link",
+    "forgot.noMail":
+      "This instance sends no email. Ask the person who runs it to reset your password.",
     "forgot.mailSent":
       "If an account exists for <b>{email}</b>, a link has been sent. It is valid for one hour.",
-    "forgot.resend": "Send again",
 
     "reset.title": "New password",
-    "reset.lead": "Afterwards you’ll be signed out on all other devices.",
+    "reset.lead":
+      "Afterwards you are signed out on all other devices. A sign-in through a provider such as Google stays only if it belongs to your confirmed email address.",
     "reset.passwordLabel": "New password",
     "reset.submit": "Save password",
     "reset.submitting": "Saving…",
     "reset.done": "Password changed. Other devices are signed out.",
+    "reset.providersRemoved":
+      "Sign-in through a provider was removed. You can connect it again in Settings › Security.",
+    "reset.toSecurity": "Open Security",
     "reset.requestNew": "Request a new link",
 
     "verify.title": "Confirm email address",
@@ -588,7 +610,9 @@ export const auth = defineCatalog(
     "invite.askForNew": "Ask for a new link.",
 
     "notFound.title": "Page not found",
-    "notFound.body": "This address doesn’t exist in Gelabber.",
+    "notFound.body":
+      "This address doesn’t exist in Gelabber. The link may be old or mistyped.",
+    "notFound.back": "Go back",
     "notFound.home": "Go to the start page",
     "routeError.title": "Something went wrong",
     "routeError.body": "This page couldn’t be shown.",
@@ -598,6 +622,8 @@ export const auth = defineCatalog(
 
     "oidc.signInWith": "Sign in with {provider}",
     "oidc.signInWithGoogle": "Sign in with Google",
+    "oidc.signUpWith": "Sign up with {provider}",
+    "oidc.signUpWithGoogle": "Sign up with Google",
     "oidc.redirecting": "Continuing to {provider}…",
     "oidc.or": "or",
     "oidc.error.cancelled": "Sign-in cancelled.",
@@ -606,11 +632,10 @@ export const auth = defineCatalog(
     "oidc.error.failed":
       "Signing in with the provider didn’t work. Please try again.",
 
-    "signInName.title": "Choose a display name",
+    "signInName.title": "Choose your name",
     "signInName.lead":
       "Your account is almost ready. Choose the name others will see.",
     "signInName.signedInAs": "Signed in with {provider} as <b>{email}</b>",
-    "signInName.nameLabel": "Display name",
     "signInName.submit": "Create account",
     "signInName.submitting": "Creating account…",
     "signInName.expiredTitle": "Sign-in expired",

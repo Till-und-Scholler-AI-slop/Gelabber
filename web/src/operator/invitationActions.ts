@@ -41,17 +41,24 @@ export const EMPTY_INVITATION_FORM: InvitationForm = {
 };
 
 /**
- * Whether "Per E-Mail schicken" is offered: only when this instance sends
- * mail and an address is entered.
+ * How "Per E-Mail schicken" shows: `off`, with a note, on an instance that
+ * sends no mail (GEL-219); `offered` once an address is entered on one
+ * that does; else, and while `mail` is unknown, `hidden`.
  */
-export function canSendMail(form: InvitationForm, mail: boolean): boolean {
-  return mail && form.email.trim().length > 0;
+export type MailOffer = "off" | "hidden" | "offered";
+
+export function mailOffer(
+  form: InvitationForm,
+  mail: boolean | undefined,
+): MailOffer {
+  if (mail === false) return "off";
+  return mail && form.email.trim() ? "offered" : "hidden";
 }
 
 /** What `POST /api/operator/invitations` gets from the form. */
 export function invitationInput(
   form: InvitationForm,
-  mail: boolean,
+  mail: boolean | undefined,
 ): CreateInvitationInput {
   const email = form.email.trim();
   const note = form.note.trim();
@@ -59,7 +66,9 @@ export function invitationInput(
     ...(email ? { email } : {}),
     ...(note ? { note } : {}),
     expires_in_days: EXPIRY_DAYS[form.expiry],
-    ...(form.sendMail && canSendMail(form, mail) ? { send_mail: true } : {}),
+    ...(form.sendMail && mailOffer(form, mail) === "offered"
+      ? { send_mail: true }
+      : {}),
   };
 }
 

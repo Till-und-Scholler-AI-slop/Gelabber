@@ -249,7 +249,7 @@ function useCurrentSection(
 function Settings({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const { data: directory } = useDirectoryStatus();
-  const sections = serverSettingsSections(server, directory?.enabled ?? false);
+  const sections = serverSettingsSections(server, directory?.enabled);
   const shows = (id: SectionId) => sections.includes(id);
   const scroller = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
@@ -304,11 +304,16 @@ function Settings({ server }: { server: ServerDetail }) {
           {shows("allgemein") ? <NameSection server={server} /> : null}
           {shows("rollen") ? <RolesSection server={server} /> : null}
           {shows("einladungen") ? <InvitesSection server={server} /> : null}
-          {shows("verzeichnis") ? (
-            <DirectorySection
-              server={server}
-              languages={directory?.languages ?? []}
-            />
+          {shows("verzeichnis") && directory ? (
+            directory.enabled ? (
+              <DirectorySection
+                server={server}
+                languages={directory.languages}
+              />
+            ) : (
+              // Switched off by the operator: only a note (GEL-219).
+              <Section id="verzeichnis" hint={t("directory.off")} />
+            )
           ) : null}
           <MembersSection
             server={server}
@@ -333,7 +338,7 @@ function Section({
   title?: string;
   hint?: string;
   className?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const t = useT(serverSettings);
   return (

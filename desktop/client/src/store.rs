@@ -63,6 +63,8 @@ pub struct PendingMessage {
     pub files: Vec<OutgoingFile>,
     pub created_at: Timestamp,
     pub failed: Option<ApiError>,
+    /// When `failed` came back: a limit's wait counts from then.
+    pub failed_at: Timestamp,
     /// Where the send is, or where it stopped.
     pub stage: SendStage,
     /// The bind's answer did not come back (`status: "uncertain"`): the
@@ -86,6 +88,7 @@ impl PendingMessage {
             files: Vec::new(),
             created_at,
             failed: None,
+            failed_at: created_at,
             stage: SendStage::Bind,
             uncertain: false,
             uploaded: Vec::new(),
@@ -147,7 +150,7 @@ pub fn send_uncertain(stage: SendStage, error: &ApiError) -> bool {
                 false
             }
             ApiError::Api { status, .. } => *status == 0 || *status == 408 || *status >= 500,
-            ApiError::Transport(_) | ApiError::Decode(_) => true,
+            ApiError::Transport { .. } | ApiError::Decode(_) => true,
         }
 }
 
@@ -622,8 +625,9 @@ pub struct State {
     pub watches: HashMap<Uuid, HashMap<Uuid, HashMap<Uuid, Vec<Uuid>>>>,
     pub voice_self: VoiceSelf,
     pub gateway: GatewayStatus,
-    /// Why the gateway's upgrade is turned down (`HTTP 403`, `TLS: …`)
-    /// while it retries only slowly; `None` once it opens.
+    /// Why the gateway's upgrade is turned down (`HTTP 403`, `TLS: …`,
+    /// `too_many_connections`) while it retries only slowly; `None` once
+    /// it opens.
     pub gateway_refused: Option<String>,
     pub view: View,
     pub ops: HashMap<String, OpState>,
@@ -661,6 +665,9 @@ pub struct State {
     pub devices: Option<Vec<DeviceSession>>,
     /// The account's data export (`load_export`); `None` until read.
     pub export: Option<ExportStatus>,
+    /// Today's uploads against the daily limit (`load_upload_quota`);
+    /// `None` until read.
+    pub upload_quota: Option<UploadQuota>,
     /// The servers a refused deletion named (`409 owns_servers`).
     pub owned_servers: Option<Vec<OwnedServer>>,
     /// The account was deleted from here ("Dein Konto wurde gelöscht." on
@@ -2243,13 +2250,14 @@ mod tests {
             fields,
             retry_after: None,
             request_id: None,
+            scope: None,
         }
     }
 
     #[test]
     fn a_lost_bind_answer_leaves_the_send_uncertain() {
         let none = serde_json::Value::Null;
-        let lost = ApiError::Transport("connection reset".into());
+        let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
         assert!(send_uncertain(SendStage::Bind, &lost));
         assert!(send_uncertain(
             SendStage::Bind,

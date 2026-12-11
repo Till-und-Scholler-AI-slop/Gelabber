@@ -122,7 +122,12 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::
             false
         }
         None => {
-            return crate::rules::send_failure(pending.stage, error, pending.gif.is_some());
+            return crate::rules::send_failure(
+                pending.stage,
+                error,
+                pending.gif.is_some(),
+                pending.failed_at,
+            );
         }
     };
     crate::rules::SendFailure { text: line, retry }
@@ -2085,6 +2090,7 @@ mod tests {
             fields: serde_json::json!({"gif": "invalid"}),
             retry_after: None,
             request_id: None,
+            scope: None,
         });
         let failure = failure_line(&p);
         assert!(!failure.retry, "the same GIF is refused again");
@@ -2100,12 +2106,43 @@ mod tests {
         );
     }
 
+    /// The upload limit's time counts from when the refusal came back, so
+    /// the row says the same time on every frame (GEL-227).
+    #[test]
+    fn an_upload_limit_names_the_time_from_the_refusal() {
+        use gelabber_client::store::SendStage;
+        let mut p =
+            gelabber_client::PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
+        p.stage = SendStage::Presign;
+        p.failed = Some(gelabber_client::ApiError::Api {
+            status: 429,
+            code: "rate_limited".into(),
+            message: String::new(),
+            fields: serde_json::Value::Null,
+            retry_after: Some(1800.0),
+            request_id: None,
+            scope: Some(gelabber_client::LimitScope::Uploads),
+        });
+        p.failed_at = "2026-12-10T08:00:00Z".parse().unwrap();
+        let failure = failure_line(&p);
+        let time =
+            crate::screens::chat::time::format_clock("2026-12-10T08:30:00Z".parse().unwrap());
+        assert_eq!(
+            failure.text,
+            format!("Upload-Limit erreicht. Versuch es um {time} noch mal.")
+        );
+        assert!(failure.retry);
+    }
+
     #[test]
     fn a_lost_answer_reads_as_unknown() {
         use gelabber_client::store::SendStage;
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), "Hallo".into(), chrono::Utc::now());
-        p.failed = Some(gelabber_client::ApiError::Transport("reset".into()));
+        p.failed = Some(gelabber_client::ApiError::network(
+            gelabber_client::NetworkFault::Interrupted,
+            "reset",
+        ));
         p.uncertain = true;
         let failure = failure_line(&p);
         assert!(!failure.retry, "a lost answer is not sent again");
@@ -2137,6 +2174,7 @@ mod tests {
             fields: serde_json::json!({"attachment_ids.0": "mismatch"}),
             retry_after: None,
             request_id: None,
+            scope: None,
         });
         let failure = failure_line(&p);
         assert!(!failure.retry, "the same file is refused again");
@@ -2153,7 +2191,10 @@ mod tests {
             )
         );
         p.stage = SendStage::Upload;
-        p.failed = Some(gelabber_client::ApiError::Transport("timeout".into()));
+        p.failed = Some(gelabber_client::ApiError::network(
+            gelabber_client::NetworkFault::Interrupted,
+            "timeout",
+        ));
         let failure = failure_line(&p);
         assert_eq!(failure.text, "Dateiübertragung fehlgeschlagen.");
         assert!(failure.retry);

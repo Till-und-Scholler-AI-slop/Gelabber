@@ -1,6 +1,7 @@
 // Themes: the gallery and editor (Einstellungen → Themes), the theme sync's
-// messages, the contrast check and the small preview of the app. The
-// presets' names ("Gelabber Dunkel") are names and stay as they are.
+// messages, the contrast check and the small preview of the app. The two
+// Gelabber presets are named here (`preset.<id>`); the other presets' names
+// (Nord, Catppuccin) are proper names and stay as they are.
 import { defineCatalog } from "../catalog.ts";
 
 export const themes = defineCatalog(
@@ -33,12 +34,13 @@ export const themes = defineCatalog(
     "gallery.active": "Aktiv",
     "system.name": "System",
     "system.hint": "Folgt dem Gerät",
+    "preset.dark": "Gelabber Dunkel",
+    "preset.light": "Gelabber Hell",
     "system.title": "Wie dein Gerät",
 
-    "action.create": "+ Eigenes Theme",
+    "action.copy": "Als eigenes Theme kopieren",
     "action.import": "Importieren",
     "action.importLabel": "Theme-Datei importieren",
-    "action.template": "Als Vorlage verwenden",
     "action.edit": "Bearbeiten",
     "action.export": "Exportieren",
     "action.retryApply": "Erneut anwenden",
@@ -142,12 +144,13 @@ export const themes = defineCatalog(
     "gallery.active": "Active",
     "system.name": "System",
     "system.hint": "Follows your device",
+    "preset.dark": "Gelabber Dark",
+    "preset.light": "Gelabber Light",
     "system.title": "Same as your device",
 
-    "action.create": "+ Custom theme",
+    "action.copy": "Copy as custom theme",
     "action.import": "Import",
     "action.importLabel": "Import theme file",
-    "action.template": "Use as template",
     "action.edit": "Edit",
     "action.export": "Export",
     "action.retryApply": "Apply again",

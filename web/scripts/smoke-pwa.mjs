@@ -940,8 +940,8 @@ async function messageNotifications() {
   second.on("pageerror", (error) => errors.push(error.message));
   // Not the start page: signed in, it opens the last conversation, and a
   // conversation on screen takes its notification away (checked below).
-  await second.goto(url("/settings/darstellung"));
-  await second.getByText("Kompakt", { exact: true }).first().waitFor();
+  await second.goto(url("/settings/appearance"));
+  await second.getByText("Normal (100 %)", { exact: true }).first().waitFor();
   await second.waitForTimeout(500);
   assert.deepEqual(
     await tags(),

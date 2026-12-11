@@ -44,3 +44,5 @@ web/field-gallery-out/
 # web/scripts/mutation/stryker.config.mjs: Stryker's reports and sandbox (GEL-388).
 web/reports/mutation/
 web/.stryker-tmp/
+# rafistack: machine-local overrides of .agents/toolkit.json (GEL-534).
+.agents/toolkit.local.json

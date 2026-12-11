@@ -544,6 +544,28 @@ fn session_ended(reason: EndReason) -> CloseFrame {
     }
 }
 
+/// The close code of an upgrade over the account's socket limit (GEL-541),
+/// with the reason `too_many_connections`. Sent right after the upgrade,
+/// before any frame, to a client that announced `limit` among its `caps`.
+/// Documented in `docs/native/protocol-gateway.md` §1.5.
+pub(super) const TOO_MANY_CONNECTIONS: u16 = 4429;
+
+/// Closes a socket over the account's limit: it holds no slot and never
+/// attaches. The client's close reply is awaited briefly, so it sees a clean
+/// close rather than a dropped connection.
+pub(super) async fn refuse_over_limit(mut socket: WebSocket) {
+    let close = CloseFrame {
+        code: TOO_MANY_CONNECTIONS,
+        reason: Utf8Bytes::from_static("too_many_connections"),
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        if socket.send(Message::Close(Some(close))).await.is_ok() {
+            while let Some(Ok(_)) = socket.recv().await {}
+        }
+    })
+    .await;
+}
+
 /// The close frame of a socket whose check found its session gone.
 async fn ended(state: &AppState, session: &CurrentSession) -> CloseFrame {
     let reason = crate::auth::session::end_reason(state, &session.hash, session.user.id).await;

@@ -1,10 +1,12 @@
 // What the page says about its own connection: nothing while it works,
-// "offline" or "reconnecting" while it does not, and a short "restored"
-// once it is back. The gateway's quick reconnects stay invisible.
+// "offline", "reconnecting" or "limited" (too many windows open) while it
+// does not, and a short "restored" once it is back. The gateway's quick
+// reconnects stay invisible.
 
 import type { GatewayStatus } from "./client.ts";
 
-export type ConnectionNotice = "offline" | "reconnecting" | "restored" | null;
+export type ConnectionNotice =
+  "offline" | "reconnecting" | "limited" | "restored" | null;
 
 /** A dropped socket is usually back well within this. */
 export const NOTICE_DELAY_MS = 3000;
@@ -20,8 +22,8 @@ export type ConnectionInput = { status: GatewayStatus; online: boolean };
 
 /**
  * Feeds the gateway's status and the browser's online flag through to the
- * notice. A device that says it is offline shows at once; a socket that
- * drops only after `NOTICE_DELAY_MS`.
+ * notice. A device that says it is offline and an account over its socket
+ * limit show at once; a socket that drops only after `NOTICE_DELAY_MS`.
  */
 export function connectionNotices(
   onChange: (notice: ConnectionNotice) => void,
@@ -47,7 +49,8 @@ export function connectionNotices(
     if (restored !== null) clock.clearTimeout(restored);
     restored = null;
   };
-  const troubled = () => notice === "offline" || notice === "reconnecting";
+  const troubled = () =>
+    notice === "offline" || notice === "reconnecting" || notice === "limited";
 
   return {
     update({ status, online }: ConnectionInput): void {
@@ -62,6 +65,13 @@ export function connectionNotices(
         stopDelay();
         stopRestored();
         show("offline");
+        return;
+      }
+      // Waiting is no help here: the user has to close a window.
+      if (status === "limited") {
+        stopDelay();
+        stopRestored();
+        show("limited");
         return;
       }
       if (status === "open") {

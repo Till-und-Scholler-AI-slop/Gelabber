@@ -1,0 +1,101 @@
+{
+  "plugin": "rafistack",
+  "tracker": {
+    "provider": "linear",
+    "team": "GEL",
+    "labels": {
+      "ready": "ready-for-agent",
+      "blocked": "needs-human"
+    }
+  },
+  "queue": {
+    "baseBranch": "v0.17",
+    "maxConcurrentSpecs": 3,
+    "maxConcurrentTickets": 5,
+    "defaultMergeLevel": "B",
+    "harness": "claude",
+    "model": "opus",
+    "effort": "high",
+    "branch": {
+      "template": "{type}/{id}-{slug}",
+      "types": {
+        "Bug": "fix",
+        "Betrieb": "chore",
+        "Feature": "feature",
+        "Improvement": "feature"
+      },
+      "defaultType": "feature"
+    },
+    "prReference": "Fixes {id}",
+    "review": {
+      "mode": "cross-provider",
+      "reviewers": [
+        {
+          "harness": "claude",
+          "model": "opus",
+          "effort": "high"
+        },
+        {
+          "harness": "antigravity",
+          "model": "gemini-4-neon",
+          "effort": "high"
+        }
+      ]
+    }
+  },
+  "commands": {
+    "test": "",
+    "testFast": "",
+    "lint": "",
+    "typecheck": "",
+    "build": "",
+    "ciOnly": []
+  },
+  "packages": {
+    "backend": {
+      "path": "backend",
+      "commands": {
+        "lint": "(cd backend && cargo fmt --all -- --check && DOCS_RS=1 cargo clippy --locked --workspace --all-targets -- -D warnings)",
+        "test": ".claude/skills/test-services/own-postgres.sh sh backend/build/run-native-ci.sh test --locked --workspace --all-targets"
+      },
+      "languageChecks": [
+        "clippy",
+        "rustfmt"
+      ]
+    },
+    "web": {
+      "path": "web",
+      "commands": {
+        "lint": "npm --prefix web run lint",
+        "typecheck": "(cd web && npx tsc --noEmit)",
+        "testFast": "npm --prefix web test",
+        "test": "npm --prefix web test && npm --prefix web run test:checks",
+        "build": "npm --prefix web run build"
+      },
+      "languageChecks": [
+        "eslint",
+        "tsc"
+      ]
+    },
+    "desktop": {
+      "path": "desktop",
+      "commands": {
+        "lint": "desktop/checks.sh lint",
+        "test": "desktop/checks.sh test",
+        "build": "desktop/checks.sh build"
+      },
+      "languageChecks": [
+        "clippy",
+        "rustfmt"
+      ]
+    }
+  },
+  "checks": {
+    "languageChecks": [
+      "clippy",
+      "rustfmt",
+      "eslint",
+      "tsc"
+    ]
+  }
+}

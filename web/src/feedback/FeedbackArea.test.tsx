@@ -190,7 +190,7 @@ describe("Einstellungen → Feedback", () => {
             os: "other",
             app_version: "0.10.0",
             locale: "en",
-            page: "/settings/darstellung",
+            page: "/settings/appearance",
           },
           messages: [
             {
@@ -208,7 +208,7 @@ describe("Einstellungen → Feedback", () => {
       expect(html).toContain("<strong>Operators</strong>");
       expect(html).toContain(">New</span>");
       expect(html).toContain(
-        "Desktop app · Unknown · 0.10.0 · English · /settings/darstellung",
+        "Desktop app · Unknown · 0.10.0 · English · /settings/appearance",
       );
     } finally {
       setLocale("de", { persist: false });

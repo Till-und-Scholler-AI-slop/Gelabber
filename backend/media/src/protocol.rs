@@ -206,6 +206,9 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<u32>,
         e: String,
+        /// Narrows `e` for clients that know it; older clients read only `e`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     #[serde(rename = "consumer")]
     Consumer {
@@ -265,12 +268,14 @@ impl ServerFrame {
         Self::Err {
             id: None,
             e: code.into(),
+            detail: None,
         }
     }
     pub fn request_error(id: u32, code: &'static str) -> Self {
         Self::Err {
             id: Some(id),
             e: code.into(),
+            detail: None,
         }
     }
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
@@ -360,6 +365,23 @@ mod tests {
         assert!(error.get("id").is_none());
         let error = serde_json::to_value(ServerFrame::request_error(7, "forbidden")).unwrap();
         assert_eq!(error["id"], 7);
+    }
+    #[test]
+    fn an_error_detail_is_sent_only_when_present() {
+        let plain = serde_json::to_value(ServerFrame::request_error(3, "unavailable")).unwrap();
+        assert_eq!(
+            plain,
+            serde_json::json!({"op":"err","id":3,"e":"unavailable"})
+        );
+        let detailed = ServerFrame::Err {
+            id: Some(3),
+            e: "unavailable".into(),
+            detail: Some("room_full".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(detailed).unwrap(),
+            serde_json::json!({"op":"err","id":3,"e":"unavailable","detail":"room_full"})
+        );
     }
     #[test]
     fn the_old_go_live_and_watch_only_join_are_gone() {

@@ -1689,6 +1689,13 @@ video.lr-preview-media {
   background: var(--lr-hover);
   color: var(--lr-text);
 }
+/* Switched off by the instance: there, quiet, its title says why. */
+.lr-composer-icon[aria-disabled="true"] {
+  background: transparent;
+  color: var(--lr-muted);
+  opacity: 0.55;
+  cursor: default;
+}
 .lr-composer-send {
   background: var(--lr-accent);
   color: var(--lr-accent-ink);

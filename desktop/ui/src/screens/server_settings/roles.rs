@@ -1577,6 +1577,7 @@ mod tests {
             fields: serde_json::Value::Null,
             retry_after: None,
             request_id: None,
+            scope: None,
         }
     }
 
@@ -1745,7 +1746,10 @@ mod tests {
         let unknown = || {
             [
                 gelabber_client::ApiError::timeout("10 s"),
-                gelabber_client::ApiError::Transport("connection reset".into()),
+                gelabber_client::ApiError::network(
+                    gelabber_client::NetworkFault::Interrupted,
+                    "connection reset",
+                ),
                 gelabber_client::ApiError::Api {
                     status: 504,
                     code: "internal".into(),
@@ -1753,6 +1757,7 @@ mod tests {
                     fields: serde_json::Value::Null,
                     retry_after: None,
                     request_id: None,
+                    scope: None,
                 },
             ]
         };

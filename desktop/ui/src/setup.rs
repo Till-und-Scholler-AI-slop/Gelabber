@@ -183,6 +183,10 @@ pub struct Launcher {
     prepare: Option<Prepare>,
     /// The page colour of the theme the setup screen last showed in.
     setup_bg: std::cell::Cell<Color32>,
+    /// The setup and retry pages' toasts: a link from the update notice
+    /// over them that the system could not open (GEL-270). Gelabber shows
+    /// its own.
+    toasts: crate::toasts::Toasts,
     /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
     ctx: egui::Context,
 }
@@ -210,6 +214,7 @@ impl Launcher {
             remember,
             prepare,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
+            toasts: Default::default(),
             ctx: cc.egui_ctx.clone(),
         };
         if let Some(server) = server {
@@ -250,6 +255,7 @@ impl Launcher {
             remember: Box::new(|_| {}),
             prepare: None,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
+            toasts: Default::default(),
             ctx: cc.egui_ctx.clone(),
         }
     }
@@ -267,6 +273,7 @@ impl Launcher {
             remember,
             prepare: None,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
+            toasts: Default::default(),
             ctx: cc.egui_ctx.clone(),
         }
     }
@@ -338,7 +345,7 @@ impl Launcher {
                 if let Stage::Setup(setup) = &mut self.stage {
                     setup.error = Some(Failure::new(
                         texts::setup_error_unreachable(),
-                        Some(e.to_string()),
+                        e.detail().map(str::to_owned),
                     ));
                 }
             }
@@ -709,6 +716,11 @@ impl eframe::App for Launcher {
                 }
             }
         }
+        if !matches!(self.stage, Stage::App { .. }) {
+            self.toasts.take_queued(&ctx);
+            // Its toasts carry no action to follow.
+            let _ = self.toasts.show(ui, true);
+        }
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -750,7 +762,7 @@ fn retry_page(ui: &mut Ui, retry: &Retry, now: Instant) -> Option<RetryAction> {
         .then(|| layout::bundled_artwork(&ctx))
         .flatten();
     let mut action = None;
-    layout::page(ui, "setup-retry", artwork.as_ref(), false, &[], |ui| {
+    let response = layout::page(ui, "setup-retry", artwork.as_ref(), false, &[], |ui| {
         let theme = Theme::of(ui.ctx());
         let width = ui.available_width();
         let title = texts::setup_cannot_reach(&host_of(&retry.origin));
@@ -764,7 +776,7 @@ fn retry_page(ui: &mut Ui, retry: &Retry, now: Instant) -> Option<RetryAction> {
         crate::widgets::announce(&shown, egui::Role::Alert, &retry.failure.message);
         if let Some(detail) = retry.failure.detail.as_deref() {
             ui.add_space(space::S1);
-            let line = texts::setup_details(detail);
+            let line = texts::details(detail);
             let block = Block::wrapped(ui, &line, text::META, theme.c.muted, width);
             let shown = text::show(ui, &block);
             crate::widgets::announce(&shown, egui::Role::Label, &line);
@@ -799,6 +811,10 @@ fn retry_page(ui: &mut Ui, retry: &Retry, now: Instant) -> Option<RetryAction> {
             updates_section(ui, &view);
         }
     });
+    // No account here: the device's language, which the start reads.
+    if let Some(locale) = response.language {
+        crate::screens::settings::prefs::show_locale(&ctx, locale);
+    }
     action
 }
 
@@ -814,7 +830,7 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
         .then(|| layout::bundled_artwork(&ctx))
         .flatten();
     let mut action = None;
-    layout::page(ui, "setup", artwork.as_ref(), false, &[], |ui| {
+    let response = layout::page(ui, "setup", artwork.as_ref(), false, &[], |ui| {
         let theme = Theme::of(ui.ctx());
         let switching = setup.current.is_some() && !setup.retry;
         layout::heading(
@@ -840,7 +856,7 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
         if let Some(detail) = error.as_ref().and_then(|e| e.detail.as_deref()) {
             // What the system said, for whoever runs the instance.
             ui.add_space(space::S1);
-            let line = texts::setup_details(detail);
+            let line = texts::details(detail);
             let width = ui.available_width();
             let block = Block::wrapped(ui, &line, text::META, theme.c.muted, width);
             let size = Vec2::new(width, layout_unit(block.height()));
@@ -897,11 +913,15 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
             updates_section(ui, &view);
         }
     });
+    // No account here: the device's language, which the start reads.
+    if let Some(locale) = response.language {
+        crate::screens::settings::prefs::show_locale(&ctx, locale);
+    }
     action
 }
 
 /// Updates, where the app installs them itself: the status line and the
-/// one thing to do, "Jetzt installieren" once an update is there. The
+/// one thing to do, "Update installieren" once an update is there. The
 /// automatic check is switched in Settings › App.
 fn updates_section(ui: &mut Ui, view: &SetupView) {
     let ctx = ui.ctx().clone();
@@ -927,6 +947,15 @@ fn updates_section(ui: &mut Ui, view: &SetupView) {
     let (rect, status) = ui.allocate_exact_size(size, Sense::hover());
     block.paint(ui.painter(), rect.min);
     crate::widgets::announce(&status, egui::Role::Status, &line);
+    if let Some(detail) = view.detail.as_deref() {
+        ui.add_space(space::S1);
+        let line = texts::details(detail);
+        let block = Block::wrapped(ui, &line, text::META, c.muted, width);
+        let size = Vec2::new(width, layout_unit(block.height()));
+        let (rect, shown) = ui.allocate_exact_size(size, Sense::hover());
+        block.paint(ui.painter(), rect.min);
+        crate::widgets::announce(&shown, egui::Role::Label, &line);
+    }
     if let Some(done) = view.notice.as_ref().and_then(|n| n.progress()) {
         ui.add_space(space::S1_5);
         let (track, _) = ui.allocate_exact_size(Vec2::new(width, 3.0), Sense::hover());
@@ -937,7 +966,7 @@ fn updates_section(ui: &mut Ui, view: &SetupView) {
     ui.add_space(space::S3);
 
     if view.can_install() || view.installing() {
-        let button = Button::new(texts::setup_install_now())
+        let button = Button::new(texts::update_install())
             .fill()
             .pending(view.installing().then_some(texts::setup_installing()));
         if ui.add(button).clicked() {
@@ -1002,7 +1031,7 @@ mod tests {
     fn the_shortcut_switches_servers() {
         let _config = TempConfig::new("setup-shortcut");
         let api = FakeApi::start(true, |_, _, _| None);
-        let mut harness = launcher(&api, "/settings/darstellung");
+        let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Einstellungen");
         harness.key_press_modifiers(
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
@@ -1072,6 +1101,35 @@ mod tests {
         wait_for(&mut harness, "the app", |h| {
             !h.state().in_retry() && !h.state().in_setup()
         });
+    }
+
+    /// The update notice paints over the setup and retry pages too: a
+    /// browser that does not open says so there, and nothing is left over
+    /// for the app's first page (GEL-270).
+    #[test]
+    fn a_link_that_does_not_open_says_so_on_the_setup_and_retry_pages() {
+        let _config = TempConfig::new("setup-open-failed");
+        let port = free_port();
+        let mut harness = start_with(format!("http://127.0.0.1:{port}"));
+        wait_for(&mut harness, "the retry page", |h| h.state().in_retry());
+        let _failing = crate::platform::open_testing::Recording::failing();
+        let toast = "Der Browser ließ sich nicht öffnen.";
+        crate::platform::open_link(&harness.ctx, "https://example.com/release");
+        wait_for(&mut harness, "the toast on the retry page", |h| {
+            h.query_by_label_contains(toast).is_some()
+        });
+        assert!(crate::platform::files::take_notices(&harness.ctx).is_empty());
+
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_max_steps(10_000)
+            .build_eframe(|cc| Launcher::setup(cc, None, None, Box::new(|_| {})));
+        harness.run();
+        crate::platform::open_link(&harness.ctx, "https://example.com/release");
+        wait_for(&mut harness, "the toast on the setup page", |h| {
+            h.query_by_label_contains(toast).is_some()
+        });
+        assert!(crate::platform::files::take_notices(&harness.ctx).is_empty());
     }
 
     /// The waits grow, 5, 10, 30, then 60 s for good; "Jetzt" is a wait of
@@ -1172,6 +1230,31 @@ mod tests {
         assert!(good.saw("GET /auth/mail"));
     }
 
+    /// The first start, before any server: "Deutsch · English" under the
+    /// card switches at once and the next start keeps it (GEL-246).
+    #[test]
+    fn the_first_start_switches_language() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("setup-language");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_max_steps(10_000)
+            .build_eframe(|cc| Launcher::setup(cc, None, None, Box::new(|_| {})));
+        harness.run();
+        assert!(harness.query_by_label("Verbinden").is_some());
+        harness
+            .get_by_role_and_label(Role::Button, "English")
+            .click();
+        wait_for_label(&mut harness, "Connect");
+        assert_eq!(gelabber_i18n::get(), gelabber_i18n::Locale::En);
+        // The prefs file is written off the UI thread.
+        assert!(crate::platform::paths::flush(Duration::from_secs(5)));
+        assert_eq!(
+            crate::screens::settings::prefs::stored_locale(),
+            Some(gelabber_i18n::Locale::En)
+        );
+    }
+
     /// An address where something answers, but not Gelabber, is not taken.
     #[test]
     fn an_address_without_gelabber_is_refused() {
@@ -1200,7 +1283,7 @@ mod tests {
     }
 
     /// Where the app installs updates itself: the status line and one
-    /// action, "Jetzt installieren" once an update is there.
+    /// action, "Update installieren" once an update is there.
     #[test]
     fn the_update_section_installs_where_the_app_updates_itself() {
         use crate::platform::update::{
@@ -1255,7 +1338,7 @@ mod tests {
         harness.run();
         harness.get_by_label("Installiert: 0.9.0. Verfügbar: 0.9.1.");
         harness
-            .get_by_role_and_label(Role::Button, "Jetzt installieren")
+            .get_by_role_and_label(Role::Button, "Update installieren")
             .click();
         harness.run();
         assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::Install));

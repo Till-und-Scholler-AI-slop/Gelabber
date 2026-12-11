@@ -867,7 +867,12 @@ mod flows {
         registered(&state, false).await;
         let mut client = browser(&state).await;
         let res = web_sign_in(&issuer, &mut client, sign_in(), ada()).await;
-        assert_eq!(location(&res), "/login?oidc_error=account_unverified");
+        // The login page fills the provider's address into its confirmation
+        // form (GEL-243).
+        assert_eq!(
+            location(&res),
+            "/login?oidc_error=account_unverified&email=ada%40example.com"
+        );
         assert!(res.set_cookie(common::SESSION).is_none());
         assert_eq!(
             count(&pool, "SELECT count(*) FROM user_identities").await,
@@ -1199,7 +1204,7 @@ mod flows {
         // The provider's address equals the account's: it counts as
         // confirmed now.
         let res = web_sign_in(&issuer, &mut ada_client, link(Some(PASSWORD)), ada()).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
         assert!(res.set_cookie(common::SESSION).is_none());
         let verified: bool =
             sqlx::query_scalar("SELECT email_verified_at IS NOT NULL FROM users WHERE email = $1")
@@ -1226,7 +1231,10 @@ mod flows {
             StatusCode::OK
         );
         let res = web_sign_in(&issuer, &mut bob, link(Some(PASSWORD)), ada()).await;
-        assert_eq!(location(&res), "/settings/konto?oidc_error=identity_taken");
+        assert_eq!(
+            location(&res),
+            "/settings/security?oidc_error=identity_taken"
+        );
 
         // The browser signed in as someone else before coming back.
         let res = start(&mut bob, link(Some(PASSWORD))).await;
@@ -1236,7 +1244,10 @@ mod flows {
         );
         assert_eq!(bob.login(ADA, PASSWORD).await.status, StatusCode::OK);
         let res = follow(&mut bob, &callback).await;
-        assert_eq!(location(&res), "/settings/konto?oidc_error=session_changed");
+        assert_eq!(
+            location(&res),
+            "/settings/security?oidc_error=session_changed"
+        );
         assert_eq!(
             count(&pool, "SELECT count(*) FROM user_identities").await,
             1
@@ -1251,8 +1262,9 @@ mod flows {
         MockUser::verified("sub-stranger", "stranger@example.com", "Stranger")
     }
 
-    /// Ada's inbox gets a reset link and sets a new password with it.
-    async fn reset_by_mail(state: &AppState, mailer: &Mailer) {
+    /// Ada's inbox gets a reset link and sets a new password with it. Returns
+    /// how many provider sign-ins the reset says it removed.
+    async fn reset_by_mail(state: &AppState, mailer: &Mailer) -> Value {
         let mut owner = browser(state).await;
         // Counted once earlier mails are out, so the last one is the reset.
         let before = crate::common::settled_mails(mailer).await.len();
@@ -1275,6 +1287,7 @@ mod flows {
             )
             .await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        res.body["providers_removed"].clone()
     }
 
     #[sqlx::test]
@@ -1284,11 +1297,11 @@ mod flows {
         // their own Google account with the password they chose.
         let mut by_stranger = registered(&state, false).await;
         let res = web_sign_in(&issuer, &mut by_stranger, link_with_password(), stranger()).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
 
         // Mail is on now; the owner of the address resets the password.
         let mailer = with_mail(&mut state);
-        reset_by_mail(&state, &mailer).await;
+        assert_eq!(reset_by_mail(&state, &mailer).await, 1);
         assert_eq!(
             count(&pool, "SELECT count(*) FROM user_identities").await,
             0
@@ -1305,10 +1318,10 @@ mod flows {
         let (issuer, mut state) = setup(pool.clone()).await;
         let mut ada_client = registered(&state, true).await;
         let res = web_sign_in(&issuer, &mut ada_client, link_with_password(), ada()).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
 
         let mailer = with_mail(&mut state);
-        reset_by_mail(&state, &mailer).await;
+        assert_eq!(reset_by_mail(&state, &mailer).await, 0);
         let mut client = browser(&state).await;
         let res = web_sign_in(&issuer, &mut client, sign_in(), ada()).await;
         assert_eq!(location(&res), "/");
@@ -1324,7 +1337,7 @@ mod flows {
             .execute(&pool)
             .await
             .unwrap();
-        reset_by_mail(&state, &mailer).await;
+        assert_eq!(reset_by_mail(&state, &mailer).await, 1);
         assert_eq!(
             count(&pool, "SELECT count(*) FROM user_identities").await,
             0
@@ -1364,7 +1377,10 @@ mod flows {
         let mut client = browser(&state).await;
         let user = MockUser::verified("sub-ada", "ada@bücher.example", "Ada");
         let res = web_sign_in(&issuer, &mut client, sign_in(), user).await;
-        assert_eq!(location(&res), "/login?oidc_error=account_unverified");
+        assert_eq!(
+            location(&res),
+            "/login?oidc_error=account_unverified&email=ada%40xn--bcher-kva.example"
+        );
     }
 
     fn desktop(verifier: &str) -> Value {
@@ -1578,12 +1594,14 @@ mod flows {
         let res = exchange(&mut app, &loopback_code(&url), &verifier).await;
         assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
         assert_eq!(res.body["error"], "oidc_email_unverified");
+        assert!(res.body.get("email").is_none(), "{}", res.body);
 
         registered(&state, false).await;
         let url = desktop_flow(&issuer, &state, &mut app, sign_in(), &verifier, ada()).await;
         let res = exchange(&mut app, &loopback_code(&url), &verifier).await;
         assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
         assert_eq!(res.body["error"], "oidc_account_unverified");
+        assert_eq!(res.body["email"], ADA);
 
         state.registration = RegistrationMode::Invitation;
         let mut app = browser(&state).await;
@@ -1692,7 +1710,7 @@ mod flows {
 
         let link = json!({ "purpose": "link", "current_password": PASSWORD });
         let res = web_sign_in(&issuer, &mut ada_client, link, ada()).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
         let since: chrono::DateTime<chrono::Utc> =
             sqlx::query_scalar("SELECT created_at FROM user_identities")
                 .fetch_one(&pool)
@@ -1851,7 +1869,11 @@ mod flows {
             sent[0].subject,
             "Google is now connected to your Gelabber account"
         );
-        assert!(sent[0].body.contains("/settings/konto"), "{}", sent[0].body);
+        assert!(
+            sent[0].body.contains("/settings/security"),
+            "{}",
+            sent[0].body
+        );
 
         // A manual link, in German.
         let mut bob = browser(&state).await;
@@ -1871,7 +1893,7 @@ mod flows {
         let link = json!({ "purpose": "link", "current_password": PASSWORD });
         let bob_user = MockUser::verified("sub-bob", "bob@example.com", "Bob");
         let res = web_sign_in(&issuer, &mut bob, link, bob_user).await;
-        assert_eq!(location(&res), "/settings/konto?connected=google");
+        assert_eq!(location(&res), "/settings/security?connected=google");
         let sent = outbox(&mailer, 3).await;
         let notice = sent
             .iter()

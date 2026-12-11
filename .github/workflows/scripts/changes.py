@@ -33,9 +33,10 @@ AREAS = {
     # The deployment tests also read the backend's build, both versions, the
     # web image's start script and Dockerfile (the PWA smoke's nginx), the
     # updater key and the workflows, which zizmor and actionlint check here.
-    # They test the Claude Code hooks too, so .claude/ is here.
+    # They test the Claude Code hooks and the Git hooks too, with the checks
+    # these read, so .claude/, .githooks/ and .agents/ are here.
     'deploy': ('deploy/', 'backend/', 'desktop/Cargo.toml', 'rust-toolchain.toml', '.dockerignore',
-               '.claude/', '.github/', 'web/docker-entrypoint.d/50-gelabber-public-pages.sh',
+               '.claude/', '.githooks/', '.agents/', '.github/', 'web/docker-entrypoint.d/50-gelabber-public-pages.sh',
                'web/Dockerfile', 'desktop/packaging/updater.pub'),
     'minio': ('deploy/compose/minio/', 'deploy/compose/mc/', 'deploy/compose/minio-init.sh',
               'deploy/compose/compose.yaml',

@@ -107,6 +107,12 @@
   margin-top: var(--lr-space-6);
   font: var(--lr-type-body);
 }
+/* The not-found page's ways on: "Zurück", then the start page. */
+.auth-footer--actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lr-space-1) var(--lr-space-6);
+}
 /* Under the sign-in form's refusal of an unconfirmed address: the way to a
    new confirmation link, and to a new password. */
 .auth-confirm-help {
@@ -154,7 +160,9 @@
   background: color-mix(in srgb, var(--lr-accent) 14%, var(--lr-panel));
 }
 
-/* The legal pages under the card; the column's gap sets it off. */
+/* Under the card, set off by the column's gap: the legal pages, then the
+   language switch. */
+.auth-meta,
 .auth-legal {
   display: flex;
   flex-wrap: wrap;
@@ -171,6 +179,32 @@
 }
 .auth-legal a:hover {
   color: var(--lr-text);
+}
+.auth-language {
+  display: flex;
+  gap: 6px;
+}
+.auth-language > span {
+  display: flex;
+  gap: 6px;
+}
+.auth-language button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.auth-language button:hover {
+  color: var(--lr-text);
+}
+.auth-language button[aria-pressed="true"] {
+  color: var(--lr-text);
+  text-decoration: none;
+  cursor: default;
 }
 
 /* Sign-in through a provider (ProviderSignIn), above the form. */
@@ -259,7 +293,8 @@
   .auth-recovery {
     min-height: 20px;
   }
-  .auth-legal a {
+  .auth-legal a,
+  .auth-language button {
     display: inline-block;
     padding-block: 12px;
     margin-block: -12px;

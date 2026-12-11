@@ -16,8 +16,8 @@ crate::strings! {
         | "Input";
     input_microphone = "Mikrofon"
         | "Microphone";
-    input_test_microphone = "Mikrofon testen und vergleichen"
-        | "Test and compare microphone";
+    input_test_microphone = "Mikrofon testen"
+        | "Test microphone";
     input_gain = "Mikrofonverstärkung"
         | "Microphone gain";
     input_gain_hint = "100 % fügt keine Verstärkung hinzu. Andere Werte laufen über Web Audio."
@@ -278,6 +278,16 @@ crate::strings! {
         | "No signal from this device.";
     quick_no_other_mic = "Kein weiteres Mikrofon gefunden."
         | "No other microphone found.";
+    /// Why the chosen noise filter does not run, and what to do (GEL-233):
+    /// after [`filter_mismatch_standard`] or [`filter_mismatch_none`].
+    filter_mismatch_slow = "Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut."
+        | "This device is too slow for it. Close other programs and try again.";
+    filter_mismatch_failed = "Der Filter ist ausgefallen. Versuche es erneut."
+        | "The filter stopped working. Try again.";
+    filter_mismatch_unavailable = "Diese Version der App enthält ihn nicht. Installiere die aktuelle Version."
+        | "This version of the app doesn’t include it. Install the current version.";
+    filter_mismatch_rate = "Das Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes Mikrofon oder stelle es in den Toneinstellungen des Systems auf 48 kHz."
+        | "The microphone doesn’t run at 48 kHz. Choose another microphone or set it to 48 kHz in your system’s sound settings.";
 
     // The desktop app's own.
     devices_system_default = "Systemstandard" | "System default";
@@ -288,6 +298,23 @@ crate::strings! {
     mic_test_starting = "Mikrofon wird gestartet." | "Starting the microphone.";
     mic_test_silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes."
         | "Your microphone isn’t picking up any sound. Check the device or choose another one.";
+}
+
+/// "Statt „{chosen}“ läuft „Standard“.": Strong chosen, Standard runs.
+pub fn filter_mismatch_standard(chosen: &str) -> String {
+    match get() {
+        Locale::De => format!("Statt „{chosen}“ läuft „Standard“."),
+        Locale::En => format!("“Standard” is running instead of “{chosen}”."),
+    }
+}
+
+/// "„{chosen}“ läuft nicht: Es ist gar kein Rauschfilter an.": the chosen
+/// filter runs no filter at all.
+pub fn filter_mismatch_none(chosen: &str) -> String {
+    match get() {
+        Locale::De => format!("„{chosen}“ läuft nicht: Es ist gar kein Rauschfilter an."),
+        Locale::En => format!("“{chosen}” isn’t running: no noise filter is on."),
+    }
 }
 
 /// "{percent} %".

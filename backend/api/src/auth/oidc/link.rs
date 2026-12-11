@@ -97,7 +97,9 @@ pub async fn sign_in(conn: &mut PgConnection, identity: &Identity<'_>) -> Result
             Ok(SignIn::Joined(id))
         }
         Some((id, false, true, false)) => Ok(SignIn::New { takeover: Some(id) }),
-        Some((_, false, false, false)) => Err(ApiError::OidcAccountUnverified),
+        Some((_, false, false, false)) => Err(ApiError::OidcAccountUnverified {
+            email: email.to_owned(),
+        }),
     }
 }
 

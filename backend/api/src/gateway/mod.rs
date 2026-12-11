@@ -56,9 +56,12 @@ pub fn router() -> Router<AppState> {
 
 /// `GET /ws`. With `vc` among its `caps` a socket also takes the messages
 /// and typing of voice channels
-/// ([`crate::client_version::knows_voice_chat`]). The apps of v0.15 also
-/// send `dnd`, which servers before v0.14.1 needed for the presence status
-/// `d` (#590); every socket hears it now.
+/// ([`crate::client_version::knows_voice_chat`]). With `limit` an upgrade
+/// over [`MAX_SOCKETS_PER_ACCOUNT`] is accepted and closed at once with
+/// [`conn::TOO_MANY_CONNECTIONS`] (GEL-541): a browser cannot read the status
+/// of a refused upgrade. The apps of v0.15 also send `dnd`, which servers
+/// before v0.14.1 needed for the presence status `d` (#590); every socket
+/// hears it now.
 async fn upgrade(
     State(state): State<AppState>,
     session: CurrentSession,
@@ -92,28 +95,34 @@ async fn upgrade(
         )
             .into_response());
     }
+    let caps: Vec<&str> = query
+        .as_deref()
+        .into_iter()
+        .flat_map(|query| query.split('&'))
+        .filter_map(|pair| pair.strip_prefix("caps="))
+        .flat_map(|caps| caps.split(','))
+        .collect();
+    let ws = ws
+        .max_message_size(conn::MAX_CLIENT_BYTES)
+        .max_frame_size(conn::MAX_CLIENT_BYTES);
     let Some(slot) = state
         .gateway
         .reserve_socket(session.user.id, MAX_SOCKETS_PER_ACCOUNT)
     else {
         tracing::warn!(user_id = %session.user.id, "refused WebSocket upgrade: socket limit");
+        if caps.contains(&"limit") {
+            return Ok(ws.on_upgrade(conn::refuse_over_limit));
+        }
+        // remove in v0.18: a client before v0.17 does not send `limit`; it
+        // would read the accepted upgrade as a restored connection on every
+        // retry.
         return Err(ApiError::RateLimited { retry_after: 5 });
     };
-    let asked = query.as_deref().is_some_and(|query| {
-        query
-            .split('&')
-            .filter_map(|pair| pair.strip_prefix("caps="))
-            .flat_map(|caps| caps.split(','))
-            .any(|cap| cap == "vc")
-    });
-    let voice_chat = crate::client_version::knows_voice_chat(&headers, asked);
-    Ok(ws
-        .max_message_size(conn::MAX_CLIENT_BYTES)
-        .max_frame_size(conn::MAX_CLIENT_BYTES)
-        .on_upgrade(move |socket| async move {
-            conn::run(socket, state, session, voice_chat).await;
-            drop(slot);
-        }))
+    let voice_chat = crate::client_version::knows_voice_chat(&headers, caps.contains(&"vc"));
+    Ok(ws.on_upgrade(move |socket| async move {
+        conn::run(socket, state, session, voice_chat).await;
+        drop(slot);
+    }))
 }
 
 /// Same-origin check when the browser sends `Origin`. Non-browser clients

@@ -473,7 +473,7 @@ async fn confirming_opens_the_entry_once_and_tells_the_operators_once(pool: PgPo
     );
     assert!(
         sent[1].body.contains(&format!(
-            "https://chat.example.org/betrieb/feedback?entry={id}\n"
+            "https://chat.example.org/operator/feedback?entry={id}\n"
         )),
         "{}",
         sent[1].body

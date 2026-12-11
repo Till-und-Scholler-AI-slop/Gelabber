@@ -5,6 +5,11 @@ import {
   MEDIA_VERSION,
   MediaError,
   mediaErrorMessage,
+  lostCallDiagnosable,
+  lostCallMessage,
+  lostCause,
+  newMediaPath,
+  signallingSilent,
   type MediaClientFrame,
   type MediaServerFrame,
   type MediaSocket,
@@ -78,6 +83,19 @@ describe("media v4 envelopes", () => {
       id: 7,
       data: {},
     });
+  });
+  it("reads a known error detail as the code, and the code otherwise", () => {
+    for (const detail of ["room_full", "too_many_devices"])
+      expect(
+        decodeMediaFrame({ op: "err", id: 3, e: "unavailable", detail }),
+      ).toMatchObject({ op: "err", id: 3, e: detail });
+    for (const raw of [
+      { op: "err", id: 3, e: "unavailable" },
+      { op: "err", id: 3, e: "unavailable", detail: "queue_full" },
+      { op: "err", id: 3, e: "unavailable", detail: 7 },
+      { op: "err", e: "gone" },
+    ])
+      expect(decodeMediaFrame(raw)).toEqual(raw);
   });
   it("binds explicit source kind, owner, epoch, consumer generation and audio parent", () => {
     const consumer = {
@@ -365,10 +383,63 @@ describe("media error messages", () => {
 
   it("say what a code means, in the interface's language", () => {
     expect(mediaErrorMessage("unavailable")).toBe("Kein freier Sprachplatz.");
+    expect(mediaErrorMessage("room_full")).toBe("Dieser Sprachkanal ist voll.");
+    expect(mediaErrorMessage("too_many_devices")).toBe(
+      "Du bist auf zu vielen Geräten in Anrufen.",
+    );
     expect(mediaErrorMessage("publication_replaced")).toBeNull();
     useLocale.setState({ locale: "en" });
     expect(mediaErrorMessage("unavailable")).toBe("No free voice seat.");
+    expect(mediaErrorMessage("room_full")).toBe("This voice channel is full.");
+    expect(mediaErrorMessage("too_many_devices")).toBe(
+      "You are in calls on too many devices.",
+    );
     // A code it does not know reads as the connection failing.
     expect(mediaErrorMessage("whatever")).toBe("The voice connection failed.");
+  });
+});
+
+describe("GEL-237: why a call lost its media", () => {
+  afterEach(() => useLocale.setState({ locale: "de" }));
+
+  it.each([
+    [{ signalling: "silent", connected: false }, "serverDown"],
+    [{ signalling: "silent", connected: true }, "serverDown"],
+    [{ signalling: "answered", connected: false }, "networkBlocked"],
+    // A transport that connected once is no blocked path.
+    [{ signalling: "answered", connected: true }, "connectionLost"],
+    [{ signalling: null, connected: false }, "connectionLost"],
+    [newMediaPath(), "connectionLost"],
+  ] as const)("%o ends as %s", (path, cause) => {
+    expect(lostCause(path)).toBe(cause);
+  });
+
+  it("counts only an unanswered request as a silent media server", () => {
+    expect(signallingSilent("request_timeout")).toBe(true);
+    expect(signallingSilent("connection_closed")).toBe(true);
+    expect(signallingSilent("gone")).toBe(false);
+    expect(signallingSilent("unauthorized")).toBe(false);
+  });
+
+  it("says which side is the problem and what to try, in both languages", () => {
+    expect(lostCallMessage("serverDown")).toBe(
+      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+    );
+    expect(lostCallMessage("networkBlocked")).toContain("Firewall");
+    expect(lostCallMessage("seatConflict")).toContain("Sprachplatz");
+    useLocale.setState({ locale: "en" });
+    expect(lostCallMessage("networkBlocked")).toBe(
+      "The connection is probably blocked on your side. Check your firewall and VPN, and whether UDP is allowed.",
+    );
+    expect(lostCallMessage("connectionLost")).toBe(
+      "The voice connection could not be restored. Please join again.",
+    );
+  });
+
+  it("offers the diagnostics for a server or path problem only", () => {
+    expect(lostCallDiagnosable("serverDown")).toBe(true);
+    expect(lostCallDiagnosable("networkBlocked")).toBe(true);
+    expect(lostCallDiagnosable("seatConflict")).toBe(false);
+    expect(lostCallDiagnosable("connectionLost")).toBe(false);
   });
 });

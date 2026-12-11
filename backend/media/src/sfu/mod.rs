@@ -718,11 +718,18 @@ impl Sfu {
             self.remove_empty_room(channel, &room).await;
             return Err(SfuError::Gone);
         }
-        if data.peers.len() >= PEERS_PER_ROOM || !self.take_user_peer(peer.authority.claim.u) {
+        let refusal = if data.peers.len() >= PEERS_PER_ROOM {
+            Some(SfuError::RoomFull)
+        } else if !self.take_user_peer(peer.authority.claim.u) {
+            Some(SfuError::TooManyDevices)
+        } else {
+            None
+        };
+        if let Some(error) = refusal {
             drop(data);
             room.joining.fetch_sub(1, Ordering::SeqCst);
             self.remove_empty_room(channel, &room).await;
-            return Err(SfuError::Unavailable);
+            return Err(error);
         }
         data.peers.insert(
             id,

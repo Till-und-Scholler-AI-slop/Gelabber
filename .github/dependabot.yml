@@ -25,10 +25,6 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-    ignore:
-      # Pinned to the branch of the toolchain rust-toolchain.toml names; its
-      # only tag is v1. It moves by hand with rust-toolchain.toml.
-      - dependency-name: dtolnay/rust-toolchain
 
   - package-ecosystem: cargo
     directories: [/backend, /desktop]

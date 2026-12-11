@@ -100,6 +100,7 @@ export const chat = defineCatalog(
     "composer.attachFile": "Datei anhängen",
     "composer.insertEmoji": "Emoji einfügen",
     "composer.sendGif": "GIF senden",
+    "composer.gifsOff": "GIFs sind auf dieser Instanz ausgeschaltet.",
     "composer.send": "Senden",
     "composer.charsLeft": {
       one: "{count} Zeichen übrig",
@@ -110,6 +111,9 @@ export const chat = defineCatalog(
       other: "{count} Zeichen zu viel",
     },
     "composer.notAttached": "Nicht angehängt: {names}. {reason}",
+    "composer.empty": "{name} ist leer.",
+    "composer.folder":
+      "Ordner können nicht angehängt werden. Häng die Dateien darin an.",
     // A pasted picture without a file name.
     "composer.pastedImageName": "Bild-{stamp}",
     // A text over the limit goes as message.txt (GEL-185).
@@ -129,13 +133,18 @@ export const chat = defineCatalog(
     "send.uploadFailed": "Dateiübertragung fehlgeschlagen.",
     "send.bindFailed": "Nachricht speichern fehlgeschlagen.",
     "send.gifGone": "Dieses GIF ist nicht mehr verfügbar.",
-    "send.gifOff": "GIFs sind auf diesem Server ausgeschaltet.",
     "send.gifRateLimited": "Zu viele GIFs. Warte einen Moment.",
     "send.gifRateLimitedWait": {
       one: "Zu viele GIFs. Versuch es in {count} Sekunde noch mal.",
       other: "Zu viele GIFs. Versuch es in {count} Sekunden noch mal.",
     },
     "send.rateLimited": "Zu viele Nachrichten. Warte einen Moment.",
+    "send.uploadRateLimited":
+      "Upload-Limit erreicht. Versuch es später noch mal.",
+    "send.uploadRateLimitedWait":
+      "Upload-Limit erreicht. Versuch es um {time} noch mal.",
+    "send.quotaExceededAt":
+      "Tageslimit für Uploads erreicht. Es wird um {time} zurückgesetzt.",
     "send.rateLimitedWait": {
       one: "Zu viele Nachrichten. Versuch es in {count} Sekunde noch mal.",
       other: "Zu viele Nachrichten. Versuch es in {count} Sekunden noch mal.",
@@ -392,6 +401,7 @@ export const chat = defineCatalog(
     "composer.attachFile": "Attach file",
     "composer.insertEmoji": "Insert emoji",
     "composer.sendGif": "Send GIF",
+    "composer.gifsOff": "GIFs are switched off on this instance.",
     "composer.send": "Send",
     "composer.charsLeft": {
       one: "{count} character left",
@@ -402,6 +412,8 @@ export const chat = defineCatalog(
       other: "{count} characters too many",
     },
     "composer.notAttached": "Not attached: {names}. {reason}",
+    "composer.empty": "{name} is empty.",
+    "composer.folder": "Folders can't be attached. Attach the files inside.",
     "composer.pastedImageName": "Image-{stamp}",
     "composer.attachAsTextFile": "Attach as text file",
     "composer.pasteTooLong": "The pasted text is too long for one message.",
@@ -416,13 +428,15 @@ export const chat = defineCatalog(
     "send.uploadFailed": "File upload failed.",
     "send.bindFailed": "Saving the message failed.",
     "send.gifGone": "This GIF is no longer available.",
-    "send.gifOff": "GIFs are turned off on this server.",
     "send.gifRateLimited": "Too many GIFs. Wait a moment.",
     "send.gifRateLimitedWait": {
       one: "Too many GIFs. Try again in {count} second.",
       other: "Too many GIFs. Try again in {count} seconds.",
     },
     "send.rateLimited": "Too many messages. Wait a moment.",
+    "send.uploadRateLimited": "Upload limit reached. Try again later.",
+    "send.uploadRateLimitedWait": "Upload limit reached. Try again at {time}.",
+    "send.quotaExceededAt": "Daily upload limit reached. It resets at {time}.",
     "send.rateLimitedWait": {
       one: "Too many messages. Try again in {count} second.",
       other: "Too many messages. Try again in {count} seconds.",

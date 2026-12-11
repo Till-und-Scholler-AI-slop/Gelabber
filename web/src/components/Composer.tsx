@@ -131,6 +131,9 @@ export function Composer({
   const [gifOpen, setGifOpen] = useState(false);
   const gifs = useGifStatus();
   const gifsEnabled = gifs.data?.enabled === true;
+  // Hidden until the server answers; switched off, the button says so
+  // (GEL-219).
+  const gifsOff = gifs.data?.enabled === false;
   const replyTarget = useReplyTarget(channelId);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const composerForm = useRef<HTMLFormElement>(null);
@@ -240,15 +243,21 @@ export function Composer({
     Boolean(files.length > 0 && !canSendFiles) ||
     (emptyText && files.length === 0);
 
-  /** Add files to `base` (the composer's files): invalid ones are left
+  /** Add files to the composer's files: empty and invalid ones are left
    *  out, and so is whatever would go over the message's limits. One note
-   *  names every file left out. Returns the files the draft holds now. */
-  const addFiles = (next: File[], base: File[] = files): File[] => {
+   *  names every file left out, and the `folders` a drop brought along.
+   *  Returns the files the draft holds now. */
+  const addFiles = (next: File[], folders = 0): File[] => {
     fileNote.close();
-    let kept = [...base];
-    const notes: string[] = [];
+    let kept = [...files];
+    const notes: string[] = folders > 0 ? [t("composer.folder")] : [];
     const over = new Map<string, string[]>();
     for (const candidate of next) {
+      // Before any upload: the server would refuse it as a missing size.
+      if (candidate.size === 0) {
+        notes.push(t("composer.empty", { name: candidate.name }));
+        continue;
+      }
       const invalid = validateAttachment(candidate);
       if (invalid) {
         notes.push(
@@ -291,8 +300,8 @@ export function Composer({
 
   // Files dropped anywhere on the conversation attach like the paperclip.
   const [dropping, setDropping] = useState(false);
-  const attachDropped = useEffectEvent((next: File[]) => {
-    addFiles(next);
+  const attachDropped = useEffectEvent((next: File[], folders: number) => {
+    addFiles(next, folders);
     composerInput.current?.focus();
   });
   useEffect(() => {
@@ -325,8 +334,8 @@ export function Composer({
       event.preventDefault();
       depth = 0;
       show(false);
-      const dropped = droppedFiles(event.dataTransfer);
-      if (dropped.length > 0) attachDropped(dropped);
+      const { files, folders } = droppedFiles(event.dataTransfer);
+      if (files.length > 0 || folders > 0) attachDropped(files, folders);
     };
     pane.addEventListener("dragenter", enter);
     pane.addEventListener("dragover", over);
@@ -649,12 +658,15 @@ export function Composer({
             >
               <SmileIcon size={18} />
             </button>
-            {gifsEnabled ? (
+            {gifsEnabled || gifsOff ? (
               <button
                 type="button"
-                title={t("composer.sendGif")}
+                title={gifsOff ? t("composer.gifsOff") : t("composer.sendGif")}
                 aria-label={t("composer.sendGif")}
-                onClick={() => setGifOpen(true)}
+                // Focusable while off, so the reason can be read.
+                aria-disabled={gifsOff ? "true" : undefined}
+                aria-description={gifsOff ? t("composer.gifsOff") : undefined}
+                onClick={gifsOff ? undefined : () => setGifOpen(true)}
                 className="lr-composer-icon lr-composer-gif"
               >
                 <span aria-hidden="true">GIF{/* i18n-ok */}</span>

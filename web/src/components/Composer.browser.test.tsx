@@ -269,6 +269,44 @@ describe("composer sending", () => {
     await expect.element(list).not.toBeInTheDocument();
   });
 
+  it("leaves out an empty file and a dropped folder before any upload", async () => {
+    const { screen, field } = await renderComposer();
+    const pane = field.element().closest(".lr-message-pane")!;
+    const kept = picture("a.png");
+    const empty = new File([], "leer.txt", { type: "text/plain" });
+    // A real DataTransfer cannot hold a folder: this one reads like a drop
+    // from the file manager, where the folder's entry says what it is.
+    const folder = new File([], "Fotos");
+    const entries: [File, boolean][] = [
+      [kept, false],
+      [empty, false],
+      [folder, true],
+    ];
+    const data = {
+      types: ["Files"],
+      files: entries.map(([file]) => file),
+      items: entries.map(([file, isDirectory]) => ({
+        kind: "file",
+        getAsFile: () => file,
+        webkitGetAsEntry: () => ({ isDirectory }),
+      })),
+      dropEffect: "none",
+    };
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      const event = new DragEvent(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "dataTransfer", { value: data });
+      pane.dispatchEvent(event);
+    }
+    const list = screen.getByRole("list", { name: "Anhänge" });
+    await expect.element(list.getByRole("listitem")).toHaveLength(1);
+    await expect.element(list.getByText("a.png")).toBeVisible();
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "Ordner können nicht angehängt werden. Häng die Dateien darin an. leer.txt ist leer.",
+      );
+  });
+
   it("attaches every file dropped on the conversation and sends them alone", async () => {
     const { screen, field } = await renderComposer();
     (document.activeElement as HTMLElement | null)?.blur();
@@ -445,6 +483,23 @@ describe("composer height (GEL-143)", () => {
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}Zeile".repeat(20));
     expect(height(element)).toBe(160);
   });
+});
+
+// GEL-219: switched off by the instance (this file's GIF status), the
+// button stays in the tab order with its reason and opens nothing.
+it("keeps the switched-off GIF button focusable, with its reason, and inert", async () => {
+  const { screen } = await renderComposer();
+  const gif = screen.getByRole("button", { name: "GIF senden" });
+  await expect.element(gif).toHaveAttribute("aria-disabled", "true");
+  await expect
+    .element(gif)
+    .toHaveAccessibleDescription("GIFs sind auf dieser Instanz ausgeschaltet.");
+  (gif.element() as HTMLElement).focus();
+  expect(document.activeElement).toBe(gif.element());
+  // (Playwright clicks nothing aria-disabled: the page's own click.)
+  (gif.element() as HTMLElement).click();
+  await frames();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });
 
 describe("emoji picker (GEL-181)", () => {

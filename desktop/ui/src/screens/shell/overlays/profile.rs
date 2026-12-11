@@ -436,7 +436,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }
                 if primary.clicked() {
                     if data.me {
-                        go = Some("/settings/profil".into());
+                        go = Some("/settings/profile".into());
                     } else if let Some(dm) = data.dm {
                         go = Some(format!("/d/{dm}"));
                     } else {

@@ -182,7 +182,7 @@ mod tests {
     fn the_unread_dot_and_the_taskbar_flash_can_be_switched_off() {
         let _config = TempConfig::new("settings-unread-dot-flash");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, "/settings/benachrichtigungen");
+        let mut harness = launcher(&api, "/settings/notifications");
         let dot = "Punkt für ungelesene Nachrichten anzeigen";
         let flash = "Taskleiste bei Direktnachrichten blinken lassen";
         let chosen = |harness: &Harness| {
@@ -221,7 +221,7 @@ mod tests {
     fn the_cue_can_be_heard_and_the_dependent_switch_is_set_in() {
         let _config = TempConfig::new("settings-notify-listen");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, "/settings/benachrichtigungen");
+        let mut harness = launcher(&api, "/settings/notifications");
         let sound = "Ton bei neuen Nachrichten";
         let open = "Ton für die geöffnete Unterhaltung";
         fn row(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> Option<NodeId> {
@@ -264,7 +264,7 @@ mod tests {
     fn the_switch_is_off_where_the_system_shows_no_notifications() {
         let _config = TempConfig::new("settings-notify-service");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, "/settings/benachrichtigungen");
+        let mut harness = launcher(&api, "/settings/notifications");
         wait_for(&mut harness, SWITCH, |h| {
             h.query_all_by_role_and_label(Role::Switch, SWITCH)
                 .next()

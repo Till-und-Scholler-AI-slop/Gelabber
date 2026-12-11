@@ -635,8 +635,10 @@ async fn shutdown_closes_sockets_with_service_restart_and_cleans_up(pool: PgPool
     assert!(err.to_string().contains("503"), "{err}");
 }
 
-/// One account holds a bounded number of sockets on a process; the upgrade
-/// beyond it is refused, and a closed socket frees its place.
+/// One account holds a bounded number of sockets on a process. A client that
+/// announces `limit` gets the socket beyond it closed at once with 4429
+/// `too_many_connections` before any frame (GEL-541); an older one gets HTTP
+/// 429. Neither holds a place, and a closed socket frees its place.
 #[sqlx::test]
 async fn sockets_per_account_are_capped(pool: PgPool) {
     let (owner, member) = two_users(pool.clone()).await;
@@ -646,13 +648,26 @@ async fn sockets_per_account_are_capped(pool: PgPool) {
     for _ in 0..gelabber_api::gateway::MAX_SOCKETS_PER_ACCOUNT {
         open.push(connect(addr, &cookie, None).await);
     }
+    let mut over = ws::connect_to(addr, "/ws?caps=vc,limit", Some(&cookie), None).await;
+    let first = tokio::time::timeout(ws::WAIT, over.next())
+        .await
+        .expect("a message within the wait");
+    let Some(Ok(Message::Close(Some(close)))) = first else {
+        panic!("expected a close frame first, got {first:?}");
+    };
+    assert_eq!(u16::from(close.code), 4429);
+    assert_eq!(close.reason.as_str(), "too_many_connections");
+    tokio::time::timeout(ws::WAIT, async { while over.next().await.is_some() {} })
+        .await
+        .expect("the refused socket ends");
+
     let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
     request
         .headers_mut()
         .insert(COOKIE, format!("{SESSION}={cookie}").parse().unwrap());
     let err = tokio_tungstenite::connect_async(request)
         .await
-        .expect_err("one socket over the cap");
+        .expect_err("one socket over the cap without `limit`");
     assert!(err.to_string().contains("429"), "{err}");
     // Another account is not affected.
     let _other = connect(addr, &session_cookie(&member), None).await;
@@ -662,16 +677,25 @@ async fn sockets_per_account_are_capped(pool: PgPool) {
     tokio::time::timeout(ws::WAIT, async { while first.next().await.is_some() {} })
         .await
         .expect("the closed socket ends");
+    // The freed place takes a socket that stays: a server frame comes
+    // instead of the close.
     let freed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
+            let mut request = format!("ws://{addr}/ws?caps=limit")
+                .into_client_request()
+                .unwrap();
             request
                 .headers_mut()
                 .insert(COOKIE, format!("{SESSION}={cookie}").parse().unwrap());
-            if let Ok((ws, _)) = tokio_tungstenite::connect_async(request).await {
-                return ws;
+            let (mut ws, _) = tokio_tungstenite::connect_async(request)
+                .await
+                .expect("a `limit` client is never refused with a status");
+            match ws.next().await {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Some(Ok(_)) => return ws,
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await;
@@ -2774,6 +2798,39 @@ async fn another_process_says_why_too(pool: PgPool) {
     let mut ws = ws::connect(there_addr, &first).await;
     ws::registered(&mut ws).await;
 
+    let res = second
+        .send(
+            Method::POST,
+            "/api/auth/password",
+            Some(json!({ "current_password": ADA_PASSWORD, "password": "another one 123" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_ended(&mut ws, "password_changed").await;
+}
+
+/// The reason is in Redis before the session is gone (GEL-496): a socket
+/// that finds its row gone while the revoking process's Redis writes still
+/// lag says why, not `expired`.
+#[sqlx::test]
+async fn a_slow_reason_still_comes_before_the_session_is_gone(pool: PgPool) {
+    let redis = common::slow_redis::SlowRedis::start().await;
+    let here = common::ws_state_with(pool.clone(), &[("REDIS_URL", redis.url.clone())]);
+    let there = common::ws_state(pool);
+    let mut second = Client::from_state(here.clone());
+    second.bootstrap().await;
+    let res = second.register(ADA, ADA_PASSWORD, "Ada").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let there_addr = common::serve_ws_state(there.clone()).await;
+    let mut first = Client::from_state(there.clone());
+    first.bootstrap().await;
+    let res = first.login(ADA, ADA_PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut ws = ws::connect(there_addr, &first).await;
+    ws::registered(&mut ws).await;
+
+    // Several of the socket's 40 ms session checks fit into the lag.
+    redis.delay(Duration::from_millis(150));
     let res = second
         .send(
             Method::POST,

@@ -58,6 +58,8 @@ windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_No
 tray-icon = { version = "0.26.1", default-features = false }
 
 [dev-dependencies]
+# What the app logs, read back in tests (toasts.rs).
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 gelabber-call = { path = "../call", features = ["testing"] }
 gelabber-i18n = { path = "../i18n", features = ["testing"] }
 gelabber-testing = { path = "../testing" }

@@ -56,6 +56,10 @@ impl Default for GatewayConfig {
 /// this long, not the reconnect backoff: retrying at once will not help.
 pub const REFUSED_RETRY: Duration = Duration::from_secs(60);
 
+/// After a close for the account's socket limit ([`TOO_MANY_CONNECTIONS`])
+/// the next try waits this long, or until the app comes to the front.
+pub const LIMITED_RETRY: Duration = Duration::from_secs(30);
+
 /// What the socket reports to its owner, in arrival order.
 #[derive(Clone, Debug)]
 pub enum GatewayEvent {
@@ -82,6 +86,13 @@ pub enum GatewayEvent {
 /// The close code that says the session ended
 /// (`docs/native/protocol-gateway.md` §1.5).
 pub const SESSION_ENDED: u16 = 4401;
+
+/// The close code that says the account has too many sockets open (GEL-541);
+/// the server sends it only to a client that names `limit` in its `caps`.
+pub const TOO_MANY_CONNECTIONS: u16 = 4429;
+
+/// What [`GatewayEvent::Refused`] says after a [`TOO_MANY_CONNECTIONS`] close.
+pub const TOO_MANY_CONNECTIONS_REASON: &str = "too_many_connections";
 
 pub type Handler = Arc<dyn Fn(GatewayEvent) + Send + Sync>;
 
@@ -398,6 +409,8 @@ impl Gateway {
             shared: shared.clone(),
             rx,
             focus: FocusClaim::default(),
+            refused: false,
+            limited: false,
         };
         runtime.spawn(task.run());
         Self { tx, shared }
@@ -460,11 +473,19 @@ struct Task {
     shared: Arc<Shared>,
     rx: mpsc::UnboundedReceiver<Command>,
     focus: FocusClaim,
+    /// The last try was turned down: the next open says it is over.
+    refused: bool,
+    /// The last socket was closed for the account's socket limit and none
+    /// has heard from the server since: the server accepts such a socket
+    /// and closes it at once, so one counts as open only on its first frame.
+    limited: bool,
 }
 
 enum Closed {
     Dropped,
     Stopped,
+    /// Closed with [`TOO_MANY_CONNECTIONS`].
+    Limited,
 }
 
 type Socket =
@@ -483,10 +504,23 @@ impl Task {
         }
     }
 
+    /// The socket counts as a connection: open, no longer turned down.
+    fn open(&mut self) {
+        self.limited = false;
+        if std::mem::take(&mut self.refused) {
+            (self.handler)(GatewayEvent::Refused(None));
+        }
+        self.set_status(GatewayStatus::Open);
+    }
+
+    fn refuse(&mut self, reason: String) {
+        self.refused = true;
+        (self.handler)(GatewayEvent::Refused(Some(reason)));
+    }
+
     async fn run(mut self) {
         let mut attempt: u32 = 0;
         let mut first = true;
-        let mut refused = false;
         loop {
             self.set_status(if first {
                 GatewayStatus::Connecting
@@ -494,14 +528,12 @@ impl Task {
                 GatewayStatus::Reconnecting
             });
             first = false;
-            let mut slow = false;
+            // A turned-down try waits this long instead of the backoff.
+            let mut slow = None;
             match self.connect().await {
                 Err(Closed::Stopped) => break,
-                Err(Closed::Dropped) => {}
+                Err(_) => {}
                 Ok(Ok(socket)) => {
-                    if std::mem::take(&mut refused) {
-                        (self.handler)(GatewayEvent::Refused(None));
-                    }
                     let opened = Instant::now();
                     let closed = self.serve(socket).await;
                     // Only a socket that stayed up resets the backoff: one
@@ -511,8 +543,15 @@ impl Task {
                     if opened.elapsed() >= self.config.heartbeat {
                         attempt = 0;
                     }
-                    if let Closed::Stopped = closed {
-                        break;
+                    match closed {
+                        Closed::Stopped => break,
+                        Closed::Dropped => {}
+                        Closed::Limited => {
+                            tracing::warn!("gateway socket closed: too many connections");
+                            self.limited = true;
+                            self.refuse(TOO_MANY_CONNECTIONS_REASON.into());
+                            slow = Some(LIMITED_RETRY);
+                        }
                     }
                 }
                 Ok(Err(Failure::Network)) => {}
@@ -522,16 +561,14 @@ impl Task {
                         // The server no longer supports this app: as a 426 on REST.
                         self.http.report_update_required();
                     }
-                    refused = true;
-                    (self.handler)(GatewayEvent::Refused(Some(failure.reason())));
-                    slow = true;
+                    self.refuse(failure.reason());
+                    slow = Some(REFUSED_RETRY);
                 }
             }
             self.set_status(GatewayStatus::Reconnecting);
-            let delay = if slow {
-                REFUSED_RETRY.mul_f64(0.5 + jitter() * 0.5)
-            } else {
-                backoff(&self.config, attempt, jitter())
+            let delay = match slow {
+                Some(slow) => slow.mul_f64(0.5 + jitter() * 0.5),
+                None => backoff(&self.config, attempt, jitter()),
             };
             attempt = attempt.saturating_add(1);
             if !self.wait(delay).await {
@@ -562,7 +599,8 @@ impl Task {
     }
 
     /// Waits out a reconnect delay while still taking topic and focus
-    /// changes; false when stopped.
+    /// changes; false when stopped. Over the socket limit, the app coming
+    /// to the front cuts it short: a window may have closed meanwhile.
     async fn wait(&mut self, delay: Duration) -> bool {
         let sleep = tokio::time::sleep(delay);
         tokio::pin!(sleep);
@@ -574,7 +612,13 @@ impl Task {
                     Some(Command::SetTopics(topics)) => {
                         self.diff_topics(topics);
                     }
-                    Some(Command::Focus(claim)) => self.focus = claim,
+                    Some(Command::Focus(claim)) => {
+                        let front = claim.on && !self.focus.on;
+                        self.focus = claim;
+                        if front && self.limited {
+                            return true;
+                        }
+                    }
                     Some(Command::Send(_)) => {}
                 },
             }
@@ -609,7 +653,12 @@ impl Task {
 
     async fn serve(&mut self, socket: Socket) -> Closed {
         let (mut sink, mut stream) = socket.split();
-        self.set_status(GatewayStatus::Open);
+        // Over the socket limit the server accepts and closes at once: such
+        // a socket is not open, nor ready, until the server says something.
+        let mut pending = self.limited;
+        if !pending {
+            self.open();
+        }
         let mut opening: Vec<ClientFrame> = {
             let desired = self.shared.desired.lock();
             let cursors = self.shared.cursors.lock();
@@ -626,7 +675,9 @@ impl Task {
                 return Closed::Dropped;
             }
         }
-        (self.handler)(GatewayEvent::Ready);
+        if !pending {
+            (self.handler)(GatewayEvent::Ready);
+        }
 
         let mut last_server = Instant::now();
         let mut heartbeat = tokio::time::interval_at(
@@ -638,23 +689,27 @@ impl Task {
         loop {
             tokio::select! {
                 message = stream.next() => {
-                    let text = match message {
-                        Some(Ok(WsMessage::Text(text))) => text,
+                    let message = match message {
                         Some(Ok(WsMessage::Close(frame))) => {
-                            if let Some(frame) = frame
-                                && u16::from(frame.code) == SESSION_ENDED
-                            {
-                                (self.handler)(GatewayEvent::SessionEnded(frame.reason.to_string()));
+                            let Some(frame) = frame else { return Closed::Dropped };
+                            match u16::from(frame.code) {
+                                SESSION_ENDED => {
+                                    (self.handler)(GatewayEvent::SessionEnded(frame.reason.to_string()));
+                                }
+                                TOO_MANY_CONNECTIONS => return Closed::Limited,
+                                _ => {}
                             }
                             return Closed::Dropped;
                         }
                         None | Some(Err(_)) => return Closed::Dropped,
-                        Some(Ok(_)) => {
-                            last_server = Instant::now();
-                            continue;
-                        }
+                        Some(Ok(message)) => message,
                     };
                     last_server = Instant::now();
+                    if std::mem::take(&mut pending) {
+                        self.open();
+                        (self.handler)(GatewayEvent::Ready);
+                    }
+                    let WsMessage::Text(text) = message else { continue };
                     let frame = match serde_json::from_str::<ServerFrame>(text.as_str()) {
                         Ok(frame) => frame,
                         Err(error) => {
@@ -830,10 +885,12 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        // `caps=vc`: this client shows the chats of voice channels
-        // (GEL-211), so their events and typing come here too. A server
-        // from v0.17 on sends them to every app; remove in v0.17.
-        .ws_url("/ws?caps=vc")
+        // `vc`: this client shows the chats of voice channels (GEL-211), so
+        // their events and typing come here too. A server from v0.17 on
+        // sends them to every app; remove in v0.17. `limit`: over the
+        // account's socket limit, close with TOO_MANY_CONNECTIONS rather
+        // than answer 429 (GEL-541).
+        .ws_url("/ws?caps=vc,limit")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();
@@ -1360,6 +1417,107 @@ mod tests {
         }
         gateway.stop();
         assert_eq!(*events.lock(), vec!["signed_out".to_owned()]);
+    }
+
+    /// Over the account's socket limit the server accepts and closes with
+    /// 4429 (GEL-541): the app says so, waits the long delay rather than the
+    /// backoff, tries again at once when it comes to the front, and counts
+    /// a socket accepted meanwhile as open only on its first frame.
+    #[test]
+    fn a_socket_limit_close_waits_until_in_front() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (arrived, upgrades) = std::sync::mpsc::channel::<String>();
+        runtime.spawn(async move {
+            let mut n = 0;
+            while let Ok((stream, _)) = listener.accept().await {
+                n += 1;
+                let arrived = arrived.clone();
+                // tungstenite's callback type, error response included.
+                #[allow(clippy::result_large_err)]
+                let upgrade = |request: &Request, response: Response| {
+                    let _ = arrived.send(request.uri().to_string());
+                    Ok(response)
+                };
+                let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, upgrade).await
+                else {
+                    continue;
+                };
+                // The first two over the limit, the third one in.
+                if n <= 2 {
+                    let frame = CloseFrame {
+                        code: TOO_MANY_CONNECTIONS.into(),
+                        reason: TOO_MANY_CONNECTIONS_REASON.into(),
+                    };
+                    let _ = socket.close(Some(frame)).await;
+                } else {
+                    let _ = socket.send(WsMessage::text(r#"{"op":"h"}"#)).await;
+                }
+                while socket.next().await.is_some() {}
+            }
+        });
+        let (seen, events) = std::sync::mpsc::channel::<GatewayEvent>();
+        let gateway = Gateway::start(
+            runtime.handle(),
+            Http::new(&format!("http://{addr}")).unwrap(),
+            GatewayConfig::default(),
+            Arc::new(move |event| {
+                let _ = seen.send(event);
+            }),
+        );
+        let limited = |e: &GatewayEvent| matches!(e, GatewayEvent::Refused(Some(r)) if r == TOO_MANY_CONNECTIONS_REASON);
+        let until = |done: &dyn Fn(&GatewayEvent) -> bool| {
+            let mut got = Vec::new();
+            loop {
+                let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+                let last = done(&event);
+                got.push(event);
+                if last {
+                    return got;
+                }
+            }
+        };
+        let wait = Duration::from_secs(5);
+        let front = |on| FocusClaim {
+            on,
+            ..FocusClaim::default()
+        };
+
+        let uri = upgrades.recv_timeout(wait).unwrap();
+        assert!(uri.ends_with("/ws?caps=vc,limit"), "{uri}");
+        until(&limited);
+        // The backoff's first retry is immediate; the long delay is not.
+        assert!(upgrades.recv_timeout(Duration::from_millis(500)).is_err());
+
+        // In front: at once. Still over the limit: never open meanwhile.
+        gateway.set_focus(front(true));
+        upgrades.recv_timeout(wait).unwrap();
+        let second = until(&limited);
+        assert!(
+            !second.iter().any(|e| matches!(
+                e,
+                GatewayEvent::Ready
+                    | GatewayEvent::Refused(None)
+                    | GatewayEvent::Status(GatewayStatus::Open)
+            )),
+            "{second:?}"
+        );
+
+        // In front again, and in: open and ready once the server spoke.
+        gateway.set_focus(front(false));
+        gateway.set_focus(front(true));
+        upgrades.recv_timeout(wait).unwrap();
+        let third = until(&|e| matches!(e, GatewayEvent::Ready));
+        let at = |wanted: &dyn Fn(&GatewayEvent) -> bool| third.iter().position(wanted);
+        let cleared = at(&|e| matches!(e, GatewayEvent::Refused(None))).unwrap();
+        let open = at(&|e| matches!(e, GatewayEvent::Status(GatewayStatus::Open))).unwrap();
+        assert!(cleared < open, "{third:?}");
+        gateway.stop();
     }
 
     /// An `ok` does not make a socket healthy: the server confirms one

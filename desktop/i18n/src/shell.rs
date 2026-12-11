@@ -34,6 +34,9 @@ crate::strings! {
     /// The desktop app's own: the server turned the upgrade down.
     connection_refused = "Keine Verbindung – vom Server abgelehnt"
         | "No connection – refused by the server";
+    /// The account is over its socket limit (GEL-541).
+    connection_too_many = "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden."
+        | "Too many Gelabber windows are open for this account. Close one to connect.";
 
     user_panel_settings = "Einstellungen" | "Settings";
 
@@ -212,6 +215,17 @@ crate::strings! {
     notify_unknown_level = "Diese Stufe kennt diese Version von Gelabber nicht. Bitte wähle zuerst eine Stufe."
         | "This version of Gelabber doesn’t know this level. Please pick a level first.";
 
+    /// The desktop app's own: a request that found no server (refused, no
+    /// such host, no route), GEL-540.
+    network_unreachable = "Der Server ist nicht erreichbar. Prüfe die Verbindung."
+        | "The server can’t be reached. Check the connection.";
+    /// The desktop app's own: the secure connection to the server failed.
+    network_tls = "Die sichere Verbindung zum Server ist fehlgeschlagen."
+        | "The secure connection to the server failed.";
+    /// The desktop app's own: the connection broke off mid-request.
+    network_interrupted = "Die Verbindung zum Server ist abgebrochen. Bitte noch einmal versuchen."
+        | "The connection to the server broke off. Please try again.";
+
     /// The desktop app's own: an attachment upload the storage turned down.
     error_upload_failed = "Der Upload ist fehlgeschlagen." | "The upload failed.";
     /// The desktop app's own: an older page of history had nothing readable.
@@ -226,6 +240,22 @@ crate::strings! {
     user_panel_feedback = "Feedback geben" | "Give feedback";
     /// The item's accessible suffix while a reply is unread.
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
+}
+
+/// "Du wurdest aus Lounge entfernt." (web `removed.kickedFrom`).
+pub fn removed_kicked_from(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Du wurdest aus {server} entfernt."),
+        Locale::En => format!("You were removed from {server}."),
+    }
+}
+
+/// "Du wurdest in Lounge gesperrt." (web `removed.bannedFrom`).
+pub fn removed_banned_from(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Du wurdest in {server} gesperrt."),
+        Locale::En => format!("You were banned from {server}."),
+    }
 }
 
 /// The desktop app's own: the server turned the upgrade down, with why
@@ -545,14 +575,6 @@ pub fn toast_open_live_label(place: &str, preview: &str) -> String {
     match get() {
         Locale::De => format!("Öffnen: {place}, {preview}"),
         Locale::En => format!("Open: {place}, {preview}"),
-    }
-}
-
-/// The desktop app's own: a request that did not reach the server.
-pub fn error_transport(detail: &str) -> String {
-    match get() {
-        Locale::De => format!("Keine Verbindung zum Server ({detail})"),
-        Locale::En => format!("No connection to the server ({detail})"),
     }
 }
 

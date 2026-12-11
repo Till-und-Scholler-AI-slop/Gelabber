@@ -4,8 +4,10 @@ import { render } from "vitest-browser-react";
 
 import {
   noteAudioProcessing,
+  onNoiseFilterRetry,
   useAudioProcessing,
 } from "../voice/audioProcessing.ts";
+import { strongInfo } from "../voice/deepFilterNet.ts";
 import { openCallSettings } from "../voice/callBar.ts";
 import { MicrophoneSettings } from "../voice/QuickCallSettings.tsx";
 import { useVoice } from "../voice/session.ts";
@@ -118,7 +120,7 @@ describe("the call settings from the call bar", () => {
     await render(<Bar />);
     await userEvent.click(arrow("Eingabeeinstellungen"));
     await userEvent.click(
-      input().getByRole("button", { name: "Mikrofon testen und vergleichen" }),
+      input().getByRole("button", { name: "Mikrofon testen" }),
     );
     await expect
       .element(page.getByRole("dialog", { name: "Mikrofon testen" }))
@@ -127,7 +129,8 @@ describe("the call settings from the call bar", () => {
   });
 
   it("say under the noise filter what runs", async () => {
-    const fellBack = "Starker Filter auf Standard umgestellt: Gerät zu langsam";
+    const fellBack =
+      "Statt „Stark“ läuft „Standard“. Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut.";
     useMediaSettings.getState().patch({ processingMode: "strong" });
     useAudioProcessing.setState({
       requested: "strong",
@@ -152,7 +155,10 @@ describe("the call settings from the call bar", () => {
       );
 
     // Strong fell back: the select still says Strong, the line why not.
-    useAudioProcessing.setState({ actual: "enhanced", message: fellBack });
+    useAudioProcessing.setState({
+      actual: "enhanced",
+      strong: strongInfo("slow"),
+    });
     await expect.poll(status).toBe(fellBack);
     await expect.element(filter).toHaveValue("strong");
 
@@ -170,6 +176,59 @@ describe("the call settings from the call bar", () => {
     noteAudioProcessing(null);
     await expect.poll(status).toBeNull();
     await expect.element(filter).toBeVisible();
+  });
+
+  // GEL-233: a filter that runs other than chosen is seen in the call.
+  it("mark the microphone while the noise filter falls back, with another try", async () => {
+    const mic = () => page.getByRole("button", { name: "Stummschalten" });
+    useAudioProcessing.setState({
+      requested: "enhanced",
+      actual: "enhanced",
+      message: "Lokale Rauschunterdrückung aktiv",
+    });
+    await render(<Bar />);
+    // The chosen filter runs: no mark, no line beyond its hint.
+    await expect.element(mic()).not.toHaveAccessibleDescription();
+    expect(mic().element().querySelector(".voice-control-dot")).toBeNull();
+
+    // RNNoise failed in the call: the browser's filters stand in.
+    useAudioProcessing.setState({ actual: "browser", standIn: "error" });
+    await expect
+      .element(mic())
+      .toHaveAccessibleDescription("Dein Rauschfilter läuft nicht wie gewählt");
+    expect(mic().element().querySelector(".voice-control-dot")).not.toBeNull();
+    await userEvent.click(arrow("Eingabeeinstellungen"));
+    await expect
+      .element(
+        input().getByText(
+          "Statt „Standard“ laufen die Rauschfilter des Browsers. Der Filter ist ausgefallen. Versuche es erneut.",
+        ),
+      )
+      .toBeVisible();
+    const retried = vi.fn();
+    const stop = onNoiseFilterRetry(retried);
+    await userEvent.click(
+      input().getByRole("button", { name: "Erneut versuchen" }),
+    );
+    expect(retried).toHaveBeenCalledOnce();
+    stop();
+
+    // Where this browser cannot run it, another try would not help.
+    useAudioProcessing.setState({ standIn: "unsupported" });
+    await expect
+      .element(
+        input().getByText(
+          "Statt „Standard“ laufen die Rauschfilter des Browsers. Dieser Browser kann ihn nicht ausführen. Nimm einen aktuellen Browser oder die Desktop-App.",
+        ),
+      )
+      .toBeVisible();
+    expect(
+      input().getByRole("button", { name: "Erneut versuchen" }).query(),
+    ).toBeNull();
+
+    // Back on the chosen filter, the mark goes.
+    useAudioProcessing.setState({ actual: "enhanced", standIn: null });
+    await expect.element(mic()).not.toHaveAccessibleDescription();
   });
 
   it("open the speaker and the volumes from the headset's arrow", async () => {

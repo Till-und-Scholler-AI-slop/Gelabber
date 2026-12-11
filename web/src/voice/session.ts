@@ -10,8 +10,8 @@
 import {
   forgetStrongFallback,
   noteAudioProcessing,
+  onNoiseFilterRetry,
 } from "./audioProcessing.ts";
-import { onStrongRetry } from "./deepFilterNet.ts";
 import { readSenderPriority } from "./mediaPriority.ts";
 import {
   playCallSound,
@@ -37,6 +37,10 @@ import {
   MEDIA_VERSION,
   MediaError,
   mediaErrorMessage,
+  lostCallMessage,
+  lostCause,
+  newMediaPath,
+  signallingSilent,
 } from "./media.ts";
 import { MediaPeer } from "./mediaPeer.ts";
 import { resetPlaybackBoostForTests } from "./playbackBoost.ts";
@@ -75,6 +79,7 @@ import {
   IDLE_VOICE,
   useVoice,
   type LiveViewMode,
+  type LostCause,
   type VoiceConnection,
   type VoiceParticipant,
   type VoiceState,
@@ -218,8 +223,11 @@ function ensureBound(): void {
   gateway.onErr(onErr);
   gateway.onReady(onReady);
   onMediaSettingsChange(handleSettingsChange);
-  voice.unsubscribeStrongRetry?.();
-  voice.unsubscribeStrongRetry = onStrongRetry(() => {
+  voice.unsubscribeFilterRetry?.();
+  // "Erneut versuchen": the chosen filter again, also after it failed in
+  // the call and the browser's filters stood in.
+  voice.unsubscribeFilterRetry = onNoiseFilterRetry(() => {
+    voice.micForceBrowser = false;
     if (useVoice.getState().status === "joined") void refreshMic();
   });
   voice.unsubscribeUserVolumes?.();
@@ -840,7 +848,10 @@ function stopPeer(preserveCapture = false): void {
     voice.micJoin += 1;
   }
   if (!preserveCapture) voice.awaitingScreen = null;
-  if (!preserveCapture) voice.seatRevocations = [];
+  if (!preserveCapture) {
+    voice.seatRevocations = [];
+    voice.mediaPath = newMediaPath();
+  }
   voice.seatRetry.cancel(!preserveCapture);
   // A rebuild keeps what is captured, and with it a picker or camera prompt
   // that is still open: what the user answers there goes to the next
@@ -922,8 +933,8 @@ function stopPeer(preserveCapture = false): void {
 }
 
 /** Leaves the seat after a failure. `lost` keeps the call to offer joining
- * it again, for a connection that failed rather than a refusal. */
-function rollbackSeat(error?: unknown, lost = false): void {
+ * it again, for a connection that failed rather than a refusal, and why. */
+function rollbackSeat(error?: unknown, lost: LostCause | null = null): void {
   const state = useVoice.getState();
   const serverId = state.serverId;
   const channelId = state.channelId;
@@ -944,6 +955,7 @@ function rollbackSeat(error?: unknown, lost = false): void {
             channelId,
             channelName:
               state.channelName ?? translate(texts, "call.voiceChannel"),
+            cause: lost,
           },
         }
       : {}),
@@ -1184,6 +1196,7 @@ function onTransportState(
     if (timer) clearTimeout(timer);
     slot.delete(direction);
     voice.seatRetry.cancel();
+    voice.mediaPath = { ...voice.mediaPath, connected: true };
     if (slot.size === 0) setConnection("connected");
     noteDiagnosticEvent({
       kind: "recovery",
@@ -1242,7 +1255,7 @@ function onMediaFrame(frame: MediaServerFrame): void {
     // authority. Either way a new ticket decides: the endpoint's 401/403 ends
     // the call with its own message, a granted ticket rebuilds the seat.
     if (seatRevokedTooOften()) {
-      rollbackSeat(new MediaError(frame.e), true);
+      rollbackSeat(new Error(lostCallMessage("seatConflict")), "seatConflict");
       return;
     }
     rebuildSeat();
@@ -1532,7 +1545,7 @@ export function resetVoiceForTests(): void {
   onMediaSettingsChange(null);
   previous.unsubscribeUserVolumes?.();
   previous.unsubscribePushToTalk?.();
-  previous.unsubscribeStrongRetry?.();
+  previous.unsubscribeFilterRetry?.();
   onPushToTalkGate(null);
   configurePushToTalk(null);
 }
@@ -1754,8 +1767,10 @@ function scheduleSeatRebuild(): void {
         return;
       void startPeer(state.serverId!, state.channelId!, true);
     },
-    () =>
-      rollbackSeat(new Error(translate(texts, "error.reconnectFailed")), true),
+    () => {
+      const cause = lostCause(voice.mediaPath);
+      rollbackSeat(new Error(lostCallMessage(cause)), cause);
+    },
   );
 }
 
@@ -1798,6 +1813,7 @@ async function startPeer(
   const getUserMedia = voice.deps?.getUserMedia ?? defaultGetUserMedia;
   let pc: MediaConnection;
   if (!voice.deps?.createMediaConnection) preloadMediaSdk();
+  voice.mediaPath = { ...voice.mediaPath, signalling: null };
   try {
     const ticket = await fetchTicket(channelId);
     if (voice.seat.generation !== mine) return;
@@ -1809,10 +1825,14 @@ async function startPeer(
       },
       () => {
         if (
-          voice.seat.generation === mine &&
-          useVoice.getState().status === "joined"
+          voice.seat.generation !== mine ||
+          useVoice.getState().status !== "joined"
         )
-          scheduleSeatRebuild();
+          return;
+        // Closed before it answered the join: the media server is silent.
+        if (voice.mediaPath.signalling === null)
+          voice.mediaPath = { ...voice.mediaPath, signalling: "silent" };
+        scheduleSeatRebuild();
       },
     );
     const joined = await voice.seat.request("j", {
@@ -1820,6 +1840,7 @@ async function startPeer(
       v: MEDIA_VERSION,
     });
     if (voice.seat.generation !== mine) return;
+    voice.mediaPath = { ...voice.mediaPath, signalling: "answered" };
     pc = makeMediaConnection(
       voice.seat,
       joined.generation,
@@ -1845,6 +1866,11 @@ async function startPeer(
   } catch (error) {
     if (voice.seat.generation !== mine) return;
     voice.seatStarting = 0;
+    if (error instanceof MediaError)
+      voice.mediaPath = {
+        ...voice.mediaPath,
+        signalling: signallingSilent(error.code) ? "silent" : null,
+      };
     if (error instanceof MediaError && error.code === "update_required") {
       rollbackSeat(new Error(translate(texts, "error.update")));
       return;
@@ -1864,7 +1890,17 @@ async function startPeer(
       scheduleSeatRebuild();
       return;
     }
-    rollbackSeat(error, retryableTicketError(error));
+    if (!retryableTicketError(error)) {
+      rollbackSeat(error);
+      return;
+    }
+    // A first join does not retry: a media server that did not answer
+    // says so now, as it would after the rebuilds.
+    const cause = lostCause(voice.mediaPath);
+    rollbackSeat(
+      cause === "serverDown" ? new Error(lostCallMessage(cause)) : error,
+      cause === "serverDown" ? cause : "connectionLost",
+    );
     return;
   }
 

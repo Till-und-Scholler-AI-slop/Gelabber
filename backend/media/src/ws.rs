@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+use crate::error::SfuError;
 use crate::limits::{PendingSlot, Refused};
 use crate::protocol::{ClientFrame, MEDIA_PROTOCOL_VERSION, OUTBOUND_CAPACITY, ServerFrame};
 use crate::sfu::PeerId;
@@ -310,7 +311,7 @@ async fn handle(
     let result = match frame {
         ClientFrame::Join { tk, v, .. } => {
             if joined.is_some() {
-                Err("bad_request")
+                Err("bad_request".into())
             } else {
                 join(state, &tk, v, out, joined).await
             }
@@ -323,16 +324,39 @@ async fn handle(
             if let Some((peer, channel)) = *joined {
                 state.sfu.rpc(peer, channel, frame).await.map_err(|err| {
                     warn!(peer=%peer.0,error=%err,code=err.code(),"mediasoup control failed");
-                    err.code()
+                    err.into()
                 })
             } else {
-                Err("unauthorized")
+                Err("unauthorized".into())
             }
         }
     };
     match result {
         Ok(data) => ServerFrame::Result { id, data },
-        Err(code) => ServerFrame::request_error(id, code),
+        Err(refusal) => ServerFrame::Err {
+            id: Some(id),
+            e: refusal.code.into(),
+            detail: refusal.detail.map(Into::into),
+        },
+    }
+}
+/// A request's error answer: the code every client reads and the detail
+/// that narrows it.
+struct Refusal {
+    code: &'static str,
+    detail: Option<&'static str>,
+}
+impl From<&'static str> for Refusal {
+    fn from(code: &'static str) -> Self {
+        Self { code, detail: None }
+    }
+}
+impl From<SfuError> for Refusal {
+    fn from(err: SfuError) -> Self {
+        Self {
+            code: err.code(),
+            detail: err.detail(),
+        }
     }
 }
 async fn join(
@@ -341,7 +365,7 @@ async fn join(
     version: u8,
     out: &mpsc::Sender<ServerFrame>,
     joined: &mut Option<(PeerId, Uuid)>,
-) -> Result<Value, &'static str> {
+) -> Result<Value, Refusal> {
     // A ticket that could not be checked is not a refusal: the client takes
     // a new one.
     let claim = ticket::consume(state.sfu.redis(), code)
@@ -353,14 +377,9 @@ async fn join(
     let peer = state
         .sfu
         .join_authorized_version(claim, version, out.clone())
-        .await
-        .map_err(|err| err.code())?;
+        .await?;
     *joined = Some((peer, channel));
-    let data = state
-        .sfu
-        .join_data(peer, channel)
-        .await
-        .map_err(|err| err.code())?;
+    let data = state.sfu.join_data(peer, channel).await?;
     debug!(%user,%channel,"mediasoup ticket accepted");
     Ok(data)
 }

@@ -39,7 +39,12 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
-import { useAudioProcessing, type ProcessingInfo } from "./audioProcessing.ts";
+import {
+  filterMismatch,
+  useAudioProcessing,
+  type ProcessingInfo,
+} from "./audioProcessing.ts";
+import { NoiseFilterFallback } from "./NoiseFilterFallback.tsx";
 import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
 import { useOpenMediaSettings } from "./mediaSettingsLink.ts";
 import {
@@ -575,9 +580,9 @@ function NoOtherMicrophone({
 type VoiceSettingsKey = keyof typeof voiceSettings.de;
 
 /** What runs under the noise filter's select: the chosen filter's short
- * hint while it runs; otherwise the line of the settings page, which says
- * why another one runs (Strong fell back to Standard). While a new choice
- * takes over, that it loads. Nothing without a capture. */
+ * hint while it runs; otherwise the line of the settings page. While a new
+ * choice takes over, that it loads. Nothing without a capture. A filter
+ * that fell back says so in NoiseFilterFallback instead. */
 function noiseFilterStatus(
   chosen: AudioProcessingMode,
   processing: Pick<ProcessingInfo, "requested" | "actual" | "message">,
@@ -604,14 +609,17 @@ function NoiseFilterField({ id }: { id: string }) {
   const chosen = useMediaSettings((s) => s.processingMode);
   const patch = useMediaSettings((s) => s.patch);
   const processing = useAudioProcessing();
-  const status = noiseFilterStatus(chosen, processing, t, tc("loading"));
+  const mismatch = filterMismatch(chosen, processing);
+  const status = mismatch
+    ? null
+    : noiseFilterStatus(chosen, processing, t, tc("loading"));
   return (
     <div className="voice-quick-field">
       <label htmlFor={id}>{t("quick.noiseFilter")}</label>
       <Select
         id={id}
         value={chosen}
-        aria-describedby={status ? `${id}-status` : undefined}
+        aria-describedby={status || mismatch ? `${id}-status` : undefined}
         onChange={(event) =>
           patch({ processingMode: asProcessingMode(event.target.value) })
         }
@@ -624,7 +632,14 @@ function NoiseFilterField({ id }: { id: string }) {
           ),
         )}
       </Select>
-      {status ? (
+      {mismatch ? (
+        <NoiseFilterFallback
+          id={`${id}-status`}
+          className="voice-quick-note"
+          chosen={chosen}
+          mismatch={mismatch}
+        />
+      ) : status ? (
         <p id={`${id}-status`} role="status" className="voice-quick-note">
           {status}
         </p>

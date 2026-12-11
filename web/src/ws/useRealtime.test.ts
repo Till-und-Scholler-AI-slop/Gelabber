@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client.ts";
 import { takeStamp } from "../auth/scope.ts";
 import { login, logout, resetSessionForTests } from "../auth/session.ts";
+import { setLocale } from "../i18n/locale.ts";
 import {
   applyChannelEvent,
   messageKeys,
@@ -26,10 +27,12 @@ import {
   applyAccountDeleted,
   applyGatewayEvent,
   attachRealtimeRecovery,
+  cachedServerName,
   isAccessChange,
   isOwnerChange,
   joinedMember,
   leftMember,
+  removalNotice,
 } from "./useRealtime.ts";
 
 class Socket implements SocketLike {
@@ -1403,8 +1406,56 @@ describe("a member's account deleted, and ownership moved (#519)", () => {
         1,
         event({ t: "d", i: "user-a", d: k ? { k } : null }),
       );
-    expect(removed("b")).toBe("banned");
-    expect(removed("k")).toBe("kicked");
+    expect(removed("b")).toEqual({ reason: "banned", server: undefined });
+    expect(removed("k")).toEqual({ reason: "kicked", server: undefined });
+  });
+
+  it("names the server this account was removed from, read before the event drops it (GEL-539)", () => {
+    const queryClient = client();
+    const list = serverKeys.list("user-a", 1);
+    queryClient.setQueryData(list, [
+      { id: "s1", name: "Lounge" },
+      { id: "s2", name: "Filmclub" },
+    ]);
+    const removed = (s: string, k: string) =>
+      applyGatewayEvent(
+        queryClient,
+        "user-a",
+        1,
+        event({ t: "d", s, i: "user-a", d: { k } }),
+      )!;
+
+    const kicked = removed("s1", "k");
+    const banned = removed("s2", "b");
+
+    expect(queryClient.getQueryData(list)).toEqual([]);
+    expect(kicked).toEqual({ reason: "kicked", server: "Lounge" });
+    expect(banned).toEqual({ reason: "banned", server: "Filmclub" });
+    try {
+      expect(removalNotice(kicked)).toBe("Du wurdest aus Lounge entfernt.");
+      expect(removalNotice(banned)).toBe("Du wurdest in Filmclub gesperrt.");
+      setLocale("en", { persist: false });
+      expect(removalNotice(kicked)).toBe("You were removed from Lounge.");
+      expect(removalNotice(banned)).toBe("You were banned from Filmclub.");
+      // A server the cache never held keeps the general sentence.
+      expect(removalNotice({ reason: "kicked", server: undefined })).toBe(
+        "You were removed from the server.",
+      );
+    } finally {
+      setLocale("de", { persist: false });
+    }
+  });
+
+  it("finds a removed server's name in its kept detail when the list lacks it", () => {
+    const queryClient = client();
+    queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
+      id: "s1",
+      name: "Lounge",
+      channels: [],
+      members: [],
+    });
+    expect(cachedServerName(queryClient, "user-a", 1, "s1")).toBe("Lounge");
+    expect(cachedServerName(queryClient, "user-a", 1, "s2")).toBeUndefined();
   });
 });
 

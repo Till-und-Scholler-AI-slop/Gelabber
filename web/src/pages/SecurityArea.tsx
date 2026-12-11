@@ -27,6 +27,7 @@ import {
   requestExport,
   useExport,
 } from "../account/export.ts";
+import { UploadQuotaSection } from "../account/uploadQuota.tsx";
 import { ApiError } from "../api/client.ts";
 import {
   apiErrorMessage,
@@ -122,6 +123,7 @@ function AccountSecurity({ userId, email }: { userId: string; email: string }) {
       </p>
       <SignInSection userId={userId} />
       <DevicesSection userId={userId} />
+      <UploadQuotaSection userId={userId} />
       <AccountDataSection userId={userId} />
     </>
   );

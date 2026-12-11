@@ -59,7 +59,10 @@ pub fn visible(app: &AppCtx) -> bool {
 
 /// `.voice-session-lost`: the warning, "Verbindung verloren" over the
 /// channel, "Erneut versuchen" and "Schließen".
-fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Uuid) {
+fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: gelabber_call::LostCall) {
+    let gelabber_call::LostCall {
+        server, channel, ..
+    } = call;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let painter = ui.painter().clone();
@@ -84,10 +87,24 @@ fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Uuid) 
     if ui.put(retry, Button::new(label)).clicked() {
         app.call.join(server, channel);
     }
+    // A server or path problem: the diagnostics say more (GEL-237).
+    let mut end = retry.left();
+    if call.cause.diagnosable() {
+        let label = texts::quality_all_details();
+        let width = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
+        let details = Rect::from_min_size(pos2(end - 6.0 - width, cy - 18.0), vec2(width, 36.0));
+        if ui.put(details, Button::new(label).ghost()).clicked() {
+            crate::screens::settings::open_media(
+                ui.ctx(),
+                crate::screens::settings::MediaTarget::Diagnostics,
+            );
+        }
+        end = details.left();
+    }
     let x = left + 2.0;
     icons::paint(&painter, Icon::Warning, pos2(x, cy - 8.0), 16.0, c.danger);
     let x = x + 16.0 + 8.0;
-    let max = (retry.left() - 6.0 - x).max(10.0);
+    let max = (end - 6.0 - x).max(10.0);
     let name = app
         .client
         .with_state(|s| s.channel(channel).map(|ch| ch.name.clone()))
@@ -166,8 +183,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let Some((server, channel)) = session::joined(&state) else {
         // A key held as the call ended is not the next call's.
         release_window(ui.ctx(), app.call);
-        if let Some((server, channel)) = state.lost_call {
-            lost(ui, app, rect, server, channel);
+        if let Some(call) = state.lost_call {
+            lost(ui, app, rect, call);
         }
         return;
     };
@@ -370,7 +387,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         // be missed and the microphone left open once it works again.
         release_window(ui.ctx(), app.call);
     } else {
-        let ptt = prefs::get(ui.ctx()).voice_input == "ptt";
+        let p = prefs::get(ui.ctx());
+        let ptt = p.voice_input == "ptt";
         push_to_talk(ui, app, ptt && !muted);
         // The call's gate, whichever source holds it (and its release delay).
         let held = app.call.with_state(|s| s.push_to_talk_open);
@@ -380,6 +398,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         let silent = state.mic_silent && !muted;
         if silent {
             detail = format!("{} · {detail}", texts::controls_mic_silent());
+        }
+        // Another noise filter runs than the chosen one (GEL-233): the same
+        // mark; the call settings at the arrow say which, why and what to do.
+        let mismatch = super::diagnostics::filter_mismatch(&p.processing_mode, &state).is_some();
+        if mismatch {
+            detail = format!("{} · {detail}", texts::controls_filter_mismatch());
         }
         let word = if state.muted && !state.deafened && !narrow {
             Some(texts::controls_muted())
@@ -406,8 +430,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             title,
             Some(&detail),
         );
-        if silent {
-            warning_dot(ui, &mic);
+        if silent || mismatch {
+            let dot = warning_dot(ui, &mic);
+            if mismatch {
+                let mark = ui.interact(dot, Id::unique("gelabber-filter-mismatch"), Sense::hover());
+                crate::widgets::announce(
+                    &mark,
+                    egui::Role::Image,
+                    texts::controls_filter_mismatch(),
+                );
+            }
         }
         if mic.clicked() {
             app.call.set_muted(!muted);
@@ -961,12 +993,14 @@ pub(super) fn call_tip(ctx: &egui::Context, which: CallKey, off: bool) -> (&'sta
 }
 
 /// The warning dot over the microphone icon's corner (`.voice-control-dot`),
-/// ringed in the panel: no microphone, or one that sends nothing.
-fn warning_dot(ui: &Ui, mic: &egui::Response) {
+/// ringed in the panel: no microphone, one that sends nothing, or another
+/// noise filter than the chosen one. Returns the ring's rect.
+fn warning_dot(ui: &Ui, mic: &egui::Response) -> Rect {
     let c = Theme::of(ui.ctx()).c;
     let dot = pos2(mic.rect.left() + 20.0 + 4.0, mic.rect.top() + 6.0 + 4.0);
     ui.painter().circle_filled(dot, 4.0, c.panel);
     ui.painter().circle_filled(dot, 2.5, c.warning);
+    Rect::from_center_size(dot, vec2(8.0, 8.0))
 }
 
 /// The arrow beside the microphone or the headset (`CallSettingsArrow`,

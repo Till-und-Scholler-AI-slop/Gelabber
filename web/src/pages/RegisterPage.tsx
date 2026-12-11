@@ -1,6 +1,12 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 
 import { ApiError } from "../api/client.ts";
 import {
@@ -28,6 +34,7 @@ import {
   withoutInvitationField,
 } from "../auth/registration.ts";
 import { login, register } from "../auth/session.ts";
+import type { User } from "../auth/types.ts";
 import { RESEND_COOLDOWN_S, useCooldown } from "../auth/useCooldown.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
@@ -160,6 +167,7 @@ export function RegisterPage() {
         </Link>
       </p>
       <ProviderSignIn
+        action="sign_up"
         redirect={redirect}
         // A new account on an invitation-only instance needs the code too.
         invitation={() =>
@@ -248,9 +256,15 @@ export function RegisterPage() {
   );
 }
 
+/** The least time between two checks that the window's focus starts. */
+export const CONFIRMATION_CHECK_MS = 10_000;
+
 /**
  * "Postfach prüfen": what happens next, a resend that does not need a
  * detour through the sign-in page, and a way back to fix the address.
+ * Once the address is confirmed (in another tab or on another device),
+ * coming back to this window or "Ich habe bestätigt" signs in with the
+ * password from the form, without sending another mail.
  */
 export function MailSent({
   email,
@@ -269,16 +283,40 @@ export function MailSent({
   // The first mail just went out.
   const { seconds, start } = useCooldown(RESEND_COOLDOWN_S);
   const { status, show } = useInlineStatus();
+  const lastCheck = useRef(-Infinity);
+
+  const signedIn = () => {
+    // Confirmed meanwhile: signed in now, and the parked target is not
+    // needed any more.
+    takePendingRedirect();
+    void navigate({ href: redirect ?? "/", replace: true });
+  };
+  const showError = (error: unknown) =>
+    show({
+      tone: "error",
+      message:
+        error instanceof ApiError
+          ? apiErrorMessage(error)
+          : errorMessage("internal"),
+    });
+
+  // The variable says whether "Ich habe bestätigt" was pressed, so a
+  // refusal says why.
+  const check = useMutation<User, Error, boolean>({
+    mutationFn: () => login(email, password, { resendConfirmation: false }),
+    onSuccess: signedIn,
+    onError: (error, asked) => {
+      if (!asked) return;
+      if (error instanceof ApiError && error.code === "email_unverified")
+        show({ tone: "neutral", message: t("register.notConfirmed") });
+      else showError(error);
+    },
+  });
 
   const resend = useMutation({
     // Signing in to an unconfirmed account sends a fresh link.
     mutationFn: () => login(email, password),
-    onSuccess: () => {
-      // Confirmed meanwhile, on another device: signed in now, and the
-      // parked target is not needed any more.
-      takePendingRedirect();
-      void navigate({ href: redirect ?? "/", replace: true });
-    },
+    onSuccess: signedIn,
     onError: (error) => {
       if (error instanceof ApiError && error.code === "email_unverified") {
         start(RESEND_COOLDOWN_S);
@@ -291,15 +329,30 @@ export function MailSent({
         error.retryAfter
       )
         start(Math.ceil(error.retryAfter));
-      show({
-        tone: "error",
-        message:
-          error instanceof ApiError
-            ? apiErrorMessage(error)
-            : errorMessage("internal"),
-      });
+      showError(error);
     },
   });
+
+  const busy = check.isPending || resend.isPending;
+  const runCheck = (asked: boolean) => {
+    if (busy) return;
+    lastCheck.current = Date.now();
+    check.mutate(asked);
+  };
+  const onReturn = useEffectEvent(() => {
+    if (document.visibilityState !== "visible") return;
+    if (Date.now() - lastCheck.current < CONFIRMATION_CHECK_MS) return;
+    runCheck(false);
+  });
+  useEffect(() => {
+    const listener = () => onReturn();
+    window.addEventListener("focus", listener);
+    document.addEventListener("visibilitychange", listener);
+    return () => {
+      window.removeEventListener("focus", listener);
+      document.removeEventListener("visibilitychange", listener);
+    };
+  }, []);
 
   return (
     <section className="lr-auth-card">
@@ -320,13 +373,26 @@ export function MailSent({
       </div>
       <div className="auth-actions">
         <Button
+          variant="primary"
           size="lg"
-          disabled={seconds > 0}
+          disabled={busy}
+          pending={check.isPending && check.variables === true}
+          pendingLabel={t("login.submitting")}
+          onClick={() => runCheck(true)}
+        >
+          {t("register.confirmed")}
+        </Button>
+        <Button
+          size="lg"
+          disabled={seconds > 0 || check.isPending}
           pending={resend.isPending}
           pendingLabel={t("page.sending")}
-          onClick={() => resend.mutate()}
+          onClick={() => {
+            lastCheck.current = Date.now();
+            resend.mutate();
+          }}
         >
-          {seconds > 0 ? t("page.resendIn", { seconds }) : t("register.resend")}
+          {seconds > 0 ? t("page.resendIn", { seconds }) : t("page.resendLink")}
         </Button>
         <InlineStatus status={status} />
         <Button variant="ghost" size="lg" onClick={onOtherAddress}>
