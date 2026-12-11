@@ -720,7 +720,7 @@ fn a_provider_sign_in_signs_in() {
         ("POST", "/auth/oidc/google/start") => {
             let start: serde_json::Value = serde_json::from_str(body).expect("body");
             assert_eq!(start["purpose"], "sign_in");
-            assert_eq!(start["redirect"], "/settings/profil");
+            assert_eq!(start["redirect"], "/settings/profile");
             assert_eq!(
                 start["desktop"]["challenge"].as_str().map(str::len),
                 Some(43)
@@ -743,7 +743,7 @@ fn a_provider_sign_in_signs_in() {
         }
         _ => google(method, at),
     });
-    let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofil");
+    let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
     browser(&harness, true);
     wait_for_label(&mut harness, "Über Google anmelden");
     click(&mut harness, "Über Google anmelden");
@@ -758,7 +758,7 @@ fn a_provider_sign_in_signs_in() {
         .location()
         .path
         .clone();
-    assert_eq!(path, "/settings/profil");
+    assert_eq!(path, "/settings/profile");
 }
 
 /// A refusal of the exchange is the form's error, in the web's words; an
@@ -817,8 +817,8 @@ fn a_provider_sign_in_without_an_invitation_goes_to_register() {
     });
     for (from, to) in [
         (
-            "/login?redirect=%2Fsettings%2Fprofil",
-            "/register?oidc_error=invitation_required&redirect=/settings/profil",
+            "/login?redirect=%2Fsettings%2Fprofile",
+            "/register?oidc_error=invitation_required&redirect=/settings/profile",
         ),
         (
             "/register?redirect=%2Finvite%2Fx",

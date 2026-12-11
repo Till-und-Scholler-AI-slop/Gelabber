@@ -1,4 +1,4 @@
-//! `/betrieb` in the app (#517): the operator area is the web's only, so
+//! `/operator` in the app (#517): the operator area is the web's only, so
 //! the page is a card that opens it in the system browser, and the user
 //! menu's "Betrieb" opens it there directly.
 
@@ -6,31 +6,40 @@ use egui::{Rect, Ui, pos2};
 use gelabber_i18n::operator as texts;
 
 use crate::app::AppCtx;
+use crate::route::OLD_OPERATOR_PAGES;
 use crate::screens::auth::layout;
 use crate::theme::space;
 use crate::widgets::Button;
 
-/// Where `/betrieb` and the user menu's "Betrieb" lead
+/// Where `/operator` and the user menu's "Betrieb" lead
 /// (`DEFAULT_OPERATOR_PAGE` in web/src/operator/areas.ts).
-pub const DEFAULT_PAGE: &str = "server";
+pub const DEFAULT_PAGE: &str = "servers";
 
 /// The area's pages (`OPERATOR_PAGES` in web/src/operator/areas.ts).
 pub const PAGES: [&str; 6] = [
-    "einladungen",
-    "konten",
-    "server",
-    "meldungen",
-    "feedback",
-    "auslastung",
+    "invites", "accounts", "servers", "reports", "feedback", "usage",
 ];
 
-/// `isOperatorPage`: `/betrieb` itself, or one of [`PAGES`]; any other
+/// `isOperatorPage`: `/operator` itself, or one of [`PAGES`]; any other
 /// page is "not found", as on the web.
 pub fn is_page(page: Option<&str>) -> bool {
     page.is_none_or(|page| PAGES.contains(&page))
 }
 
-/// Opens `path` of the server's web client (e.g. `/betrieb/server`) in the
+/// The web client's address of `page` (the default page for `None`) that
+/// the browser opens: the old `/betrieb/<page>`, the only one a server one
+/// minor version older knows, and which a newer one forwards. remove in
+/// v0.18: then every server knows `/operator/<page>`.
+pub fn web_path(page: Option<&str>) -> String {
+    let page = page.unwrap_or(DEFAULT_PAGE);
+    let old = OLD_OPERATOR_PAGES
+        .iter()
+        .find(|(_, new)| *new == page)
+        .map_or(page, |(old, _)| old);
+    format!("/betrieb/{old}")
+}
+
+/// Opens `path` of the server's web client (e.g. [`web_path`]) in the
 /// system browser; a failure is only logged, as for a chat link.
 pub fn open_in_browser(app: &AppCtx, path: &str) {
     crate::platform::open_url_logged(&app.client.http().url(path));
@@ -56,19 +65,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, page: Rect, path: &str) {
 
 #[cfg(test)]
 mod tests {
-    /// `/betrieb` and its six pages have the hand-off card; any other
+    /// `/operator` and its six pages have the hand-off card; any other
     /// page is "not found", as `requireOperator` answers on the web.
     #[test]
     fn only_the_areas_pages_are_known() {
         assert_eq!(
             super::PAGES,
             [
-                "einladungen",
-                "konten",
-                "server",
-                "meldungen",
-                "feedback",
-                "auslastung"
+                "invites", "accounts", "servers", "reports", "feedback", "usage"
             ]
         );
         assert!(super::is_page(None));
@@ -77,8 +81,32 @@ mod tests {
         for page in super::PAGES {
             assert!(super::is_page(Some(page)), "{page}");
         }
-        for page in ["unbekannt", "Server", "settings", ""] {
+        for page in [
+            "unbekannt",
+            "Servers",
+            "settings",
+            "",
+            "server",
+            "meldungen",
+        ] {
             assert!(!super::is_page(Some(page)), "{page}");
+        }
+    }
+
+    /// The browser gets the old address of every page, which servers one
+    /// minor version older still serve and newer ones forward.
+    #[test]
+    fn the_browser_opens_the_old_address() {
+        assert_eq!(super::web_path(None), "/betrieb/server");
+        for (page, old) in [
+            ("invites", "/betrieb/einladungen"),
+            ("accounts", "/betrieb/konten"),
+            ("servers", "/betrieb/server"),
+            ("reports", "/betrieb/meldungen"),
+            ("feedback", "/betrieb/feedback"),
+            ("usage", "/betrieb/auslastung"),
+        ] {
+            assert_eq!(super::web_path(Some(page)), old, "{page}");
         }
     }
 }

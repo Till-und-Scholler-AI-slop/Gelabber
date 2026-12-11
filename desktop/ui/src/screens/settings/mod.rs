@@ -45,39 +45,39 @@ pub struct Area {
 
 pub const AREAS: [Area; 11] = [
     Area {
-        id: "profil",
-        group: "konto",
-        label: texts::area_profil_label,
-        description: texts::area_profil_description,
+        id: "profile",
+        group: "account",
+        label: texts::area_profile_label,
+        description: texts::area_profile_description,
         scope: Some(Scope::Account),
     },
     Area {
-        id: "konto",
-        group: "konto",
-        label: texts::area_konto_label,
-        description: texts::area_konto_description,
+        id: "security",
+        group: "account",
+        label: texts::area_security_label,
+        description: texts::area_security_description,
         scope: Some(Scope::Account),
     },
     // While the instance takes feedback (#542).
     Area {
         id: "feedback",
-        group: "konto",
+        group: "account",
         label: texts::area_feedback_label,
         description: texts::area_feedback_description,
         scope: Some(Scope::Account),
     },
     Area {
-        id: "blockiert",
-        group: "konto",
-        label: texts::area_blockiert_label,
-        description: texts::area_blockiert_description,
+        id: "blocked",
+        group: "account",
+        label: texts::area_blocked_label,
+        description: texts::area_blocked_description,
         scope: Some(Scope::Account),
     },
     Area {
-        id: "darstellung",
+        id: "appearance",
         group: "app",
-        label: texts::area_darstellung_label,
-        description: texts::area_darstellung_description,
+        label: texts::area_appearance_label,
+        description: texts::area_appearance_description,
         scope: None,
     },
     Area {
@@ -102,10 +102,10 @@ pub const AREAS: [Area; 11] = [
         scope: Some(Scope::Device),
     },
     Area {
-        id: "benachrichtigungen",
+        id: "notifications",
         group: "app",
-        label: texts::area_benachrichtigungen_label,
-        description: texts::area_benachrichtigungen_description,
+        label: texts::area_notifications_label,
+        description: texts::area_notifications_description,
         scope: None,
     },
     Area {
@@ -125,10 +125,10 @@ pub const AREAS: [Area; 11] = [
     },
 ];
 
-const GROUPS: [(&str, Text); 2] = [("konto", texts::group_konto), ("app", texts::group_app)];
+const GROUPS: [(&str, Text); 2] = [("account", texts::group_account), ("app", texts::group_app)];
 
 /// Where `/settings` and the gear lead.
-pub const DEFAULT_AREA: &str = "darstellung";
+pub const DEFAULT_AREA: &str = "appearance";
 
 /// Where a way to the call's settings leads (#570, voice/mediaSettingsLink.ts):
 /// Settings → Audio or Video, the diagnostics a section at the end of
@@ -195,9 +195,18 @@ fn diagnostics_wanted(ctx: &egui::Context, fragment: &str) -> bool {
     now <= at + 4
 }
 
-/// Old area ids that still reach their page: "Profilkarte" became part of
-/// "Profil" in v0.15 (GEL-101), and links to it stay (`settingsAreaAlias`).
-const AREA_ALIASES: [(&str, &str); 1] = [("profilkarte", "profil")];
+/// Old area ids that still reach their page (`settingsAreaAlias`). The
+/// areas had German ids until GEL-257, and mails already sent link to
+/// them, so these stay. "Profilkarte" became part of "Profil" in v0.15
+/// (GEL-101).
+const AREA_ALIASES: [(&str, &str); 6] = [
+    ("profil", "profile"),
+    ("profilkarte", "profile"),
+    ("konto", "security"),
+    ("blockiert", "blocked"),
+    ("darstellung", "appearance"),
+    ("benachrichtigungen", "notifications"),
+];
 
 fn area_of(id: Option<&str>) -> &'static Area {
     let id = id.unwrap_or(DEFAULT_AREA);
@@ -448,7 +457,7 @@ pub(crate) fn go(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
 
 /// [`go`] for an area drawn under the page's lock, which it already holds.
 fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
-    if s.area == "profil" && s.card.dirty {
+    if s.area == "profile" && s.card.dirty {
         s.leave_to = Some(href.to_owned());
         controls::ask(
             ctx,
@@ -495,9 +504,15 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             }
         }
     }
-    // `/settings` goes on to the default area (`<Navigate replace>`).
+    // `/settings` goes on to the default area (`<Navigate replace>`), an
+    // old id to its area with what the link carries, such as
+    // `?connected=google` after linking a provider.
     if area.is_none_or(|a| a != info.id) {
-        app.nav.replace(&format!("/settings/{}", info.id));
+        let href = app
+            .nav
+            .location()
+            .moved_to(&format!("/settings/{}", info.id));
+        app.nav.replace(&href);
     }
     let rect = ui.max_rect();
     // The sidebar's title already names the page (UserSettingsPage).
@@ -537,7 +552,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
         // Rows and forms keep one measure; Profil and Themes give the
         // rest to their previews (`.settings-area > *`).
         let column = match info.id {
-            "profil" | "themes" => width - 80.0,
+            "profile" | "themes" => width - 80.0,
             _ => (width - 80.0).min(controls::MEASURE),
         };
         let inner = Rect::from_min_size(
@@ -561,10 +576,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
         };
         controls::area_heading(&mut child, (info.label)(), info.scope, description);
         match info.id {
-            "profil" => card::area(&mut child, app, &user, &mut st.card, viewport),
-            "konto" => security::area(&mut child, app, &user, &mut st.security),
-            "blockiert" => crate::screens::shell::blocks::area(&mut child, app),
-            "darstellung" => appearance::area(&mut child, app, &mut st.appearance),
+            "profile" => card::area(&mut child, app, &user, &mut st.card, viewport),
+            "security" => security::area(&mut child, app, &user, &mut st.security),
+            "blocked" => crate::screens::shell::blocks::area(&mut child, app),
+            "appearance" => appearance::area(&mut child, app, &mut st.appearance),
             "themes" => themes::area(&mut child, app, &mut st.themes, viewport),
             "audio" => {
                 media::audio(&mut child, app, &mut st.media);
@@ -572,7 +587,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
                 media::diagnostics(&mut child, app, wanted);
             }
             "video" => media::video(&mut child, app, &mut st.media),
-            "benachrichtigungen" => notifications::area(&mut child, app, &mut st.notifications),
+            "notifications" => notifications::area(&mut child, app, &mut st.notifications),
             "app" => desktop_app::area(&mut child, &mut st.desktop_app),
             "about" => about::area(&mut child, app, &mut st.about),
             "feedback" => feedback::area(&mut child, app, &mut st.feedback),

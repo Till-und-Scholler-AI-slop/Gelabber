@@ -12,18 +12,18 @@ crate::strings! {
     title = "Einstellungen" | "Settings";
     close_label = "Einstellungen schließen" | "Close settings";
 
-    group_konto = "Konto" | "Account";
+    group_account = "Konto" | "Account";
     group_app = "App" | "App";
-    area_profil_label = "Profil" | "Profile";
-    area_profil_description = "Name, Bild und Profilkarte: so sehen dich andere."
+    area_profile_label = "Profil" | "Profile";
+    area_profile_description = "Name, Bild und Profilkarte: so sehen dich andere."
         | "Name, picture and profile card: how others see you.";
-    area_konto_label = "Sicherheit" | "Security";
-    area_konto_description = "Anmeldung, Geräte, Uploads und Kontodaten."
+    area_security_label = "Sicherheit" | "Security";
+    area_security_description = "Anmeldung, Geräte, Uploads und Kontodaten."
         | "Sign-in, devices, uploads and account data.";
-    area_blockiert_label = "Blockiert" | "Blocked";
-    area_blockiert_description = "Wen du blockierst." | "People you block.";
-    area_darstellung_label = "Darstellung" | "Appearance";
-    area_darstellung_description = "Sprache, Farbschema, Textgröße und Bewegung."
+    area_blocked_label = "Blockiert" | "Blocked";
+    area_blocked_description = "Wen du blockierst." | "People you block.";
+    area_appearance_label = "Darstellung" | "Appearance";
+    area_appearance_description = "Sprache, Farbschema, Textgröße und Bewegung."
         | "Language, colour scheme, text size and motion.";
     area_themes_label = "Themes" | "Themes";
     area_themes_description = "Farbpaletten und eigene Themes." | "Colour palettes and custom themes.";
@@ -33,8 +33,8 @@ crate::strings! {
     area_video_label = "Video" | "Video";
     area_video_description = "Kamera, Live gehen und Bildqualität."
         | "Camera, Go Live and picture quality.";
-    area_benachrichtigungen_label = "Benachrichtigungen" | "Notifications";
-    area_benachrichtigungen_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
+    area_notifications_label = "Benachrichtigungen" | "Notifications";
+    area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
     area_app_label = "App" | "App";
     /// The desktop app's "App" area: its updates and its window.
     area_app_description_desktop = "Updates und was beim Schließen des Fensters passiert."
@@ -64,9 +64,9 @@ crate::strings! {
     appearance_view = "Ansicht" | "View";
     appearance_text_size = "Textgröße" | "Text size";
     appearance_text_size_hint = "Gilt für die ganze Oberfläche." | "Applies to the whole interface.";
-    appearance_scale_compact = "Kompakt" | "Compact";
-    appearance_scale_standard = "Standard" | "Standard";
-    appearance_scale_large = "Groß" | "Large";
+    appearance_scale_compact = "Normal (100 %)" | "Normal (100%)";
+    appearance_scale_standard = "Größer (112,5 %)" | "Larger (112.5%)";
+    appearance_scale_large = "Groß (125 %)" | "Large (125%)";
     appearance_compact_rooms = "Kompakte Sprachkanäle" | "Compact voice channels";
     appearance_compact_rooms_hint = "Kleinere Avatare und weniger Abstand."
         | "Smaller avatars and less spacing.";

@@ -31,8 +31,9 @@ pub enum Route {
     /// `/sign-in/name#token=`: a first sign-in through a provider names
     /// its new account, signed in or not.
     SignInName,
-    /// `/betrieb` and `/betrieb/$page`: the operator area, which the app
-    /// hands to the system browser.
+    /// `/operator` and `/operator/$page`: the operator area, which the app
+    /// hands to the system browser. Its old addresses, `/betrieb` and
+    /// `/betrieb/$page` with [`OLD_OPERATOR_PAGES`], read as the new ones.
     Operator(Option<String>),
 }
 
@@ -95,6 +96,18 @@ impl DiscoverSearch {
     }
 }
 
+/// The operator area lived at `/betrieb/<page>` with German slugs until
+/// GEL-257 (`OLD_OPERATOR_PAGES` in web/src/operator/areas.ts): old slug,
+/// page. Operator mails already sent link there, so these forward for good.
+pub const OLD_OPERATOR_PAGES: [(&str, &str); 6] = [
+    ("einladungen", "invites"),
+    ("konten", "accounts"),
+    ("server", "servers"),
+    ("meldungen", "reports"),
+    ("feedback", "feedback"),
+    ("auslastung", "usage"),
+];
+
 impl Route {
     /// A path, with its query: only `/discover` reads one.
     pub fn parse(path: &str) -> Self {
@@ -127,8 +140,15 @@ impl Route {
             },
             ["discover"] => Self::Discover(DiscoverSearch::parse(query)),
             ["sign-in", "name"] => Self::SignInName,
-            ["betrieb"] => Self::Operator(None),
-            ["betrieb", page] => Self::Operator(Some((*page).to_owned())),
+            ["operator"] | ["betrieb"] => Self::Operator(None),
+            ["operator", page] => Self::Operator(Some((*page).to_owned())),
+            ["betrieb", page] => OLD_OPERATOR_PAGES
+                .iter()
+                .find(|(old, _)| old == page)
+                .map_or_else(
+                    || Self::NotFound(path.to_owned()),
+                    |(_, new)| Self::Operator(Some((*new).to_owned())),
+                ),
             _ => Self::NotFound(path.to_owned()),
         }
     }
@@ -155,8 +175,8 @@ impl Route {
             Self::NotFound(p) => p.clone(),
             Self::Discover(search) => format!("/discover{}", search.query()),
             Self::SignInName => "/sign-in/name".into(),
-            Self::Operator(None) => "/betrieb".into(),
-            Self::Operator(Some(page)) => format!("/betrieb/{page}"),
+            Self::Operator(None) => "/operator".into(),
+            Self::Operator(Some(page)) => format!("/operator/{page}"),
         }
     }
 
@@ -188,7 +208,7 @@ mod tests {
             Route::Channel(s, c),
             Route::ServerSettings(s),
             Route::Settings(None),
-            Route::Settings(Some("darstellung".into())),
+            Route::Settings(Some("appearance".into())),
             Route::Dms,
             Route::Friends,
             Route::DmRequests,
@@ -275,25 +295,51 @@ mod tests {
         }
     }
 
-    /// The operator area's paths, which the hand-off card opens as they are.
+    /// The operator area's paths.
     #[test]
     fn operator_paths_round_trip() {
         for route in [
             Route::Operator(None),
-            Route::Operator(Some("server".into())),
-            Route::Operator(Some("meldungen".into())),
+            Route::Operator(Some("servers".into())),
+            Route::Operator(Some("reports".into())),
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }
-        assert_eq!(Route::parse("/betrieb/"), Route::Operator(None));
+        assert_eq!(Route::parse("/operator/"), Route::Operator(None));
         assert_eq!(
-            Route::parse("/betrieb/konten?q=lena"),
-            Route::Operator(Some("konten".into()))
+            Route::parse("/operator/accounts?q=lena"),
+            Route::Operator(Some("accounts".into()))
         );
         assert_eq!(
-            Route::parse("/betrieb/server/x"),
-            Route::NotFound("/betrieb/server/x".into())
+            Route::parse("/operator/servers/x"),
+            Route::NotFound("/operator/servers/x".into())
         );
         assert!(!Route::Operator(None).is_anonymous());
+    }
+
+    /// The area's addresses until GEL-257, which operator mails already
+    /// sent carry, read as the new ones; an old slug that was never a page
+    /// is not found.
+    #[test]
+    fn old_operator_paths_read_as_the_new_ones() {
+        for (old, new) in [
+            ("/betrieb", "/operator"),
+            ("/betrieb/", "/operator"),
+            ("/betrieb/einladungen", "/operator/invites"),
+            ("/betrieb/konten?q=lena", "/operator/accounts"),
+            ("/betrieb/server", "/operator/servers"),
+            ("/betrieb/meldungen", "/operator/reports"),
+            ("/betrieb/feedback?entry=1#x", "/operator/feedback"),
+            ("/betrieb/auslastung", "/operator/usage"),
+        ] {
+            assert_eq!(Route::parse(old), Route::parse(new), "{old}");
+        }
+        for old in [
+            "/betrieb/unbekannt",
+            "/betrieb/invites",
+            "/betrieb/server/x",
+        ] {
+            assert_eq!(Route::parse(old), Route::NotFound(old.into()), "{old}");
+        }
     }
 }

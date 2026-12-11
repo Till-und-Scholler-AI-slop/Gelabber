@@ -1155,7 +1155,7 @@ mod tests {
         wait_for(&mut harness, "the status", |_| {
             api.saw("GET /feedback/status")
         });
-        crate::app::testkit::wait_for_path(&mut harness, "/settings/darstellung");
+        crate::app::testkit::wait_for_path(&mut harness, "/settings/appearance");
         assert!(
             harness
                 .query_by_role_and_label(Role::Link, "Feedback")
