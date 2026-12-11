@@ -131,7 +131,8 @@ class Run(unittest.TestCase):
         (self.repo / '.agents').mkdir()
         (self.repo / '.agents/toolkit.json').write_text(json.dumps({
             'queue': {'baseBranch': 'v1'},
-            'packages': {'web': {'path': 'web', 'commands': {'lint': 'test -f web/ok', 'test': 'echo tested'}}}}))
+            'packages': {'web': {'path': 'web', 'commands': {
+                'lint': 'test -f web/ok', 'test': 'echo tested; echo "pre-push: left out the slow ones"'}}}}))
         self.base = commit(self.repo, 'README')
         git(self.repo, 'update-ref', 'refs/remotes/origin/v1', self.base)
         git(self.repo, 'checkout', '-q', '-b', 'feature')
@@ -154,6 +155,11 @@ class Run(unittest.TestCase):
         result = self.push(commit(self.repo, 'web/ok'))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('web test: ok', result.stderr)
+
+    def test_a_check_says_what_it_left_out_and_nothing_else(self):
+        result = self.push(commit(self.repo, 'web/ok'))
+        self.assertIn('\npre-push: left out the slow ones\n', result.stderr)
+        self.assertNotIn('tested', result.stderr)
 
     def test_uncommitted_changes_stop_the_push_before_any_check(self):
         head = commit(self.repo, 'web/ok')

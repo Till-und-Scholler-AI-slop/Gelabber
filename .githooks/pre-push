@@ -12,6 +12,9 @@ pushed before is checked for the packages its new commits change; a new
 branch for those it changes against the base branch. At most
 GELABBER_HOOK_SLOTS (default 3) of these runs check at once on one machine,
 each from its own worktree; the others wait for a free slot.
+
+A check's output goes to a log, shown when it fails; its lines that start
+with "pre-push: " are shown always, such as what it left out and why.
 """
 import fcntl
 import json
@@ -24,6 +27,7 @@ import time
 ZERO = '0' * 40
 STEPS = ('lint', 'typecheck', 'test', 'build')
 TAIL = 60  # lines of output per failed check
+NOTE = 'pre-push: '
 
 
 def git(root, *args):
@@ -143,9 +147,13 @@ def main():
                                   stdout=out, stderr=subprocess.STDOUT).returncode
         result = 'ok' if code == 0 else f'FAILED (exit {code})'
         print(f'pre-push: {package} {step}: {result} in {time.monotonic() - start:.0f}s', file=sys.stderr)
+        output = log.read_text(errors='replace').splitlines()
+        for line in output:
+            if line.startswith(NOTE):
+                print(line, file=sys.stderr)
         if code != 0:
             failed.add(package)
-            tail = '\n'.join(log.read_text(errors='replace').splitlines()[-TAIL:])
+            tail = '\n'.join(output[-TAIL:])
             failures.append(f'## {package} {step} failed: {command}\n(full log: {log})\n{tail}')
     lock.close()
     if failures:
