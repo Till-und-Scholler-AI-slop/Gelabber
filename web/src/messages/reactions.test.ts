@@ -6,6 +6,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { login, resetSessionForTests } from "../auth/session.ts";
 import { takeStamp } from "../auth/scope.ts";
+import { clearToasts, useToasts } from "../components/toasts.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { applyChannelEvent, messageQueryOptions } from "./queries.ts";
 import {
@@ -202,6 +203,39 @@ describe("separate reaction intent overlay", () => {
     });
     expect(cached()?.[0]).toEqual(before);
     expect(cached()?.[0]?.content).not.toBe("changed by a broken frame");
+  });
+  it("a 21st different reaction says the limit of 20 (GEL-539)", async () => {
+    respond = (method) =>
+      method === "PUT"
+        ? new Response(
+            JSON.stringify({
+              error: "validation_failed",
+              fields: { emoji: "limit" },
+            }),
+            { status: 422, headers: { "Content-Type": "application/json" } },
+          )
+        : json({ messages: [row(1)], has_more: false });
+    const react = () =>
+      new MutationObserver(
+        client,
+        reactionMutationOptions(client, "chat", "one"),
+      )
+        .mutate({ emoji: "🦆", add: true, scope: takeStamp()! })
+        .catch(() => undefined);
+    try {
+      await react();
+      setLocale("en", { persist: false });
+      await react();
+      expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual(
+        [
+          "Reaktion nicht gespeichert. Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
+          "Reaction not saved. A message can have at most 20 different reactions.",
+        ],
+      );
+    } finally {
+      setLocale("de", { persist: false });
+      clearToasts();
+    }
   });
   it("the next authoritative read carries reactions after reconnect", async () => {
     respond = () =>

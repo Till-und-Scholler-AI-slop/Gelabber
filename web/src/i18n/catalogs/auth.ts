@@ -170,6 +170,8 @@ export const auth = defineCatalog(
     "fieldError.request": "Die Anfrage war ungültig.",
     "fieldError.roleNameTaken": "Diesen Namen hat schon eine Rolle.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
+    "fieldError.reactionLimit":
+      "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
     "fieldError.roleIdsInvalid":
       "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.",
 
@@ -481,6 +483,8 @@ export const auth = defineCatalog(
     "fieldError.request": "The request was not valid.",
     "fieldError.roleNameTaken": "A role already has this name.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
+    "fieldError.reactionLimit":
+      "A message can have at most 20 different reactions.",
     "fieldError.roleIdsInvalid":
       "A role was deleted in the meantime. Check the selection and save again.",
 

@@ -2721,24 +2721,38 @@ impl Client {
         }
     }
 
-    /// Kicked or banned (`useRealtime.ts`): leave voice there, toast, drop
-    /// the server.
+    /// Kicked or banned (`useRealtime.ts`): leave voice there, toast with
+    /// the server's name as listed before it goes, drop the server.
     fn removed_from(&self, server: Uuid, banned: bool) {
-        let in_voice = self.with_state(|s| s.voice_self.server == Some(server));
+        let (in_voice, name) = self.with_state(|s| {
+            (
+                s.voice_self.server == Some(server),
+                s.server(server)
+                    .or_else(|| s.detail(server).map(|d| &d.server))
+                    .map(|v| v.name.clone()),
+            )
+        });
         if in_voice {
             self.voice_leave();
         }
         self.write(|s| s.forget_server(server));
         self.sync_topics();
+        use gelabber_i18n::shell;
         self.notify(if banned {
             Notice::Banned {
                 server,
-                text: gelabber_i18n::shell::removed_banned().into(),
+                text: name.map_or_else(
+                    || shell::removed_banned().into(),
+                    |name| shell::removed_banned_from(&name),
+                ),
             }
         } else {
             Notice::Kicked {
                 server,
-                text: gelabber_i18n::shell::removed_kicked().into(),
+                text: name.map_or_else(
+                    || shell::removed_kicked().into(),
+                    |name| shell::removed_kicked_from(&name),
+                ),
             }
         });
     }
@@ -3216,6 +3230,72 @@ mod tests {
         blocked();
         assert!(client.take_notices().is_empty());
         assert_eq!(client.with_state(|s| s.servers.len()), 1);
+    }
+
+    /// `err kicked` / `err banned` (GEL-539): the toast names the server as
+    /// listed before it went; one the list never held keeps the general
+    /// sentence.
+    #[test]
+    fn a_removal_notice_names_the_server() {
+        let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let (url, _) = broken_server();
+        let client = Client::new(&url).unwrap();
+        signed_in(&client, Uuid::from_u128(5));
+        let listed = |id: u128, name: &str| -> crate::models::Server {
+            serde_json::from_value(serde_json::json!({
+                "id": Uuid::from_u128(id), "name": name, "owner_id": Uuid::from_u128(9),
+                "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+                "permissions": [], "blocked": false, "member_permissions": [],
+            }))
+            .unwrap()
+        };
+        client.write(|s| s.servers = vec![listed(7, "Lounge"), listed(8, "Filmclub")]);
+        let removed = |e: &str, server: u128| {
+            client.on_gateway(GatewayEvent::Frame(ServerFrame::Err {
+                e: e.into(),
+                s: Some(Uuid::from_u128(server)),
+                c: None,
+            }))
+        };
+        removed("kicked", 7);
+        removed("banned", 8);
+        removed("kicked", 6);
+        assert!(client.with_state(|s| s.servers.is_empty()));
+        assert_eq!(
+            client.take_notices(),
+            [
+                Notice::Kicked {
+                    server: Uuid::from_u128(7),
+                    text: "Du wurdest aus Lounge entfernt.".into(),
+                },
+                Notice::Banned {
+                    server: Uuid::from_u128(8),
+                    text: "Du wurdest in Filmclub gesperrt.".into(),
+                },
+                Notice::Kicked {
+                    server: Uuid::from_u128(6),
+                    text: "Du wurdest vom Server entfernt.".into(),
+                },
+            ]
+        );
+        drop(german);
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        client.write(|s| s.servers = vec![listed(7, "Lounge"), listed(8, "Filmclub")]);
+        removed("kicked", 7);
+        removed("banned", 8);
+        assert_eq!(
+            client.take_notices(),
+            [
+                Notice::Kicked {
+                    server: Uuid::from_u128(7),
+                    text: "You were removed from Lounge.".into(),
+                },
+                Notice::Banned {
+                    server: Uuid::from_u128(8),
+                    text: "You were banned from Filmclub.".into(),
+                },
+            ]
+        );
     }
 
     /// A failed round is tried again while the socket is wanted.

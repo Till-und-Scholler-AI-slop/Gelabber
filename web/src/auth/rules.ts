@@ -469,6 +469,11 @@ export function fieldMessage(field: string, code: FieldCode): string {
       return translate(auth, "fieldError.requestMention");
     case "request_text_only":
       return translate(auth, "fieldError.requestTextOnly");
+    case "limit":
+      // Only a message's reactions have this limit: 20 different emoji.
+      return field === "emoji"
+        ? translate(auth, "fieldError.reactionLimit")
+        : labelled(field, "fieldError.invalid");
     case "invalid":
       switch (field) {
         case "email":

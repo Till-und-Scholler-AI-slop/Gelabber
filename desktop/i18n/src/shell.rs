@@ -239,6 +239,22 @@ crate::strings! {
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
 }
 
+/// "Du wurdest aus Lounge entfernt." (web `removed.kickedFrom`).
+pub fn removed_kicked_from(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Du wurdest aus {server} entfernt."),
+        Locale::En => format!("You were removed from {server}."),
+    }
+}
+
+/// "Du wurdest in Lounge gesperrt." (web `removed.bannedFrom`).
+pub fn removed_banned_from(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Du wurdest in {server} gesperrt."),
+        Locale::En => format!("You were banned from {server}."),
+    }
+}
+
 /// The desktop app's own: the server turned the upgrade down, with why
 /// ("HTTP 403").
 pub fn connection_refused_with(reason: &str) -> String {

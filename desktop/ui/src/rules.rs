@@ -193,6 +193,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         "request_link" => auth::field_error_request_link().into(),
         "request_mention" => auth::field_error_request_mention().into(),
         "request_text_only" => auth::field_error_request_text_only().into(),
+        // Only a message's reactions have this limit: 20 different emoji.
+        "limit" if field == "emoji" => auth::field_error_reaction_limit().into(),
         _ => match field {
             "email" => auth::field_error_email_invalid().into(),
             "avatar_url" => auth::field_error_avatar_url_invalid().into(),
