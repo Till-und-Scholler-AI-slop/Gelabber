@@ -80,9 +80,9 @@
     "desktop": {
       "path": "desktop",
       "commands": {
-        "lint": "cargo fmt --manifest-path desktop/Cargo.toml --all -- --check && cargo clippy --locked --manifest-path desktop/Cargo.toml --all-targets -- -D warnings",
-        "test": "cargo nextest run --profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E 'package(gelabber-media-core) | package(gelabber-call)' && cargo nextest run --profile ci --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E 'not (package(gelabber-media-core) | package(gelabber-call))' && cargo test --locked --manifest-path desktop/Cargo.toml --doc",
-        "build": "cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber"
+        "lint": "desktop/checks.sh lint",
+        "test": "desktop/checks.sh test",
+        "build": "desktop/checks.sh build"
       },
       "languageChecks": [
         "clippy",
