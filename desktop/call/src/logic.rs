@@ -1173,6 +1173,8 @@ pub fn media_error_message(code: &str) -> &'static str {
         "unauthorized" => texts::error_unauthorized(),
         "gone" => texts::error_gone(),
         "unavailable" => texts::error_unavailable(),
+        "room_full" => texts::error_room_full(),
+        "too_many_devices" => texts::error_too_many_devices(),
         "forbidden" => texts::error_forbidden(),
         _ => texts::error_stream_failed(),
     }
@@ -1214,7 +1216,9 @@ pub fn media_error_action(code: &str, stage: MediaStage, rebuilding: bool) -> Me
         ("update_required", _) => Leave,
         ("unauthorized", _) => Renew,
         // A first join has no seat to wait for.
-        ("unavailable", MediaStage::Join) if !rebuilding => Leave,
+        ("unavailable" | "room_full" | "too_many_devices", MediaStage::Join) if !rebuilding => {
+            Leave
+        }
         // A half-built seat neither receives nor sends: a new one.
         (_, MediaStage::Join | MediaStage::Building) => Rebuild,
         ("connection_closed" | "network" | "request_timeout" | "connect_timeout" | "gone", _) => {
@@ -2244,6 +2248,7 @@ mod tests {
         use MediaStage::*;
         for code in [
             "unavailable",
+            "room_full",
             "forbidden",
             "negotiation_failed",
             "bad_request",
@@ -2254,8 +2259,10 @@ mod tests {
         assert_eq!(media_error_action("unauthorized", Building, false), Renew);
         assert_eq!(media_error_action("gone", Seat, false), Rebuild);
         assert_eq!(media_error_action("update_required", Seat, false), Leave);
-        assert_eq!(media_error_action("unavailable", Join, false), Leave);
-        assert_eq!(media_error_action("unavailable", Join, true), Rebuild);
+        for code in ["unavailable", "room_full", "too_many_devices"] {
+            assert_eq!(media_error_action(code, Join, false), Leave, "{code}");
+            assert_eq!(media_error_action(code, Join, true), Rebuild, "{code}");
+        }
         assert_eq!(
             media_error_action("forbidden", Seat, false),
             Notify { once: false }
@@ -2294,6 +2301,19 @@ mod tests {
         }
         assert!(ServerDown.diagnosable() && NetworkBlocked.diagnosable());
         assert!(!SeatConflict.diagnosable() && !ConnectionLost.diagnosable());
+    }
+
+    /// The web says the same, word for word (GEL-542).
+    #[test]
+    fn a_refused_seat_says_what_the_web_says() {
+        let web = include_str!("../../../web/src/i18n/catalogs/voice.ts");
+        for code in ["unavailable", "room_full", "too_many_devices"] {
+            for locale in [gelabber_i18n::Locale::De, gelabber_i18n::Locale::En] {
+                let _language = gelabber_i18n::on_this_thread(locale);
+                let text = media_error_message(code);
+                assert!(web.contains(&format!("\"{text}\"")), "{code}: {text}");
+            }
+        }
     }
 
     /// The web says the same, word for word (GEL-237).
@@ -2466,8 +2486,24 @@ mod tests {
             media_error_message("unavailable"),
             "Kein freier Sprachplatz."
         );
+        assert_eq!(
+            media_error_message("room_full"),
+            "Dieser Sprachkanal ist voll."
+        );
+        assert_eq!(
+            media_error_message("too_many_devices"),
+            "Du bist auf zu vielen Geräten in Anrufen."
+        );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(media_error_message("unavailable"), "No free voice seat.");
+        assert_eq!(
+            media_error_message("room_full"),
+            "This voice channel is full."
+        );
+        assert_eq!(
+            media_error_message("too_many_devices"),
+            "You are in calls on too many devices."
+        );
         assert_eq!(
             mic_denied(),
             "Microphone access not allowed, you’re only listening."
