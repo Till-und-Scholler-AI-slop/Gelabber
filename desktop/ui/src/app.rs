@@ -434,10 +434,10 @@ pub struct GelabberApp {
     mail_retry: Option<(usize, f64)>,
     account_mail: Option<bool>,
     toasts: Toasts,
-    /// The client's workspace (lists, gateway) was started for this sign-in.
-    workspace: bool,
-    /// The client's own session was signed in last frame.
-    client_signed_in: bool,
+    /// The client's workspace (lists, gateway) was started for this
+    /// sign-in, at this epoch of the client's state: a client signed out
+    /// since then has let the account go, however briefly it was signed in.
+    workspace: Option<u64>,
     /// The server ended the session: the way to the login page says why.
     ended: Option<gelabber_client::SessionEnd>,
     /// The video tiles' pipeline is installed in the renderer.
@@ -487,8 +487,7 @@ impl GelabberApp {
             mail_retry: None,
             account_mail: None,
             toasts: Toasts::default(),
-            workspace: false,
-            client_signed_in: false,
+            workspace: None,
             ended: None,
             video_ready: false,
             background: std::cell::Cell::new(Theme::dark().c.bg),
@@ -565,16 +564,21 @@ impl GelabberApp {
     /// and follows the client when the server ends the session.
     fn sync_workspace(&mut self) {
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
-        let (client_signed_in, ended, deleted) = self.client.with_state(|s| {
+        let (client_signed_in, epoch, ended, deleted) = self.client.with_state(|s| {
             (
                 matches!(s.session, gelabber_client::Session::Authenticated(_)),
+                s.epoch(),
                 s.session_ended,
                 s.account_deleted,
             )
         });
-        if signed_in && self.client_signed_in && !client_signed_in {
+        // Every sign-out of the client resets its account, which moves the
+        // epoch: one that came and went between two frames counts too, and
+        // so does a session check that finds no user (GEL-553).
+        let lost = self.workspace.is_some_and(|started| started != epoch);
+        if signed_in && lost && !client_signed_in {
             self.session.adopt(&Value::Null);
-            self.workspace = false;
+            self.workspace = None;
             self.ended = ended;
             // Deleted from Sicherheit (`deleteAndLeave`): the call ends and
             // the sign-in page says why.
@@ -582,8 +586,8 @@ impl GelabberApp {
                 self.call.leave();
                 self.nav.navigate("/login?reason=deleted");
             }
-        } else if signed_in && !self.workspace {
-            self.workspace = true;
+        } else if signed_in && self.workspace.is_none() {
+            self.workspace = Some(epoch);
             self.ended = None;
             if client_signed_in {
                 self.client.bootstrap();
@@ -591,9 +595,8 @@ impl GelabberApp {
                 self.client.restore_session();
             }
         } else if !signed_in {
-            self.workspace = false;
+            self.workspace = None;
         }
-        self.client_signed_in = client_signed_in;
     }
 
     /// Shows the account's language whenever the signed-in account or its
@@ -1488,12 +1491,15 @@ mod tests {
             workspace(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        // The shell shows on the app's own session check, and the session
-        // ends only once the app saw the client signed in: a session the
-        // client loses before that frame never was the app's (GEL-509).
+        // The shell shows on the app's own session check; the session ends
+        // once the client is signed in, as only then does a 401 end it.
         wait_until(&mut harness, "the shell, the client signed in", |h| {
             h.query_all_by_label("Wohnzimmer").next().is_some()
-                && h.state_mut().app().is_some_and(|app| app.client_signed_in)
+                && h.state_mut().app().is_some_and(|app| {
+                    app.client.with_state(|s| {
+                        matches!(s.session, gelabber_client::Session::Authenticated(_))
+                    })
+                })
         });
         ended.store(true, Ordering::SeqCst);
         let app = harness.state_mut().app().expect("app");
@@ -1513,6 +1519,98 @@ mod tests {
                 .query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
                 .is_none()
         );
+    }
+
+    /// A session that ends before the app draws a frame with the client
+    /// signed in still leads to the login page with "Sitzung abgelaufen",
+    /// and signing in there again keeps the workspace (GEL-553).
+    #[test]
+    fn a_session_that_ends_between_two_frames_says_so_on_the_login_page() {
+        use egui_kittest::kittest::Queryable;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use testkit::{
+            FakeApi, HOME, Reply, eventually, launcher, lena, wait_for, wait_for_label, wait_until,
+            workspace,
+        };
+        let _config = crate::platform::paths::testing::TempConfig::new("app-ended-unseen");
+        let checks = Arc::new(AtomicUsize::new(0));
+        // The client's session check waits while `held`; while `gone`
+        // every other request answers 401.
+        let held = Arc::new(AtomicBool::new(true));
+        let gone = Arc::new(AtomicBool::new(false));
+        let (counted, holding, ending) = (checks.clone(), held.clone(), gone.clone());
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/auth/session") => {
+                // The app's own check comes first; the client's after it.
+                if counted.fetch_add(1, Ordering::SeqCst) > 0 {
+                    while holding.load(Ordering::SeqCst) {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+                None
+            }
+            ("POST", "/auth/login") => Some(Reply::json(
+                serde_json::json!({"user": lena(), "csrf_token": "csrf", "operator": false}),
+            )),
+            _ if ending.load(Ordering::SeqCst) => Some(Reply::error(401, "unauthenticated")),
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_until(&mut harness, "the client's session check", |_| {
+            checks.load(Ordering::SeqCst) > 1
+        });
+        // No frame runs from here until the session has ended: the client
+        // signs in and loses the session between two of the app's frames.
+        let client = harness.state_mut().app().expect("app").client().clone();
+        gone.store(true, Ordering::SeqCst);
+        held.store(false, Ordering::SeqCst);
+        eventually("the client to lose the session", || {
+            api.answering() == 0
+                && !client.busy()
+                && client
+                    .with_state(|s| s.session_ended == Some(gelabber_client::SessionEnd::Expired))
+        });
+        wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+        let app = harness.state_mut().app().expect("app");
+        assert_eq!(app.nav().route(), &Route::Login);
+
+        // Signing in again: the end of the last session is no new one.
+        gone.store(false, Ordering::SeqCst);
+        crate::screens::auth::tests::type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+        crate::screens::auth::tests::type_into(&mut harness, "Passwort", "parity-pass-123");
+        testkit::click_role(&mut harness, egui::accesskit::Role::Button, "Anmelden");
+        wait_for(&mut harness, "the shell", |h| {
+            h.query_all_by_label("Wohnzimmer").next().is_some()
+        });
+        testkit::wait_until_idle(&mut harness);
+        let app = harness.state_mut().app().expect("app");
+        assert_ne!(app.nav().route(), &Route::Login);
+    }
+
+    /// The app's session check finds the user and the client's check just
+    /// after it finds none: the app follows the client to the login page
+    /// (GEL-553).
+    #[test]
+    fn a_session_the_clients_check_does_not_find_leads_to_the_login_page() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use testkit::{FakeApi, HOME, Reply, wait_for_path};
+        let _config = crate::platform::paths::testing::TempConfig::new("app-ended-unfound");
+        let checks = Arc::new(AtomicUsize::new(0));
+        let counted = checks.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            if (method, path) == ("GET", "/auth/session")
+                && counted.fetch_add(1, Ordering::SeqCst) > 0
+            {
+                return Some(Reply::json(
+                    serde_json::json!({"user": null, "csrf_token": "csrf", "operator": false}),
+                ));
+            }
+            testkit::workspace(method, path)
+        });
+        let mut harness = testkit::launcher(&api, &format!("/s/{HOME}"));
+        wait_for_path(&mut harness, "/login");
     }
 
     /// The app on a stand-in API whose session answer names `version`
