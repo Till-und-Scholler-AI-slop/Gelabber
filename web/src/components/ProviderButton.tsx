@@ -8,19 +8,30 @@ import { auth } from "../i18n/catalogs/auth.ts";
 import { usePageTone } from "./pageTone.ts";
 import { Button } from "./ui/Button.tsx";
 
+/** Which page the button is on, for its wording; the flow is the same. */
+export type ProviderAction = "sign_in" | "sign_up";
+
+const LABEL = {
+  sign_in: { google: "oidc.signInWithGoogle", other: "oidc.signInWith" },
+  sign_up: { google: "oidc.signUpWithGoogle", other: "oidc.signUpWith" },
+} as const;
+
 /**
- * "Über Google anmelden": leaves for the provider's sign-in page. Sized like
- * the form's `SubmitButton size="lg"`. Google's button follows its branding
- * rules: the standard colour G, Google's wording, and its light or dark
- * theme after the page's own. Any other provider gets a neutral initial.
+ * "Über Google anmelden" (or "registrieren" on "Konto anlegen"): leaves for
+ * the provider's sign-in page. Sized like the form's `SubmitButton
+ * size="lg"`. Google's button follows its branding rules: the standard
+ * colour G, Google's wording, and its light or dark theme after the page's
+ * own. Any other provider gets a neutral initial.
  */
 export function ProviderButton({
   provider,
+  action,
   pending,
   disabled,
   onClick,
 }: {
   provider: AuthProvider;
+  action: ProviderAction;
   pending: boolean;
   disabled?: boolean;
   onClick: () => void;
@@ -51,8 +62,8 @@ export function ProviderButton({
       onClick={onClick}
     >
       {google
-        ? t("oidc.signInWithGoogle")
-        : t("oidc.signInWith", { provider: provider.name })}
+        ? t(LABEL[action].google)
+        : t(LABEL[action].other, { provider: provider.name })}
     </Button>
   );
 }
@@ -94,10 +105,12 @@ function GoogleMark() {
  * list is still loading), so such a page looks as it always did.
  */
 export function ProviderSignIn({
+  action,
   redirect,
   invitation,
   onError,
 }: {
+  action: ProviderAction;
   /** Where the sign-in continues afterwards. */
   redirect: string | undefined;
   /** The register page's invitation code, read when a button is clicked. */
@@ -124,6 +137,7 @@ export function ProviderSignIn({
           <ProviderButton
             key={provider.id}
             provider={provider}
+            action={action}
             pending={start.isPending && start.variables === provider.id}
             disabled={start.isPending}
             onClick={() => start.mutate(provider.id)}

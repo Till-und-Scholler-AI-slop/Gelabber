@@ -75,7 +75,7 @@ export function ConfirmationHelp({
           ? t("page.resendIn", { seconds })
           : reason === "provider"
             ? t("confirmHelp.send")
-            : t("register.resend")}
+            : t("page.resendLink")}
       </Button>
       <InlineStatus status={status} />
       {reason === "provider" ? (

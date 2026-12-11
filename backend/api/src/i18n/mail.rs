@@ -35,7 +35,9 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  angefordert. Hier kannst du es festlegen:\n\n\
                  {base}/reset-password#token={token}\n\n\
                  Der Link gilt eine Stunde und nur einmal. Danach bist du auf \
-                 allen Geräten abgemeldet.\n\n\
+                 allen Geräten abgemeldet. Eine Anmeldung über einen Anbieter wie \
+                 Google bleibt nur, wenn sie zu deiner bestätigten E-Mail-Adresse \
+                 gehört.\n\n\
                  Hast du nichts angefordert? Dann ignoriere diese Mail; dein \
                  Passwort bleibt, wie es ist.\n"
             ),
@@ -117,7 +119,8 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  {instance}. You can set it here:\n\n\
                  {base}/reset-password#token={token}\n\n\
                  The link is valid for one hour and works once. Afterwards you are \
-                 signed out on all devices.\n\n\
+                 signed out on all devices. A sign-in through a provider such as \
+                 Google stays only if it belongs to your confirmed email address.\n\n\
                  Didn't ask for this? Then ignore this email; your password stays \
                  as it is.\n"
             ),

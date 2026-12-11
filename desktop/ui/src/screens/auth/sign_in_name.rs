@@ -141,7 +141,7 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
 
         ui.add_space(space::S6);
         let name = TextField::new("name", &mut s.name)
-            .label(auth::sign_in_name_name_label())
+            .label(auth::field_label_name())
             .autofocus(true)
             .char_limit(NAME_MAX)
             .error(s.errors.field("name"))

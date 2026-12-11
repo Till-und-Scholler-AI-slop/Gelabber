@@ -109,16 +109,25 @@ pub async fn verify_email(db: &PgPool, raw: &str) -> Result<Option<Uuid>, ApiErr
     .await?)
 }
 
+/// What a password reset did to the account.
+#[derive(Debug)]
+pub struct Reset {
+    pub user_id: Uuid,
+    /// The hashes of the sessions it ended.
+    pub revoked: Vec<Vec<u8>>,
+    /// How many provider sign-ins it disconnected.
+    pub providers_removed: u64,
+}
+
 /// Uses up a live reset token, sets the new hash, confirms the address (the
 /// link reached its inbox), ends every session and disconnects provider
 /// accounts the inbox does not vouch for, all in one transaction.
-/// Returns the account and the removed session hashes, or `None` when the
-/// link is no longer valid.
+/// `None` when the link is no longer valid.
 pub async fn reset_password(
     db: &PgPool,
     raw: &str,
     password_hash: &str,
-) -> Result<Option<(Uuid, Vec<Vec<u8>>)>, ApiError> {
+) -> Result<Option<Reset>, ApiError> {
     if !token::is_valid(raw) {
         return Ok(None);
     }
@@ -153,7 +162,7 @@ pub async fn reset_password(
     // The inbox owner gets the account back alone: a provider account
     // connected under another address, or any connected before the address
     // was confirmed, may be whoever knew or chose the old password.
-    sqlx::query(
+    let providers_removed = sqlx::query(
         "DELETE FROM user_identities \
          WHERE user_id = $1 AND (NOT $2 OR email <> $3)",
     )
@@ -161,12 +170,17 @@ pub async fn reset_password(
     .bind(was_confirmed)
     .bind(validate::canonical(&email))
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
     let revoked =
         sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
             .bind(user_id)
             .fetch_all(&mut *tx)
             .await?;
     tx.commit().await?;
-    Ok(Some((user_id, revoked)))
+    Ok(Some(Reset {
+        user_id,
+        revoked,
+        providers_removed,
+    }))
 }

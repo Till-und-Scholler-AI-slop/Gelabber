@@ -7,11 +7,12 @@ import { useLinkToken } from "../auth/mail.ts";
 import { takePendingRedirect } from "../auth/redirect.ts";
 import { PASSWORD_MIN, fieldMessage, validatePassword } from "../auth/rules.ts";
 import { resetPassword } from "../auth/session.ts";
+import { SECURITY_PATH } from "../auth/signInMethods.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { FormError } from "../components/FormError.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { notify } from "../components/toasts.ts";
+import { ERROR_MS, notify } from "../components/toasts.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
@@ -28,8 +29,17 @@ export function ResetPasswordPage() {
 
   const mutation = useMutation({
     mutationFn: () => resetPassword(token, password),
-    onSuccess: () => {
-      notify(translate(auth, "reset.done"));
+    onSuccess: ({ providersRemoved }) => {
+      const done = translate(auth, "reset.done");
+      if (providersRemoved === 0) notify(done);
+      else
+        notify(`${done} ${translate(auth, "reset.providersRemoved")}`, {
+          action: {
+            label: translate(auth, "reset.toSecurity"),
+            onClick: () => void navigate({ href: SECURITY_PATH }),
+          },
+          duration: ERROR_MS,
+        });
       void navigate({ href: takePendingRedirect() ?? "/", replace: true });
     },
     onError: (error) => {

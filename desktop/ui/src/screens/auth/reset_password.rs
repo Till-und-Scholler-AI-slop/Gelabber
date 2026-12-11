@@ -1,11 +1,12 @@
 //! `/reset-password#token=…` (pages/ResetPasswordPage.tsx).
 
 use egui::Ui;
+use gelabber_client::ApiError;
 use gelabber_i18n::auth;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{Request, fail, focus_invalid, form_error, layout, result_lines, submit_after};
+use super::{fail, focus_invalid, form_error, layout, result_lines, submit_after};
 use crate::app::AppCtx;
 use crate::rules::{
     Failure, FormErrors, PASSWORD_MIN, field_message, link_token, validate_password,
@@ -19,7 +20,8 @@ pub struct State {
     pub password: String,
     pub errors: FormErrors,
     dead_link: bool,
-    request: Request,
+    /// The new session and how many provider sign-ins the reset removed.
+    request: Option<Pending<Result<(Value, u64), ApiError>>>,
 }
 
 impl State {
@@ -39,9 +41,17 @@ impl State {
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if let Some(result) = poll(&mut s.request) {
         match result {
-            Ok(session) => {
+            Ok((session, providers_removed)) => {
                 app.session.adopt(&session);
-                app.toasts.notify(auth::reset_done());
+                if providers_removed > 0 {
+                    app.toasts.notify_action(
+                        format!("{} {}", auth::reset_done(), auth::reset_providers_removed()),
+                        gelabber_i18n::settings::area_security_label(),
+                        "/settings/security",
+                    );
+                } else {
+                    app.toasts.notify(auth::reset_done());
+                }
                 app.nav.replace("/");
                 return;
             }
@@ -98,11 +108,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     let http = app.client.http().clone();
                     let body = json!({ "token": s.token, "password": s.password });
                     s.request = Some(Pending::spawn(app.client, async move {
-                        let _: Value = http
+                        let done: Value = http
                             .send(Method::POST, "/auth/password-reset/confirm", &body)
                             .await?;
+                        // Servers before v0.17 do not say; remove in v0.18.
+                        let removed = done["providers_removed"].as_u64().unwrap_or(0);
                         // A new session: take its user and CSRF token.
-                        http.session().await
+                        Ok((http.session().await?, removed))
                     }));
                 }
             }

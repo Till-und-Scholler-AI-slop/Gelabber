@@ -100,7 +100,7 @@ export function ForgotPasswordPage() {
   );
 }
 
-function ResetMailSent({
+export function ResetMailSent({
   email,
   onOtherAddress,
 }: {
@@ -159,7 +159,7 @@ function ResetMailSent({
           pendingLabel={t("page.sending")}
           onClick={() => resend.mutate()}
         >
-          {seconds > 0 ? t("page.resendIn", { seconds }) : t("forgot.resend")}
+          {seconds > 0 ? t("page.resendIn", { seconds }) : t("page.resendLink")}
         </Button>
         <InlineStatus status={status} />
         <Button variant="ghost" size="lg" onClick={onOtherAddress}>

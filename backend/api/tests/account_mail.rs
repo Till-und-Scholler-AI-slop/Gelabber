@@ -131,6 +131,48 @@ async fn registration_waits_for_the_confirmation_link(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
+/// GEL-243: the "check your inbox" card asks whether the address is
+/// confirmed by now. The check never mails and uses none of the address's
+/// mails; only a sign-in asks for a new link.
+#[sqlx::test]
+async fn checking_for_the_confirmation_sends_no_link(pool: PgPool) {
+    let (state, mailer) = mail_state(pool);
+    let mut card = client(&state).await;
+    let res = card.register(ADA, PASSWORD, "Ada").await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    outbox(&mailer, 1).await;
+
+    let check = json!({ "email": ADA, "password": PASSWORD, "resend_confirmation": false });
+    // More checks than the five registration mails an hour.
+    for _ in 0..6 {
+        let res = post(&mut card, "/api/auth/login", check.clone()).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+        assert_eq!(res.body["error"], "email_unverified");
+        assert!(res.set_cookie(common::SESSION).is_none());
+    }
+    assert_eq!(common::settled_mails(&mailer).await.len(), 1);
+
+    // A sign-in without the field still sends a link.
+    let res = card.login(ADA, PASSWORD).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let sent = outbox(&mailer, 2).await;
+
+    // Confirmed in another tab: the next check signs the card in.
+    let mut inbox = client(&state).await;
+    let res = post(
+        &mut inbox,
+        "/api/auth/verify-email",
+        json!({ "token": token(&sent[1]), "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = post(&mut card, "/api/auth/login", check).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user"]["email"], ADA);
+    assert!(res.set_cookie(common::SESSION).is_some());
+    assert_eq!(common::settled_mails(&mailer).await.len(), 2);
+}
+
 #[sqlx::test]
 async fn a_known_address_gets_the_same_answer_and_keeps_its_account(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
@@ -302,6 +344,7 @@ async fn a_reset_link_sets_the_password_once_and_ends_every_session(pool: PgPool
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["user"]["email"], ADA);
+    assert_eq!(res.body["providers_removed"], 0);
     assert!(res.set_cookie(common::SESSION).is_some());
 
     // Ada's earlier session is gone, the old password too.
@@ -601,6 +644,14 @@ async fn mails_follow_the_account_language(pool: PgPool) {
         "{}",
         sent[4].body
     );
+    // GEL-243: the mail says which provider sign-ins the reset keeps.
+    assert!(
+        sent[4].body.contains(
+            "A sign-in through a provider such as Google stays only if it belongs to your confirmed email address."
+        ),
+        "{}",
+        sent[4].body
+    );
 
     // A switch to German applies to the next mail.
     let res = ada
@@ -620,6 +671,13 @@ async fn mails_follow_the_account_language(pool: PgPool) {
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
     let sent = outbox(&mailer, 6).await;
     assert_eq!(sent[5].subject, "Neues Passwort für Gelabber");
+    assert!(
+        sent[5].body.contains(
+            "Eine Anmeldung über einen Anbieter wie Google bleibt nur, wenn sie zu deiner bestätigten E-Mail-Adresse gehört."
+        ),
+        "{}",
+        sent[5].body
+    );
 }
 
 /// Registration with mail on, on an invitation-only instance (#517): the

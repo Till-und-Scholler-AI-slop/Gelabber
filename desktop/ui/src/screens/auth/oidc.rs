@@ -211,11 +211,11 @@ pub fn poll_flow(flow: &mut Option<Flow>) -> Option<Result<Done, OidcError>> {
 /// A failed flow on a form: an API refusal as `fromError` reads it, else
 /// the `oidc_error` copy.
 pub fn fail(errors: &mut FormErrors, error: &OidcError, order: &[&str]) {
-    match error {
-        OidcError::Api(error) => errors.from_failure(&Failure::from_api(error), order),
-        other => {
+    match error.api() {
+        Some(refusal) => errors.from_failure(&Failure::from_api(refusal), order),
+        None => {
             *errors = FormErrors {
-                form: Some(oidc_error_message(other.code()).to_owned()),
+                form: Some(oidc_error_message(error.code()).to_owned()),
                 ..FormErrors::default()
             }
         }
@@ -224,11 +224,11 @@ pub fn fail(errors: &mut FormErrors, error: &OidcError, order: &[&str]) {
 
 /// The copy of a failed flow, for a row's status line.
 pub fn message(error: &OidcError) -> String {
-    match error {
-        OidcError::Api(error) => {
-            crate::rules::failure_message(&Failure::from_api(error), chrono::Utc::now())
+    match error.api() {
+        Some(refusal) => {
+            crate::rules::failure_message(&Failure::from_api(refusal), chrono::Utc::now())
         }
-        other => oidc_error_message(other.code()).to_owned(),
+        None => oidc_error_message(error.code()).to_owned(),
     }
 }
 
@@ -241,6 +241,9 @@ pub struct ProviderSignIn {
     /// The code of the last refusal shown on the form, for the help the
     /// page adds to some (GEL-40); see [`Self::take_refusal`].
     refusal: Option<String>,
+    /// The provider's address of the last `oidc_account_unverified`; see
+    /// [`Self::take_address`].
+    address: Option<String>,
 }
 
 impl ProviderSignIn {
@@ -290,6 +293,21 @@ impl ProviderSignIn {
                 ));
                 return true;
             }
+            // The address was never confirmed: on to /login, whose help
+            // sends the link to the provider's address, already in the
+            // field, as the web's callback sends the browser.
+            Err(OidcError::AccountUnverified { email, .. }) => {
+                app.nav.navigate(&crate::app::with_query(
+                    "/login",
+                    &[
+                        ("oidc_error", "account_unverified"),
+                        ("email", email.as_str()),
+                        ("redirect", redirect.as_deref().unwrap_or("")),
+                    ],
+                ));
+                self.address = Some(email);
+                return true;
+            }
             Err(error) => {
                 self.refusal = Some(error.code().to_owned());
                 fail(errors, &error, order);
@@ -302,6 +320,13 @@ impl ProviderSignIn {
     /// (`oidc_account_unverified`, or a flow's `account_unverified`), once.
     pub fn take_refusal(&mut self) -> Option<String> {
         self.refusal.take()
+    }
+
+    /// The provider's address after the last [`Self::poll`] went on to
+    /// `/login` for an unconfirmed account, once. On `/login` with the same
+    /// address the navigation changes nothing, so the page refills it.
+    pub fn take_address(&mut self) -> Option<String> {
+        self.address.take()
     }
 
     /// Whether a flow is running.
@@ -322,6 +347,7 @@ impl ProviderSignIn {
         ui: &mut Ui,
         app: &mut crate::app::AppCtx,
         errors: &mut FormErrors,
+        action: layout::ProviderAction,
         start: impl FnOnce() -> OidcStart,
     ) -> bool {
         let providers = providers(ui.ctx(), app.client);
@@ -339,8 +365,13 @@ impl ProviderSignIn {
                 .as_ref()
                 .filter(|flow| flow.provider.id == provider.id)
                 .map(Flow::label);
-            let response =
-                layout::provider_button(ui, provider, label.as_deref(), self.flow.is_some());
+            let response = layout::provider_button(
+                ui,
+                provider,
+                action,
+                label.as_deref(),
+                self.flow.is_some(),
+            );
             if response.clicked() && self.flow.is_none() {
                 clicked = Some(provider.clone());
             }

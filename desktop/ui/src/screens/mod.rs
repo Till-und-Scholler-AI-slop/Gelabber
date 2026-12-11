@@ -31,7 +31,9 @@ pub enum ScreenState {
 impl ScreenState {
     pub fn for_location(location: &Location) -> Self {
         match &location.route {
-            Route::Login => Self::Login(auth::login::State::default()),
+            Route::Login => Self::Login(auth::login::State::new(
+                location.query("email").unwrap_or_default(),
+            )),
             Route::Register => Self::Register(auth::register::State::default()),
             Route::ForgotPassword => Self::ForgotPassword(auth::forgot_password::State::new(
                 location.query("email").unwrap_or_default(),
