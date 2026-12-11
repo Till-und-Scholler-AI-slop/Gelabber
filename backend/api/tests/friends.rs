@@ -610,8 +610,10 @@ async fn friend_requests_by_code_and_by_profile(pool: PgPool) {
 
     let res = ask(&mut w.ada, json!({ "code": code })).await;
     assert_eq!(res.body["fields"]["code"], "self");
+    // A code no one has: said at the field (GEL-265).
     let res = ask(&mut w.ada, json!({ "code": "ZZZZ-ZZZZ" })).await;
-    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["code"], "unknown");
     let res = ask(&mut w.ada, json!({ "code": "nope" })).await;
     assert_eq!(res.body["fields"]["code"], "invalid");
 }
@@ -813,7 +815,7 @@ async fn friend_codes_regenerate_and_lookups_are_limited(pool: PgPool) {
     assert_ne!(first, second);
     assert_ne!(code_of(&mut w.bob).await, second);
     let res = ask(&mut w.cara, json!({ "code": first })).await;
-    assert_eq!(res.status, StatusCode::NOT_FOUND, "old code is dead");
+    assert_eq!(res.body["fields"]["code"], "unknown", "old code is dead");
 
     // 20 lookups an hour, wrong or right.
     for _ in 0..19 {
@@ -857,7 +859,7 @@ async fn account_deletion_removes_friends_requests_and_code(pool: PgPool) {
     let list = friends(&mut w.ada).await;
     assert_eq!(list["friends"].as_array().unwrap().len(), 1, "Cara stays");
     let res = ask(&mut w.cara, json!({ "code": code })).await;
-    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    assert_eq!(res.body["fields"]["code"], "unknown", "{}", res.body);
 }
 
 // ---- Live events ----------------------------------------------------------

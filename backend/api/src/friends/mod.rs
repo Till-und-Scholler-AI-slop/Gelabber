@@ -191,6 +191,13 @@ pub struct SendAnswer {
     pub peer: Person,
 }
 
+/// A code that leads to no one the caller can ask: no account has it, or
+/// its account is gone or blocks the caller, who cannot tell these apart.
+/// A field error, so the form says it at the code (GEL-265).
+fn unknown_code() -> ApiError {
+    ApiError::Validation(FieldErrors::from([("code", "unknown")]))
+}
+
 /// `POST /api/friends/requests` with `user_id` or `code`. `201` for a new
 /// request, `200` when it was pending already or made the two friends.
 async fn send_request(
@@ -257,7 +264,7 @@ async fn send_request(
             .bind(&code)
             .fetch_optional(&state.db)
             .await?
-            .ok_or(ApiError::NotFound)?;
+            .ok_or_else(unknown_code)?;
             if id == user.id {
                 return Err(ApiError::Validation(FieldErrors::from([("code", "self")])));
             }
@@ -270,7 +277,13 @@ async fn send_request(
         created,
         push,
         dm,
-    } = request(&state.db, user.id, target).await?;
+    } = request(&state.db, user.id, target)
+        .await
+        .map_err(|error| match error {
+            // Gone or blocking: by code, as a code no one has.
+            ApiError::NotFound if by_code.is_some() => unknown_code(),
+            error => error,
+        })?;
     let person: Person = sqlx::query_as("SELECT id, name, avatar_url FROM users WHERE id = $1")
         .bind(target)
         .fetch_one(&state.db)
