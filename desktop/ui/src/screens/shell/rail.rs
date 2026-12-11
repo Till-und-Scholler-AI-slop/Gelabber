@@ -2379,9 +2379,11 @@ mod tests {
     }
 
     /// Tabs to Wohnzimmer's tile on the rail and opens its menu with
-    /// Umschalt+F10 (`row_menu::menu_key`).
+    /// Umschalt+F10 (`row_menu::menu_key`). The page can be up before the
+    /// server list is: until it arrives the rail has no tile to Tab to.
     fn open_tile_menu(h: &mut egui_kittest::Harness<'_, crate::Launcher>) {
         use egui_kittest::kittest::{By, NodeT};
+        crate::app::testkit::wait_until_idle(h);
         let on_tile = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
             h.query_all(By::new().predicate(|n| n.is_focused()))
                 .next()
@@ -2431,10 +2433,6 @@ mod tests {
         let _config = TempConfig::new("rail-tile-leave");
         let api = FakeApi::start(true, |method, path, _| member_workspace(method, path));
         let mut h = launcher(&api, "/d");
-        wait_for(&mut h, "the server tile", |h| {
-            h.query_all_by_label("Wohnzimmer")
-                .any(|n| n.rect().left() < 64.0)
-        });
         open_tile_menu(&mut h);
         crate::app::testkit::click_role(&mut h, Role::MenuItem, "Server verlassen");
         wait_for_label(&mut h, "Server „Wohnzimmer“ verlassen?");
