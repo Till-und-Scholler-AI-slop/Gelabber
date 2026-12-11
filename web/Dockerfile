@@ -8,7 +8,7 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM nginx:1.31.9-alpine
+FROM nginx:1.31.10-alpine
 ARG OCI_REVISION=unknown
 ARG OCI_VERSION=unknown
 ARG OCI_CREATED=unknown
