@@ -592,7 +592,10 @@ async fn operators_cannot_disable_themselves_or_each_other(pool: PgPool) {
 /// lists nor counts it, and disabling or enabling it answers 404.
 #[sqlx::test]
 async fn an_account_under_deletion_leaves_the_console(pool: PgPool) {
-    let state = operator_state(pool.clone());
+    let mut state = operator_state(pool.clone());
+    // The purge worker would remove Tom's row on its next tick; the test
+    // needs him under deletion until it ends.
+    state.workers.account_purge = None;
     let mut lena = registered(&state, LENA, "Lena").await;
     let tom = registered(&state, TOM, "Tom").await;
     let tom_id = tom.user_id().to_owned();
