@@ -234,6 +234,13 @@
   font: var(--lr-type-ui);
   text-align: center;
 }
+/* Next steps under an empty picker, outside its live region. */
+.shell-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--lr-space-2);
+}
 .shell-picker-hint {
   margin-top: var(--lr-space-3);
   color: var(--lr-muted);

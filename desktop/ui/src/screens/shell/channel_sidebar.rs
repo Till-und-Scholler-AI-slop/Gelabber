@@ -16,7 +16,7 @@ use crate::icons::{self, Icon};
 use crate::screens::voice::session;
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::{Popover, hairline_h, mention_badge};
+use crate::widgets::{Button, Popover, hairline_h, mention_badge};
 
 /// What the list shows, in the web's order (servers/rows.ts).
 enum Row {
@@ -217,14 +217,40 @@ pub fn show(
         pos2(rect.right() - 1.0, rect.bottom()),
     );
     if rows.is_empty() {
+        // Who may create a channel gets the button, others are told the
+        // server has none for them (GEL-261).
+        let message = if can_manage {
+            shell::channels_empty()
+        } else {
+            shell::channels_empty_member()
+        };
         let block = Block::wrapped(
             ui,
-            shell::channels_empty(),
+            message,
             text::BODY.line_height(1.6),
             c.muted,
             list.width() - 44.0,
         );
-        block.paint(&painter, pos2(list.left() + 22.0, list.top() + 24.0));
+        let top = pos2(list.left() + 22.0, list.top() + 24.0);
+        block.paint(&painter, top);
+        let said = ui.interact(
+            Rect::from_min_size(top, block.size()),
+            Id::unique(("channels-empty", server)),
+            egui::Sense::hover(),
+        );
+        crate::widgets::announce(&said, egui::Role::Label, message);
+        if can_manage {
+            let button = Button::new(shell::server_menu_create_channel())
+                .icon(Icon::Plus)
+                .small();
+            let at = Rect::from_min_size(
+                pos2(top.x, top.y + block.height() + 12.0),
+                Vec2::new(button.natural_width(ui), crate::theme::control::SM),
+            );
+            if ui.put(at, button).clicked() {
+                super::dialogs::open_channel(ui.ctx(), server, None, None);
+            }
+        }
         return;
     }
     let content_h: f32 = rows.iter().map(Row::slot).sum::<f32>() + 12.0;
@@ -1634,6 +1660,76 @@ mod tests {
         wait_for_label(&mut harness, "Servereinstellungen");
         assert!(harness.query_by_label("Server verlassen").is_none());
         assert_eq!(harness.query_all_by_label("Leute einladen").count(), 2);
+    }
+
+    /// [`workspace`](crate::app::testkit::workspace) without categories or
+    /// channels, as `inner` answers it.
+    fn no_channels(
+        inner: fn(&str, &str) -> Option<crate::app::testkit::Reply>,
+    ) -> impl Fn(&str, &str, &str) -> Option<crate::app::testkit::Reply> + Send + Sync + 'static
+    {
+        move |method, path, _| {
+            let mut reply = inner(method, path)?;
+            if path == format!("/servers/{}", crate::app::testkit::HOME) {
+                reply.body["categories"] = serde_json::json!([]);
+                reply.body["channels"] = serde_json::json!([]);
+            }
+            Some(reply)
+        }
+    }
+
+    /// Steps until the server's sidebar shows its header and the app is
+    /// idle.
+    fn settle(h: &mut egui_kittest::Harness<'_, crate::Launcher>) {
+        use egui_kittest::kittest::Queryable;
+
+        crate::app::testkit::wait_for(h, "the sidebar's header", |h| {
+            h.query_all_by_label("Leute einladen").next().is_some()
+        });
+        crate::app::testkit::wait_until_idle(h);
+    }
+
+    /// GEL-261: who may manage channels finds "Kanal erstellen" under
+    /// "Noch keine Kanäle.", and it opens the dialog.
+    #[test]
+    fn an_empty_channel_list_offers_to_create_one() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("sidebar-empty-manager");
+        let api = FakeApi::start(true, no_channels(workspace));
+        let mut h = launcher(&api, &format!("/s/{HOME}"));
+        settle(&mut h);
+        assert!(h.query_by_label("Noch keine Kanäle.").is_some());
+        click_role(&mut h, Role::Button, "Kanal erstellen");
+        wait_for(&mut h, "the channel dialog", |h| {
+            h.query_by_role_and_label(Role::Heading, "Kanal erstellen")
+                .is_some()
+        });
+    }
+
+    /// GEL-261: a member without the right is told there is no channel for
+    /// them, with no button.
+    #[test]
+    fn an_empty_channel_list_offers_a_member_nothing_to_create() {
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{FakeApi, HOME, launcher, member_workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("sidebar-empty-member");
+        let api = FakeApi::start(true, no_channels(member_workspace));
+        let mut h = launcher(&api, &format!("/s/{HOME}"));
+        settle(&mut h);
+        assert!(
+            h.query_by_label("Für dich gibt es hier noch keine Kanäle.")
+                .is_some()
+        );
+        assert!(h.query_by_label("Noch keine Kanäle.").is_none());
+        assert!(h.query_by_label("Kanal erstellen").is_none());
     }
 
     /// A channel limited to roles shows a lock in its row and in the

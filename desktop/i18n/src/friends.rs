@@ -29,6 +29,7 @@ crate::strings! {
     action_decline = "Ablehnen" | "Decline";
     action_withdraw = "Zurückziehen" | "Withdraw";
     action_failed = "Das hat nicht geklappt." | "That didn’t work.";
+    add_open = "Freund hinzufügen" | "Add a friend";
     add_title = "Freund hinzufügen" | "Add a friend";
     add_hint = "Gib den Freundescode einer Person ein, etwa K7QX-M2PD. Sie sieht deine Anfrage unter „Freunde“."
         | "Enter someone’s friend code, like K7QX-M2PD. They see your request under “Friends”.";
@@ -128,10 +129,15 @@ pub fn bar_outgoing_full(name: &str) -> String {
     }
 }
 
-/// "Nachrichtenanfrage · {servers}" in the new-message dialog.
-pub fn new_message_request(servers: &str) -> String {
+/// "Nachrichtenanfrage · bis zur Annahme {count} Nachrichten, nur Text
+/// ohne Links · {servers}" in the new-message dialog.
+pub fn new_message_request(count: i64, servers: &str) -> String {
     match get() {
-        Locale::De => format!("Nachrichtenanfrage · {servers}"),
-        Locale::En => format!("Message request · {servers}"),
+        Locale::De => format!(
+            "Nachrichtenanfrage · bis zur Annahme {count} Nachrichten, nur Text ohne Links · {servers}"
+        ),
+        Locale::En => format!(
+            "Message request · {count} messages until they accept, text only without links · {servers}"
+        ),
     }
 }

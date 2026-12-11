@@ -33,6 +33,13 @@
 .friends-hint {
   color: var(--lr-muted);
 }
+/* The empty friend list, with "Freund hinzufügen" under its text. */
+div.friends-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
 .friends-section-title {
   margin-bottom: 4px;
   color: var(--lr-muted);

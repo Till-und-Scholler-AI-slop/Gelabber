@@ -26,6 +26,7 @@ import { DmChannelPage } from "./pages/DmChannelPage.tsx";
 import { DmIndexPage } from "./pages/DmIndexPage.tsx";
 import { FriendsPage } from "./friends/FriendsPage.tsx";
 import { RequestsPage } from "./friends/RequestsPage.tsx";
+import { validateFriendsSearch } from "./friends/search.ts";
 import { AppPlaceholder, AuthLayout } from "./pages/AuthLayout.tsx";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.tsx";
 import { InvitePage } from "./pages/InvitePage.tsx";
@@ -357,7 +358,10 @@ const dmRoute = createRoute({
 const friendsRoute = createRoute({
   getParentRoute: () => workspaceLayout,
   path: "/d/friends",
-  component: FriendsPage,
+  validateSearch: validateFriendsSearch,
+  component: function FriendsRoute() {
+    return <FriendsPage {...friendsRoute.useSearch()} />;
+  },
 });
 
 const dmRequestsRoute = createRoute({

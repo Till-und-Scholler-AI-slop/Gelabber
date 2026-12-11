@@ -28,3 +28,7 @@ export type DmRequest = {
   incoming: boolean;
   remaining: number;
 };
+
+/** Messages a request may carry until it is accepted: `MAX_MESSAGES` in
+ *  `backend/api/src/dms/request.rs`. */
+export const REQUEST_MESSAGE_LIMIT = 3;

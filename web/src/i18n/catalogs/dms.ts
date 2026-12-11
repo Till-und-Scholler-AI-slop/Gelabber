@@ -16,6 +16,8 @@ export const dms = defineCatalog(
     "newMessage.nobody":
       "Keine Personen. Schreiben kannst du Freunden und Mitgliedern deiner Server.",
     "newMessage.notFound": "Niemand gefunden für „{query}“.",
+    "newMessage.friendCode": "Freundescode eingeben",
+    "newMessage.discover": "Server entdecken",
     "open.failed": "Unterhaltung nicht geöffnet.",
     "conversation.loadFailed":
       "Diese Unterhaltung konnte nicht geladen werden.",
@@ -25,6 +27,8 @@ export const dms = defineCatalog(
     "index.loadFailed": "Die Direktnachrichten konnten nicht geladen werden.",
     "index.pick": "Wähle eine Unterhaltung.",
     "index.empty": "Keine Direktnachrichten",
+    "index.emptyHint":
+      "Schreiben kannst du Freunden und Mitgliedern deiner Server.",
   },
   {
     "sidebar.label": "Direct messages",
@@ -38,6 +42,8 @@ export const dms = defineCatalog(
     "newMessage.nobody":
       "Nobody here. You can message friends and members of your servers.",
     "newMessage.notFound": "Nobody found for “{query}”.",
+    "newMessage.friendCode": "Enter a friend code",
+    "newMessage.discover": "Discover servers",
     "open.failed": "Conversation not opened.",
     "conversation.loadFailed": "Couldn’t load this conversation.",
     "conversation.profileOf": "{name}’s profile",
@@ -46,5 +52,6 @@ export const dms = defineCatalog(
     "index.loadFailed": "Couldn’t load your direct messages.",
     "index.pick": "Pick a conversation.",
     "index.empty": "No direct messages",
+    "index.emptyHint": "You can message friends and members of your servers.",
   },
 );

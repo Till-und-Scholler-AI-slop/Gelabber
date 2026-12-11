@@ -743,6 +743,10 @@ pub struct DirectMessage {
     pub blocked: bool,
 }
 
+/// How many messages a request may carry until it is accepted: the API's
+/// `MAX_MESSAGES` (backend/api/src/dms/request.rs).
+pub const REQUEST_MESSAGE_LIMIT: i64 = 3;
+
 /// A pending message request. `incoming`: the peer started it and waits
 /// for an answer. Otherwise the user sent it and may write `remaining`
 /// more text-only messages until it is accepted.

@@ -552,6 +552,16 @@ describe("the directory route", () => {
   });
 });
 
+describe("the friends page", () => {
+  it("opens the tab its address names, and Alle for any other", () => {
+    const tabOf = (search: string) =>
+      router.matchRoutes("/d/friends", { tab: search }).at(-1)?.search;
+    expect(tabOf("add")).toEqual({ tab: "add" });
+    expect(tabOf("pending")).toEqual({ tab: "pending" });
+    expect(tabOf("blocked")).toEqual({ tab: undefined });
+  });
+});
+
 describe("the feedback settings area", () => {
   async function guardFeedback() {
     try {

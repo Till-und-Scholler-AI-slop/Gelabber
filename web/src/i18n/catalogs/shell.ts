@@ -151,6 +151,7 @@ export const shell = defineCatalog(
     "serverMenu.leave": "Server verlassen",
     "channels.label": "Kanäle",
     "channels.empty": "Noch keine Kanäle.",
+    "channels.emptyMember": "Für dich gibt es hier noch keine Kanäle.",
     "channels.emptyCategory": "Leer",
     "channels.holdHintManage":
       "Gedrückt halten für Bearbeiten, Benachrichtigungen oder Löschen.",
@@ -426,6 +427,7 @@ export const shell = defineCatalog(
     "serverMenu.leave": "Leave server",
     "channels.label": "Channels",
     "channels.empty": "No channels yet.",
+    "channels.emptyMember": "There are no channels for you here yet.",
     "channels.emptyCategory": "Empty",
     "channels.holdHintManage":
       "Press and hold to edit, set notifications or delete.",

@@ -1,8 +1,9 @@
 //! `/d` without a conversation (pages/DmIndexPage.tsx): back to the last
-//! DM while it is listed, else the hint with "Neue Nachricht".
+//! DM while it is listed, else the hint with "Neue Nachricht" (and
+//! "Freund hinzufügen" while there is no DM).
 
 use egui::{Rect, Ui, Vec2, pos2};
-use gelabber_i18n::dms;
+use gelabber_i18n::{dms, friends};
 
 use super::state;
 use crate::app::AppCtx;
@@ -53,33 +54,77 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         );
         return;
     }
-    let any = !dms.is_empty();
-    let first = if any {
-        Block::single(ui, dms::index_pick(), text::BODY.size(16.0), c.muted)
-    } else {
+    // `.dm-index-hint`: a column, 14 apart, centred, 460 wide with 32
+    // padding. With no DM the heading, the hint and two buttons.
+    let empty = dms.is_empty();
+    let first = if empty {
         Block::single(ui, dms::index_empty(), text::TITLE, c.text)
+    } else {
+        Block::single(ui, dms::index_pick(), text::BODY.size(16.0), c.muted)
     };
-    let label = dms::new_message();
-    let button_w = Block::single(ui, label, text::UI, c.text).width() + 16.0 + 8.0 + 32.0 + 2.0;
-    let total = first.height() + 14.0 + 36.0;
-    let top = rect.center().y - total / 2.0;
+    let hint = empty.then(|| {
+        let style = text::BODY.size(16.0);
+        let width = (rect.width() - 64.0).min(460.0 - 64.0);
+        let mut job = text::job(dms::index_empty_hint(), style, c.muted, Some(width));
+        job.halign = egui::Align::Center;
+        Block::new(ui, job, style)
+    });
+    let mut new_message = Button::new(dms::new_message()).icon(Icon::Plus);
+    if empty {
+        new_message = new_message.primary();
+    }
+    let add_friend = empty.then(|| Button::new(friends::add_open()));
+    let new_message_w = new_message.natural_width(ui);
+    let add_friend_w = add_friend.as_ref().map(|b| b.natural_width(ui));
+    let hint_h = hint.as_ref().map_or(0.0, |h| h.height() + 14.0);
+    let total = first.height() + 14.0 + hint_h + 36.0;
+    let mut top = rect.center().y - total / 2.0;
     first.paint(
         ui.painter(),
         pos2(rect.center().x - first.width() / 2.0, top),
     );
-    let button = Rect::from_min_size(
-        pos2(
-            rect.center().x - button_w / 2.0,
-            top + first.height() + 14.0,
-        ),
-        Vec2::new(button_w, 36.0),
-    );
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
-    let mut b = Button::new(label).icon(Icon::Plus);
-    if !any {
-        b = b.primary();
+    top += first.height() + 14.0;
+    if let Some(hint) = &hint {
+        // Laid out centred: painted from its middle.
+        hint.paint(ui.painter(), pos2(rect.center().x, top));
+        top += hint_h;
     }
-    if child.add(b).clicked() {
+    // The buttons side by side, 8 apart, centred as one row.
+    let row_w = new_message_w + add_friend_w.map_or(0.0, |w| w + 8.0);
+    let at = Rect::from_min_size(
+        pos2(rect.center().x - row_w / 2.0, top),
+        Vec2::new(new_message_w, 36.0),
+    );
+    if ui.put(at, new_message).clicked() {
         super::dialogs::open_new_message(ui.ctx());
+    }
+    if let (Some(button), Some(w)) = (add_friend, add_friend_w) {
+        let at = Rect::from_min_size(pos2(at.right() + 8.0, top), Vec2::new(w, 36.0));
+        if ui.put(at, button).clicked() {
+            super::friends::open_add(ui.ctx(), app.nav);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::accesskit::Role;
+
+    use crate::app::testkit::{
+        FakeApi, click_role, launcher, wait_for_label, wait_for_path, wait_until_idle,
+    };
+    use crate::platform::paths::testing::TempConfig;
+
+    /// GEL-261: with no DM, "Freund hinzufügen" beside "Neue Nachricht"
+    /// opens the friends page on "Hinzufügen".
+    #[test]
+    fn without_a_dm_the_page_offers_to_add_a_friend() {
+        let _config = TempConfig::new("dm-index-empty");
+        let api = FakeApi::start(true, |_, _, _| None);
+        let mut h = launcher(&api, "/d");
+        wait_until_idle(&mut h);
+        click_role(&mut h, Role::Button, "Freund hinzufügen");
+        wait_for_path(&mut h, "/d/friends");
+        wait_for_label(&mut h, "Anfrage senden");
     }
 }

@@ -93,6 +93,7 @@ import {
   UsersIcon,
 } from "./Icons.tsx";
 import { UserPanel } from "./UserPanel.tsx";
+import { Button } from "./ui/Button.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
@@ -537,7 +538,20 @@ export function ChannelList({
   }, [rows]);
 
   if (rows.length === 0) {
-    return <p className="sidebar-empty">{t("channels.empty")}</p>;
+    if (!manageChannels)
+      return <p className="sidebar-empty">{t("channels.emptyMember")}</p>;
+    return (
+      <div className="sidebar-empty sidebar-empty-action">
+        <p>{t("channels.empty")}</p>
+        <Button
+          size="sm"
+          icon={<PlusIcon size={16} />}
+          onClick={() => onCreateChannel(null)}
+        >
+          {t("serverMenu.createChannel")}
+        </Button>
+      </div>
+    );
   }
 
   // Who may join gets into a voice channel from its row: a double click,

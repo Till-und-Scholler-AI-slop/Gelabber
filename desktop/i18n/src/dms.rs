@@ -14,6 +14,8 @@ crate::strings! {
     new_message_continue = "Unterhaltung fortsetzen" | "Continue conversation";
     new_message_nobody = "Keine Personen. Schreiben kannst du Freunden und Mitgliedern deiner Server."
         | "Nobody here. You can message friends and members of your servers.";
+    new_message_friend_code = "Freundescode eingeben" | "Enter a friend code";
+    new_message_discover = "Server entdecken" | "Discover servers";
     open_failed = "Unterhaltung nicht geöffnet." | "Conversation not opened.";
     conversation_gone = "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde."
         | "This conversation no longer exists, for example because the other account was deleted.";
@@ -21,6 +23,8 @@ crate::strings! {
         | "Couldn’t load your direct messages.";
     index_pick = "Wähle eine Unterhaltung." | "Pick a conversation.";
     index_empty = "Keine Direktnachrichten" | "No direct messages";
+    index_empty_hint = "Schreiben kannst du Freunden und Mitgliedern deiner Server."
+        | "You can message friends and members of your servers.";
 }
 
 /// "Niemand gefunden für „{query}“."
