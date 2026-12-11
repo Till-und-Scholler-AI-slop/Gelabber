@@ -1862,13 +1862,13 @@ mod tests {
         let theme = crate::theme::Theme::dark();
 
         // The call is in the client before the next frame, as it may be.
+        // The first frame that draws the marker is the one to look at: the
+        // names for its call lines load from then on (GEL-536).
         api.gateway.push(roster(json!([{"u": MIRA, "c": KINO}])));
         crate::app::testkit::eventually("the call", || {
             client.with_state(|s| !s.rail_calls(evening).is_empty())
         });
-        wait_for(&mut h, "the call on the tile", |h| {
-            about(h, "Spieleabend").is_some_and(|a| a.starts_with("Kino: Mira. "))
-        });
+        h.step();
         let appearing = pixel(&mut h);
         assert_ne!(appearing, theme.c.muted, "not grown yet");
         // `--lr-dur` is 180ms; a step is 1/60s.
