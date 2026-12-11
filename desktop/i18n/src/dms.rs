@@ -5,8 +5,8 @@ use crate::{Locale, get};
 
 crate::strings! {
     sidebar_label = "Direktnachrichten" | "Direct messages";
-    sidebar_title = "Nachrichten" | "Messages";
-    sidebar_empty = "Noch keine Unterhaltungen." | "No conversations yet.";
+    sidebar_title = "Direktnachrichten" | "Direct messages";
+    sidebar_empty = "Noch keine Direktnachrichten." | "No direct messages yet.";
     list_label = "Unterhaltungen" | "Conversations";
     new_message = "Neue Nachricht" | "New message";
     new_message_person = "Person" | "Person";
@@ -20,7 +20,7 @@ crate::strings! {
     index_load_failed = "Die Direktnachrichten konnten nicht geladen werden."
         | "Couldn’t load your direct messages.";
     index_pick = "Wähle eine Unterhaltung." | "Pick a conversation.";
-    index_empty = "Keine Unterhaltungen" | "No conversations";
+    index_empty = "Keine Direktnachrichten" | "No direct messages";
 }
 
 /// "Niemand gefunden für „{query}“."

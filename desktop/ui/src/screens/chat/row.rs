@@ -638,7 +638,22 @@ impl BarItem {
 
 pub struct BarButton {
     pub item: BarItem,
+    /// Its accessible name.
     pub label: String,
+    /// What it shows on hover: its name, but "Bearbeiten" as the menu says
+    /// for "Nachricht bearbeiten" (GEL-250) and the hint for "Löschen".
+    pub tooltip: String,
+}
+
+impl BarButton {
+    /// A button whose tooltip is its name.
+    fn named(item: BarItem, label: String) -> Self {
+        Self {
+            item,
+            tooltip: label.clone(),
+            label,
+        }
+    }
 }
 
 /// What a click on a bar button asks for; `at` is the button's rect,
@@ -681,31 +696,32 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
                 .reactions
                 .iter()
                 .any(|r| r.emoji == *emoji && r.users.contains(&cx.me));
-            out.push(BarButton {
-                label: if given {
+            out.push(BarButton::named(
+                BarItem::React {
+                    emoji: emoji.clone(),
+                    given,
+                },
+                if given {
                     texts::menu_remove_reaction(emoji)
                 } else {
                     texts::menu_react_with(emoji)
                 },
-                item: BarItem::React {
-                    emoji: emoji.clone(),
-                    given,
-                },
-            });
+            ));
         }
-        out.push(BarButton {
-            item: BarItem::Picker,
-            label: texts::reactions_add().to_owned(),
-        });
-        out.push(BarButton {
-            item: BarItem::Reply,
-            label: texts::row_reply().to_owned(),
-        });
+        out.push(BarButton::named(
+            BarItem::Picker,
+            texts::reactions_add().to_owned(),
+        ));
+        out.push(BarButton::named(
+            BarItem::Reply,
+            texts::row_reply().to_owned(),
+        ));
     }
     if show_edit {
         out.push(BarButton {
             item: BarItem::Edit,
             label: texts::row_edit_label().to_owned(),
+            tooltip: texts::row_edit().to_owned(),
         });
     }
     // Shift on my own message (GEL-177): between edit and more, so "more"
@@ -714,12 +730,13 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
         out.push(BarButton {
             item: BarItem::Delete,
             label: common::delete().to_owned(),
+            tooltip: texts::menu_delete_hint().to_owned(),
         });
     }
-    out.push(BarButton {
-        item: BarItem::More,
-        label: texts::row_more_label().to_owned(),
-    });
+    out.push(BarButton::named(
+        BarItem::More,
+        texts::row_more_label().to_owned(),
+    ));
     out
 }
 
@@ -1206,12 +1223,7 @@ fn paint_bar(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if !(menu_open && more) {
-            let tip = if delete {
-                texts::menu_delete_hint()
-            } else {
-                button.label.as_str()
-            };
-            Tooltip::new(tip).on_hover(&response, Side::Above);
+            Tooltip::new(&button.tooltip).on_hover(&response, Side::Above);
         }
         if response.clicked() {
             let shift = ui.input(|i| i.modifiers.shift);
@@ -1643,6 +1655,36 @@ mod tests {
         assert!(!items(&theirs).contains(&BarItem::Delete));
         assert!(!items(&f.cx()).contains(&BarItem::Delete));
         assert_eq!(bar_ids(&held), bar_ids(&f.cx()));
+    }
+
+    /// GEL-250: the bar's tooltips are its names, but "Nachricht bearbeiten"
+    /// shows "Bearbeiten" as the menu names it, and "Löschen" its hint.
+    #[test]
+    fn the_bar_shows_its_names_as_tooltips_but_edit_and_delete() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let f = Fixture::new();
+        let held = RowCx {
+            shift: true,
+            ..f.cx()
+        };
+        let buttons = bar_buttons(&held);
+        let edit = buttons
+            .iter()
+            .find(|b| b.item == BarItem::Edit)
+            .expect("edit");
+        assert_eq!(edit.label, "Nachricht bearbeiten");
+        assert_eq!(edit.tooltip, "Bearbeiten");
+        let delete = buttons
+            .iter()
+            .find(|b| b.item == BarItem::Delete)
+            .expect("delete");
+        assert_eq!(delete.label, "Löschen");
+        assert_eq!(delete.tooltip, "Löschen (Umschalt: ohne Nachfrage)");
+        for button in &buttons {
+            if !matches!(button.item, BarItem::Edit | BarItem::Delete) {
+                assert_eq!(button.tooltip, button.label, "{:?}", button.item);
+            }
+        }
     }
 
     #[test]

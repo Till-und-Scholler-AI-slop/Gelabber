@@ -631,7 +631,7 @@ Text in a 34px channel row: line box 21 at y+6.5; glyph box (16.94px) at y+8.53.
   (off with reduced motion). User panel stays at the bottom. Failure:
   message + button "Erneut versuchen" / "Wird geladen…" (36 tall, padding 0 12,
   border 1px `--lr-border`, radius 5, 600).
-- DMs (`components/DmSidebar.tsx`, `index.css:974-1022`): header "Nachrichten"
+- DMs (`components/DmSidebar.tsx`, `index.css:974-1022`): header "Direktnachrichten"
   (600 15px/1.3) with padding 0 8px 0 16px and a 32×32 ghost icon button
   (`PlusIcon` 18, title "Neue Nachricht", radius 5, `--lr-muted`, hover `--lr-hover`).
   List padding-top 8; DM row 44 tall in a 48 slot, padding 0 10, gap 10, radius 7,
@@ -766,7 +766,7 @@ column with gap 4 of the status card, then the menu.
 
 Status card: flex column gap 12, padding 4. Row 1: avatar 36 + name
 (`--lr-type-title-sm`, ellipsis) + presence label (`--lr-type-meta`, muted). Form:
-label "Status", text input + small button "Speichern" ("Speichert…" while saving);
+label "Statustext", text input + small button "Speichern" ("Speichert…" while saving);
 messages "Gespeichert." / "Nicht gespeichert – erneut versuchen". Focus starts in the
 text input.
 
@@ -864,11 +864,11 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigungen, Benachrichtigungseinstellungen…, Kanal bearbeiten, Kanal löschen, Kanal hier erstellen, Kategorie umbenennen, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
 | Delete confirms | `Kanal „<name>“ löschen?` / Alle Nachrichten darin werden gelöscht. / Kanal löschen; `Kategorie „<name>“ löschen?` / Die Kanäle darin bleiben erhalten. / Kategorie löschen |
 | Home sidebar | Gelabber; Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink. |
-| Placeholder | Navigation wird geladen, Erneut versuchen, Wird geladen…, Die Kanäle konnten nicht geladen werden., Die Unterhaltungen konnten nicht geladen werden. |
-| DM sidebar | Nachrichten, Neue Nachricht, Noch keine Unterhaltungen., Unterhaltungen |
+| Placeholder | Navigation wird geladen, Erneut versuchen, Wird geladen…, Die Kanäle konnten nicht geladen werden., Die Direktnachrichten konnten nicht geladen werden. |
+| DM sidebar | Direktnachrichten, Neue Nachricht, Noch keine Direktnachrichten., Unterhaltungen |
 | Header | Suchen, In dieser Unterhaltung suchen, Wörter oder eine Phrase in Anführungszeichen, Strg F, Benachrichtigungen, Stummgeschaltet, `Benachrichtigungen für <x>`, `… (stumm)`, Mitgliederliste, Mitgliederliste einblenden, Mitgliederliste ausblenden, Live, Zuschauen, Zum Kanal |
 | Member panel | Mitglieder, Online, Abwesend, Offline, ` — ` (em dash between label and count), ` · Du`, `Profil von <Name>`, Live, `Live in <channel>`, einem Sprachkanal, Im Sprachkanal, `In <ch>`, `Stumm in <ch>`, `Taub in <ch>`, Stumm, Taub |
-| User panel | Online, Abwesend, Offline, `<presence> · <status>`, Einstellungen, Benutzermenü, Benutzerkonto, Profil bearbeiten, Feedback geben, Benutzermenü, neue Antwort auf dein Feedback, Instanz wechseln …, Abmelden, Dein Status, Status, Speichern, Speichert…, Gespeichert., Nicht gespeichert – erneut versuchen |
+| User panel | Online, Abwesend, Offline, `<presence> · <status>`, Einstellungen, Benutzermenü, Benutzerkonto, Profil bearbeiten, Feedback geben, Benutzermenü, neue Antwort auf dein Feedback, Instanz wechseln …, Abmelden, Dein Status, Statustext, Speichern, Speichert…, Gespeichert., Nicht gespeichert – erneut versuchen |
 
 ---------------------------------------------------------------------------------
 

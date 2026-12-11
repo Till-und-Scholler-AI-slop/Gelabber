@@ -51,7 +51,7 @@ crate::strings! {
     field_label_avatar_url = "Avatar-URL" | "Avatar URL";
     field_label_bio = "Über mich" | "About me";
     field_label_pronouns = "Pronomen" | "Pronouns";
-    field_label_status_text = "Status" | "Status";
+    field_label_status_text = "Statustext" | "Status text";
     field_label_accent_color = "Akzentfarbe" | "Accent colour";
     field_label_banner_color = "Bannerfarbe" | "Banner colour";
     field_label_banner_url = "Banner" | "Banner";
