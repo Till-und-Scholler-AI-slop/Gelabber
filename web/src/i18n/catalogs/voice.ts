@@ -213,6 +213,8 @@ export const voice = defineCatalog(
     "error.unsupportedCodec":
       "Dein Browser kann kein Format senden, das dieser Sprachkanal empfängt.",
     "error.unavailable": "Kein freier Sprachplatz.",
+    "error.roomFull": "Dieser Sprachkanal ist voll.",
+    "error.tooManyDevices": "Du bist auf zu vielen Geräten in Anrufen.",
     "error.unauthorized":
       "Der Sprachserver hat die Verbindung nicht zugelassen.",
     "error.gone": "Der Sprachserver ist gerade nicht erreichbar.",
@@ -495,6 +497,8 @@ export const voice = defineCatalog(
     "error.unsupportedCodec":
       "Your browser can’t send any format this voice channel receives.",
     "error.unavailable": "No free voice seat.",
+    "error.roomFull": "This voice channel is full.",
+    "error.tooManyDevices": "You are in calls on too many devices.",
     "error.unauthorized": "The voice server refused the connection.",
     "error.gone": "The voice server can’t be reached right now.",
     "error.connectionClosed": "The connection to the voice server dropped.",

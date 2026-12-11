@@ -865,6 +865,7 @@ Every client frame carries `"id"` (u32). Rules (`ws.rs:288-337`):
 - `id` must be > 0 and strictly greater than the previous id on this socket, else `{"op":"err","id":<id>,"e":"bad_request"}`.
 - Success: `{"op":"result","id":<id>,"data":<object>}`.
 - Failure: `{"op":"err","id":<id>,"e":"<code>"}`; unsolicited/connection errors have no `id`.
+- An `err` may carry `"detail"`, a code that narrows `e` (§8.6). It is absent when there is none. Clients from v0.17 read a `detail` they know as the code and fall back to `e`; clients before v0.17 read only `e`. Example: `{"op":"err","id":1,"e":"unavailable","detail":"room_full"}`.
 - Unknown fields are rejected (`deny_unknown_fields`): the frame fails to decode → `err` (with `id` if one was readable) — `protocol.rs:61-62`, `ws.rs:128-138`.
 - Before a successful `j`, any other op → `{"op":"err","id":<id>,"e":"unauthorized"}`, and because `unauthorized` is terminal the server **closes the socket** right after (`ws.rs:113-115,330-336`). Never send anything before the `j` result.
 - `j` with `v ≠ 4` is answered before the id check: with `id > 0` → `{"op":"err","id":<id>,"e":"update_required"}`, with `id` 0/absent → `{"op":"err","e":"update_required"}`; terminal either way (`ws.rs:296-305`).
@@ -881,7 +882,7 @@ deadline `MEDIA_REQUEST_DEADLINE_MS = 10 000` → local `request_timeout`
 
 | op | Exact request | `data` of result | Server notes | Ref |
 |---|---|---|---|---|
-| `j` | `{"op":"j","id":1,"tk":"<ticket>","v":4}` | `{"c":"<chan>","u":"<user>","v":4,"generation":"<uuid>","routerRtpCapabilities":{…}}` | `v ≠ 4` → `update_required` (terminal) before the ticket is consumed; bad/used/expired ticket → `unauthorized` (terminal); second `j` → `bad_request` | `ws.rs:296-364`, `sfu/mod.rs:691-697` |
+| `j` | `{"op":"j","id":1,"tk":"<ticket>","v":4}` | `{"c":"<chan>","u":"<user>","v":4,"generation":"<uuid>","routerRtpCapabilities":{…}}` | `v ≠ 4` → `update_required` (terminal) before the ticket is consumed; bad/used/expired ticket → `unauthorized` (terminal); second `j` → `bad_request`; room at 256 peers → `unavailable` with `detail` `room_full`; user at 8 peers across all rooms → `unavailable` with `detail` `too_many_devices` | `ws.rs:296-364`, `sfu/mod.rs:691-697` |
 | `capabilities` | `{"op":"capabilities","id":2,"rtp":<RtpCapabilities>}` | `{"codecs":{"video":["video/vp8",…],"revision":3}}` | once per peer (second → `bad_request`); ≤64 codecs, ≤32 header exts; triggers consumer attach | `rpc.rs:34-53` |
 | `transport` | `{"op":"transport","id":3,"direction":"recv"}` (or `"send"`) | `{"id":"<transportId>","iceParameters":{…},"iceCandidates":[…],"dtlsParameters":{…}}` | one per direction (second → `bad_request`); recv creation triggers attach | `rpc.rs:54-100` |
 | `connect` | `{"op":"connect","id":4,"transportId":"…","dtls":<DtlsParameters>}` | `{}` | | `rpc.rs:101-117` |
@@ -907,7 +908,7 @@ Mic (`a`) and camera (`v`) are consumed automatically by every other peer; no wa
 | op | Exact JSON | Client action (web `mediasoupConnection.ts:990-1200`) |
 |---|---|---|
 | `result` | `{"op":"result","id":7,"data":{…}}` | resolve pending request |
-| `err` | `{"op":"err","id":7,"e":"forbidden"}` / `{"op":"err","e":"gone"}` | reject request; or room-level handling (§8.6) |
+| `err` | `{"op":"err","id":7,"e":"forbidden"}` / `{"op":"err","e":"gone"}` / `{"op":"err","id":1,"e":"unavailable","detail":"room_full"}` | reject request with `detail` if known, else `e`; or room-level handling (§8.6) |
 | `consumer` | `{"op":"consumer","consumerId":"…","producerId":"…","owner":"<uuid>","k":"v","epoch":"<uuid>","generation":"<uuid>"[,"parent":"…"],"kind":"video","rtpParameters":{…},"paused":false}` | validate (`kind` must be `audio` for `a`/`sa`, `video` for `v`/`s`; `sa` needs `parent`); queue until recv transport exists; `recvTransport.consume(...)`; pause locally if `paused`; then `consumerReady`; on failure `consumerFailed` |
 | `consumerClosed` | `{"op":"consumerClosed","consumerId":"…","generation":"<uuid>"}` | remove consumer (if generation matches); drop queued events for it |
 | `consumerState` | `{"op":"consumerState","consumerId":"…","generation":"<uuid>","paused":true}` | pause/resume local consumer |
@@ -927,12 +928,21 @@ Server codes (`backend/media/src/error.rs:32-43`, `ws.rs:113-115`):
 | `forbidden` | not allowed (go-live bit, replace mismatch, watch self) | no |
 | `unsupported_media_version` | | no |
 | `unsupported_codec` | | no |
-| `unavailable` | SFU worker/router unavailable, room full | no |
+| `unavailable` | SFU worker/router unavailable; on `j` also a refused seat, narrowed by `detail` | no |
 | `unauthorized` | ticket invalid, or access revoked mid-call | **yes** |
 | `negotiation_failed` | mediasoup rejected parameters | no |
 | `ice_failed` | | no |
 | `update_required` | client protocol version ≠ 4 | **yes** |
 | `gone` | SFU shutting down | **yes** |
+
+`detail` codes (`error.rs`), sent only on the `j` answer beside `e: "unavailable"`. Clients before v0.17 show `unavailable`'s text for both:
+
+| `detail` | Meaning | Web and desktop message (DE / EN) |
+|---|---|---|
+| `room_full` | the room holds 256 peers | `Dieser Sprachkanal ist voll.` / `This voice channel is full.` |
+| `too_many_devices` | the user holds 8 peers across all rooms (tabs, devices) | `Du bist auf zu vielen Geräten in Anrufen.` / `You are in calls on too many devices.` |
+
+A refused first `j` ends the call with that message, as `unavailable` does; during a seat rebuild it schedules the next attempt.
 
 Web reactions to unsolicited errors (`web/src/voice/session.ts:1149-1199`):
 

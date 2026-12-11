@@ -14,6 +14,9 @@ crate::strings! {
     error_gone = "Der Sprachserver ist gerade nicht erreichbar."
         | "The voice server can’t be reached right now.";
     error_unavailable = "Kein freier Sprachplatz." | "No free voice seat.";
+    error_room_full = "Dieser Sprachkanal ist voll." | "This voice channel is full.";
+    error_too_many_devices = "Du bist auf zu vielen Geräten in Anrufen."
+        | "You are in calls on too many devices.";
     error_forbidden = "Dafür fehlt dir die Berechtigung."
         | "You don’t have permission for that.";
     error_stream_failed = "Der Stream konnte nicht verbunden werden. Der Sprachkanal bleibt aktiv."

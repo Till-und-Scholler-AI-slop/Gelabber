@@ -84,6 +84,19 @@ describe("media v4 envelopes", () => {
       data: {},
     });
   });
+  it("reads a known error detail as the code, and the code otherwise", () => {
+    for (const detail of ["room_full", "too_many_devices"])
+      expect(
+        decodeMediaFrame({ op: "err", id: 3, e: "unavailable", detail }),
+      ).toMatchObject({ op: "err", id: 3, e: detail });
+    for (const raw of [
+      { op: "err", id: 3, e: "unavailable" },
+      { op: "err", id: 3, e: "unavailable", detail: "queue_full" },
+      { op: "err", id: 3, e: "unavailable", detail: 7 },
+      { op: "err", e: "gone" },
+    ])
+      expect(decodeMediaFrame(raw)).toEqual(raw);
+  });
   it("binds explicit source kind, owner, epoch, consumer generation and audio parent", () => {
     const consumer = {
       op: "consumer",
@@ -370,9 +383,17 @@ describe("media error messages", () => {
 
   it("say what a code means, in the interface's language", () => {
     expect(mediaErrorMessage("unavailable")).toBe("Kein freier Sprachplatz.");
+    expect(mediaErrorMessage("room_full")).toBe("Dieser Sprachkanal ist voll.");
+    expect(mediaErrorMessage("too_many_devices")).toBe(
+      "Du bist auf zu vielen Geräten in Anrufen.",
+    );
     expect(mediaErrorMessage("publication_replaced")).toBeNull();
     useLocale.setState({ locale: "en" });
     expect(mediaErrorMessage("unavailable")).toBe("No free voice seat.");
+    expect(mediaErrorMessage("room_full")).toBe("This voice channel is full.");
+    expect(mediaErrorMessage("too_many_devices")).toBe(
+      "You are in calls on too many devices.",
+    );
     // A code it does not know reads as the connection failing.
     expect(mediaErrorMessage("whatever")).toBe("The voice connection failed.");
   });
