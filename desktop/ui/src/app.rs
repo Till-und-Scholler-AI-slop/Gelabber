@@ -434,10 +434,10 @@ pub struct GelabberApp {
     mail_retry: Option<(usize, f64)>,
     account_mail: Option<bool>,
     toasts: Toasts,
-    /// The client's workspace (lists, gateway) was started for this sign-in.
-    workspace: bool,
-    /// The client's own session was signed in last frame.
-    client_signed_in: bool,
+    /// The client's workspace (lists, gateway) was started for this
+    /// sign-in, at this epoch of the client's state: a client signed out
+    /// since then has let the account go, however briefly it was signed in.
+    workspace: Option<u64>,
     /// The server ended the session: the way to the login page says why.
     ended: Option<gelabber_client::SessionEnd>,
     /// The video tiles' pipeline is installed in the renderer.
@@ -487,8 +487,7 @@ impl GelabberApp {
             mail_retry: None,
             account_mail: None,
             toasts: Toasts::default(),
-            workspace: false,
-            client_signed_in: false,
+            workspace: None,
             ended: None,
             video_ready: false,
             background: std::cell::Cell::new(Theme::dark().c.bg),
@@ -565,16 +564,21 @@ impl GelabberApp {
     /// and follows the client when the server ends the session.
     fn sync_workspace(&mut self) {
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
-        let (client_signed_in, ended, deleted) = self.client.with_state(|s| {
+        let (client_signed_in, epoch, ended, deleted) = self.client.with_state(|s| {
             (
                 matches!(s.session, gelabber_client::Session::Authenticated(_)),
+                s.epoch(),
                 s.session_ended,
                 s.account_deleted,
             )
         });
-        if signed_in && self.client_signed_in && !client_signed_in {
+        // Every sign-out of the client resets its account, which moves the
+        // epoch: one that came and went between two frames counts too, and
+        // so does a session check that finds no user (GEL-553).
+        let lost = self.workspace.is_some_and(|started| started != epoch);
+        if signed_in && lost && !client_signed_in {
             self.session.adopt(&Value::Null);
-            self.workspace = false;
+            self.workspace = None;
             self.ended = ended;
             // Deleted from Sicherheit (`deleteAndLeave`): the call ends and
             // the sign-in page says why.
@@ -582,8 +586,8 @@ impl GelabberApp {
                 self.call.leave();
                 self.nav.navigate("/login?reason=deleted");
             }
-        } else if signed_in && !self.workspace {
-            self.workspace = true;
+        } else if signed_in && self.workspace.is_none() {
+            self.workspace = Some(epoch);
             self.ended = None;
             if client_signed_in {
                 self.client.bootstrap();
@@ -591,9 +595,8 @@ impl GelabberApp {
                 self.client.restore_session();
             }
         } else if !signed_in {
-            self.workspace = false;
+            self.workspace = None;
         }
-        self.client_signed_in = client_signed_in;
     }
 
     /// Shows the account's language whenever the signed-in account or its
@@ -1488,12 +1491,15 @@ mod tests {
             workspace(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        // The shell shows on the app's own session check, and the session
-        // ends only once the app saw the client signed in: a session the
-        // client loses before that frame never was the app's (GEL-509).
+        // The shell shows on the app's own session check; the session ends
+        // once the client is signed in, as only then does a 401 end it.
         wait_until(&mut harness, "the shell, the client signed in", |h| {
             h.query_all_by_label("Wohnzimmer").next().is_some()
-                && h.state_mut().app().is_some_and(|app| app.client_signed_in)
+                && h.state_mut().app().is_some_and(|app| {
+                    app.client.with_state(|s| {
+                        matches!(s.session, gelabber_client::Session::Authenticated(_))
+                    })
+                })
         });
         ended.store(true, Ordering::SeqCst);
         let app = harness.state_mut().app().expect("app");
