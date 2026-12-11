@@ -40,9 +40,9 @@ pub fn web_path(page: Option<&str>) -> String {
 }
 
 /// Opens `path` of the server's web client (e.g. [`web_path`]) in the
-/// system browser; a failure is only logged, as for a chat link.
-pub fn open_in_browser(app: &AppCtx, path: &str) {
-    crate::platform::open_url_logged(&app.client.http().url(path));
+/// system browser ([`crate::platform::open_link`]).
+pub fn open_in_browser(ctx: &egui::Context, app: &AppCtx, path: &str) {
+    crate::platform::open_link(ctx, &app.client.http().url(path));
 }
 
 /// The hand-off card in the page column: `.lr-auth-card mx-auto my-10
@@ -55,10 +55,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, page: Rect, path: &str) {
         layout::heading(ui, texts::handoff_title());
         ui.add_space(space::S6);
         if ui
-            .add(Button::new(texts::handoff_open()).primary().fill())
+            .add(
+                Button::new(texts::handoff_open())
+                    .primary()
+                    .fill()
+                    .external(),
+            )
             .clicked()
         {
-            open_in_browser(app, path);
+            open_in_browser(ui.ctx(), app, path);
         }
     });
 }

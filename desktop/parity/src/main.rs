@@ -150,7 +150,7 @@ struct SetupState {
 #[derive(Deserialize)]
 struct UpdateState {
     available: String,
-    /// Where a click on "Neu starten" gets to: "downloading" with
+    /// Where a click on "Update installieren" gets to: "downloading" with
     /// `downloaded` of `total` bytes, or "installing".
     #[serde(default)]
     phase: String,
@@ -562,6 +562,7 @@ fn render(out: &Path, only: Option<Vec<String>>) {
                                     },
                                     ..Notice::new(v, Offer::Restart)
                                 }),
+                                in_call: false,
                             });
                     shell
                 });

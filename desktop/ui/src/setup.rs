@@ -183,6 +183,10 @@ pub struct Launcher {
     prepare: Option<Prepare>,
     /// The page colour of the theme the setup screen last showed in.
     setup_bg: std::cell::Cell<Color32>,
+    /// The setup and retry pages' toasts: a link from the update notice
+    /// over them that the system could not open (GEL-270). Gelabber shows
+    /// its own.
+    toasts: crate::toasts::Toasts,
     /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
     ctx: egui::Context,
 }
@@ -210,6 +214,7 @@ impl Launcher {
             remember,
             prepare,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
+            toasts: Default::default(),
             ctx: cc.egui_ctx.clone(),
         };
         if let Some(server) = server {
@@ -250,6 +255,7 @@ impl Launcher {
             remember: Box::new(|_| {}),
             prepare: None,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
+            toasts: Default::default(),
             ctx: cc.egui_ctx.clone(),
         }
     }
@@ -267,6 +273,7 @@ impl Launcher {
             remember,
             prepare: None,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
+            toasts: Default::default(),
             ctx: cc.egui_ctx.clone(),
         }
     }
@@ -709,6 +716,11 @@ impl eframe::App for Launcher {
                 }
             }
         }
+        if !matches!(self.stage, Stage::App { .. }) {
+            self.toasts.take_queued(&ctx);
+            // Its toasts carry no action to follow.
+            let _ = self.toasts.show(ui, true);
+        }
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -909,7 +921,7 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
 }
 
 /// Updates, where the app installs them itself: the status line and the
-/// one thing to do, "Jetzt installieren" once an update is there. The
+/// one thing to do, "Update installieren" once an update is there. The
 /// automatic check is switched in Settings › App.
 fn updates_section(ui: &mut Ui, view: &SetupView) {
     let ctx = ui.ctx().clone();
@@ -954,7 +966,7 @@ fn updates_section(ui: &mut Ui, view: &SetupView) {
     ui.add_space(space::S3);
 
     if view.can_install() || view.installing() {
-        let button = Button::new(texts::setup_install_now())
+        let button = Button::new(texts::update_install())
             .fill()
             .pending(view.installing().then_some(texts::setup_installing()));
         if ui.add(button).clicked() {
@@ -1089,6 +1101,35 @@ mod tests {
         wait_for(&mut harness, "the app", |h| {
             !h.state().in_retry() && !h.state().in_setup()
         });
+    }
+
+    /// The update notice paints over the setup and retry pages too: a
+    /// browser that does not open says so there, and nothing is left over
+    /// for the app's first page (GEL-270).
+    #[test]
+    fn a_link_that_does_not_open_says_so_on_the_setup_and_retry_pages() {
+        let _config = TempConfig::new("setup-open-failed");
+        let port = free_port();
+        let mut harness = start_with(format!("http://127.0.0.1:{port}"));
+        wait_for(&mut harness, "the retry page", |h| h.state().in_retry());
+        let _failing = crate::platform::open_testing::Recording::failing();
+        let toast = "Der Browser ließ sich nicht öffnen.";
+        crate::platform::open_link(&harness.ctx, "https://example.com/release");
+        wait_for(&mut harness, "the toast on the retry page", |h| {
+            h.query_by_label_contains(toast).is_some()
+        });
+        assert!(crate::platform::files::take_notices(&harness.ctx).is_empty());
+
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_max_steps(10_000)
+            .build_eframe(|cc| Launcher::setup(cc, None, None, Box::new(|_| {})));
+        harness.run();
+        crate::platform::open_link(&harness.ctx, "https://example.com/release");
+        wait_for(&mut harness, "the toast on the setup page", |h| {
+            h.query_by_label_contains(toast).is_some()
+        });
+        assert!(crate::platform::files::take_notices(&harness.ctx).is_empty());
     }
 
     /// The waits grow, 5, 10, 30, then 60 s for good; "Jetzt" is a wait of
@@ -1242,7 +1283,7 @@ mod tests {
     }
 
     /// Where the app installs updates itself: the status line and one
-    /// action, "Jetzt installieren" once an update is there.
+    /// action, "Update installieren" once an update is there.
     #[test]
     fn the_update_section_installs_where_the_app_updates_itself() {
         use crate::platform::update::{
@@ -1297,7 +1338,7 @@ mod tests {
         harness.run();
         harness.get_by_label("Installiert: 0.9.0. Verfügbar: 0.9.1.");
         harness
-            .get_by_role_and_label(Role::Button, "Jetzt installieren")
+            .get_by_role_and_label(Role::Button, "Update installieren")
             .click();
         harness.run();
         assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::Install));

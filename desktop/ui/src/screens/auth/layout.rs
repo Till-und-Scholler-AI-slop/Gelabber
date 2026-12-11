@@ -18,7 +18,7 @@ use crate::screens::settings::prefs;
 use crate::text::{self, Block, Rich, TextStyle};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::field::layout_unit;
-use crate::widgets::{Link, link};
+use crate::widgets::{Link, external, link};
 
 const ICON: &[u8] = include_bytes!("../../../assets/images/icon-192.png");
 
@@ -207,7 +207,12 @@ fn meta_row(
         .map(|(label, _)| Block::single(ui, label, LEGAL, theme.c.muted))
         .collect();
     let switch_w = language_switch_width(ui);
-    let widths: Vec<f32> = blocks.iter().map(Block::width).chain([switch_w]).collect();
+    // Each link opens the browser: its mark after it (GEL-270).
+    let widths: Vec<f32> = blocks
+        .iter()
+        .map(|b| b.width() + external::ROOM)
+        .chain([switch_w])
+        .collect();
     // Flex wrap: as many pieces per line as fit.
     let mut lines: Vec<Vec<usize>> = vec![Vec::new()];
     let mut line_w = 0.0;
@@ -251,10 +256,14 @@ fn meta_row(
             } else {
                 theme.c.muted
             };
-            Block::single(ui, label, LEGAL, color).paint(ui.painter(), rect.min);
-            link::underline(ui.painter(), LEGAL, y, rect.left(), rect.right(), color);
+            let text = Block::single(ui, label, LEGAL, color);
+            text.paint(ui.painter(), rect.min);
+            let text_right = rect.left() + text.width();
+            link::underline(ui.painter(), LEGAL, y, rect.left(), text_right, color);
+            let mid_y = rect.center().y;
+            external::mark(ui.painter(), &response, rect.right(), mid_y, theme.c.muted);
             if response.clicked() {
-                crate::platform::open_url_logged(url);
+                crate::platform::open_link(ui.ctx(), url);
             }
             x += widths[i] + GAP_X;
         }

@@ -1225,6 +1225,8 @@ pub struct RowButton<'a> {
     pub variant: crate::widgets::ButtonVariant,
     /// Why the button is off, shown over it on hover (GEL-80).
     pub disabled_reason: Option<&'a str>,
+    /// Opens the browser ([`crate::widgets::Button::external`]).
+    pub external: bool,
 }
 
 impl<'a> RowButton<'a> {
@@ -1235,6 +1237,26 @@ impl<'a> RowButton<'a> {
             disabled: false,
             variant: crate::widgets::ButtonVariant::Secondary,
             disabled_reason: None,
+            external: false,
+        }
+    }
+
+    /// A click that opens the browser.
+    pub fn external(mut self) -> Self {
+        self.external = true;
+        self
+    }
+
+    /// The small button it is drawn as.
+    fn widget(&self) -> crate::widgets::Button<'a> {
+        let button = crate::widgets::Button::new(self.label)
+            .small()
+            .variant(self.variant)
+            .pending(self.pending);
+        if self.external {
+            button.external()
+        } else {
+            button
         }
     }
 
@@ -1292,13 +1314,9 @@ pub fn action_row_badged(
     let c = &theme.c;
     let width = ui.available_width();
     // A primary or danger label is set at 600, so its button is wider.
-    let button_w = button.as_ref().map_or(0.0, |b| {
-        crate::widgets::Button::new(b.label)
-            .small()
-            .variant(b.variant)
-            .pending(b.pending)
-            .natural_width(ui)
-    });
+    let button_w = button
+        .as_ref()
+        .map_or(0.0, |b| b.widget().natural_width(ui));
     let gap = if button.is_some() { 16.0 } else { 0.0 };
     let text_w = (width - button_w - gap).max(1.0);
     let title_block = Block::single(ui, title, ROW_TITLE, c.text);
@@ -1370,12 +1388,7 @@ pub fn action_row_badged(
     );
     let response = ui.put(
         at,
-        crate::widgets::Button::new(button.label)
-            .small()
-            .variant(button.variant)
-            .width(button_w)
-            .disabled(button.disabled)
-            .pending(button.pending),
+        button.widget().width(button_w).disabled(button.disabled),
     );
     if let Some(reason) = button.disabled_reason.filter(|_| button.disabled) {
         crate::widgets::Tooltip::new(reason)

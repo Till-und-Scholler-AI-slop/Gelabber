@@ -86,7 +86,7 @@ function showUpdates(state) {
   action.textContent = work
     ? "Wird installiert…"
     : installable
-      ? "Jetzt installieren"
+      ? "Update installieren"
       : "Nach Updates suchen";
   action.className = installable ? "secondary" : "ghost";
   action.disabled = Boolean(work);

@@ -702,6 +702,7 @@ impl GelabberApp {
                 public_pages: self.client.with_state(|s| s.public_pages.clone()),
             };
             screens::auth::update_required::show(ui, &mut app);
+            self.show_toasts(ui);
             return;
         }
 
@@ -721,6 +722,7 @@ impl GelabberApp {
             } else {
                 screens::auth::layout::placeholder(ui);
             }
+            self.show_toasts(ui);
             return;
         }
 
@@ -764,19 +766,18 @@ impl GelabberApp {
         screens::shell::version_notice::show(&ctx, &self.client);
         // A file choice that no desktop chooser took: the path field.
         crate::platform::files::show_in_app(&ctx);
-        // Where a save went, or why it did not.
-        for (text, failed) in crate::platform::files::take_notices(&ctx) {
-            if failed {
-                self.toasts.error(text);
-            } else {
-                self.toasts.notify(text);
-            }
-        }
-        // A toast's action ("Ansehen") opens its page.
+        self.show_toasts(ui);
+        crate::widgets::opener::restore(&ctx);
+    }
+
+    /// The toasts, with the notices queued on the context since the last
+    /// pass: where a save went or why not, a link the system could not
+    /// open. A toast's action ("Ansehen") opens its page.
+    fn show_toasts(&mut self, ui: &mut Ui) {
+        self.toasts.take_queued(ui.ctx());
         if let Some(href) = self.toasts.show(ui, !is_workspace(self.nav.route())) {
             self.nav.navigate(&href);
         }
-        crate::widgets::opener::restore(&ctx);
     }
 }
 
@@ -1540,14 +1541,14 @@ mod tests {
     fn an_app_too_old_for_its_server_says_so() {
         use egui_kittest::kittest::Queryable;
         let (_config, _api, mut harness) = on_server_of_version(Some("99.0.0"), "app-version-old");
-        testkit::wait_for_label(&mut harness, "Herunterladen");
+        testkit::wait_for_label(&mut harness, "Update herunterladen");
         assert!(
             harness
                 .query_by_label_contains("Diese App ist zu alt für diesen Server")
                 .is_some()
         );
         let recording = crate::platform::open_testing::Recording::start();
-        harness.get_by_label("Herunterladen").click();
+        harness.get_by_label("Update herunterladen").click();
         harness.run_steps(2);
         assert_eq!(
             recording.opened(),
@@ -1556,7 +1557,7 @@ mod tests {
         // "Später" puts it away.
         harness.get_by_label("Später").click();
         harness.run_steps(2);
-        assert!(harness.query_by_label("Herunterladen").is_none());
+        assert!(harness.query_by_label("Update herunterladen").is_none());
     }
 
     /// A server more than one minor version behind: the server has to
@@ -1572,7 +1573,7 @@ mod tests {
                 .query_by_label_contains("Dieser Server ist zu alt für diese App")
                 .is_some()
         );
-        assert!(harness.query_by_label("Herunterladen").is_none());
+        assert!(harness.query_by_label("Update herunterladen").is_none());
     }
 
     /// A server of a supported version, or one from before v0.15 that
@@ -1605,21 +1606,29 @@ mod tests {
     #[test]
     fn a_server_that_refuses_this_version_asks_for_an_update() {
         use egui_kittest::kittest::Queryable;
-        use testkit::{FakeApi, Reply, launcher, wait_for_label};
+        use testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label};
         let _config = crate::platform::paths::testing::TempConfig::new("app-update-required");
         let api = FakeApi::start(true, |_, _, _| Some(Reply::error(426, "update_required")));
         let mut harness = launcher(&api, "/");
         // The heading "Update nötig" is painted; its button is in the tree.
-        wait_for_label(&mut harness, "Herunterladen");
+        wait_for_label(&mut harness, "Update herunterladen");
         // Not the page for a server that does not answer.
         assert!(harness.query_by_label("Jetzt erneut versuchen").is_none());
         let recording = crate::platform::open_testing::Recording::start();
-        harness.get_by_label("Herunterladen").click();
+        harness.get_by_label("Update herunterladen").click();
         harness.run_steps(2);
         assert_eq!(
             recording.opened(),
             vec![crate::platform::update::latest_release_page()]
         );
+        drop(recording);
+        // A browser that does not start: the page says so (GEL-270).
+        let _failing = crate::platform::open_testing::Recording::failing();
+        harness.get_by_label("Update herunterladen").click();
+        wait_for(&mut harness, "the toast", |h| {
+            h.query_by_label_contains("Der Browser ließ sich nicht öffnen.")
+                .is_some()
+        });
     }
 
     /// The click on "Abmelden" runs in a frame whose page session is still
