@@ -306,8 +306,8 @@ An account may have no password (created through a provider). Its password login
 
 - Signed in: session and CSRF cookies set, `gelabber_oidc` cleared, `Location: {redirect or /}`.
 - New account: `Location: /sign-in/name#token=<64 hex>` (a result valid 30 min; `pending`, then `complete`).
-- Link done: `Location: /settings/konto?connected={provider}`.
-- Sign-in error: `/login?oidc_error={code}`; refused by the admission gate: `/register?oidc_error=invitation_required|invitation_invalid` with `invitation` kept. Both keep the flow's `redirect`. Link error: `/settings/konto?oidc_error={code}`.
+- Link done: `Location: /settings/security?connected={provider}`.
+- Sign-in error: `/login?oidc_error={code}`; refused by the admission gate: `/register?oidc_error=invitation_required|invitation_invalid` with `invitation` kept. Both keep the flow's `redirect`. Link error: `/settings/security?oidc_error={code}`.
 - Codes: `cancelled` (the person declined at the provider), `expired` (unknown, used or expired state, or a missing or foreign `gelabber_oidc`), `failed` (provider error, token exchange or `id_token` check failed, provider turned off meanwhile), `email_unverified`, `account_unverified`, `identity_taken`, `invitation_required`, `invitation_invalid`, `account_disabled`, `insecure_transport`, `session_changed`.
 
 **Desktop flow** (no cookie; the app proves with PKCE that it started the flow):
@@ -423,7 +423,7 @@ In the background a worker then deletes its messages (replies to them render as 
 | `POST /api/me/export` | none (CSRF) | `202 {"export": ExportView, "mail": bool}` with `state: "pending"`; replaces a `failed` export, a ready one requested 24 h ago or more, and one past `expires_at` (its archive is deleted) | `401`; `409 export_pending` (one is `pending` or `running`); `429 rate_limited` with `retry_after`/`Retry-After` = seconds until 24 h after the ready export's `requested_at` |
 | `GET /api/me/export/download` | — | the ready archive, `application/zip`, `Content-Disposition: attachment; filename="gelabber-export-YYYY-MM-DD.zip"` (UTC date of `finished_at`). Redirect mode: `307` to MinIO, `Vary: Cookie`, `Cache-Control: private, no-store`; proxy mode: `200`/`206` stream as an attachment download (§9.2) | `401`; `404` (none ready, or past `expires_at`); `416` |
 
-While an export is `pending` or `running`, clients poll `GET /api/me/export` (the web every 10 s while the page is visible). A build that fails is retried a minute later and is `failed` after its third attempt. An archive larger than `API_EXPORT_MAX_BYTES` (default 10 GiB) is `failed` at once. A ready archive is kept `API_EXPORT_RETENTION_HOURS` (default 168) and then deleted. With account mail on, the account gets a mail when it is ready that links to `/settings/konto` (no token: the download needs the session). A native client streams the download to the file the person picked rather than holding it in memory.
+While an export is `pending` or `running`, clients poll `GET /api/me/export` (the web every 10 s while the page is visible). A build that fails is retried a minute later and is `failed` after its third attempt. An archive larger than `API_EXPORT_MAX_BYTES` (default 10 GiB) is `failed` at once. A ready archive is kept `API_EXPORT_RETENTION_HOURS` (default 168) and then deleted. With account mail on, the account gets a mail when it is ready that links to `/settings/security` (no token: the download needs the session). A native client streams the download to the file the person picked rather than holding it in memory.
 
 **Archive layout.** Stored (uncompressed) ZIP entries. JSON is UTF-8 and pretty-printed; times are RFC 3339 UTC.
 
@@ -638,7 +638,7 @@ Members can report, and while the directory is on (§4.7) so can anyone who can 
 
 ### 4.6 Operator area "Betrieb" (v0.10, web only)
 
-`/api/operator/*` serves the web pages under `/betrieb`. A client without a session gets `401`, an account that is not an operator `404` on every one of these routes. The native app has no operator pages: for an operator (`SessionResponse.operator`) its user menu entry "Betrieb" opens `<instance origin>/betrieb/<page>` in the system browser, with `page` one of `einladungen`, `konten`, `server`, `meldungen`, `auslastung`.
+`/api/operator/*` serves the web pages under `/operator` (v0.17; the old `/betrieb/<page>` addresses forward there). A client without a session gets `401`, an account that is not an operator `404` on every one of these routes. The native app has no operator pages: for an operator (`SessionResponse.operator`) its user menu entry "Betrieb" opens `<instance origin>/betrieb/<page>` in the system browser, with `page` one of `einladungen`, `konten`, `server`, `meldungen`, `feedback`, `auslastung`: the old addresses, which servers of v0.16 know and v0.17 forwards to `/operator/<page>` (`invites`, `accounts`, `servers`, `reports`, `feedback`, `usage`). From v0.18 it opens `/operator/<page>`.
 
 | Method & path | Request | Success |
 |---|---|---|

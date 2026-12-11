@@ -69,7 +69,7 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                 "Hallo,\n\n\
                  du kannst dich auf {instance} jetzt auch über {provider_name} bei \
                  deinem Gelabber-Konto anmelden.\n\n\
-                 Anmeldung verwalten: {base}/settings/konto\n\n\
+                 Anmeldung verwalten: {base}/settings/security\n\n\
                  Warst du das nicht? Dann melde dich an, trenne {provider_name} unter \
                  Einstellungen → Sicherheit und ändere dein Passwort.\n"
             ),
@@ -151,7 +151,7 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                 "Hi,\n\n\
                  You can now also sign in to your Gelabber account on {instance} \
                  with {provider_name}.\n\n\
-                 Manage sign-in: {base}/settings/konto\n\n\
+                 Manage sign-in: {base}/settings/security\n\n\
                  Wasn't you? Then sign in, disconnect {provider_name} under \
                  Settings → Security and change your password.\n"
             ),
@@ -209,7 +209,7 @@ mod tests {
                 reply: false,
                 sender: "Tom (tom@example.org)".into(),
                 excerpt: "Es hakt".into(),
-                link: format!("{BASE}/betrieb/feedback?entry=abc"),
+                link: format!("{BASE}/operator/feedback?entry=abc"),
             },
             Mail::FeedbackAnswered,
             Mail::FeedbackReply {

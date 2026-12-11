@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn notices_name_kind_sender_and_quote_the_excerpt() {
-        let link = format!("{BASE}/betrieb/feedback?entry=1");
+        let link = format!("{BASE}/operator/feedback?entry=1");
         let (subject, body) = notice(
             Locale::De,
             INSTANCE,

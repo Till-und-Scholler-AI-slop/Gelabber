@@ -472,7 +472,7 @@ mod tests {
     fn page_is_a_bare_path() {
         for page in [
             "/",
-            "/settings/darstellung",
+            "/settings/appearance",
             &format!("/{}", "a".repeat(299)),
         ] {
             assert!(is_page(page), "{page}");
