@@ -140,14 +140,23 @@ pub fn endpoint() -> String {
 }
 
 /// Why a check or a download failed: the sentence people read, and what
-/// the system said, for the Details line and the log (GEL-540).
+/// the system said, for the Details line and the log (GEL-540). Only the
+/// constructors make one, so the sentence is always a translated one
+/// (GEL-270).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
-    pub text: String,
-    pub detail: Option<String>,
+    text: String,
+    detail: Option<String>,
 }
 
 impl Problem {
+    fn new(text: &str, detail: String) -> Self {
+        Self {
+            text: text.to_owned(),
+            detail: Some(detail),
+        }
+    }
+
     /// A request that got no answer.
     fn network(error: &reqwest::Error) -> Self {
         Self {
@@ -156,19 +165,45 @@ impl Problem {
         }
     }
 
-    /// An error answer of the update server.
+    /// An error answer of the update server to the manifest.
     fn answered(file: &str, status: reqwest::StatusCode) -> Self {
-        Self {
-            text: texts::update_server_error().to_owned(),
-            detail: Some(format!("{file}: {status}")),
-        }
+        Self::new(texts::update_server_error(), format!("{file}: {status}"))
     }
-}
 
-/// A failure on this device, which its text says in full.
-impl From<String> for Problem {
-    fn from(text: String) -> Self {
-        Self { text, detail: None }
+    /// An error answer to the download of the update.
+    fn rejected(file: &str, status: reqwest::StatusCode) -> Self {
+        Self::new(
+            texts::update_download_rejected(),
+            format!("{file}: {status}"),
+        )
+    }
+
+    /// A download over `cap` bytes.
+    fn too_large(file: &str, cap: u64) -> Self {
+        Self::new(texts::update_too_large(), format!("{file}: > {cap} bytes"))
+    }
+
+    /// A download whose signature does not hold, and why ([`verify`]).
+    fn bad_signature(why: String) -> Self {
+        Self::new(texts::update_bad_signature(), why)
+    }
+
+    /// The download could not be written to `path`.
+    fn not_stored(path: &Path, error: &std::io::Error) -> Self {
+        Self::new(
+            texts::update_not_stored(),
+            format!("{}: {error}", path.display()),
+        )
+    }
+
+    /// The thread, runtime or HTTP client of a check or download.
+    fn not_started(error: &dyn std::fmt::Display) -> Self {
+        Self::new(texts::update_not_started(), error.to_string())
+    }
+
+    /// The automatic check could not be switched in update.json.
+    fn setting_not_saved(error: String) -> Self {
+        Self::new(gelabber_i18n::settings::app_setting_failed(), error)
     }
 }
 
@@ -398,13 +433,13 @@ impl Install {
 
 /// The HTTP client of a download: no limit for the whole (a big installer on
 /// a slow line), but it must not stall (the Tauri app's `configure_client`).
-pub fn download_client() -> Result<reqwest::Client, String> {
+pub fn download_client() -> Result<reqwest::Client, Problem> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))
         .user_agent(concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| Problem::not_started(&e))
 }
 
 /// The file name of a download: the URL's last segment when it is a plain
@@ -470,9 +505,9 @@ async fn download_capped(
         .await
         .map_err(|e| Problem::network(&e))?;
     if !response.status().is_success() {
-        return Err(Problem::answered(&file_name(url), response.status()));
+        return Err(Problem::rejected(&file_name(url), response.status()));
     }
-    let too_big = || Problem::from(texts::update_too_large(&file_name(url)));
+    let too_big = || Problem::too_large(&file_name(url), cap);
     let total = response.content_length();
     if total.is_some_and(|total| total > cap) {
         return Err(too_big());
@@ -486,10 +521,10 @@ async fn download_capped(
         bytes.extend_from_slice(&chunk);
         progress(bytes.len() as u64, total);
     }
-    verify(&bytes, signature, pubkey, version).map_err(|e| texts::update_bad_signature(&e))?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    verify(&bytes, signature, pubkey, version).map_err(Problem::bad_signature)?;
+    std::fs::create_dir_all(dir).map_err(|e| Problem::not_stored(dir, &e))?;
     let path = dir.join(file_name(url));
-    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&path, &bytes).map_err(|e| Problem::not_stored(&path, &e))?;
     Ok(path)
 }
 
@@ -1070,7 +1105,7 @@ impl Updater {
         match take_ask(ctx) {
             Some(SetupAsk::AutoCheck(enabled)) => match set_auto_check(enabled) {
                 Ok(()) => self.auto = Some(enabled),
-                Err(e) => self.error = Some(e),
+                Err(e) => self.report("update setting", Problem::setting_not_saved(e)),
             },
             Some(SetupAsk::CheckNow) if self.checking.is_none() && self.at_rest() => {
                 let wake = ctx.clone();
@@ -1204,15 +1239,31 @@ impl Updater {
                 let result = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .map_err(|e| Problem::from(e.to_string()))
+                    .map_err(|e| Problem::not_started(&e))
                     .and_then(|runtime| runtime.block_on(check(download_client()?)));
                 *slot.lock() = Some(result);
                 wake();
             });
         if let Err(e) = spawned {
             self.checking = None;
-            self.error = Some(e.to_string());
+            self.report("update check", Problem::not_started(&e));
         }
+    }
+
+    /// A failure for the setup section's line: the sentence, and what the
+    /// system said for the Details line and the log.
+    fn report(&mut self, what: &str, problem: Problem) {
+        tracing::warn!("{what}: {problem}");
+        self.error = Some(problem.text);
+        self.detail = problem.detail;
+    }
+
+    /// A download that failed: the notice says why, Details what the
+    /// system said.
+    fn download_failed(&mut self, problem: Problem) {
+        tracing::warn!("update: {problem}");
+        self.phase = Phase::Failed(problem.text);
+        self.detail = problem.detail;
     }
 
     /// No accepted update at work: a check may replace what was found.
@@ -1236,10 +1287,8 @@ impl Updater {
                 self.found = found;
             }
             Err(e) => {
-                tracing::warn!("update check: {e}");
                 self.failed = Some(Instant::now());
-                self.error = Some(e.text);
-                self.detail = e.detail;
+                self.report("update check", e);
                 return;
             }
         }
@@ -1290,14 +1339,14 @@ impl Updater {
                 let result = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .map_err(|e| Problem::from(e.to_string()))
+                    .map_err(|e| Problem::not_started(&e))
                     .and_then(|runtime| runtime.block_on(fetch));
                 *slot.lock() = Some(result);
                 wake();
             });
         if let Err(e) = spawned {
             self.downloading = None;
-            self.phase = Phase::Failed(e.to_string());
+            self.download_failed(Problem::not_started(&e));
         }
     }
 
@@ -1315,11 +1364,7 @@ impl Updater {
                 self.ready = Some(installer);
                 self.phase = Phase::Ready;
             }
-            Err(e) => {
-                tracing::warn!("update: {e}");
-                self.phase = Phase::Failed(e.text);
-                self.detail = e.detail;
-            }
+            Err(e) => self.download_failed(e),
         }
     }
 
@@ -1569,7 +1614,12 @@ mod tests {
                 16,
                 |_, _| {},
             ));
-            assert!(result.unwrap_err().text.contains("zu groß"), "{url}");
+            let problem = result.unwrap_err();
+            assert_eq!(problem.text, "Das Update ist zu groß.", "{url}");
+            assert_eq!(
+                problem.detail.as_deref(),
+                Some("gelabber-setup.exe: > 16 bytes")
+            );
         }
         assert!(!dir.exists());
     }
@@ -1723,12 +1773,12 @@ mod tests {
             &dir,
             |_, _| {},
         ));
-        assert!(
-            forged
-                .unwrap_err()
-                .text
-                .starts_with("Die Signatur des Updates stimmt nicht")
+        let forged = forged.unwrap_err();
+        assert_eq!(
+            forged.text,
+            "Die Signatur des Updates stimmt nicht. Es wird nicht installiert."
         );
+        assert!(forged.detail.is_some());
         assert!(!path.exists());
         let missing = client.block_on(download(
             &http,
@@ -1741,7 +1791,7 @@ mod tests {
         ));
         // The status sits behind Details, not in the sentence (GEL-540).
         let missing = missing.unwrap_err();
-        assert_eq!(missing.text, texts::update_server_error());
+        assert_eq!(missing.text, texts::update_download_rejected());
         let detail = missing.detail.unwrap();
         assert!(detail.contains("404"), "{detail}");
         assert_eq!(
@@ -1749,6 +1799,105 @@ mod tests {
             ["/download/v0.9.1/gelabber-native-windows-x64-setup.exe"; 3]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each failure is a sentence people read, without what the system
+    /// said: that sits behind Details (GEL-270).
+    #[test]
+    fn a_problem_says_its_cause_only_behind_details() {
+        let raw = "RAW-CAUSE 0x2a";
+        let io = std::io::Error::other(raw);
+        let status = reqwest::StatusCode::FORBIDDEN;
+        for problem in [
+            Problem::answered("latest-native.json", status),
+            Problem::rejected("setup-RAW-CAUSE.exe", status),
+            Problem::too_large("setup-RAW-CAUSE.exe", 16),
+            Problem::bad_signature(raw.into()),
+            Problem::not_stored(Path::new("/tmp/RAW-CAUSE"), &io),
+            Problem::not_started(&raw),
+            Problem::setting_not_saved(raw.into()),
+        ] {
+            assert!(!problem.text.contains("RAW-CAUSE"), "{problem:?}");
+            assert!(!problem.text.contains("403"), "{problem:?}");
+            assert!(problem.text.ends_with('.'), "a sentence: {problem:?}");
+            let detail = problem.detail.as_deref().unwrap_or_default();
+            assert!(
+                detail.contains("RAW-CAUSE") || detail.contains("403"),
+                "{problem:?}"
+            );
+        }
+    }
+
+    /// One answer, as raw HTTP, to the first request.
+    fn answer(response: Vec<u8>) -> std::net::SocketAddr {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(&response);
+            }
+        });
+        addr
+    }
+
+    /// A refused, forged or oversized download: the notice says why in a
+    /// sentence, the Details line what the server or the check said
+    /// (GEL-270).
+    #[test]
+    fn a_failed_download_says_why_in_plain_words() {
+        let _pending = PENDING_TESTS.lock();
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
+        let ok = |body: &[u8]| {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            [head.as_bytes(), body].concat()
+        };
+        let cases = [
+            (
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .to_vec(),
+                texts::update_download_rejected(),
+                "setup.exe: 403 Forbidden",
+            ),
+            (
+                ok(&[INSTALLER, b"!"].concat()),
+                texts::update_bad_signature(),
+                "",
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\nContent-Length: 1073741824\r\nConnection: close\r\n\r\n"
+                    .to_vec(),
+                texts::update_too_large(),
+                "setup.exe: > 536870912 bytes",
+            ),
+        ];
+        for (response, text, detail) in cases {
+            let addr = answer(response);
+            let mut updater = Updater::new(Install::Setup {
+                dir: temp_dir("failed-download"),
+            });
+            updater.key = KEY_A;
+            updater.next = Instant::now() + Duration::from_secs(3600);
+            updater.set_found(Some(Found {
+                version: "0.9.1".into(),
+                notes: None,
+                package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
+            }));
+            updater.requested = true;
+            assert!(!updater.tick(&client, Instant::now(), false));
+            assert!(!until_downloaded(&mut updater, &client));
+            assert_eq!(updater.phase, Phase::Failed(text.into()), "{text}");
+            let shown = updater.detail.clone().expect("the detail");
+            assert!(shown.contains(detail), "{shown}");
+            assert!(!text.contains(&shown), "{text}");
+            assert_eq!(updater.notice().unwrap().text(), text);
+            assert_eq!(*PENDING.lock(), None);
+        }
     }
 
     #[test]
@@ -2011,13 +2160,14 @@ mod tests {
             "Installiert: 0.9.0. Das ist die neueste Version."
         );
         // A failed check knows of no newer version, so it claims none (GEL-72).
+        let failed = Some(texts::update_server_error());
         assert_eq!(
-            view(false, None, true, Some("404")).line(),
-            "Installiert: 0.9.0. Letzte Suche: 404"
+            view(false, None, true, failed).line(),
+            "Installiert: 0.9.0. Letzte Suche: Der Update-Server hat mit einem Fehler geantwortet."
         );
         assert_eq!(
-            view(false, Some("0.9.1"), true, Some("404")).line(),
-            "Installiert: 0.9.0. Verfügbar: 0.9.1. Letzte Suche: 404"
+            view(false, Some("0.9.1"), true, failed).line(),
+            "Installiert: 0.9.0. Verfügbar: 0.9.1. Letzte Suche: Der Update-Server hat mit einem Fehler geantwortet."
         );
 
         let mut downloading = view(false, Some("0.9.1"), true, None);

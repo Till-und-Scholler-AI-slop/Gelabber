@@ -73,6 +73,18 @@ crate::strings! {
     /// The update server's answer could not be read.
     update_unreadable = "Die Antwort des Update-Servers ist nicht lesbar."
         | "The update server’s answer can’t be read.";
+    // Why a download failed (GEL-270): the sentence; the file, status or
+    // what the system said sit behind Details.
+    update_download_rejected = "Der Server hat den Download des Updates abgelehnt."
+        | "The server refused the update download.";
+    update_too_large = "Das Update ist zu groß." | "The update is too large.";
+    update_bad_signature = "Die Signatur des Updates stimmt nicht. Es wird nicht installiert."
+        | "The update’s signature doesn’t match. It won’t be installed.";
+    update_not_stored = "Das Update konnte nicht gespeichert werden."
+        | "The update couldn’t be saved.";
+    /// The thread or runtime of a check or download did not start.
+    update_not_started = "Die Update-Funktion konnte nicht starten."
+        | "The updater couldn’t start.";
     update_installing = "Update wird installiert, Gelabber startet neu …"
         | "Installing the update, Gelabber is restarting…";
     // One name per action wherever it is offered: the notice, Settings ›
@@ -246,22 +258,6 @@ pub fn update_line_error(error: &str) -> String {
     }
 }
 
-/// A download over the size cap.
-pub fn update_too_large(file: &str) -> String {
-    match get() {
-        Locale::De => format!("{file}: das Update ist zu groß"),
-        Locale::En => format!("{file}: the update is too large"),
-    }
-}
-
-/// A download whose signature does not check out.
-pub fn update_bad_signature(error: &str) -> String {
-    match get() {
-        Locale::De => format!("Die Signatur des Updates stimmt nicht: {error}"),
-        Locale::En => format!("The update’s signature doesn’t match: {error}"),
-    }
-}
-
 /// The user menu's entry of an update: its action and version.
 pub fn update_entry(action: &str, version: &str) -> String {
     match get() {
@@ -306,7 +302,7 @@ pub fn update_downloading(percent: &str) -> String {
     }
 }
 
-/// The update's signature names no version.
+/// The update's signature names no version; a detail behind Details.
 pub fn update_signed_without_version() -> &'static str {
     match get() {
         Locale::De => "ohne Version signiert",
@@ -314,7 +310,8 @@ pub fn update_signed_without_version() -> &'static str {
     }
 }
 
-/// The update's signature names another version than the one offered.
+/// The update's signature names another version than the one offered; a
+/// detail behind Details.
 pub fn update_signed_for(signed: &str, version: &str) -> String {
     match get() {
         Locale::De => format!("signiert für {signed}, nicht {version}"),
