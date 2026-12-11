@@ -224,6 +224,18 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
     })
 }
 
+/// The fields whose errors the op's form shows at the field itself, by op
+/// key: no toast says them a second time (the web's `useFriendAction`
+/// with `shownFields`, GEL-265).
+pub fn form_fields(op: &str) -> &'static [&'static str] {
+    let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
+    match kind {
+        // Only "Freund hinzufügen" sends a code.
+        "friend_send" => &["code"],
+        _ => &[],
+    }
+}
+
 /// What a `not_found` means for a failed write by op key, where the
 /// generic "Das gibt es nicht (mehr)." says too little
 /// (`notifyError(error, failed, gone)`).

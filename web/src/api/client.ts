@@ -26,7 +26,9 @@ export type FieldCode =
   | "request_link"
   | "request_mention"
   | "request_text_only"
-  | "limit";
+  | "limit"
+  /** A friend code no account has (GEL-265). */
+  | "unknown";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 

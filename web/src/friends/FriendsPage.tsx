@@ -264,12 +264,15 @@ function PendingRows({
   );
 }
 
+/** The field "Hinzufügen" shows its errors at. */
+const CODE_FIELD = ["code"] as const;
+
 function AddFriend() {
   const t = useT(friendsCatalog);
   const id = useId();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const send = useSendFriendRequest();
+  const send = useSendFriendRequest(CODE_FIELD);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!code.trim()) return;

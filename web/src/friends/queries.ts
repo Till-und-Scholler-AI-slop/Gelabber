@@ -17,6 +17,7 @@ import {
   takeStamp,
   useUserId,
 } from "../auth/scope.ts";
+import { ApiError } from "../api/client.ts";
 import { notifyError } from "../components/toasts.ts";
 import * as dmRemote from "../dms/api.ts";
 import { cacheOpenedDm, dmKeys } from "../dms/queries.ts";
@@ -105,10 +106,13 @@ function refreshRequests(client: QueryClient, userId: string): Promise<void> {
   ]).then(() => undefined);
 }
 
-/** One mutation shape for every friend action: reload, or say why not. */
+/** One mutation shape for every friend action: reload, or say why not.
+ * An error at one of `shownFields` is the form's to show: no toast says
+ * it a second time (GEL-265). */
 function useFriendAction<A, R>(
   run: (arg: A) => Promise<R>,
   failed: "send.failed" | "action.failed",
+  shownFields: readonly string[] = [],
 ) {
   const client = useQueryClient();
   return useMutation({
@@ -119,14 +123,18 @@ function useFriendAction<A, R>(
     },
     onError: (error, _arg, stamp) => {
       if (!stampHolds(stamp)) return;
-      notifyError(error, translate(friendsCatalog, failed));
+      const shown =
+        error instanceof ApiError &&
+        shownFields.some((field) => error.fields[field]);
+      if (!shown) notifyError(error, translate(friendsCatalog, failed));
       void refreshFriends(client, stamp.userId);
     },
   });
 }
 
-export const useSendFriendRequest = () =>
-  useFriendAction(remote.sendRequest, "send.failed");
+/** `shownFields`: the fields whose errors the sending form shows itself. */
+export const useSendFriendRequest = (shownFields?: readonly string[]) =>
+  useFriendAction(remote.sendRequest, "send.failed", shownFields);
 export const useAcceptFriend = () =>
   useFriendAction(remote.acceptRequest, "action.failed");
 export const useDeclineFriend = () =>

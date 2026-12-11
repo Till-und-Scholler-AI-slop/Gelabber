@@ -11,7 +11,7 @@ import type {
 } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDate, formatRelative, formatTime } from "../i18n/format.ts";
 import type {
   AvatarDecoration,
   ProfileCard,
@@ -469,6 +469,11 @@ export function fieldMessage(field: string, code: FieldCode): string {
       return translate(auth, "fieldError.requestMention");
     case "request_text_only":
       return translate(auth, "fieldError.requestTextOnly");
+    case "unknown":
+      // Only a friend code is looked up by what was typed.
+      return field === "code"
+        ? translate(auth, "fieldError.friendCodeUnknown")
+        : labelled(field, "fieldError.invalid");
     case "limit":
       // Only a message's reactions have this limit: 20 different emoji.
       return field === "emoji"
@@ -675,8 +680,8 @@ export function shownReference(
 
 /**
  * The copy of an API error, with what its body adds: a declined request to
- * join names the day from which the person may ask again; a server fault
- * names its reference.
+ * join names the day from which the person may ask again, a declined
+ * friend request when (GEL-265); a server fault names its reference.
  */
 export function apiErrorMessage(
   error: ErrorCopy,
@@ -686,9 +691,27 @@ export function apiErrorMessage(
     const date = formatDate(now + error.retryAfter * 1000);
     return translate(auth, "error.joinRequestDeclinedUntil", { date });
   }
+  if (error.code === "friend_request_declined" && error.retryAfter) {
+    return friendRequestAgain(error.retryAfter, now);
+  }
   const reference = shownReference(error);
   if (reference) return translate(auth, "error.server", { reference });
   return errorMessage(error.code);
+}
+
+/** When a declined friend request may be sent again, `wait` seconds from
+ * `now`: "in 40 Minuten" within the hour, else "ab 18:30", the minute
+ * rounded up so the time is never too early. */
+function friendRequestAgain(wait: number, now: number): string {
+  const minutes = Math.ceil(wait / 60);
+  if (minutes < 60) {
+    const when = formatRelative(minutes, "minute");
+    return translate(auth, "error.friendRequestDeclinedIn", { when });
+  }
+  const at = Math.ceil((now + wait * 1000) / 60_000) * 60_000;
+  return translate(auth, "error.friendRequestDeclinedFrom", {
+    time: formatTime(at),
+  });
 }
 
 /** Turns per-field codes into per-field messages. */
