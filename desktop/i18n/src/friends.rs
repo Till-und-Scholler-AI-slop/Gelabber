@@ -51,8 +51,8 @@ crate::strings! {
     card_incoming = "Anfrage annehmen" | "Accept request";
     card_friends = "Befreundet" | "Friends";
     requests_title = "Nachrichtenanfragen" | "Message requests";
-    requests_hint = "Leute von deinen Servern, die dir schreiben möchten. Erst wenn du annimmst, landen sie bei deinen Nachrichten."
-        | "People from your servers who want to message you. They join your messages only once you accept.";
+    requests_hint = "Leute von deinen Servern, die dir schreiben möchten. Erst wenn du annimmst, landen sie bei deinen Direktnachrichten."
+        | "People from your servers who want to message you. They join your direct messages only once you accept.";
     requests_empty = "Keine Nachrichtenanfragen." | "No message requests.";
     requests_load_failed = "Die Anfragen konnten nicht geladen werden."
         | "Couldn’t load the requests.";

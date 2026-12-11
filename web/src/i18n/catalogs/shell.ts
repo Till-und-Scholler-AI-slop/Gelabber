@@ -57,7 +57,7 @@ export const shell = defineCatalog(
       "Keine Töne, Hinweise und Pushes. Ungelesenes zählt weiter.",
     "presenceMode.hint.invisible":
       "Andere sehen dich offline. In einem Sprachkanal sieht dich jeder, der den Kanal sieht.",
-    "presenceMode.notSaved": "Status nicht geändert.",
+    "presenceMode.notSaved": "Anwesenheit nicht geändert.",
     "presence.d": "Nicht stören",
     "presence.v": "Unsichtbar",
     "decoration.ring": "Ring",
@@ -79,7 +79,7 @@ export const shell = defineCatalog(
     "userPanel.reload": "Neu laden",
     "userPanel.reloadInCallTitle": "Während des Anrufs neu laden?",
     "userPanel.reloadInCallMessage": "Damit verlässt du den Anruf.",
-    "userPanel.status": "Status",
+    "userPanel.status": "Statustext",
     "userPanel.saving": "Speichert…",
     "userPanel.operator": "Betrieb",
     "userPanel.feedback": "Feedback geben",
@@ -266,7 +266,7 @@ export const shell = defineCatalog(
     "welcome.join.title": "Server beitreten",
     "welcome.setAvatar": "Profilbild festlegen ›",
     "place.settings": "Einstellungen",
-    "place.dms": "Nachrichten",
+    "place.dms": "Direktnachrichten",
     "place.operator": "Betrieb",
     "place.discover": "Entdecken",
     noServers:
@@ -281,7 +281,7 @@ export const shell = defineCatalog(
       "Navigation öffnen, mehr als 99 Benachrichtigungen",
     serverGone: "Server nicht gefunden oder kein Zugriff.",
     "channels.loadFailed": "Die Kanäle konnten nicht geladen werden.",
-    dmsLoadFailed: "Die Unterhaltungen konnten nicht geladen werden.",
+    dmsLoadFailed: "Die Direktnachrichten konnten nicht geladen werden.",
   },
   {
     "password.show": "Show password",
@@ -333,7 +333,7 @@ export const shell = defineCatalog(
       "No sounds, pop-ups or pushes. Unread messages still count.",
     "presenceMode.hint.invisible":
       "Others see you offline. In a voice channel, everyone who can see it sees you.",
-    "presenceMode.notSaved": "Status not changed.",
+    "presenceMode.notSaved": "Presence not changed.",
     "presence.d": "Do not disturb",
     "presence.v": "Invisible",
     "decoration.ring": "Ring",
@@ -355,7 +355,7 @@ export const shell = defineCatalog(
     "userPanel.reload": "Reload",
     "userPanel.reloadInCallTitle": "Reload during the call?",
     "userPanel.reloadInCallMessage": "You will leave the call.",
-    "userPanel.status": "Status",
+    "userPanel.status": "Status text",
     "userPanel.saving": "Saving…",
     "userPanel.operator": "Operations",
     "userPanel.feedback": "Give feedback",
@@ -538,7 +538,7 @@ export const shell = defineCatalog(
     "welcome.join.title": "Join a server",
     "welcome.setAvatar": "Set a profile picture ›",
     "place.settings": "Settings",
-    "place.dms": "Messages",
+    "place.dms": "Direct messages",
     "place.operator": "Operations",
     "place.discover": "Discover",
     noServers:
@@ -552,6 +552,6 @@ export const shell = defineCatalog(
     "drawer.openLabelOver99": "Open navigation, more than 99 notifications",
     serverGone: "Server not found, or you have no access.",
     "channels.loadFailed": "Couldn’t load the channels.",
-    dmsLoadFailed: "Couldn’t load the conversations.",
+    dmsLoadFailed: "Couldn’t load your direct messages.",
   },
 );

@@ -404,6 +404,7 @@
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-lg);
   background: var(--lr-surface);
+  container: overview-card / inline-size;
 }
 /* A busy channel without a mention: one line (GEL-75). */
 .overview-card--line {
@@ -489,6 +490,14 @@
 .overview-card__action:hover {
   background: var(--lr-hover);
   color: var(--lr-text);
+}
+/* GEL-250: where "Als gelesen markieren" would leave the channel name less
+   than about 96px beside the count and "Öffnen", the read button is its
+   check alone; its aria-label and title keep the words. */
+@container overview-card (max-width: 480px) {
+  .overview-card__action-text {
+    display: none;
+  }
 }
 :is(
   .overview-card__action,

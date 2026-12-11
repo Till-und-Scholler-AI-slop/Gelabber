@@ -1,5 +1,5 @@
 //! The DM sidebar for `/d` routes (components/DmSidebar.tsx,
-//! index.css `.dm-sidebar`): "Nachrichten" with "Neue Nachricht", then
+//! index.css `.dm-sidebar`): "Direktnachrichten" with "Neue Nachricht", then
 //! one 44px row per conversation in a 48px slot.
 
 use egui::{Color32, Id, Rect, Ui, Vec2, pos2};
