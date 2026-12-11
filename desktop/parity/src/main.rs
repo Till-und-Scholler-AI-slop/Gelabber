@@ -150,7 +150,7 @@ struct SetupState {
 #[derive(Deserialize)]
 struct UpdateState {
     available: String,
-    /// Where a click on "Neu starten" gets to: "downloading" with
+    /// Where a click on "Update installieren" gets to: "downloading" with
     /// `downloaded` of `total` bytes, or "installing".
     #[serde(default)]
     phase: String,

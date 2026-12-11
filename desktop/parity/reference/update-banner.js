@@ -32,7 +32,7 @@
     bar.parentElement.style.display = share === null ? "none" : "block";
     bar.style.width = `${Math.min(100, Math.max(0, 100 * (share ?? 0)))}%`;
   };
-  // What a click on "Neu starten" is at, from the app's state.
+  // What a click on "Update installieren" is at, from the app's state.
   const progress = (state) => {
     if (state.phase === "confirming") return "Bitte im Fenster von Gelabber bestätigen …";
     if (state.phase === "installing") return "Update wird installiert, Gelabber startet neu …";
@@ -63,7 +63,7 @@
     bar.style.cssText = "display:block;height:100%;width:0;border-radius:2px;background:var(--lr-accent)";
     track.append(bar);
     line.append(text, track);
-    restart = button("Neu starten", true);
+    restart = button("Update installieren", true);
     later = button("Später", false);
     restart.addEventListener("click", async () => {
       busy(true);
@@ -121,7 +121,7 @@
     }
     if (!state.supported) return;
     if (state.offer) show(state.available);
-    // Not while the click on "Neu starten" is at work.
+    // Not while the click on "Update installieren" is at work.
     else if (state.phase === "idle") hide();
     setTimeout(poll, wait);
   };

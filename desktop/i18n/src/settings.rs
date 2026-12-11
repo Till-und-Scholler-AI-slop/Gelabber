@@ -268,9 +268,7 @@ crate::strings! {
     app_auto_check = "Beim Start und alle 6 Stunden nach Updates suchen"
         | "Check for updates at start and every 6 hours";
     app_restart_note = "Zum Installieren startet die App neu." | "The app restarts to install.";
-    app_install_now = "Jetzt installieren" | "Install now";
     app_installing = "Wird installiert…" | "Installing…";
-    app_download = "Herunterladen" | "Download";
     app_check_updates = "Nach Updates suchen" | "Check for updates";
     app_checking_updates = "Suche läuft…" | "Checking…";
     app_window_title = "Fenster" | "Window";

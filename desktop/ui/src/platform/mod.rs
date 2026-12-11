@@ -358,7 +358,7 @@ impl Platform {
             self.show_unread(ctx, tray::Unread::default(), "Gelabber".into());
             // The call ended with the app: the global key goes with it.
             self.ptt.stop(ctx);
-            // "Jetzt installieren" on the setup screen: no call to wait for.
+            // "Update installieren" on the setup screen: no call to wait for.
             if self.updates.tick_setup(ctx) {
                 self.quitting = true;
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));

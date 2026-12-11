@@ -2,7 +2,8 @@
 //! (components/UserPanel.tsx, index.css `.user-panel`): your avatar with
 //! presence, name and status line, and the settings gear. A click on the
 //! name opens the account popover (#570): the status card, then the
-//! presence modes (#590) and the account's entries as a menu.
+//! presence modes (#590) and the account's entries as a menu. An update
+//! put off with "Später" stays there, with a dot on the avatar (GEL-270).
 
 use egui::{Id, Rect, Ui, Vec2, pos2};
 use gelabber_client::{
@@ -14,6 +15,7 @@ use uuid::Uuid;
 use super::common::{self, line, paint_mid};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::platform::update::{self, Notice, Offer, SetupAsk};
 use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::{Button, InlineStatus, Popover, StatusTone, TextField, external, hairline_h};
@@ -138,15 +140,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     // on the avatar and the entry while a reply is unread.
     let feedback = crate::screens::feedback::enabled(ui.ctx(), app) == Some(true);
     let unread = feedback && crate::screens::feedback::unread(ui.ctx(), app) > 0;
+    // An update that waits for a click: its entry, and the same dot.
+    let waiting = update::setup_view(ui.ctx()).and_then(|v| v.waiting().cloned());
 
     let mut draft: StatusDraft = ui.data(|d| d.get_temp(draft_id())).unwrap_or_default();
     let response = common::click(ui, profile, profile_id());
-    // The unread reply is part of the button's name (the web's sr-only).
-    let profile_label = if unread {
-        format!("{name}, {}", shell::user_panel_feedback_unread())
-    } else {
-        name.clone()
-    };
+    // What the dot stands for is part of the button's name (the web's sr-only).
+    let mut profile_label = name.clone();
+    if unread {
+        profile_label = format!("{profile_label}, {}", shell::user_panel_feedback_unread());
+    }
+    if waiting.is_some() {
+        profile_label = format!("{profile_label}, {}", gelabber_i18n::app::update_ready());
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &profile_label));
     common::focus_visible(ui, &response, profile, theme.radius.md);
     if response.hovered() || draft.open {
@@ -174,7 +180,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         under,
     );
     common::presence_dot(&painter, &theme, avatar, presence);
-    if unread {
+    if unread || waiting.is_some() {
         // `.user-panel-avatar > .unread-dot`: top and right -1px, with a
         // 2px ring in the panel's colour.
         let center = pos2(avatar.right() + 1.0 - 4.0, avatar.top() - 1.0 + 4.0);
@@ -223,7 +229,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
             mode,
             &current,
             &mut draft,
-            Entries { feedback, unread },
+            Entries {
+                feedback,
+                unread,
+                update: waiting,
+            },
         );
     }
     ui.data_mut(|d| d.insert_temp(draft_id(), draft));
@@ -265,6 +275,10 @@ enum MenuItem {
     Feedback,
     /// Operators only: the operator area, in the system browser.
     Operator,
+    /// An update the Windows setup installs: as the notice's button.
+    InstallUpdate,
+    /// An update from the release page, in the system browser.
+    DownloadUpdate,
     SwitchServer,
     SignOut,
 }
@@ -272,25 +286,43 @@ enum MenuItem {
 impl MenuItem {
     /// The entries that leave the app for the browser (GEL-270).
     fn opens_browser(self) -> bool {
-        self == Self::Operator
+        matches!(self, Self::Operator | Self::DownloadUpdate)
     }
 }
 
 /// The account menu's entries, in the web's order (`AccountMenu`):
 /// "Profil bearbeiten", "Feedback geben" while the instance takes feedback,
-/// "Betrieb" for operators, the app's own "Instanz wechseln …", and after a
-/// line "Abmelden". No "Einstellungen": the gear is beside the avatar.
-fn menu_items(operator: bool, feedback: bool) -> Vec<(MenuItem, &'static str)> {
-    let mut items = vec![(MenuItem::Profile, shell::user_panel_edit_profile())];
+/// "Betrieb" for operators, the app's own update that waits and "Instanz
+/// wechseln …", and after a line "Abmelden". No "Einstellungen": the gear
+/// is beside the avatar.
+fn menu_items(operator: bool, feedback: bool, update: Option<&Notice>) -> Vec<(MenuItem, String)> {
+    let mut items = vec![(
+        MenuItem::Profile,
+        shell::user_panel_edit_profile().to_owned(),
+    )];
     if feedback {
-        items.push((MenuItem::Feedback, shell::user_panel_feedback()));
+        items.push((MenuItem::Feedback, shell::user_panel_feedback().to_owned()));
     }
     if operator {
-        items.push((MenuItem::Operator, shell::user_panel_operator()));
+        items.push((MenuItem::Operator, shell::user_panel_operator().to_owned()));
     }
-    // "Instanz wechseln …" is the desktop app's own (isDesktopApp).
-    items.push((MenuItem::SwitchServer, shell::user_panel_switch_server()));
-    items.push((MenuItem::SignOut, shell::user_panel_sign_out()));
+    // The update and "Instanz wechseln …" are the desktop app's own.
+    if let Some(notice) = update
+        && let Some(action) = notice.offer.action()
+    {
+        let item = if notice.offer == Offer::Restart {
+            MenuItem::InstallUpdate
+        } else {
+            MenuItem::DownloadUpdate
+        };
+        let label = gelabber_i18n::app::update_entry(action, &notice.version);
+        items.push((item, label));
+    }
+    items.push((
+        MenuItem::SwitchServer,
+        shell::user_panel_switch_server().to_owned(),
+    ));
+    items.push((MenuItem::SignOut, shell::user_panel_sign_out().to_owned()));
     items
 }
 
@@ -312,10 +344,11 @@ fn account_step(key: egui::Key, at: usize, count: usize) -> Option<Option<usize>
 }
 
 /// What the account popover shows besides the card.
-#[derive(Clone, Copy)]
 struct Entries {
     feedback: bool,
     unread: bool,
+    /// An update that waits for a click ([`update::SetupView::waiting`]).
+    update: Option<Notice>,
 }
 
 /// `hr.shell-menu-separator`: 4px above and below a 1px line, 6px in.
@@ -330,7 +363,7 @@ fn account_menu(
     left: f32,
     top: f32,
     width: f32,
-    items: &[(MenuItem, &'static str)],
+    items: &[(MenuItem, String)],
     unread: bool,
 ) -> Option<MenuItem> {
     let theme = Theme::of(ui.ctx());
@@ -365,7 +398,7 @@ fn account_menu(
         let name = if dotted {
             feedback_label.as_str()
         } else {
-            label
+            label.as_str()
         };
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, name));
         let response = if *action == MenuItem::SwitchServer {
@@ -659,8 +692,16 @@ fn account_keys(ui: &Ui, ids: &[Id], field: Id) {
 }
 
 /// What a chosen entry does.
-fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem) {
+fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
     match item {
+        // As the notice's button, which comes back to show how far it is.
+        MenuItem::InstallUpdate => update::ask(ui.ctx(), SetupAsk::Install),
+        MenuItem::DownloadUpdate => {
+            if let Some(notice) = update {
+                let page = update::release_page(&notice.version);
+                crate::platform::open_link(ui.ctx(), &page);
+            }
+        }
         MenuItem::Profile => app.nav.navigate("/settings/profile"),
         MenuItem::Operator => super::operator::open_in_browser(
             ui.ctx(),
@@ -750,7 +791,11 @@ fn account_popover(
         }
     }
     let changed = draft.text.trim() != current;
-    let items = menu_items(app.session.operator(), entries.feedback);
+    let items = menu_items(
+        app.session.operator(),
+        entries.feedback,
+        entries.update.as_ref(),
+    );
     let mut ids = mode_ids(draft.asking);
     ids.extend(items.iter().map(|(item, _)| item_id(*item)));
     account_keys(ui, &ids, field_id);
@@ -890,7 +935,7 @@ fn account_popover(
             }
             if let Some(item) = picked {
                 draft.open = false;
-                pick(ui, app, item);
+                pick(ui, app, item, entries.update.as_ref());
             }
         }
     }
@@ -1082,7 +1127,7 @@ mod tests {
     fn the_menu_keeps_the_web_order() {
         use super::MenuItem::*;
         let order = |operator, feedback| -> Vec<super::MenuItem> {
-            super::menu_items(operator, feedback)
+            super::menu_items(operator, feedback, None)
                 .into_iter()
                 .map(|(item, _)| item)
                 .collect()
@@ -1378,6 +1423,86 @@ mod tests {
         assert!(harness.query_by_label("Abmelden").is_none());
         let route = harness.state_mut().app().unwrap().nav().route().clone();
         assert_eq!(route, crate::route::Route::Server(HOME.parse().unwrap()));
+    }
+
+    /// An update put off with "Später" stays in reach (GEL-270): a dot on
+    /// the avatar that its name explains, and an entry above "Instanz
+    /// wechseln …" that installs as the notice's button does, or opens
+    /// the release page in the browser.
+    #[test]
+    fn a_waiting_update_has_its_entry_and_dot() {
+        use crate::app::testkit::HOME;
+        use crate::platform::update::{
+            Notice, Offer, Phase, SetupAsk, SetupView, release_page, show_setup, take_ask,
+        };
+
+        let _config = TempConfig::new("menu-update");
+        let api = operator_api(false);
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        let waiting = |offer, phase| SetupView {
+            current: "0.98.0".into(),
+            available: Some("0.99.0".into()),
+            notice: Some(Notice {
+                phase,
+                ..Notice::new("0.99.0", offer)
+            }),
+            ..SetupView::default()
+        };
+        let named =
+            |h: &App<'_>| account_button(h, "Lena").and_then(|n| n.accesskit_node().label());
+        show_setup(&harness.ctx, Some(waiting(Offer::Restart, Phase::Offer)));
+        wait_for(&mut harness, "the dot's name", |h| {
+            named(h).as_deref() == Some("Lena, Update bereit")
+        });
+        open_menu(&mut harness);
+        assert_eq!(
+            entries(&harness),
+            [
+                "Profil bearbeiten",
+                "Update installieren (0.99.0)",
+                "Instanz wechseln …",
+                "Abmelden"
+            ]
+        );
+        click_role(&mut harness, Role::MenuItem, "Update installieren (0.99.0)");
+        harness.run_steps(3);
+        assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::Install));
+
+        // From the release page: in the browser, and it says so.
+        show_setup(&harness.ctx, Some(waiting(Offer::Download, Phase::Offer)));
+        let opened = crate::platform::open_testing::Recording::start();
+        open_menu(&mut harness);
+        let entry = "Update herunterladen (0.99.0)";
+        let description = harness
+            .get_by_role_and_label(Role::MenuItem, entry)
+            .accesskit_node()
+            .description();
+        assert_eq!(description.as_deref(), Some("Öffnet im Browser"));
+        click_role(&mut harness, Role::MenuItem, entry);
+        wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
+        assert_eq!(opened.opened(), [release_page("0.99.0")]);
+
+        // Nothing to click: pacman's update, or an install at work.
+        let downloading = Phase::Downloading {
+            downloaded: 1,
+            total: Some(2),
+        };
+        for view in [
+            waiting(Offer::PackageManager, Phase::Offer),
+            waiting(Offer::Restart, downloading),
+        ] {
+            show_setup(&harness.ctx, Some(view));
+            wait_for(&mut harness, "the plain name", |h| {
+                named(h).as_deref() == Some("Lena")
+            });
+            open_menu(&mut harness);
+            assert_eq!(
+                entries(&harness),
+                ["Profil bearbeiten", "Instanz wechseln …", "Abmelden"]
+            );
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(3);
+        }
     }
 
     /// `/operator/{page}`: operators get the hand-off card, which opens the

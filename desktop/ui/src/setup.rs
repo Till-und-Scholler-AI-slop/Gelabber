@@ -909,7 +909,7 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
 }
 
 /// Updates, where the app installs them itself: the status line and the
-/// one thing to do, "Jetzt installieren" once an update is there. The
+/// one thing to do, "Update installieren" once an update is there. The
 /// automatic check is switched in Settings › App.
 fn updates_section(ui: &mut Ui, view: &SetupView) {
     let ctx = ui.ctx().clone();
@@ -954,7 +954,7 @@ fn updates_section(ui: &mut Ui, view: &SetupView) {
     ui.add_space(space::S3);
 
     if view.can_install() || view.installing() {
-        let button = Button::new(texts::setup_install_now())
+        let button = Button::new(texts::update_install())
             .fill()
             .pending(view.installing().then_some(texts::setup_installing()));
         if ui.add(button).clicked() {
@@ -1242,7 +1242,7 @@ mod tests {
     }
 
     /// Where the app installs updates itself: the status line and one
-    /// action, "Jetzt installieren" once an update is there.
+    /// action, "Update installieren" once an update is there.
     #[test]
     fn the_update_section_installs_where_the_app_updates_itself() {
         use crate::platform::update::{
@@ -1297,7 +1297,7 @@ mod tests {
         harness.run();
         harness.get_by_label("Installiert: 0.9.0. Verfügbar: 0.9.1.");
         harness
-            .get_by_role_and_label(Role::Button, "Jetzt installieren")
+            .get_by_role_and_label(Role::Button, "Update installieren")
             .click();
         harness.run();
         assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::Install));

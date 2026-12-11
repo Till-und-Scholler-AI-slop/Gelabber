@@ -45,7 +45,7 @@ pub fn latest_release_page() -> String {
     format!("{REPOSITORY}/releases/latest")
 }
 
-/// Where "Herunterladen" leads: the release page of `version` (as
+/// Where "Update herunterladen" leads: the release page of `version` (as
 /// [`newer`] reports it, without `v`).
 pub fn release_page(version: &str) -> String {
     format!(
@@ -293,11 +293,20 @@ impl SetupView {
         }
     }
 
-    /// An install that can start now: "Jetzt installieren" works.
+    /// An install that can start now: "Update installieren" works.
     pub fn can_install(&self) -> bool {
         self.notice
             .as_ref()
             .is_some_and(|n| n.offer == Offer::Restart && n.enabled())
+    }
+
+    /// The update found while it waits for a click, also after "Später":
+    /// the install or the release page; not pacman's, which the app does
+    /// not install, nor while an install is at work.
+    pub fn waiting(&self) -> Option<&Notice> {
+        self.notice
+            .as_ref()
+            .filter(|n| n.offer.action().is_some() && n.enabled())
     }
 
     /// An install at work (downloading, then installing).
@@ -314,7 +323,7 @@ impl SetupView {
 pub enum SetupAsk {
     AutoCheck(bool),
     CheckNow,
-    /// "Jetzt installieren": download, check and install the update found.
+    /// "Update installieren": download, check and install the update found.
     Install,
 }
 
@@ -654,15 +663,25 @@ pub fn call_busy(call: &gelabber_call::Call) -> bool {
 /// What the notice's main button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offer {
-    /// "Neu starten": download, check and install (the Windows setup).
+    /// "Update installieren": download, check and install (the Windows setup).
     Restart,
-    /// "Herunterladen": the release page.
+    /// "Update herunterladen": the release page.
     Download,
     /// Only "Später": pacman updates the package.
     PackageManager,
 }
 
 impl Offer {
+    /// What the click does, by one name wherever it is offered (GEL-270);
+    /// pacman's update has none.
+    pub fn action(self) -> Option<&'static str> {
+        match self {
+            Self::Restart => Some(texts::update_install()),
+            Self::Download => Some(texts::update_download()),
+            Self::PackageManager => None,
+        }
+    }
+
     pub fn for_install(install: &Install, found: &Found) -> Self {
         match install {
             Install::Setup { .. } if found.package.is_some() => Self::Restart,
@@ -747,12 +766,16 @@ impl Notice {
 
     /// The buttons, the primary first.
     pub fn buttons(&self) -> Vec<(&'static str, Click)> {
-        let later = (texts::update_later(), Click::Later);
-        match self.offer {
-            Offer::Restart => vec![(texts::update_restart(), Click::Restart), later],
-            Offer::Download => vec![(texts::update_download(), Click::Download), later],
-            Offer::PackageManager => vec![later],
-        }
+        let click = match self.offer {
+            Offer::Restart => Click::Restart,
+            Offer::Download => Click::Download,
+            Offer::PackageManager => Click::Later,
+        };
+        let primary = self.offer.action().map(|action| (action, click));
+        primary
+            .into_iter()
+            .chain([(texts::update_later(), Click::Later)])
+            .collect()
     }
 
     /// Off while the update is at work, as the BANNER disables them.
@@ -988,7 +1011,7 @@ pub struct Updater {
     progress: Arc<Mutex<(u64, Option<u64>)>>,
     downloading: Option<Slot<Result<PathBuf, Problem>>>,
     ready: Option<PathBuf>,
-    /// "Neu starten" was clicked; the next tick starts the download.
+    /// "Update installieren" was clicked; the next tick starts the download.
     requested: bool,
     lock: CallLock,
     locked: bool,
@@ -1061,7 +1084,7 @@ impl Updater {
                         .map(|f| Offer::for_install(&self.install, f))
                         == Some(Offer::Restart) =>
             {
-                // As "Neu starten" in the notice, which shows how far it is.
+                // As "Update installieren" in the notice, which shows how far it is.
                 self.requested = true;
                 self.dismissed = None;
                 ctx.request_repaint();
@@ -1125,7 +1148,7 @@ impl Updater {
     }
 
     /// Every pass of the setup screen: no app and no call there, so an
-    /// install asked for ("Jetzt installieren") runs at once; true when the
+    /// install asked for ("Update installieren") runs at once; true when the
     /// app is to end for its installer.
     pub fn tick_setup(&mut self, ctx: &Context) -> bool {
         // The way to setup left the call: its minute after does not hold.
@@ -1158,7 +1181,7 @@ impl Updater {
             && let (Some(installer), Install::Setup { dir }) = (self.ready.clone(), &self.install)
         {
             // A call that began during the download refuses, as in the Tauri
-            // app: the installer stays for the next "Neu starten".
+            // app: the installer stays for the next "Update installieren".
             if self.locked {
                 self.phase = Phase::Failed(in_call().into());
             } else {
@@ -1850,9 +1873,9 @@ mod tests {
         assert!(
             banner.contains("`Gelabber ${version} ist da. Zum Installieren startet die App neu.`")
         );
-        assert_eq!(notice.buttons()[0].0, "Neu starten");
+        assert_eq!(notice.buttons()[0].0, "Update installieren");
         assert_eq!(notice.buttons()[1].0, "Später");
-        assert!(banner.contains(r#"button("Neu starten", true)"#));
+        assert!(banner.contains(r#"button("Update installieren", true)"#));
         assert!(banner.contains(r#"button("Später", false)"#));
         assert!(notice.enabled());
         notice.phase = Phase::Downloading {
@@ -1896,7 +1919,7 @@ mod tests {
 
         let link = Notice::new("0.9.1", Offer::Download);
         assert_eq!(link.text(), "Gelabber 0.9.1 ist da.");
-        assert_eq!(link.buttons()[0].0, "Herunterladen");
+        assert_eq!(link.buttons()[0].0, "Update herunterladen");
         let pacman = Notice::new("0.9.1", Offer::PackageManager);
         assert!(pacman.text().contains("pacman (Paket gelabber-desktop)"));
         assert_eq!(pacman.buttons(), [("Später", Click::Later)]);
@@ -1929,7 +1952,7 @@ mod tests {
         updater.next = Instant::now() + Duration::from_secs(3600);
         assert!(!updater.tick(&client, Instant::now(), false));
         assert_eq!(updater.notice().unwrap().offer, Offer::Restart);
-        // In a call: no notice, and "Neu starten" cannot have been clicked.
+        // In a call: no notice, and "Update installieren" cannot have been clicked.
         assert!(!updater.tick(&client, Instant::now(), true));
         assert_eq!(updater.notice(), None);
         // The download was done when a call began: refused, not put off.
@@ -1945,7 +1968,7 @@ mod tests {
         let notice = updater.notice().unwrap();
         assert_eq!(notice.text(), in_call());
         assert!(notice.enabled());
-        // "Neu starten" again: the loaded installer, into the same folder.
+        // "Update installieren" again: the loaded installer, into the same folder.
         updater.requested = true;
         assert!(updater.tick(&client, Instant::now(), false));
         assert_eq!(updater.phase, Phase::Installing);
@@ -2021,7 +2044,7 @@ mod tests {
         manual.setup(&ctx);
         let tarball = setup_view(&ctx).unwrap();
         assert!(!tarball.installs, "the tarball does not install itself");
-        // Its update links the release page; "Jetzt installieren" does nothing.
+        // Its update links the release page; "Update installieren" does nothing.
         manual.set_found(Some(Found {
             version: "0.9.1".into(),
             notes: None,
@@ -2090,7 +2113,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(download_dir("0.9.1"));
     }
 
-    /// "Jetzt installieren" on the setup screen: no app, no server's
+    /// "Update installieren" on the setup screen: no app, no server's
     /// client; the same download and check, then the app is to end.
     #[test]
     fn the_setup_screen_installs_without_an_app() {
@@ -2160,6 +2183,41 @@ mod tests {
         assert_eq!(*PENDING.lock(), None);
     }
 
+    /// "Später" puts the notice away, not the update: the setup view, which
+    /// Settings › App and the user menu read, still offers it (GEL-270).
+    #[test]
+    fn later_hides_the_notice_and_keeps_the_update() {
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("update-later");
+        let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
+        updater.lock().set_found(Some(Found {
+            version: "0.9.1".into(),
+            notes: None,
+            package: None,
+        }));
+        let u = updater.clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                let mut updater = u.lock();
+                updater.setup(ui.ctx());
+                updater.paint(ui.ctx());
+            });
+        harness.run_steps(3);
+        harness.get_by_label("Update herunterladen");
+        harness.get_by_label("Später").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Update herunterladen").is_none());
+        assert_eq!(updater.lock().notice(), None);
+        let view = setup_view(&harness.ctx).unwrap();
+        let waiting = view.waiting().expect("the update, after Später");
+        assert_eq!(
+            (waiting.version.as_str(), waiting.offer),
+            ("0.9.1", Offer::Download)
+        );
+    }
+
     #[test]
     fn the_notice_paints_and_its_buttons_answer() {
         use egui_kittest::kittest::Queryable;
@@ -2176,7 +2234,7 @@ mod tests {
                 }
             });
         harness.run_steps(3);
-        harness.get_by_label("Neu starten").click();
+        harness.get_by_label("Update installieren").click();
         harness.run_steps(2);
         harness.get_by_label("Später").click();
         harness.run_steps(2);
@@ -2188,7 +2246,7 @@ mod tests {
         };
         harness.run_steps(2);
         harness.get_by_label("Update wird geladen … 50 %");
-        harness.get_by_label("Neu starten").click();
+        harness.get_by_label("Update installieren").click();
         harness.run_steps(2);
         assert_eq!(clicks.lock().len(), 2);
     }

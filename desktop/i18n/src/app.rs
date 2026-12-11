@@ -57,7 +57,6 @@ crate::strings! {
         | "This makes you leave the voice channel.";
     setup_switch_in_call_confirm = "Instanz wechseln" | "Switch instance";
     setup_updates_title = "Updates" | "Updates";
-    setup_install_now = "Jetzt installieren" | "Install now";
     setup_installing = "Wird installiert…" | "Installing…";
     setup_check_updates = "Nach Updates suchen" | "Check for updates";
     setup_checking_updates = "Suche läuft…" | "Checking…";
@@ -76,8 +75,12 @@ crate::strings! {
         | "The update server’s answer can’t be read.";
     update_installing = "Update wird installiert, Gelabber startet neu …"
         | "Installing the update, Gelabber is restarting…";
-    update_restart = "Neu starten" | "Restart";
-    update_download = "Herunterladen" | "Download";
+    // One name per action wherever it is offered: the notice, Settings ›
+    // App, the setup screen and the user menu (GEL-270).
+    update_install = "Update installieren" | "Install update";
+    update_download = "Update herunterladen" | "Download update";
+    /// The user menu's button while an update waits for a click.
+    update_ready = "Update bereit" | "Update ready";
     update_later = "Später" | "Later";
     // This app and the server more than one minor version apart (GEL-283).
     version_app_too_old = "Diese App ist zu alt für diesen Server. Lade die neue Version herunter."
@@ -256,6 +259,14 @@ pub fn update_bad_signature(error: &str) -> String {
     match get() {
         Locale::De => format!("Die Signatur des Updates stimmt nicht: {error}"),
         Locale::En => format!("The update’s signature doesn’t match: {error}"),
+    }
+}
+
+/// The user menu's entry of an update: its action and version.
+pub fn update_entry(action: &str, version: &str) -> String {
+    match get() {
+        Locale::De => format!("{action} ({version})"),
+        Locale::En => format!("{action} ({version})"),
     }
 }
 

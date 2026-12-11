@@ -120,7 +120,7 @@ fn updates(ui: &mut Ui, view: &SetupView) {
     ui.add_space(12.0);
     controls::row(ui, 8.0, 36.0, |ui| {
         if offer == Some(Offer::Restart) && (view.can_install() || view.installing()) {
-            let install = Button::new(texts::app_install_now())
+            let install = Button::new(gelabber_i18n::app::update_install())
                 .primary()
                 .pending(view.installing().then_some(texts::app_installing()));
             if ui.add(install).clicked() {
@@ -130,7 +130,11 @@ fn updates(ui: &mut Ui, view: &SetupView) {
         if offer == Some(Offer::Download)
             && let Some(n) = notice
             && ui
-                .add(Button::new(texts::app_download()).primary().external())
+                .add(
+                    Button::new(gelabber_i18n::app::update_download())
+                        .primary()
+                        .external(),
+                )
                 .clicked()
         {
             crate::platform::open_link(&ctx, &update::release_page(&n.version));
@@ -238,7 +242,7 @@ mod tests {
         assert!(harness.query_by_label(TRAY).is_none());
         let status = harness.get_by_label("Installiert: 0.9.0. Das ist die neueste Version.");
         assert_eq!(status.accesskit_node().role(), Role::Status);
-        assert!(harness.query_by_label("Jetzt installieren").is_none());
+        assert!(harness.query_by_label("Update installieren").is_none());
         click_node(&mut harness, AUTO, |h| {
             h.get_all_by_role_and_label(Role::Switch, AUTO)
                 .next()
@@ -250,7 +254,7 @@ mod tests {
         harness.run_steps(3);
         assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::CheckNow));
 
-        // The Windows setup: "Jetzt installieren", and what it does.
+        // The Windows setup: "Update installieren", and what it does.
         let offer = |offer, phase| SetupView {
             available: Some("0.9.1".into()),
             installs: offer == Offer::Restart,
@@ -264,7 +268,7 @@ mod tests {
         harness.run_steps(3);
         harness.get_by_label("Installiert: 0.9.0. Verfügbar: 0.9.1.");
         harness.get_by_label("Zum Installieren startet die App neu.");
-        click_role(&mut harness, Role::Button, "Jetzt installieren");
+        click_role(&mut harness, Role::Button, "Update installieren");
         harness.run_steps(3);
         assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::Install));
 
@@ -289,19 +293,19 @@ mod tests {
         // The tarball links the release; pacman's says where updates come from.
         show_setup(&harness.ctx, Some(offer(Offer::Download, Phase::Offer)));
         harness.run_steps(3);
-        assert!(
-            harness
-                .query_by_role_and_label(Role::Button, "Herunterladen")
-                .is_some()
+        let download = harness.get_by_role_and_label(Role::Button, "Update herunterladen");
+        assert_eq!(
+            download.accesskit_node().description().as_deref(),
+            Some("Öffnet im Browser")
         );
-        assert!(harness.query_by_label("Jetzt installieren").is_none());
+        assert!(harness.query_by_label("Update installieren").is_none());
         show_setup(
             &harness.ctx,
             Some(offer(Offer::PackageManager, Phase::Offer)),
         );
         harness.run_steps(3);
         assert!(harness.query_by_label_contains("über pacman").is_some());
-        assert!(harness.query_by_label("Herunterladen").is_none());
+        assert!(harness.query_by_label("Update herunterladen").is_none());
 
         // With a tray: "Fenster" and its switch, moved from Benachrichtigungen.
         show_desktop_info(
