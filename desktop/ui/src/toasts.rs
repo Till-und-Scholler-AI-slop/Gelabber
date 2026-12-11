@@ -169,6 +169,19 @@ impl Toasts {
         );
     }
 
+    /// The notices queued on the context since the last pass
+    /// ([`crate::platform::files::notice`]): where a save went or why not,
+    /// a link the system could not open.
+    pub fn take_queued(&mut self, ctx: &egui::Context) {
+        for (text, failed) in crate::platform::files::take_notices(ctx) {
+            if failed {
+                self.error(text);
+            } else {
+                self.notify(text);
+            }
+        }
+    }
+
     /// `notifyError`: an error toast with the warning icon.
     pub fn error(&mut self, text: impl Into<String>) {
         self.push(text.into(), true, None);

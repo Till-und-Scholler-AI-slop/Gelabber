@@ -299,6 +299,9 @@ pub struct SetupView {
     /// The update found: what it offers and how far its install is, also
     /// after "Später".
     pub notice: Option<Notice>,
+    /// A call holds the app ([`CallLock`]): no install starts, and the
+    /// notice and the user menu's entry wait for its end.
+    pub in_call: bool,
 }
 
 impl SetupView {
@@ -337,11 +340,12 @@ impl SetupView {
 
     /// The update found while it waits for a click, also after "Später":
     /// the install or the release page; not pacman's, which the app does
-    /// not install, nor while an install is at work.
+    /// not install, nor while an install is at work or a call holds the
+    /// app (a click then would only fail, unseen).
     pub fn waiting(&self) -> Option<&Notice> {
         self.notice
             .as_ref()
-            .filter(|n| n.offer.action().is_some() && n.enabled())
+            .filter(|n| !self.in_call && n.offer.action().is_some() && n.enabled())
     }
 
     /// An install at work (downloading, then installing).
@@ -1144,6 +1148,7 @@ impl Updater {
                 detail: self.detail.clone(),
                 installs: self.updates_itself(),
                 notice,
+                in_call: self.locked,
             }),
         );
     }
@@ -2090,6 +2095,7 @@ mod tests {
     #[test]
     fn a_call_hides_the_notice_and_refuses_the_install_as_the_tauri_app() {
         let _pending = PENDING_TESTS.lock();
+        let _config = crate::platform::paths::testing::TempConfig::new("update-lock");
         let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
         let dir = temp_dir("lock");
         let mut updater = Updater::new(Install::Setup { dir: dir.clone() });
@@ -2104,6 +2110,12 @@ mod tests {
         // In a call: no notice, and "Update installieren" cannot have been clicked.
         assert!(!updater.tick(&client, Instant::now(), true));
         assert_eq!(updater.notice(), None);
+        // Nor an entry in the user menu, whose click would fail unseen.
+        let ctx = egui::Context::default();
+        updater.setup(&ctx);
+        let view = setup_view(&ctx).unwrap();
+        assert!(view.in_call);
+        assert_eq!(view.waiting(), None);
         // The download was done when a call began: refused, not put off.
         updater.ready = Some(dir.join("setup.exe"));
         updater.phase = Phase::Ready;

@@ -774,13 +774,7 @@ impl GelabberApp {
     /// pass: where a save went or why not, a link the system could not
     /// open. A toast's action ("Ansehen") opens its page.
     fn show_toasts(&mut self, ui: &mut Ui) {
-        for (text, failed) in crate::platform::files::take_notices(ui.ctx()) {
-            if failed {
-                self.toasts.error(text);
-            } else {
-                self.toasts.notify(text);
-            }
-        }
+        self.toasts.take_queued(ui.ctx());
         if let Some(href) = self.toasts.show(ui, !is_workspace(self.nav.route())) {
             self.nav.navigate(&href);
         }
