@@ -1693,6 +1693,24 @@ fn inbox_api(
     FakeApi,
     std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
 ) {
+    inbox_api_of("0.17.0", confirmed)
+}
+
+/// The session answer of a server of `version`, nobody signed in.
+fn signed_out_session(version: &str) -> Reply {
+    Reply::json(serde_json::json!({
+        "user": null, "csrf_token": "csrf", "operator": false, "server_version": version
+    }))
+}
+
+/// [`inbox_api`] of a server that names `version`.
+fn inbox_api_of(
+    version: &'static str,
+    confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (
+    FakeApi,
+    std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
+) {
     use std::sync::atomic::Ordering;
     let logins: std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>> = Default::default();
     let seen = logins.clone();
@@ -1712,6 +1730,7 @@ fn inbox_api(
         ("GET", "/auth/session") if confirmed.load(Ordering::SeqCst) => Some(Reply::json(
             serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
         )),
+        ("GET", "/auth/session") => Some(signed_out_session(version)),
         ("GET", "/me") if confirmed.load(Ordering::SeqCst) => {
             Some(Reply::json(crate::app::testkit::lena()))
         }
@@ -1786,6 +1805,39 @@ fn the_inbox_card_signs_in_once_the_window_is_back() {
     });
     assert_eq!(logins.lock().len(), 2);
     assert_eq!(logins.lock()[1]["resend_confirmation"], false);
+    assert_eq!(href(&mut harness), "/");
+}
+
+/// A v0.16 server ignores `resend_confirmation` and would mail a new link,
+/// voiding the last one, on every check: there the card neither checks on
+/// focus nor offers "Ich habe bestätigt", and the resend still signs in
+/// (remove in v0.18).
+#[test]
+fn the_inbox_card_of_a_v0_16_server_only_resends() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-inbox-old-server");
+    let confirmed = std::sync::Arc::new(AtomicBool::new(false));
+    let (api, logins) = inbox_api_of("0.16.0", confirmed.clone());
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    assert!(harness.query_by_label("Ich habe bestätigt").is_none());
+
+    harness.input_mut().time = Some(100_000.0);
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    crate::app::testkit::wait_until_idle(&mut harness);
+    assert!(logins.lock().is_empty(), "no check on focus");
+
+    confirmed.store(true, Ordering::SeqCst);
+    wait_for_label(&mut harness, "Link erneut senden");
+    click_role(&mut harness, Role::Button, "Link erneut senden");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("Andere Adresse verwenden").is_none()
+    });
+    assert_eq!(logins.lock().len(), 1);
+    assert_eq!(logins.lock()[0]["resend_confirmation"], true);
     assert_eq!(href(&mut harness), "/");
 }
 
@@ -1888,6 +1940,7 @@ fn a_resend_during_the_windows_check_still_mails() {
             }
             Some(Reply::error(403, "email_unverified"))
         }
+        ("GET", "/auth/session") => Some(signed_out_session("0.17.0")),
         _ => None,
     });
     let mut harness = launcher(&api, "/register");

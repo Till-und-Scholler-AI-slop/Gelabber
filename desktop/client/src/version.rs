@@ -29,6 +29,12 @@ fn minor_of(version: &str) -> Option<(u64, u64)> {
     Some((major, minor))
 }
 
+/// Whether `version` is `major.minor` or later; `false` when it cannot be
+/// read.
+pub fn at_least(version: &str, major: u64, minor: u64) -> bool {
+    minor_of(version).is_some_and(|v| v >= (major, minor))
+}
+
 /// Whether `app` and `server` are more than one minor version apart, and
 /// which is behind. `None` when either version cannot be read.
 pub fn gap(app: &str, server: &str) -> Option<VersionGap> {
@@ -66,6 +72,15 @@ mod tests {
         assert_eq!(gap("0.17.0", "0.15.0"), Some(VersionGap::ServerTooOld));
         assert_eq!(gap("0.99.0", "1.0.0"), Some(VersionGap::AppTooOld));
         assert_eq!(gap("1.0.0", "0.99.0"), Some(VersionGap::ServerTooOld));
+    }
+
+    #[test]
+    fn at_least_compares_major_and_minor() {
+        assert!(at_least("0.17.0", 0, 17));
+        assert!(at_least("v0.18.0-rc.1", 0, 17));
+        assert!(at_least("1.0.0", 0, 17));
+        assert!(!at_least("0.16.3", 0, 17));
+        assert!(!at_least("custom", 0, 17));
     }
 
     #[test]

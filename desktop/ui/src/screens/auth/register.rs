@@ -311,10 +311,22 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
         }
     }
     let email = s.mailed_to.clone().unwrap_or_default();
+    // A server before v0.17 ignores `resend_confirmation`: each check would
+    // mail a new link and void the one before. There the card only resends,
+    // as before (remove in v0.18).
+    let checks = app
+        .client
+        .http()
+        .server_version()
+        .is_some_and(|v| gelabber_client::version::at_least(&v, 0, 17));
     let focused = ui.input(|i| i.viewport().focused.unwrap_or(true));
     let refocused = s.focused == Some(false) && focused;
     s.focused = Some(focused);
-    if refocused && s.inbox.is_none() && s.checked_at.is_none_or(|at| now - at >= CHECK_EVERY_S) {
+    if checks
+        && refocused
+        && s.inbox.is_none()
+        && s.checked_at.is_none_or(|at| now - at >= CHECK_EVERY_S)
+    {
         s.checked_at = Some(now);
         s.inbox = Some((Ask::Focus, sign_in(app, Ask::Focus, &email, &s.password)));
     }
@@ -340,16 +352,18 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
                 .disabled(seconds > 0)
                 .pending((asked == Some(Ask::Resend)).then_some(auth::page_sending())),
         );
-        ui.add_space(space::S2);
-        let confirmed = ui.add(
-            crate::widgets::Button::new(auth::register_confirmed())
-                .large()
-                .fill()
-                .pending((asked == Some(Ask::Confirmed)).then_some(auth::login_submitting())),
-        );
+        let confirmed = checks.then(|| {
+            ui.add_space(space::S2);
+            ui.add(
+                crate::widgets::Button::new(auth::register_confirmed())
+                    .large()
+                    .fill()
+                    .pending((asked == Some(Ask::Confirmed)).then_some(auth::login_submitting())),
+            )
+        });
         let ask = if resend.clicked() {
             Some(Ask::Resend)
-        } else if confirmed.clicked() {
+        } else if confirmed.is_some_and(|b| b.clicked()) {
             Some(Ask::Confirmed)
         } else {
             None
