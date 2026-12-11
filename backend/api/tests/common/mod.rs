@@ -19,6 +19,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 
 pub mod mock_issuer;
+pub mod slow_redis;
 pub mod ws;
 
 pub const SESSION: &str = "gelabber_session";
