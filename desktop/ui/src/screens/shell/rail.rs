@@ -1842,16 +1842,16 @@ mod tests {
         wait_for(&mut h, "the other server's topic", |_| {
             api.gateway.subscribed(EVENING, None)
         });
-        // The rail knows the server is quiet.
+        // The rail draws the server quiet: a frame after the roster is in
+        // the client. Without it the call below would come with the
+        // snapshot, and stand at once (GEL-536).
         let evening: uuid::Uuid = EVENING.parse().expect("uuid");
+        let client = h.state_mut().app().expect("the app").client().clone();
         api.gateway.push(roster(json!([])));
-        crate::app::testkit::wait_until(&mut h, "the quiet roster", |h| {
-            h.state_mut()
-                .app()
-                .expect("the app")
-                .client()
-                .with_state(|s| s.voice.contains_key(&evening))
+        crate::app::testkit::eventually("the quiet roster", || {
+            client.with_state(|s| s.voice.contains_key(&evening))
         });
+        h.step();
         let tile = tile_rect(&h, "Spieleabend").expect("tile");
         let on_marker = egui::pos2(tile.right() - 4.5, tile.top() + 11.0);
         let pixel = |h: &mut Harness<'_>| {
@@ -1861,10 +1861,14 @@ mod tests {
         };
         let theme = crate::theme::Theme::dark();
 
+        // The call is in the client before the next frame, as it may be.
+        // The first frame that draws the marker is the one to look at: the
+        // names for its call lines load from then on (GEL-536).
         api.gateway.push(roster(json!([{"u": MIRA, "c": KINO}])));
-        wait_for(&mut h, "the call on the tile", |h| {
-            about(h, "Spieleabend").is_some_and(|a| a.starts_with("Kino: Mira. "))
+        crate::app::testkit::eventually("the call", || {
+            client.with_state(|s| !s.rail_calls(evening).is_empty())
         });
+        h.step();
         let appearing = pixel(&mut h);
         assert_ne!(appearing, theme.c.muted, "not grown yet");
         // `--lr-dur` is 180ms; a step is 1/60s.
