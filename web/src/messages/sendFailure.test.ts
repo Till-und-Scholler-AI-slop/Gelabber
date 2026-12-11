@@ -44,7 +44,7 @@ describe("sendFailure (#581)", () => {
         "bind",
         true,
       ),
-    ).toBe("GIFs are turned off on this server.");
+    ).toBe("GIFs are switched off on this instance.");
   });
 
   it("names the wait on a 429, for GIFs and for other sends", () => {

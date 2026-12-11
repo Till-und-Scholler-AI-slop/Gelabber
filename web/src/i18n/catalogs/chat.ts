@@ -100,6 +100,7 @@ export const chat = defineCatalog(
     "composer.attachFile": "Datei anhängen",
     "composer.insertEmoji": "Emoji einfügen",
     "composer.sendGif": "GIF senden",
+    "composer.gifsOff": "GIFs sind auf dieser Instanz ausgeschaltet.",
     "composer.send": "Senden",
     "composer.charsLeft": {
       one: "{count} Zeichen übrig",
@@ -132,7 +133,6 @@ export const chat = defineCatalog(
     "send.uploadFailed": "Dateiübertragung fehlgeschlagen.",
     "send.bindFailed": "Nachricht speichern fehlgeschlagen.",
     "send.gifGone": "Dieses GIF ist nicht mehr verfügbar.",
-    "send.gifOff": "GIFs sind auf diesem Server ausgeschaltet.",
     "send.gifRateLimited": "Zu viele GIFs. Warte einen Moment.",
     "send.gifRateLimitedWait": {
       one: "Zu viele GIFs. Versuch es in {count} Sekunde noch mal.",
@@ -401,6 +401,7 @@ export const chat = defineCatalog(
     "composer.attachFile": "Attach file",
     "composer.insertEmoji": "Insert emoji",
     "composer.sendGif": "Send GIF",
+    "composer.gifsOff": "GIFs are switched off on this instance.",
     "composer.send": "Send",
     "composer.charsLeft": {
       one: "{count} character left",
@@ -427,7 +428,6 @@ export const chat = defineCatalog(
     "send.uploadFailed": "File upload failed.",
     "send.bindFailed": "Saving the message failed.",
     "send.gifGone": "This GIF is no longer available.",
-    "send.gifOff": "GIFs are turned off on this server.",
     "send.gifRateLimited": "Too many GIFs. Wait a moment.",
     "send.gifRateLimitedWait": {
       one: "Too many GIFs. Try again in {count} second.",

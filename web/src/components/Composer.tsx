@@ -131,6 +131,9 @@ export function Composer({
   const [gifOpen, setGifOpen] = useState(false);
   const gifs = useGifStatus();
   const gifsEnabled = gifs.data?.enabled === true;
+  // Hidden until the server answers; switched off, the button says so
+  // (GEL-219).
+  const gifsOff = gifs.data?.enabled === false;
   const replyTarget = useReplyTarget(channelId);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const composerForm = useRef<HTMLFormElement>(null);
@@ -655,12 +658,15 @@ export function Composer({
             >
               <SmileIcon size={18} />
             </button>
-            {gifsEnabled ? (
+            {gifsEnabled || gifsOff ? (
               <button
                 type="button"
-                title={t("composer.sendGif")}
+                title={gifsOff ? t("composer.gifsOff") : t("composer.sendGif")}
                 aria-label={t("composer.sendGif")}
-                onClick={() => setGifOpen(true)}
+                // Focusable while off, so the reason can be read.
+                aria-disabled={gifsOff ? "true" : undefined}
+                aria-description={gifsOff ? t("composer.gifsOff") : undefined}
+                onClick={gifsOff ? undefined : () => setGifOpen(true)}
                 className="lr-composer-icon lr-composer-gif"
               >
                 <span aria-hidden="true">GIF{/* i18n-ok */}</span>

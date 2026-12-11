@@ -49,7 +49,7 @@ export function sendFailure(
   if (error.fields.gif === "invalid")
     return { text: translate(chat, "send.gifGone"), retry: false };
   if (error.fields.gif === "unavailable")
-    return { text: translate(chat, "send.gifOff"), retry: false };
+    return { text: translate(chat, "composer.gifsOff"), retry: false };
   // The hourly upload window: its wait can be most of an hour, so it is
   // named as a time of day (GEL-227).
   if (error.code === "rate_limited" && error.body.scope === "uploads") {

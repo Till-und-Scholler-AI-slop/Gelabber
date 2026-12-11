@@ -1,8 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// What the server answered about GIFs: nothing yet, on or off.
+const gifs = vi.hoisted(() => ({
+  status: undefined as { enabled: boolean } | undefined,
+}));
+vi.mock("../gifs/queries.ts", () => ({
+  useGifStatus: () => ({ data: gifs.status }),
+}));
 
 import { Composer } from "./Composer.tsx";
+
+beforeEach(() => {
+  gifs.status = undefined;
+});
 
 // Enter in a field submits the form around it: a picker's search inside the
 // composer form would send the half-written draft.
@@ -58,6 +70,29 @@ describe("composer", () => {
     const html = markup({ channelName: "Lobby", mention: "", voice: true });
     expect(html).toContain('placeholder="Nachricht"');
     expect(html).toMatch(/<label[^>]*>Nachricht an Lobby<\/label>/);
+  });
+
+  // GEL-219: a switched-off GIF button says why instead of vanishing.
+  it("shows the GIF button off, with the reason, where the instance switched GIFs off", () => {
+    const button = (html: string) =>
+      html.match(/<button[^>]*aria-label="GIF senden"[^>]*>/)?.[0];
+    expect(button(markup({ channelName: "allgemein", mention: "#" }))).toBe(
+      undefined,
+    );
+    gifs.status = { enabled: false };
+    const off = button(markup({ channelName: "allgemein", mention: "#" }));
+    expect(off).toContain(
+      'title="GIFs sind auf dieser Instanz ausgeschaltet."',
+    );
+    expect(off).toContain('aria-disabled="true"');
+    expect(off).toContain(
+      'aria-description="GIFs sind auf dieser Instanz ausgeschaltet."',
+    );
+    expect(off).not.toContain(" disabled=");
+    gifs.status = { enabled: true };
+    const on = button(markup({ channelName: "allgemein", mention: "#" }));
+    expect(on).toContain('title="GIF senden"');
+    expect(on).not.toContain("aria-disabled");
   });
 
   it("names the channel in a text channel's field", () => {
