@@ -119,6 +119,7 @@ export const serverSettings = defineCatalog(
     // Verzeichnis (discovery): the owner's listing and the join requests.
     "section.directory": "Verzeichnis",
     "directory.hint": "Ob und wie dein Server unter Entdecken erscheint.",
+    "directory.off": "Das Verzeichnis ist auf dieser Instanz ausgeschaltet.",
     "directory.loading": "Lade den Eintrag…",
     "directory.loadFailed": "Der Eintrag konnte nicht geladen werden.",
     "directory.delisted":
@@ -274,6 +275,7 @@ export const serverSettings = defineCatalog(
 
     "section.directory": "Directory",
     "directory.hint": "Whether and how your server appears in Discover.",
+    "directory.off": "The directory is switched off on this instance.",
     "directory.loading": "Loading the listing…",
     "directory.loadFailed": "The listing couldn’t be loaded.",
     "directory.delisted":
