@@ -2,6 +2,7 @@ import { api } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import type { TrackKind } from "../ws/protocol.ts";
+import type { LostCause } from "./voiceStore.ts";
 import type {
   DtlsParameters,
   IceParameters,
@@ -176,6 +177,51 @@ export function mediaErrorMessage(code: string): string | null {
     ? MEDIA_MESSAGES[code]
     : MEDIA_FAILED;
   return key === null ? null : translate(voice, key);
+}
+
+/** What one join learned about its way to the media server (GEL-237).
+ * `signalling`: how the latest seat attempt's join (`j`) went: answered, or
+ * no answer at all; null before either, after a refusal, and when the
+ * attempt did not reach the media server. `connected`: a media transport
+ * reached "connected" at some point of this join. */
+export type MediaPath = {
+  signalling: "answered" | "silent" | null;
+  connected: boolean;
+};
+export function newMediaPath(): MediaPath {
+  return { signalling: null, connected: false };
+}
+
+/** The media server did not answer: the request ran out of time, or the
+ * socket closed or never opened. */
+export function signallingSilent(code: string): boolean {
+  return code === "request_timeout" || code === "connection_closed";
+}
+
+/** Why the call ends once its seat cannot be built again. "Blocked" only
+ * when no transport connected during the whole join: a relay that works
+ * or a short drop is no blocked path. */
+export function lostCause(path: MediaPath): LostCause {
+  if (path.signalling === "silent") return "serverDown";
+  if (path.signalling === "answered" && !path.connected)
+    return "networkBlocked";
+  return "connectionLost";
+}
+
+const LOST_MESSAGES: Record<LostCause, VoiceKey> = {
+  serverDown: "error.serverDown",
+  networkBlocked: "error.networkBlocked",
+  seatConflict: "error.seatConflict",
+  connectionLost: "error.reconnectFailed",
+};
+
+export function lostCallMessage(cause: LostCause): string {
+  return translate(voice, LOST_MESSAGES[cause]);
+}
+
+/** The causes the voice diagnostics can tell more about ("Alle Details"). */
+export function lostCallDiagnosable(cause: LostCause): boolean {
+  return cause === "serverDown" || cause === "networkBlocked";
 }
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const trackKinds = new Set(["a", "v", "s", "sa"]);
