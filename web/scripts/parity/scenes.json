@@ -2133,7 +2133,7 @@
       },
       "actions": [
         {
-          "click": "Neu starten"
+          "click": "Update installieren"
         },
         {
           "wait": 1500
