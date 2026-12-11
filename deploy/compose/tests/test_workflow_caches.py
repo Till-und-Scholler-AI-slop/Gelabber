@@ -56,5 +56,54 @@ class HandOver(unittest.TestCase):
                                          'does not save it then')
 
 
+def hashed_environment(job, index, env_vars):
+    """What sets, before the job's step `index`, the variables
+    Swatinem/rust-cache hashes into its key: those starting with CARGO, CC,
+    CFLAGS, CXX, CMAKE or RUST, and those its `env-vars` input names
+    (src/config.ts at the pinned commit). It also hashes `rustc -vV` of each
+    installed toolchain, which rust-toolchain.sh's components do not change."""
+    hashed = re.compile(r'\b(?:CARGO|CC|CFLAGS|CXX|CMAKE|RUST|' + '|'.join(env_vars.split()) + r')\w*\s*[=:]')
+    found = {f'job env {name}={value}' for name, value in (job.get('env') or {}).items() if hashed.match(name + '=')}
+    for step in job['steps'][:index]:
+        lines = [line.strip() for line in str(step.get('run', '')).splitlines()]
+        for line in lines:
+            if 'rust-toolchain.sh' in line:
+                found.add(line.split()[0])
+            elif 'GITHUB_ENV' in line and (hashed.search(line) or re.search(r'\.env\b', line)):
+                found.add(line)
+                for variable in set(re.findall(r'\$(\w+)', line)) - {'env'}:
+                    found.update(other for other in lines if re.match(rf'\${variable}\s*=', other))
+    return found
+
+
+class SharedRustCache(unittest.TestCase):
+    """Jobs that name one Rust cache by `shared-key` (GEL-558): one writes it,
+    the others only read it. A reader finds it only if its key comes out the
+    same, so a change to one job's cache inputs or build environment has to
+    go to the others too."""
+
+    def test_one_job_writes_the_cache_the_others_restore(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/desktop-native.yml').read_text())['jobs']
+        shared = {}
+        for job_id, job in jobs.items():
+            for index, step in enumerate(job.get('steps', [])):
+                if step.get('uses', '').startswith('Swatinem/rust-cache@') and 'shared-key' in step.get('with', {}):
+                    shared.setdefault(step['with']['shared-key'], []).append((job_id, job, index))
+        groups = [group for group in shared.values() if len(group) > 1]
+        self.assertTrue(groups, 'no two jobs share a Rust cache')
+        for group in groups:
+            inputs = [{name: value for name, value in job['steps'][index]['with'].items() if name != 'save-if'}
+                      for _, job, index in group]
+            writers = [job_id for job_id, job, index in group
+                       if job['steps'][index]['with'].get('save-if') is not False]
+            self.assertEqual(len(writers), 1, f'{[job_id for job_id, *_ in group]}: one job saves, not {writers}')
+            environments = [hashed_environment(job, index, inputs[0].get('env-vars', ''))
+                            for _, job, index in group]
+            for (job_id, *_), job_inputs, environment in zip(group, inputs, environments):
+                with self.subTest(job=job_id):
+                    self.assertEqual(job_inputs, inputs[0])
+                    self.assertEqual(environment, environments[0])
+
+
 if __name__ == '__main__':
     unittest.main()
