@@ -99,7 +99,16 @@ fn read_line<S: Timed>(stream: &mut S, deadline: Instant) -> Option<String> {
         let left = deadline
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())?;
-        stream.set_timeout(Some(left)).ok()?;
+        match stream.set_timeout(Some(left)) {
+            Ok(()) => {}
+            // macOS refuses it (EINVAL) once the other end closed; a read
+            // then returns what was sent, or the end, without waiting.
+            Err(e)
+                if cfg!(target_os = "macos")
+                    && e.kind() == std::io::ErrorKind::InvalidInput
+                    && e.raw_os_error().is_some() => {}
+            Err(_) => return None,
+        }
         match stream.read(&mut byte) {
             Ok(0) => return None,
             Ok(_) if byte[0] == b'\n' => return String::from_utf8(line).ok(),
