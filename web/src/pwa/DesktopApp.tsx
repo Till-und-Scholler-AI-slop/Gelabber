@@ -31,7 +31,7 @@ export function DesktopAppDisclosure() {
   const platform = useInstallation((state) => state.desktop);
   if (!platform) return null;
   return (
-    <details className="pwa-install-disclosure">
+    <details className="pwa-install-disclosure desktop-app-disclosure">
       <summary>
         {t("desktop.title", { platform: DESKTOP_PLATFORM_LABEL[platform] })}
         <ChevronIcon size={14} />

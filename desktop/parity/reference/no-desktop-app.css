@@ -1,0 +1,9 @@
+/* The web client's ways to the desktop app on Windows and Linux (GEL-274):
+   the sign-in page's disclosure and the account menu's entry. The native app
+   is that app and offers neither. Applied to every scene of
+   web/scripts/parity/shots.mjs, as a Linux browser shows them, like the
+   one-time toast it marks as shown. */
+.desktop-app-disclosure,
+.user-account-menu > a[href="/settings/app"] {
+  display: none !important;
+}
