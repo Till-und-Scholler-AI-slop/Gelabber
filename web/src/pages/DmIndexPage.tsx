@@ -1,16 +1,18 @@
 // `/d`: no conversation picked yet — jump to the last DM when we still
-// have it, otherwise offer to start one.
+// have it, otherwise offer to start one or to add a friend.
 
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
-import { DmRow } from "../components/DmSidebar.tsx";
+import { DmRow, FriendNav } from "../components/DmSidebar.tsx";
 import { PlusIcon } from "../components/Icons.tsx";
 import { NewMessageDialog } from "../components/NewMessageDialog.tsx";
 import { Redirect } from "../components/Redirect.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { buttonClass } from "../components/ui/buttonClass.ts";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { NAVIGATION_DRAWER_MAX_WIDTH } from "../components/WorkspaceNavigation.tsx";
@@ -23,9 +25,11 @@ import {
 import { forgetDm, useDm, useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
+import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 
 export function DmIndexPage() {
   const t = useT(dmsCatalog);
+  const tf = useT(friendsCatalog);
   const client = useQueryClient();
   const userId = useUserId();
   const { data: dms, isPending, isError, isFetching, refetch } = useDms();
@@ -85,15 +89,18 @@ export function DmIndexPage() {
     return (
       <div className="dm-index">
         {drawer ? (
-          <nav aria-label={t("list.label")} className="dm-index-list">
+          <div className="dm-index-list">
             <div className="dm-index-list-heading">
               <h1>{t("sidebar.title")}</h1>
               {start}
             </div>
-            {dms.map((dm) => (
-              <DmRow key={dm.id} dm={dm} active={false} />
-            ))}
-          </nav>
+            <FriendNav />
+            <nav aria-label={t("list.label")} className="dm-index-rows">
+              {dms.map((dm) => (
+                <DmRow key={dm.id} dm={dm} active={false} />
+              ))}
+            </nav>
+          </div>
         ) : (
           <div className="dm-index-hint">
             <p>{t("index.pick")}</p>
@@ -103,11 +110,23 @@ export function DmIndexPage() {
       </div>
     );
 
+  // "Anfragen" is reached from here on a phone even without conversations.
   return (
     <div className="dm-index">
+      {drawer ? <FriendNav /> : null}
       <div className="dm-index-hint">
         <h1>{t("index.empty")}</h1>
-        {start}
+        <p>{t("index.emptyHint")}</p>
+        <div className="dm-index-actions">
+          {start}
+          <Link
+            to="/d/friends"
+            search={{ tab: "add" }}
+            className={buttonClass()}
+          >
+            {tf("add.open")}
+          </Link>
+        </div>
       </div>
     </div>
   );

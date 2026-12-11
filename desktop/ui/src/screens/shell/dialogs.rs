@@ -1303,17 +1303,29 @@ fn new_message(
         }
         people.sort_by_cached_key(|p| (!p.4, gelabber_client::store::collation_key(&p.1)));
         recent.extend(people);
-        let rows: Vec<(Uuid, String, Option<String>, String)> = recent
+        // id, name, avatar, detail, note.
+        type Shown = (Uuid, String, Option<String>, String, Option<String>);
+        let rows: Vec<Shown> = recent
             .into_iter()
             .map(|(id, name, avatar, servers, friend, dm)| {
-                let detail = if dm {
-                    dms::new_message_continue().to_owned()
+                let (detail, note) = if dm {
+                    (dms::new_message_continue().to_owned(), None)
                 } else if friend {
-                    gelabber_i18n::friends::new_message_friend().to_owned()
+                    (
+                        gelabber_i18n::friends::new_message_friend().to_owned(),
+                        None,
+                    )
                 } else {
-                    gelabber_i18n::friends::new_message_request(&servers.join(", "))
+                    // The rule on a line of its own: with the servers it
+                    // would not fit.
+                    (
+                        gelabber_i18n::friends::new_message_request(&servers.join(", ")),
+                        Some(gelabber_i18n::friends::new_message_request_rule(
+                            gelabber_client::REQUEST_MESSAGE_LIMIT,
+                        )),
+                    )
                 };
-                (id, name, avatar, detail)
+                (id, name, avatar, detail, note)
             })
             .collect();
         (rows, missing)
@@ -1336,9 +1348,10 @@ fn new_message(
     let shown: Vec<_> = scored.iter().map(|(_, i)| &people[*i]).collect();
     let rows: Vec<Row> = shown
         .iter()
-        .map(|(_, name, avatar, detail)| Row {
+        .map(|(_, name, avatar, detail, note)| Row {
             label: name.clone(),
             detail: Some(detail.clone()),
+            note: note.clone(),
             icon: RowIcon::Avatar {
                 name: name.clone(),
                 url: avatar.clone(),
@@ -1347,14 +1360,18 @@ fn new_message(
             badge: gelabber_client::Badge::default(),
         })
         .collect();
+    let nobody = missing.is_empty() && people.is_empty();
     let empty = if !missing.is_empty() {
         gelabber_i18n::common::loading().to_owned()
-    } else if people.is_empty() {
+    } else if nobody {
         dms::new_message_nobody().to_owned()
     } else {
         dms::new_message_not_found(picker.query.trim())
     };
+    // With nobody to write to, the ways to someone (GEL-261).
+    let discover = nobody && crate::screens::discover::enabled(&ctx, app) == Some(true);
     let mut picked = None;
+    let mut way = None;
     let busy = waiting.is_some();
     let output = Modal::new("new-message", dms::new_message()).show(
         &ctx,
@@ -1371,9 +1388,24 @@ fn new_message(
                 &empty,
                 busy,
             );
+            if nobody {
+                way = nobody_actions(ui, discover);
+            }
         },
         None,
     );
+    match way {
+        Some(Way::FriendCode) => {
+            super::friends::open_add(&ctx, app.nav);
+            return false;
+        }
+        Some(Way::Discover) => {
+            app.nav
+                .navigate(&crate::route::Route::Discover(Default::default()).path());
+            return false;
+        }
+        None => {}
+    }
     if let Some(i) = picked {
         let user = shown[i].0;
         match app
@@ -1391,6 +1423,36 @@ fn new_message(
         }
     }
     !output.close_requested
+}
+
+/// Where the new-message dialog sends someone who has nobody to write to.
+enum Way {
+    FriendCode,
+    Discover,
+}
+
+/// Under the picker's "Keine Personen." (outside its status line):
+/// "Freundescode eingeben", and "Server entdecken" while the directory is
+/// on; centred in a row 8 apart.
+fn nobody_actions(ui: &mut Ui, discover: bool) -> Option<Way> {
+    let mut buttons = vec![(Way::FriendCode, Button::new(dms::new_message_friend_code()))];
+    if discover {
+        buttons.push((Way::Discover, Button::new(dms::new_message_discover())));
+    }
+    let widths: Vec<f32> = buttons.iter().map(|(_, b)| b.natural_width(ui)).collect();
+    let row_w = widths.iter().sum::<f32>() + 8.0 * (widths.len() - 1) as f32;
+    let (row, _) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), egui::Sense::hover());
+    let mut left = row.center().x - row_w / 2.0;
+    let mut way = None;
+    for ((value, button), w) in buttons.into_iter().zip(widths) {
+        let at = Rect::from_min_size(pos2(left, row.top()), Vec2::new(w, 36.0));
+        if ui.put(at, button).clicked() {
+            way = Some(value);
+        }
+        left += w + 8.0;
+    }
+    way
 }
 
 /// `Select` (components/ui/Select.tsx): a `.ui-field` box with the chosen
@@ -1703,6 +1765,81 @@ mod tests {
         s.handed_out = false;
         s.made = false;
         assert_eq!(s.leave(), None);
+    }
+
+    /// The app on `/d` with "Neue Nachricht" open and nobody to write to,
+    /// the server directory on or off.
+    fn nobody_to_write_to(
+        api: &crate::app::testkit::FakeApi,
+    ) -> egui_kittest::Harness<'static, crate::Launcher> {
+        use crate::app::testkit::{launcher, wait_until_idle};
+
+        let mut h = launcher(api, "/d");
+        wait_until_idle(&mut h);
+        open_new_message(&h.ctx.clone());
+        wait_until_idle(&mut h);
+        h
+    }
+
+    fn directory(on: bool) -> crate::app::testkit::FakeApi {
+        use crate::app::testkit::{FakeApi, Reply};
+
+        FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/directory") => Some(Reply::json(
+                serde_json::json!({"enabled": on, "languages": []}),
+            )),
+            _ => None,
+        })
+    }
+
+    /// GEL-261: with nobody to write to, "Freundescode eingeben" closes the
+    /// dialog for the friends page on "Hinzufügen"; "Server entdecken"
+    /// only while the directory is on.
+    #[test]
+    fn with_nobody_to_write_to_the_dialog_offers_a_friend_code() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{wait_for_label, wait_for_path};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("new-message-nobody");
+        let api = directory(false);
+        let mut h = nobody_to_write_to(&api);
+        assert!(
+            h.query_by_role_and_label(Role::Status, dms::new_message_nobody())
+                .is_some()
+        );
+        assert!(h.query_by_label("Server entdecken").is_none());
+        click(&mut h, "Freundescode eingeben");
+        wait_for_path(&mut h, "/d/friends");
+        wait_for_label(&mut h, "Anfrage senden");
+        assert!(
+            h.query_by_role_and_label(Role::Heading, "Neue Nachricht")
+                .is_none(),
+            "closed"
+        );
+    }
+
+    #[test]
+    fn with_nobody_to_write_to_the_dialog_offers_the_directory() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{wait_for_path, wait_until_idle};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("new-message-discover");
+        let api = directory(true);
+        let mut h = nobody_to_write_to(&api);
+        click(&mut h, "Server entdecken");
+        wait_for_path(&mut h, "/discover");
+        wait_until_idle(&mut h);
+        assert!(
+            h.query_by_role_and_label(Role::Heading, "Neue Nachricht")
+                .is_none(),
+            "closed"
+        );
     }
 
     /// A link from before may be in someone's chat: replacing it on screen

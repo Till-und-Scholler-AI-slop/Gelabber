@@ -175,6 +175,49 @@ describe("channel list, as read out", () => {
   });
 });
 
+describe("empty channel list", () => {
+  const empty: ServerDetail = { ...server, categories: [], channels: [] };
+
+  async function renderEmpty(manageChannels: boolean) {
+    const noop = () => {};
+    const onCreateChannel = vi.fn();
+    const screen = await wrap(
+      <ChannelList
+        server={empty}
+        rows={sidebarRows(empty)}
+        activeChannelId={undefined}
+        voiceChannelId={null}
+        liveChannels={{}}
+        manageChannels={manageChannels}
+        onEditChannel={noop}
+        onCreateChannel={onCreateChannel}
+        onEditCategory={noop}
+        onOpenProfile={noop}
+        onChannelNotifications={noop}
+      />,
+    );
+    return { screen, onCreateChannel };
+  }
+
+  it("offers who may manage channels to create the first one", async () => {
+    const { screen, onCreateChannel } = await renderEmpty(true);
+    await expect
+      .element(screen.getByText("Noch keine Kanäle."))
+      .toBeInTheDocument();
+    await screen.getByRole("button", { name: "Kanal erstellen" }).click();
+    // Outside any category.
+    expect(onCreateChannel).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it("tells a member there is nothing for them, without the button", async () => {
+    const { screen } = await renderEmpty(false);
+    await expect
+      .element(screen.getByText("Für dich gibt es hier noch keine Kanäle."))
+      .toBeInTheDocument();
+    expect(screen.getByRole("button").query()).toBeNull();
+  });
+});
+
 function renderRow(
   overrides: Partial<Channel> = {},
   { live = [] as string[], manage = true } = {},

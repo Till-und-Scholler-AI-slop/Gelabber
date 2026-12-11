@@ -38,6 +38,13 @@ fn tab_id() -> Id {
     Id::unique("friends-tab")
 }
 
+/// "Freund hinzufügen", "Freundescode eingeben": the friends page with
+/// "Hinzufügen" open.
+pub fn open_add(ctx: &egui::Context, nav: &mut crate::app::Nav) {
+    ctx.data_mut(|d| d.insert_temp(tab_id(), Tab::Add));
+    nav.navigate(&crate::route::Route::Friends.path());
+}
+
 /// Reads `op` again once it is older than [`REFRESH`] on this page.
 fn refresh(ui: &Ui, key: &'static str, load: impl FnOnce()) {
     let id = Id::unique(("friends-loaded", key));
@@ -71,6 +78,8 @@ pub fn friends_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             controls::column(ui, width, |ui| {
                 let pending = list.as_ref().map_or(0, |l| l.incoming.len());
                 tabs(ui, &mut tab, pending);
+                // Before the page: its buttons may open another tab.
+                ui.data_mut(|d| d.insert_temp(tab_id(), tab));
                 ui.add_space(20.0);
                 match tab {
                     Tab::Add => {
@@ -100,7 +109,6 @@ pub fn friends_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             });
         });
     });
-    ui.data_mut(|d| d.insert_temp(tab_id(), tab));
 }
 
 /// "Alle · Ausstehend (n) · Hinzufügen" (`ChipGroup`).
@@ -194,6 +202,10 @@ fn pending_op(app: &AppCtx, key: &str) -> bool {
 fn friend_rows(ui: &mut Ui, app: &mut AppCtx, list: &FriendList, width: f32) {
     if list.friends.is_empty() {
         empty(ui, t::list_empty(), width);
+        ui.add_space(12.0);
+        if ui.add(Button::new(t::add_open())).clicked() {
+            open_add(ui.ctx(), app.nav);
+        }
         return;
     }
     let opening = pending_op(app, "dm");
@@ -584,3 +596,31 @@ pub fn outgoing_note(dm: &DirectMessage) -> Option<String> {
 
 /// The incoming-request bar's height.
 pub const BAR_HEIGHT: f32 = 76.0;
+
+#[cfg(test)]
+mod tests {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::app::testkit::{
+        FakeApi, Reply, click_role, launcher, wait_for_label, wait_until_idle,
+    };
+    use crate::platform::paths::testing::TempConfig;
+
+    /// GEL-261: under "Noch keine Freunde." the button opens "Hinzufügen".
+    #[test]
+    fn an_empty_friend_list_offers_to_add_a_friend() {
+        let _config = TempConfig::new("friends-empty");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/friends") => Some(Reply::json(serde_json::json!({
+                "friends": [], "incoming": [], "outgoing": []
+            }))),
+            _ => None,
+        });
+        let mut h = launcher(&api, "/d/friends");
+        wait_until_idle(&mut h);
+        assert!(h.query_by_label("Anfrage senden").is_none(), "on Alle");
+        click_role(&mut h, Role::Button, "Freund hinzufügen");
+        wait_for_label(&mut h, "Anfrage senden");
+    }
+}

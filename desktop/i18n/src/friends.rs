@@ -29,6 +29,7 @@ crate::strings! {
     action_decline = "Ablehnen" | "Decline";
     action_withdraw = "Zurückziehen" | "Withdraw";
     action_failed = "Das hat nicht geklappt." | "That didn’t work.";
+    add_open = "Freund hinzufügen" | "Add a friend";
     add_title = "Freund hinzufügen" | "Add a friend";
     add_hint = "Gib den Freundescode einer Person ein, etwa K7QX-M2PD. Sie sieht deine Anfrage unter „Freunde“."
         | "Enter someone’s friend code, like K7QX-M2PD. They see your request under “Friends”.";
@@ -133,5 +134,14 @@ pub fn new_message_request(servers: &str) -> String {
     match get() {
         Locale::De => format!("Nachrichtenanfrage · {servers}"),
         Locale::En => format!("Message request · {servers}"),
+    }
+}
+
+/// "Bis zur Annahme {count} Nachrichten, nur Text ohne Links": the line
+/// under a message request in the new-message dialog (GEL-261).
+pub fn new_message_request_rule(count: i64) -> String {
+    match get() {
+        Locale::De => format!("Bis zur Annahme {count} Nachrichten, nur Text ohne Links"),
+        Locale::En => format!("{count} messages until they accept, text only without links"),
     }
 }

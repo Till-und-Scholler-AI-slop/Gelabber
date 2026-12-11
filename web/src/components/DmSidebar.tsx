@@ -73,7 +73,7 @@ export function DmSidebar({
       </header>
       <FriendNav />
       {dms.length === 0 ? (
-        <div className="sidebar-empty dm-sidebar-empty">
+        <div className="sidebar-empty sidebar-empty-action">
           <p>{t("sidebar.empty")}</p>
           <Button size="sm" icon={<PlusIcon size={16} />} onClick={startNew}>
             {t("newMessage")}
@@ -97,7 +97,7 @@ export function DmSidebar({
 }
 
 /** "Freunde" and "Anfragen" above the conversations (#563), with counts. */
-function FriendNav() {
+export function FriendNav() {
   const t = useT(friendsCatalog);
   const { data: list } = useFriends();
   const { data: requests } = useDmRequests();

@@ -3,7 +3,7 @@
 // (#563). Opens the conversation, new or existing.
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { stampHolds, takeStamp, useUserId } from "../auth/scope.ts";
@@ -12,13 +12,16 @@ import {
   filterCandidates,
   type DmCandidate,
 } from "../dms/people.ts";
+import { useDirectoryStatus } from "../discover/queries.ts";
 import { findCachedDm, useDms, useOpenDm } from "../dms/queries.ts";
+import { REQUEST_MESSAGE_LIMIT } from "../dms/types.ts";
 import { useFriends } from "../friends/queries.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { useServerDetails, useServers } from "../servers/queries.ts";
 import { Avatar } from "./Avatar.tsx";
 import { Modal } from "./Modal.tsx";
 import { Picker } from "./Picker.tsx";
+import { buttonClass } from "./ui/buttonClass.ts";
 import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -51,6 +54,7 @@ function NewMessageBody({ onClose }: { onClose: () => void }) {
   const details = useServerDetails((servers ?? []).map((server) => server.id));
   const { data: dms } = useDms();
   const openDm = useOpenDm();
+  const { data: directory } = useDirectoryStatus();
   // A pick still on its way when the dialog closed must not navigate.
   const request = useRef(0);
   useEffect(
@@ -85,31 +89,60 @@ function NewMessageBody({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Picker
-      label={t("newMessage.person")}
-      placeholder={t("newMessage.placeholder")}
-      query={query}
-      onQuery={setQuery}
-      busy={openDm.isPending}
-      options={filterCandidates(people, query).map((person) => ({
-        id: person.id,
-        value: person,
-        label: person.name,
-        detail: person.dmId
-          ? t("newMessage.continue")
-          : person.friend
-            ? tf("newMessage.friend")
-            : tf("newMessage.request", { servers: person.servers.join(", ") }),
-        icon: <Avatar name={person.name} url={person.avatar_url} decorative />,
-      }))}
-      onPick={(option) => write(option.value)}
-      empty={
-        loading
-          ? tc("loading")
-          : people.length === 0
-            ? t("newMessage.nobody")
-            : t("newMessage.notFound", { query: query.trim() })
-      }
-    />
+    <>
+      <Picker
+        label={t("newMessage.person")}
+        placeholder={t("newMessage.placeholder")}
+        query={query}
+        onQuery={setQuery}
+        busy={openDm.isPending}
+        options={filterCandidates(people, query).map((person) => ({
+          id: person.id,
+          value: person,
+          label: person.name,
+          detail: person.dmId
+            ? t("newMessage.continue")
+            : person.friend
+              ? tf("newMessage.friend")
+              : tf("newMessage.request", {
+                  servers: person.servers.join(", "),
+                }),
+          // On a line of its own: with the servers it would not fit.
+          note:
+            person.dmId || person.friend
+              ? null
+              : tf("newMessage.requestRule", { count: REQUEST_MESSAGE_LIMIT }),
+          icon: (
+            <Avatar name={person.name} url={person.avatar_url} decorative />
+          ),
+        }))}
+        onPick={(option) => write(option.value)}
+        empty={
+          loading
+            ? tc("loading")
+            : people.length === 0
+              ? t("newMessage.nobody")
+              : t("newMessage.notFound", { query: query.trim() })
+        }
+      />
+      {/* Outside the picker's live region: read out is only the text. */}
+      {!loading && people.length === 0 ? (
+        <div className="shell-picker-actions">
+          <Link
+            to="/d/friends"
+            search={{ tab: "add" }}
+            onClick={onClose}
+            className={buttonClass()}
+          >
+            {t("newMessage.friendCode")}
+          </Link>
+          {directory?.enabled ? (
+            <Link to="/discover" onClick={onClose} className={buttonClass()}>
+              {t("newMessage.discover")}
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
+    </>
   );
 }
