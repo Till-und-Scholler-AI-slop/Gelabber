@@ -2802,6 +2802,7 @@ mod tests {
                 bus: None,
                 portal: false,
                 native: false,
+                osascript: String::new(),
                 zenity: String::new(),
                 kdialog: String::new(),
                 downloads: Some(dir.clone()),

@@ -79,6 +79,8 @@ pub struct Choosers {
     pub native: bool,
     /// Programs by name; empty for none. Not on Windows, where a bare name
     /// would run whatever `zenity.exe` the PATH or the folder holds.
+    /// `osascript` runs `choose file`, for opening only.
+    pub osascript: String,
     pub zenity: String,
     pub kdialog: String,
     /// Where a save goes without a dialog; the user's Downloads when `None`.
@@ -87,13 +89,17 @@ pub struct Choosers {
 
 impl Default for Choosers {
     fn default() -> Self {
-        let program = |name: &str| if cfg!(windows) { "" } else { name }.to_owned();
+        // `choose file` on macOS, zenity and kdialog on the other Unixes.
+        let mac = cfg!(target_os = "macos");
+        let unix = cfg!(unix) && !mac;
+        let program = |name: &str, here: bool| if here { name } else { "" }.to_owned();
         Self {
             bus: None,
             portal: cfg!(target_os = "linux"),
             native: cfg!(windows),
-            zenity: program("zenity"),
-            kdialog: program("kdialog"),
+            osascript: program("osascript", mac),
+            zenity: program("zenity", unix),
+            kdialog: program("kdialog", unix),
             downloads: None,
         }
     }
@@ -161,10 +167,8 @@ pub fn choose(choosers: &Choosers, request: &Request) -> Choice {
 fn programs(choosers: &Choosers, request: &Request) -> Vec<(String, Vec<String>)> {
     let title = request.title.clone();
     let many = request.mode == Mode::OpenMany;
-    if cfg!(target_os = "macos") {
-        if matches!(request.mode, Mode::Save { .. }) {
-            return Vec::new();
-        }
+    let mut programs = Vec::new();
+    if !matches!(request.mode, Mode::Save { .. }) {
         let choose = if many {
             "set f to choose file with multiple selections allowed" // i18n-ok
         } else {
@@ -181,7 +185,7 @@ fn programs(choosers: &Choosers, request: &Request) -> Vec<(String, Vec<String>)
         let args = script
             .iter()
             .flat_map(|l| ["-e".to_owned(), (*l).to_owned()]);
-        return vec![("osascript".into(), args.collect())];
+        programs.push((choosers.osascript.clone(), args.collect()));
     }
     let (zenity, kdialog) = match &request.mode {
         Mode::Save { name } => {
@@ -229,10 +233,9 @@ fn programs(choosers: &Choosers, request: &Request) -> Vec<(String, Vec<String>)
             (zenity, kdialog)
         }
     };
-    vec![
-        (choosers.zenity.clone(), zenity),
-        (choosers.kdialog.clone(), kdialog),
-    ]
+    programs.push((choosers.zenity.clone(), zenity));
+    programs.push((choosers.kdialog.clone(), kdialog));
+    programs
 }
 
 /// `org.freedesktop.portal.FileChooser` OpenFile or SaveFile; `None` when
@@ -762,6 +765,7 @@ mod tests {
             bus: None,
             portal: false,
             native: false,
+            osascript: "gelabber-test-no-osascript".into(),
             zenity: "gelabber-test-no-zenity".into(),
             kdialog: "gelabber-test-no-kdialog".into(),
             downloads: None,
@@ -795,10 +799,11 @@ mod tests {
             ..nothing()
         };
         assert_eq!(choose(&cancelled, &image(Mode::Open)), Choice::Cancelled);
-        // One that failed otherwise (here ls on zenity's options, exit 2):
-        // the next chooser, and at the end the window.
+        // One that failed otherwise (here grep on zenity's options, exit 2
+        // with GNU and BSD grep alike; BSD ls exits 1): the next chooser,
+        // and at the end the window.
         let broken = Choosers {
-            zenity: "ls".into(),
+            zenity: "grep".into(),
             ..nothing()
         };
         assert_eq!(choose(&broken, &image(Mode::Open)), Choice::InApp);

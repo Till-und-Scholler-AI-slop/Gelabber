@@ -769,14 +769,16 @@ fn a_new_message_shows_over_the_stage_and_opens_the_chat() {
             .query_by_label_contains("Chat in Wohnzimmer")
             .is_none()
     );
-    // The message counts on the button and on the channel's row.
-    wait_for(&mut harness, "the unread chat", |h| {
-        button_unread(h).as_deref() == Some("Ungelesene Nachrichten")
-    });
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Link, "Wohnzimmer, Ungelesene Nachrichten")
-            .is_some()
+    // The message counts on the button and on the channel's row. The rail
+    // is drawn before the stage, so the row may show it one frame later.
+    wait_for(
+        &mut harness,
+        "the unread chat on the button and the row",
+        |h| {
+            button_unread(h).as_deref() == Some("Ungelesene Nachrichten")
+                && h.query_by_role_and_label(Role::Link, "Wohnzimmer, Ungelesene Nachrichten")
+                    .is_some()
+        },
     );
 
     // Opened by the stage's button, the chat takes the preview with it:

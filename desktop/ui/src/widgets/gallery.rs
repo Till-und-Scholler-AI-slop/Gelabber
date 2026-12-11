@@ -167,6 +167,10 @@ fn shot(results: &mut SnapshotResults, definition: &Definition, kind: Kind, focu
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS lacks the Linux system monospace font the terminal theme's pictures were drawn with"
+)]
 fn every_field_state_in_four_themes() {
     let mut results = SnapshotResults::new();
     for definition in themes() {
