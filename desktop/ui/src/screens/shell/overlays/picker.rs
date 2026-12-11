@@ -33,6 +33,8 @@ pub enum RowIcon {
 pub struct Row {
     pub label: String,
     pub detail: Option<String>,
+    /// A third line: what picking it means (a message request's rule).
+    pub note: Option<String>,
     pub icon: RowIcon,
     /// The unread mark after the name: a count pill or a dot.
     pub badge: gelabber_client::Badge,
@@ -47,6 +49,16 @@ pub struct PickerState {
 /// `.shell-picker-list`: `min(360px, 55vh)`.
 const LIST_MAX: f32 = 360.0;
 const ROW_MIN: f32 = 44.0;
+/// A row with a third line: 4 + 20 + 16 + 16 + 4.
+const ROW_NOTE: f32 = 60.0;
+
+fn row_height(row: &Row) -> f32 {
+    if row.note.is_some() {
+        ROW_NOTE
+    } else {
+        ROW_MIN
+    }
+}
 
 /// Draws the field and the list (or `empty`); returns the row picked.
 #[allow(clippy::too_many_arguments)]
@@ -124,7 +136,7 @@ pub fn show(
     // The list bleeds 8px into the dialog's padding on both sides.
     let outer = ui.available_rect_before_wrap();
     let width = outer.width() + 16.0;
-    let total = rows.len() as f32 * ROW_MIN;
+    let total: f32 = rows.iter().map(row_height).sum();
     let height = total.min(LIST_MAX);
     let (list, _) = ui.allocate_exact_size(Vec2::new(outer.width(), height), Sense::hover());
     let list = Rect::from_min_size(
@@ -142,7 +154,7 @@ pub fn show(
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, row) in rows.iter().enumerate() {
                 let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(width, ROW_MIN), Sense::click());
+                    ui.allocate_exact_size(Vec2::new(width, row_height(row)), Sense::click());
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::Role::ListBoxOption,
@@ -284,11 +296,17 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
         .detail
         .as_deref()
         .map(|d| line(ui, d, text::META, c.muted, width));
-    let h = label.height() + detail.as_ref().map_or(0.0, Block::height);
-    let top = rect.center().y - h / 2.0;
-    label.paint(painter, pos2(left, top));
-    if let Some(d) = detail {
-        d.paint(painter, pos2(left, top + label.height()));
+    let note = row
+        .note
+        .as_deref()
+        .map(|n| line(ui, n, text::META, c.muted, width));
+    let h = label.height()
+        + detail.as_ref().map_or(0.0, Block::height)
+        + note.as_ref().map_or(0.0, Block::height);
+    let mut top = rect.center().y - h / 2.0;
+    for block in std::iter::once(label).chain(detail).chain(note) {
+        block.paint(painter, pos2(left, top));
+        top += block.height();
     }
 }
 
@@ -357,6 +375,7 @@ mod tests {
             .map(|i| Row {
                 label: format!("#kanal-{i}"),
                 detail: None,
+                note: None,
                 icon: RowIcon::Glyph(Icon::Hash),
                 badge: gelabber_client::Badge::default(),
             })
@@ -391,6 +410,70 @@ mod tests {
             });
         harness.run_steps(2);
         harness
+    }
+
+    /// The texts painted for a message request in the "Neue Nachricht"
+    /// dialog's width, with any line cut short by "…" (GEL-261).
+    fn cut_request_lines() -> Vec<String> {
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").expect("client");
+        let images = Images::new(client);
+        let mut state = PickerState::default();
+        let rows = vec![Row {
+            label: "Lena".to_owned(),
+            detail: Some(gelabber_i18n::friends::new_message_request("Spieleabend")),
+            note: Some(gelabber_i18n::friends::new_message_request_rule(
+                gelabber_client::REQUEST_MESSAGE_LIMIT,
+            )),
+            icon: RowIcon::Glyph(Icon::Hash),
+            badge: gelabber_client::Badge::default(),
+        }];
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 700.0))
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), Theme::dark());
+                let ctx = ui.ctx().clone();
+                let _ = crate::widgets::Modal::new("t", "Neue Nachricht").show(
+                    &ctx,
+                    |ui| {
+                        show(
+                            ui, &images, "picker", &mut state, "Person", "Name", &rows, "", false,
+                        )
+                    },
+                    None,
+                );
+            });
+        harness.run_steps(3);
+        let output = harness.output();
+        let texts: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(t) => Some(t.galley.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|g| g.text().contains("Spieleabend")),
+            "the request row is painted"
+        );
+        texts
+            .iter()
+            .filter(|g| g.elided)
+            .map(|g| g.text().to_owned())
+            .collect()
+    }
+
+    /// A request's servers and its rule each keep a whole line in the
+    /// dialog: neither ends in "…" (GEL-261 review).
+    #[test]
+    fn a_message_request_reads_in_full() {
+        {
+            let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+            assert_eq!(cut_request_lines(), Vec::<String>::new());
+        }
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(cut_request_lines(), Vec::<String>::new());
     }
 
     /// The count is read out as the web picker's `role="status"` does, in

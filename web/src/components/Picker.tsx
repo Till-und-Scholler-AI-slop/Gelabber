@@ -12,6 +12,8 @@ export type PickerOption<T> = {
   label: string;
   /** A second, quieter line: where it is. */
   detail?: string | null;
+  /** A third line: what picking it means. */
+  note?: string | null;
   icon: ReactNode;
   /** Badges after the name. */
   trailing?: ReactNode;
@@ -124,6 +126,9 @@ export function Picker<T>({
                 <span className="shell-picker-label">{option.label}</span>
                 {option.detail ? (
                   <span className="shell-picker-detail">{option.detail}</span>
+                ) : null}
+                {option.note ? (
+                  <span className="shell-picker-detail">{option.note}</span>
                 ) : null}
               </span>
               {option.trailing}

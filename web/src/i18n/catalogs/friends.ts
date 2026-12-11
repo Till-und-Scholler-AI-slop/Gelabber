@@ -73,8 +73,9 @@ export const friends = defineCatalog(
     },
     "bar.outgoingFull":
       "Nachrichtenanfrage: Warte, bis {name} annimmt. Mehr Nachrichten gehen erst danach.",
-    "newMessage.request":
-      "Nachrichtenanfrage · bis zur Annahme {count} Nachrichten, nur Text ohne Links · {servers}",
+    "newMessage.request": "Nachrichtenanfrage · {servers}",
+    "newMessage.requestRule":
+      "Bis zur Annahme {count} Nachrichten, nur Text ohne Links",
     "newMessage.friend": "Freund",
   },
   {
@@ -143,8 +144,9 @@ export const friends = defineCatalog(
     },
     "bar.outgoingFull":
       "Message request: wait until {name} accepts. More messages can go after that.",
-    "newMessage.request":
-      "Message request · {count} messages until they accept, text only without links · {servers}",
+    "newMessage.request": "Message request · {servers}",
+    "newMessage.requestRule":
+      "{count} messages until they accept, text only without links",
     "newMessage.friend": "Friend",
   },
 );

@@ -129,15 +129,19 @@ pub fn bar_outgoing_full(name: &str) -> String {
     }
 }
 
-/// "Nachrichtenanfrage · bis zur Annahme {count} Nachrichten, nur Text
-/// ohne Links · {servers}" in the new-message dialog.
-pub fn new_message_request(count: i64, servers: &str) -> String {
+/// "Nachrichtenanfrage · {servers}" in the new-message dialog.
+pub fn new_message_request(servers: &str) -> String {
     match get() {
-        Locale::De => format!(
-            "Nachrichtenanfrage · bis zur Annahme {count} Nachrichten, nur Text ohne Links · {servers}"
-        ),
-        Locale::En => format!(
-            "Message request · {count} messages until they accept, text only without links · {servers}"
-        ),
+        Locale::De => format!("Nachrichtenanfrage · {servers}"),
+        Locale::En => format!("Message request · {servers}"),
+    }
+}
+
+/// "Bis zur Annahme {count} Nachrichten, nur Text ohne Links": the line
+/// under a message request in the new-message dialog (GEL-261).
+pub fn new_message_request_rule(count: i64) -> String {
+    match get() {
+        Locale::De => format!("Bis zur Annahme {count} Nachrichten, nur Text ohne Links"),
+        Locale::En => format!("{count} messages until they accept, text only without links"),
     }
 }

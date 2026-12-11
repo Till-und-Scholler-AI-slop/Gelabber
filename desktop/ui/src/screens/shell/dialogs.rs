@@ -1303,20 +1303,29 @@ fn new_message(
         }
         people.sort_by_cached_key(|p| (!p.4, gelabber_client::store::collation_key(&p.1)));
         recent.extend(people);
-        let rows: Vec<(Uuid, String, Option<String>, String)> = recent
+        // id, name, avatar, detail, note.
+        type Shown = (Uuid, String, Option<String>, String, Option<String>);
+        let rows: Vec<Shown> = recent
             .into_iter()
             .map(|(id, name, avatar, servers, friend, dm)| {
-                let detail = if dm {
-                    dms::new_message_continue().to_owned()
+                let (detail, note) = if dm {
+                    (dms::new_message_continue().to_owned(), None)
                 } else if friend {
-                    gelabber_i18n::friends::new_message_friend().to_owned()
+                    (
+                        gelabber_i18n::friends::new_message_friend().to_owned(),
+                        None,
+                    )
                 } else {
-                    gelabber_i18n::friends::new_message_request(
-                        gelabber_client::REQUEST_MESSAGE_LIMIT,
-                        &servers.join(", "),
+                    // The rule on a line of its own: with the servers it
+                    // would not fit.
+                    (
+                        gelabber_i18n::friends::new_message_request(&servers.join(", ")),
+                        Some(gelabber_i18n::friends::new_message_request_rule(
+                            gelabber_client::REQUEST_MESSAGE_LIMIT,
+                        )),
                     )
                 };
-                (id, name, avatar, detail)
+                (id, name, avatar, detail, note)
             })
             .collect();
         (rows, missing)
@@ -1339,9 +1348,10 @@ fn new_message(
     let shown: Vec<_> = scored.iter().map(|(_, i)| &people[*i]).collect();
     let rows: Vec<Row> = shown
         .iter()
-        .map(|(_, name, avatar, detail)| Row {
+        .map(|(_, name, avatar, detail, note)| Row {
             label: name.clone(),
             detail: Some(detail.clone()),
+            note: note.clone(),
             icon: RowIcon::Avatar {
                 name: name.clone(),
                 url: avatar.clone(),

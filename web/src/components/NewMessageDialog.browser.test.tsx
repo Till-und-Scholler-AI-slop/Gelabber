@@ -137,16 +137,24 @@ describe("new message to a server member", () => {
   it("says how many messages a request carries until it is accepted", async () => {
     fixture.members = [{ user_id: "p1", name: "Lena", avatar_url: null }];
     await openDialog();
+    const option = page.getByRole("option", { name: /Lena/ });
     await expect
       .element(
-        page
-          .getByRole("option", { name: /Lena/ })
-          .getByText(
-            "Nachrichtenanfrage · bis zur Annahme 3 Nachrichten, nur Text ohne Links · Spieleabend",
-            { exact: true },
-          ),
+        option.getByText("Nachrichtenanfrage · Spieleabend", { exact: true }),
       )
       .toBeVisible();
+    const rule = option.getByText(
+      "Bis zur Annahme 3 Nachrichten, nur Text ohne Links",
+      { exact: true },
+    );
+    await expect.element(rule).toBeVisible();
+    // Each line fits the dialog: none ends in "…" (GEL-261 review).
+    for (const line of option
+      .element()
+      .querySelectorAll(".shell-picker-detail"))
+      expect(line.scrollWidth, line.textContent ?? "").toBeLessThanOrEqual(
+        line.clientWidth,
+      );
     // Someone to write to: no next steps for an empty list.
     expect(
       page.getByRole("link", { name: "Freundescode eingeben" }).query(),

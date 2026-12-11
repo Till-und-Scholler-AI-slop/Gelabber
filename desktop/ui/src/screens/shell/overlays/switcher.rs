@@ -159,6 +159,7 @@ fn row_of(e: &Entry, theme: &Theme) -> Row {
             e.label.clone()
         },
         detail: Some(e.detail.clone()),
+        note: None,
         icon: match (e.kind, e.target) {
             (Kind::Dm, _) => RowIcon::Avatar {
                 name: e.label.clone(),

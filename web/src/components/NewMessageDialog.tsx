@@ -105,9 +105,13 @@ function NewMessageBody({ onClose }: { onClose: () => void }) {
             : person.friend
               ? tf("newMessage.friend")
               : tf("newMessage.request", {
-                  count: REQUEST_MESSAGE_LIMIT,
                   servers: person.servers.join(", "),
                 }),
+          // On a line of its own: with the servers it would not fit.
+          note:
+            person.dmId || person.friend
+              ? null
+              : tf("newMessage.requestRule", { count: REQUEST_MESSAGE_LIMIT }),
           icon: (
             <Avatar name={person.name} url={person.avatar_url} decorative />
           ),
