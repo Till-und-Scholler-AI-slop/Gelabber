@@ -165,12 +165,12 @@ fn launch(url: &str, failed: impl FnOnce(String) + Send + 'static) -> Result<(),
 /// mail program has it, or fail at once when there is none. Some `xdg-open`
 /// setups run the browser in their place; its exit, maybe hours later, says
 /// nothing about the link.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
 const HAND_OVER: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Waits for the opener off the UI thread, so that each click leaves no
 /// zombie behind, and tells `failed` when it fails `within` its start.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
 fn watch(
     mut child: std::process::Child,
     url: String,
