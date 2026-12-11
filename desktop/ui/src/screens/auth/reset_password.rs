@@ -46,8 +46,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 if providers_removed > 0 {
                     app.toasts.notify_action(
                         format!("{} {}", auth::reset_done(), auth::reset_providers_removed()),
-                        gelabber_i18n::settings::area_konto_label(),
-                        "/settings/konto",
+                        gelabber_i18n::settings::area_security_label(),
+                        "/settings/security",
                     );
                 } else {
                     app.toasts.notify(auth::reset_done());

@@ -1592,14 +1592,14 @@ fn a_provider_refusal_fills_in_the_providers_address() {
         }
         _ => google(method, at),
     });
-    let mut harness = launcher(&api, "/register?redirect=%2Fsettings%2Fprofil");
+    let mut harness = launcher(&api, "/register?redirect=%2Fsettings%2Fprofile");
     browser(&harness, true);
     wait_for_label(&mut harness, "Über Google registrieren");
     click(&mut harness, "Über Google registrieren");
     wait_for_label(&mut harness, "Bestätigungsmail senden");
     assert_eq!(
         href(&mut harness),
-        "/login?oidc_error=account_unverified&email=neu%2Bgoogle%40example.test&redirect=/settings/profil"
+        "/login?oidc_error=account_unverified&email=neu%2Bgoogle%40example.test&redirect=/settings/profile"
     );
     assert_eq!(
         input(&harness, "E-Mail-Adresse")
@@ -1672,7 +1672,7 @@ fn a_reset_that_removed_a_provider_sign_in_says_so() {
     wait_for(&mut harness, "Einstellungen › Sicherheit", |h| {
         h.query_by_label("Passwort geändert. Andere Geräte sind abgemeldet. Die Anmeldung über einen Anbieter wurde entfernt. Du kannst sie unter Einstellungen › Sicherheit neu verbinden.").is_none()
     });
-    assert_eq!(href(&mut harness), "/settings/konto");
+    assert_eq!(href(&mut harness), "/settings/security");
 
     let api = reset_api(0);
     let mut harness = launcher(&api, &format!("/reset-password{LINK}"));
