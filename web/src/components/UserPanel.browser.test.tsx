@@ -24,9 +24,15 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: undefined }),
 }));
+// The server refuses every mode change.
+vi.mock("../presence/mode.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../presence/mode.ts")>()),
+  setPresenceMode: () => Promise.reject(new Error("Server nicht erreichbar.")),
+}));
 
 import { useSession } from "../auth/store.ts";
 import { closeAccountMenu } from "./accountMenu.ts";
+import { clearToasts, useToasts } from "./toasts.ts";
 import { UserPanel } from "./UserPanel.tsx";
 
 // The sidebar while it loads and once it has loaded, each with a panel of
@@ -71,7 +77,10 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => closeAccountMenu());
+afterEach(() => {
+  closeAccountMenu();
+  clearToasts();
+});
 
 // GEL-528: after a reload the placeholder's panel shows first; the
 // sidebar's own takes its place once the server has loaded.
@@ -95,5 +104,28 @@ describe("the account menu", () => {
     await screen.rerender(<Sidebar loaded={true} />);
     await expect.element(profile()).toHaveAttribute("aria-expanded", "false");
     await expect.element(signOut()).not.toBeInTheDocument();
+  });
+});
+
+// GEL-250: the modes are "Anwesenheit", the free text is the status.
+describe("the presence modes", () => {
+  it("stand under a visible heading that names their group", async () => {
+    await render(<Sidebar loaded={true} />);
+    await profile().click();
+    await expect
+      .element(page.getByText("Anwesenheit", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("group", { name: "Anwesenheit" }))
+      .toBeVisible();
+  });
+
+  it("say so when the server refuses a change", async () => {
+    await render(<Sidebar loaded={true} />);
+    await profile().click();
+    await page.getByRole("menuitemradio", { name: "Automatisch" }).click();
+    await expect
+      .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
+      .toEqual(["Anwesenheit nicht geändert. Server nicht erreichbar."]);
   });
 });

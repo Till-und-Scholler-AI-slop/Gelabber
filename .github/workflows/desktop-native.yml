@@ -641,13 +641,15 @@ jobs:
 
       # Written once per key by the first push run without it, never refreshed:
       # it must hold the release dependencies and the tests' mediasoup worker.
-      # Raise `key` to start over. MESON_ARGS is in the key because the worker's
-      # build script does not tell cargo it reads it. Pull requests only read.
+      # Raise the number in `shared-key` to start over. MESON_ARGS is in the
+      # key because the worker's build script does not tell cargo it reads it.
+      # Pull requests only read. app-tests-windows reads it under the same key,
+      # the one `key: "1"` and this job's id made before (GEL-558).
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop -> ../../../t
-          key: "1"
+          shared-key: 1-core-windows
           env-vars: MESON_ARGS
           save-if: ${{ github.event_name == 'push' }}
 
@@ -890,37 +892,14 @@ jobs:
           cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --test mediasoup_loopback --test screen_capture -- --nocapture --test-threads=1
           exit 0
 
-      - name: Install cargo-nextest
-        if: ${{ !cancelled() && inputs.release_tag == '' && steps.toolchain.outcome == 'success' }}
-        shell: bash
-        run: .github/workflows/scripts/install-nextest.sh
-
-      # The UI's platform tests (tray, toasts, push-to-talk hook, paths) on the
-      # system they are written for; no GPU, no core. Without `media`, the call
-      # crate's test of a call without the core compiles here, and nowhere else.
-      # Profile ci ends a hung test and retries a failed one (GEL-497).
-      - name: Platform tests of the app
-        if: ${{ !cancelled() && inputs.release_tag == '' && steps.toolchain.outcome == 'success' }}
+      # app-tests-windows only reads this job's cache, so the pushes that
+      # write it build what those tests need: their dev-dependencies and the
+      # dependencies without `media` are compiled by nothing else here, and a
+      # new lock file would leave them out of the cache (GEL-558).
+      - name: Platform tests of the app (build, for the cache)
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.toolchain.outcome == 'success' }}
         timeout-minutes: 30
-        run: |
-          cargo nextest run --profile ci --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-fail-fast --test-threads 1 platform:: tests::without_the_core_a_call_says_why
-
-      - name: Flaky tests
-        if: ${{ !cancelled() && inputs.release_tag == '' }}
-        env:
-          JOB_LABEL: Native core and app (Windows x64)
-          # A panic message's non-ASCII would not fit Windows' cp1252 stdout.
-          PYTHONUTF8: "1"
-        run: python .github/workflows/scripts/flaky_tests.py summary desktop/target/nextest/ci/junit.xml
-
-      - name: Upload the test report
-        if: ${{ !cancelled() && inputs.release_tag == '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: junit-desktop-windows
-          path: desktop/target/nextest/ci/junit.xml
-          if-no-files-found: ignore
-          retention-days: 7
+        run: cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-run
 
       # The core alone: with the app, features unify and the worker rebuilds.
       # The empty core directory keeps the build scripts from compiling the C++ again.
@@ -932,6 +911,86 @@ jobs:
           $env:GELABBER_MEDIA_LIB_DIR = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'no-core')).FullName
           cargo clippy --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --all-targets -- -D warnings
           cargo clippy --release --locked --manifest-path desktop/Cargo.toml -p gelabber -p gelabber-ui -p gelabber-call -p gelabber-client -p gelabber-i18n --all-targets -- -D warnings
+
+  # The app's platform tests (tray, toasts, push-to-talk hook, paths) on the
+  # system they are written for, beside core-windows: they need neither
+  # libwebrtc nor the core, and took that job 220 s (GEL-558).
+  app-tests-windows:
+    name: Platform tests of the app (Windows x64)
+    if: inputs.prebuilt_run == '' && inputs.release_tag == ''
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # core-windows' build settings (static C runtime): the same build, and
+      # the same Rust cache key.
+      - name: Build settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          tr -d '\r' < desktop/native/windows-build.env | grep -Ev '^(#|$)' | tee -a "$GITHUB_ENV"
+
+      # flaky_tests.py reads TOML (Python 3.11 and later); 3.12 as in core-windows.
+      - name: Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Rust toolchain
+        shell: bash
+        run: .github/workflows/scripts/rust-toolchain.sh
+
+      # As in core-windows: MSVC stops at 260 characters.
+      - name: Target directory
+        run: |
+          $target = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE '..\..\t'))
+          Add-Content $env:GITHUB_ENV "CARGO_TARGET_DIR=$target"
+          "target directory: $target"
+
+      # core-windows' cache, read only: same inputs, same hashed environment.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop -> ../../../t
+          shared-key: 1-core-windows
+          env-vars: MESON_ARGS
+          save-if: false
+
+      - name: Install cargo-nextest
+        shell: bash
+        run: .github/workflows/scripts/install-nextest.sh
+
+      # No GPU, no core. Without `media`, the call crate's test of a call
+      # without the core compiles here, and nowhere else. Profile ci ends a
+      # hung test and retries a failed one (GEL-497).
+      - name: Platform tests of the app
+        timeout-minutes: 30
+        run: |
+          cargo nextest run --profile ci --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-fail-fast --test-threads 1 platform:: tests::without_the_core_a_call_says_why
+
+      - name: Flaky tests
+        if: ${{ !cancelled() }}
+        env:
+          JOB_LABEL: Platform tests of the app (Windows x64)
+          # A panic message's non-ASCII would not fit Windows' cp1252 stdout.
+          PYTHONUTF8: "1"
+        run: python .github/workflows/scripts/flaky_tests.py summary desktop/target/nextest/ci/junit.xml
+
+      - name: Upload the test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-desktop-windows
+          path: desktop/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
   # A release whose pull request packaged its apps (candidate, GEL-358): the
   # installer gets the release key's signature here, and nothing built runs.

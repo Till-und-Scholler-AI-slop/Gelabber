@@ -145,7 +145,7 @@ impl Dialog {
         true
     }
 
-    /// `FormField` "Neuer Eigentümer" over the member `Select`; the field's
+    /// `FormField` "Neuer Inhaber" over the member `Select`; the field's
     /// error under it. True when another member was picked.
     fn member_field(&self, ui: &mut Ui, options: &[(String, String)], value: &mut String) -> bool {
         let theme = Theme::of(ui.ctx());
@@ -265,12 +265,12 @@ mod tests {
         let api = api("owner", others, Arc::clone(&sent));
         let mut harness = launcher(&api, &route());
         wait_for_label(&mut harness, "Übergeben…");
-        harness.get_by_label("Ein anderes Mitglied wird Eigentümer. Du bleibst Mitglied.");
+        harness.get_by_label("Ein anderes Mitglied wird Inhaber. Du bleibst Mitglied.");
         // Down the page first, as the scene does: a row out of view takes
         // no click.
         click_role(&mut harness, Role::Link, "Gefahrenzone");
         click_role(&mut harness, Role::Button, "Übergeben…");
-        wait_for_label(&mut harness, "Neuer Eigentümer");
+        wait_for_label(&mut harness, "Neuer Inhaber");
         click_role(&mut harness, Role::Button, "Übergeben");
         wait_for_label(&mut harness, "„Wohnzimmer“ an Jonas übergeben?");
         harness.get_by_label("Du kannst das nicht selbst rückgängig machen.");
@@ -281,7 +281,7 @@ mod tests {
         let body: Value = serde_json::from_str(&sent.lock()[0]).expect("json body");
         assert_eq!(body, json!({ "user_id": JONAS }));
         wait_for(&mut harness, "the dialog to close", |h| {
-            h.query_by_label("Neuer Eigentümer").is_none()
+            h.query_by_label("Neuer Inhaber").is_none()
         });
     }
 
@@ -296,8 +296,8 @@ mod tests {
         wait_for_label(&mut harness, "Übergeben…");
         click_role(&mut harness, Role::Link, "Gefahrenzone");
         click_role(&mut harness, Role::Button, "Übergeben…");
-        wait_for_label(&mut harness, "Neuer Eigentümer");
-        click(&mut harness, "Neuer Eigentümer");
+        wait_for_label(&mut harness, "Neuer Inhaber");
+        click(&mut harness, "Neuer Inhaber");
         wait_until_idle(&mut harness);
         assert!(super::controls::select_open(
             &harness.ctx,
@@ -309,10 +309,10 @@ mod tests {
             &harness.ctx,
             "transfer-member"
         ));
-        harness.get_by_label("Neuer Eigentümer");
+        harness.get_by_label("Neuer Inhaber");
         harness.key_press(egui::Key::Escape);
         wait_for(&mut harness, "the dialog to close", |h| {
-            h.query_by_label("Neuer Eigentümer").is_none()
+            h.query_by_label("Neuer Inhaber").is_none()
         });
     }
 

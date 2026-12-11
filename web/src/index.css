@@ -1562,7 +1562,15 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-direction: column;
   gap: 2px;
 }
-/* Presence modes (#590): a dot per mode, durations indented below. */
+/* Presence modes (#590): a dot per mode, durations indented below, under
+   a heading in the look of the sidebar's section headings (GEL-250). */
+.presence-mode__heading {
+  padding: 6px 10px 2px;
+  font: var(--lr-type-caps);
+  letter-spacing: 0.06em;
+  color: var(--lr-muted);
+  text-transform: uppercase;
+}
 .presence-mode__dot {
   position: relative;
   flex-shrink: 0;

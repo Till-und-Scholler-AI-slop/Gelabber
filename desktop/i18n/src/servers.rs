@@ -74,7 +74,7 @@ crate::strings! {
     overview_missed = "Verpasst" | "Missed";
     overview_shared = "Geteilt" | "Shared";
     /// A "Verpasst" card: mark the channel read.
-    overview_mark_read = "Gelesen" | "Mark read";
+    overview_mark_read = "Als gelesen markieren" | "Mark as read";
     overview_open = "Öffnen" | "Open";
     /// Beside the greeting when nothing was missed.
     overview_all_read = "Alles gelesen" | "All caught up";

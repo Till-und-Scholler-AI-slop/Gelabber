@@ -59,7 +59,7 @@ export const friends = defineCatalog(
     "card.friends": "Befreundet",
     "requests.title": "Nachrichtenanfragen",
     "requests.hint":
-      "Leute von deinen Servern, die dir schreiben möchten. Erst wenn du annimmst, landen sie bei deinen Nachrichten.",
+      "Leute von deinen Servern, die dir schreiben möchten. Erst wenn du annimmst, landen sie bei deinen Direktnachrichten.",
     "requests.empty": "Keine Nachrichtenanfragen.",
     "requests.loadFailed": "Die Anfragen konnten nicht geladen werden.",
     "requests.open": "Ansehen",
@@ -127,7 +127,7 @@ export const friends = defineCatalog(
     "card.friends": "Friends",
     "requests.title": "Message requests",
     "requests.hint":
-      "People from your servers who want to message you. They join your messages only once you accept.",
+      "People from your servers who want to message you. They join your direct messages only once you accept.",
     "requests.empty": "No message requests.",
     "requests.loadFailed": "Couldn’t load the requests.",
     "requests.open": "View",

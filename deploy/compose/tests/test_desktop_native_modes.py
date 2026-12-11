@@ -50,6 +50,8 @@ JOBS = {
     'core-linux': BUILT,
     'notices': BUILT,
     'core-windows': BUILT,
+    # A release build runs no tests of the app; CI ran them on the same tree.
+    'app-tests-windows': CI,
     'prebuilt': {'release from prebuilt'},
     # The pacman repository: not for a candidate, which desktop-release.yml repeats.
     'arch-repo': PACKAGED - {'release candidate'},
@@ -86,8 +88,8 @@ STEPS = {
     ('core-windows', 'Install, update and remove like a user'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Loopback call with libwebrtc logs'): set(),
-    **{('core-windows', step): CI for step in (
-        'Install cargo-nextest', 'Platform tests of the app', 'Flaky tests', 'Upload the test report')},
+    # Only the runs that save the Rust cache app-tests-windows reads.
+    ('core-windows', 'Platform tests of the app (build, for the cache)'): {'push to v*', 'push to main'},
     ('core-windows', 'Clippy'): CI,
     ('arch-repo', 'Rebuild the repository for upload'): {'release build', 'release from prebuilt'},
 }
