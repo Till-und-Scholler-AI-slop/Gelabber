@@ -1008,8 +1008,8 @@ fn the_app_tells_the_server_that_it_shows_voice_chats() {
     // A v0.16 server gives a desktop app the chats of voice channels only
     // when it asks for them (backend `client_version::knows_voice_chat`):
     // their unread rows with `voice=1`, their events with the gateway
-    // capability `vc`.
+    // capability `vc`, which it splits out of the list next to `limit`.
     assert!(api.asked("GET /api/messages/unread?voice=1"));
-    assert!(api.asked("GET /ws?caps=vc"));
+    assert!(api.asked("GET /ws?caps=vc,limit"));
     drop(harness);
 }
