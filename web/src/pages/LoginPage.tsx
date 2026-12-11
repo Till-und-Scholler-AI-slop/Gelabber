@@ -41,9 +41,11 @@ export function LoginPage() {
   const {
     redirect,
     reason,
+    email: carriedEmail,
     oidc_error: oidcError,
   } = useSearch({ from: "/auth/login" });
-  const [email, setEmail] = useState("");
+  // A provider that refused an unconfirmed account names its address.
+  const [email, setEmail] = useState(carriedEmail ?? "");
   const [password, setPassword] = useState("");
   const form = useRef<HTMLFormElement>(null);
   const { errors, clearField, setFields, fromError, cooldown } =
@@ -125,7 +127,11 @@ export function LoginPage() {
           </Link>
         </p>
       )}
-      <ProviderSignIn redirect={redirect} onError={fromError} />
+      <ProviderSignIn
+        action="sign_in"
+        redirect={redirect}
+        onError={fromError}
+      />
 
       <form ref={form} onSubmit={onSubmit} noValidate className="auth-form">
         <Field
