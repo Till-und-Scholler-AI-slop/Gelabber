@@ -281,7 +281,10 @@ const visibleNames = (page) =>
  * `send()` pushes a chat event for the channel through the gateway. With
  * `reread`, the gateway reports a gap in the task in which the app asks for
  * the first older page: the read again of the history cancels that request
- * before a render shows it.
+ * before a render shows it. The app reads everything again on connect, after
+ * a random wait of up to a second, and a gap that comes meanwhile joins that
+ * read: its cancel would come late, often after the page arrived (GEL-557).
+ * So with `reread`, `open` returns once that read on connect was answered.
  */
 async function open({
   unread,
@@ -295,6 +298,12 @@ async function open({
     serviceWorkers: "block",
   });
   let olderAsked;
+  /** Reads of the server list: on load, then on connect (`reread`). */
+  let serverReads = 0;
+  let readOnConnect;
+  const readAgain = new Promise((resolve) => {
+    readOnConnect = resolve;
+  });
   /** Requests for the older page the app made. */
   let olderRequests = 0;
   let releaseOlder;
@@ -350,11 +359,17 @@ async function open({
               body: pictures.get(url.pathname.split("/")[3]) ?? PIXEL,
             },
       );
-    if (url.pathname.startsWith("/api/"))
-      return route.fulfill({
+    if (url.pathname.startsWith("/api/")) {
+      await route.fulfill({
         contentType: "application/json",
         body: JSON.stringify(answer(url.pathname, request.method(), unread)),
       });
+      // The read on connect reads the server list with the history; only
+      // such a read reads it again.
+      if (url.pathname === "/api/servers" && ++serverReads === 2)
+        readOnConnect();
+      return;
+    }
     return route.fulfill({
       path: join(out, files.has(url.pathname) ? url.pathname : "index.html"),
     });
@@ -433,6 +448,17 @@ async function open({
   await page.goto(`${ORIGIN}/s/${SERVER}/c/${TEXT}`);
   await page.getByText(shown).waitFor();
   await channelSubscribed;
+  if (reread) {
+    // The deadline only bounds a failure.
+    await Promise.race([
+      readAgain,
+      new Promise((resolve) => setTimeout(resolve, 10_000)),
+    ]);
+    assert.ok(
+      serverReads >= 2,
+      "older page while the history is read again: the app did not read again on connect (no second read of the server list)",
+    );
+  }
   await frames(page, 8);
   const box = await page.locator('[role="log"]').boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
