@@ -1477,7 +1477,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        use testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label, workspace};
+        use testkit::{FakeApi, HOME, Reply, launcher, wait_for_label, wait_until, workspace};
         let _config = crate::platform::paths::testing::TempConfig::new("app-expired");
         let ended = Arc::new(AtomicBool::new(false));
         let gone = ended.clone();
@@ -1488,8 +1488,12 @@ mod tests {
             workspace(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        wait_for(&mut harness, "the shell", |h| {
+        // The shell shows on the app's own session check, and the session
+        // ends only once the app saw the client signed in: a session the
+        // client loses before that frame never was the app's (GEL-509).
+        wait_until(&mut harness, "the shell, the client signed in", |h| {
             h.query_all_by_label("Wohnzimmer").next().is_some()
+                && h.state_mut().app().is_some_and(|app| app.client_signed_in)
         });
         ended.store(true, Ordering::SeqCst);
         let app = harness.state_mut().app().expect("app");
