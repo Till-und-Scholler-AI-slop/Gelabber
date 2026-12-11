@@ -163,6 +163,7 @@ export async function coreScenarios(h, f) {
     async () => {
       await navigate(f.owner, f.textPath, f.base);
       await f.member.page
+        .getByRole("navigation", { name: "Server", exact: true })
         .getByRole("link", { name: "Direktnachrichten", exact: true })
         .click();
       await f.member.page
@@ -211,6 +212,7 @@ export async function coreScenarios(h, f) {
       // In the app, so the member's gateway socket stays the one it has:
       // a new page would start a socket of its own after the request.
       await f.member.page
+        .getByRole("navigation", { name: "Server", exact: true })
         .getByRole("link", { name: "Direktnachrichten", exact: true })
         .click();
       await f.member.page.getByRole("link", { name: /^Anfragen/ }).click();
