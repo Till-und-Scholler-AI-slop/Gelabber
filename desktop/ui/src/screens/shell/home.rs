@@ -134,11 +134,15 @@ fn welcome_error(ui: &mut Ui, app: &mut AppCtx, left: f32, top: f32, width: f32)
     rect.height() + 20.0
 }
 
-/// `.welcome`: padding 40 32 32, the greeting and two 360px cards.
+/// `.welcome`: the header line, then padding 40 32 32, the greeting and two
+/// 360px cards.
 pub fn welcome(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     ui.painter().rect_filled(rect, 0.0, c.bg);
+    // The header line other pages have, with the channel list's button.
+    crate::screens::settings::controls::header(ui, rect, "", None);
+    let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
     let name = app.client.with_state(|s| s.me().map(|m| m.name.clone()));
     let title = match name {
         Some(name) => shell::welcome_title_named(&name),
