@@ -172,7 +172,8 @@ any glibc ≥ 2.31 system. PipeWire is loaded at runtime (`dlopen`), X11 is off.
 ## Building (Windows)
 
 CI builds, installs and tests the Windows app in the job `core-windows` of
-`.github/workflows/desktop-native.yml`; what follows is that job by hand.
+`.github/workflows/desktop-native.yml`, and runs the app's platform tests
+beside it in `app-tests-windows`; what follows is `core-windows` by hand.
 Needed: Visual Studio 2022 with the C++ workload and a Windows SDK, and on
 `PATH` `clang-cl` (LLVM), CMake, Ninja, Python, Node and the Rust toolchain
 of `rust-toolchain.toml`.
