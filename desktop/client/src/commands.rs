@@ -129,9 +129,13 @@ impl Client {
     }
 
     /// Records the named operation as failed, as its request does: the op
-    /// state, and for an optimistic write the error toast's notice.
+    /// state, and for an optimistic write the error toast's notice, unless
+    /// its form shows the error at a field.
     pub fn fail_op(&self, key: &str, error: ApiError) {
-        if let Some(failed) = crate::store::failure_text(key) {
+        let at_field = crate::store::form_fields(key)
+            .iter()
+            .any(|field| error.field(field).is_some());
+        if let Some(failed) = crate::store::failure_text(key).filter(|_| !at_field) {
             self.notify(Notice::Failed {
                 failed,
                 gone: crate::store::gone_text(key),

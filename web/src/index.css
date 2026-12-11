@@ -457,6 +457,21 @@ summary {
   background: var(--lr-backdrop);
 }
 
+/* The look of the conversation header line, for a page without a title
+   bar of its own (Discover, the welcome): empty as in the reference, with
+   the channel list's button on it. Phones have the top bar instead. */
+.page-header-line {
+  flex-shrink: 0;
+  height: var(--lr-header-height);
+  border-bottom: 1px solid var(--lr-border);
+  background: var(--lr-bg);
+}
+@media (max-width: 800px) {
+  .page-header-line {
+    display: none;
+  }
+}
+
 /* The channel list's fold button and the sidebars' edges (GEL-34). Wide
    screens only: phones and narrow windows keep their drawers, and touch
    screens get the button but no edge to drag. The widths come from
@@ -1357,6 +1372,14 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .dm-sidebar-heading h2 {
   font: var(--lr-type-title-sm);
   font-size: 15px;
+}
+.dm-sidebar-heading-link {
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--lr-radius-sm);
+}
+.dm-sidebar-heading-link:hover {
+  text-decoration: underline;
 }
 /* An empty sidebar list with the step that fills it. */
 .sidebar-empty-action {

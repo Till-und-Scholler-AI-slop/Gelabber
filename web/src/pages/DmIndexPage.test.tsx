@@ -9,6 +9,7 @@ const fixture = vi.hoisted(() => ({
   rows: 0,
   friendRequests: 0,
   messageRequests: 0,
+  lastId: null as string | null,
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -60,9 +61,8 @@ vi.mock("../components/DmSidebar.tsx", async (importOriginal) => ({
     return <a className="dm-row">{dm.peer.name}</a>;
   },
 }));
-vi.mock("../components/Redirect.tsx", () => ({ Redirect: () => null }));
 vi.mock("../dms/lastDm.ts", () => ({
-  lastDmId: () => null,
+  lastDmId: () => fixture.lastId,
   useLastDm: (select: (state: unknown) => unknown) =>
     select({ byUser: {}, forget: () => {} }),
 }));
@@ -90,6 +90,7 @@ beforeEach(() => {
   fixture.dms = [dm("d1", "Silas"), dm("d2", "Rafi")];
   fixture.friendRequests = 2;
   fixture.messageRequests = 1;
+  fixture.lastId = null;
 });
 
 /** "Freunde" and "Anfragen" with their counters, as the sidebar has them. */
@@ -104,6 +105,17 @@ function expectFriendNav(html: string) {
 }
 
 describe("DM index", () => {
+  // GEL-265: the sidebar heading, a link or the back button lead here; the
+  // rail's tile opens the last conversation itself.
+  it("shows the overview although the last conversation is still listed", () => {
+    fixture.drawer = true;
+    fixture.lastId = "d1";
+    const html = renderToStaticMarkup(<DmIndexPage />);
+    expect(html).toContain("<h1>Direktnachrichten</h1>");
+    expectFriendNav(html);
+    expect(html).toContain(">Rafi</a>");
+  });
+
   it("lists the conversations while the navigation is a drawer", () => {
     fixture.drawer = true;
     const html = renderToStaticMarkup(<DmIndexPage />);

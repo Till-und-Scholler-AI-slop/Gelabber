@@ -328,6 +328,8 @@ crate::strings! {
         | "A message request is text only, no files or GIFs.";
     field_error_friend_code_invalid = "Ein Freundescode hat acht Zeichen, etwa K7QX-M2PD."
         | "A friend code has eight characters, like K7QX-M2PD.";
+    field_error_friend_code_unknown = "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt."
+        | "No account has this code. Check that it is right.";
 
     // Sign-in through a provider on /login and /register (#518): Google's
     // own wording for its button, the divider above the form, and, native
@@ -474,6 +476,25 @@ pub fn invite_expiry_days(days: i64) -> String {
         (Locale::De, 2) => "übermorgen".to_owned(),
         (Locale::En, 1) => "tomorrow".to_owned(),
         _ => format_relative(days, Unit::Day),
+    }
+}
+
+/// `error.friendRequestDeclinedIn`: when a declined friend request may be
+/// sent again, within the hour; `minutes` from now.
+pub fn error_friend_request_declined_in(minutes: i64) -> String {
+    let when = format_relative(minutes, Unit::Minute);
+    match get() {
+        Locale::De => format!("Eine neue Freundschaftsanfrage geht {when} wieder."),
+        Locale::En => format!("You can send a new friend request {when}."),
+    }
+}
+
+/// `error.friendRequestDeclinedFrom`: the same from an hour on, with the
+/// time of day; `time` is formatted already.
+pub fn error_friend_request_declined_from(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Eine neue Freundschaftsanfrage geht ab {time} wieder."),
+        Locale::En => format!("You can send a new friend request from {time}."),
     }
 }
 

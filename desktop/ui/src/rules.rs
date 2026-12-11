@@ -190,6 +190,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         "not_editable" => auth::field_error_not_editable().into(),
         "too_many" => auth::field_error_too_many_roles().into(),
         "self" => auth::field_error_self().into(),
+        // Only a friend code is looked up by what was typed (GEL-265).
+        "unknown" if field == "code" => auth::field_error_friend_code_unknown().into(),
         "request_link" => auth::field_error_request_link().into(),
         "request_mention" => auth::field_error_request_mention().into(),
         "request_text_only" => auth::field_error_request_text_only().into(),
@@ -276,14 +278,19 @@ pub fn shown_reference(failure: &Failure) -> Option<&str> {
 
 /// `apiErrorMessage`: the copy of a failure with what its body adds. A
 /// declined request to join names the day from which the person may ask
-/// again (`retry_after` seconds from `now`); a server fault names its
-/// reference.
+/// again (`retry_after` seconds from `now`), a declined friend request
+/// when (GEL-265); a server fault names its reference.
 pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) -> String {
     if failure.code == "join_request_declined"
         && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
     {
         let at = now + chrono::Duration::milliseconds((wait * 1000.0) as i64);
         return auth::error_join_request_declined_until(&format_day(at));
+    }
+    if failure.code == "friend_request_declined"
+        && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
+    {
+        return friend_request_again(wait, now);
     }
     if let Some(reference) = shown_reference(failure) {
         return auth::error_server(reference);
@@ -500,6 +507,21 @@ pub fn upload_quota_line(quota: &gelabber_client::UploadQuota) -> String {
         ),
         None => settings::upload_quota_unlimited(&used),
     }
+}
+
+/// `friendRequestAgain`: "in 40 Minuten" within the hour, else "ab 18:30",
+/// the minute rounded up so the time is never too early.
+fn friend_request_again(wait: f64, now: chrono::DateTime<chrono::Utc>) -> String {
+    let minutes = (wait / 60.0).ceil() as i64;
+    if minutes < 60 {
+        return auth::error_friend_request_declined_in(minutes);
+    }
+    let at = now + chrono::Duration::milliseconds((wait * 1000.0) as i64);
+    let minute = 60_000;
+    let ms = at.timestamp_millis();
+    let up = chrono::DateTime::from_timestamp_millis((ms + minute - 1).div_euclid(minute) * minute)
+        .unwrap_or(at);
+    auth::error_friend_request_declined_from(&format_clock(up))
 }
 
 /// `formatDate(at)`: the local day, "18. November 2026".
@@ -988,6 +1010,52 @@ mod tests {
     /// Fields no form shows say what failed, never the API's name for the
     /// field; a label goes first, so a plural one reads as well (GEL-216,
     /// auth/rules.test.ts).
+    /// GEL-265: minutes within the hour, else the time of day, never
+    /// earlier than the cooldown ends.
+    #[test]
+    fn a_declined_friend_request_says_when_to_ask_again() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-11T17:29:20Z")
+            .expect("time")
+            .with_timezone(&chrono::Utc);
+        let declined = |wait: Option<f64>| Failure {
+            code: "friend_request_declined".into(),
+            retry_after: wait,
+            ..Failure::default()
+        };
+        assert_eq!(
+            failure_message(&declined(Some(2400.0)), now),
+            "Eine neue Freundschaftsanfrage geht in 40 Minuten wieder."
+        );
+        assert_eq!(
+            failure_message(&declined(Some(30.0)), now),
+            "Eine neue Freundschaftsanfrage geht in 1 Minute wieder."
+        );
+        // 60:30 later is 18:29:50 UTC: named as the minute after.
+        let at = chrono::DateTime::parse_from_rfc3339("2026-11-11T18:30:00Z")
+            .expect("time")
+            .with_timezone(&chrono::Utc);
+        assert_eq!(
+            failure_message(&declined(Some(3630.0)), now),
+            format!(
+                "Eine neue Freundschaftsanfrage geht ab {} wieder.",
+                format_clock(at)
+            )
+        );
+        assert_eq!(
+            failure_message(&declined(None), now),
+            auth::error_friend_request_declined()
+        );
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            failure_message(&declined(Some(2400.0)), now),
+            "You can send a new friend request in 40 minutes."
+        );
+        assert_eq!(
+            field_message("code", "unknown"),
+            "No account has this code. Check that it is right."
+        );
+    }
+
     #[test]
     fn field_messages_without_api_names() {
         let internal = [

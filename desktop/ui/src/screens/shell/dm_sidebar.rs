@@ -38,13 +38,34 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
         return;
     }
 
-    let title = Block::single(
-        ui,
-        dm_texts::sidebar_title(),
-        text::TITLE_SM.size(15.0),
-        c.text,
-    );
+    let style = text::TITLE_SM.size(15.0);
+    let title = Block::single(ui, dm_texts::sidebar_title(), style, c.text);
     paint_mid(&painter, &title, rect.left() + 16.0, rect.top() + 25.5);
+    // A link to the overview (`/d`), with Freunde, while the rail's tile
+    // opens the last conversation (GEL-265).
+    let title_rect = Rect::from_min_size(
+        pos2(rect.left() + 16.0, rect.top() + 25.5 - title.height() / 2.0),
+        title.size(),
+    );
+    let overview = crate::widgets::Link::interact(
+        ui,
+        title_rect,
+        egui::Id::unique("dm-sidebar-heading"),
+        dm_texts::sidebar_title(),
+    );
+    if overview.hovered() {
+        crate::widgets::link::underline(
+            &painter,
+            style,
+            title_rect.top(),
+            title_rect.left(),
+            title_rect.right(),
+            c.text,
+        );
+    }
+    if overview.clicked() {
+        app.nav.navigate("/d");
+    }
     let plus = Rect::from_min_size(
         pos2(rect.right() - 1.0 - 8.0 - 32.0, rect.top() + 25.5 - 16.0),
         Vec2::splat(32.0),

@@ -1,5 +1,7 @@
-// `/d`: no conversation picked yet — jump to the last DM when we still
-// have it, otherwise offer to start one or to add a friend.
+// `/d`: no conversation picked yet. The overview stays: whoever opens it
+// (the sidebar heading, a link, the back button) wants it, not the last DM,
+// which the rail's tile opens itself (GEL-265). It offers to start a
+// conversation or to add a friend.
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -9,7 +11,6 @@ import { useUserId } from "../auth/scope.ts";
 import { DmRow, FriendNav } from "../components/DmSidebar.tsx";
 import { PlusIcon } from "../components/Icons.tsx";
 import { NewMessageDialog } from "../components/NewMessageDialog.tsx";
-import { Redirect } from "../components/Redirect.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
@@ -17,11 +18,7 @@ import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { NAVIGATION_DRAWER_MAX_WIDTH } from "../components/WorkspaceNavigation.tsx";
 import { lastDmId, useLastDm } from "../dms/lastDm.ts";
-import {
-  isGoneError,
-  lastDmStillListed,
-  shouldOpenLastDm,
-} from "../dms/open.ts";
+import { isGoneError, lastDmStillListed } from "../dms/open.ts";
 import { forgetDm, useDm, useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
@@ -37,7 +34,7 @@ export function DmIndexPage() {
   const lastId = lastDmId(byUser, userId);
   const forgetLast = useLastDm((s) => s.forget);
   // Read-only: do not refetch last-DM from the index. A failed detail
-  // stays in cache and must block the auto-open Redirect.
+  // says it is gone, so the rail stops opening it.
   const lastDetail = useDm(lastId ?? undefined, false);
   const detailFailed = Boolean(lastId && lastDetail.isError);
   // Where the sidebar sits in a closed drawer, this page lists the DMs. Only
@@ -57,9 +54,6 @@ export function DmIndexPage() {
     }
   }, [lastId, dms, detailFailed, lastDetail.error, client, forgetLast, userId]);
 
-  if (lastId && shouldOpenLastDm(lastId, dms, detailFailed)) {
-    return <Redirect to="/d/$channelId" params={{ channelId: lastId }} />;
-  }
   if (isPending && !isError) return <MainSkeleton kind="list" />;
   if (isError)
     return (

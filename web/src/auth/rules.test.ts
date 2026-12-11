@@ -397,6 +397,40 @@ describe("directory codes (#520)", () => {
       apiErrorMessage({ code: "already_member", retryAfter: null }, now),
     ).toBe("You are already a member of this server.");
   });
+  // GEL-265: minutes within the hour, else the time of day.
+  it("says when a declined friend request may be sent again", () => {
+    const at = new Date(2026, 10, 11, 17, 29, 20).getTime();
+    const declined = (retryAfter: number | null) =>
+      apiErrorMessage({ code: "friend_request_declined", retryAfter }, at);
+    expect(declined(40 * 60)).toBe(
+      "Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",
+    );
+    expect(declined(30)).toBe(
+      "Eine neue Freundschaftsanfrage geht in 1 Minute wieder.",
+    );
+    // 17:29:20 and 60:30 later is 18:29:50: never named earlier than it is.
+    expect(declined(3630)).toBe(
+      "Eine neue Freundschaftsanfrage geht ab 18:30 wieder.",
+    );
+    expect(declined(null)).toBe(errorMessage("friend_request_declined"));
+    setLocale("en", { persist: false });
+    expect(declined(40 * 60)).toBe(
+      "You can send a new friend request in 40 minutes.",
+    );
+    expect(declined(3600)).toBe(
+      "You can send a new friend request from 18:30.",
+    );
+  });
+
+  it("says at the field that a friend code belongs to no one", () => {
+    expect(fieldMessage("code", "unknown")).toBe(
+      "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.",
+    );
+    setLocale("en", { persist: false });
+    expect(fieldMessage("code", "unknown")).toBe(
+      "No account has this code. Check that it is right.",
+    );
+  });
 });
 
 describe("a server fault's reference (GEL-216)", () => {

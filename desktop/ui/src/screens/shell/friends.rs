@@ -623,4 +623,83 @@ mod tests {
         click_role(&mut h, Role::Button, "Freund hinzufügen");
         wait_for_label(&mut h, "Anfrage senden");
     }
+
+    /// "Freund hinzufügen" with `code` typed and sent; the API refuses
+    /// `POST /friends/requests` with `status` and `body`.
+    fn send_code(
+        config: &str,
+        code: &str,
+        status: u16,
+        body: serde_json::Value,
+    ) -> (TempConfig, egui_kittest::Harness<'static, crate::Launcher>) {
+        let config = TempConfig::new(config);
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("POST", "/friends/requests") => Some(Reply::status(status, body.clone())),
+            ("GET", "/friends") => Some(Reply::json(serde_json::json!({
+                "friends": [], "incoming": [], "outgoing": []
+            }))),
+            _ => None,
+        });
+        let mut h = launcher(&api, "/d/friends");
+        wait_until_idle(&mut h);
+        click_role(&mut h, Role::Button, "Freund hinzufügen");
+        wait_for_label(&mut h, "Anfrage senden");
+        let field = |h: &egui_kittest::Harness<'static, crate::Launcher>| {
+            use egui_kittest::kittest::NodeT;
+            h.query_all_by_label("Freundescode")
+                .find(|n| n.accesskit_node().role() == Role::TextInput)
+                .expect("the field")
+                .accesskit_node()
+                .id()
+        };
+        let id = field(&h);
+        h.get_by(|n| n.id() == id).focus();
+        h.step();
+        h.get_by(|n| n.id() == id).type_text(code);
+        h.run_steps(2);
+        click_role(&mut h, Role::Button, "Anfrage senden");
+        (config, h)
+    }
+
+    /// GEL-265: an unknown code is said once, at the field: no toast.
+    #[test]
+    fn an_unknown_code_is_said_at_the_field_alone() {
+        let refusal = serde_json::json!({
+            "error": "validation_failed",
+            "message": "Some fields are invalid.",
+            "fields": {"code": "unknown"}
+        });
+        let (_config, mut h) = send_code("friends-unknown-code", "ZZZZ-ZZZZ", 422, refusal);
+        // The field's description, as aria-describedby on the web.
+        crate::app::testkit::wait_for(&mut h, "the field's error", |h| {
+            use egui_kittest::kittest::NodeT;
+            h.query_all_by_label("Freundescode")
+                .filter(|n| n.accesskit_node().role() == Role::TextInput)
+                .any(|n| {
+                    n.accesskit_node().description().as_deref()
+                        == Some("Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.")
+                })
+        });
+        wait_until_idle(&mut h);
+        assert!(
+            h.query_by_label_contains("Die Anfrage wurde nicht gesendet")
+                .is_none(),
+            "no toast"
+        );
+    }
+
+    /// GEL-265: after a decline the toast says when to ask again.
+    #[test]
+    fn a_declined_request_says_when_to_ask_again() {
+        let refusal = serde_json::json!({
+            "error": "friend_request_declined",
+            "message": "You can send a new friend request later.",
+            "retry_after": 2400
+        });
+        let (_config, mut h) = send_code("friends-declined", "K7QX-M2PD", 409, refusal);
+        wait_for_label(
+            &mut h,
+            "Die Anfrage wurde nicht gesendet. Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",
+        );
+    }
 }

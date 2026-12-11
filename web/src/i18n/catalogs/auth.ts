@@ -83,6 +83,10 @@ export const auth = defineCatalog(
     "error.alreadyFriends": "Ihr seid schon befreundet.",
     "error.friendRequestDeclined":
       "Eine neue Freundschaftsanfrage geht erst später wieder.",
+    "error.friendRequestDeclinedIn":
+      "Eine neue Freundschaftsanfrage geht {when} wieder.",
+    "error.friendRequestDeclinedFrom":
+      "Eine neue Freundschaftsanfrage geht ab {time} wieder.",
     "error.friendRequestsFull":
       "Du hast zu viele offene Freundschaftsanfragen. Warte erst auf Antworten.",
     "error.blocked":
@@ -156,6 +160,8 @@ export const auth = defineCatalog(
       "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
     "fieldError.friendCodeInvalid":
       "Ein Freundescode hat acht Zeichen, etwa K7QX-M2PD.",
+    "fieldError.friendCodeUnknown":
+      "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.",
     "fieldError.emailInvalid": "Das sieht nicht wie eine E-Mail-Adresse aus.",
     "fieldError.avatarUrlInvalid": "Bitte eine vollständige https-URL angeben.",
     "fieldError.colorInvalid": "Bitte eine Farbe im Format #rrggbb wählen.",
@@ -411,6 +417,10 @@ export const auth = defineCatalog(
       "You can send more once the request is accepted.",
     "error.alreadyFriends": "You are already friends.",
     "error.friendRequestDeclined": "You can send a new friend request later.",
+    "error.friendRequestDeclinedIn":
+      "You can send a new friend request {when}.",
+    "error.friendRequestDeclinedFrom":
+      "You can send a new friend request from {time}.",
     "error.friendRequestsFull":
       "You have too many open friend requests. Wait for some answers first.",
     "error.blocked": "You blocked this person. Unblock them to write.",
@@ -479,6 +489,8 @@ export const auth = defineCatalog(
       "A message request is text only, no files or GIFs.",
     "fieldError.friendCodeInvalid":
       "A friend code has eight characters, like K7QX-M2PD.",
+    "fieldError.friendCodeUnknown":
+      "No account has this code. Check that it is right.",
     "fieldError.emailInvalid": "That doesn’t look like an email address.",
     "fieldError.avatarUrlInvalid": "Please enter a full https URL.",
     "fieldError.colorInvalid": "Please pick a colour in the format #rrggbb.",
