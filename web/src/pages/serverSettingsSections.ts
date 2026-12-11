@@ -17,19 +17,21 @@ export type SectionId =
 /**
  * The sections the caller sees, in page order. `manage_server` edits the
  * server; `moderate_members` kicks, bans and so sees the ban list;
- * everyone sees the members and can leave. While the directory is on, the
- * owner (the listing) and `moderate_members` (the join requests) see
- * Verzeichnis, after Einladungen.
+ * everyone sees the members and can leave. The owner (the listing) and
+ * `moderate_members` (the join requests) see Verzeichnis, after
+ * Einladungen, once the instance answered whether it runs a directory:
+ * switched off, the section only says so (GEL-219). `directory` is that
+ * answer, `undefined` while unknown or after a failed check.
  */
 export function serverSettingsSections(
   server: Pick<Server, "role" | "permissions">,
-  directoryEnabled: boolean,
+  directory: boolean | undefined,
 ): SectionId[] {
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   return [
     ...(manage ? (["allgemein", "rollen", "einladungen"] as const) : []),
-    ...(directoryEnabled && moderate ? (["verzeichnis"] as const) : []),
+    ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
     "mitglieder",
     ...(moderate ? (["sperren"] as const) : []),
     "gefahrenzone",

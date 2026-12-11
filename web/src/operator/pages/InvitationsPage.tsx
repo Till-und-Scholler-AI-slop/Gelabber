@@ -26,12 +26,12 @@ import {
   EMPTY_INVITATION_FORM,
   EXPIRY_CHOICES,
   NOTE_MAX,
-  canSendMail,
   checkInvitationForm,
   copyInvitationLink,
   invitationFieldMessages,
   invitationInput,
   invitationMenuEntries,
+  mailOffer,
   revokeInvitation,
   type InvitationForm,
 } from "../invitationActions.ts";
@@ -82,7 +82,7 @@ export function InvitationsPage() {
   return (
     <OperatorPageFrame page="invites">
       {overview ? <ModeNotice registration={overview.registration} /> : null}
-      <InvitationCreator mail={overview?.mail ?? false} refresh={refresh} />
+      <InvitationCreator mail={overview?.mail} refresh={refresh} />
       <div className="operator-toolbar">
         <ChipGroup
           label={t("invitations.filterLabel")}
@@ -147,8 +147,9 @@ export function InvitationCreator({
   mail,
   refresh,
 }: {
-  /** This instance sends mail (`GET /api/operator`). */
-  mail: boolean;
+  /** This instance sends mail (`GET /api/operator`); unknown while it
+   * loads. */
+  mail: boolean | undefined;
   refresh: () => void;
 }) {
   const t = useT(operator);
@@ -160,7 +161,7 @@ export function InvitationCreator({
     mailedTo: string | null;
   } | null>(null);
   const { errors, clearField, setFields, fromError } = useFormErrors(form);
-  const offerMail = canSendMail(values, mail);
+  const offer = mailOffer(values, mail);
 
   const change = (
     field: keyof InvitationForm,
@@ -252,13 +253,20 @@ export function InvitationCreator({
         {errors.fields.expires_in_days ? (
           <p className="ui-field-error">{errors.fields.expires_in_days}</p>
         ) : null}
-        {offerMail ? (
+        {offer === "offered" ? (
           <Checkbox
             label={t("invitations.form.sendMail")}
             checked={values.sendMail}
             onChange={(event) =>
               change("sendMail", { sendMail: event.target.checked })
             }
+          />
+        ) : offer === "off" ? (
+          <Checkbox
+            label={t("invitations.form.sendMail")}
+            description={t("invitations.form.noMail")}
+            checked={false}
+            disabled
           />
         ) : null}
         {errors.fields.send_mail ? (

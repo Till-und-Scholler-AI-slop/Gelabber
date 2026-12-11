@@ -347,7 +347,7 @@ pub fn send_failure(
     };
     match fields.get("gif").and_then(|v| v.as_str()) {
         Some("invalid") => return say(chat::send_gif_gone().to_owned(), false),
-        Some("unavailable") => return say(chat::send_gif_off().to_owned(), false),
+        Some("unavailable") => return say(chat::composer_gifs_off().to_owned(), false),
         _ => {}
     }
     if code == "rate_limited" && error.scope() == Some(gelabber_client::LimitScope::Uploads) {
@@ -1226,7 +1226,7 @@ mod tests {
                 &api(422, "validation_failed", json!({ "gif": "unavailable" })),
                 true
             ),
-            ("GIFs are turned off on this server.".into(), false)
+            ("GIFs are switched off on this instance.".into(), false)
         );
         let mut busy = api(429, "rate_limited", json!({}));
         assert_eq!(

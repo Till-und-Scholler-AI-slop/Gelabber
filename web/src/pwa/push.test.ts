@@ -74,7 +74,7 @@ describe("Web Push subscription", () => {
   it("does nothing without permission, push support or a server key", async () => {
     request.mockResolvedValue({ key: null });
     expect(await syncPush({ pushManager: pushManager() } as never)).toBe(
-      "unavailable",
+      "no_key",
     );
     expect(await syncPush({} as never)).toBe("unavailable");
     vi.stubGlobal("Notification", { permission: "default" });

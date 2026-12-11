@@ -780,7 +780,8 @@ mod tests {
         /// Lena's role on Wohnzimmer and her permissions there.
         role: &'static str,
         permissions: Value,
-        directory: bool,
+        /// What `GET /directory` answers: on, off, or (`None`) a failure.
+        directory: Option<bool>,
         settings: Value,
     }
 
@@ -795,7 +796,7 @@ mod tests {
         Stand {
             role: "owner",
             permissions: json!(["manage_server", "moderate_members", "manage_channels"]),
-            directory: true,
+            directory: Some(true),
             settings,
         }
     }
@@ -812,16 +813,19 @@ mod tests {
                     .push((format!("{method} {path}"), body.to_owned()));
             };
             match (method, path) {
-                ("GET", "/directory") if stand.directory => Some(Reply::json(json!({
-                    "enabled": true,
-                    "languages": [
-                        {"code": "de", "name": "Deutsch", "listings": 1},
-                        {"code": "en", "name": "English", "listings": 0}
-                    ]
-                }))),
-                ("GET", "/directory") => {
+                ("GET", "/directory") if stand.directory == Some(true) => {
+                    Some(Reply::json(json!({
+                        "enabled": true,
+                        "languages": [
+                            {"code": "de", "name": "Deutsch", "listings": 1},
+                            {"code": "en", "name": "English", "listings": 0}
+                        ]
+                    })))
+                }
+                ("GET", "/directory") if stand.directory == Some(false) => {
                     Some(Reply::json(json!({"enabled": false, "languages": []})))
                 }
+                ("GET", "/directory") => Some(Reply::error(500, "internal")),
                 ("GET", "/servers") => {
                     let mut list = workspace(method, path)?.body;
                     list[0]["role"] = json!(stand.role);
@@ -967,6 +971,28 @@ mod tests {
         assert!(described("Sprache", "Bitte eine Sprache wählen."));
     }
 
+    /// GEL-219: switched off by the operator, Verzeichnis stays in the
+    /// anchor row for the owner and only says so; nothing is loaded.
+    #[test]
+    fn a_switched_off_directory_only_says_so() {
+        let _config = TempConfig::new("directory-off");
+        let stand = Stand {
+            directory: Some(false),
+            ..owner(settings(true, "Gemütlich.", json!("de"), false))
+        };
+        let api = api(stand, Sent::default());
+        let mut harness = launcher(&api, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        wait_for(&mut harness, "the directory status", |_| {
+            api.saw("GET /directory")
+        });
+        open_section(&mut harness);
+        harness.get_by_label("Das Verzeichnis ist auf dieser Instanz ausgeschaltet.");
+        assert!(harness.query_by_label("Im Verzeichnis zeigen").is_none());
+        assert!(!api.saw(&format!("GET /servers/{HOME}/listing")));
+        assert!(!api.saw(&format!("GET /servers/{HOME}/join-requests")));
+    }
+
     /// Someone who may moderate members answers the requests but has no
     /// listing form; the anchor counts the open requests.
     #[test]
@@ -976,7 +1002,7 @@ mod tests {
         let stand = Stand {
             role: "member",
             permissions: json!(["moderate_members"]),
-            directory: true,
+            directory: Some(true),
             settings: settings(true, "Gemütlich.", json!("de"), false),
         };
         let api = api(stand, Arc::clone(&sent));
@@ -998,19 +1024,21 @@ mod tests {
         assert!(sent_to(&sent, &accept).is_some());
     }
 
-    /// Without the right, or with the directory off, there is no section.
+    /// Without the right, or while the status is not known (its check
+    /// failed), there is no section; switched off, see
+    /// `a_switched_off_directory_only_says_so`.
     #[test]
-    fn the_section_is_for_the_owner_and_moderators_while_on() {
+    fn the_section_is_for_the_owner_and_moderators_once_answered() {
         let _config = TempConfig::new("directory-gated");
         for stand in [
             Stand {
                 role: "member",
                 permissions: json!([]),
-                directory: true,
+                directory: Some(true),
                 settings: settings(false, "", Value::Null, false),
             },
             Stand {
-                directory: false,
+                directory: None,
                 ..owner(settings(false, "", Value::Null, false))
             },
         ] {
@@ -1027,7 +1055,7 @@ mod tests {
                 harness
                     .query_by_role_and_label(Role::Link, "Verzeichnis")
                     .is_none(),
-                "directory {directory}"
+                "directory {directory:?}"
             );
             assert!(!api.saw(&format!("GET /servers/{HOME}/join-requests")));
         }

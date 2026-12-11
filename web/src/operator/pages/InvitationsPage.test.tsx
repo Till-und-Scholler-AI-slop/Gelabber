@@ -117,6 +117,23 @@ describe("Beta-Einladungen page", () => {
     expect(html).toContain(">Einladung erstellen</");
   });
 
+  // GEL-219: the box stays in view, off, and says why.
+  it("shows the mail box off with a note where this instance sends no mail", () => {
+    fixture.result = { data: page([]) };
+    fixture.overview = overview({ mail: false });
+    const html = render();
+    expect(html).toMatch(
+      /<input type="checkbox" class="ui-check" disabled=""\/><span class="ui-choice-text">Per E-Mail schicken<small>Diese Instanz verschickt keine E-Mails\.<\/small><\/span>/,
+    );
+    setLocale("en", { persist: false });
+    expect(text(render())).toContain(
+      "Send by email This instance sends no email.",
+    );
+    // Not while the overview loads.
+    fixture.overview = undefined;
+    expect(render()).not.toContain("Send by email");
+  });
+
   it("shows a new link ready to copy, and where it was mailed", () => {
     const link = "https://gelabber.test/register?invitation=k7m2p9qrs4tx";
     let html = renderToStaticMarkup(

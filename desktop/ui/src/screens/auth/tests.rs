@@ -102,6 +102,47 @@ fn forgot_password_waits_out_a_rate_limit() {
     assert_cooldown(&mut harness);
 }
 
+const RESET_NEEDS_OPERATOR: &str = "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.";
+
+/// The card without mail (GEL-219): the heading, who resets the password
+/// and the way back, no form that can only fail.
+fn assert_reset_needs_operator(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
+    wait_for_text(harness, RESET_NEEDS_OPERATOR);
+    assert!(harness.query_by_label("E-Mail-Adresse").is_none());
+    assert!(harness.query_by_label("Link schicken").is_none());
+    assert_eq!(
+        harness
+            .get_by_label("Zurück zur Anmeldung")
+            .accesskit_node()
+            .role(),
+        Role::Link
+    );
+}
+
+#[test]
+fn forgot_password_without_mail_says_who_resets_it() {
+    let _config = TempConfig::new("auth-forgot-no-mail");
+    let api = FakeApi::start(false, |method, at, _| {
+        (method == "GET" && at == "/auth/mail")
+            .then(|| Reply::json(serde_json::json!({"enabled": false})))
+    });
+    let mut harness = launcher(&api, "/forgot-password");
+    assert_reset_needs_operator(&mut harness);
+}
+
+/// The stand-in answers the request as a server without a mailer does:
+/// 404 `not_found`.
+#[test]
+fn forgot_password_answered_404_says_who_resets_it() {
+    let _config = TempConfig::new("auth-forgot-404");
+    let api = FakeApi::start(false, |_, _, _| None);
+    let mut harness = launcher(&api, "/forgot-password");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    click_role(&mut harness, Role::Button, "Link schicken");
+    assert_reset_needs_operator(&mut harness);
+}
+
 /// Without a wait the generic text, and the button stays.
 #[test]
 fn a_rate_limit_without_a_wait_says_so_generically() {

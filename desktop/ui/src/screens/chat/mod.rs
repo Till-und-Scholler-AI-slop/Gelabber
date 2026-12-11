@@ -540,7 +540,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .iter()
         .map(|m| (m.id.to_string(), m.name.clone()))
         .collect();
-    let gifs = client.with_state(|s| s.gifs.as_ref().is_some_and(|g| g.enabled));
+    let gifs =
+        composer::Gifs::from_enabled(client.with_state(|s| s.gifs.as_ref().map(|g| g.enabled)));
     let unsent = client.with_state(|s| {
         s.messages(channel).map_or(0, |h| {
             h.pending.iter().filter(|p| p.failed.is_some()).count()

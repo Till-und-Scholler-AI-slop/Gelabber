@@ -79,6 +79,7 @@ crate::strings! {
     composer_attach_file = "Datei anhängen" | "Attach file";
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
     composer_send_gif = "GIF senden" | "Send GIF";
+    composer_gifs_off = "GIFs sind auf dieser Instanz ausgeschaltet." | "GIFs are switched off on this instance.";
     composer_send = "Senden" | "Send";
     composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
 
@@ -92,7 +93,6 @@ crate::strings! {
     send_upload_failed = "Dateiübertragung fehlgeschlagen." | "File upload failed.";
     send_bind_failed = "Nachricht speichern fehlgeschlagen." | "Saving the message failed.";
     send_gif_gone = "Dieses GIF ist nicht mehr verfügbar." | "This GIF is no longer available.";
-    send_gif_off = "GIFs sind auf diesem Server ausgeschaltet." | "GIFs are turned off on this server.";
     send_gif_rate_limited = "Zu viele GIFs. Warte einen Moment." | "Too many GIFs. Wait a moment.";
     send_rate_limited = "Zu viele Nachrichten. Warte einen Moment." | "Too many messages. Wait a moment.";
     send_forbidden = "Du darfst hier keine Nachrichten senden." | "You can't send messages here.";

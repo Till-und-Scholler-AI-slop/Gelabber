@@ -485,6 +485,23 @@ describe("composer height (GEL-143)", () => {
   });
 });
 
+// GEL-219: switched off by the instance (this file's GIF status), the
+// button stays in the tab order with its reason and opens nothing.
+it("keeps the switched-off GIF button focusable, with its reason, and inert", async () => {
+  const { screen } = await renderComposer();
+  const gif = screen.getByRole("button", { name: "GIF senden" });
+  await expect.element(gif).toHaveAttribute("aria-disabled", "true");
+  await expect
+    .element(gif)
+    .toHaveAccessibleDescription("GIFs sind auf dieser Instanz ausgeschaltet.");
+  (gif.element() as HTMLElement).focus();
+  expect(document.activeElement).toBe(gif.element());
+  // (Playwright clicks nothing aria-disabled: the page's own click.)
+  (gif.element() as HTMLElement).click();
+  await frames();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
+
 describe("emoji picker (GEL-181)", () => {
   beforeEach(() => {
     localStorage.clear();

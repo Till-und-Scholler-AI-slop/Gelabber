@@ -99,18 +99,20 @@ const SECTIONS: [(&str, Text); 7] = [
 /// who sees which (web pages/serverSettingsSections.ts
 /// `serverSettingsSections`; later packages add their line here).
 /// `manage_server` edits the server; `moderate_members` kicks, bans and so
-/// sees the ban list; everyone sees the members and can leave. While the
-/// directory is on, the owner (the listing) and `moderate_members` (the
-/// join requests) see Verzeichnis, after Einladungen. The owner holds
-/// every right, as the web's `can`.
-fn sections(server: &Server, directory: bool) -> Vec<&'static str> {
+/// sees the ban list; everyone sees the members and can leave. The owner
+/// (the listing) and `moderate_members` (the join requests) see
+/// Verzeichnis, after Einladungen, once the instance answered whether it
+/// runs a directory: switched off, the section only says so (GEL-219).
+/// `directory` is that answer. The owner holds every right, as the web's
+/// `can`.
+fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
     let mut out = Vec::new();
     if manage {
         out.extend(["allgemein", "rollen", "einladungen"]);
     }
-    if directory && moderate {
+    if directory.is_some() && moderate {
         out.push("verzeichnis");
     }
     out.push("mitglieder");
@@ -293,10 +295,11 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let manage = detail.server.can(Permission::ManageServer);
     let moderate = detail.server.can(Permission::ModerateMembers);
     let owner = detail.server.role == Role::Owner;
-    let directory_on = crate::screens::discover::enabled(&ctx, app) == Some(true);
-    let shown = sections(&detail.server, directory_on);
+    let directory = crate::screens::discover::answered(&ctx, app);
+    let directory_on = directory == Some(true);
+    let shown = sections(&detail.server, directory);
     let shows = |id: &str| shown.contains(&id);
-    let languages = if shows("verzeichnis") {
+    let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
     } else {
         Vec::new()
@@ -315,7 +318,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         app,
         &mut s.directory,
         &detail,
-        shows("verzeichnis"),
+        directory_on && shows("verzeichnis"),
         owner,
     );
     let requests = s.directory.pending();
@@ -408,7 +411,15 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 controls::paragraph(col, title, text::TITLE, c.text, w);
                 if let Some(h) = hint {
                     col.add_space(4.0);
-                    controls::paragraph(col, h, text::BODY, c.muted, w);
+                    let rect = controls::paragraph(col, h, text::BODY, c.muted, w);
+                    // Read out, as the web's `<p>`: a section can be only
+                    // its hint (Verzeichnis switched off, GEL-219).
+                    let read = col.interact(
+                        rect,
+                        Id::unique(("server-settings-hint", id)),
+                        Sense::hover(),
+                    );
+                    crate::widgets::announce(&read, egui::Role::Label, h);
                 }
                 col.add_space(14.0);
             };
@@ -442,7 +453,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             );
             invites(&mut col, app, st, &detail);
         }
-        if shows("verzeichnis") {
+        if shows("verzeichnis") && directory_on {
             section(
                 &mut col,
                 "verzeichnis",
@@ -451,6 +462,15 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 st,
             );
             directory::section(&mut col, app, &mut st.directory, &detail, &languages, owner);
+        } else if shows("verzeichnis") {
+            // Switched off by the operator: only a note (GEL-219).
+            section(
+                &mut col,
+                "verzeichnis",
+                texts::section_directory(),
+                Some(texts::directory_off()),
+                st,
+            );
         }
         let title = texts::members_title(detail.members.len());
         let hint = manage.then(texts::members_hint);
@@ -2162,7 +2182,7 @@ mod tests {
         };
         let member = |perms: &[&str]| server("member", perms);
         assert_eq!(
-            sections(&member(&["manage_server", "moderate_members"]), false),
+            sections(&member(&["manage_server", "moderate_members"]), None),
             [
                 "allgemein",
                 "rollen",
@@ -2173,7 +2193,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&["manage_server", "moderate_members"]), true),
+            sections(&member(&["manage_server", "moderate_members"]), Some(true)),
             [
                 "allgemein",
                 "rollen",
@@ -2185,7 +2205,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&["manage_server"]), true),
+            sections(&member(&["manage_server"]), Some(true)),
             [
                 "allgemein",
                 "rollen",
@@ -2195,18 +2215,30 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&["moderate_members"]), true),
+            sections(&member(&["moderate_members"]), Some(true)),
             ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
         );
         assert_eq!(
-            sections(&member(&["moderate_members"]), false),
+            sections(&member(&["moderate_members"]), None),
             ["mitglieder", "sperren", "gefahrenzone"]
         );
-        assert_eq!(sections(&member(&[]), true), ["mitglieder", "gefahrenzone"]);
+        // Switched off, it stays to say so (GEL-219); unknown, it waits.
+        assert_eq!(
+            sections(&member(&["moderate_members"]), Some(false)),
+            ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
+        );
+        assert_eq!(
+            sections(&member(&[]), Some(false)),
+            ["mitglieder", "gefahrenzone"]
+        );
+        assert_eq!(
+            sections(&member(&[]), Some(true)),
+            ["mitglieder", "gefahrenzone"]
+        );
         // The owner holds every right, as the web's `can`, even before the
         // list says so.
         assert_eq!(
-            sections(&server("owner", &[]), true),
+            sections(&server("owner", &[]), Some(true)),
             ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
         );
     }
