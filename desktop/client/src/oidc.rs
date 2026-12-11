@@ -119,7 +119,8 @@ pub enum OidcError {
     Api(#[from] ApiError),
     /// The exchange's `oidc_account_unverified`: an account with the
     /// provider's address `email` exists, but its address was never
-    /// confirmed. Servers before v0.17 send no address; that is [`Self::Api`].
+    /// confirmed. Servers before v0.17 send no address; that is [`Self::Api`]
+    /// (remove in v0.18).
     #[error("{error}")]
     AccountUnverified { error: Box<ApiError>, email: String },
     /// An `oidc_error` code: `cancelled` or `failed` from the callback, or

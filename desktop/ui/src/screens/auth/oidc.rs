@@ -241,6 +241,9 @@ pub struct ProviderSignIn {
     /// The code of the last refusal shown on the form, for the help the
     /// page adds to some (GEL-40); see [`Self::take_refusal`].
     refusal: Option<String>,
+    /// The provider's address of the last `oidc_account_unverified`; see
+    /// [`Self::take_address`].
+    address: Option<String>,
 }
 
 impl ProviderSignIn {
@@ -302,6 +305,7 @@ impl ProviderSignIn {
                         ("redirect", redirect.as_deref().unwrap_or("")),
                     ],
                 ));
+                self.address = Some(email);
                 return true;
             }
             Err(error) => {
@@ -316,6 +320,13 @@ impl ProviderSignIn {
     /// (`oidc_account_unverified`, or a flow's `account_unverified`), once.
     pub fn take_refusal(&mut self) -> Option<String> {
         self.refusal.take()
+    }
+
+    /// The provider's address after the last [`Self::poll`] went on to
+    /// `/login` for an unconfirmed account, once. On `/login` with the same
+    /// address the navigation changes nothing, so the page refills it.
+    pub fn take_address(&mut self) -> Option<String> {
+        self.address.take()
     }
 
     /// Whether a flow is running.

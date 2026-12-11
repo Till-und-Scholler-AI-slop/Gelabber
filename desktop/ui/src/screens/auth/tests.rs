@@ -794,7 +794,8 @@ fn a_refused_provider_sign_in_says_why() {
         "Zu dieser E-Mail-Adresse gibt es schon ein Konto, dessen Adresse nie bestätigt wurde.",
     );
     // With account mail, the way to confirm it (GEL-40); a server before
-    // v0.17 names no address, so the page stays and the field stays empty.
+    // v0.17 names no address, so the page stays and the field stays empty
+    // (remove in v0.18).
     wait_for_text(
         &mut harness,
         "Wir schicken dir einen Bestätigungslink an die Adresse oben.",
@@ -1815,4 +1816,127 @@ fn the_inbox_card_says_when_the_address_is_not_confirmed_yet() {
     wait_for_text(&mut harness, "Neuer Link gesendet.");
     assert_eq!(logins.lock().len(), 2);
     assert_eq!(logins.lock()[1]["resend_confirmation"], true);
+}
+
+/// A second provider refusal while /login already shows the first one:
+/// the navigation changes nothing, so the page itself fills the provider's
+/// address in again and offers the link, after a wrong password too.
+#[test]
+fn a_second_provider_refusal_on_login_fills_the_address_again() {
+    let _config = TempConfig::new("auth-oidc-unverified-again");
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/oidc/google/start") => Some(back_to_the_app(body, &"a".repeat(64))),
+        ("POST", "/auth/oidc/desktop/exchange") => Some(Reply::status(
+            409,
+            serde_json::json!({
+                "error": "oidc_account_unverified",
+                "message": "x",
+                "email": "neu@example.test"
+            }),
+        )),
+        ("POST", "/auth/login") => Some(Reply::error(401, "invalid_credentials")),
+        _ => google(method, at),
+    });
+    let mut harness = launcher(
+        &api,
+        "/login?oidc_error=account_unverified&email=neu%40example.test",
+    );
+    browser(&harness, true);
+    let help = "Wir schicken dir einen Bestätigungslink an die Adresse oben.";
+    wait_for_text(&mut harness, help);
+    type_into(&mut harness, "E-Mail-Adresse", "x");
+    type_into(&mut harness, "Passwort", "falsches-passwort");
+    click_role(&mut harness, Role::Button, "Anmelden");
+    wait_for_text(&mut harness, "E-Mail oder Passwort ist falsch.");
+    assert!(!painted(&harness, help));
+
+    click(&mut harness, "Über Google anmelden");
+    wait_for_text(&mut harness, help);
+    assert_eq!(
+        input(&harness, "E-Mail-Adresse")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("neu@example.test")
+    );
+}
+
+/// "Link erneut senden" while the window's own check is on its way: the
+/// check mails nothing, so the resend goes out in its place.
+#[test]
+fn a_resend_during_the_windows_check_still_mails() {
+    use std::sync::Arc;
+    let _config = TempConfig::new("auth-inbox-resend-during-check");
+    let gate = Arc::new((parking_lot::Mutex::new(false), parking_lot::Condvar::new()));
+    let held = gate.clone();
+    let logins: Arc<parking_lot::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let seen = logins.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("GET", "/auth/registration") => Some(Reply::json(serde_json::json!({"mode": "open"}))),
+        ("POST", "/auth/register") => Some(mailed()),
+        ("POST", "/auth/login") => {
+            let body: serde_json::Value = serde_json::from_str(body).expect("body");
+            let check = body["resend_confirmation"] == false;
+            seen.lock().push(body);
+            if check {
+                // The check stays on its way until the test lets it go.
+                let (open, opened) = &*held;
+                let mut open = open.lock();
+                while !*open {
+                    opened.wait(&mut open);
+                }
+            }
+            Some(Reply::error(403, "email_unverified"))
+        }
+        _ => None,
+    });
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Ich habe bestätigt");
+    // The minute after the registration's mail is over.
+    harness.input_mut().time = Some(100_000.0);
+    wait_for_label(&mut harness, "Link erneut senden");
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    wait_for(&mut harness, "the check", |_| logins.lock().len() == 1);
+
+    // Not `click_role`: that waits for the check, which the gate holds.
+    click_role_now(&mut harness, Role::Button, "Link erneut senden");
+    wait_for_text(&mut harness, "Neuer Link gesendet.");
+    let (open, opened) = &*gate;
+    *open.lock() = true;
+    opened.notify_all();
+    assert_eq!(logins.lock().len(), 2);
+    assert_eq!(logins.lock()[1]["resend_confirmation"], true);
+}
+
+/// "Andere Adresse verwenden" starts over: the next address is checked as
+/// soon as the window is back, whenever the old one was.
+#[test]
+fn another_address_is_checked_when_the_window_is_back() {
+    let _config = TempConfig::new("auth-inbox-other-address");
+    let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (api, logins) = inbox_api(confirmed);
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Ich habe bestätigt");
+    harness.input_mut().time = Some(1_000.0);
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    wait_for(&mut harness, "the first check", |_| {
+        logins.lock().len() == 1
+    });
+    crate::app::testkit::wait_until_idle(&mut harness);
+
+    click_role(&mut harness, Role::Button, "Andere Adresse verwenden");
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Ich habe bestätigt");
+    harness.input_mut().time = Some(1_005.0);
+    window_focus(&mut harness, false);
+    window_focus(&mut harness, true);
+    wait_for(&mut harness, "the new address's check", |_| {
+        logins.lock().len() == 2
+    });
 }

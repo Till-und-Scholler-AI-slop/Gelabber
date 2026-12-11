@@ -111,7 +111,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                         let done: Value = http
                             .send(Method::POST, "/auth/password-reset/confirm", &body)
                             .await?;
-                        // Servers before v0.17 do not say.
+                        // Servers before v0.17 do not say; remove in v0.18.
                         let removed = done["providers_removed"].as_u64().unwrap_or(0);
                         // A new session: take its user and CSRF token.
                         Ok((http.session().await?, removed))

@@ -366,6 +366,11 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
             (Some(Ask::Confirmed), Some((running, _))) if *running == Ask::Focus => {
                 *running = Ask::Confirmed;
             }
+            // A check mails nothing; the resend signs in just as well.
+            (Some(Ask::Resend), Some((running, _))) if *running != Ask::Resend => {
+                s.status = None;
+                s.inbox = Some((Ask::Resend, sign_in(app, Ask::Resend, &email, &s.password)));
+            }
             _ => {}
         }
         ui.add_space(space::S2);
@@ -379,6 +384,7 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
         if wide_button(ui, auth::page_other_address(), true) {
             s.mailed_to = None;
             s.inbox = None;
+            s.checked_at = None;
             s.status = None;
             ui.memory_mut(|m| m.request_focus(field_id("email")));
         }

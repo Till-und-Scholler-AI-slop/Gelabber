@@ -101,6 +101,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         }
     }
     if s.provider.poll(ui, app, &mut s.errors, &ORDER) {
+        if let Some(email) = s.provider.take_address() {
+            // Already at this refusal's address: the page shows it again.
+            s.email = email;
+            s.refusal = None;
+        }
         return;
     }
     if let Some(code) = s.provider.take_refusal() {
