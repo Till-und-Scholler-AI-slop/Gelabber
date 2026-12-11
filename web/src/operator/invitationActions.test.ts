@@ -25,12 +25,12 @@ vi.mock("./api.ts", () => fixture.api);
 
 import {
   EMPTY_INVITATION_FORM,
-  canSendMail,
   checkInvitationForm,
   copyInvitationLink,
   invitationFieldMessages,
   invitationInput,
   invitationMenuEntries,
+  mailOffer,
   revokeInvitation,
 } from "./invitationActions.ts";
 
@@ -79,11 +79,18 @@ describe("invitation form", () => {
       email: "ada@example.test",
       sendMail: true,
     };
-    expect(canSendMail(withAddress, true)).toBe(true);
-    expect(canSendMail(withAddress, false)).toBe(false);
-    expect(canSendMail({ ...withAddress, email: "  " }, true)).toBe(false);
+    expect(mailOffer(withAddress, true)).toBe("offered");
+    expect(mailOffer({ ...withAddress, email: "  " }, true)).toBe("hidden");
+    // Still loading: nothing to say yet.
+    expect(mailOffer(withAddress, undefined)).toBe("hidden");
+    // No mail on this instance: shown off, address or not (GEL-219).
+    expect(mailOffer(withAddress, false)).toBe("off");
+    expect(mailOffer(EMPTY_INVITATION_FORM, false)).toBe("off");
     // A ticked box that is no longer offered sends nothing.
     expect(invitationInput(withAddress, false)).not.toHaveProperty("send_mail");
+    expect(invitationInput(withAddress, undefined)).not.toHaveProperty(
+      "send_mail",
+    );
   });
 
   it("checks the address and the note before asking", () => {
