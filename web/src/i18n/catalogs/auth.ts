@@ -263,6 +263,8 @@ export const auth = defineCatalog(
     "forgot.title": "Passwort vergessen",
     "forgot.lead": "Du erhältst einen Link, um ein neues Passwort festzulegen.",
     "forgot.submit": "Link schicken",
+    "forgot.noMail":
+      "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.",
     "forgot.mailSent":
       "Falls zu <b>{email}</b> ein Konto existiert, wurde ein Link gesendet. Er gilt eine Stunde.",
 
@@ -570,6 +572,8 @@ export const auth = defineCatalog(
     "forgot.title": "Forgot password",
     "forgot.lead": "You’ll get a link to set a new password.",
     "forgot.submit": "Send link",
+    "forgot.noMail":
+      "This instance sends no email. Ask the person who runs it to reset your password.",
     "forgot.mailSent":
       "If an account exists for <b>{email}</b>, a link has been sent. It is valid for one hour.",
 

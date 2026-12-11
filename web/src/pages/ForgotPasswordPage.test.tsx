@@ -29,12 +29,20 @@ vi.mock("../auth/useCooldown.ts", async (importOriginal) => ({
 import { setLocale } from "../i18n/locale.ts";
 import { ForgotPasswordPage, ResetMailSent } from "./ForgotPasswordPage.tsx";
 
-const render = (page: ReactNode = <ForgotPasswordPage />) =>
+const render = (
+  page: ReactNode = <ForgotPasswordPage />,
+  client = new QueryClient(),
+) =>
   renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
-      {page}
-    </QueryClientProvider>,
+    <QueryClientProvider client={client}>{page}</QueryClientProvider>,
   );
+
+/** A client that already knows whether this instance sends mail. */
+const knowingMail = (enabled: boolean) => {
+  const client = new QueryClient();
+  client.setQueryData(["instance", "mail"], { enabled });
+  return client;
+};
 
 beforeEach(() => {
   fixture.search = {};
@@ -53,6 +61,29 @@ describe("forgot password page", () => {
     fixture.user = { email: "ada@example.org" };
     fixture.search = { email: "bob@example.org" };
     expect(render()).toContain('value="bob@example.org"');
+  });
+
+  // GEL-219: without mail no link can come; the form would only fail.
+  it("says who resets the password when this instance sends no mail", () => {
+    const html = render(<ForgotPasswordPage />, knowingMail(false));
+    expect(html).toContain(">Passwort vergessen</h1>");
+    expect(html).toContain(
+      "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.",
+    );
+    expect(html).not.toContain("<form");
+    expect(html).toContain('<a href="/login">Zurück zur Anmeldung</a>');
+    setLocale("en", { persist: false });
+    expect(render(<ForgotPasswordPage />, knowingMail(false))).toContain(
+      "This instance sends no email. Ask the person who runs it to reset your password.",
+    );
+  });
+
+  it("keeps the form while the mail check is open and once it says yes", () => {
+    for (const client of [new QueryClient(), knowingMail(true)]) {
+      const html = render(<ForgotPasswordPage />, client);
+      expect(html).toContain("<form");
+      expect(html).not.toContain("verschickt keine E-Mails");
+    }
   });
 
   it("names the resend as registration does once the wait is over (GEL-243)", () => {

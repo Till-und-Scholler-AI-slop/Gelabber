@@ -3,6 +3,7 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { useAccountMailStatus } from "../auth/mail.ts";
 import {
   apiErrorMessage,
   errorMessage,
@@ -37,6 +38,10 @@ export function ForgotPasswordPage() {
     onSuccess: () => setSentTo(email.trim()),
     onError: fromError,
   });
+  // No mailer: the server says so, or answers the request 404 (GEL-219).
+  const mailOff =
+    useAccountMailStatus() === false ||
+    (mutation.error instanceof ApiError && mutation.error.code === "not_found");
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -47,6 +52,8 @@ export function ForgotPasswordPage() {
     }
     mutation.mutate();
   };
+
+  if (mailOff) return <ResetNeedsOperator />;
 
   if (sentTo !== null) {
     return (
@@ -91,6 +98,23 @@ export function ForgotPasswordPage() {
           {t("forgot.submit")}
         </SubmitButton>
       </form>
+      <p className="auth-footer">
+        <Link to="/login" className="auth-link">
+          {t("page.backToSignIn")}
+        </Link>
+      </p>
+    </section>
+  );
+}
+
+/** Without mail there is no link to send: the person who runs the
+ * instance resets the password. */
+function ResetNeedsOperator() {
+  const t = useT(auth);
+  return (
+    <section className="lr-auth-card">
+      <h1>{t("forgot.title")}</h1>
+      <p className="auth-lead">{t("forgot.noMail")}</p>
       <p className="auth-footer">
         <Link to="/login" className="auth-link">
           {t("page.backToSignIn")}

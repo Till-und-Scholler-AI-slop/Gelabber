@@ -1,0 +1,67 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+const api = vi.hoisted(() => vi.fn());
+vi.mock("../api/client.ts", async (original) => ({
+  ...(await original<typeof import("../api/client.ts")>()),
+  api,
+}));
+
+import { ApiError } from "../api/client.ts";
+import { ForgotPasswordPage } from "./ForgotPasswordPage.tsx";
+
+afterEach(() => api.mockReset());
+
+// GEL-219: a server without a mailer answers the request 404, also when
+// the page asked before it knew.
+it("says who resets the password when the server has no mail for the request", async () => {
+  api.mockImplementation(async (path: string) => {
+    if (path === "/auth/mail") return { enabled: true };
+    throw new ApiError("not_found", 404, "Not found");
+  });
+  const root = createRootRoute();
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: "/auth/forgot-password",
+        component: ForgotPasswordPage,
+      }),
+    ]),
+    history: createMemoryHistory({
+      initialEntries: ["/auth/forgot-password"],
+    }),
+  });
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router as never} />
+    </QueryClientProvider>,
+  );
+  await page.getByLabelText("E-Mail-Adresse").fill("lena@example.com");
+  await userEvent.click(page.getByRole("button", { name: "Link schicken" }));
+  await expect
+    .element(
+      page.getByText(
+        "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.",
+      ),
+    )
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("heading", { name: "Passwort vergessen" }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Link schicken" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("link", { name: "Zurück zur Anmeldung" }))
+    .toBeVisible();
+});
