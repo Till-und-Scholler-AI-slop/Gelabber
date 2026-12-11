@@ -21,10 +21,13 @@ const PASSWORD: &str = "password123";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 
 /// The export worker is off: the tests build with `export::run_once`, so
-/// an export stays as a test left it until then.
+/// an export stays as a test left it until then. The storage cleanup
+/// worker is off as well, so an archive queued for deletion stays queued
+/// while a test counts it (GEL-530).
 fn without_worker(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.workers.account_export = None;
+    state.workers.storage_cleanup = None;
     state
 }
 
