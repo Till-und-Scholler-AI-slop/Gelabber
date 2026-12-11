@@ -42,15 +42,15 @@ def run(number, started='2026-11-26T19:00:00Z', **changes):
     return found
 
 
-ALL = {'backend': 'true', 'web': 'true', 'desktop': 'true', 'deploy': 'true', 'minio': 'true',
-       'minio-build': 'true', 'images': '[]'}
+ALL = {'backend': 'true', 'web': 'true', 'desktop': 'true', 'desktop-core': 'true', 'deploy': 'true',
+       'minio': 'true', 'minio-build': 'true', 'images': '[]'}
 
 
 class RecordTest(unittest.TestCase):
     def test_records_the_areas_the_run_checked(self):
         record = tested_tree.record({**ALL, 'web': 'false'}, SHA, TREE)
         self.assertEqual(record['tree'], TREE)
-        self.assertEqual(record['areas'], ['backend', 'deploy', 'desktop', 'minio'])
+        self.assertEqual(record['areas'], ['backend', 'deploy', 'desktop', 'desktop-core', 'minio'])
 
 
 class MergedPullTest(unittest.TestCase):
@@ -93,6 +93,12 @@ class StandsForTest(unittest.TestCase):
         self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), 'f' * 40))
         self.assertFalse(tested_tree.stands_for(tested_tree.record({**ALL, 'desktop': 'false'}, SHA, TREE), TREE))
         self.assertFalse(tested_tree.stands_for({'tree': TREE, 'areas': list(tested_tree.AREAS)}, TREE))
+
+    def test_a_run_that_skipped_the_core_tests_is_no_reuse(self):
+        # A pull request that changed no input of the media core's tests skips them (GEL-559).
+        tested = tested_tree.record({**ALL, 'desktop-core': 'false'}, SHA, TREE, candidate=True)
+        self.assertFalse(tested_tree.stands_for(tested, TREE))
+        self.assertFalse(tested_tree.stands_for(tested, TREE, candidate=True))
 
 
 class CandidateTest(unittest.TestCase):

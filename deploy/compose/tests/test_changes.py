@@ -54,10 +54,10 @@ class Areas(unittest.TestCase):
         # GEL-390: before, any change under .github/ started every area.
         for path, expected in (
                 ('.github/workflows/ci.yml', set(changes.AREAS)),
-                ('.github/workflows/desktop-native.yml', {'desktop', 'deploy'}),
+                ('.github/workflows/desktop-native.yml', {'desktop', 'desktop-core', 'deploy'}),
                 ('.github/workflows/desktop-release.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/libwebrtc-store.yml', {'desktop', 'deploy'}),
-                ('.github/workflows/scripts/apt-install.sh', {'desktop', 'deploy'}),
+                ('.github/workflows/scripts/apt-install.sh', {'desktop', 'desktop-core', 'deploy'}),
                 # The rust job picks and checks the upgrade test's release with them (GEL-444).
                 ('.github/workflows/scripts/previous_release.sh', {'backend', 'deploy'}),
                 ('.github/workflows/scripts/upgrade-from.sh', {'backend', 'deploy'}),
@@ -131,6 +131,52 @@ class Areas(unittest.TestCase):
         self.assertEqual(changes.areas(['backend-notes.md', 'webhook.md']), set())
 
 
+class CoreTests(unittest.TestCase):
+    """desktop-core: a pull request runs the media core's own tests only
+    when it changes something they read (GEL-559)."""
+
+    def test_an_app_change_leaves_them_out(self):
+        for path in ('desktop/ui/src/app.rs', 'desktop/client/src/api.rs', 'desktop/call/src/lib.rs',
+                     'desktop/i18n/src/app.rs', 'desktop/gelabber/src/main.rs',
+                     'desktop/packaging/native/smoke.sh', 'desktop/README.md',
+                     '.github/workflows/desktop-release.yml', '.github/workflows/libwebrtc-store.yml'):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertIn('desktop', changes.areas([path]))
+                self.assertNotIn('desktop-core', changes.areas([path]))
+
+    def test_each_input_starts_them(self):
+        for path in ('desktop/core/src/lib.rs', 'desktop/core/build.rs', 'desktop/core/tests/voice.rs',
+                     'desktop/native/libwebrtc.env', 'desktop/native/windows-build.env',
+                     'desktop/native/scripts/fake-desktop-session.sh', 'desktop/testing/src/lib.rs',
+                     'desktop/Cargo.toml', 'desktop/Cargo.lock', 'desktop/.config/nextest.toml',
+                     'rust-toolchain.toml', '.github/workflows/scripts/rust-toolchain.sh',
+                     '.github/workflows/ci.yml', '.github/workflows/desktop-native.yml',
+                     '.github/workflows/scripts/apt-install.sh', '.github/workflows/scripts/install-nextest.sh',
+                     'desktop/packaging/native/windows/loopback-address.ps1'):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertIn('desktop-core', changes.areas([path]))
+
+    def test_the_scripts_of_their_steps_start_them(self):
+        native = workflow_data.load('desktop-native.yml')['jobs']
+        steps = [step for job in ('core-linux', 'core-windows') for step in native[job]['steps']
+                 if 'core_tests' in str(step.get('if', '')) + str(step.get('env', ''))]
+        scripts = {script for step in steps
+                   for script in re.findall(r'(?:\./)?((?:\.github|desktop)/[\w./-]+\.(?:sh|ps1|py))',
+                                            str(step.get('run', '')))}
+        self.assertIn('desktop/packaging/native/windows/loopback-address.ps1', scripts)
+        for script in sorted(scripts):
+            with self.subTest(script=script):
+                self.assertIn('desktop-core', changes.areas([script]))
+
+    def test_each_input_starts_desktop_too(self):
+        # desktop-core only switches tests off inside the desktop job.
+        for prefix in changes.AREAS['desktop-core']:
+            with self.subTest(prefix=prefix):
+                self.assertIn('desktop', changes.areas([prefix + 'x' if prefix.endswith('/') else prefix]))
+
+
 class Outputs(unittest.TestCase):
     def run_script(self, *args, stdin=''):
         result = subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin,
@@ -147,6 +193,10 @@ class Outputs(unittest.TestCase):
         out = self.run_script(stdin='web/src/main.tsx\n')
         self.assertEqual(json.loads(out['images']), [
             {'name': 'web', 'context': 'web', 'file': 'web/Dockerfile'}])
+
+    def test_an_app_change_runs_desktop_without_the_core_tests(self):
+        out = self.run_script(stdin='desktop/ui/src/app.rs\n')
+        self.assertEqual((out['desktop'], out['desktop-core']), ('true', 'false'))
 
     def test_no_images_is_an_empty_list(self):
         self.assertEqual(self.run_script(stdin='docs/x.md\n')['images'], '[]')
@@ -322,8 +372,9 @@ class Workflow(unittest.TestCase):
                 if candidate == 'true':
                     self.assertTrue(reuse.stands_for({'schema': 1, 'tree': 't', 'areas': sorted(ran)}, 't'))
 
-    def test_every_area_has_a_gated_job(self):
-        conditions = [str(job.get('if', '')) for job in self.ci['jobs'].values()]
+    def test_every_area_gates_a_job_or_an_input(self):
+        # desktop-core gates the desktop job's core_tests (GEL-559).
+        conditions = [str(job.get('if', '')) + str(job.get('with', '')) for job in self.ci['jobs'].values()]
         for area in changes.AREAS:
             with self.subTest(area=area):
                 self.assertTrue([c for c in conditions if f"needs.changes.outputs.{area} == 'true'" in c])

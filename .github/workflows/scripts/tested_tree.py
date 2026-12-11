@@ -21,8 +21,10 @@ import tempfile
 
 ARTIFACT = 'tested-tree'
 WORKFLOW = '.github/workflows/ci.yml'
-# The areas a run must have checked to stand for a push, which checks all.
-AREAS = ('backend', 'web', 'desktop', 'deploy')
+# The areas a run must have checked to stand for a push, which checks all;
+# with desktop-core, a run that skipped the media core's tests stands for
+# none (GEL-559).
+AREAS = ('backend', 'web', 'desktop', 'desktop-core', 'deploy')
 # What the cache keys hash: lock files and manifests, the toolchain, the
 # backend's build image and the libwebrtc build (ci.yml, desktop-native.yml).
 CACHE_INPUTS = ('Cargo.lock', 'Cargo.toml', 'package-lock.json', 'rust-toolchain.toml')

@@ -38,6 +38,7 @@ jobs:
       backend: ${{ steps.areas.outputs.backend }}
       web: ${{ steps.areas.outputs.web }}
       desktop: ${{ steps.areas.outputs.desktop }}
+      desktop-core: ${{ steps.areas.outputs.desktop-core }}
       deploy: ${{ steps.areas.outputs.deploy }}
       minio: ${{ steps.areas.outputs.minio }}
       minio-build: ${{ steps.areas.outputs.minio-build }}
@@ -613,6 +614,10 @@ jobs:
       # Packages after merge, for manual runs and for release candidates; never for other pull requests.
       package: ${{ github.event_name != 'pull_request' || needs.changes.outputs.candidate == 'true' }}
       candidate: ${{ needs.changes.outputs.candidate == 'true' }}
+      # The media core's own tests, unless a pull request changes nothing they
+      # read (GEL-559). Pushes run them: the development line sees a runner
+      # image that breaks them, and the Windows cache holds their worker.
+      core_tests: ${{ github.event_name != 'pull_request' || needs.changes.outputs.desktop-core == 'true' }}
 
   # A libwebrtc package that a push built goes into the libwebrtc-packages
   # release, from a job that runs none of libwebrtc's build code.
@@ -697,6 +702,7 @@ jobs:
             backend=${{ needs.changes.outputs.backend }}
             web=${{ needs.changes.outputs.web }}
             desktop=${{ needs.changes.outputs.desktop }}
+            desktop-core=${{ needs.changes.outputs.desktop-core }}
             deploy=${{ needs.changes.outputs.deploy }}
             minio=${{ needs.changes.outputs.minio }}
         run: |

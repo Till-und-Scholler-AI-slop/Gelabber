@@ -29,6 +29,12 @@ on:
         type: string
         required: false
         default: ""
+      # Off for a pull request that changes nothing they read (ci.yml, GEL-559).
+      core_tests:
+        description: Run the media core's own tests (loopback calls, screen capture, voice)
+        type: boolean
+        required: false
+        default: true
     # Release runs only (desktop-release.yml passes them by name).
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
@@ -362,15 +368,19 @@ jobs:
       # loopback call must use it. Profile ci retries a failed test once and
       # writes JUnit (desktop/.config/nextest.toml); nextest skips doctests.
       # The media tests run one at a time, the others side by side (GEL-393).
+      # Without core_tests, ci-media runs the call crate's tests alone (GEL-559).
       - name: Loopback call against mediasoup 0.33
         if: inputs.release_tag == ''
         env:
           GELABBER_EXPECT_H264: "1"
           MEDIA_TESTS: package(gelabber-media-core) | package(gelabber-call)
+          CORE_TESTS: ${{ inputs.core_tests }}
         run: |
           set -uo pipefail
           status=0
-          cargo nextest run --profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$MEDIA_TESTS" || status=1
+          media="$MEDIA_TESTS"
+          if [ "$CORE_TESTS" != true ]; then media='package(gelabber-call)'; fi
+          cargo nextest run --profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$media" || status=1
           cargo nextest run --profile ci --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "not ($MEDIA_TESTS)" || status=1
           cargo test --locked --manifest-path desktop/Cargo.toml --doc || status=1
           exit "$status"
@@ -394,7 +404,7 @@ jobs:
           retention-days: 7
 
       - name: Loopback call with the GStreamer H264 encoder
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         env:
           GELABBER_EXPECT_H264: "1"
           GELABBER_H264_ENCODER: x264enc
@@ -403,7 +413,7 @@ jobs:
         run: cargo test --locked --manifest-path desktop/Cargo.toml --test mediasoup_loopback -- --nocapture
 
       - name: Loopback call with the GStreamer H264 decoder
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         env:
           GELABBER_EXPECT_H264: "1"
           GELABBER_H264_DECODER: avdec_h264
@@ -414,7 +424,7 @@ jobs:
       # AV1 through GStreamer in front of libaom and dav1d: av1enc and av1dec
       # (libaom in gst-plugins-bad) stand in for NVENC/VA-API/NVDEC.
       - name: Loopback call with GStreamer AV1 codecs
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         env:
           GELABBER_EXPECT_H264: "1"
           GELABBER_AV1_ENCODER: av1enc
@@ -429,7 +439,7 @@ jobs:
       # decoder it cannot link AV1 to videoconvert, so it does not start.
       # libaom and dav1d take over.
       - name: Loopback call with failing GStreamer AV1 codecs
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         env:
           GELABBER_EXPECT_H264: "1"
           GELABBER_AV1_ENCODER: identity
@@ -442,7 +452,7 @@ jobs:
       # Real xdg-desktop-portal frontend and PipeWire, with a test backend
       # whose monitor is a shared-memory test stream (no compositor or GPU here).
       - name: Screen capture through the ScreenCast portal
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         timeout-minutes: 15
         env:
           GELABBER_TEST_SCREEN: "1"
@@ -458,7 +468,7 @@ jobs:
       # the speakers. Covers device selection, the three processing modes
       # (RNNoise included), Opus through mediasoup and playout.
       - name: Voice through PulseAudio devices
-        if: inputs.release_tag == ''
+        if: inputs.release_tag == '' && inputs.core_tests
         id: voice
         timeout-minutes: 10
         env:
@@ -771,7 +781,7 @@ jobs:
       # worker is there.
       - name: Tests of the core with their mediasoup worker (build)
         id: worker
-        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.core_tests && steps.core.outcome == 'success' }}
         timeout-minutes: 45
         run: cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --no-run
 
@@ -784,7 +794,7 @@ jobs:
       # libwebrtc sends from the machine's address, which Windows may not route
       # to 127.0.0.1: the script moves the tests' server if needed.
       - name: Address for the loopback call
-        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.core_tests && steps.core.outcome == 'success' }}
         run: ./desktop/packaging/native/windows/loopback-address.ps1
 
       # The Linux job's call through an in-process mediasoup worker. H264 only

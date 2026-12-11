@@ -27,9 +27,20 @@ AREAS = {
                 # read the workflows with its neighbours (GEL-431).
                 'deploy/compose/tests/prerequisites.py', 'deploy/compose/tests/workflow_data.py',
                 'deploy/compose/tests/requirements.txt',
-                # The workflows that build, store and release the desktop app.
+                # The workflows that build, store and release the desktop app,
+                # and the scripts they install with.
                 CI, '.github/workflows/desktop-native.yml', '.github/workflows/desktop-release.yml',
-                '.github/workflows/libwebrtc-store.yml', '.github/workflows/scripts/apt-install.sh'),
+                '.github/workflows/libwebrtc-store.yml', '.github/workflows/scripts/apt-install.sh',
+                '.github/workflows/scripts/rust-toolchain.sh', '.github/workflows/scripts/install-nextest.sh'),
+    # What the media core's own tests read (desktop-native.yml): the core, its
+    # C++ and libwebrtc, its test kit, the nextest profiles, the toolchain,
+    # the test packages and the steps. A pull request that changes none of it
+    # skips them (GEL-559). Each of these starts desktop too.
+    'desktop-core': ('desktop/core/', 'desktop/native/', 'desktop/testing/', 'desktop/Cargo.toml',
+                     'desktop/Cargo.lock', 'desktop/.config/', 'rust-toolchain.toml',
+                     '.github/workflows/scripts/rust-toolchain.sh', CI, '.github/workflows/desktop-native.yml',
+                     '.github/workflows/scripts/apt-install.sh', '.github/workflows/scripts/install-nextest.sh',
+                     'desktop/packaging/native/windows/loopback-address.ps1'),
     # The deployment tests also read the backend's build, both versions, the
     # web image's start script and Dockerfile (the PWA smoke's nginx), the
     # updater key and the workflows, which zizmor and actionlint check here.
