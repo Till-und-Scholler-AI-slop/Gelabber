@@ -2808,3 +2808,36 @@ async fn another_process_says_why_too(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_ended(&mut ws, "password_changed").await;
 }
+
+/// The reason is in Redis before the session is gone (GEL-496): a socket
+/// that finds its row gone while the revoking process's Redis writes still
+/// lag says why, not `expired`.
+#[sqlx::test]
+async fn a_slow_reason_still_comes_before_the_session_is_gone(pool: PgPool) {
+    let redis = common::slow_redis::SlowRedis::start().await;
+    let here = common::ws_state_with(pool.clone(), &[("REDIS_URL", redis.url.clone())]);
+    let there = common::ws_state(pool);
+    let mut second = Client::from_state(here.clone());
+    second.bootstrap().await;
+    let res = second.register(ADA, ADA_PASSWORD, "Ada").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let there_addr = common::serve_ws_state(there.clone()).await;
+    let mut first = Client::from_state(there.clone());
+    first.bootstrap().await;
+    let res = first.login(ADA, ADA_PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut ws = ws::connect(there_addr, &first).await;
+    ws::registered(&mut ws).await;
+
+    // Several of the socket's 40 ms session checks fit into the lag.
+    redis.delay(Duration::from_millis(150));
+    let res = second
+        .send(
+            Method::POST,
+            "/api/auth/password",
+            Some(json!({ "current_password": ADA_PASSWORD, "password": "another one 123" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_ended(&mut ws, "password_changed").await;
+}

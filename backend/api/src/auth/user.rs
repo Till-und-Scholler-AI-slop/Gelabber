@@ -298,16 +298,14 @@ pub async fn password_hash_by_id(db: &PgPool, id: Uuid) -> Result<Option<String>
     )
 }
 
-/// Replaces the hash and drops every session of the account in the same
-/// transaction, so no cookie issued under the old password outlives it, nor
-/// a mailed reset link. Returns the removed session hashes for the
-/// live-connection cleanup.
+/// Replaces the hash and drops every session of the account in `tx`, so no
+/// cookie issued under the old password outlives it, nor a mailed reset
+/// link. Returns the removed session hashes for `session::end`.
 pub async fn set_password_hash(
-    db: &PgPool,
+    tx: &mut PgConnection,
     id: Uuid,
     password_hash: &str,
 ) -> Result<Vec<Vec<u8>>, ApiError> {
-    let mut tx = db.begin().await?;
     sqlx::query("UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(password_hash)
@@ -322,7 +320,6 @@ pub async fn set_password_hash(
             .bind(id)
             .fetch_all(&mut *tx)
             .await?;
-    tx.commit().await?;
     Ok(revoked)
 }
 
