@@ -839,7 +839,7 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 
 | Key | Type |
 |---|---|
-| `channel_id` | uuid (text channel, DM, or with `voice=1` a voice channel) |
+| `channel_id` | uuid (text channel, DM or voice channel) |
 | `server_id` | nullable uuid (null for DMs) |
 | `read_message_id` | nullable uuid |
 | `read_at` | nullable ts |
@@ -854,7 +854,7 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 
 | Method & path | Web fn | Request | Success | Notes |
 |---|---|---|---|---|
-| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM, and for every voice channel (its chat, v0.16, GEL-211) | The desktop app asks with `?voice=1`: without it a request with `User-Agent: Gelabber-Desktop/…` gets no voice channel rows, so a v0.15 app does not count a chat it cannot show (until v0.17). Every other client gets them without asking. The v0.16 app offers a voice channel's chat only where the list holds a row for it: a v0.15 server ignores the query and lists none, and the app then shows the stage alone (until v0.17) |
+| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM, and for every voice channel (its chat, v0.16, GEL-211) | From v0.17 every client gets the voice channel rows. A v0.16 server sends them to a request with `User-Agent: Gelabber-Desktop/…` only with `?voice=1`, so the desktop app keeps asking (remove in v0.18); a v0.17 server ignores the query |
 | `PUT /api/channels/{id}/read` | `markChannelRead` / `markRead` | `{}` (to newest since joining) or `{message_id}`; JSON body required | `200 ReadState` | position only moves forward; `404` message not in channel |
 | `PUT /api/servers/{id}/read` | `markServerRead` | no body | `200 ReadState[]` (only rows that moved) | `read_bulk` limit |
 | `PUT /api/messages/read-all` | `markAllRead` | `{scope: "all" \| "dms"}` (default `all`) | `200 ReadState[]` (moved rows) | `read_bulk` limit |

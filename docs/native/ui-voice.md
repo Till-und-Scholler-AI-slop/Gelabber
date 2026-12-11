@@ -171,13 +171,13 @@ Each voice channel has a chat of its own: the message pane of a text channel (ui
 
 **Which conversation is in front.** On a voice channel's page with the chat closed none is: its messages are announced (preview, system notification, sound) and stay unread. With the chat open it is the voice channel: its messages are read as they arrive and announced nowhere. A toast or a system notification of a voice chat's message, on another page, says "Chat in {voice}" where a text channel says `#name`, and opening it opens the page with the chat (native: the notification's path ends in `#chat`).
 
-**In the server's overview** (GEL-512) a voice channel's chat counts as a text channel: an unread one gets a card under "Verpasst" (`SpeakerIcon` 16 and the name without `#` where a text channel shows `HashIcon` and `#name`; the reply field "Antworten in {name}"), and its card's name, "Öffnen" and "{n} weitere" open the page with the chat. "Geteilt" shows the files of voice channel chats too, tagged with the channel's name without `#`; the tags show only where the files shown come from more than one channel. A click opens the page with the chat at the message. A v0.15 desktop app, which shows no voice channel chat, gets neither (`GET /api/servers/{id}/attachments` leaves them out unless the app sends `voice=1`; remove in v0.17).
+**In the server's overview** (GEL-512) a voice channel's chat counts as a text channel: an unread one gets a card under "Verpasst" (`SpeakerIcon` 16 and the name without `#` where a text channel shows `HashIcon` and `#name`; the reply field "Antworten in {name}"), and its card's name, "Öffnen" and "{n} weitere" open the page with the chat. "Geteilt" shows the files of voice channel chats too, tagged with the channel's name without `#`; the tags show only where the files shown come from more than one channel. A click opens the page with the chat at the message.
 
 **A Live in the voice channel** (the in-app notice, its system notification and the push) follows that voice channel's notification level and mute, as a message of its chat that names nobody does: the channel's level, else the server's, announced at "all" only; muted while the channel's or the server's mute holds (GEL-512; web `liveNoticeSetting`, native `rules::live_decision`, backend `push/voice.rs`). A call that begins still follows "Push, wenn ein Anruf beginnt" on the server's setting.
 
 **Unread, level and mute** are the channel's own, as for a text channel: the row in the channel list (§7) and the row menu's notification entries.
 
-**Servers of v0.15** have no such chat. The native app offers it (button, row menu, unread on the row) only where the unread list holds a row for the voice channel (`State::has_voice_chat`), so against a v0.15 server the voice page is the stage alone; remove in v0.17.
+**Servers of v0.16** send a desktop app the chats' rows, files and events only when it asks: the native app sends `voice=1` on `GET /api/messages/unread` and `GET /api/servers/{id}/attachments`, and `vc` in the gateway's `caps`; remove in v0.18.
 
 ---
 

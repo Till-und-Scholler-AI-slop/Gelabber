@@ -651,12 +651,8 @@ pub struct Invite {
     pub expires_at: Option<Timestamp>,
     pub max_uses: Option<i32>,
     pub uses: i32,
-    /// Who made the link. A v0.15 server does not send it: `None` then,
-    /// and encoding leaves both fields out as that server did.
-    /// remove in v0.17 (the field becomes `String`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub creator_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Who made the link.
+    pub creator_name: String,
     pub creator_avatar_url: Option<String>,
 }
 

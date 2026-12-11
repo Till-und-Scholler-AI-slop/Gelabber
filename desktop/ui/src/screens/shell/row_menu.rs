@@ -54,17 +54,16 @@ impl Owner {
     }
 
     /// Its notification target, if it has notifications.
-    fn target(&self, app: &AppCtx) -> Option<Target> {
+    fn target(&self) -> Option<Target> {
         match self {
             Owner::Channel(server, ch) if ch.kind == ChannelKind::Text => {
                 Some(Target::channel(ch.id, *server, format!("#{}", ch.name)))
             }
             // A voice channel's notifications are those of its chat
-            // (GEL-211), where the server has one.
-            Owner::Channel(server, ch) => app
-                .client
-                .with_state(|s| s.has_voice_chat(ch.id))
-                .then(|| Target::channel(ch.id, *server, ch.name.clone()).voice_chat()),
+            // (GEL-211).
+            Owner::Channel(server, ch) => {
+                Some(Target::channel(ch.id, *server, ch.name.clone()).voice_chat())
+            }
             Owner::Category(..) => None,
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
@@ -375,7 +374,7 @@ fn levels(own: notify::Setting, server: Option<notify::Setting>) -> Vec<Leaf> {
 /// How long until `owner`'s timed mute ends or the next minute starts,
 /// whichever is first: the menu's mute line changes no sooner.
 fn timed_mute_wait(app: &AppCtx, owner: &Owner) -> Option<std::time::Duration> {
-    let target = owner.target(app)?;
+    let target = owner.target()?;
     let now = app.client.http().server_now();
     let own = app
         .client
@@ -406,7 +405,7 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }),
         _ => false,
     };
-    let mut out = match owner.target(app) {
+    let mut out = match owner.target() {
         Some(target) => {
             let (own, server, unread) = app.client.with_state(|s| {
                 (
@@ -828,7 +827,7 @@ fn leaf_act(leaf: &Leaf) -> Option<Act> {
 
 fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
     let now = app.client.http().server_now();
-    if let Some(target) = owner.target(app) {
+    if let Some(target) = owner.target() {
         let own = app
             .client
             .with_state(|s| notify::setting_of(s, target.scope, target.id));

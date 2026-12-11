@@ -957,39 +957,6 @@ fn a_toast_of_the_voice_chat_opens_that_chat() {
     assert!(layout::sidebars(&harness.ctx).chat_open);
 }
 
-/// A v0.15 server lists no read state for a voice channel and refuses its
-/// messages: the app offers no chat there. Remove in v0.17.
-#[test]
-fn a_server_without_voice_chats_shows_the_stage_alone() {
-    let _config = TempConfig::new("voice-chat-old-server");
-    let api = api(&unread(json!([])));
-    let mut harness = open(&api);
-    // The device has the column open from a newer server.
-    layout::set_chat_shown(
-        &harness.ctx,
-        LOUNGE.parse().expect("uuid"),
-        layout::ChatLayout::Column {
-            chat: 340.0,
-            max: 560.0,
-        },
-        true,
-    );
-    harness.run_steps(4);
-    wait_until_idle(&mut harness);
-    assert!(button(&harness).is_none());
-    assert!(!chat_open(&harness));
-    assert!(edge(&harness).is_none());
-    assert!(harness.query_by_label("Wer kommt heute?").is_none());
-    // The row keeps its name alone, and the stage the whole page.
-    assert!(
-        harness
-            .query_all_by_role_and_label(Role::Link, "Wohnzimmer")
-            .any(|n| n.rect().left() >= layout::RAIL_WIDTH)
-    );
-    let members = harness.get_by_label("Mitgliederliste ausblenden").rect();
-    assert_eq!(members.right(), 1280.0 - 248.0 - 12.0);
-}
-
 #[test]
 fn a_notifications_path_opens_the_chat() {
     let _config = TempConfig::new("voice-chat-path");
@@ -1002,13 +969,14 @@ fn a_notifications_path_opens_the_chat() {
     assert!(layout::sidebars(&harness.ctx).chat_open);
 }
 
+/// For v0.16 servers, remove in v0.18.
 #[test]
 fn the_app_tells_the_server_that_it_shows_voice_chats() {
     let _config = TempConfig::new("voice-chat-asks");
     let api = api(&unread(json!([chat_row(0, 0)])));
     let harness = open(&api);
     // A v0.16 server gives a desktop app the chats of voice channels only
-    // when it asks for them (backend `client_version::knows_voice_chat`):
+    // when it asks for them (its backend's `client_version::knows_voice_chat`):
     // their unread rows with `voice=1`, their events with the gateway
     // capability `vc`, which it splits out of the list next to `limit`.
     assert!(api.asked("GET /api/messages/unread?voice=1"));
