@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 
-import { notificationPermissionText } from "../messages/notify.ts";
+import {
+  notificationPermissionText,
+  type NotificationPermissionState,
+} from "../messages/notify.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
@@ -11,6 +14,28 @@ import {
 } from "../pwa/permission.ts";
 import { syncPush, type PushResult } from "../pwa/push.ts";
 import { Button } from "./ui/Button.tsx";
+
+/** What arrives while Gelabber is closed, once that is known. */
+function pushNote(
+  state: NotificationPermissionState,
+  push: PushResult | null,
+  mobile: boolean,
+):
+  | "permission.pushOn"
+  | "permission.pushNotSetUp"
+  | "permission.pushAfterAllow"
+  | "permission.whileRunning"
+  | null {
+  if (state === "granted" && push === "on") return "permission.pushOn";
+  // The operator set up no push: so on every device (GEL-219).
+  if (state === "granted" && push === "no_key")
+    return "permission.pushNotSetUp";
+  if (!mobile) return null;
+  if (state === "default") return "permission.pushAfterAllow";
+  return state === "granted" && push !== null
+    ? "permission.whileRunning"
+    : null;
+}
 
 /** `id` names the status line, for the switch it describes. */
 export function NotificationPermissionStatus({ id }: { id?: string }) {
@@ -34,6 +59,7 @@ export function NotificationPermissionStatus({ id }: { id?: string }) {
       live = false;
     };
   }, [state]);
+  const note = pushNote(state, push, device.mobile);
   const request = async () => {
     if (state === "unsupported") return;
     setPending(true);
@@ -65,19 +91,7 @@ export function NotificationPermissionStatus({ id }: { id?: string }) {
           mobile: device.mobile,
         })}
       </p>
-      {state === "granted" && push === "on" ? (
-        <p className="mt-2">{t("permission.pushOn")}</p>
-      ) : (
-        device.mobile &&
-        (state === "granted" || state === "default") &&
-        (state === "default" || push !== null) && (
-          <p className="mt-2">
-            {state === "default"
-              ? t("permission.pushAfterAllow")
-              : t("permission.whileRunning")}
-          </p>
-        )
-      )}
+      {note ? <p className="mt-2">{t(note)}</p> : null}
       {state === "default" && (
         <Button
           size="sm"

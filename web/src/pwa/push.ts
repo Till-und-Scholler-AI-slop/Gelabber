@@ -11,7 +11,9 @@ import { activeServiceWorker } from "./register.ts";
 
 type PushRegistration = Pick<ServiceWorkerRegistration, "pushManager">;
 
-export type PushResult = "on" | "off" | "unavailable";
+/** `off`: notifications are not allowed; `unavailable`: no service worker
+ * here; `no_key`: the server has no push set up (GEL-219). */
+export type PushResult = "on" | "off" | "unavailable" | "no_key";
 
 export function decodeKey(key: string): Uint8Array<ArrayBuffer> {
   const base64 = key.replace(/-/g, "+").replace(/_/g, "/");
@@ -43,7 +45,7 @@ export async function syncPush(
   const worker = registration ?? (await activeServiceWorker());
   if (!worker?.pushManager) return "unavailable";
   const { key } = await api<{ key: string | null }>("/push/key");
-  if (!key) return "unavailable";
+  if (!key) return "no_key";
   const serverKey = decodeKey(key);
   let subscription = await worker.pushManager.getSubscription();
   if (
