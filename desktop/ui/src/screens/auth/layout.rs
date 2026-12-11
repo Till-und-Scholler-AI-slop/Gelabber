@@ -254,7 +254,7 @@ fn meta_row(
             Block::single(ui, label, LEGAL, color).paint(ui.painter(), rect.min);
             link::underline(ui.painter(), LEGAL, y, rect.left(), rect.right(), color);
             if response.clicked() {
-                crate::platform::open_url_logged(url);
+                crate::platform::open_link(ui.ctx(), url);
             }
             x += widths[i] + GAP_X;
         }

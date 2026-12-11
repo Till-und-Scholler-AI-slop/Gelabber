@@ -664,7 +664,7 @@ pub fn show(
                     c.muted,
                 );
                 if resp.clicked() {
-                    crate::platform::open_url_logged("https://www.unicode.org/license.txt");
+                    crate::platform::open_link(ui.ctx(), "https://www.unicode.org/license.txt");
                 }
             },
             None,

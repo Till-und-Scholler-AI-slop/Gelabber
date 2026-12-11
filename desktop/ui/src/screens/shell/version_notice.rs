@@ -47,7 +47,7 @@ pub fn show(ctx: &Context, client: &Client) {
         true,
     ) {
         Some(0) if gap == VersionGap::AppTooOld => {
-            crate::platform::open_url_logged(&update::latest_release_page());
+            crate::platform::open_link(ctx, &update::latest_release_page());
         }
         Some(_) => {
             ctx.data_mut(|d| d.insert_temp(dismissed(), server));

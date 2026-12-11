@@ -1296,7 +1296,7 @@ impl Updater {
         match notice.paint(ctx) {
             Some(Click::Later) => self.dismissed = Some(notice.version),
             Some(Click::Download) => {
-                super::open_url_logged(&release_page(&notice.version));
+                super::open_link(ctx, &release_page(&notice.version));
             }
             Some(Click::Restart) => {
                 self.requested = true;

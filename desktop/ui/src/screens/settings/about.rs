@@ -10,7 +10,7 @@ use gelabber_i18n::{auth, common, settings as texts};
 use super::controls::{self, RowButton};
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::platform::open_url_logged;
+use crate::platform::open_link;
 use crate::platform::update::{self, Install};
 use crate::screens::auth::layout::legal_links;
 use crate::screens::chat::clipboard;
@@ -87,7 +87,7 @@ pub fn area(ui: &mut Ui, app: &AppCtx, s: &mut State) {
         Some(RowButton::new(texts::about_licences_open())),
     );
     if licences {
-        open_url_logged(&notices_url(VERSION));
+        open_link(ui.ctx(), &notices_url(VERSION));
     }
 }
 
@@ -120,7 +120,7 @@ fn this_app(ui: &mut Ui, s: &mut State) {
         }
         let notes = Link::new(texts::about_app_release_notes()).style(text::BODY);
         if ui.add(notes).clicked() {
-            open_url_logged(&update::release_page(VERSION));
+            open_link(ui.ctx(), &update::release_page(VERSION));
         }
         if let Some((message, tone)) = s.copy.current(ui) {
             ui.add(InlineStatus::new(Some(&message), tone));
@@ -159,7 +159,7 @@ fn this_instance(ui: &mut Ui, app: &AppCtx) {
                 ui.spacing_mut().item_spacing = vec2(16.0, 8.0);
                 for (label, url) in &legal {
                     if ui.add(Link::new(label).style(text::UI)).clicked() {
-                        open_url_logged(url);
+                        open_link(ui.ctx(), url);
                     }
                 }
             })

@@ -133,7 +133,7 @@ fn updates(ui: &mut Ui, view: &SetupView) {
                 .add(Button::new(texts::app_download()).primary())
                 .clicked()
         {
-            crate::platform::open_url_logged(&update::release_page(&n.version));
+            crate::platform::open_link(&ctx, &update::release_page(&n.version));
         }
         let check = Button::new(texts::app_check_updates())
             .pending(view.checking.then_some(texts::app_checking_updates()))

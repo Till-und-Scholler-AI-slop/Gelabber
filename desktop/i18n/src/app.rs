@@ -89,6 +89,13 @@ crate::strings! {
     update_required_lead = "Dieser Server unterstützt diese Version von Gelabber nicht mehr. Lade die neue Version herunter, dann geht es weiter."
         | "This server no longer supports this version of Gelabber. Download the new version to carry on.";
 
+    // A link the system could not open (GEL-270): the address goes to the
+    // clipboard instead.
+    open_browser_failed = "Der Browser ließ sich nicht öffnen." | "The browser couldn’t be opened.";
+    open_mail_failed = "Das Mailprogramm ließ sich nicht öffnen."
+        | "The mail program couldn’t be opened.";
+    open_address_copied = "Die Adresse ist in der Zwischenablage." | "The address is on the clipboard.";
+
     // The tray (native only).
     tray_unread = "Gelabber: ungelesene Nachrichten" | "Gelabber: unread messages";
     tray_open = "Gelabber öffnen" | "Open Gelabber";

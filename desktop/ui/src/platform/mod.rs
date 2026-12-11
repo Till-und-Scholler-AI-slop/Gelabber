@@ -27,7 +27,7 @@ pub mod update;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
-pub use open::{open_url, open_url_logged};
+pub use open::{open_link, open_url};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

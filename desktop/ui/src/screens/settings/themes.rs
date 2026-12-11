@@ -1499,7 +1499,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         // Under the baseline, not at the bottom of the 1.6 line box.
         link::underline(ui.painter(), foot, r.top(), r.left(), r.right(), c.muted);
         if Link::interact(ui, r, Id::unique("gelabber-omarchy"), "Omarchy").clicked() {
-            crate::platform::open_url_logged(
+            crate::platform::open_link(
+                ui.ctx(),
                 "https://github.com/omacom/omarchy/tree/quattro/themes",
             );
         }

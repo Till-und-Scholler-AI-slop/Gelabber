@@ -29,7 +29,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         ui.add_space(space::S6);
         let download = ui.add(Button::new(app::update_download()).primary().large().fill());
         if download.clicked() {
-            crate::platform::open_url_logged(&update::latest_release_page());
+            crate::platform::open_link(ui.ctx(), &update::latest_release_page());
         }
     });
 }

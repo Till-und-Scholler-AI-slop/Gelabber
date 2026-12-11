@@ -651,9 +651,11 @@ fn account_keys(ui: &Ui, ids: &[Id], field: Id) {
 fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem) {
     match item {
         MenuItem::Profile => app.nav.navigate("/settings/profile"),
-        MenuItem::Operator => {
-            super::operator::open_in_browser(app, &super::operator::web_path(None))
-        }
+        MenuItem::Operator => super::operator::open_in_browser(
+            ui.ctx(),
+            app,
+            &super::operator::web_path(None),
+        ),
         MenuItem::SwitchServer => crate::setup::switch_server(ui.ctx()),
         MenuItem::SignOut => log_out(ui.ctx(), app),
         MenuItem::Feedback => {

@@ -702,6 +702,7 @@ impl GelabberApp {
                 public_pages: self.client.with_state(|s| s.public_pages.clone()),
             };
             screens::auth::update_required::show(ui, &mut app);
+            self.show_toasts(ui);
             return;
         }
 
@@ -721,6 +722,7 @@ impl GelabberApp {
             } else {
                 screens::auth::layout::placeholder(ui);
             }
+            self.show_toasts(ui);
             return;
         }
 
@@ -764,19 +766,24 @@ impl GelabberApp {
         screens::shell::version_notice::show(&ctx, &self.client);
         // A file choice that no desktop chooser took: the path field.
         crate::platform::files::show_in_app(&ctx);
-        // Where a save went, or why it did not.
-        for (text, failed) in crate::platform::files::take_notices(&ctx) {
+        self.show_toasts(ui);
+        crate::widgets::opener::restore(&ctx);
+    }
+
+    /// The toasts, with the notices queued on the context since the last
+    /// pass: where a save went or why not, a link the system could not
+    /// open. A toast's action ("Ansehen") opens its page.
+    fn show_toasts(&mut self, ui: &mut Ui) {
+        for (text, failed) in crate::platform::files::take_notices(ui.ctx()) {
             if failed {
                 self.toasts.error(text);
             } else {
                 self.toasts.notify(text);
             }
         }
-        // A toast's action ("Ansehen") opens its page.
         if let Some(href) = self.toasts.show(ui, !is_workspace(self.nav.route())) {
             self.nav.navigate(&href);
         }
-        crate::widgets::opener::restore(&ctx);
     }
 }
 
@@ -1605,7 +1612,7 @@ mod tests {
     #[test]
     fn a_server_that_refuses_this_version_asks_for_an_update() {
         use egui_kittest::kittest::Queryable;
-        use testkit::{FakeApi, Reply, launcher, wait_for_label};
+        use testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label};
         let _config = crate::platform::paths::testing::TempConfig::new("app-update-required");
         let api = FakeApi::start(true, |_, _, _| Some(Reply::error(426, "update_required")));
         let mut harness = launcher(&api, "/");
@@ -1620,6 +1627,14 @@ mod tests {
             recording.opened(),
             vec![crate::platform::update::latest_release_page()]
         );
+        drop(recording);
+        // A browser that does not start: the page says so (GEL-270).
+        let _failing = crate::platform::open_testing::Recording::failing();
+        harness.get_by_label("Herunterladen").click();
+        wait_for(&mut harness, "the toast", |h| {
+            h.query_by_label_contains("Der Browser ließ sich nicht öffnen.")
+                .is_some()
+        });
     }
 
     /// The click on "Abmelden" runs in a frame whose page session is still

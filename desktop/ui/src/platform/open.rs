@@ -1,6 +1,9 @@
 //! Opening a link in the system's browser or mail program: the one way the
 //! app hands a URL to the OS. Only http, https and mailto pass, and the URL
 //! never goes through a shell (a chat link's `&` must not start a command).
+//! A click that the system could not hand over says so ([`open_link`]).
+
+use gelabber_i18n::app as texts;
 
 /// The schemes the app opens outside itself.
 const SCHEMES: [&str; 3] = ["http", "https", "mailto"];
@@ -16,12 +19,42 @@ fn checked(url: &str) -> Result<String, String> {
 
 /// Opens `url` in the default browser (mail program for `mailto:`).
 pub fn open_url(url: &str) -> Result<(), String> {
-    let url = checked(url)?;
+    hand_over(&checked(url)?)
+}
+
+/// A checked URL to the system, or to a test's [`testing::Recording`].
+fn hand_over(url: &str) -> Result<(), String> {
     #[cfg(test)]
-    if testing::record(&url) {
-        return Ok(());
+    if let Some(recorded) = testing::record(url) {
+        return recorded;
     }
-    launch(&url)
+    launch(url)
+}
+
+/// Opens `url` from a click (GEL-270). A link the app does not open is
+/// only logged; one the system could not hand to the browser or mail
+/// program goes to the clipboard, and a toast says so.
+pub fn open_link(ctx: &egui::Context, url: &str) {
+    let url = match checked(url) {
+        Ok(url) => url,
+        Err(e) => {
+            tracing::warn!("open url: {e}");
+            return;
+        }
+    };
+    let Err(e) = hand_over(&url) else { return };
+    tracing::warn!("open url: {e}");
+    let mut text = if url.starts_with("mailto:") {
+        texts::open_mail_failed()
+    } else {
+        texts::open_browser_failed()
+    }
+    .to_owned();
+    if crate::screens::chat::clipboard::copy(ctx, &url) {
+        text.push(' ');
+        text += texts::open_address_copied();
+    }
+    super::files::notice(ctx, text, true);
 }
 
 /// Tests: the URLs this thread opened instead of handing them to the OS.
@@ -29,8 +62,15 @@ pub fn open_url(url: &str) -> Result<(), String> {
 pub(crate) mod testing {
     use std::cell::RefCell;
 
+    /// The URLs kept, and whether the system is to refuse them.
+    #[derive(Default)]
+    struct Kept {
+        urls: Vec<String>,
+        failing: bool,
+    }
+
     thread_local! {
-        static OPENED: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+        static OPENED: RefCell<Option<Kept>> = const { RefCell::new(None) };
     }
 
     /// Until the guard drops, this thread's opened URLs are kept, not opened.
@@ -38,12 +78,25 @@ pub(crate) mod testing {
 
     impl Recording {
         pub fn start() -> Self {
-            OPENED.with(|o| *o.borrow_mut() = Some(Vec::new()));
+            OPENED.with(|o| *o.borrow_mut() = Some(Kept::default()));
+            Self(())
+        }
+
+        /// As [`Self::start`], with a system that cannot open them.
+        pub fn failing() -> Self {
+            OPENED.with(|o| {
+                *o.borrow_mut() = Some(Kept {
+                    failing: true,
+                    ..Kept::default()
+                })
+            });
             Self(())
         }
 
         pub fn opened(&self) -> Vec<String> {
-            OPENED.with(|o| o.borrow().clone().unwrap_or_default())
+            OPENED
+                .with(|o| o.borrow().as_ref().map(|k| k.urls.clone()))
+                .unwrap_or_default()
         }
     }
 
@@ -53,22 +106,18 @@ pub(crate) mod testing {
         }
     }
 
-    /// True when the URL was kept for a test.
-    pub(super) fn record(url: &str) -> bool {
-        OPENED.with(|o| match o.borrow_mut().as_mut() {
-            Some(list) => {
-                list.push(url.to_owned());
-                true
-            }
-            None => false,
+    /// What the system said to a URL kept for a test; `None` outside one.
+    pub(super) fn record(url: &str) -> Option<Result<(), String>> {
+        OPENED.with(|o| {
+            let mut kept = o.borrow_mut();
+            let kept = kept.as_mut()?;
+            kept.urls.push(url.to_owned());
+            Some(if kept.failing {
+                Err(format!("{url}: no opener"))
+            } else {
+                Ok(())
+            })
         })
-    }
-}
-
-/// Logs what [`open_url`] refused or could not do; for clicks with no place to show it.
-pub fn open_url_logged(url: &str) {
-    if let Err(e) = open_url(url) {
-        tracing::warn!("open url: {e}");
     }
 }
 
@@ -161,5 +210,75 @@ mod tests {
             args[0].to_str().unwrap(),
             "https://example.com/?a&calc|x^y%PATH%"
         );
+    }
+
+    thread_local! {
+        static COPIED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A context whose clipboard is [`COPIED`].
+    fn copying() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::screens::chat::clipboard::set_copier(&ctx, |_, text| {
+            COPIED.with(|c| c.borrow_mut().push(text.to_owned()));
+            true
+        });
+        ctx
+    }
+
+    /// A browser or mail program that does not start: the address is on
+    /// the clipboard and a toast says which program failed (GEL-270).
+    #[test]
+    fn a_link_the_system_cannot_open_goes_to_the_clipboard() {
+        let ctx = copying();
+        let opened = testing::Recording::failing();
+        open_link(&ctx, "https://example.com/a?b=c");
+        open_link(&ctx, "mailto:a@example.com");
+        assert_eq!(
+            opened.opened(),
+            ["https://example.com/a?b=c", "mailto:a@example.com"]
+        );
+        assert_eq!(
+            COPIED.with(|c| c.take()),
+            ["https://example.com/a?b=c", "mailto:a@example.com"]
+        );
+        assert_eq!(
+            crate::platform::files::take_notices(&ctx),
+            [
+                (
+                    "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
+                        .to_owned(),
+                    true
+                ),
+                (
+                    "Das Mailprogramm ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
+                        .to_owned(),
+                    true
+                ),
+            ]
+        );
+        // Without a clipboard the toast promises nothing about it.
+        crate::screens::chat::clipboard::set_copier(&ctx, |_, _| false);
+        open_link(&ctx, "https://example.com/");
+        assert_eq!(
+            crate::platform::files::take_notices(&ctx),
+            [("Der Browser ließ sich nicht öffnen.".to_owned(), true)]
+        );
+    }
+
+    /// A refused scheme is not the system's failure: nothing is copied and
+    /// no toast shows; an opened link is quiet too.
+    #[test]
+    fn a_refused_or_opened_link_says_nothing() {
+        let ctx = copying();
+        let opened = testing::Recording::failing();
+        open_link(&ctx, "file:///etc/passwd");
+        assert!(opened.opened().is_empty());
+        drop(opened);
+        let opened = testing::Recording::start();
+        open_link(&ctx, "https://example.com/");
+        assert_eq!(opened.opened(), ["https://example.com/"]);
+        assert!(COPIED.with(|c| c.take()).is_empty());
+        assert!(crate::platform::files::take_notices(&ctx).is_empty());
     }
 }
