@@ -124,10 +124,30 @@ mod tests {
         wait_for_label(&mut h, "Anfrage senden");
     }
 
-    /// GEL-265: `/d` shows the overview although the last DM is listed;
-    /// only the rail's tile opens that one.
+    /// The link named "Direktnachrichten" farthest left (the rail's tile)
+    /// or right (the DM sidebar's heading).
+    fn dms_link(
+        h: &egui_kittest::Harness<'_, crate::Launcher>,
+        rightmost: bool,
+    ) -> Option<egui::accesskit::NodeId> {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let x =
+            |n: &egui_kittest::Node<'_>| n.accesskit_node().bounding_box().map_or(0.0, |r| r.x0);
+        let links = h
+            .query_all_by_label("Direktnachrichten")
+            .filter(|n| n.accesskit_node().role() == Role::Link);
+        let pick = if rightmost {
+            links.max_by(|a, b| x(a).total_cmp(&x(b)))
+        } else {
+            links.min_by(|a, b| x(a).total_cmp(&x(b)))
+        };
+        pick.map(id_of)
+    }
+
+    /// GEL-265: the DM sidebar's heading leads to the overview, which stays
+    /// although the last DM is listed; the rail's tile opens that one.
     #[test]
-    fn the_overview_does_not_jump_to_the_last_dm() {
+    fn the_sidebar_heading_leads_to_the_overview() {
         const DM: &str = "00000000-0000-4000-8000-0000000000d7";
         let _config = TempConfig::new("dm-index-stays");
         let api = FakeApi::start(true, |method, path, _| {
@@ -144,32 +164,19 @@ mod tests {
                 _ => workspace(method, path),
             }
         });
-        // Signed in first: the DM opened is remembered for the account.
         let mut h = launcher(&api, "/");
-        wait_until_idle(&mut h);
-        h.state_mut()
-            .app()
-            .expect("app")
-            .navigate(&format!("/d/{DM}"));
-        wait_until_idle(&mut h);
-        h.state_mut().app().expect("app").navigate("/d");
+        // No conversation yet: the rail's tile opens the overview; there
+        // the conversation is opened from the sidebar.
+        click_node(&mut h, "the rail's tile", |h| dms_link(h, false));
+        wait_for_path(&mut h, "/d");
+        click_role(&mut h, Role::Link, "Jonas");
+        wait_for_path(&mut h, &format!("/d/{DM}"));
+        click_node(&mut h, "the sidebar's heading", |h| dms_link(h, true));
+        wait_for_path(&mut h, "/d");
         wait_until_idle(&mut h);
         let route = h.state_mut().app().expect("app").nav().route().path();
         assert_eq!(route, "/d", "stays on the overview");
-        // The rail's tile still leads to it: the leftmost of the links of
-        // that name (the sidebar's heading is one too).
-        click_node(&mut h, "the rail's tile", |h| {
-            use egui_kittest::kittest::{NodeT, Queryable};
-            h.query_all_by_label("Direktnachrichten")
-                .filter(|n| n.accesskit_node().role() == Role::Link)
-                .min_by(|a, b| {
-                    let x = |n: &egui_kittest::Node<'_>| {
-                        n.accesskit_node().bounding_box().map_or(f64::MAX, |r| r.x0)
-                    };
-                    x(a).total_cmp(&x(b))
-                })
-                .map(id_of)
-        });
+        click_node(&mut h, "the rail's tile", |h| dms_link(h, false));
         wait_for_path(&mut h, &format!("/d/{DM}"));
     }
 }

@@ -63,7 +63,18 @@ export function DmSidebar({
       className="channel-sidebar dm-sidebar"
     >
       <header className="dm-sidebar-heading">
-        <h2>{t("sidebar.title")}</h2>
+        {/* The way to the overview (`/d`), with Freunde, while the rail's
+            tile opens the last conversation (GEL-265). */}
+        <h2>
+          <Link
+            to="/d"
+            className="dm-sidebar-heading-link"
+            activeOptions={{ exact: true }}
+            activeProps={{ "aria-current": "page" }}
+          >
+            {t("sidebar.title")}
+          </Link>
+        </h2>
         <IconButton
           label={t("newMessage")}
           icon={<PlusIcon size={18} />}
