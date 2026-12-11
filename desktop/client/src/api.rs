@@ -567,8 +567,8 @@ impl Http {
     /// The newest files of the server's text channels and voice channel
     /// chats the user may read, newest message first (the overview's
     /// "Geteilt"); `limit` 1..=50. `voice=1`: this app shows the chats of
-    /// voice channels (GEL-211), so their files too (GEL-512); remove in
-    /// v0.17, as for [`Self::unread`].
+    /// voice channels (GEL-211), so their files too (GEL-512); for v0.16
+    /// servers, remove in v0.18, as for [`Self::unread`].
     pub async fn shared_files(&self, server: Uuid, limit: u32) -> Result<Vec<SharedFile>> {
         let qs = query(&[
             ("limit", Some(limit.to_string())),
@@ -814,8 +814,8 @@ impl Http {
     // -------------------------------------------------------- read state
 
     /// `voice=1`: this app shows the chats of voice channels (GEL-211) and
-    /// takes their rows. A server from v0.17 on sends them to every app;
-    /// remove in v0.17.
+    /// takes their rows. A v0.16 server sends them only to an app that
+    /// asks; from v0.17 on every app gets them. remove in v0.18.
     pub async fn unread(&self) -> Result<Vec<ReadState>> {
         self.get("/messages/unread?voice=1")
             .await

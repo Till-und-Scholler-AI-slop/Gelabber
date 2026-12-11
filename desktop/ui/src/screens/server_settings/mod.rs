@@ -1048,14 +1048,10 @@ fn expiry(at: Option<&chrono::DateTime<chrono::Utc>>, now_ms: f64) -> String {
 }
 
 /// The row's second line: "Jonas · erstellt am 01.12.2026 · 2/∞ benutzt ·
-/// läuft nie ab"; without a creator (a v0.15 server; remove in v0.17) only
-/// [`invite_line`].
+/// läuft nie ab".
 fn invite_hint(invite: &Invite, now_ms: f64) -> String {
     use chrono::{Datelike, Timelike};
     let line = invite_line(invite, now_ms);
-    let Some(name) = &invite.creator_name else {
-        return line;
-    };
     let local = invite.created_at.with_timezone(&chrono::Local);
     let date = gelabber_i18n::intl::format_date(
         &gelabber_i18n::intl::DateTime {
@@ -1068,7 +1064,10 @@ fn invite_hint(invite: &Invite, now_ms: f64) -> String {
         },
         gelabber_i18n::intl::DateStyle::Medium,
     );
-    format!("{} · {line}", texts::invites_created_by(name, &date))
+    format!(
+        "{} · {line}",
+        texts::invites_created_by(&invite.creator_name, &date)
+    )
 }
 
 /// "3/∞ benutzt · läuft in 6 Tagen ab" (servers/inviteText.ts `inviteLine`).
@@ -1124,17 +1123,13 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                     },
                     code_style,
                 );
-                // The creator's avatar leads the row, as in the ban rows; a
-                // v0.15 server names none (remove in v0.17).
-                let mut left = rect.left();
-                if let Some(name) = &inv.creator_name {
-                    let av =
-                        Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
-                    Avatar::new(name)
-                        .image(inv.creator_avatar_url.as_deref(), app.images)
-                        .paint(ui, av);
-                    left = av.right() + 12.0;
-                }
+                // The creator's avatar leads the row, as in the ban rows.
+                let av =
+                    Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
+                Avatar::new(&inv.creator_name)
+                    .image(inv.creator_avatar_url.as_deref(), app.images)
+                    .paint(ui, av);
+                let left = av.right() + 12.0;
                 // Actions right: Kopieren, Widerrufen.
                 let revoke_w =
                     Block::single(ui, texts::invites_revoke(), text::UI, c.text).width() + 26.0;
@@ -1501,12 +1496,12 @@ mod tests {
     use crate::app::testkit::{click, click_node, click_now, click_role, id_of};
 
     /// An invite row's second line (ServerSettingsPage.tsx `InviteRow`).
-    fn jonas_link(creator: Option<&str>) -> Invite {
+    fn jonas_link() -> Invite {
         serde_json::from_value(serde_json::json!({
             "code": "abcdefghjkmn", "server_id": Uuid::nil(), "created_by": Uuid::nil(),
             "created_at": "2026-12-01T12:00:00Z", "expires_at": null,
             "max_uses": null, "uses": 2,
-            "creator_name": creator, "creator_avatar_url": null
+            "creator_name": "Jonas", "creator_avatar_url": null
         }))
         .expect("invite")
     }
@@ -1515,23 +1510,13 @@ mod tests {
     fn invite_rows_name_creator_and_date() {
         let now = 1_000_000_000_000.0;
         assert_eq!(
-            invite_hint(&jonas_link(Some("Jonas")), now),
+            invite_hint(&jonas_link(), now),
             "Jonas · erstellt am 01.12.2026 · 2/∞ benutzt · läuft nie ab"
         );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
-            invite_hint(&jonas_link(Some("Jonas")), now),
+            invite_hint(&jonas_link(), now),
             "Jonas · created on 1 Dec 2026 · 2/∞ used · never expires"
-        );
-    }
-
-    /// A v0.15 server names no creator: the row keeps its line. remove in
-    /// v0.17
-    #[test]
-    fn an_invite_without_a_creator_keeps_its_line() {
-        assert_eq!(
-            invite_hint(&jonas_link(None), 1_000_000_000_000.0),
-            "2/∞ benutzt · läuft nie ab"
         );
     }
 

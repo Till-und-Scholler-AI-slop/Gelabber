@@ -54,14 +54,10 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/ws", get(upgrade))
 }
 
-/// `GET /ws`. With `vc` among its `caps` a socket also takes the messages
-/// and typing of voice channels
-/// ([`crate::client_version::knows_voice_chat`]). With `limit` an upgrade
+/// `GET /ws`. With `limit` among its `caps` an upgrade
 /// over [`MAX_SOCKETS_PER_ACCOUNT`] is accepted and closed at once with
 /// [`conn::TOO_MANY_CONNECTIONS`] (GEL-541): a browser cannot read the status
-/// of a refused upgrade. The apps of v0.15 also send `dnd`, which servers
-/// before v0.14.1 needed for the presence status `d` (#590); every socket
-/// hears it now.
+/// of a refused upgrade.
 async fn upgrade(
     State(state): State<AppState>,
     session: CurrentSession,
@@ -118,9 +114,8 @@ async fn upgrade(
         // retry.
         return Err(ApiError::RateLimited { retry_after: 5 });
     };
-    let voice_chat = crate::client_version::knows_voice_chat(&headers, caps.contains(&"vc"));
     Ok(ws.on_upgrade(move |socket| async move {
-        conn::run(socket, state, session, voice_chat).await;
+        conn::run(socket, state, session).await;
         drop(slot);
     }))
 }

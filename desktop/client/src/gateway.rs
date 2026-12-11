@@ -886,8 +886,9 @@ impl Failure {
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
         // `vc`: this client shows the chats of voice channels (GEL-211), so
-        // their events and typing come here too. A server from v0.17 on
-        // sends them to every app; remove in v0.17. `limit`: over the
+        // their events and typing come here too. A v0.16 server sends them
+        // only to an app that asks; from v0.17 on every app gets them.
+        // remove in v0.18. `limit`: over the
         // account's socket limit, close with TOO_MANY_CONNECTIONS rather
         // than answer 429 (GEL-541).
         .ws_url("/ws?caps=vc,limit")

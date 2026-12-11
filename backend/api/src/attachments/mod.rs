@@ -91,29 +91,20 @@ struct SharedRow {
 #[derive(Debug, Deserialize)]
 struct SharedParams {
     limit: Option<i64>,
-    /// `voice=1`: a desktop app that shows the chats of voice channels
-    /// (`client_version::knows_voice_chat`).
-    /// For v0.15 apps, remove in v0.17.
-    #[serde(default)]
-    voice: Option<String>,
 }
 
 /// The newest files of the server's text channels and voice channel chats
 /// (GEL-512) the user may read, newest message first; a message's own
 /// files in the order they were sent. Only what each channel's history
 /// already shows: no DM, no limited channel the user cannot see, no
-/// sender-only message of someone else, and for a v0.15 app, which shows
-/// no voice channel chat, no file of one.
+/// sender-only message of someone else.
 async fn shared_in_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     crate::path::Id(server_id): crate::path::Id,
-    headers: HeaderMap,
     Query(params): Query<SharedParams>,
 ) -> Result<Json<Vec<SharedFile>>, ApiError> {
     crate::servers::membership::load(&state.db, server_id, user.id).await?;
-    let voice =
-        crate::client_version::knows_voice_chat(&headers, params.voice.as_deref() == Some("1"));
     let limit = match params.limit {
         None => SHARED_DEFAULT,
         Some(n) if (1..=SHARED_MAX).contains(&n) => n,
@@ -147,7 +138,7 @@ async fn shared_in_server(
          JOIN messages m ON m.id = picked.message_id AND m.channel_id = c.id \
          JOIN attachments a ON a.message_id = m.id \
          JOIN users u ON u.id = m.author_id \
-         WHERE c.server_id = $1 AND (c.kind = 'text' OR ($4 AND c.kind = 'voice')) \
+         WHERE c.server_id = $1 AND c.kind IN ('text', 'voice') \
            AND channel_visible_to(c.id, $2) \
          ORDER BY m.created_at DESC, m.id DESC, a.created_at, a.id \
          LIMIT $3",
@@ -155,7 +146,6 @@ async fn shared_in_server(
     .bind(server_id)
     .bind(user.id)
     .bind(limit)
-    .bind(voice)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(

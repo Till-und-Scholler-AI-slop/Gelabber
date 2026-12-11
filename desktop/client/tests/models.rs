@@ -241,20 +241,8 @@ fn an_invite_names_its_creator() {
     row["creator_name"] = "Jonas".into();
     row["creator_avatar_url"] = "/a.png".into();
     let invite: Invite = serde_json::from_value(row).unwrap();
-    assert_eq!(invite.creator_name.as_deref(), Some("Jonas"));
+    assert_eq!(invite.creator_name, "Jonas");
     assert_eq!(invite.creator_avatar_url.as_deref(), Some("/a.png"));
-}
-
-/// A v0.15 server sends no creator: the row still reads, without one,
-/// instead of being dropped from the list. remove in v0.17
-#[test]
-fn an_invite_of_a_v0_15_server_still_reads() {
-    let row = fixture("invite");
-    assert!(row.get("creator_name").is_none());
-    let Lenient(rows) =
-        serde_json::from_value::<Lenient<Invite>>(serde_json::json!([row])).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].creator_name, None);
 }
 
 /// Previews say what their link answered with (GEL-159). A server before

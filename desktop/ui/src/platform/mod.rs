@@ -813,7 +813,6 @@ mod tests {
                         chat: 320.0,
                         max: 480.0,
                     },
-                    offered: true,
                     shown,
                 },
             );
