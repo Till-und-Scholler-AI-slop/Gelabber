@@ -430,6 +430,19 @@ mod tests {
         assert!(!instance.take_show());
     }
 
+    /// The running app answers and closes its end at once: the second
+    /// start still reads the answer (macOS refuses a read timeout on a
+    /// socket whose other end closed).
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_is_read_after_the_other_side_closed() {
+        let (mut app, mut asking) = std::os::unix::net::UnixStream::pair().unwrap();
+        writeln!(app, "{ANSWER}").unwrap();
+        drop(app);
+        let line = read_line(&mut asking, Instant::now() + WAIT);
+        assert_eq!(line.as_deref(), Some(ANSWER));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_second_start_shows_the_first_over_the_socket() {
