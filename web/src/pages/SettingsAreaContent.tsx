@@ -18,15 +18,15 @@ import type { SettingsArea } from "./settingsAreas.ts";
 
 export function SettingsAreaContent({ area }: { area: SettingsArea }) {
   switch (area) {
-    case "profil":
+    case "profile":
       return <ProfileArea />;
-    case "konto":
+    case "security":
       return <SecurityArea />;
-    case "blockiert":
+    case "blocked":
       return <BlockedArea />;
     case "feedback":
       return <FeedbackArea />;
-    case "darstellung":
+    case "appearance":
       return <AppearanceSettings />;
     case "themes":
       return <ThemesPanel />;
@@ -39,7 +39,7 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
       );
     case "video":
       return <MediaSettingsForm key={area} section={area} />;
-    case "benachrichtigungen":
+    case "notifications":
       return (
         <>
           <MessageAlertSettings />

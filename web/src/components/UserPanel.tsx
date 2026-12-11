@@ -132,7 +132,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
             the voice room and in Settings → Audio (#570). */}
         <Link
           to="/settings/$area"
-          params={{ area: "darstellung" }}
+          params={{ area: "appearance" }}
           className="shell-icon-button"
           aria-label={t("userPanel.settings")}
           title={t("userPanel.settings")}
@@ -172,7 +172,7 @@ export function AccountMenu({
       <hr className="shell-menu-separator" />
       <Link
         to="/settings/$area"
-        params={{ area: "profil" }}
+        params={{ area: "profile" }}
         role="menuitem"
         className="shell-menu-item"
         onClick={onDone}
@@ -200,7 +200,7 @@ export function AccountMenu({
       ) : null}
       {operator ? (
         <Link
-          to="/betrieb/$page"
+          to="/operator/$page"
           params={{ page: DEFAULT_OPERATOR_PAGE }}
           role="menuitem"
           className="shell-menu-item"

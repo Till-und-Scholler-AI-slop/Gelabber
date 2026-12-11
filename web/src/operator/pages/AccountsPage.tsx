@@ -61,7 +61,7 @@ export function AccountsPage() {
   );
 
   return (
-    <OperatorPageFrame page="konten">
+    <OperatorPageFrame page="accounts">
       {mailFailing ? (
         <p className="operator-notice">{t("accounts.mailFailing")}</p>
       ) : null}

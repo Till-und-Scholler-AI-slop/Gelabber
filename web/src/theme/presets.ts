@@ -1,3 +1,5 @@
+import { translate } from "../i18n/catalog.ts";
+import { themes } from "../i18n/catalogs/themes.ts";
 import defaults from "./defaults.json";
 import { fixContrast, type ThemeDefinition } from "./model.ts";
 
@@ -228,4 +230,15 @@ export const BUILTIN_THEMES = palettes.map(fixContrast);
 export const BUILTIN_IDS = ["system", ...BUILTIN_THEMES.map((t) => t.id)];
 export function builtinTheme(id: string): ThemeDefinition {
   return BUILTIN_THEMES.find((t) => t.id === id) ?? BUILTIN_THEMES[0];
+}
+
+/**
+ * The name a theme shows. The two Gelabber presets are named in the
+ * interface language; the stored `name` stays German for older clients.
+ * Every other preset is a proper name, and a custom theme keeps its own.
+ */
+export function themeName(theme: Pick<ThemeDefinition, "id" | "name">): string {
+  return theme.id === "dark" || theme.id === "light"
+    ? translate(themes, `preset.${theme.id}`)
+    : theme.name;
 }

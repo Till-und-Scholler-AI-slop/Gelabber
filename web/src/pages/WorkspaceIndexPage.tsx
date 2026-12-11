@@ -108,7 +108,7 @@ export function WorkspaceIndexPage() {
         {user && !user.avatar_url ? (
           <Link
             to="/settings/$area"
-            params={{ area: "profil" }}
+            params={{ area: "profile" }}
             className="welcome__next-link"
           >
             {t("welcome.setAvatar")}

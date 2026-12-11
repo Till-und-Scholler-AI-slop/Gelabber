@@ -17,7 +17,7 @@ export function UsagePage() {
   const data = query.data;
 
   return (
-    <OperatorPageFrame page="auslastung">
+    <OperatorPageFrame page="usage">
       {query.isError && !data ? (
         <LoadError
           message={t("usage.loadFailed")}

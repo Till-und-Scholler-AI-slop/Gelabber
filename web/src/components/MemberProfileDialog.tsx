@@ -140,7 +140,7 @@ export function MemberProfileDialog({
               <Link
                 className="lr-primary"
                 to="/settings/$area"
-                params={{ area: "profil" }}
+                params={{ area: "profile" }}
                 onClick={close}
               >
                 {t("profile.edit")}

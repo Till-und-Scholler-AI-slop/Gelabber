@@ -53,8 +53,8 @@ describe("osFromUserAgent", () => {
 describe("feedbackPage", () => {
   it("drops the query and the fragment", () => {
     expect(feedbackPage("/s/a/c/b?x=1#y")).toBe("/s/a/c/b");
-    expect(feedbackPage("/settings/darstellung#top")).toBe(
-      "/settings/darstellung",
+    expect(feedbackPage("/settings/appearance#top")).toBe(
+      "/settings/appearance",
     );
   });
 

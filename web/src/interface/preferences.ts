@@ -2,7 +2,10 @@ import { create } from "zustand";
 
 const STORAGE_KEY = "gelabber.interface";
 
-/** Textgröße: compact is the owner's default density; the others enlarge it. */
+/**
+ * Text size. The keys are what is stored, so they keep their old names:
+ * `compact` is the normal size and the default, the others enlarge it.
+ */
 export const UI_SCALES = {
   compact: 1,
   standard: 1.125,

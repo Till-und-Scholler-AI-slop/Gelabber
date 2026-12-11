@@ -72,20 +72,20 @@
     },
     {
       "name": "settings-profil",
-      "path": "/settings/profil",
+      "path": "/settings/profile",
       "user": "lena",
       "desktop": true
     },
     {
       "name": "settings-konto",
-      "path": "/settings/konto",
+      "path": "/settings/security",
       "user": "lena",
       "desktop": true,
       "userAgent": "Gelabber-Desktop/0.10.0 (linux)"
     },
     {
       "name": "settings-darstellung",
-      "path": "/settings/darstellung",
+      "path": "/settings/appearance",
       "user": "lena",
       "desktop": true
     },
@@ -118,7 +118,7 @@
     },
     {
       "name": "settings-benachrichtigungen",
-      "path": "/settings/benachrichtigungen",
+      "path": "/settings/notifications",
       "user": "lena",
       "desktop": true,
       "moved": [{ "area": [328, 626, 720, 109], "by": [0, 65] }],
@@ -1453,7 +1453,7 @@
     },
     {
       "name": "light-settings-darstellung",
-      "path": "/settings/darstellung",
+      "path": "/settings/appearance",
       "user": "lena",
       "desktop": true,
       "before": "theme lena light"
@@ -1641,7 +1641,7 @@
     },
     {
       "name": "settings-darstellung-tab",
-      "path": "/settings/darstellung",
+      "path": "/settings/appearance",
       "user": "lena",
       "desktop": true,
       "actions": [
@@ -2077,7 +2077,7 @@
     },
     {
       "name": "voice-compact",
-      "path": "/settings/darstellung",
+      "path": "/settings/appearance",
       "user": "lena",
       "call": "Sofa jonas,mira:muted",
       "actions": [
@@ -2142,7 +2142,7 @@
     },
     {
       "name": "settings-darstellung-en",
-      "path": "/settings/darstellung",
+      "path": "/settings/appearance",
       "user": "lena",
       "locale": "en",
       "desktop": true
@@ -2244,7 +2244,7 @@
     },
     {
       "name": "settings-benachrichtigungen-en",
-      "path": "/settings/benachrichtigungen",
+      "path": "/settings/notifications",
       "user": "lena",
       "locale": "en",
       "desktop": true,
@@ -2845,31 +2845,31 @@
     },
     {
       "name": "operator-server",
-      "path": "/betrieb/server",
+      "path": "/operator/servers",
       "user": "lena",
       "webOnly": true
     },
     {
       "name": "operator-meldungen",
-      "path": "/betrieb/meldungen",
+      "path": "/operator/reports",
       "user": "lena",
       "webOnly": true
     },
     {
       "name": "operator-konten",
-      "path": "/betrieb/konten",
+      "path": "/operator/accounts",
       "user": "lena",
       "webOnly": true
     },
     {
       "name": "operator-einladungen",
-      "path": "/betrieb/einladungen",
+      "path": "/operator/invites",
       "user": "lena",
       "webOnly": true
     },
     {
       "name": "operator-auslastung",
-      "path": "/betrieb/auslastung",
+      "path": "/operator/usage",
       "user": "lena",
       "webOnly": true
     },
@@ -2881,7 +2881,7 @@
     },
     {
       "name": "settings-konto-google",
-      "path": "/settings/konto",
+      "path": "/settings/security",
       "user": "lena",
       "desktop": true,
       "before": "oidc-link lena",
@@ -2889,7 +2889,7 @@
     },
     {
       "name": "settings-konto-google-only",
-      "path": "/settings/konto",
+      "path": "/settings/security",
       "user": "lena",
       "desktop": true,
       "before": "oidc-link lena nopassword",
@@ -2985,7 +2985,7 @@
     },
     {
       "name": "settings-konto-password",
-      "path": "/settings/konto",
+      "path": "/settings/security",
       "user": "lena",
       "desktop": true,
       "userAgent": "Gelabber-Desktop/0.10.0 (linux)",
@@ -2997,7 +2997,7 @@
     },
     {
       "name": "settings-konto-export-ready",
-      "path": "/settings/konto",
+      "path": "/settings/security",
       "user": "lena",
       "desktop": true,
       "userAgent": "Gelabber-Desktop/0.10.0 (linux)",
@@ -3005,7 +3005,7 @@
     },
     {
       "name": "settings-konto-delete",
-      "path": "/settings/konto",
+      "path": "/settings/security",
       "user": "kai",
       "desktop": true,
       "userAgent": "Gelabber-Desktop/0.10.0 (linux)",
@@ -3017,7 +3017,7 @@
     },
     {
       "name": "settings-konto-delete-owned",
-      "path": "/settings/konto",
+      "path": "/settings/security",
       "user": "lena",
       "desktop": true,
       "userAgent": "Gelabber-Desktop/0.10.0 (linux)",
@@ -3116,13 +3116,13 @@
     },
     {
       "name": "operator-feedback",
-      "path": "/betrieb/feedback",
+      "path": "/operator/feedback",
       "user": "lena",
       "webOnly": true
     },
     {
       "name": "operator-feedback-open",
-      "path": "/betrieb/feedback",
+      "path": "/operator/feedback",
       "user": "lena",
       "webOnly": true,
       "actions": [
