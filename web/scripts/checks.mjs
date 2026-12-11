@@ -20,6 +20,7 @@ const checks = [
   ["scripts/e2e/receive-loss.checks.mjs"],
   ["scripts/e2e/browser-options.checks.mjs"],
   ["scripts/e2e/native-evaluate.checks.mjs"],
+  ["scripts/e2e/page-evidence.checks.mjs"],
   [vm, "scripts/e2e/access-native.checks.mjs"],
   ["scripts/e2e/held-renderer.checks.mjs"],
   [vm, "scripts/e2e/native-finish.checks.mjs"],
