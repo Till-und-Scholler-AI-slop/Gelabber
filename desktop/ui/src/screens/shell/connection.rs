@@ -4,6 +4,7 @@
 
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::GatewayStatus;
+use gelabber_client::gateway::TOO_MANY_CONNECTIONS_REASON;
 use gelabber_i18n::shell;
 
 use crate::icons::{self, Icon};
@@ -19,7 +20,8 @@ pub const RESTORED: f64 = 3.0;
 pub enum Notice {
     Offline,
     Reconnecting,
-    /// The server or TLS turned the upgrade down (`State::gateway_refused`):
+    /// The server or TLS turned the upgrade down, or the server closed the
+    /// socket for the account's socket limit (`State::gateway_refused`):
     /// retrying is slow, so it shows at once with why.
     Refused(String),
     Restored,
@@ -35,6 +37,9 @@ impl Notice {
             }
             Self::Refused(reason) if reason.starts_with("HTTP ") => {
                 shell::connection_refused_with(reason)
+            }
+            Self::Refused(reason) if reason == TOO_MANY_CONNECTIONS_REASON => {
+                shell::connection_too_many().into()
             }
             Self::Refused(_) => shell::connection_refused().into(),
             Self::Restored => shell::connection_restored().into(),
@@ -177,12 +182,14 @@ fn paint(ui: &mut Ui, notice: &Notice, opacity: f32) {
     let restored = *notice == Notice::Restored;
     let text = notice.text();
     let color = if restored { c.online_text } else { c.text };
-    let block = Block::single(ui, &text, text::UI, color);
     // padding 6px 14px 6px 12px, a 1px border, 8px gap after the mark.
     let mark = if restored { 14.0 } else { 8.0 };
-    let width = 1.0 + 12.0 + mark + space::S2 + block.width() + 14.0 + 1.0;
-    let height = 1.0 + 6.0 + block.height() + 6.0 + 1.0;
+    let chrome = 1.0 + 12.0 + mark + space::S2 + 14.0 + 1.0;
     let screen = ui.ctx().content_rect();
+    // A long notice (the socket limit's sentence) wraps within the 16px insets.
+    let block = Block::wrapped(ui, &text, text::UI, color, screen.width() - 32.0 - chrome);
+    let width = chrome + block.width();
+    let height = 1.0 + 6.0 + block.height() + 6.0 + 1.0;
     // top: 60px, centred between 16px insets; it slides down 6px as it fades in.
     let top = screen.top() + 60.0 - 6.0 * (1.0 - opacity);
     let left = screen.center().x - width / 2.0;
@@ -316,6 +323,17 @@ mod tests {
         assert_eq!(
             tls.unwrap().text(),
             "Keine Verbindung – das Zertifikat des Servers wird nicht akzeptiert"
+        );
+        // Over the account's socket limit (GEL-541): what to do about it.
+        let limited = n.update(
+            GatewayStatus::Reconnecting,
+            true,
+            Some(TOO_MANY_CONNECTIONS_REASON),
+            11.5,
+        );
+        assert_eq!(
+            limited.unwrap().text(),
+            "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden."
         );
         // Accepted again: restored, like any other comeback.
         assert_eq!(

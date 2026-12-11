@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Gateway, type SocketEvent, type SocketLike } from "./client.ts";
+import {
+  Gateway,
+  gatewayUrl,
+  LIMITED_RETRY_MS,
+  type SocketEvent,
+  type SocketLike,
+  TOO_MANY_CONNECTIONS,
+} from "./client.ts";
 import type { ChatEvent } from "./protocol.ts";
 import { useServerVersion } from "../serverVersion.ts";
 
@@ -720,6 +727,130 @@ describe("gateway client", () => {
     expect(sockets).toHaveLength(4);
 
     gateway.stop();
+  });
+
+  describe("over the account's socket limit (GEL-541)", () => {
+    const limitedGateway = () => {
+      const sockets: FakeSocket[] = [];
+      const gateway = new Gateway({
+        url: "ws://test/ws",
+        retryMs: 100,
+        maxRetryMs: 400,
+        heartbeatMs: 60_000,
+        deadMs: 120_000,
+        open: () => {
+          const socket = new FakeSocket();
+          sockets.push(socket);
+          return socket;
+        },
+      });
+      const seen: string[] = [];
+      gateway.onStatus((status) => seen.push(status));
+      let ready = 0;
+      gateway.onReady(() => ready++);
+      return { gateway, sockets, seen, ready: () => ready };
+    };
+    // The server accepts the upgrade, then closes it at once.
+    const refuse = (socket?: FakeSocket) => {
+      socket?.emit("open");
+      socket?.closeWith(TOO_MANY_CONNECTIONS, "too_many_connections");
+    };
+
+    it("announces that it understands the limit's close code", () => {
+      expect(gatewayUrl()).toBe("/ws?caps=limit");
+      vi.stubGlobal("location", { protocol: "https:", host: "chat.test" });
+      try {
+        expect(gatewayUrl()).toBe("wss://chat.test/ws?caps=limit");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("waits the long delay instead of the backoff", async () => {
+      vi.useFakeTimers();
+      const random = vi.spyOn(Math, "random");
+      const { gateway, sockets } = limitedGateway();
+      gateway.start();
+      for (const [value, delay] of [
+        [0, LIMITED_RETRY_MS / 2],
+        [0.999, Math.round(LIMITED_RETRY_MS * 0.9995)],
+      ] as const) {
+        random.mockReturnValueOnce(value);
+        const count = sockets.length;
+        refuse(sockets[count - 1]);
+        expect(gateway.status).toBe("limited");
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(sockets, `random ${value}`).toHaveLength(count);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sockets, `random ${value}`).toHaveLength(count + 1);
+      }
+      gateway.stop();
+      random.mockRestore();
+    });
+
+    it("tries again at once when the page comes to the front", async () => {
+      vi.useFakeTimers();
+      const { gateway, sockets } = limitedGateway();
+      gateway.start();
+      refuse(sockets[0]);
+      gateway.setInFront(true);
+      expect(sockets).toHaveLength(2);
+      // The long wait is over with it, and a try in flight is left alone.
+      gateway.setInFront(false);
+      gateway.setInFront(true);
+      await vi.advanceTimersByTimeAsync(LIMITED_RETRY_MS);
+      expect(sockets).toHaveLength(2);
+      gateway.stop();
+    });
+
+    it("counts a socket as open only once the server sends a frame on it", async () => {
+      vi.useFakeTimers();
+      const { gateway, sockets, seen, ready } = limitedGateway();
+      gateway.setTopics([{ s: "srv", c: "ch" }]);
+      gateway.start();
+      refuse(sockets[0]);
+      seen.length = 0;
+      const readyBefore = ready();
+
+      // Accepted and closed again: no "open", no ready, still limited.
+      gateway.setInFront(true);
+      refuse(sockets[1]);
+      expect(seen).toEqual(["limited"]);
+      expect(ready()).toBe(readyBefore);
+
+      // A slot is free: the socket opens, subscribes, and counts once the
+      // server answers.
+      gateway.setInFront(false);
+      gateway.setInFront(true);
+      sockets[2]?.emit("open");
+      expect(sockets[2]?.sent).toContain('{"op":"s","s":"srv","c":"ch"}');
+      expect(gateway.status).toBe("limited");
+      expect(ready()).toBe(readyBefore);
+      sockets[2]?.emit("message", '{"op":"ok","s":"srv","c":"ch","n":3}');
+      expect(gateway.status).toBe("open");
+      expect(ready()).toBe(readyBefore + 1);
+      expect(gateway.cursorsSnapshot.get("c:ch")).toBe(3);
+
+      // The limit is over: a later drop takes the short backoff.
+      sockets[2]?.emit("close");
+      expect(gateway.status).toBe("reconnecting");
+      await vi.advanceTimersByTimeAsync(400);
+      expect(sockets).toHaveLength(4);
+      gateway.stop();
+    });
+
+    it("forgets the limit when the session stops", () => {
+      const { gateway, sockets } = limitedGateway();
+      gateway.start();
+      refuse(sockets[0]);
+      gateway.stop();
+      expect(gateway.status).toBe("idle");
+      gateway.start();
+      expect(gateway.status).toBe("connecting");
+      sockets[1]?.emit("open");
+      expect(gateway.status).toBe("open");
+      gateway.stop();
+    });
   });
 
   it("routes signaling off the chat event stream", () => {

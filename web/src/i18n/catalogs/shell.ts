@@ -68,6 +68,8 @@ export const shell = defineCatalog(
     "submit.cooldown": "Erneut versuchen in {seconds} s",
     "connection.offline": "Keine Verbindung – dein Gerät ist offline",
     "connection.reconnecting": "Keine Verbindung – wird wiederhergestellt…",
+    "connection.limited":
+      "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden.",
     "connection.restored": "Verbindung wiederhergestellt",
     "userPanel.settings": "Einstellungen",
     "userPanel.menuLabel": "Benutzermenü",
@@ -341,6 +343,8 @@ export const shell = defineCatalog(
     "submit.cooldown": "Try again in {seconds} s",
     "connection.offline": "No connection – your device is offline",
     "connection.reconnecting": "No connection – reconnecting…",
+    "connection.limited":
+      "Too many Gelabber windows are open for this account. Close one to connect.",
     "connection.restored": "Connection restored",
     "userPanel.settings": "Settings",
     "userPanel.menuLabel": "User menu",

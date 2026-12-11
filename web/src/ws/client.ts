@@ -20,7 +20,13 @@ import {
 } from "./protocol.ts";
 import { reportServerVersion } from "../serverVersion.ts";
 
-export type GatewayStatus = "idle" | "connecting" | "open" | "reconnecting";
+/**
+ * `limited`: the server closed a socket because the account has too many
+ * open (`TOO_MANY_CONNECTIONS`). It lasts until the server sends a frame on
+ * a socket, so a socket it accepts only to close does not count as open.
+ */
+export type GatewayStatus =
+  "idle" | "connecting" | "open" | "reconnecting" | "limited";
 
 /** What a socket event carries: `data` on a message, `code` and `reason`
  * on a close (`CloseEvent`). */
@@ -43,6 +49,11 @@ export type SocketLike = {
  * (GEL-83, `docs/native/protocol-gateway.md` §1.5). */
 export const SESSION_ENDED = 4401;
 
+/** The close code that says the account has too many sockets open (GEL-541). */
+export const TOO_MANY_CONNECTIONS = 4429;
+/** How long a limited gateway waits before it tries again, before jitter. */
+export const LIMITED_RETRY_MS = 30_000;
+
 export type GatewayOptions = {
   url?: string;
   open?: (url: string) => SocketLike;
@@ -59,12 +70,14 @@ const DEFAULT_DEAD_MS = 30_000;
 const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
 
+/** `caps=limit`: this client understands `TOO_MANY_CONNECTIONS`; without
+ * it the server refuses the handshake with HTTP 429. */
 export function gatewayUrl(): string {
   if (typeof location === "undefined") {
-    return "/ws";
+    return "/ws?caps=limit";
   }
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${location.host}/ws`;
+  return `${proto}://${location.host}/ws?caps=limit`;
 }
 
 export type GapNotice = Topic;
@@ -353,6 +366,9 @@ export class Gateway {
     if (on === this.inFront) return;
     this.inFront = on;
     this.sendFocus();
+    // A window over the limit tries again when the user comes back to it,
+    // perhaps after closing another.
+    if (on && this.currentStatus === "limited" && !this.socket) this.open();
   }
 
   /** The conversation this page shows, said with its focus (GEL-125). */
@@ -465,7 +481,8 @@ export class Gateway {
   private open(): void {
     this.clearTimers();
     this.unbindSocket();
-    this.setStatus(this.retryAttempt === 0 ? "connecting" : "reconnecting");
+    if (this.currentStatus !== "limited")
+      this.setStatus(this.retryAttempt === 0 ? "connecting" : "reconnecting");
     const url = this.opts.url ?? gatewayUrl();
     const socket = this.opts.open ? this.opts.open(url) : new WebSocket(url);
     this.socket = socket;
@@ -485,7 +502,6 @@ export class Gateway {
       this.refusedReported = false;
       this.openedAt = this.opts.now();
       this.lastServerAt = this.openedAt;
-      this.setStatus("open");
       this.startHeartbeat();
       for (const [key, topic] of this.desired) {
         this.send(
@@ -499,9 +515,9 @@ export class Gateway {
       if (this.inFront) this.sendFocus();
       // The server counts the subscribes above as activity.
       if (this.idle) this.send({ op: "p", st: "i" });
-      for (const listener of this.readyListeners) {
-        listener();
-      }
+      // Over the limit the server accepts a socket only to close it; its
+      // first frame says this one counts.
+      if (this.currentStatus !== "limited") this.connected();
     };
     const onMessage = (event: { data?: string }) => {
       if (!live()) {
@@ -512,6 +528,10 @@ export class Gateway {
         return;
       }
       this.lastServerAt = this.opts.now();
+      if (this.currentStatus === "limited") {
+        this.connected();
+        if (!live()) return;
+      }
       const frame = decode(event.data);
       if (frame) {
         this.onFrame(frame);
@@ -531,6 +551,7 @@ export class Gateway {
       const opened = this.openedAt !== null;
       this.resetBackoffIfHealthy();
       if (!this.stopped) {
+        if (event.code === TOO_MANY_CONNECTIONS) this.setStatus("limited");
         this.scheduleReconnect();
       }
       if (!opened && !this.refusedReported) {
@@ -551,6 +572,13 @@ export class Gateway {
     socket.addEventListener("message", onMessage);
     socket.addEventListener("close", onClose);
     this.detachLiveSocket = detach;
+  }
+
+  private connected(): void {
+    this.setStatus("open");
+    for (const listener of this.readyListeners) {
+      listener();
+    }
   }
 
   /**
@@ -774,19 +802,28 @@ export class Gateway {
   };
 
   private scheduleReconnect(): void {
-    this.setStatus("reconnecting");
     // First drop (of a session, or of a socket that stayed up): reconnect
     // on the next turn so the close handler can finish. After that,
     // exponential backoff (capped) — still short — jittered to 50–100 %,
-    // so clients dropped together do not retry together.
-    const base = Math.min(
-      this.opts.maxRetryMs,
-      this.opts.retryMs * 2 ** (this.retryAttempt - 1),
-    );
-    const delay =
-      this.retryAttempt === 0
-        ? 0
-        : Math.round(base * (0.5 + Math.random() * 0.5));
+    // so clients dropped together do not retry together. Over the limit,
+    // a long wait: a slot frees only when the user closes a window.
+    const jittered = (ms: number) =>
+      Math.round(ms * (0.5 + Math.random() * 0.5));
+    let delay: number;
+    if (this.currentStatus === "limited") {
+      delay = jittered(LIMITED_RETRY_MS);
+    } else {
+      this.setStatus("reconnecting");
+      delay =
+        this.retryAttempt === 0
+          ? 0
+          : jittered(
+              Math.min(
+                this.opts.maxRetryMs,
+                this.opts.retryMs * 2 ** (this.retryAttempt - 1),
+              ),
+            );
+    }
     this.retryAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       if (!this.stopped) {

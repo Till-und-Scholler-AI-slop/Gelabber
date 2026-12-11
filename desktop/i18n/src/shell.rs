@@ -34,6 +34,9 @@ crate::strings! {
     /// The desktop app's own: the server turned the upgrade down.
     connection_refused = "Keine Verbindung – vom Server abgelehnt"
         | "No connection – refused by the server";
+    /// The account is over its socket limit (GEL-541).
+    connection_too_many = "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden."
+        | "Too many Gelabber windows are open for this account. Close one to connect.";
 
     user_panel_settings = "Einstellungen" | "Settings";
 
