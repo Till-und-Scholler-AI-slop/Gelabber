@@ -196,9 +196,7 @@ async fn only_what_the_history_shows(pool: PgPool) {
 }
 
 /// A file sent in a voice channel's chat is shared as one of a text
-/// channel (GEL-512), except to a desktop app that does not ask for voice
-/// chats (v0.15), which has no place to show it. For v0.15 apps, remove in
-/// v0.17 with `knows_voice_chat`.
+/// channel (GEL-512), to every client: a desktop app need not ask.
 #[sqlx::test]
 async fn files_of_voice_channel_chats_are_shared(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
@@ -212,20 +210,14 @@ async fn files_of_voice_channel_chats_are_shared(pool: PgPool) {
     assert_eq!(body[0]["channel_id"], lounge.as_str());
     assert_eq!(body[0]["message_id"], message.as_str());
 
-    let v015 = |builder: &mut axum::http::request::Builder| {
+    let desktop = |builder: &mut axum::http::request::Builder| {
         let taken = std::mem::take(builder);
-        *builder = taken.header(USER_AGENT, "Gelabber-Desktop/0.15.0 (linux)");
+        *builder = taken.header(USER_AGENT, "Gelabber-Desktop/0.17.0 (linux)");
     };
     let path = format!("/api/servers/{server}/attachments");
-    let old = bob.send_with(Method::GET, &path, None, v015).await;
-    assert_eq!(old.status, StatusCode::OK, "{}", old.body);
-    assert_eq!(names(&old.body), ["text.pdf"]);
-    // The app that shows them asks.
-    let new = bob
-        .send_with(Method::GET, &format!("{path}?voice=1"), None, v015)
-        .await;
-    assert_eq!(new.status, StatusCode::OK, "{}", new.body);
-    assert_eq!(names(&new.body), ["voice.png", "text.pdf"]);
+    let app = bob.send_with(Method::GET, &path, None, desktop).await;
+    assert_eq!(app.status, StatusCode::OK, "{}", app.body);
+    assert_eq!(names(&app.body), ["voice.png", "text.pdf"]);
 }
 
 #[sqlx::test]

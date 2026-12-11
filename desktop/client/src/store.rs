@@ -737,14 +737,6 @@ impl State {
             .find(|c| c.id == id)
     }
 
-    /// Whether the voice channel `id` has a chat on its server (GEL-211):
-    /// the server sent a read-state row for it. A v0.15 server sends none
-    /// and takes no messages there, so the app offers no chat. For v0.15
-    /// servers, remove in v0.17: then every voice channel has one.
-    pub fn has_voice_chat(&self, id: Uuid) -> bool {
-        self.read.contains_key(&id)
-    }
-
     /// The user blocks `user` (#565); false until the list is read.
     pub fn blocks_user(&self, user: Uuid) -> bool {
         self.blocks

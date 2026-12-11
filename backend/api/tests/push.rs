@@ -2139,20 +2139,6 @@ async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
         "Chat in Lounge · Chat\n@Bob weg"
     );
     drop(ws);
-
-    // A v0.15 app gets no voice chat: its claim of the voice channel on its
-    // page spares nothing. The answer to the subscribe after the claim
-    // comes once the claim is stored.
-    let mut old_app = ws::connect_app(addr, "/ws?caps=dnd", &b, "0.15.0").await;
-    ws::send(&mut old_app, json!({"op":"f","on":true,"c":lounge})).await;
-    ws::send(&mut old_app, json!({"op":"s","s":server,"c":lounge})).await;
-    ws::until(&mut old_app, |f| f["op"] == "ok").await;
-    focus_is(&state, b.user_id(), true).await;
-    post(&mut a, &lounge, &format!("<@{bob}> alt")).await;
-    assert_eq!(
-        browser.open(&next(&mut hits).await)["body"],
-        "Chat in Lounge · Chat\n@Bob alt"
-    );
 }
 
 /// Sends a voice frame and waits until the socket hears it back: the server

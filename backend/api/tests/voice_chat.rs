@@ -388,11 +388,9 @@ async fn a_voice_channel_takes_a_level_and_a_mute(pool: PgPool) {
     assert_eq!(settings["muted"], true, "{settings}");
 }
 
-/// A desktop app that does not ask for voice chats (v0.15) gets no rows for
-/// them: it would add them to the server's badge and has no place to read
-/// them. For v0.15 apps, remove in v0.17 with `knows_voice_chat`.
+/// Every client gets the rows of voice chats: a desktop app need not ask.
 #[sqlx::test]
-async fn an_app_that_does_not_ask_gets_no_rows_for_voice_chats(pool: PgPool) {
+async fn a_desktop_app_gets_rows_for_voice_chats_without_asking(pool: PgPool) {
     let state = common::state(pool);
     let Team {
         mut ada,
@@ -403,35 +401,28 @@ async fn an_app_that_does_not_ask_gets_no_rows_for_voice_chats(pool: PgPool) {
     } = team(&state).await;
     say(&mut ada, &voice, "im Sprachkanal").await;
     say(&mut ada, &text, "im Textkanal").await;
-    let v015 = |builder: &mut axum::http::request::Builder| {
+    let desktop = |builder: &mut axum::http::request::Builder| {
         let taken = std::mem::take(builder);
-        *builder = taken.header(USER_AGENT, "Gelabber-Desktop/0.15.0 (linux)");
+        *builder = taken.header(USER_AGENT, "Gelabber-Desktop/0.17.0 (linux)");
     };
 
-    let old = bob
-        .send_with(Method::GET, "/api/messages/unread", None, v015)
+    let app = bob
+        .send_with(Method::GET, "/api/messages/unread", None, desktop)
         .await;
-    assert_eq!(old.status, StatusCode::OK, "{}", old.body);
-    let rows = old.body.as_array().unwrap();
-    assert!(row(rows, &voice).is_none(), "{}", old.body);
-    assert_eq!(row(rows, &text).unwrap()["unread_count"], 1);
-
-    // The app that shows them asks.
-    let new = bob
-        .send_with(Method::GET, "/api/messages/unread?voice=1", None, v015)
-        .await;
+    assert_eq!(app.status, StatusCode::OK, "{}", app.body);
+    let rows = app.body.as_array().unwrap();
     assert_eq!(
-        row(new.body.as_array().unwrap(), &voice).unwrap()["unread_count"],
+        row(rows, &voice).unwrap()["unread_count"],
         1,
         "{}",
-        new.body
+        app.body
     );
+    assert_eq!(row(rows, &text).unwrap()["unread_count"], 1);
 }
 
 /// A message in a voice channel's chat and someone typing there reach the
-/// sockets subscribed to the channel, as in a text channel. The socket of a
-/// desktop app that does not say `vc` (v0.15) sits on the same topic for its
-/// call and hears neither.
+/// sockets subscribed to the channel, as in a text channel, whether or not
+/// a desktop app says `vc`.
 #[sqlx::test]
 async fn the_chat_reaches_the_sockets_on_the_voice_channel(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
@@ -446,9 +437,8 @@ async fn the_chat_reaches_the_sockets_on_the_voice_channel(pool: PgPool) {
 
     let mut web = ws::connect(addr, &bob).await;
     let mut app = ws::connect_app(addr, "/ws?caps=vc", &bob, "0.16.0").await;
-    // For v0.15 apps, remove in v0.17.
-    let mut old_app = ws::connect_app(addr, "/ws?caps=dnd", &bob, "0.15.0").await;
-    for socket in [&mut web, &mut app, &mut old_app] {
+    let mut unasked = ws::connect_app(addr, "/ws", &bob, "0.17.0").await;
+    for socket in [&mut web, &mut app, &mut unasked] {
         ws::send(socket, json!({"op": "s", "s": server, "c": voice})).await;
         until(socket, subscribed).await;
     }
@@ -463,7 +453,7 @@ async fn the_chat_reaches_the_sockets_on_the_voice_channel(pool: PgPool) {
     .await;
     let sent = say(&mut ada, &voice, "hört ihr mich?").await;
     let created = |f: &Value| f["op"] == "e" && f["t"] == "c";
-    for socket in [&mut web, &mut app] {
+    for socket in [&mut web, &mut app, &mut unasked] {
         let (event, before) = until_skipping(socket, created).await;
         assert_eq!(event["c"], voice.as_str(), "{event}");
         assert_eq!(event["d"]["id"], sent["id"], "{event}");
@@ -474,19 +464,4 @@ async fn the_chat_reaches_the_sockets_on_the_voice_channel(pool: PgPool) {
             "typing came first: {before:?}"
         );
     }
-
-    // The event went to every socket on the topic in one pass, so whatever
-    // the old app was sent of it is queued before the answer to its next
-    // subscribe.
-    ws::send(&mut old_app, json!({"op": "s", "s": server})).await;
-    let (_, before) = until_skipping(&mut old_app, |f| {
-        f["op"] == "ok" && f["s"] == server.as_str() && f["c"].is_null()
-    })
-    .await;
-    assert!(
-        !before
-            .iter()
-            .any(|f| f["c"] == voice.as_str() && (f["op"] == "e" || f["op"] == "y")),
-        "{before:?}"
-    );
 }

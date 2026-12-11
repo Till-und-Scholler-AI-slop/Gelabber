@@ -1565,7 +1565,8 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "code": code, "server_id": Uuid::nil(), "created_by": Uuid::nil(),
             "created_at": "2026-01-01T00:00:00Z", "expires_at": null,
-            "max_uses": null, "uses": 0
+            "max_uses": null, "uses": 0,
+            "creator_name": "Lena", "creator_avatar_url": null
         }))
         .expect("invite")
     }
@@ -1659,7 +1660,8 @@ mod tests {
                 return Some(Reply::json(serde_json::json!({
                     "code": code, "server_id": HOME, "created_by": HOME,
                     "created_at": "2026-01-01T00:00:00Z", "expires_at": null,
-                    "max_uses": null, "uses": 0
+                    "max_uses": null, "uses": 0,
+                    "creator_name": "Lena", "creator_avatar_url": null
                 })));
             }
             if method == "DELETE" && path.starts_with("/invites/") {

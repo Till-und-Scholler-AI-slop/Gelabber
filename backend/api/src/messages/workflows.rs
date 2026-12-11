@@ -3,7 +3,6 @@
 use axum::{
     Router,
     extract::{Query, State},
-    http::HeaderMap,
     response::Json,
     routing::{get, put},
 };
@@ -68,14 +67,13 @@ pub(crate) struct ReadState {
 }
 
 // One statement takes a consistent snapshot of membership, cursors and rows.
-// `$4`: the chats of voice channels count too (GEL-211); false only for a
-// desktop app that does not ask for them (`client_version::knows_voice_chat`).
+// The chats of voice channels count like text channels (GEL-211).
 pub(crate) const UNREAD: &str = "WITH visible AS (
     SELECT c.id AS channel_id, c.server_id, sm.joined_at
     FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     -- A blocked server's channels count as gone.
     JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
-    WHERE (c.kind='text' OR ($4 AND c.kind='voice')) AND channel_visible_to(c.id, $1)
+    WHERE c.kind IN ('text','voice') AND channel_visible_to(c.id, $1)
     UNION ALL
     SELECT c.id, c.server_id, cm.joined_at
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
@@ -137,29 +135,15 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
     AND r.membership_at=v.joined_at
   WHERE ($2::uuid IS NULL OR v.channel_id=$2) AND ($3::uuid[] IS NULL OR v.channel_id=ANY($3))";
 
-#[derive(Deserialize)]
-struct UnreadParams {
-    /// `voice=1`: a desktop app that shows the chats of voice channels
-    /// (`client_version::knows_voice_chat`).
-    /// For v0.15 apps, remove in v0.17.
-    #[serde(default)]
-    voice: Option<String>,
-}
-
 async fn unread(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    headers: HeaderMap,
-    Query(params): Query<UnreadParams>,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
-    let voice =
-        crate::client_version::knows_voice_chat(&headers, params.voice.as_deref() == Some("1"));
     Ok(Json(
         sqlx::query_as(UNREAD)
             .bind(user.id)
             .bind(None::<Uuid>)
             .bind(None::<Vec<Uuid>>)
-            .bind(voice)
             .fetch_all(&state.db)
             .await?,
     ))
@@ -242,7 +226,6 @@ async fn mark_read(
             .bind(user.id)
             .bind(channel_id)
             .bind(None::<Vec<Uuid>>)
-            .bind(true)
             .fetch_one(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -259,7 +242,6 @@ async fn mark_read(
         .bind(user.id)
         .bind(channel_id)
         .bind(None::<Vec<Uuid>>)
-        .bind(true)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -381,7 +363,6 @@ async fn finish_bulk_read(
             .bind(user)
             .bind(None::<Uuid>)
             .bind(&moved)
-            .bind(true)
             .fetch_all(&mut *tx)
             .await?
     };
