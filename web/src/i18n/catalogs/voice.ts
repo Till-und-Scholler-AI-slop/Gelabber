@@ -224,6 +224,12 @@ export const voice = defineCatalog(
       "Die Anruffunktion lädt gerade sehr langsam. Bitte gleich den Sprachkanal erneut betreten.",
     "error.reconnectFailed":
       "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.",
+    "error.serverDown":
+      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+    "error.networkBlocked":
+      "Die Verbindung wird wahrscheinlich auf deiner Seite blockiert. Prüfe Firewall und VPN und ob UDP erlaubt ist.",
+    "error.seatConflict":
+      "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert.",
     "error.streamFailed":
       "Der Stream konnte nicht verbunden werden. Der Sprachkanal bleibt aktiv.",
     "error.roomLoadFailed": "Der Sprachkanal konnte nicht geladen werden.",
@@ -498,6 +504,12 @@ export const voice = defineCatalog(
       "Calls are loading very slowly right now. Please join the voice channel again in a moment.",
     "error.reconnectFailed":
       "The voice connection could not be restored. Please join again.",
+    "error.serverDown":
+      "The voice server isn’t responding. Please try again later.",
+    "error.networkBlocked":
+      "The connection is probably blocked on your side. Check your firewall and VPN, and whether UDP is allowed.",
+    "error.seatConflict":
+      "Gelabber and the voice server disagree about your voice seat. Please join again, and tell the operator if it happens again.",
     "error.streamFailed":
       "The stream could not be connected. The voice channel stays active.",
     "error.roomLoadFailed": "The voice channel could not be loaded.",

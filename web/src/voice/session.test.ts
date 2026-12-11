@@ -46,6 +46,7 @@ import {
 import { videoBitrateCeiling } from "./videoLimits.ts";
 import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { QUIET_MS } from "./testTiming.ts";
+import { MEDIA_REQUEST_DEADLINE_MS } from "./mediaPeer.ts";
 import { resetVoiceRoster, useVoiceRoster, voiceOf } from "./roster.ts";
 import {
   resetMediaSettingsForTests,
@@ -3847,13 +3848,73 @@ describe("source and transport continuity", () => {
       expect(useVoice.getState().status).toBe("joined");
       expect(useVoice.getState().connection).toBe("connected");
     }
-    // The fourth within a minute: the call ends with a way back.
+    // The fourth within a minute: the call ends with a way back, and says
+    // that the servers disagree, not that the seat was refused (GEL-237).
     env.emitMedia({ op: "err", e: "unauthorized" });
     expect(useVoice.getState().status).toBe("idle");
-    expect(useVoice.getState().lostCall).not.toBeNull();
-    expect(env.errors).toEqual([new MediaError("unauthorized")]);
+    expect(useVoice.getState().lostCall?.cause).toBe("seatConflict");
+    expect(messages(env.errors)).toEqual([
+      "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert.",
+    ]);
     await vi.advanceTimersByTimeAsync(QUIET_MS);
     expect(env.peers).toHaveLength(4);
+  });
+
+  /** Fails each seat's send transport until the call gives up; how many
+   * seats it built. */
+  async function failEachSeat(env: Awaited<ReturnType<typeof connected>>) {
+    let seat = 0;
+    while (useVoice.getState().status === "joined") {
+      await until(() => expect(env.peers[seat]?.audio).toBeTruthy());
+      env.peers[seat]!.setTransportState("send", "failed");
+      // The ICE restart's deadline, then the rebuild's backoff.
+      await vi.advanceTimersByTimeAsync(15_000);
+      seat += 1;
+    }
+    return seat;
+  }
+
+  it("GEL-237: a join whose media never connects ends as blocked on the person's side", async () => {
+    const env = await connected();
+    expect(await failEachSeat(env)).toBe(8);
+    expect(useVoice.getState().lostCall?.cause).toBe("networkBlocked");
+    expect(messages(env.errors)).toEqual([
+      "Die Verbindung wird wahrscheinlich auf deiner Seite blockiert. Prüfe Firewall und VPN und ob UDP erlaubt ist.",
+    ]);
+  });
+
+  it("GEL-237: a join whose media connected once is not called blocked", async () => {
+    const env = await connected();
+    env.peers[0]!.setTransportState("send", "connected");
+    expect(await failEachSeat(env)).toBe(8);
+    expect(useVoice.getState().lostCall?.cause).toBe("connectionLost");
+    expect(messages(env.errors)).toEqual([
+      "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.",
+    ]);
+  });
+
+  it("GEL-237: a media server that stops answering ends the call as not responding", async () => {
+    // The first seat works; every later socket closes without an answer.
+    const env = await connected({ refuseMedia: (index) => index > 0 });
+    env.peers[0]!.setTransportState("send", "connected");
+    env.closeMedia();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(useVoice.getState().status).toBe("idle");
+    expect(useVoice.getState().lostCall?.cause).toBe("serverDown");
+    expect(messages(env.errors)).toEqual([
+      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+    ]);
+  });
+
+  it("GEL-237: a first join the media server leaves unanswered says it is not responding", async () => {
+    const env = install({ holdJoin: true });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await vi.advanceTimersByTimeAsync(MEDIA_REQUEST_DEADLINE_MS + 1_000);
+    expect(useVoice.getState().status).toBe("idle");
+    expect(useVoice.getState().lostCall?.cause).toBe("serverDown");
+    expect(messages(env.errors)).toEqual([
+      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+    ]);
   });
 
   it("does not toast each ICE failure but still rebuilds on unauthorized", async () => {
@@ -4369,10 +4430,12 @@ describe("authoritative mediasoup session lifecycle", () => {
     const state = useVoice.getState();
     expect(state.status).toBe("idle");
     expect(state.connection).toBe("failed");
+    // Offline, no seat reached the media server: no cause to name.
     expect(state.lostCall).toEqual({
       serverId: "srv",
       channelId: "voice",
       channelName: "Voice",
+      cause: "connectionLost",
     });
     expect(messages(env.errors)).toContain(
       "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.",
@@ -4384,7 +4447,12 @@ describe("authoritative mediasoup session lifecycle", () => {
     leaveVoice();
     useVoice.setState({
       connection: "failed",
-      lostCall: { serverId: "srv", channelId: "voice", channelName: "Voice" },
+      lostCall: {
+        serverId: "srv",
+        channelId: "voice",
+        channelName: "Voice",
+        cause: "connectionLost",
+      },
     });
     dismissLostCall();
     expect(useVoice.getState()).toMatchObject({

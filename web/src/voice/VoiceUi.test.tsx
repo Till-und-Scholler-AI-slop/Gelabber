@@ -972,7 +972,12 @@ describe("active media UI", () => {
     Object.assign(fixture.voice, {
       status: "idle",
       connection: "failed",
-      lostCall: { serverId: "a", channelId: "stage", channelName: "Zocken" },
+      lostCall: {
+        serverId: "a",
+        channelId: "stage",
+        channelName: "Zocken",
+        cause: "connectionLost",
+      },
     });
     const html = renderToStaticMarkup(<VoiceSessionControls />);
     expect(html).toContain("Verbindung verloren");
@@ -981,7 +986,30 @@ describe("active media UI", () => {
     expect(control(html, "Schließen")).not.toBeNull();
     expect(html).not.toContain("Verlassen");
     expect(html).not.toContain("Wiedergabe-Lautstärke");
+    expect(html).not.toContain("Alle Details");
   });
+  it.each([
+    ["serverDown", true],
+    ["networkBlocked", true],
+    ["seatConflict", false],
+  ] as const)(
+    "GEL-237: a call lost as %s offers the diagnostics: %s",
+    (cause, offered) => {
+      Object.assign(fixture.voice, {
+        status: "idle",
+        connection: "failed",
+        lostCall: {
+          serverId: "a",
+          channelId: "stage",
+          channelName: "Zocken",
+          cause,
+        },
+      });
+      const html = renderToStaticMarkup(<VoiceSessionControls />);
+      expect(html.includes("Alle Details")).toBe(offered);
+      expect(html).toContain("Erneut versuchen");
+    },
+  );
   it("announces joining, trouble and leaving once", () => {
     const at = (
       status: "idle" | "joined",

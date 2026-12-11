@@ -10,7 +10,12 @@ import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import type { Gateway } from "../ws/client.ts";
 import type { TrackKind } from "../ws/protocol.ts";
-import type { IceServer, OpenMedia } from "./media.ts";
+import {
+  newMediaPath,
+  type IceServer,
+  type MediaPath,
+  type OpenMedia,
+} from "./media.ts";
 import { MediaPeer, MediaRetry } from "./mediaPeer.ts";
 import { ReceivedAudio } from "./receivedAudio.ts";
 import { VideoLimits } from "./videoLimits.ts";
@@ -97,6 +102,9 @@ export type VoiceSession = {
    * `gone`). "connected" does not clear it: a server that revokes every
    * rebuilt seat would otherwise loop for ever. */
   seatRevocations: number[];
+  /** What this join learned about its way to the media server; it names
+   * the cause when the seat cannot be built again (GEL-237). */
+  mediaPath: MediaPath;
   /** Seat connections whose `start` is through. Before that a connection is
    * the seat's already, for the server's events, but its device has not
    * loaded and it turns every publication down. */
@@ -200,6 +208,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     seatRecoverySlot: new Map(),
     seatRetry: new MediaRetry(() => (session.deps?.random ?? Math.random)()),
     seatRevocations: [],
+    mediaPath: newMediaPath(),
     startedConnections: new WeakSet(),
     seatStarting: 0,
     videoBudget: new VideoLimits(() => session.seat, profileForVideoTrack),

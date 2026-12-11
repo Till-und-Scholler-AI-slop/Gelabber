@@ -19,11 +19,17 @@ export type VoiceConnection =
  * missing or refused (the call goes on listening), or held closed by
  * push-to-talk. */
 export type VoiceMic = "live" | "unavailable" | "denied" | "ptt-idle";
+/** Why a call lost its media for good (GEL-237): the media server did not
+ * answer, it answered but no media transport ever connected, the API and
+ * the media server kept disagreeing about the seat, or none of these. */
+export type LostCause =
+  "serverDown" | "networkBlocked" | "seatConflict" | "connectionLost";
 /** The call a `failed` connection ended, to join it again. */
 export type LostCall = {
   serverId: string;
   channelId: string;
   channelName: string;
+  cause: LostCause;
 };
 
 export type VoiceParticipant = {

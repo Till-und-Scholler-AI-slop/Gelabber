@@ -370,7 +370,12 @@ describe("why a share has no sound", () => {
     Object.assign(fixture.voice, {
       status: "idle",
       playbackBlocked: false,
-      lostCall: { serverId: "a", channelId: "stage", channelName: "Stage" },
+      lostCall: {
+        serverId: "a",
+        channelId: "stage",
+        channelName: "Stage",
+        cause: "connectionLost",
+      },
     });
     html = session();
     expect(html).toContain("Verbindung verloren");

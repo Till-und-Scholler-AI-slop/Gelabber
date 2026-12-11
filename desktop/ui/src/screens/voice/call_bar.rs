@@ -59,7 +59,10 @@ pub fn visible(app: &AppCtx) -> bool {
 
 /// `.voice-session-lost`: the warning, "Verbindung verloren" over the
 /// channel, "Erneut versuchen" and "Schließen".
-fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Uuid) {
+fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: gelabber_call::LostCall) {
+    let gelabber_call::LostCall {
+        server, channel, ..
+    } = call;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let painter = ui.painter().clone();
@@ -84,10 +87,24 @@ fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Uuid) 
     if ui.put(retry, Button::new(label)).clicked() {
         app.call.join(server, channel);
     }
+    // A server or path problem: the diagnostics say more (GEL-237).
+    let mut end = retry.left();
+    if call.cause.diagnosable() {
+        let label = texts::quality_all_details();
+        let width = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
+        let details = Rect::from_min_size(pos2(end - 6.0 - width, cy - 18.0), vec2(width, 36.0));
+        if ui.put(details, Button::new(label).ghost()).clicked() {
+            crate::screens::settings::open_media(
+                ui.ctx(),
+                crate::screens::settings::MediaTarget::Diagnostics,
+            );
+        }
+        end = details.left();
+    }
     let x = left + 2.0;
     icons::paint(&painter, Icon::Warning, pos2(x, cy - 8.0), 16.0, c.danger);
     let x = x + 16.0 + 8.0;
-    let max = (retry.left() - 6.0 - x).max(10.0);
+    let max = (end - 6.0 - x).max(10.0);
     let name = app
         .client
         .with_state(|s| s.channel(channel).map(|ch| ch.name.clone()))
@@ -166,8 +183,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let Some((server, channel)) = session::joined(&state) else {
         // A key held as the call ended is not the next call's.
         release_window(ui.ctx(), app.call);
-        if let Some((server, channel)) = state.lost_call {
-            lost(ui, app, rect, server, channel);
+        if let Some(call) = state.lost_call {
+            lost(ui, app, rect, call);
         }
         return;
     };

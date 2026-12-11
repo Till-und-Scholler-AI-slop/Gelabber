@@ -1246,10 +1246,77 @@ pub fn revoked_too_often(revocations: &mut Vec<Instant>, now: Instant) -> bool {
     revocations.len() >= REVOCATION_LIMIT
 }
 
-// The call's messages, in the current language when they are made.
-pub fn lost_call_message() -> &'static str {
-    texts::error_reconnect_failed()
+/// Why a call lost its media for good (GEL-237, web `LostCause`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LostCause {
+    /// The media server did not answer.
+    ServerDown,
+    /// It answered, but no media transport connected during the join.
+    NetworkBlocked,
+    /// The API and the media server kept disagreeing about the seat
+    /// ([`revoked_too_often`]).
+    SeatConflict,
+    /// None of these.
+    ConnectionLost,
 }
+
+impl LostCause {
+    /// The text, in the current language.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::ServerDown => texts::error_server_down(),
+            Self::NetworkBlocked => texts::error_network_blocked(),
+            Self::SeatConflict => texts::error_seat_conflict(),
+            Self::ConnectionLost => texts::error_reconnect_failed(),
+        }
+    }
+
+    /// The voice diagnostics can tell more ("Alle Details").
+    pub fn diagnosable(self) -> bool {
+        matches!(self, Self::ServerDown | Self::NetworkBlocked)
+    }
+}
+
+/// How the media server answered the latest seat attempt's join (`j`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signalling {
+    Answered,
+    /// No answer at all: a timeout, or a socket that closed or never opened.
+    Silent,
+}
+
+/// What one join learned about its way to the media server (web
+/// `MediaPath`). `signalling` is `None` before the latest attempt's join
+/// went either way, after a refusal, and when the attempt did not reach the
+/// media server. `connected`: a media transport reached "connected" at
+/// some point of this join.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MediaPath {
+    pub signalling: Option<Signalling>,
+    pub connected: bool,
+}
+
+/// The media server did not answer (web `signallingSilent`), with the
+/// native socket's own codes for one that never opened.
+pub fn signalling_silent(code: &str) -> bool {
+    matches!(
+        code,
+        "request_timeout" | "connection_closed" | "connect_timeout" | "network"
+    )
+}
+
+/// Why the call ends once its seat cannot be built again. "Blocked" only
+/// when no transport connected during the whole join: a relay that works
+/// or a short drop is no blocked path.
+pub fn lost_cause(path: MediaPath) -> LostCause {
+    match path.signalling {
+        Some(Signalling::Silent) => LostCause::ServerDown,
+        Some(Signalling::Answered) if !path.connected => LostCause::NetworkBlocked,
+        _ => LostCause::ConnectionLost,
+    }
+}
+
+// The call's messages, in the current language when they are made.
 pub fn live_forbidden_message() -> &'static str {
     texts::live_not_allowed()
 }
@@ -2198,6 +2265,53 @@ mod tests {
             Notify { once: true }
         );
         assert_eq!(media_error_action("ice_failed", Seat, false), Ignore);
+    }
+
+    #[test]
+    fn a_lost_call_names_the_side_at_fault() {
+        let path = |signalling, connected| MediaPath {
+            signalling,
+            connected,
+        };
+        use LostCause::*;
+        use Signalling::*;
+        assert_eq!(lost_cause(path(Some(Silent), false)), ServerDown);
+        assert_eq!(lost_cause(path(Some(Silent), true)), ServerDown);
+        assert_eq!(lost_cause(path(Some(Answered), false)), NetworkBlocked);
+        // A transport that connected once is no blocked path.
+        assert_eq!(lost_cause(path(Some(Answered), true)), ConnectionLost);
+        assert_eq!(lost_cause(MediaPath::default()), ConnectionLost);
+        for code in [
+            "request_timeout",
+            "connection_closed",
+            "connect_timeout",
+            "network",
+        ] {
+            assert!(signalling_silent(code), "{code}");
+        }
+        for code in ["gone", "unauthorized", "unavailable"] {
+            assert!(!signalling_silent(code), "{code}");
+        }
+        assert!(ServerDown.diagnosable() && NetworkBlocked.diagnosable());
+        assert!(!SeatConflict.diagnosable() && !ConnectionLost.diagnosable());
+    }
+
+    /// The web says the same, word for word (GEL-237).
+    #[test]
+    fn a_lost_call_says_what_the_web_says() {
+        let web = include_str!("../../../web/src/i18n/catalogs/voice.ts");
+        for cause in [
+            LostCause::ServerDown,
+            LostCause::NetworkBlocked,
+            LostCause::SeatConflict,
+            LostCause::ConnectionLost,
+        ] {
+            for locale in [gelabber_i18n::Locale::De, gelabber_i18n::Locale::En] {
+                let _language = gelabber_i18n::on_this_thread(locale);
+                let text = cause.message();
+                assert!(web.contains(&format!("\"{text}\"")), "{cause:?}: {text}");
+            }
+        }
     }
 
     #[test]

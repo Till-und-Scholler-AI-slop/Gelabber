@@ -47,6 +47,7 @@ import { useSpeakingUsers } from "../voice/speaking.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import { useUserId } from "../auth/scope.ts";
+import { lostCallDiagnosable } from "../voice/media.ts";
 import { useOpenMediaSettings } from "../voice/mediaSettingsLink.ts";
 import { sharesSourceAudio, useMediaSettings } from "../voice/settings.ts";
 import {
@@ -171,6 +172,7 @@ export function VoiceSessionControls() {
                 <span>{lost.channelName}</span>
               </span>
             </div>
+            {lostCallDiagnosable(lost.cause) ? <LostCallDetails /> : null}
             <Button
               onClick={() =>
                 joinVoice({
@@ -477,6 +479,18 @@ export function ConnectionDetails({ onDone }: { onDone: () => void }) {
         </Button>
       </div>
     </>
+  );
+}
+
+/** A call lost to the server or the network path: the diagnostics say
+ * more (GEL-237). */
+function LostCallDetails() {
+  const t = useT(texts);
+  const openSettings = useOpenMediaSettings();
+  return (
+    <Button variant="ghost" onClick={() => openSettings("diagnostics")}>
+      {t("quality.allDetails")}
+    </Button>
   );
 }
 

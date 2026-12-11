@@ -20,6 +20,13 @@ crate::strings! {
         | "The stream could not be connected. The voice channel stays active.";
     error_reconnect_failed = "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten."
         | "The voice connection could not be restored. Please join again.";
+    // Why a call lost its media for good (GEL-237).
+    error_server_down = "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen."
+        | "The voice server isn’t responding. Please try again later.";
+    error_network_blocked = "Die Verbindung wird wahrscheinlich auf deiner Seite blockiert. Prüfe Firewall und VPN und ob UDP erlaubt ist."
+        | "The connection is probably blocked on your side. Check your firewall and VPN, and whether UDP is allowed.";
+    error_seat_conflict = "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert."
+        | "Gelabber and the voice server disagree about your voice seat. Please join again, and tell the operator if it happens again.";
 
     // Live and the camera.
     live_not_allowed = "In diesem Server darfst du nicht live gehen."
