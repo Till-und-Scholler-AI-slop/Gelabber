@@ -323,10 +323,19 @@ fn a_lost_call_offers_to_rejoin_and_goes_away() {
     let (client, call) = offline();
     call.set_state(in_sofa(MicStatus::Live));
     call.simulate_media_loss();
-    assert_eq!(call.state().lost_call, Some((SERVER, SOFA)));
+    assert_eq!(
+        call.state().lost_call,
+        Some(gelabber_call::LostCall {
+            server: SERVER,
+            channel: SOFA,
+            cause: gelabber_call::logic::LostCause::ConnectionLost,
+        })
+    );
     let mut h = harness(client, call.clone(), bar);
     h.run_steps(6);
     h.get_by_label("Verbindung verloren");
+    // Nothing the diagnostics could tell more about.
+    assert!(h.query_by_label("Alle Details").is_none());
     h.get_by_label("Erneut versuchen").click();
     h.run_steps(6);
     assert_eq!(call.join_attempts(), 1);
@@ -334,6 +343,40 @@ fn a_lost_call_offers_to_rejoin_and_goes_away() {
     h.run_steps(6);
     assert!(call.state().lost_call.is_none());
     assert!(h.query_by_label("Verbindung verloren").is_none());
+}
+
+/// GEL-237: a call lost to the voice server or the network path leads to
+/// the diagnostics; one the servers disagreed about does not.
+#[test]
+fn a_call_lost_to_the_server_or_the_path_offers_the_diagnostics() {
+    use crate::screens::settings::{MediaTarget, pending_media};
+    use gelabber_call::logic::LostCause;
+    for (cause, offered) in [
+        (LostCause::ServerDown, true),
+        (LostCause::NetworkBlocked, true),
+        (LostCause::SeatConflict, false),
+    ] {
+        let (client, call) = offline();
+        call.set_state(CallState {
+            status: CallStatus::Failed(cause.message().into()),
+            lost_call: Some(gelabber_call::LostCall {
+                server: SERVER,
+                channel: SOFA,
+                cause,
+            }),
+            ..CallState::default()
+        });
+        let mut h = harness(client, call.clone(), bar);
+        h.run_steps(6);
+        h.get_by_label("Erneut versuchen");
+        let details = h.query_by_label("Alle Details");
+        assert_eq!(details.is_some(), offered, "{cause:?}");
+        if let Some(details) = details {
+            details.click();
+            h.run_steps(2);
+            assert_eq!(pending_media(&h.ctx), Some(MediaTarget::Diagnostics));
+        }
+    }
 }
 
 fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {

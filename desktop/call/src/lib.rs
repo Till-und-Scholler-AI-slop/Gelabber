@@ -245,7 +245,15 @@ pub struct CallState {
     /// wieder", for a few seconds ([`logic::SILENT_MIC_BACK`]).
     pub mic_back: bool,
     /// The call whose connection was lost, to offer joining it again.
-    pub lost_call: Option<(Uuid, Uuid)>,
+    pub lost_call: Option<LostCall>,
+}
+
+/// A call whose connection was lost: where it was, and why (GEL-237).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LostCall {
+    pub server: Uuid,
+    pub channel: Uuid,
+    pub cause: logic::LostCause,
 }
 
 /// The newest decoded picture of a video, I420.
@@ -820,10 +828,14 @@ impl Call {
         self.inner.write(|s| {
             if let (Some(server), Some(channel)) = (s.server, s.channel) {
                 *s = CallState {
-                    status: CallStatus::Failed(logic::lost_call_message().into()),
+                    status: CallStatus::Failed(logic::LostCause::ConnectionLost.message().into()),
                     devices: std::mem::take(&mut s.devices),
                     push_to_talk_open: s.push_to_talk_open,
-                    lost_call: Some((server, channel)),
+                    lost_call: Some(LostCall {
+                        server,
+                        channel,
+                        cause: logic::LostCause::ConnectionLost,
+                    }),
                     ..CallState::default()
                 };
             }

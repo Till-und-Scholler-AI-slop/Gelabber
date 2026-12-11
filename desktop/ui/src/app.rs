@@ -1380,7 +1380,11 @@ mod tests {
             .expect("app")
             .call()
             .set_state(gelabber_call::CallState {
-                lost_call: Some((HOME.parse().unwrap(), uuid::Uuid::from_u128(0xb1))),
+                lost_call: Some(gelabber_call::LostCall {
+                    server: HOME.parse().unwrap(),
+                    channel: uuid::Uuid::from_u128(0xb1),
+                    cause: gelabber_call::logic::LostCause::ConnectionLost,
+                }),
                 ..gelabber_call::CallState::default()
             });
         wait_for(&mut harness, "the sign-in page", |h| {
