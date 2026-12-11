@@ -1,9 +1,10 @@
 """Which Actions caches are superseded, and their deletion (cache-cleanup.yml).
 
 The repository's caches share a 10 GB quota. rust-cache, the npm cache (the
-web job's, setup-node's in e2e-extended.yml) and the libwebrtc jobs save a
-new entry whenever their key changes and never delete the old one; GitHub
-then evicts by least recent use, whatever that hits.
+web job's, setup-node's in e2e-extended.yml), the libwebrtc jobs and the
+Windows core (desktop-native.yml) save a new entry whenever their key changes
+and never delete the old one; GitHub then evicts by least recent use,
+whatever that hits.
 This script keeps, on `main` and each version branch in use, the newest entry
 of each kind, and deletes the older generations and every entry of pull
 requests. The development line (the newest `v*` branch) is always in use; an
@@ -22,7 +23,7 @@ import re
 import subprocess
 import sys
 
-FAMILIES = ('v0-rust-', 'node-cache-', 'libwebrtc-')
+FAMILIES = ('v0-rust-', 'node-cache-', 'libwebrtc-', 'media-core-')
 HASH = re.compile(r'^[0-9a-f]{8,}$')
 VERSION_BRANCH = re.compile(r'^refs/heads/v(\d+)\.(\d+)$')
 # A weekend between two pushes keeps a branch in use.

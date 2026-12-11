@@ -656,11 +656,83 @@ jobs:
       - name: Updater key
         run: ./desktop/packaging/native/windows/updater-key.ps1
 
+      # Checks reuse the core of an earlier run while what its build reads is
+      # unchanged: libwebrtc, the sources and build scripts, the crates that
+      # run CMake and find MSVC, and the runner's clang-cl, CMake, Ninja, MSVC
+      # and Windows SDK (GEL-560). A release and its candidate build it.
+      - name: Native core cache key
+        id: core-key
+        if: inputs.release_tag == '' && !inputs.candidate
+        env:
+          LIBWEBRTC: ${{ needs.libwebrtc-windows.outputs.key }}
+          # With the libmediasoupclient patches, which CMake applies and
+          # build.rs does not watch.
+          SOURCES: ${{ hashFiles('desktop/core/build.rs', 'desktop/native/windows-build.env', 'desktop/native/CMakeLists.txt', 'desktop/native/libwebrtc.env', 'desktop/native/gelabber_media.map', 'desktop/native/include/**', 'desktop/native/src/**', 'desktop/native/cmake/**', 'desktop/native/patches/libmediasoupclient/**') }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          if (-not $vs) { throw 'no Visual Studio installation' }
+          $inputs = @(
+            "libwebrtc: $env:LIBWEBRTC"
+            "sources: $env:SOURCES"
+            [regex]::Matches((Get-Content -Raw desktop/Cargo.lock), '(?m)^name = "(cmake|cc|find-msvc-tools)"\r?\nversion = "[^"]+"').Value
+            clang-cl --version
+            cmake --version
+            ninja --version
+            "MSVC: $(Get-Content (Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt'))"
+            "Windows SDK: $(Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Lib') -Name | Sort-Object)"
+          )
+          $inputs
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($inputs -join "`n")))
+          "key=media-core-windows-x64-$($hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          'dir=C:\gelabber-media-core' >> $env:GITHUB_OUTPUT
+
+      - name: Restore the native core
+        id: core-cache
+        if: steps.core-key.outcome == 'success'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.core-key.outputs.dir }}
+          key: ${{ steps.core-key.outputs.key }}
+
       # The C++ core alone first: its compile and link errors come up before
-      # the long Rust builds.
+      # the long Rust builds. With a cache key the steps after this one take
+      # the core from the cache's directory, restored or filled here: build.rs
+      # through GELABBER_MEDIA_LIB_DIR, the tests through PATH, as cargo puts
+      # only a core in the target directory on it.
       - name: Native core (gelabber_media.dll)
         id: core
-        run: cargo build --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core
+        env:
+          CORE_DIR: ${{ steps.core-key.outputs.dir }}
+          CORE_RESTORED: ${{ steps.core-cache.outputs.cache-hit }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $build = 'build', '--release', '--locked', '--manifest-path', 'desktop/Cargo.toml', '-p', 'gelabber-media-core'
+          if (-not $env:CORE_DIR) {
+            cargo @build
+          } else {
+            if ($env:CORE_RESTORED -ne 'true') {
+              # The core's OUT_DIR, from cargo's report on its build script.
+              $out = @(cargo @build --message-format=json-render-diagnostics | ForEach-Object { ConvertFrom-Json $_ } |
+                Where-Object { $_.reason -eq 'build-script-executed' -and $_.package_id -like '*gelabber-media-core*' } |
+                ForEach-Object out_dir)
+              if ($out.Count -ne 1) { throw "cargo reported $($out.Count) runs of the core's build script, not 1" }
+              New-Item -ItemType Directory -Force $env:CORE_DIR | Out-Null
+              Copy-Item (Join-Path $out[0] 'build\gelabber_media.dll'), (Join-Path $out[0] 'build\gelabber_media.lib') $env:CORE_DIR
+            }
+            Add-Content $env:GITHUB_ENV "GELABBER_MEDIA_LIB_DIR=$env:CORE_DIR"
+            Add-Content $env:GITHUB_PATH $env:CORE_DIR
+            Get-ChildItem $env:CORE_DIR
+          }
+
+      # Pull requests only read, as with the Rust cache.
+      - name: Save the native core
+        if: github.event_name == 'push' && steps.core-cache.outcome == 'success' && steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.core-key.outputs.dir }}
+          key: ${{ steps.core-key.outputs.key }}
 
       # The app (desktop/gelabber); its build script puts gelabber_media.dll
       # next to the binary.

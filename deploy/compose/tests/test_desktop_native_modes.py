@@ -71,6 +71,11 @@ STEPS = {
     ('core-linux', 'Loopback call of the release build'): {'release build'},
     ('core-linux', 'Package the native app'): PACKAGED - {'release from prebuilt'},
     ('core-linux', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
+    # The Windows core from the cache of earlier checks (GEL-560): a release
+    # and its candidate build it, and pull requests only read the cache.
+    **{('core-windows', step): CI - {'release candidate'} for step in (
+        'Native core cache key', 'Restore the native core')},
+    ('core-windows', 'Save the native core'): {'push to v*', 'push to main'},
     **{('core-windows', step): PACKAGED - {'release from prebuilt'} for step in (
         'Stage the native installer', 'Native installer', 'Checksum of the setup')},
     **{('core-windows', step): TEST_SIGNED for step in (
@@ -244,6 +249,35 @@ class WindowsSigning(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertEqual(evaluate(value, lambda path: inputs[path.removeprefix('inputs.')]),
                                  'test' if mode in TEST_SIGNED else '')
+
+
+class WindowsCoreCache(unittest.TestCase):
+    """The Windows core that check runs keep in an Actions cache (GEL-560).
+    Every cache step of core-windows counts, except the libwebrtc package
+    that the job is handed over, so a new one cannot slip past."""
+
+    @classmethod
+    def setUpClass(cls):
+        steps = load(WORKFLOW)['jobs']['core-windows']['steps']
+        cls.caches = {step['name']: step['uses'] for step in steps
+                      if step.get('uses', '').startswith('actions/cache')
+                      and not str(step['with']['key']).startswith('${{ needs.')}
+
+    def test_there_is_one_to_restore_and_one_to_save(self):
+        self.assertEqual(sorted(uses.split('@')[0] for uses in self.caches.values()),
+                         ['actions/cache/restore', 'actions/cache/save'])
+
+    def test_a_release_and_its_candidate_never_read_or_write_it(self):
+        for mode in ('release candidate', 'release build'):
+            with self.subTest(mode=mode):
+                self.assertEqual([step for step in runs(mode)['core-windows'] if step in self.caches], [])
+
+    def test_only_pushes_save_it(self):
+        saves = {name for name, uses in self.caches.items() if uses.startswith('actions/cache/save@')}
+        for mode in JOBS['core-windows']:
+            with self.subTest(mode=mode):
+                ran = saves & set(runs(mode)['core-windows'])
+                self.assertEqual(bool(ran), MODES[mode][2]['github.event_name'] == 'push')
 
 
 class WindowsPackage(unittest.TestCase):
