@@ -820,6 +820,15 @@ jobs:
           cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --test mediasoup_loopback --test screen_capture -- --nocapture --test-threads=1
           exit 0
 
+      # app-tests-windows only reads this job's cache, so the pushes that
+      # write it build what those tests need: their dev-dependencies and the
+      # dependencies without `media` are compiled by nothing else here, and a
+      # new lock file would leave them out of the cache (GEL-558).
+      - name: Platform tests of the app (build, for the cache)
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.toolchain.outcome == 'success' }}
+        timeout-minutes: 30
+        run: cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-run
+
       # The core alone: with the app, features unify and the worker rebuilds.
       # The empty core directory keeps the build scripts from compiling the C++ again.
       - name: Clippy

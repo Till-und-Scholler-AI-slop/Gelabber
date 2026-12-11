@@ -83,6 +83,8 @@ STEPS = {
     ('core-windows', 'Install, update and remove like a user'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Loopback call with libwebrtc logs'): set(),
+    # Only the runs that save the Rust cache app-tests-windows reads.
+    ('core-windows', 'Platform tests of the app (build, for the cache)'): {'push to v*', 'push to main'},
     ('core-windows', 'Clippy'): CI,
     ('arch-repo', 'Rebuild the repository for upload'): {'release build', 'release from prebuilt'},
 }

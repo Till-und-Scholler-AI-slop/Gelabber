@@ -104,6 +104,31 @@ class SharedRustCache(unittest.TestCase):
                     self.assertEqual(job_inputs, inputs[0])
                     self.assertEqual(environment, environments[0])
 
+    def test_the_writer_builds_what_a_reader_tests(self):
+        """rust-cache keeps the dependencies its writer compiled. A reader's
+        test build has dev-dependencies and a feature set of its own, so the
+        writer makes the same build on the pushes that save; otherwise the
+        next lock file leaves the reader compiling them in every run."""
+        jobs = yaml.safe_load((ROOT / '.github/workflows/desktop-native.yml').read_text())['jobs']
+
+        def builds(job_id, command, only_saving):
+            found = set()
+            for step in jobs[job_id]['steps']:
+                saving = "github.event_name == 'push'" in str(step.get('if', ''))
+                for line in str(step.get('run', '')).splitlines():
+                    if command in line and (saving or not only_saving):
+                        words = line.split()
+                        found.add(frozenset(
+                            [word for word in words if word in ('--release', '--lib')]
+                            + [f'{flag} {value}' for flag, value in zip(words, words[1:])
+                               if flag in ('-p', '--manifest-path', '--features')]))
+            return found
+
+        tested = builds('app-tests-windows', 'cargo nextest run', only_saving=False)
+        self.assertTrue(tested, 'app-tests-windows runs no tests')
+        built = builds('core-windows', 'cargo test', only_saving=True)
+        self.assertLessEqual(tested, built, 'core-windows saves the cache without the build app-tests-windows tests')
+
 
 if __name__ == '__main__':
     unittest.main()
