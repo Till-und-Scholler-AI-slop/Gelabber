@@ -11,10 +11,13 @@ const fixture = vi.hoisted(() => ({
     operator: false,
   },
   feedback: undefined as { enabled: boolean; unread: number } | undefined,
-  install: { standalone: false },
+  install: { standalone: false, desktop: null } as {
+    standalone: boolean;
+    desktop: "windows" | "linux" | null;
+  },
 }));
 vi.mock("../pwa/install.ts", () => ({
-  useInstallation: (select: (state: { standalone: boolean }) => unknown) =>
+  useInstallation: (select: (state: typeof fixture.install) => unknown) =>
     select(fixture.install),
 }));
 vi.mock("../voice/session.ts", () => ({
@@ -193,6 +196,24 @@ describe("account menu", () => {
     );
   });
 
+  it("opens Settings › App for the desktop app on Windows and Linux (GEL-274)", () => {
+    fixture.session = { user: lena, operator: true };
+    fixture.install = { standalone: false, desktop: "linux" };
+    const markup = menuMarkup(true);
+    expect(menuLabels(markup)).toEqual([
+      "Profil bearbeiten",
+      "Feedback geben",
+      "Desktop-App",
+      "Betrieb",
+      "Abmelden",
+    ]);
+    expect(markup).toContain(
+      '<a href="/settings/app" role="menuitem" class="shell-menu-item">Desktop-App</a>',
+    );
+    fixture.install = { standalone: false, desktop: null };
+    expect(menuLabels(menuMarkup(true))).not.toContain("Desktop-App");
+  });
+
   it("starts with the presence modes, the current one checked (#590)", () => {
     fixture.session = { user: lena, operator: false };
     // A server render reads the store's first state: automatic.
@@ -296,14 +317,14 @@ describe("reloading the installed app", () => {
   });
   afterEach(() => {
     useConfirm.setState({ pending: null });
-    fixture.install = { standalone: false };
+    fixture.install = { standalone: false, desktop: null };
     fixture.session = { user: null, operator: false };
   });
 
   it("offers Neu laden only in the installed app, before Abmelden", () => {
     fixture.session = { user: lena, operator: false };
     expect(menuLabels(menuMarkup())).toEqual(["Profil bearbeiten", "Abmelden"]);
-    fixture.install = { standalone: true };
+    fixture.install = { standalone: true, desktop: null };
     expect(menuLabels(menuMarkup())).toEqual([
       "Profil bearbeiten",
       "Neu laden",

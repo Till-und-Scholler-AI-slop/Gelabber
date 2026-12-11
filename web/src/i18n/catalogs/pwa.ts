@@ -9,11 +9,14 @@ export const pwa = defineCatalog(
   {
     "desktop.label": "Desktop-App",
     "desktop.title": "Desktop-App für {platform}",
-    "desktop.pushToTalk":
-      "Push-to-Talk wirkt auch, wenn Gelabber im Hintergrund ist.",
+    "desktop.perk.pushToTalk":
+      "Push-to-Talk wirkt auch, wenn ein anderes Programm vorne ist.",
+    "desktop.perk.window":
+      "Ein Video in einem eigenen Fenster, etwa auf dem zweiten Bildschirm.",
+    "desktop.perk.tray":
+      "Ein Symbol im Infobereich, mit einem Punkt für ungelesene Nachrichten.",
     "desktop.other": "Für {platform}",
-    "desktop.server":
-      "Beim ersten Start fragt die App nach dem Server: <code>{server}</code>",
+    "desktop.server": "Beim ersten Start fragt die App nach dem Server:",
     "windows.download": "Für Windows herunterladen",
     "windows.run":
       "Starte die heruntergeladene Datei. Zeigt Windows „Der Computer wurde durch Windows geschützt“, wähle „Weitere Informationen“ und dann „Trotzdem ausführen“.",
@@ -68,11 +71,13 @@ export const pwa = defineCatalog(
   {
     "desktop.label": "Desktop app",
     "desktop.title": "Desktop app for {platform}",
-    "desktop.pushToTalk":
-      "Push to talk works even when Gelabber is in the background.",
+    "desktop.perk.pushToTalk":
+      "Push to talk works while another program is in front.",
+    "desktop.perk.window":
+      "A video in a window of its own, for example on a second screen.",
+    "desktop.perk.tray": "An icon in the tray, with a dot for unread messages.",
     "desktop.other": "For {platform}",
-    "desktop.server":
-      "On first start, the app asks for the server: <code>{server}</code>",
+    "desktop.server": "On first start, the app asks for the server:",
     "windows.download": "Download for Windows",
     "windows.run":
       "Run the downloaded file. If Windows shows “Windows protected your PC”, choose “More info” and then “Run anyway”.",

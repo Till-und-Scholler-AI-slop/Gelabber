@@ -77,6 +77,9 @@ function stopCall(child) {
 // shortcut sheet (SHORTCUT_SHEET).
 const NO_INSTALL = await readFile(join(repo, "desktop/parity/reference/no-install.css"), "utf8");
 const USER_MENU = await readFile(join(repo, "desktop/parity/reference/user-menu.js"), "utf8");
+// Every scene: the web client's ways to the desktop app, which a Linux
+// browser shows and the native app has no use for.
+const NO_DESKTOP_APP = await readFile(join(repo, "desktop/parity/reference/no-desktop-app.css"), "utf8");
 const SHORTCUT_SHEET = await readFile(
   join(repo, "desktop/parity/reference/shortcut-sheet.js"),
   "utf8",
@@ -292,6 +295,7 @@ for (const scene of scenes) {
         if (message.text().startsWith("invoke ")) console.log(`${scene.name}: ${message.text()}`);
       });
     await page.goto(fill(scene.path), { waitUntil: "networkidle" });
+    await page.addStyleTag({ content: NO_DESKTOP_APP });
     if (scene.desktop) await page.addStyleTag({ content: NO_INSTALL });
   }
   await page.evaluate(() => document.fonts.ready);

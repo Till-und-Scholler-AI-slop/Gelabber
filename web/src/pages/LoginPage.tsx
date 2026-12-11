@@ -21,6 +21,7 @@ import { buttonClass } from "../components/ui/buttonClass.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
+import { DesktopAppDisclosure } from "../pwa/DesktopApp.tsx";
 import { InstallDisclosure } from "../pwa/InstallApp.tsx";
 import { installHintUseful, useInstallation } from "../pwa/install.ts";
 import { InviteContextBanner } from "./AuthLayout.tsx";
@@ -205,6 +206,7 @@ export function LoginPage() {
         </p>
       </form>
       {installHint && <InstallDisclosure />}
+      <DesktopAppDisclosure />
     </section>
   );
 }

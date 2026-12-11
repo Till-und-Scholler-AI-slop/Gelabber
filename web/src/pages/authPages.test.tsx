@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   links: [] as string[],
   registration: undefined as "open" | "invitation" | undefined,
   providers: [] as { id: string; name: string }[],
+  desktop: null as "windows" | "linux" | null,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -39,6 +40,21 @@ vi.mock("@tanstack/react-router", () => ({
     );
   },
 }));
+// A server render reads a store's first state: the system comes from here.
+vi.mock("../pwa/install.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../pwa/install.ts")>();
+  type State = ReturnType<typeof real.useInstallation.getState>;
+  return {
+    ...real,
+    useInstallation: <T,>(select?: (state: State) => T) => {
+      const state = {
+        ...real.useInstallation.getInitialState(),
+        desktop: fixture.desktop,
+      };
+      return select ? select(state) : state;
+    },
+  };
+});
 vi.mock("../auth/mail.ts", () => ({
   useAccountMailStatus: () => fixture.mail,
 }));
@@ -77,6 +93,7 @@ beforeEach(() => {
   fixture.links = [];
   fixture.registration = undefined;
   fixture.providers = [];
+  fixture.desktop = null;
 });
 
 describe("login page", () => {
@@ -150,6 +167,28 @@ describe("login page", () => {
   it("lets the password be shown", () => {
     const html = render(<LoginPage />);
     expect(html).toMatch(/aria-label="Passwort anzeigen" aria-pressed="false"/);
+  });
+});
+
+describe("the desktop app on the sign-in page (GEL-274)", () => {
+  const SERVER = "https://gelabber.example";
+  beforeEach(() => vi.stubGlobal("window", { location: { origin: SERVER } }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("offers it on Windows and Linux, with this server's address", () => {
+    for (const [desktop, name] of [
+      ["windows", "Windows"],
+      ["linux", "Linux"],
+    ] as const) {
+      fixture.desktop = desktop;
+      const html = render(<LoginPage />);
+      expect(html).toContain(`<summary>Desktop-App für ${name}`);
+      expect(html).toContain(`<code>${SERVER}</code>`);
+    }
+  });
+
+  it("says nothing of it elsewhere", () => {
+    expect(render(<LoginPage />)).not.toContain("Desktop-App");
   });
 });
 
