@@ -17,18 +17,21 @@ fn checked(url: &str) -> Result<String, String> {
     Ok(parsed.into())
 }
 
-/// Opens `url` in the default browser (mail program for `mailto:`).
+/// Opens `url` in the default browser (mail program for `mailto:`). An
+/// opener that starts and then fails is only logged.
 pub fn open_url(url: &str) -> Result<(), String> {
-    hand_over(&checked(url)?)
+    hand_over(&checked(url)?, |e| tracing::warn!("open url: {e}"))
 }
 
 /// A checked URL to the system, or to a test's [`testing::Recording`].
-fn hand_over(url: &str) -> Result<(), String> {
+/// `Err` when the opener did not start; `failed` hears of one that started
+/// and then could not hand the URL over.
+fn hand_over(url: &str, failed: impl FnOnce(String) + Send + 'static) -> Result<(), String> {
     #[cfg(test)]
     if let Some(recorded) = testing::record(url) {
         return recorded;
     }
-    launch(url)
+    launch(url, failed)
 }
 
 /// Opens `url` from a click (GEL-270). A link the app does not open is
@@ -42,7 +45,20 @@ pub fn open_link(ctx: &egui::Context, url: &str) {
             return;
         }
     };
-    let Err(e) = hand_over(&url) else { return };
+    if let Err(e) = hand_over(&url, reporter(ctx, &url)) {
+        cannot_open(ctx, &url, &e);
+    }
+}
+
+/// [`cannot_open`] from the thread that watches the opener.
+fn reporter(ctx: &egui::Context, url: &str) -> impl FnOnce(String) + Send + 'static {
+    let ctx = ctx.clone();
+    let url = url.to_owned();
+    move |e| cannot_open(&ctx, &url, &e)
+}
+
+/// The address to the clipboard and a toast that says which program failed.
+fn cannot_open(ctx: &egui::Context, url: &str, e: &str) {
     tracing::warn!("open url: {e}");
     let mut text = if url.starts_with("mailto:") {
         texts::open_mail_failed()
@@ -50,7 +66,7 @@ pub fn open_link(ctx: &egui::Context, url: &str) {
         texts::open_browser_failed()
     }
     .to_owned();
-    if crate::screens::chat::clipboard::copy(ctx, &url) {
+    if crate::screens::chat::clipboard::copy(ctx, url) {
         text.push(' ');
         text += texts::open_address_copied();
     }
@@ -138,18 +154,42 @@ fn command(url: &str) -> std::process::Command {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn launch(url: &str) -> Result<(), String> {
-    let mut child = command(url).spawn().map_err(|e| format!("{url}: {e}"))?;
-    // Reaped, so that each click leaves no zombie behind.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
+fn launch(url: &str, failed: impl FnOnce(String) + Send + 'static) -> Result<(), String> {
+    let child = command(url).spawn().map_err(|e| format!("{url}: {e}"))?;
+    watch(child, url.to_owned(), HAND_OVER, failed);
     Ok(())
+}
+
+/// How long after its start an opener that fails is one that could not
+/// hand the URL over: `xdg-open` and `open` end as soon as the browser or
+/// mail program has it, or fail at once when there is none. Some `xdg-open`
+/// setups run the browser in their place; its exit, maybe hours later, says
+/// nothing about the link.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+const HAND_OVER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Waits for the opener off the UI thread, so that each click leaves no
+/// zombie behind, and tells `failed` when it fails `within` its start.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn watch(
+    mut child: std::process::Child,
+    url: String,
+    within: std::time::Duration,
+    failed: impl FnOnce(String) + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    let started = std::time::Instant::now();
+    std::thread::spawn(move || match child.wait() {
+        Ok(status) if !status.success() && started.elapsed() < within => {
+            failed(format!("{url}: {status}"));
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!("open url: {url}: {e}"),
+    })
 }
 
 /// ShellExecuteW as for the update's installer: the URL is the file, no cmd.
 #[cfg(windows)]
-fn launch(url: &str) -> Result<(), String> {
+fn launch(url: &str, _failed: impl FnOnce(String) + Send + 'static) -> Result<(), String> {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let verb = wide("open");
@@ -173,7 +213,7 @@ fn launch(url: &str) -> Result<(), String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn launch(url: &str) -> Result<(), String> {
+fn launch(url: &str, _failed: impl FnOnce(String) + Send + 'static) -> Result<(), String> {
     Err(format!("{url}: no opener on this system")) // i18n-ok
 }
 
@@ -212,18 +252,27 @@ mod tests {
         );
     }
 
-    thread_local! {
-        static COPIED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    fn copied_id() -> egui::Id {
+        egui::Id::unique("open-tests-copied")
     }
 
-    /// A context whose clipboard is [`COPIED`].
+    /// A context whose clipboard is a list, also for copies from the
+    /// thread that watches the opener.
     fn copying() -> egui::Context {
         let ctx = egui::Context::default();
-        crate::screens::chat::clipboard::set_copier(&ctx, |_, text| {
-            COPIED.with(|c| c.borrow_mut().push(text.to_owned()));
+        crate::screens::chat::clipboard::set_copier(&ctx, |ctx, text| {
+            ctx.data_mut(|d| {
+                d.get_temp_mut_or_default::<Vec<String>>(copied_id())
+                    .push(text.to_owned())
+            });
             true
         });
         ctx
+    }
+
+    /// What was copied since the last call.
+    fn copied(ctx: &egui::Context) -> Vec<String> {
+        ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<String>>(copied_id())))
     }
 
     /// A browser or mail program that does not start: the address is on
@@ -239,7 +288,7 @@ mod tests {
             ["https://example.com/a?b=c", "mailto:a@example.com"]
         );
         assert_eq!(
-            COPIED.with(|c| c.take()),
+            copied(&ctx),
             ["https://example.com/a?b=c", "mailto:a@example.com"]
         );
         assert_eq!(
@@ -278,7 +327,46 @@ mod tests {
         let opened = testing::Recording::start();
         open_link(&ctx, "https://example.com/");
         assert_eq!(opened.opened(), ["https://example.com/"]);
-        assert!(COPIED.with(|c| c.take()).is_empty());
+        assert!(copied(&ctx).is_empty());
+        assert!(crate::platform::files::take_notices(&ctx).is_empty());
+    }
+
+    /// An opener that starts but fails, as `xdg-open` without a browser:
+    /// the address is on the clipboard and the toast shows (GEL-270).
+    #[cfg(unix)]
+    #[test]
+    fn an_opener_that_fails_after_its_start_is_reported() {
+        let ctx = copying();
+        let url = "https://example.com/";
+        let opener = std::process::Command::new("false").spawn().unwrap();
+        watch(opener, url.to_owned(), HAND_OVER, reporter(&ctx, url))
+            .join()
+            .unwrap();
+        assert_eq!(copied(&ctx), [url]);
+        assert_eq!(
+            crate::platform::files::take_notices(&ctx),
+            [(
+                "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
+                    .to_owned(),
+                true
+            )]
+        );
+    }
+
+    /// An opener that succeeds, or a browser run in its place that ends
+    /// with an error long after the click, says nothing.
+    #[cfg(unix)]
+    #[test]
+    fn an_opener_that_succeeds_or_fails_late_says_nothing() {
+        let ctx = copying();
+        let url = "https://example.com/";
+        for (program, within) in [("true", HAND_OVER), ("false", std::time::Duration::ZERO)] {
+            let opener = std::process::Command::new(program).spawn().unwrap();
+            watch(opener, url.to_owned(), within, reporter(&ctx, url))
+                .join()
+                .unwrap();
+        }
+        assert!(copied(&ctx).is_empty());
         assert!(crate::platform::files::take_notices(&ctx).is_empty());
     }
 }
