@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::auth::validate;
@@ -121,17 +121,16 @@ pub struct Reset {
 
 /// Uses up a live reset token, sets the new hash, confirms the address (the
 /// link reached its inbox), ends every session and disconnects provider
-/// accounts the inbox does not vouch for, all in one transaction.
-/// `None` when the link is no longer valid.
+/// accounts the inbox does not vouch for, all in `tx`; the caller ends the
+/// sessions with `session::end`. `None` when the link is no longer valid.
 pub async fn reset_password(
-    db: &PgPool,
+    tx: &mut PgConnection,
     raw: &str,
     password_hash: &str,
 ) -> Result<Option<Reset>, ApiError> {
     if !token::is_valid(raw) {
         return Ok(None);
     }
-    let mut tx = db.begin().await?;
     let user_id: Option<Uuid> = sqlx::query_scalar(
         "DELETE FROM account_tokens \
          WHERE token_hash = $1 AND purpose = 'reset_password' AND expires_at > now() \
@@ -177,7 +176,6 @@ pub async fn reset_password(
             .bind(user_id)
             .fetch_all(&mut *tx)
             .await?;
-    tx.commit().await?;
     Ok(Some(Reset {
         user_id,
         revoked,

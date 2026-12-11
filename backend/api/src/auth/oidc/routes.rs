@@ -738,8 +738,7 @@ async fn complete(
             (account.id, revoked)
         }
     };
-    tx.commit().await?;
-    session::disconnect(&state, &revoked, session::EndReason::SignedOut).await;
+    session::end(&state, tx, &revoked, session::EndReason::SignedOut).await?;
 
     let user = session::reload(&state.db, user_id).await?;
     if matches!(resolved, SignIn::Joined(_)) {

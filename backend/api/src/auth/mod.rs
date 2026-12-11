@@ -730,8 +730,9 @@ async fn change_password(
     let user = current.user;
 
     let hash = password::hash(new_password).await?;
-    let revoked = user::set_password_hash(&state.db, user.id, &hash).await?;
-    session::disconnect(&state, &revoked, EndReason::PasswordChanged).await;
+    let mut tx = state.db.begin().await?;
+    let revoked = user::set_password_hash(&mut tx, user.id, &hash).await?;
+    session::end(&state, tx, &revoked, EndReason::PasswordChanged).await?;
     info!(user_id = %user.id, sessions = revoked.len(), "password changed");
 
     let user = session::reload(&state.db, user.id).await?;
@@ -917,10 +918,11 @@ async fn confirm_password_reset(
         return Err(ApiError::AccountDisabled);
     }
     let hash = password::hash(new_password).await?;
-    let reset = tokens::reset_password(&state.db, &body.token, &hash)
+    let mut tx = state.db.begin().await?;
+    let reset = tokens::reset_password(&mut tx, &body.token, &hash)
         .await?
         .ok_or(ApiError::TokenInvalid)?;
-    session::disconnect(&state, &reset.revoked, EndReason::PasswordChanged).await;
+    session::end(&state, tx, &reset.revoked, EndReason::PasswordChanged).await?;
     info!(
         user_id = %reset.user_id,
         sessions = reset.revoked.len(),
