@@ -254,6 +254,14 @@ puts the tests' mediasoup on it; the CI job tries which one works.
 
 Before a push, the pre-push hook (`.githooks/pre-push`) runs `checks.sh lint`, `test` and `build`, as `.agents/toolkit.json` lists them. On Linux and Windows these run the full set: rustfmt, clippy, every test (the core's and the call crate's in nextest profile `ci-media`), the doc tests and `cargo build -p gelabber`. macOS has no media core, so there it runs rustfmt, clippy on every crate against an empty `GELABBER_MEDIA_LIB_DIR` (`desktop/target/no-core`), and the tests and doc tests of every crate except `gelabber-media-core`, `gelabber` and `gelabber-parity`, which link the core. It does not build the app. The hook names what it left out in one line per step; CI runs it.
 
+On macOS, `checks.sh lint` also runs clippy with `-D warnings` for `x86_64-pc-windows-gnu` and `x86_64-unknown-linux-gnu`, on the crates CI lints on Windows without the core (`gelabber`, `gelabber-ui`, `gelabber-call`, `gelabber-client`, `gelabber-i18n`). Code behind `#[cfg(windows)]` or `#[cfg(target_os = "linux")]` is linted only for its own target, so its dead code otherwise shows first in CI. `windows-gnu` and CI's `windows-msvc` share `cfg(windows)`. The runs go through `cargo-zigbuild`, because plain `cargo clippy --target` stops in `aws-lc-sys`'s build script without the target's C headers. Install the tools once; without them the lint fails with the command for what is missing:
+
+```sh
+brew install zig
+cargo install --locked cargo-zigbuild
+rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-gnu   # from the repository root, for its toolchain
+```
+
 A UI test whose harness draws (`render`, snapshots) takes its device from the test kit: `.renderer(testkit::gpu_renderer())`, or `testkit::gpu()`. Kittest's default renderer makes a device of its own, and two threads making one at once crash NVIDIA's Vulkan driver under plain `cargo test` (GEL-426).
 
 ## Third-party notices
