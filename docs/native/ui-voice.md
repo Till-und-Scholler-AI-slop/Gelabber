@@ -3,7 +3,7 @@
 Source of truth: `web/src` at branch `claude/native-foundation`. All paths below are relative to `web/src/` unless they start with `desktop/`. Every value was read from the CSS/TS, not estimated. "dark"/"light" = the built-in presets `dark` ("Gelabber Dunkel") and `light` ("Gelabber Hell"), style `clear` (`theme/presets.ts:5-21`, `theme/defaults.json`), passed through `fixContrast` (`theme/presets.ts:227`) and `themeVariables` (`theme/model.ts:295-391`). Hex values for derived tokens were computed by running `themeVariables()` itself.
 
 Conventions for implementers:
-- 1 CSS px = 1 egui point at UI scale 1 ("Kompakt"; `--lr-ui-scale` `index.css:111`, html `zoom`). Desktop pointer is fine, so `(pointer: coarse)` rules do NOT apply; they are listed only where they change behaviour.
+- 1 CSS px = 1 egui point at UI scale 1 ("Normal"; `--lr-ui-scale` `index.css:111`, html `zoom`). Desktop pointer is fine, so `(pointer: coarse)` rules do NOT apply; they are listed only where they change behaviour.
 - `color-mix(in srgb, A p%, transparent)` = A with alpha p. `color-mix(in srgb, A p%, B)` = per-channel linear mix in sRGB gamma space (same as `mix()` in `theme/model.ts:124`).
 - Font: "Gelabber Inter" = Inter 4.1 variable (`index.css:41-76`, files `fonts/InterVariable-*.woff2`). Load the same TTF/woff2 into egui. Weights used: 400, 500, 600, 650, 700.
 - Icons: all from `components/Icons.tsx`, 24x24 viewBox, `fill:none; stroke:currentColor; stroke-width:2; round caps/joins` (`Icons.tsx:5-19`), drawn at the given `size` (stroke scales with size: stroke = 2*size/24). SVG data in section 14.
