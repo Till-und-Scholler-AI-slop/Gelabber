@@ -184,6 +184,14 @@ pub struct LoginBody {
     pub email: String,
     #[serde(default)]
     pub password: String,
+    /// `false` when a client only checks whether the address is confirmed
+    /// by now: an unconfirmed account then gets no new link.
+    #[serde(default = "resend_by_default")]
+    pub resend_confirmation: bool,
+}
+
+fn resend_by_default() -> bool {
+    true
 }
 
 impl std::fmt::Debug for LoginBody {
@@ -191,6 +199,7 @@ impl std::fmt::Debug for LoginBody {
         f.debug_struct("LoginBody")
             .field("email", &self.email)
             .field("password", &Redacted)
+            .field("resend_confirmation", &self.resend_confirmation)
             .finish()
     }
 }
@@ -565,7 +574,9 @@ async fn login(
     if !credentials.email_verified
         && let Some(mailer) = state.mail.as_ref()
     {
-        if limits::mail_allowed(&state, MailBudget::Registration, &email) {
+        if body.resend_confirmation
+            && limits::mail_allowed(&state, MailBudget::Registration, &email)
+        {
             send_mail(
                 &state,
                 mailer,
@@ -602,7 +613,8 @@ async fn signed_in(
 type SessionCookies = [(axum::http::HeaderName, axum::http::HeaderValue); 2];
 
 /// [`signed_in`] for a caller that answers in its own shape: a provider's
-/// callback redirects, and its JSON routes add fields to the body.
+/// callback redirects, and its JSON routes and a password reset add fields
+/// to the body.
 async fn signed_in_parts(
     state: &AppState,
     headers: &HeaderMap,
@@ -905,14 +917,33 @@ async fn confirm_password_reset(
         return Err(ApiError::AccountDisabled);
     }
     let hash = password::hash(new_password).await?;
-    let (user_id, revoked) = tokens::reset_password(&state.db, &body.token, &hash)
+    let reset = tokens::reset_password(&state.db, &body.token, &hash)
         .await?
         .ok_or(ApiError::TokenInvalid)?;
-    session::disconnect(&state, &revoked, EndReason::PasswordChanged).await;
-    info!(%user_id, sessions = revoked.len(), "password reset");
+    session::disconnect(&state, &reset.revoked, EndReason::PasswordChanged).await;
+    info!(
+        user_id = %reset.user_id,
+        sessions = reset.revoked.len(),
+        providers_removed = reset.providers_removed,
+        "password reset"
+    );
 
-    let user = session::reload(&state.db, user_id).await?;
-    signed_in(&state, &headers, user, StatusCode::OK).await
+    let user = session::reload(&state.db, reset.user_id).await?;
+    let (cookies, session) = signed_in_parts(&state, &headers, user).await?;
+    let body = ResetResponse {
+        session,
+        providers_removed: reset.providers_removed,
+    };
+    Ok((AppendHeaders(cookies), Json(body)).into_response())
+}
+
+/// A reset's sign-in, and how many provider sign-ins it removed, so the
+/// client can say so.
+#[derive(Debug, Serialize)]
+struct ResetResponse {
+    #[serde(flatten)]
+    session: SessionResponse,
+    providers_removed: u64,
 }
 
 /// Without `Secure` cookies a session may only be issued to a loopback host,

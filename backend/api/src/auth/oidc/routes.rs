@@ -406,7 +406,7 @@ async fn callback(
         _ => None,
     };
     let Some(flow) = flow.filter(|flow| flow.provider == provider_id) else {
-        return Ok(web_failure(&state, Purpose::SignIn, "expired", None));
+        return Ok(web_failure(&state, Purpose::SignIn, "expired", None, None));
     };
     let fail = |code: &'static str| failure(&state, &flow, code);
 
@@ -489,7 +489,17 @@ async fn callback(
         Err(err) => match oidc_error_code(&err) {
             Some(code) => {
                 info!(provider = provider.id, outcome = code, "oidc callback");
-                Ok(fail(code))
+                let email = match &err {
+                    ApiError::OidcAccountUnverified { email } => Some(email.as_str()),
+                    _ => None,
+                };
+                Ok(web_failure(
+                    &state,
+                    flow.purpose(),
+                    code,
+                    Some(&flow),
+                    email,
+                ))
             }
             None => Err(err),
         },
@@ -1085,7 +1095,7 @@ fn oidc_error_code(err: &ApiError) -> Option<&'static str> {
     Some(match err {
         ApiError::OidcUnavailable(_) => "failed",
         ApiError::OidcEmailUnverified => "email_unverified",
-        ApiError::OidcAccountUnverified => "account_unverified",
+        ApiError::OidcAccountUnverified { .. } => "account_unverified",
         ApiError::IdentityTaken => "identity_taken",
         ApiError::InvitationRequired => "invitation_required",
         ApiError::InvitationInvalid => "invitation_invalid",
@@ -1103,17 +1113,28 @@ fn failure(state: &AppState, flow: &Flow, code: &'static str) -> Response {
         Some((port, desktop_state)) => {
             see_other(&loopback(port, desktop_state, ("error", code)), [])
         }
-        None => web_failure(state, flow.purpose(), code, Some(flow)),
+        None => web_failure(state, flow.purpose(), code, Some(flow), None),
     }
 }
 
 /// `/login?oidc_error=…`, `/settings/security?oidc_error=…` for a link, or
 /// `/register?oidc_error=…` (with the invitation kept) when the admission
 /// gate refused a new account. A sign-in keeps its target, so an invite or
-/// the page that asked for a fresh sign-in is not lost.
-fn web_failure(state: &AppState, purpose: Purpose, code: &str, flow: Option<&Flow>) -> Response {
+/// the page that asked for a fresh sign-in is not lost. `email` is the
+/// provider's address, which the login page fills into its confirmation
+/// form.
+fn web_failure(
+    state: &AppState,
+    purpose: Purpose,
+    code: &str,
+    flow: Option<&Flow>,
+    email: Option<&str>,
+) -> Response {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     query.append_pair("oidc_error", code);
+    if let Some(email) = email {
+        query.append_pair("email", email);
+    }
     let page = match purpose {
         Purpose::Link => "/settings/security",
         Purpose::SignIn if matches!(code, "invitation_required" | "invitation_invalid") => {

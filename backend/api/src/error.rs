@@ -104,7 +104,8 @@ pub enum ApiError {
     OidcEmailUnverified,
     /// 409: an account with the provider's address exists but was never
     /// confirmed; its owner signs in with the password and connects there.
-    OidcAccountUnverified,
+    /// `email` is the provider's address, for the client's confirmation form.
+    OidcAccountUnverified { email: String },
     /// 409: the provider account is already connected to another account,
     /// or this account already has one from that provider.
     IdentityTaken,
@@ -178,6 +179,9 @@ pub struct ErrorBody {
     pub scope: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub servers: Option<Vec<OwnedServer>>,
+    /// The provider's address on `oidc_account_unverified`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     /// The failed request's id, on a 5xx only (set by `into_response`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -211,7 +215,7 @@ impl ApiError {
             Self::ServerBlocked => "server_blocked",
             Self::OidcUnavailable(_) => "oidc_unavailable",
             Self::OidcEmailUnverified => "oidc_email_unverified",
-            Self::OidcAccountUnverified => "oidc_account_unverified",
+            Self::OidcAccountUnverified { .. } => "oidc_account_unverified",
             Self::IdentityTaken => "identity_taken",
             Self::PasswordRequired => "password_required",
             Self::ReauthRequired => "reauth_required",
@@ -260,7 +264,7 @@ impl ApiError {
             Self::ServerBlocked => StatusCode::FORBIDDEN,
             Self::OidcUnavailable(_) => StatusCode::BAD_GATEWAY,
             Self::OidcEmailUnverified => StatusCode::FORBIDDEN,
-            Self::OidcAccountUnverified => StatusCode::CONFLICT,
+            Self::OidcAccountUnverified { .. } => StatusCode::CONFLICT,
             Self::IdentityTaken => StatusCode::CONFLICT,
             Self::PasswordRequired => StatusCode::CONFLICT,
             Self::ReauthRequired => StatusCode::FORBIDDEN,
@@ -317,7 +321,7 @@ impl ApiError {
                 "The sign-in provider did not answer. Try again in a moment."
             }
             Self::OidcEmailUnverified => "The provider has not verified this e-mail address.",
-            Self::OidcAccountUnverified => {
+            Self::OidcAccountUnverified { .. } => {
                 "An account with this address exists but was never confirmed. Sign in with its password and connect the provider there."
             }
             Self::IdentityTaken => "This provider account is already connected to an account.",
@@ -382,6 +386,10 @@ impl ApiError {
             Self::OwnsServers(servers) => Some(servers.clone()),
             _ => None,
         };
+        let email = match self {
+            Self::OidcAccountUnverified { email } => Some(email.clone()),
+            _ => None,
+        };
         ErrorBody {
             error: self.code(),
             message: self.message(),
@@ -389,6 +397,7 @@ impl ApiError {
             retry_after,
             scope,
             servers,
+            email,
             request_id: None,
         }
     }
@@ -510,7 +519,9 @@ mod tests {
             ApiError::ServerBlocked,
             ApiError::OidcUnavailable("discovery: timeout".into()),
             ApiError::OidcEmailUnverified,
-            ApiError::OidcAccountUnverified,
+            ApiError::OidcAccountUnverified {
+                email: "ada@example.com".into(),
+            },
             ApiError::IdentityTaken,
             ApiError::PasswordRequired,
             ApiError::ReauthRequired,
