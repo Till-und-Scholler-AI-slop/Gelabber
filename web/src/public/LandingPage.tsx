@@ -121,6 +121,12 @@ export function LandingPage({
                 </a>
               </div>
               <p className="lp-note">{text("landing.hero.note")}</p>
+              {/* Settings › App after signing in; the sign-in page offers
+                  the download on Windows and Linux too. */}
+              <p className="lp-note">
+                {text("landing.desktop.text")}{" "}
+                <a href="/settings/app">{text("landing.desktop.link")}</a>
+              </p>
             </div>
           </div>
           {/* A LAN party table: Ada and Jonas are live, Lena's own screen

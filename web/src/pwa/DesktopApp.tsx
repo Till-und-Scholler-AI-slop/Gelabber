@@ -24,6 +24,31 @@ export function DesktopApp() {
   );
 }
 
+/** The sign-in page's line for it on Windows and Linux: the download needs
+ * no account in the browser, the app signs in itself. */
+export function DesktopAppDisclosure() {
+  const t = useT(pwa);
+  const platform = useInstallation((state) => state.desktop);
+  if (!platform) return null;
+  return (
+    <details className="pwa-install-disclosure">
+      <summary>
+        {t("desktop.title", { platform: DESKTOP_PLATFORM_LABEL[platform] })}
+        <ChevronIcon size={14} />
+      </summary>
+      <DesktopAppPanel platform={platform} server={window.location.origin} />
+    </details>
+  );
+}
+
+/** What the app does that the browser cannot, as the current release ships
+ * it (desktop/README.md, docs/native/platform.md). */
+const PERKS = [
+  "desktop.perk.pushToTalk",
+  "desktop.perk.window",
+  "desktop.perk.tray",
+] as const;
+
 /** This system's steps first, the other system's behind one line. */
 export function DesktopAppPanel({
   platform,
@@ -46,7 +71,11 @@ export function DesktopAppPanel({
           <h2>
             {t("desktop.title", { platform: DESKTOP_PLATFORM_LABEL[platform] })}
           </h2>
-          <p>{t("desktop.pushToTalk")}</p>
+          <ul className="desktop-app-perks">
+            {PERKS.map((perk) => (
+              <li key={perk}>{t(perk)}</li>
+            ))}
+          </ul>
         </div>
       </div>
       <PlatformSteps platform={platform} server={server} />
@@ -108,23 +137,21 @@ function PlatformSteps({
           }}
         />
       </p>
-      <p>
-        <ServerStep server={server} />
-      </p>
+      <ServerStep server={server} />
     </div>
   );
 }
 
 const inlineCode = (text: string) => <code>{text}</code>;
 
+/** The address the app asks for, to copy rather than type. */
 function ServerStep({ server }: { server: string }) {
+  const t = useT(pwa);
   return (
-    <T
-      catalog={pwa}
-      k="desktop.server"
-      params={{ server }}
-      tags={{ code: inlineCode }}
-    />
+    <>
+      <p>{t("desktop.server")}</p>
+      <Command text={server} />
+    </>
   );
 }
 

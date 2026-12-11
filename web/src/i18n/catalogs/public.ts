@@ -25,6 +25,9 @@ const publicPages = defineCatalog(
       "Wer live geht, zeigt allen im Sprachkanal einen Bildschirm oder ein Fenster. Mehrere können gleichzeitig live sein, und du wählst, wessen Bild du schaust.",
     "landing.hero.note":
       "Die gehostete Instanz ist eine kostenlose Beta, nur mit Einladung. Auf Deutsch und Englisch.",
+    "landing.desktop.text":
+      "Neben dem Browser gibt es eine Desktop-App für Windows und Linux, mit Push-to-Talk auch hinter anderen Programmen.",
+    "landing.desktop.link": "Desktop-App einrichten",
     "landing.screenshotAlt":
       "Gelabber im Browser: ein Server mit seinen Kanälen und dem Chat, während jemand im Sprachkanal live ist.",
     // The tag on a monitor whose screen is live, as in the app.
@@ -117,6 +120,9 @@ const publicPages = defineCatalog(
       "Whoever goes live shows everyone in the voice channel a screen or a window. Several people can be live at the same time, and you choose whose picture you watch.",
     "landing.hero.note":
       "The hosted instance is in a free, invitation-only beta. In German and English.",
+    "landing.desktop.text":
+      "Besides the browser, there is a desktop app for Windows and Linux, with push to talk that works behind other programs.",
+    "landing.desktop.link": "Set up the desktop app",
     "landing.screenshotAlt":
       "Gelabber in the browser: a server with its channels and chat while someone is live in a voice channel.",
     "landing.monitors.live": "Live",

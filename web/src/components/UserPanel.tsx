@@ -145,8 +145,8 @@ export function UserPanel({ contextId }: { contextId?: string }) {
 }
 
 /** The account's entries under the status card: the presence modes
- * (#590), then profile, feedback, operator, then signing out after a
- * line. */
+ * (#590), then profile, feedback, the desktop app on Windows and Linux,
+ * operator, then signing out after a line. */
 export function AccountMenu({
   feedback,
   unread,
@@ -161,6 +161,7 @@ export function AccountMenu({
   const t = useT(shell);
   const operator = useSession((state) => state.operator);
   const standalone = useInstallation((state) => state.standalone);
+  const desktop = useInstallation((state) => state.desktop);
   const navigate = useNavigate();
   return (
     <div
@@ -197,6 +198,17 @@ export function AccountMenu({
             </>
           ) : null}
         </button>
+      ) : null}
+      {desktop ? (
+        <Link
+          to="/settings/$area"
+          params={{ area: "app" }}
+          role="menuitem"
+          className="shell-menu-item"
+          onClick={onDone}
+        >
+          {t("userPanel.desktopApp")}
+        </Link>
       ) : null}
       {operator ? (
         <Link

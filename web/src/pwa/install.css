@@ -35,8 +35,18 @@
   margin-top: 6px;
 }
 .pwa-install-heading p,
-.pwa-install-note {
+.pwa-install-note,
+.desktop-app-perks {
   color: var(--lr-muted);
+}
+/* The list is taller than the icon; the icon stays beside the title. */
+.desktop-app .pwa-install-heading {
+  align-items: flex-start;
+}
+.desktop-app-perks {
+  margin-top: 4px;
+  padding-left: 18px;
+  list-style: disc;
 }
 
 /* The sign-in page offers the panel behind one line. */
