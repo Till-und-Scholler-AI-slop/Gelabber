@@ -30,6 +30,17 @@ pub struct State {
     help: Help,
 }
 
+impl State {
+    /// `email` is the location's `?email=`: the provider's address after
+    /// its refusal, for the confirmation help.
+    pub fn new(email: &str) -> Self {
+        Self {
+            email: email.to_owned(),
+            ..Self::default()
+        }
+    }
+}
+
 /// `ConfirmationHelp` (GEL-40): the way to a new confirmation link for an
 /// address that was never confirmed.
 #[derive(Default)]
@@ -133,7 +144,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             redirect: redirect.clone(),
             ..OidcStart::new(OidcPurpose::SignIn)
         };
-        if !s.provider.show(ui, app, &mut s.errors, start) {
+        if !s.provider.show(
+            ui,
+            app,
+            &mut s.errors,
+            layout::ProviderAction::SignIn,
+            start,
+        ) {
             ui.add_space(space::S6);
         }
         let email = TextField::new("email", &mut s.email)
@@ -246,7 +263,7 @@ fn confirmation_help(ui: &mut Ui, app: &mut AppCtx, s: &mut State, reason: HelpR
     } else if reason == HelpReason::Provider {
         auth::confirm_help_send().to_owned()
     } else {
-        auth::register_resend().to_owned()
+        auth::page_resend_link().to_owned()
     };
     let pending = s.help.request.is_some();
     let send = ui.add(

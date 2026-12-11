@@ -182,8 +182,14 @@ impl Http {
     /// `POST /api/auth/oidc/desktop/exchange`: trades the code the loopback
     /// receiver got, proven by the flow's PKCE verifier. `signed_in` puts
     /// the session cookie into the jar and rotates CSRF, as [`Self::sign_in`].
-    pub async fn oidc_exchange(&self, code: &str, verifier: &str) -> Result<OidcExchange> {
-        self.send(
+    /// A refusal keeps its body: `oidc_account_unverified` names the
+    /// provider's address in `email`.
+    pub async fn oidc_exchange(
+        &self,
+        code: &str,
+        verifier: &str,
+    ) -> std::result::Result<OidcExchange, Box<(ApiError, serde_json::Value)>> {
+        self.send_keeping_refusal(
             Method::POST,
             "/auth/oidc/desktop/exchange",
             &json!({"code": code, "verifier": verifier}),

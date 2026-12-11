@@ -615,6 +615,14 @@ fn google_mark(ctx: &egui::Context, size: f32) -> Option<egui::TextureHandle> {
 /// on the web).
 const GOOGLE_LABEL: TextStyle = TextStyle::new(14.0, 500.0, 20.0 / 14.0).tracking(0.25 / 14.0);
 
+/// What a provider button does, which its label says: "Über Google
+/// anmelden" on /login, "Über Google registrieren" on /register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderAction {
+    SignIn,
+    SignUp,
+}
+
 /// `<ProviderButton>`: a full-width `size="lg"` button that leaves for the
 /// provider. Google's keeps Google's light or dark button after the page's
 /// tone on every theme; any other provider is a transparent secondary
@@ -623,6 +631,7 @@ const GOOGLE_LABEL: TextStyle = TextStyle::new(14.0, 500.0, 20.0 / 14.0).trackin
 pub fn provider_button(
     ui: &mut Ui,
     provider: &gelabber_client::AuthProvider,
+    action: ProviderAction,
     pending: Option<&str>,
     disabled: bool,
 ) -> egui::Response {
@@ -630,11 +639,16 @@ pub fn provider_button(
     let c = &theme.c;
     let google = provider.id == "google";
     let own_label;
-    let label = match pending {
-        Some(label) => label,
-        None if google => auth::oidc_sign_in_with_google(),
-        None => {
+    let label = match (pending, action) {
+        (Some(label), _) => label,
+        (None, ProviderAction::SignIn) if google => auth::oidc_sign_in_with_google(),
+        (None, ProviderAction::SignUp) if google => auth::oidc_sign_up_with_google(),
+        (None, ProviderAction::SignIn) => {
             own_label = auth::oidc_sign_in_with(&provider.name);
+            &own_label
+        }
+        (None, ProviderAction::SignUp) => {
+            own_label = auth::oidc_sign_up_with(&provider.name);
             &own_label
         }
     };

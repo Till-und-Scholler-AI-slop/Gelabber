@@ -912,15 +912,39 @@ impl Http {
     }
 
     pub async fn login(&self, email: &str, password: &str) -> Result<serde_json::Value, ApiError> {
+        self.sign_in_with_password(email, password, true).await
+    }
+
+    /// [`Self::login`] that only asks whether the address is confirmed by
+    /// now: an unconfirmed account answers `email_unverified` without
+    /// mailing another link.
+    pub async fn login_if_confirmed(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.sign_in_with_password(email, password, false).await
+    }
+
+    async fn sign_in_with_password(
+        &self,
+        email: &str,
+        password: &str,
+        resend_confirmation: bool,
+    ) -> Result<serde_json::Value, ApiError> {
         #[derive(Serialize)]
         struct Body<'a> {
             email: &'a str,
             password: &'a str,
+            resend_confirmation: bool,
         }
+        let body = Body {
+            email,
+            password,
+            resend_confirmation,
+        };
         self.refresh_csrf().await?;
-        let _: serde_json::Value = self
-            .send(Method::POST, "/auth/login", &Body { email, password })
-            .await?;
+        let _: serde_json::Value = self.send(Method::POST, "/auth/login", &body).await?;
         // A new session has a new CSRF token.
         self.session().await
     }

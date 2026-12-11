@@ -136,7 +136,7 @@ fn sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         let label = if seconds > 0 {
             auth::page_resend_in(seconds)
         } else {
-            auth::forgot_resend().to_owned()
+            auth::page_resend_link().to_owned()
         };
         let resend = ui.add(
             Button::new(&label)

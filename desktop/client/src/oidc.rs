@@ -117,6 +117,11 @@ pub enum OidcError {
     /// `start` or the exchange answered an error.
     #[error("{0}")]
     Api(#[from] ApiError),
+    /// The exchange's `oidc_account_unverified`: an account with the
+    /// provider's address `email` exists, but its address was never
+    /// confirmed. Servers before v0.17 send no address; that is [`Self::Api`].
+    #[error("{error}")]
+    AccountUnverified { error: Box<ApiError>, email: String },
     /// An `oidc_error` code: `cancelled` or `failed` from the callback, or
     /// `expired` when the browser did not come back in time.
     #[error("{}", flow_error_message(.0))]
@@ -132,8 +137,18 @@ impl OidcError {
     pub fn code(&self) -> &str {
         match self {
             Self::Api(error) => error.code(),
+            Self::AccountUnverified { error, .. } => error.code(),
             Self::Flow(code) => code,
             Self::Local(_) => "failed",
+        }
+    }
+
+    /// The API's refusal, when the API refused.
+    pub fn api(&self) -> Option<&ApiError> {
+        match self {
+            Self::Api(error) => Some(error),
+            Self::AccountUnverified { error, .. } => Some(error),
+            Self::Flow(_) | Self::Local(_) => None,
         }
     }
 }
@@ -356,7 +371,21 @@ impl Http {
             Callback::Code(code) => code,
             Callback::Error(code) => return Err(OidcError::Flow(code)),
         };
-        let exchange = self.oidc_exchange(&code, pkce.verifier()).await?;
+        let exchange = self
+            .oidc_exchange(&code, pkce.verifier())
+            .await
+            .map_err(|refusal| {
+                let (error, body) = *refusal;
+                match body.get("email").and_then(serde_json::Value::as_str) {
+                    Some(email) if error.code() == "oidc_account_unverified" => {
+                        OidcError::AccountUnverified {
+                            error: Box::new(error),
+                            email: email.to_owned(),
+                        }
+                    }
+                    _ => OidcError::Api(error),
+                }
+            })?;
         Ok(OidcOutcome {
             exchange,
             code,
