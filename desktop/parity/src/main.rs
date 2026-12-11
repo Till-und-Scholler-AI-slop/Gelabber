@@ -562,6 +562,7 @@ fn render(out: &Path, only: Option<Vec<String>>) {
                                     },
                                     ..Notice::new(v, Offer::Restart)
                                 }),
+                                in_call: false,
                             });
                     shell
                 });
