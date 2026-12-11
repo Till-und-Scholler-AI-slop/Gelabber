@@ -108,6 +108,27 @@ impl ComposerState {
 /// The space under the composer's field (`.lr-composer`'s 14).
 pub const BOTTOM: f32 = 14.0;
 
+/// The GIF button, from the server's answer (`useGifStatus`): none until
+/// it answered or after a failed check; switched off by the instance, it
+/// stays, quiet, and says why (GEL-219).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gifs {
+    Unknown,
+    Off,
+    On,
+}
+
+impl Gifs {
+    /// From the status' `enabled`, `None` while unknown.
+    pub fn from_enabled(enabled: Option<bool>) -> Self {
+        match enabled {
+            None => Self::Unknown,
+            Some(false) => Self::Off,
+            Some(true) => Self::On,
+        }
+    }
+}
+
 pub struct ComposerInput<'a> {
     pub channel: Uuid,
     /// `#allgemein` / `@Jonas` for the placeholder.
@@ -121,7 +142,7 @@ pub struct ComposerInput<'a> {
     pub bottom: f32,
     pub can_send: bool,
     pub can_send_files: bool,
-    pub gifs: bool,
+    pub gifs: Gifs,
     pub members: &'a [Member],
     pub me: Option<Uuid>,
     pub keywords: bool,
@@ -208,7 +229,7 @@ pub fn draft_cap(page_height: f32) -> f32 {
 /// beside it (attach, emoji, GIF, send; 34px and a 2px gap each).
 fn draft_width(input: &ComposerInput, width: f32) -> f32 {
     let row = width - 32.0 - 12.0;
-    let buttons = 2 + usize::from(input.can_send_files) + usize::from(input.gifs);
+    let buttons = 2 + usize::from(input.can_send_files) + usize::from(input.gifs != Gifs::Unknown);
     row - buttons as f32 * 36.0
 }
 
@@ -820,7 +841,7 @@ pub fn show(
     let mut rx = row.right();
     let send_rect = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
     rx -= 36.0;
-    let gif_rect = input.gifs.then(|| {
+    let gif_rect = (input.gifs != Gifs::Unknown).then(|| {
         let r = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
         rx -= 36.0;
         r
@@ -985,8 +1006,18 @@ pub fn show(
         state.emoji_open = true;
     }
     if let Some(r) = gif_rect {
-        let resp = ui.interact(r, edit_id.with("gif"), Sense::click());
-        let lit = resp.hovered();
+        let on = input.gifs == Gifs::On;
+        // Off, still in the focus order, so the reason can be read.
+        let sense = if on {
+            Sense::click()
+        } else {
+            Sense::focusable_noninteractive()
+        };
+        let resp = ui.interact(r, edit_id.with("gif"), sense);
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, on, texts::composer_send_gif())
+        });
+        let lit = on && resp.hovered();
         if lit {
             ui.painter().rect_filled(r, corner(7.0), c.hover);
         }
@@ -994,11 +1025,27 @@ pub fn show(
             ui,
             "GIF",
             TextStyle::new(11.0, 800.0, 1.5).tracking(0.04),
-            if lit { c.text } else { c.muted },
+            if lit {
+                c.text
+            } else if on {
+                c.muted
+            } else {
+                c.muted.gamma_multiply(0.55)
+            },
         );
         label.paint(ui.painter(), r.center() - label.size() / 2.0);
-        Tooltip::new(texts::composer_send_gif()).on_hover(&resp, Side::Above);
-        if resp.clicked() {
+        if on {
+            Tooltip::new(texts::composer_send_gif()).on_hover(&resp, Side::Above);
+        } else {
+            resp.ctx.accesskit_node_builder(resp.id, |node| {
+                node.set_description(texts::composer_gifs_off());
+            });
+            Tooltip::new(texts::composer_gifs_off()).on_hover_or_focus(&resp, Side::Above);
+        }
+        if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+            crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);
+        }
+        if on && resp.clicked() {
             state.gif_open = true;
         }
     }
@@ -1262,7 +1309,7 @@ fn composer_icon(ui: &mut Ui, rect: Rect, icon: Icon, label: &str, id: egui::Id)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
     fn composer<'a>(
         state: &'a std::cell::RefCell<ComposerState>,
@@ -1288,7 +1335,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     can_send_files,
-                    gifs: false,
+                    gifs: Gifs::Unknown,
                     members,
                     me: None,
                     keywords: false,
@@ -1299,6 +1346,57 @@ mod tests {
                 let pane = ui.max_rect();
                 let _ = show(ui, pane, &mut state.borrow_mut(), &input);
             })
+    }
+
+    /// The composer with the GIF button as `gifs` says.
+    fn composer_gifs(
+        state: &std::cell::RefCell<ComposerState>,
+        gifs: Gifs,
+    ) -> egui_kittest::Harness<'_> {
+        egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 400.0))
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                let input = ComposerInput {
+                    gifs,
+                    ..input_for(&[], 400.0)
+                };
+                let pane = ui.max_rect();
+                let _ = show(ui, pane, &mut state.borrow_mut(), &input);
+            })
+    }
+
+    /// GEL-219: switched off by the instance, the GIF button stays, says
+    /// why and opens nothing; unknown, there is none.
+    #[test]
+    fn a_switched_off_gif_button_says_why_and_opens_nothing() {
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let mut harness = composer_gifs(&state, Gifs::Off);
+        harness.run_steps(2);
+        let gif = harness.get_by_role_and_label(egui::accesskit::Role::Button, "GIF senden");
+        assert!(gif.accesskit_node().is_disabled());
+        assert_eq!(
+            gif.accesskit_node().description().as_deref(),
+            Some("GIFs sind auf dieser Instanz ausgeschaltet.")
+        );
+        gif.click();
+        harness.run_steps(2);
+        assert!(!state.borrow().gif_open);
+        drop(harness);
+
+        let mut harness = composer_gifs(&state, Gifs::On);
+        harness.run_steps(2);
+        let gif = harness.get_by_role_and_label(egui::accesskit::Role::Button, "GIF senden");
+        assert!(!gif.accesskit_node().is_disabled());
+        gif.click();
+        harness.run_steps(2);
+        assert!(state.borrow().gif_open);
+        drop(harness);
+
+        let mut harness = composer_gifs(&state, Gifs::Unknown);
+        harness.run_steps(2);
+        assert!(harness.query_by_label("GIF senden").is_none());
     }
 
     /// Steps until the files being read are in.
@@ -1517,7 +1615,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     can_send_files: true,
-                    gifs: false,
+                    gifs: Gifs::Unknown,
                     members: &members,
                     me: None,
                     keywords: false,
@@ -1732,7 +1830,7 @@ mod tests {
             bottom: BOTTOM,
             can_send: true,
             can_send_files: true,
-            gifs: false,
+            gifs: Gifs::Unknown,
             members,
             me: None,
             keywords: false,
