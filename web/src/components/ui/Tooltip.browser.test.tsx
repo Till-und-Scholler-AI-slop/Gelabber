@@ -31,12 +31,16 @@ afterEach(() => {
 
 describe("Esc on a control whose tooltip the focus shows", () => {
   it("puts the tooltip away, and that is all it does on the page", async () => {
-    await render(
+    const screen = await render(
       <>
         <button type="button">davor</button>
         <Control />
       </>,
     );
+    // The pointer rests elsewhere. A test file before this one may have left
+    // it where "Mikrofon" now is, and a pointer resting on the control makes
+    // the tooltip one whose Esc goes on to the page (GEL-551).
+    await userEvent.hover(screen.getByRole("button", { name: "davor" }));
     (document.querySelector("button") as HTMLElement).focus();
     await userEvent.keyboard("{Tab}");
     await expect.poll(tooltip).toBe("Stummschalten");
