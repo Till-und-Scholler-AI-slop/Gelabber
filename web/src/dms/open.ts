@@ -16,16 +16,3 @@ export function lastDmStillListed(
 ): lastId is string {
   return Boolean(lastId && dms?.some((dm) => dm.id === lastId));
 }
-
-/**
- * `/d` may jump into last-DM only when the row is still in the list and
- * a detail fetch has not already failed (that failure is the other half
- * of the Redirect loop with `/d/$id`).
- */
-export function shouldOpenLastDm(
-  lastId: string | null,
-  dms: DirectMessage[] | undefined,
-  detailFailed: boolean,
-): boolean {
-  return lastDmStillListed(lastId, dms) && !detailFailed;
-}
