@@ -777,10 +777,14 @@ impl Notice {
     /// composer and the call dock ([`paint_notice`]).
     pub fn paint(&self, ctx: &Context) -> Option<Click> {
         let buttons = self.buttons();
-        let labels: Vec<(&str, bool)> = buttons
+        let labels: Vec<NoticeButton> = buttons
             .iter()
             .enumerate()
-            .map(|(i, (label, click))| (*label, i == 0 && *click != Click::Later))
+            .map(|(i, (label, click))| NoticeButton {
+                label,
+                primary: i == 0 && *click != Click::Later,
+                external: *click == Click::Download,
+            })
             .collect();
         paint_notice(
             ctx,
@@ -795,10 +799,17 @@ impl Notice {
     }
 }
 
+/// A button of [`paint_notice`].
+pub struct NoticeButton<'a> {
+    pub label: &'a str,
+    pub primary: bool,
+    /// Opens the browser: the mark after the label (GEL-270).
+    pub external: bool,
+}
+
 /// The BANNER's box (14px/1.4, padding 10px 12px, gap 10px) in the theme's
 /// colours, centred at `top`: a line of `text`, an optional progress bar
-/// under it and `buttons` as (label, primary). Returns the index of the
-/// button clicked. The update notice and the version notice
+/// under it and `buttons`. Returns the index of the button clicked. The update notice and the version notice
 /// (`screens::shell::version_notice`) share it.
 pub fn paint_notice(
     ctx: &Context,
@@ -806,7 +817,7 @@ pub fn paint_notice(
     top: f32,
     text: &str,
     progress: Option<f32>,
-    buttons: &[(&str, bool)],
+    buttons: &[NoticeButton],
     enabled: bool,
 ) -> Option<usize> {
     let theme = crate::theme::Theme::of(ctx);
@@ -827,30 +838,39 @@ pub fn paint_notice(
         .constrain(false)
         .show(ctx, |ui| {
             let (pad_x, pad_y, gap, line) = (12.0, 10.0, 10.0, style.line_px());
-            let buttons: Vec<(Block, usize, bool)> = buttons
+            let buttons: Vec<(Block, usize, &NoticeButton)> = buttons
                 .iter()
                 .enumerate()
-                .map(|(i, &(label, primary))| {
-                    let (weight, ink) = if primary {
+                .map(|(i, button)| {
+                    let (weight, ink) = if button.primary {
                         (600.0, c.accent_ink)
                     } else {
                         (400.0, c.text)
                     };
-                    (
-                        Block::single(ui, label, style.weight(weight), dim(ink)),
-                        i,
-                        primary,
-                    )
+                    let block = Block::single(ui, button.label, style.weight(weight), dim(ink));
+                    (block, i, button)
                 })
                 .collect();
+            // The label, and the browser's mark after it.
+            let content_w = |block: &Block, button: &NoticeButton| {
+                let mark = if button.external {
+                    crate::widgets::external::ROOM
+                } else {
+                    0.0
+                };
+                block.width() + mark
+            };
             // padding 6px 12px; the secondary button's 1px border.
-            let button_size = |block: &Block, primary: bool| {
-                let border = if primary { 0.0 } else { 2.0 };
-                Vec2::new(block.width() + 24.0 + border, line + 12.0 + border)
+            let button_size = |block: &Block, button: &NoticeButton| {
+                let border = if button.primary { 0.0 } else { 2.0 };
+                Vec2::new(
+                    content_w(block, button) + 24.0 + border,
+                    line + 12.0 + border,
+                )
             };
             let buttons_w: f32 = buttons
                 .iter()
-                .map(|(b, _, p)| button_size(b, *p).x + gap)
+                .map(|(b, _, button)| button_size(b, button).x + gap)
                 .sum();
             // max-width: calc(100vw - 32px); the text wraps first.
             let screen = ctx.content_rect();
@@ -861,7 +881,7 @@ pub fn paint_notice(
             }
             let row_h = buttons
                 .iter()
-                .map(|(b, _, p)| button_size(b, *p).y)
+                .map(|(b, _, button)| button_size(b, button).y)
                 .fold(block.height(), f32::max);
             let size = Vec2::new(
                 block.width() + buttons_w + 2.0 * (pad_x + 1.0),
@@ -907,11 +927,11 @@ pub fn paint_notice(
                 painter.rect_filled(bar, CornerRadius::same(2), c.accent);
             }
             x += block.width();
-            for (label, click, primary) in &buttons {
+            for (label, click, look) in &buttons {
                 x += gap;
-                let size = button_size(label, *primary);
+                let size = button_size(label, look);
                 let button = Rect::from_min_size(pos2(x, middle - size.y / 2.0), size);
-                let (fill, stroke) = if *primary {
+                let (fill, stroke) = if look.primary {
                     (dim(c.accent), Stroke::NONE)
                 } else {
                     (Color32::TRANSPARENT, Stroke::new(1.0, dim(c.border_strong)))
@@ -924,14 +944,17 @@ pub fn paint_notice(
                     StrokeKind::Inside,
                 );
                 let inner = button.center();
-                label.paint(
-                    painter,
-                    pos2(inner.x - label.width() / 2.0, inner.y - line / 2.0),
-                );
+                let left = inner.x - content_w(label, look) / 2.0;
+                label.paint(painter, pos2(left, inner.y - line / 2.0));
                 let name = label.galley.text().to_owned();
                 let response = ui.interact(button, Id::unique((key, *click)), Sense::click());
                 response
                     .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+                if look.external {
+                    let right = left + content_w(label, look);
+                    let ink = if look.primary { c.accent_ink } else { c.text };
+                    crate::widgets::external::mark(painter, &response, right, inner.y, dim(ink));
+                }
                 if response.hovered() && enabled {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }

@@ -9,7 +9,7 @@ use gelabber_client::Client;
 use gelabber_client::version::VersionGap;
 use gelabber_i18n::app;
 
-use crate::platform::update;
+use crate::platform::update::{self, NoticeButton};
 
 /// Where the update notice sits: below the shell's 52px header and clear
 /// of the sign-in page's brand.
@@ -30,11 +30,26 @@ pub fn show(ctx: &Context, client: &Client) {
     let (text, buttons) = match gap {
         VersionGap::AppTooOld => (
             app::version_app_too_old(),
-            vec![(app::update_download(), true), (app::update_later(), false)],
+            vec![
+                NoticeButton {
+                    label: app::update_download(),
+                    primary: true,
+                    external: true,
+                },
+                NoticeButton {
+                    label: app::update_later(),
+                    primary: false,
+                    external: false,
+                },
+            ],
         ),
         VersionGap::ServerTooOld => (
             app::version_server_too_old(),
-            vec![(app::update_later(), false)],
+            vec![NoticeButton {
+                label: app::update_later(),
+                primary: false,
+                external: false,
+            }],
         ),
     };
     match update::paint_notice(

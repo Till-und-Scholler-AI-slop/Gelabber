@@ -55,7 +55,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, page: Rect, path: &str) {
         layout::heading(ui, texts::handoff_title());
         ui.add_space(space::S6);
         if ui
-            .add(Button::new(texts::handoff_open()).primary().fill())
+            .add(
+                Button::new(texts::handoff_open())
+                    .primary()
+                    .fill()
+                    .external(),
+            )
             .clicked()
         {
             open_in_browser(ui.ctx(), app, path);

@@ -130,7 +130,7 @@ fn updates(ui: &mut Ui, view: &SetupView) {
         if offer == Some(Offer::Download)
             && let Some(n) = notice
             && ui
-                .add(Button::new(texts::app_download()).primary())
+                .add(Button::new(texts::app_download()).primary().external())
                 .clicked()
         {
             crate::platform::open_link(&ctx, &update::release_page(&n.version));

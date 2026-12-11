@@ -95,6 +95,8 @@ crate::strings! {
     open_mail_failed = "Das Mailprogramm ließ sich nicht öffnen."
         | "The mail program couldn’t be opened.";
     open_address_copied = "Die Adresse ist in der Zwischenablage." | "The address is on the clipboard.";
+    /// The description of an entry that opens the browser.
+    opens_in_browser = "Öffnet im Browser" | "Opens in the browser";
 
     // The tray (native only).
     tray_unread = "Gelabber: ungelesene Nachrichten" | "Gelabber: unread messages";

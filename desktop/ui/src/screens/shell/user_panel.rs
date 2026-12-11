@@ -16,7 +16,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::{Button, InlineStatus, Popover, StatusTone, TextField, hairline_h};
+use crate::widgets::{Button, InlineStatus, Popover, StatusTone, TextField, external, hairline_h};
 
 /// `STATUS_TEXT_MAX` (auth/rules.ts).
 const STATUS_MAX: usize = 80;
@@ -269,6 +269,13 @@ enum MenuItem {
     SignOut,
 }
 
+impl MenuItem {
+    /// The entries that leave the app for the browser (GEL-270).
+    fn opens_browser(self) -> bool {
+        self == Self::Operator
+    }
+}
+
 /// The account menu's entries, in the web's order (`AccountMenu`):
 /// "Profil bearbeiten", "Feedback geben" while the instance takes feedback,
 /// "Betrieb" for operators, the app's own "Instanz wechseln …", and after a
@@ -372,6 +379,10 @@ fn account_menu(
         common::focus_visible(ui, &response, item, theme.radius.sm);
         let block = Block::single(ui, label, text::UI, c.text);
         paint_mid(ui.painter(), &block, item.left() + 10.0, item.center().y);
+        if action.opens_browser() {
+            let right = item.right() - 10.0;
+            external::mark(ui.painter(), &response, right, item.center().y, c.muted);
+        }
         if dotted {
             // `.unread-dot` with `margin-left: auto`: at the entry's right
             // padding, centred on the line.
@@ -1349,6 +1360,17 @@ mod tests {
                 "Abmelden"
             ]
         );
+        // It says that it leaves the app (GEL-270); the others stay in it.
+        let description = |h: &App<'_>, label: &str| {
+            h.get_by_role_and_label(Role::MenuItem, label)
+                .accesskit_node()
+                .description()
+        };
+        assert_eq!(
+            description(&harness, "Betrieb").as_deref(),
+            Some("Öffnet im Browser")
+        );
+        assert_eq!(description(&harness, "Profil bearbeiten"), None);
         click_role(&mut harness, Role::MenuItem, "Betrieb");
         wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
         assert_eq!(opened.opened(), [format!("{}/betrieb/server", api.origin)]);

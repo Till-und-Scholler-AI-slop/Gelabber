@@ -61,6 +61,8 @@ pub struct Button<'a> {
     focusable: bool,
     pending: Option<&'a str>,
     text_color: Option<Color32>,
+    /// Opens the browser: the mark after the label ([`super::external`]).
+    external: bool,
 }
 
 impl<'a> Button<'a> {
@@ -77,7 +79,14 @@ impl<'a> Button<'a> {
             focusable: false,
             pending: None,
             text_color: None,
+            external: false,
         }
+    }
+
+    /// A click that opens the browser: the mark after the label.
+    pub fn external(mut self) -> Self {
+        self.external = true;
+        self
     }
 
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
@@ -165,8 +174,18 @@ impl<'a> Button<'a> {
     pub fn natural_width(&self, ui: &Ui) -> f32 {
         let label = self.pending.unwrap_or(self.label);
         let block = Block::single(ui, label, self.style(), Color32::WHITE);
+        block.width() + self.adornments_width() + 2.0 * self.size.padding() + 2.0
+    }
+
+    /// The leading icon and the trailing mark, with their gaps.
+    fn adornments_width(&self) -> f32 {
         let icon_w = if self.icon.is_some() { 16.0 + 8.0 } else { 0.0 };
-        block.width() + icon_w + 2.0 * self.size.padding() + 2.0
+        let mark_w = if self.external {
+            super::external::ROOM
+        } else {
+            0.0
+        };
+        icon_w + mark_w
     }
 
     fn style(&self) -> text::TextStyle {
@@ -237,7 +256,7 @@ impl Widget for Button<'_> {
         let label = self.pending.unwrap_or(self.label);
         let block = Block::single(ui, label, style, Color32::WHITE);
         let icon_w = if self.icon.is_some() { 16.0 + 8.0 } else { 0.0 };
-        let content_w = block.width() + icon_w;
+        let content_w = block.width() + self.adornments_width();
         let width = if self.fill_width {
             ui.available_width()
         } else {
@@ -257,6 +276,9 @@ impl Widget for Button<'_> {
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
         super::popover::focus_first(&response);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        if self.external {
+            super::external::describe(&response);
+        }
         if !ui.is_rect_visible(rect) {
             return response;
         }
@@ -315,6 +337,10 @@ impl Widget for Button<'_> {
             x += icon_w;
         }
         block.paint_tinted(painter, egui::pos2(x, top), Some(look.text));
+        if self.external {
+            let right = x + block.width() + super::external::ROOM;
+            super::external::paint(painter, right, rect.center().y, look.text);
+        }
         if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         } else if unavailable && response.hovered() {

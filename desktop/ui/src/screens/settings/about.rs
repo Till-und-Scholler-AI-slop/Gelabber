@@ -84,7 +84,7 @@ pub fn area(ui: &mut Ui, app: &AppCtx, s: &mut State) {
         texts::about_licences_title(),
         texts::about_licences_hint(),
         None,
-        Some(RowButton::new(texts::about_licences_open())),
+        Some(RowButton::new(texts::about_licences_open()).external()),
     );
     if licences {
         open_link(ui.ctx(), &notices_url(VERSION));
@@ -118,7 +118,9 @@ fn this_app(ui: &mut Ui, s: &mut State) {
                 s.copy.error(ui, texts::about_app_copy_failed());
             }
         }
-        let notes = Link::new(texts::about_app_release_notes()).style(text::BODY);
+        let notes = Link::new(texts::about_app_release_notes())
+            .style(text::BODY)
+            .external();
         if ui.add(notes).clicked() {
             open_link(ui.ctx(), &update::release_page(VERSION));
         }
@@ -158,7 +160,10 @@ fn this_instance(ui: &mut Ui, app: &AppCtx) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(16.0, 8.0);
                 for (label, url) in &legal {
-                    if ui.add(Link::new(label).style(text::UI)).clicked() {
+                    if ui
+                        .add(Link::new(label).style(text::UI).external())
+                        .clicked()
+                    {
                         open_link(ui.ctx(), url);
                     }
                 }
