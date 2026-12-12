@@ -85,7 +85,7 @@ RELEASE_CHECKS = {
     ('release.yml', 'github-release', "Desktop app has the release's version"),
     ('desktop-native.yml', 'core-windows', 'Version and build settings'),
     ('desktop-native.yml', 'prebuilt', 'Sign the native update'),
-    ('desktop-native.yml', 'arch-repo', 'Build package and repository'),
+    ('desktop-arch-repo.yml', 'arch-repo', 'Build package and repository'),
 }
 STUB = '#!/bin/sh\nmkdir -p site\n'
 

@@ -56,6 +56,7 @@ class Areas(unittest.TestCase):
                 ('.github/workflows/ci.yml', set(changes.AREAS)),
                 ('.github/workflows/desktop-native.yml', {'desktop', 'desktop-core', 'deploy'}),
                 ('.github/workflows/desktop-release.yml', {'desktop', 'deploy'}),
+                ('.github/workflows/desktop-arch-repo.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/libwebrtc-store.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/scripts/apt-install.sh', {'desktop', 'desktop-core', 'deploy'}),
                 # The rust job picks and checks the upgrade test's release with them (GEL-444).
@@ -141,7 +142,8 @@ class CoreTests(unittest.TestCase):
         for path in ('desktop/ui/src/app.rs', 'desktop/client/src/api.rs', 'desktop/call/src/lib.rs',
                      'desktop/i18n/src/app.rs', 'desktop/gelabber/src/main.rs',
                      'desktop/packaging/native/smoke.sh', 'desktop/README.md',
-                     '.github/workflows/desktop-release.yml', '.github/workflows/libwebrtc-store.yml'):
+                     '.github/workflows/desktop-release.yml', '.github/workflows/desktop-arch-repo.yml',
+                     '.github/workflows/libwebrtc-store.yml'):
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file())
                 self.assertIn('desktop', changes.areas([path]))
