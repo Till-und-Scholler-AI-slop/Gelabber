@@ -34,6 +34,8 @@ export const shell = defineCatalog(
     "version.newVersionInCall":
       "Neue Version verfügbar. Lade die Seite nach dem Anruf neu.",
     "version.reload": "Neu laden",
+    "whatsNew.notice": "Neu in Gelabber {version}",
+    "whatsNew.view": "Ansehen",
     "version.unsupportedTitle": "Diese Seite ist veraltet",
     "version.unsupported":
       "Der Server läuft mit einer neueren Version von Gelabber. Lade die Seite neu, um weiterzumachen.",
@@ -312,6 +314,8 @@ export const shell = defineCatalog(
     "version.newVersionInCall":
       "A new version is available. Reload the page after the call.",
     "version.reload": "Reload",
+    "whatsNew.notice": "New in Gelabber {version}",
+    "whatsNew.view": "View",
     "version.unsupportedTitle": "This page is out of date",
     "version.unsupported":
       "The server runs a newer version of Gelabber. Reload the page to carry on.",
