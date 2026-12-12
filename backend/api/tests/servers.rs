@@ -1380,3 +1380,42 @@ async fn a_former_owner_without_voice_rights_is_detected(pool: PgPool) {
             .unwrap()
     );
 }
+
+/// A rename reaches a member's socket as one `{"k": "a"}` (GEL-278); with
+/// a change of the member flags it is still one event.
+#[sqlx::test]
+async fn a_rename_reaches_members_once(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut owner = Client::with_state(state.clone());
+    owner.bootstrap().await;
+    let res = owner
+        .register("owner@example.com", "password123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = Client::with_state(state.clone());
+    member.bootstrap().await;
+    let res = member
+        .register("member@example.com", "password123", "Bob")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let sid = id.parse().unwrap();
+    let mut ws = ws::connect(addr, &member).await;
+    ws::send(&mut ws, json!({ "op": "s", "s": id })).await;
+    until(&mut ws, |f| f["op"] == "ok").await;
+
+    for body in [
+        json!({ "name": "Keller" }),
+        json!({ "name": "Dachboden", "member_permissions": ["send_messages"] }),
+    ] {
+        let res = owner
+            .send(Method::PATCH, &format!("/api/servers/{id}"), Some(body))
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(
+            ws::server_deltas(&state, &mut ws, sid).await,
+            vec![json!({ "k": "a" })]
+        );
+    }
+}

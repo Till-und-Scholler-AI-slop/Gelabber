@@ -36,6 +36,7 @@ import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import { isPendingId } from "../servers/queries.ts";
+import type { ProfileChange } from "../profile/changes.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { refreshChatWorkflows } from "./readState.ts";
 import {
@@ -1207,6 +1208,62 @@ export function dropAuthorMessages(
     );
     for (const id of ids)
       applyMessageDeleted(client, userId, generation, channelId, id);
+  }
+}
+
+/**
+ * Someone changed their name or picture (GEL-278): their messages and the
+ * replies to them, in every cached history, show it.
+ */
+export function applyAuthorProfile(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  profile: Pick<ProfileChange, "user_id" | "name" | "avatar_url">,
+): void {
+  const wrote = (message: Message) => message.author.id === profile.user_id;
+  const answered = (message: Message) =>
+    message.reply?.author?.id === profile.user_id;
+  const stale = (message: Message) => wrote(message) || answered(message);
+  const patched = (message: Message): Message => ({
+    ...message,
+    author: wrote(message)
+      ? {
+          ...message.author,
+          name: profile.name,
+          avatar_url: profile.avatar_url,
+        }
+      : message.author,
+    reply:
+      message.reply?.author && answered(message)
+        ? {
+            ...message.reply,
+            author: { ...message.reply.author, name: profile.name },
+          }
+        : message.reply,
+  });
+  for (const query of client.getQueryCache().findAll({
+    queryKey: ["user", userId, generation, "messages"],
+  })) {
+    const channelId = query.queryKey[4];
+    const cached = query.state.data as Cache | undefined;
+    if (
+      typeof channelId !== "string" ||
+      !cached?.pages.some((page) => page.messages.some(stale))
+    )
+      continue;
+    patchPages(client, userId, generation, channelId, (pages) =>
+      pages.map((page) =>
+        page.messages.some(stale)
+          ? {
+              ...page,
+              messages: page.messages.map((message) =>
+                stale(message) ? patched(message) : message,
+              ),
+            }
+          : page,
+      ),
+    );
   }
 }
 

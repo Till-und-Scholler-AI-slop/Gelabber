@@ -3,7 +3,7 @@
 
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { isMember, reportMalformed } from "../api/wire.ts";
@@ -23,6 +23,7 @@ import {
   messageQueryOptions,
 } from "../messages/queries.ts";
 import {
+  applyChannelDeleted,
   applyMemberJoined,
   applyMemberRemoved,
   forgetServer,
@@ -30,6 +31,11 @@ import {
   refetchOnAccessChange,
 } from "../servers/queries.ts";
 import type { Member, Server, ServerDetail } from "../servers/types.ts";
+import {
+  applyProfileChanged,
+  parseProfileChange,
+  type ProfileChange,
+} from "../profile/changes.ts";
 import { forgetVoiceServer } from "../voice/roster.ts";
 import { leaveVoice, useVoice } from "../voice/session.ts";
 import { getGateway, type GapRecovery, type Gateway } from "./client.ts";
@@ -88,7 +94,7 @@ export function isAccessChange(event: ChatEvent): boolean {
 /** Reads the server's detail and the server list again, after the caller's
  * own role or server writes of it have settled: the caller's rights and the
  * channels they see may have changed. An open channel that is gone sends
- * `ChannelPage` back to the server. */
+ * `ChannelPage` to the server's first channel. */
 export function applyAccessChange(
   client: QueryClient,
   userId: string,
@@ -96,6 +102,47 @@ export function applyAccessChange(
   serverId: string,
 ): void {
   refetchOnAccessChange(client, userId, generation, serverId);
+}
+
+/** How long a server stays quiet before its change is read (GEL-278). */
+export const ACCESS_CHANGE_QUIET_MS = 250;
+
+const accessTimers = new WeakMap<
+  QueryClient,
+  Map<string, ReturnType<typeof setTimeout>>
+>();
+
+/** [`applyAccessChange`] once the server's changes have been quiet for
+ * `ACCESS_CHANGE_QUIET_MS`: a burst of edits reads it once. */
+export function scheduleAccessChange(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  serverId: string,
+): void {
+  let timers = accessTimers.get(client);
+  if (!timers) {
+    timers = new Map();
+    accessTimers.set(client, timers);
+  }
+  const key = JSON.stringify([userId, generation, serverId]);
+  clearTimeout(timers.get(key));
+  timers.set(
+    key,
+    setTimeout(() => {
+      timers.delete(key);
+      applyAccessChange(client, userId, generation, serverId);
+    }, ACCESS_CHANGE_QUIET_MS),
+  );
+}
+
+/** The channel a server-detail change (`{"k":"a"}`) says was deleted. */
+export function deletedChannel(event: ChatEvent): string | null {
+  if (!isAccessChange(event)) return null;
+  const d = event.d as { channel_deleted?: unknown };
+  return typeof d.channel_deleted === "string" && d.channel_deleted
+    ? d.channel_deleted
+    : null;
 }
 
 /** The server-topic event "ownership moved" (`t: "e"`, no `c`,
@@ -442,6 +489,25 @@ export function joinedMember(event: ChatEvent): Member | null {
 }
 
 /**
+ * The profile a member's change (`t: "e"`, `d: {"k": "m", "profile": …}`,
+ * GEL-278) carries, or `null` for any other event or a shape this client
+ * cannot show.
+ */
+export function changedProfile(event: ChatEvent): ProfileChange | null {
+  if (event.t !== "e" || event.c || !event.i) return null;
+  const d = event.d;
+  if (d === null || typeof d !== "object" || !("k" in d) || d.k !== "m")
+    return null;
+  const raw = "profile" in d ? d.profile : null;
+  const profile = parseProfileChange(raw);
+  if (profile && profile.user_id !== event.i) {
+    reportMalformed("profile", raw);
+    return null;
+  }
+  return profile;
+}
+
+/**
  * Who left a server on their own (`t: "c"`, `d: {"k": "l"}`, GEL-22), or
  * `null` for any other event.
  */
@@ -505,10 +571,22 @@ export function applyGatewayEvent(
     applyChannelEvent(client, userId, generation, event);
     return null;
   }
+  if (isAccessChange(event)) {
+    const channelId = deletedChannel(event);
+    if (channelId)
+      applyChannelDeleted(client, userId, generation, event.s, channelId);
+    scheduleAccessChange(client, userId, generation, event.s);
+    return null;
+  }
   // After an ownership move, the new owner's rights and the old owner's
   // role changed too.
-  if (isAccessChange(event) || isOwnerChange(event)) {
+  if (isOwnerChange(event)) {
     applyAccessChange(client, userId, generation, event.s);
+    return null;
+  }
+  const profile = changedProfile(event);
+  if (profile) {
+    applyProfileChanged(client, userId, generation, profile);
     return null;
   }
   const joined = joinedMember(event);
@@ -550,11 +628,17 @@ export function applyGatewayEvent(
 export function useRealtimeBridge(
   viewingServerId?: string,
   onSelfRemoved?: (serverId: string) => void,
+  viewingChannelId?: string,
 ): void {
   const client = useQueryClient();
   const navigate = useNavigate();
   const me = useSession((s) => s.user)?.id;
   const generation = scopeGeneration();
+  // Read when an event comes, so switching channels keeps the listeners.
+  const viewingChannel = useRef(viewingChannelId);
+  useEffect(() => {
+    viewingChannel.current = viewingChannelId;
+  }, [viewingChannelId]);
 
   useEffect(() => {
     const userId = me;
@@ -584,6 +668,20 @@ export function useRealtimeBridge(
       if (!userId || !alive()) return;
       const removed = applyGatewayEvent(client, userId, generation, event);
       if (removed) leave(removed, event.s);
+      // `ChannelPage` leads on to the server's first channel; one that only
+      // went out of sight says nothing.
+      const deleted = deletedChannel(event);
+      if (
+        deleted &&
+        event.s === viewingServerId &&
+        deleted === viewingChannel.current
+      )
+        notify(translate(shell, "removed.channelDeleted"));
+    });
+    const offAccount = gateway.onAccount((frame) => {
+      if (frame.op !== "pf" || !userId || !alive()) return;
+      const profile = parseProfileChange(frame.p);
+      if (profile) applyProfileChanged(client, userId, generation, profile);
     });
     const offErr = gateway.onErr((err) => {
       if ((err.e === "kicked" || err.e === "banned") && err.s && userId) {
@@ -601,6 +699,7 @@ export function useRealtimeBridge(
     });
     return () => {
       offEvent();
+      offAccount();
       offErr();
       offRecovery();
     };

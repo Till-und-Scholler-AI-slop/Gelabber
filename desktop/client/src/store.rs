@@ -1219,6 +1219,20 @@ impl State {
                     map.remove(&user);
                 }
             }
+            // A deleted channel is gone for everyone: it leaves the detail
+            // before the refetch (`Client::on_gateway`) confirms it.
+            (None, EventKind::E) if event.kind() == Some("a") => {
+                if let Some(channel) = event.deleted_channel()
+                    && let Some(detail) = self.server_details.get_mut(&event.s)
+                {
+                    detail.channels.retain(|c| c.id != channel);
+                }
+            }
+            (None, EventKind::E) if event.kind() == Some("m") => {
+                if let Some(profile) = event.profile() {
+                    self.apply_profile(&profile);
+                }
+            }
             // Ownership moved: the list entry and the detail name the new
             // owner at once; the caller's role follows with the refetch
             // (`Client::on_gateway`).
@@ -1241,6 +1255,48 @@ impl State {
             _ => {}
         }
         None
+    }
+
+    /// Someone's new profile (`k: "m"` from each of their servers, `pf`
+    /// from a DM, GEL-278) in every copy of it held here: member rows
+    /// (role and join date stay), message and reply authors, DM peers. The
+    /// full card is read again when next opened: its bio, banner and
+    /// pronouns are not in the update. Taking the same update twice
+    /// changes nothing.
+    pub fn apply_profile(&mut self, profile: &ProfileUpdate) {
+        let user = profile.user_id;
+        for detail in self.server_details.values_mut() {
+            for member in detail.members.iter_mut().filter(|m| m.user_id == user) {
+                member.name.clone_from(&profile.name);
+                member.avatar_url.clone_from(&profile.avatar_url);
+                member.status_text.clone_from(&profile.status_text);
+                member.accent_color.clone_from(&profile.accent_color);
+                member
+                    .avatar_decoration
+                    .clone_from(&profile.avatar_decoration);
+            }
+        }
+        for history in self.channels.values_mut() {
+            for message in &mut history.messages {
+                if message.author.id == user {
+                    message.author.name.clone_from(&profile.name);
+                    message.author.avatar_url.clone_from(&profile.avatar_url);
+                }
+                if let Some(author) = message.reply.as_mut().and_then(|r| r.author.as_mut())
+                    && author.id == user
+                {
+                    author.name.clone_from(&profile.name);
+                }
+            }
+        }
+        let requests = self.dm_requests.iter_mut().flatten();
+        for dm in self.dms.iter_mut().chain(requests) {
+            if dm.peer.id == user {
+                dm.peer.name.clone_from(&profile.name);
+                dm.peer.avatar_url.clone_from(&profile.avatar_url);
+            }
+        }
+        self.profiles.remove(&user);
     }
 
     /// A member's account was deleted (`k: "x"`): their messages leave the
@@ -3637,5 +3693,128 @@ mod tests {
         );
         assert_eq!(names(&s), ["Jonas", "Lena"]);
         assert!(s.server_details.contains_key(&id(1)));
+    }
+
+    /// `k: "m"` (GEL-278): a member's new profile reaches their member row
+    /// (role, roles and join date kept), their messages and the replies
+    /// quoting them, the DM with them, and their full card is read again.
+    /// Nobody else changes, a second copy of the update changes nothing,
+    /// and one that does not read as a profile is left alone.
+    #[test]
+    fn a_changed_profile_reaches_every_copy_of_the_person() {
+        let mut s = workspace();
+        let jonas = id(1);
+        let kai = id(3);
+        let detail = s.server_details.get_mut(&id(1)).unwrap();
+        detail.members[0].role_ids = vec![id(50)];
+        detail.members[0].role = Role::Owner;
+        let history = s.channels.get_mut(&id(100)).unwrap();
+        history.messages[2].reply.as_mut().unwrap().author = Some(ReplyAuthor {
+            id: jonas,
+            name: "Jonas".into(),
+        });
+        let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
+            serde_json::from_value(serde_json::json!({
+                "id": id(n), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+                "peer": {"id": peer, "name": name, "avatar_url": null},
+            }))
+            .unwrap()
+        };
+        s.dms = vec![dm(200, jonas, "Jonas"), dm(201, kai, "Kai")];
+        s.dm_requests = Some(vec![dm(202, jonas, "Jonas")]);
+        let card = |user: Uuid, name: &str| -> PublicProfile {
+            serde_json::from_value(serde_json::json!({
+                "id": user, "name": name, "avatar_url": null,
+                "created_at": "2026-10-01T00:00:00Z", "bio": "alt", "pronouns": null,
+                "status_text": null, "accent_color": null, "banner_color": null,
+                "banner_url": null, "avatar_decoration": null,
+            }))
+            .unwrap()
+        };
+        s.profiles.insert(jonas, card(jonas, "Jonas"));
+        s.profiles.insert(kai, card(kai, "Kai"));
+        let changed = server_event(
+            EventKind::E,
+            Some(jonas),
+            serde_json::json!({"k": "m", "profile": {
+                "user_id": jonas, "name": "Jonas B.", "avatar_url": "/a/jonas.png",
+                "status_text": "unterwegs", "accent_color": "#336699",
+                "avatar_decoration": "sterne"}}),
+        );
+        assert_eq!(s.apply_event(&changed), None);
+
+        let members = &s.server_details[&id(1)].members;
+        let row = &members[0];
+        assert_eq!(row.name, "Jonas B.");
+        assert_eq!(row.avatar_url.as_deref(), Some("/a/jonas.png"));
+        assert_eq!(row.status_text.as_deref(), Some("unterwegs"));
+        assert_eq!(row.accent_color.as_deref(), Some("#336699"));
+        assert_eq!(row.avatar_decoration.as_deref(), Some("sterne"));
+        assert_eq!(row.role, Role::Owner);
+        assert_eq!(row.role_ids, [id(50)]);
+        assert_eq!(row.joined_at.to_rfc3339(), "2026-10-01T00:00:00+00:00");
+        assert_eq!(members[1].name, "Kai");
+        let messages = &s.channels[&id(100)].messages;
+        assert_eq!(messages[0].author.name, "Jonas B.");
+        assert_eq!(
+            messages[0].author.avatar_url.as_deref(),
+            Some("/a/jonas.png")
+        );
+        assert_eq!(messages[1].author.name, "Jonas");
+        assert_eq!(messages[1].author.id, kai);
+        let quoted = messages[2].reply.as_ref().unwrap().author.as_ref().unwrap();
+        assert_eq!(quoted.name, "Jonas B.");
+        assert_eq!(s.dms[0].peer.name, "Jonas B.");
+        assert_eq!(s.dms[0].peer.avatar_url.as_deref(), Some("/a/jonas.png"));
+        assert_eq!(s.dms[1].peer.name, "Kai");
+        assert_eq!(s.dm(id(202)).unwrap().peer.name, "Jonas B.");
+        assert!(!s.profiles.contains_key(&jonas));
+        assert!(s.profiles.contains_key(&kai));
+
+        // The same update from another server or from `pf`.
+        let before = (
+            s.server_details[&id(1)].members.clone(),
+            s.channels[&id(100)].messages.clone(),
+            s.dms.clone(),
+        );
+        s.apply_event(&changed);
+        let after = (
+            s.server_details[&id(1)].members.clone(),
+            s.channels[&id(100)].messages.clone(),
+            s.dms.clone(),
+        );
+        assert_eq!(before, after);
+
+        // A profile that does not read changes nobody.
+        s.apply_event(&server_event(
+            EventKind::E,
+            Some(kai),
+            serde_json::json!({"k": "m", "profile": {"user_id": kai, "avatar_url": "/x.png"}}),
+        ));
+        assert_eq!(s.server_details[&id(1)].members[1].name, "Kai");
+        assert_eq!(s.server_details[&id(1)].members[1].avatar_url, None);
+    }
+
+    /// `k: "a"` with `channel_deleted` (GEL-278): the channel leaves the
+    /// server's detail at once; without it the detail waits for the
+    /// refetch.
+    #[test]
+    fn a_deleted_channel_leaves_the_detail_at_once() {
+        let mut s = workspace();
+        let channels = |s: &State| s.server_details[&id(1)].channels.len();
+        s.apply_event(&server_event(
+            EventKind::E,
+            None,
+            serde_json::json!({"k": "a"}),
+        ));
+        assert_eq!(channels(&s), 1);
+        let deleted = server_event(
+            EventKind::E,
+            None,
+            serde_json::json!({"k": "a", "channel_deleted": id(100)}),
+        );
+        assert_eq!(deleted.deleted_channel(), Some(id(100)));
+        assert_eq!(s.apply_event(&deleted), None);
+        assert_eq!(channels(&s), 0);
     }
 }

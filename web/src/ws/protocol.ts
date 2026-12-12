@@ -164,6 +164,12 @@ export type AccountFrame =
       op: "nf";
       front: string[];
       native: boolean;
+    }
+  | {
+      /** Someone the account shares a DM with changed their profile
+       * (GEL-278); `p` is checked where it is applied. */
+      op: "pf";
+      p: unknown;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */
@@ -239,7 +245,8 @@ export function decode(raw: string): ServerFrame | null {
     op === "fr" ||
     op === "mr" ||
     op === "bl" ||
-    op === "nf"
+    op === "nf" ||
+    op === "pf"
   ) {
     if (op === "p") return presenceFrame(value as PresenceFrame);
     return value as ServerFrame;

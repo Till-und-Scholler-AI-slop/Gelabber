@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::Client;
+use common::ws::{self, Ws};
 use gelabber_api::AppState;
 
 /// A 64×64 PNG header (signature + IHDR): enough for the API's size check.
@@ -452,4 +453,121 @@ async fn clearing_avatar_and_banner_together_deletes_both(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(pending, 0);
+}
+
+async fn server_with(owner: &mut Client, member: &mut Client) -> String {
+    let res = owner
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let server = res.body["id"].as_str().unwrap().to_owned();
+    let invite = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let res = member
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    server
+}
+
+async fn watch(addr: std::net::SocketAddr, client: &Client, server: &str) -> Ws {
+    let mut ws = ws::connect(addr, client).await;
+    ws::send(&mut ws, json!({ "op": "s", "s": server })).await;
+    ws::until(&mut ws, |f| f["op"] == "ok").await;
+    ws
+}
+
+/// A profile change (GEL-278) reaches every server the person is in as one
+/// `{"k": "m", "profile": …}` and every DM peer as `pf`; a stranger hears
+/// neither.
+#[sqlx::test(migrations = "./migrations")]
+async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_in(&state, "bob@example.com", "Bob").await;
+    let mut cara = signed_in(&state, "cara@example.com", "Cara").await;
+    let mut dan = signed_in(&state, "dan@example.com", "Dan").await;
+    let mut eve = signed_in(&state, "eve@example.com", "Eve").await;
+    let mut finn = signed_in(&state, "finn@example.com", "Finn").await;
+    let ada_id = ada.user_id().to_owned();
+    // Ada owns one server with Bob and is a member of Cara's; Dan shares a
+    // DM with her; Eve and Finn share only a server of their own.
+    let own = server_with(&mut ada, &mut bob).await;
+    let joined = server_with(&mut cara, &mut ada).await;
+    let other = server_with(&mut eve, &mut finn).await;
+    ada.befriend(dan.user_id()).await;
+    let res = dan
+        .send(Method::POST, "/api/dms", Some(json!({ "user_id": ada_id })))
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+    let mut bob_ws = watch(addr, &bob, &own).await;
+    let mut cara_ws = watch(addr, &cara, &joined).await;
+    let mut eve_ws = watch(addr, &eve, &other).await;
+    let mut dan_ws = ws::connect(addr, &dan).await;
+    ws::registered(&mut dan_ws).await;
+
+    let res = patch_me(
+        &mut ada,
+        json!({ "name": "Ada L.", "status_text": "Im Urlaub", "accent_color": "#3366ff",
+                "avatar_decoration": "rainbow", "bio": "nicht im Event" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let profile = json!({
+        "user_id": ada_id, "name": "Ada L.", "avatar_url": null, "status_text": "Im Urlaub",
+        "accent_color": "#3366ff", "avatar_decoration": "rainbow",
+    });
+    for (ws, server) in [(&mut bob_ws, &own), (&mut cara_ws, &joined)] {
+        let frame = ws::until(ws, |f| f["op"] == "e" && f.get("c").is_none()).await;
+        assert_eq!(frame["t"], "e", "{frame}");
+        assert_eq!(frame["s"], server.as_str(), "{frame}");
+        assert_eq!(frame["i"], ada_id.as_str(), "{frame}");
+        assert_eq!(
+            frame["d"],
+            json!({ "k": "m", "profile": profile }),
+            "{frame}"
+        );
+        let sid = server.parse().unwrap();
+        assert_eq!(
+            ws::server_deltas(&state, ws, sid).await,
+            Vec::<Value>::new()
+        );
+    }
+    let frame = ws::until(&mut dan_ws, |f| f["op"] == "pf").await;
+    assert_eq!(frame, json!({ "op": "pf", "p": profile }));
+
+    // An avatar upload goes the same way.
+    let (status, avatar) = ada
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{avatar}");
+    let frame = ws::until(&mut dan_ws, |f| f["op"] == "pf").await;
+    assert_eq!(frame["p"]["avatar_url"], avatar["avatar_url"], "{frame}");
+
+    // Eve's own server and her own sockets heard nothing of Ada.
+    let sid = other.parse().unwrap();
+    assert_eq!(
+        ws::server_deltas(&state, &mut eve_ws, sid).await,
+        Vec::<Value>::new()
+    );
+    let res = eve
+        .send(
+            Method::PUT,
+            "/api/me/locale",
+            Some(json!({ "locale": "en" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let (_, before) = ws::until_skipping(&mut eve_ws, |f| f["op"] == "lc").await;
+    assert!(before.iter().all(|f| f["op"] != "pf"), "{before:?}");
 }

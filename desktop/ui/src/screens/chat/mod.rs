@@ -369,14 +369,22 @@ fn server_conversation(
                 }
             }
         }
-        // The channel is gone (or is a voice channel, which the voice page draws).
+        // The channel is gone (or is a voice channel, which the voice page
+        // draws): the server's first text channel, else its overview. A
+        // deleted one says so in a toast (`Client::on_gateway`).
         Some(None) => {
             let gone = app.client.with_state(|s| {
-                s.detail(server)
-                    .is_some_and(|d| !d.channels.iter().any(|c| c.id == channel))
+                let detail = s
+                    .detail(server)
+                    .filter(|d| !d.channels.iter().any(|c| c.id == channel))?;
+                Some(crate::screens::shell::channel_sidebar::first_text_channel(
+                    detail,
+                ))
             });
-            if gone {
-                app.nav.replace(&format!("/s/{server}"));
+            match gone {
+                Some(Some(first)) => app.nav.replace(&format!("/s/{server}/c/{first}")),
+                Some(None) => app.nav.replace(&format!("/s/{server}")),
+                None => {}
             }
         }
         Some(Some(c)) => return show_conversation(ui, app, c),
@@ -3343,5 +3351,60 @@ mod page_tests {
         wait_for(&mut harness, "the picker", |h| {
             h.query_all_by_label("Insert emoji").count() > 1
         });
+    }
+
+    /// GEL-278: the open channel deleted elsewhere says so in a toast and
+    /// leaves for the server's first text channel; the page shows no
+    /// status code on the way.
+    #[test]
+    fn a_deleted_open_channel_leaves_for_the_first_channel_with_a_toast() {
+        use crate::app::testkit::{
+            ALLGEMEIN, EPOCH, HOME, wait_for_path, wait_for_text, wait_until_idle,
+        };
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // #musik, the last channel of Plaudern.
+        const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
+        let _config = TempConfig::new("chat-channel-deleted");
+        let deleted = Arc::new(AtomicBool::new(false));
+        let gone = deleted.clone();
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            if gone.load(Ordering::SeqCst) && path == format!("/channels/{MUSIK}/messages") {
+                return Some(Reply::error(404, "not_found"));
+            }
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply
+                .body
+                .get_mut("permissions")
+                .and_then(|p| p.as_array_mut())
+            {
+                list.push(json!("send_messages"));
+            }
+            if gone.load(Ordering::SeqCst)
+                && let Some(list) = reply
+                    .body
+                    .get_mut("channels")
+                    .and_then(|c| c.as_array_mut())
+            {
+                list.retain(|c| c["id"] != MUSIK);
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{MUSIK}"));
+        wait_for(&mut harness, "#musik and its topic", |h| {
+            h.query_by_label("Nachricht an #musik").is_some()
+                && api.gateway.subscribed(HOME, Some(MUSIK))
+        });
+        wait_until_idle(&mut harness);
+        deleted.store(true, Ordering::SeqCst);
+        api.gateway
+            .push(json!({"op": "e", "t": "e", "s": HOME, "n": 1, "ep": EPOCH,
+                                "d": {"k": "a", "channel_deleted": MUSIK}}));
+        wait_for_path(&mut harness, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_text(&mut harness, "Dieser Kanal wurde gelöscht.");
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        wait_until_idle(&mut harness);
+        assert!(harness.query_by_label_contains("404").is_none());
+        assert!(harness.query_by_label_contains("not_found").is_none());
     }
 }

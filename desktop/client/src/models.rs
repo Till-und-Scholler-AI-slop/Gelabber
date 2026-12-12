@@ -844,6 +844,19 @@ pub struct Peer {
     pub avatar_url: Option<String>,
 }
 
+/// Someone's profile as it is now, as the gateway announces a change
+/// (GEL-278): `d.profile` of a member event `k: "m"` and `p` of `pf`.
+/// Bio, banner and pronouns are not in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProfileUpdate {
+    pub user_id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub status_text: Option<String>,
+    pub accent_color: Option<String>,
+    pub avatar_decoration: Option<String>,
+}
+
 // ----------------------------------------------------------------- messages
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2144,6 +2157,10 @@ pub enum ServerFrame {
         #[serde(default)]
         native: bool,
     },
+    /// Someone the account shares a DM with changed their profile
+    /// (GEL-278); applied as the member event `k: "m"` is.
+    #[serde(rename = "pf")]
+    Profile { p: ProfileUpdate },
     #[serde(other)]
     Unknown,
 }
@@ -2189,8 +2206,9 @@ impl EventFrame {
         Some(message)
     }
 
-    /// The server-topic event "access changed" (`t: "e"`, no `c`,
-    /// `d: {"k": "a"}`): roles, rights or a channel's access changed.
+    /// The server-topic event "server detail changed" (`t: "e"`, no `c`,
+    /// `d: {"k": "a"}`): roles, rights, a channel's access, the channels,
+    /// the categories, the server's name or icon changed.
     pub fn is_access_change(&self) -> bool {
         self.t == EventKind::E
             && self.c.is_none()
@@ -2202,8 +2220,33 @@ impl EventFrame {
                 == Some("a")
     }
 
+    /// The channel a "server detail changed" event says was deleted
+    /// (`d.channel_deleted`, GEL-278). A channel that leaves the detail
+    /// without it was taken from the user (a role changed).
+    pub fn deleted_channel(&self) -> Option<Uuid> {
+        if !self.is_access_change() {
+            return None;
+        }
+        self.d
+            .as_ref()?
+            .get("channel_deleted")?
+            .as_str()?
+            .parse()
+            .ok()
+    }
+
+    /// The profile a member event (`t: "e"`, no `c`, `k: "m"`, GEL-278)
+    /// carries, when it reads as one.
+    pub fn profile(&self) -> Option<ProfileUpdate> {
+        if self.t != EventKind::E || self.c.is_some() || self.kind() != Some("m") {
+            return None;
+        }
+        serde_json::from_value(self.d.as_ref()?.get("profile")?.clone()).ok()
+    }
+
     /// `d.k` of a server-level event: why a member left (`k` kick, `b`
-    /// ban, `x` account deleted) or what changed (`a` access, `o` owner).
+    /// ban, `x` account deleted) or what changed (`a` the server's
+    /// detail, `o` owner, `m` a member's profile).
     pub fn kind(&self) -> Option<&str> {
         self.d.as_ref()?.get("k")?.as_str()
     }

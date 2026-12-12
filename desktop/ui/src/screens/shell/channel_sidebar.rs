@@ -481,6 +481,15 @@ pub fn channel_order(detail: &gelabber_client::ServerDetail) -> Vec<Uuid> {
         .collect()
 }
 
+/// The first text channel the sidebar lists: where a page whose channel
+/// is gone (deleted, or the user lost access) goes instead.
+pub fn first_text_channel(detail: &gelabber_client::ServerDetail) -> Option<Uuid> {
+    listed(detail).into_iter().find_map(|item| match item {
+        Listed::Channel(c) if c.kind == ChannelKind::Text => Some(c.id),
+        _ => None,
+    })
+}
+
 /// A caps heading whose text box ends 7px above the slot's bottom.
 fn caps(ui: &Ui, slot: Rect, label: &str, max: f32) {
     let theme = Theme::of(ui.ctx());

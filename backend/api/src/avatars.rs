@@ -226,7 +226,8 @@ pub(crate) const PENDING_SECS: f64 = 600.0;
 /// the same transaction that points the profile at it. Deletion of the
 /// replaced object is recorded in `storage_cleanup` before commit, so a
 /// failed or interrupted delete is retried by the cleanup worker.
-/// Another user's path is never touched.
+/// Another user's path is never touched. After the commit, the person's
+/// servers and DM peers learn of the change ([`crate::profile::publish_changed`]).
 pub async fn save_profile(
     state: &AppState,
     user_id: Uuid,
@@ -295,6 +296,7 @@ pub async fn save_profile(
     for key in replaced {
         discard(state, &key).await;
     }
+    crate::profile::publish_changed(state, &updated).await;
     Ok(Some(updated))
 }
 

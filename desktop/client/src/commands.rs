@@ -42,6 +42,9 @@ const RECOVERY_RETRIES: u32 = 5;
 /// at most 5 s while events keep coming).
 const UNREAD_DEBOUNCE: Duration = Duration::from_millis(750);
 const UNREAD_MAX_WAIT: Duration = Duration::from_secs(5);
+/// A server's detail is refetched this long after its last "server detail
+/// changed" event (GEL-278).
+const DETAIL_DEBOUNCE: Duration = Duration::from_millis(250);
 const TICK: Duration = Duration::from_millis(400);
 /// The server list and a server's detail are fetched again when shown or
 /// focused after this long (the web's `staleTime`): channels, members and
@@ -516,15 +519,44 @@ impl Client {
         }
     }
 
-    /// The access-changed event (`{"k":"a"}`): the caller's rights and the
-    /// channels they see may have changed, so the server's detail and the
-    /// list are read again. An open channel that is gone takes the
-    /// missing-channel path.
-    pub fn refresh_access(&self, server: Uuid) {
-        let this = self.clone();
-        self.spawn(async move {
-            this.reload_servers().await;
-            let _ = this.reload_server(server).await;
+    /// The "server detail changed" event (`{"k":"a"}`): the caller's
+    /// rights, the channels they see, the categories or the server's name
+    /// may have changed, so the server's detail and the list are read
+    /// again, once [`DETAIL_DEBOUNCE`] passed without another such event
+    /// of that server: a burst of edits is one refetch. An open channel
+    /// that is gone takes the missing-channel path.
+    fn schedule_detail_refresh(&self, server: Uuid) {
+        let token = {
+            let mut refresh = self.inner.detail_refresh.lock();
+            refresh.0 += 1;
+            let token = refresh.0;
+            refresh.1.insert(server, token);
+            token
+        };
+        let weak = self.weak();
+        let timer = self.timer();
+        self.runtime().spawn(async move {
+            // Held until the refetch is counted as busy.
+            let _timer = timer;
+            tokio::time::sleep(DETAIL_DEBOUNCE).await;
+            let Some(client) = Client::from_weak(&weak) else {
+                return;
+            };
+            let newest = {
+                let mut refresh = client.inner.detail_refresh.lock();
+                let newest = refresh.1.get(&server) == Some(&token);
+                if newest {
+                    refresh.1.remove(&server);
+                }
+                newest
+            };
+            if newest {
+                let this = client.clone();
+                client.spawn(async move {
+                    this.reload_servers().await;
+                    let _ = this.reload_server(server).await;
+                });
+            }
         });
     }
 
@@ -2643,7 +2675,12 @@ impl Client {
                 self.flush_outbox();
             }
             GatewayEvent::Event(event) => {
-                let (removed, created) = self.write(|s| {
+                let (removed, created, closed) = self.write(|s| {
+                    // The channel on screen was deleted (GEL-278); one the
+                    // user lost access to is not.
+                    let closed = event
+                        .deleted_channel()
+                        .filter(|c| s.view.server == Some(event.s) && s.view.channel == Some(*c));
                     let removed = s.apply_event(&event);
                     let me = s.me().map(|u| u.id);
                     // Server-topic `c` events are member joins and leaves,
@@ -2655,12 +2692,19 @@ impl Client {
                         // Someone blocked raises nothing, not even a
                         // mention (#565).
                         .filter(|m| !s.blocks_user(m.author.id));
-                    (removed, created)
+                    (removed, created, closed)
                 });
                 if let Some((server, banned)) = removed {
                     self.removed_from(server, banned);
                 } else if event.is_access_change() {
-                    self.refresh_access(event.s);
+                    self.schedule_detail_refresh(event.s);
+                }
+                // The page leaves it for the server's first channel, as it
+                // leaves any channel the detail no longer has; this says why.
+                if closed.is_some() {
+                    self.notify(Notice::Info(
+                        gelabber_i18n::servers::channel_deleted().into(),
+                    ));
                 }
                 // Ownership moved (`k: "o"`): the caller's role and rights
                 // may have too.
@@ -2761,6 +2805,7 @@ impl Client {
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
+            ServerFrame::Profile { p } => self.write(|s| s.apply_profile(&p)),
             _ => {}
         }
     }
