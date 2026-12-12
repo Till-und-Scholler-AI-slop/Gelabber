@@ -195,7 +195,8 @@ class NeverMerged(unittest.TestCase):
         self.assertLessEqual({'lint', 'rust-build', 'rust-test', 'web'}, started('ci.yml', moved, ci_outputs(moved, self.DIFF)))
         release = pull_request('rafiistcool', 'release/v0.18.0', 'main')
         plan = {'plan': {'faults': 'true', 'desktop': 'true'}}
-        self.assertEqual(started('e2e-extended.yml', release, plan), {'plan', 'faults', 'desktop-live', 'outcome'})
+        self.assertEqual(started('e2e-extended.yml', release, plan),
+                         {'plan', 'build-backend', 'build-desktop-tests', 'faults', 'desktop-live', 'outcome'})
 
 
 class ExtendedE2EPaths(unittest.TestCase):
@@ -219,8 +220,10 @@ class ExtendedE2EPaths(unittest.TestCase):
         self.assertEqual(self.run_for('push', ['AGENTS.md'], 'true'), {'plan', 'outcome', 'report'})
 
     def test_the_nightly_run_runs_the_full_matrix(self):
+        # The build jobs belong to it alone; a push builds in its quick job (GEL-583).
         self.assertEqual(self.run_for('schedule', None, 'false'),
-                         {'plan', 'faults', 'desktop-live', 'outcome', 'report'})
+                         {'plan', 'build-backend', 'build-desktop-tests', 'faults', 'desktop-live', 'outcome',
+                          'report'})
 
 
 class CacheCleanup(unittest.TestCase):
