@@ -7,7 +7,11 @@ import { bindThemeAccount } from "../theme/account.ts";
 import { resetEditDrafts } from "../components/editDrafts.ts";
 import { clearToasts } from "../components/toasts.ts";
 import { clearMessageToasts } from "../messages/toasts.ts";
-import { resetPendingMessages } from "../messages/pending.ts";
+import { bindOutboxAccount } from "../messages/outbox.ts";
+import {
+  resetPendingMessages,
+  restorePendingMessages,
+} from "../messages/pending.ts";
 import { resetReplyTargets } from "../messages/replyTarget.ts";
 import { dropForeignUserQueries, setQueryScope } from "../queryClient.ts";
 import { stopCallSounds } from "../voice/callSounds.ts";
@@ -26,6 +30,7 @@ export function releaseUserScope(nextUserId: string | null): void {
   const generation = nextScopeGeneration();
   bindThemeAccount(nextUserId);
   bindDraftAccount(nextUserId);
+  bindOutboxAccount(nextUserId);
   bindUserVolumeAccount(nextUserId);
   bindEmojiUsageAccount(nextUserId);
   setQueryScope(nextUserId, generation);
@@ -36,6 +41,8 @@ export function releaseUserScope(nextUserId: string | null): void {
   getGateway().resetSession();
   dropForeignUserQueries();
   resetPendingMessages();
+  // The account's sends a reload interrupted (GEL-306).
+  restorePendingMessages();
   resetReplyTargets();
   resetEditDrafts();
   clearMessageToasts();

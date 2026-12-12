@@ -1,12 +1,14 @@
 //! What the web keeps in localStorage per account and this app keeps in
 //! `native-state.json`: the last place, channel and DM (servers/lastPlace.ts,
 //! lastChannel.ts, dms/lastDm.ts), unsent texts for a week
-//! (messages/drafts.ts), the window's size and position, and the sidebars'
-//! widths and the folded channel list (components/sidebarLayout.ts). Per-person
-//! volumes are screens/voice/volume.rs's (`user-volumes.json`).
+//! (messages/drafts.ts), the messages not sent yet (GEL-306), the window's
+//! size and position, and the sidebars' widths and the folded channel list
+//! (components/sidebarLayout.ts). Per-person volumes are
+//! screens/voice/volume.rs's (`user-volumes.json`).
 
 use std::collections::HashMap;
 
+use gelabber_client::StoredSend;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -42,6 +44,24 @@ pub struct Account {
     pub dm: Option<Uuid>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub drafts: HashMap<Uuid, Draft>,
+    /// The messages not sent yet, without their files' bytes; they come
+    /// back after a restart and go when they can.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "readable_sends"
+    )]
+    pub outbox: Vec<StoredSend>,
+}
+
+/// The sends this build can read: one it cannot (a newer version's) is left
+/// out rather than making the whole file unreadable.
+fn readable_sends<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<StoredSend>, D::Error> {
+    let values = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(values
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
 }
 
 /// `Place` of lastPlace.ts, as it stores it.
@@ -215,6 +235,7 @@ impl From<&Memory> for Account {
             channels: m.channels.clone(),
             dm: m.dm,
             drafts: HashMap::new(),
+            outbox: Vec::new(),
         }
     }
 }
@@ -313,6 +334,38 @@ mod tests {
         assert!(!account.drafts.contains_key(&a));
         assert_eq!(account.fresh_drafts(4_000).len(), 1);
         assert!(account.fresh_drafts(2_000 + DRAFT_MAX_AGE_MS).is_empty());
+    }
+
+    /// GEL-306: the unsent messages are kept per account; one this build
+    /// cannot read is left out, the file and the rest stay.
+    #[test]
+    fn unsent_messages_are_kept_and_an_unreadable_one_is_left_out() {
+        let at = chrono::Utc::now();
+        let send = gelabber_client::PendingMessage {
+            status: gelabber_client::SendStatus::Queued,
+            ..gelabber_client::PendingMessage::new(Uuid::new_v4(), "Hallo".into(), at)
+        }
+        .stored();
+        let user = Uuid::new_v4();
+        let stored = Stored {
+            accounts: HashMap::from([(
+                user,
+                Account {
+                    outbox: vec![send.clone()],
+                    ..Account::default()
+                },
+            )]),
+            ..Stored::default()
+        };
+        let mut json = serde_json::to_value(&stored).unwrap();
+        let back: Stored = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back, stored);
+        json["accounts"][user.to_string()]["outbox"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"status": "teleported"}));
+        let back: Stored = serde_json::from_value(json).unwrap();
+        assert_eq!(back.accounts[&user].outbox, [send]);
     }
 
     /// The off-screen check compares physical pixels with physical pixels.

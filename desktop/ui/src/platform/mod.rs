@@ -368,7 +368,7 @@ impl Platform {
         };
         let client = app.client().clone();
         let me = client.with_state(|s| s.me().map(|u| u.id));
-        self.restore(ctx, me);
+        self.restore(ctx, &client, me);
         // A voice channel whose chat is closed is no conversation in front
         // (GEL-510); set before the claims below go out.
         let stage = crate::screens::voice::chat::closed_on_page(ctx);
@@ -482,7 +482,7 @@ impl Platform {
         let host = title::instance_host(client.http().base());
         let window = title::window_title(route, host.as_deref(), place.as_deref(), unread);
         self.show_unread(ctx, unread, window);
-        self.remember(ctx, me);
+        self.remember(ctx, client, me);
     }
 
     /// The tray's dot, the window title, the taskbar's overlay and the
@@ -512,7 +512,7 @@ impl Platform {
     /// Restores an account's memory once, then keeps the file current.
     /// Every pass, before the shell's route effects: "/" must already find
     /// the remembered place on the pass the account becomes known.
-    fn restore(&mut self, ctx: &Context, me: Option<Uuid>) {
+    fn restore(&mut self, ctx: &Context, client: &Client, me: Option<Uuid>) {
         if let Some(user) = me
             && self.restored_for != Some(user)
         {
@@ -522,11 +522,12 @@ impl Platform {
             if let Some(account) = self.stored.accounts.get(&user) {
                 shell::restore_memory(ctx, user, account.memory());
                 chat::restore_drafts(ctx, account.fresh_drafts(state::now_ms()));
+                client.restore_outbox(user, account.outbox.clone());
             }
         }
     }
 
-    fn remember(&mut self, ctx: &Context, me: Option<Uuid>) {
+    fn remember(&mut self, ctx: &Context, client: &Client, me: Option<Uuid>) {
         let now = state::now_ms();
         if let Some(user) = me.filter(|u| self.restored_for == Some(*u)) {
             let account = self.stored.accounts.entry(user).or_default();
@@ -534,6 +535,12 @@ impl Platform {
                 account.set_memory(&memory);
             }
             account.set_drafts(&chat::drafts(ctx), now);
+            // Read with the account: a sign-out meanwhile left nothing of it.
+            if let Some(outbox) =
+                client.with_state(|s| (s.me().map(|u| u.id) == Some(user)).then(|| s.outbox()))
+            {
+                account.outbox = outbox;
+            }
         }
         self.track_window(ctx);
         self.stored.sidebars = crate::screens::layout::sidebars(ctx);

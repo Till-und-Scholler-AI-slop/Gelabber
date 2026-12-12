@@ -63,6 +63,9 @@ export const chat = defineCatalog(
     "row.resend": "Erneut senden",
     "row.edit": "Bearbeiten",
     "row.discard": "Verwerfen",
+    // A message that waits for the connection and then goes by itself.
+    "row.queued": "Wird gesendet, sobald die Verbindung steht",
+    "row.cancel": "Abbrechen",
     "row.replyDeleted": "Die ursprüngliche Nachricht wurde gelöscht.",
     "row.replyAttachment": "Anhang",
     "row.replyLabel": "Antwort auf {name}: {summary}. Zur Nachricht springen",
@@ -132,6 +135,8 @@ export const chat = defineCatalog(
     "send.presignFailed": "Dateifreigabe fehlgeschlagen.",
     "send.uploadFailed": "Dateiübertragung fehlgeschlagen.",
     "send.bindFailed": "Nachricht speichern fehlgeschlagen.",
+    // `names` lists the files, comma separated.
+    "send.filesLost": "Die Anhänge gingen beim Neuladen verloren: {names}.",
     "send.gifGone": "Dieses GIF ist nicht mehr verfügbar.",
     "send.gifRateLimited": "Zu viele GIFs. Warte einen Moment.",
     "send.gifRateLimitedWait": {
@@ -369,6 +374,8 @@ export const chat = defineCatalog(
     "row.resend": "Send again",
     "row.edit": "Edit",
     "row.discard": "Discard",
+    "row.queued": "Will be sent once connected",
+    "row.cancel": "Cancel",
     "row.replyDeleted": "The original message was deleted.",
     "row.replyAttachment": "Attachment",
     "row.replyLabel": "Reply to {name}: {summary}. Jump to message",
@@ -427,6 +434,8 @@ export const chat = defineCatalog(
     "send.presignFailed": "Preparing the upload failed.",
     "send.uploadFailed": "File upload failed.",
     "send.bindFailed": "Saving the message failed.",
+    "send.filesLost":
+      "The attachments were lost when the page reloaded: {names}.",
     "send.gifGone": "This GIF is no longer available.",
     "send.gifRateLimited": "Too many GIFs. Wait a moment.",
     "send.gifRateLimitedWait": {

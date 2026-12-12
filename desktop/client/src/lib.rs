@@ -12,6 +12,7 @@ pub mod http;
 pub mod models;
 pub mod network;
 pub mod oidc;
+mod outbox;
 pub mod presence;
 pub mod store;
 pub mod version;
@@ -30,8 +31,8 @@ pub use http::{ApiError, Download, DownloadError, Http, LimitScope, error_messag
 pub use models::*;
 pub use network::NetworkFault;
 pub use store::{
-    ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, Session, SessionEnd, State,
-    View, VoiceOccupant, VoiceSelf,
+    ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStatus, Session,
+    SessionEnd, State, StoredSend, View, VoiceOccupant, VoiceSelf,
 };
 
 /// Called whenever the state changes, so the interface repaints.
@@ -116,6 +117,8 @@ struct Inner {
     /// still on its way, with the account's epoch.
     locale_meanwhile: Mutex<Option<(u64, String)>>,
     frame_tap: RwLock<Option<FrameTap>>,
+    /// The flush of the sends that wait for the connection.
+    outbox: Mutex<outbox::Outbox>,
 }
 
 impl Drop for Inner {
@@ -179,6 +182,7 @@ impl Client {
                 locale_change: AtomicU64::new(0),
                 locale_meanwhile: Mutex::new(None),
                 frame_tap: RwLock::new(None),
+                outbox: Mutex::new(outbox::Outbox::default()),
             }),
         };
         let weak = Arc::downgrade(&client.inner);

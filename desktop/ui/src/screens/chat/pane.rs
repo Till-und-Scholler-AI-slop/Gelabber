@@ -9,7 +9,7 @@ use std::hash::{Hash, Hasher};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{ChannelMessages, Message, ReadState, State};
+use gelabber_client::{ChannelMessages, Message, ReadState, SendStatus, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
@@ -556,28 +556,30 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let mut all: Vec<(&Message, Option<SendState>, Uploads)> =
         history.messages.iter().map(|m| (m, None, None)).collect();
     for (p, m) in history.pending.iter().zip(pending.iter()) {
-        let state = match &p.failed {
-            Some(_) => {
+        let sending = p.status == SendStatus::Sending;
+        let state = match &p.status {
+            SendStatus::Sending => SendState::Sending {
+                visible: (input.now - p.created_at).num_milliseconds() >= 400,
+            },
+            SendStatus::Queued => SendState::Queued,
+            SendStatus::Failed(_) => {
                 let failure = row::failure_line(p);
                 SendState::Failed {
                     error: failure.text,
-                    uncertain: p.uncertain,
                     retry: failure.retry,
                 }
             }
-            None => SendState::Sending {
-                visible: (input.now - p.created_at).num_milliseconds() >= 400,
+            SendStatus::Uncertain(_) => SendState::Uncertain {
+                error: row::failure_line(p).text,
             },
         };
-        if (input.now - p.created_at).num_milliseconds() < 400 {
+        if sending && (input.now - p.created_at).num_milliseconds() < 400 {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
-        // A failed row hides its files' upload states (`.is-failed`).
-        let uploads = p
-            .failed
-            .is_none()
-            .then(|| (0..p.files.len()).map(|i| p.upload_state(i)).collect());
+        // Only a send on its way shows its files' upload states; a failed
+        // row hides them (`.is-failed`).
+        let uploads = sending.then(|| (0..p.files.len()).map(|i| p.upload_state(i)).collect());
         all.push((m, Some(state), uploads));
     }
     let refs: Vec<&Message> = all.iter().map(|(m, _, _)| *m).collect();

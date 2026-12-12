@@ -35,7 +35,12 @@ import {
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
 import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
-import type { SendAttempt } from "../messages/pending.ts";
+import {
+  resetPendingMessages,
+  saveAttempt,
+  usePendingMessages,
+  type SendAttempt,
+} from "../messages/pending.ts";
 import { resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { AttemptActionsContext } from "./messagePaneContext.ts";
@@ -717,6 +722,7 @@ describe("a message that was not sent (GEL-216)", () => {
     stamp: { userId: "u1", generation: 0 },
     content: "Treffen wir uns um acht?",
     files: [],
+    createdAt: 0,
     status: "failed",
     stage: "bind",
     error: "Die Nachricht ist zu lang.",
@@ -768,5 +774,30 @@ describe("a message that was not sent (GEL-216)", () => {
     await expect
       .element(screen.getByRole("button", { name: "Bearbeiten" }))
       .toBeVisible();
+  });
+
+  // GEL-306: a message that waits for the connection goes by itself; it
+  // can only be cancelled.
+  it("says a queued message goes once connected and cancels it", async () => {
+    const queued: SendAttempt = {
+      ...failed(false),
+      status: "queued",
+      error: undefined,
+    };
+    saveAttempt(queued);
+    try {
+      const screen = await render(failedRow(queued));
+      await expect
+        .element(screen.getByText("Wird gesendet, sobald die Verbindung steht"))
+        .toBeVisible();
+      for (const name of ["Erneut senden", "Bearbeiten", "Verwerfen"])
+        await expect
+          .element(screen.getByRole("button", { name }))
+          .not.toBeInTheDocument();
+      await screen.getByRole("button", { name: "Abbrechen" }).click();
+      expect(usePendingMessages.getState().attempts).toEqual({});
+    } finally {
+      resetPendingMessages();
+    }
   });
 });

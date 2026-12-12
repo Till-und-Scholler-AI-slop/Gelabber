@@ -16,6 +16,7 @@ import {
   onlineManager,
   replaceEqualDeep,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { altTextOf } from "./altText.ts";
@@ -39,9 +40,12 @@ import type { GifPick } from "../gifs/api.ts";
 import { refreshChatWorkflows } from "./readState.ts";
 import {
   sendFailure,
+  sendOutcome,
   uncertainFailure,
   uploadRetryHelps,
 } from "./sendFailure.ts";
+import { serverDedupesSends } from "../serverVersion.ts";
+import { getGateway, type Gateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
 import {
   applyMessageChanges,
@@ -55,12 +59,14 @@ import {
 import {
   addPending,
   attemptNonce,
+  awaitAttempt,
   confirmEcho,
   confirmPending,
   markUpload,
   forgetAttempt,
   removePending,
   saveAttempt,
+  settleAttempt,
   takeEcho,
   type SendAttempt,
   usePendingMessages,
@@ -419,33 +425,10 @@ function requireAttempt(attempt: SendAttempt): void {
     throw new DOMException("Session changed", "AbortError");
 }
 
-/** How long a send made offline waits for the network before it tries
- *  anyway: some platforms report offline wrongly (captive portals, some
- *  VPN or WebKitGTK setups), and a try ends in a visible error instead of
- *  "sendet" forever. */
-export const OFFLINE_SEND_WAIT_MS = 30_000;
-
-/** Resolves once the device is online, or after OFFLINE_SEND_WAIT_MS.
- *  Nothing has left before that, so a send made offline only waits, on
- *  screen, and is never in doubt. */
-function untilOnline(signal: AbortSignal): Promise<void> {
-  if (onlineManager.isOnline() || signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => {
-      off();
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-    const off = onlineManager.subscribe((online) => {
-      if (online) done();
-    });
-    const timer = setTimeout(done, OFFLINE_SEND_WAIT_MS);
-    signal.addEventListener("abort", done);
-  });
-}
-
-/** The attempt owns its file/status even when the mutation observer unmounts. */
+/** The attempt owns its file/status even when the mutation observer
+ *  unmounts. Settles once the message is sent, also when it waited in the
+ *  queue for the connection first (GEL-306), and fails once it ends
+ *  failed, uncertain or cancelled. */
 export async function sendMessageAttempt(
   channelId: string,
   author: MessageAuthor,
@@ -454,7 +437,10 @@ export async function sendMessageAttempt(
   let attempt = input.attemptId
     ? usePendingMessages.getState().attempts[input.attemptId]
     : undefined;
-  if (input.attemptId && (!attempt || attempt.status === "sending"))
+  if (
+    input.attemptId &&
+    (!attempt || attempt.status === "sending" || attempt.status === "queued")
+  )
     throw new Error(translate(chat, "send.running"));
   if (attempt?.status === "uncertain")
     throw new Error(translate(chat, "send.uncertain"));
@@ -472,6 +458,7 @@ export async function sendMessageAttempt(
       uploadedIds: [],
       gif: input.gif,
       reply: input.replyTo ? replyTo(input.replyTo) : undefined,
+      createdAt: Date.now(),
       status: "sending",
       stage: input.files?.length && !input.gif ? "presign" : "bind",
       retry: true,
@@ -482,7 +469,7 @@ export async function sendMessageAttempt(
       channel_id: channelId,
       author,
       content: attempt.content,
-      created_at: now(),
+      created_at: new Date(attempt.createdAt).toISOString(),
       edited_at: null,
       attachments: attempt.files.map((file) => ({
         ...localAttachment(file),
@@ -499,10 +486,31 @@ export async function sendMessageAttempt(
   requireAttempt(attempt);
   if (attempt.channelId !== channelId)
     throw new Error(translate(chat, "send.wrongChannel"));
+  // Offline, or behind sends of this channel still waiting: it waits too,
+  // so nothing overtakes them.
+  const online = onlineManager.isOnline();
+  if (!online || queueAhead(attempt)) {
+    saveAttempt({ ...attempt, status: "queued", error: undefined });
+    if (online) flushOutbox();
+    else flushLater();
+    return awaitAttempt(attempt.id);
+  }
+  try {
+    return await deliver(attempt);
+  } catch (error) {
+    if (statusOf(attempt.id) !== "queued") throw error;
+    flushLater();
+    return awaitAttempt(attempt.id);
+  }
+}
+
+/** One try of an attempt: it ends sent, or saved as queued, failed or
+ *  uncertain with the error thrown. */
+async function deliver(attempt: SendAttempt): Promise<Message> {
+  const channelId = attempt.channelId;
   attempt = { ...attempt, status: "sending", error: undefined };
   saveAttempt(attempt);
   try {
-    await untilOnline(attempt.controller.signal);
     requireAttempt(attempt);
     // One after another: the upload link is the bottleneck, and a retry
     // continues after the files that already arrived.
@@ -576,6 +584,8 @@ export async function sendMessageAttempt(
       if (text && id && isImageType(inferContentType(file)))
         descriptions[id] = text;
     });
+    // A repeat carries the same nonce: a v0.18 server answers it with the
+    // message it saved the first time.
     const message = await remote.createMessage(
       channelId,
       attempt.content,
@@ -610,51 +620,186 @@ export async function sendMessageAttempt(
       throw error;
     }
     if (stampHolds(attempt.stamp)) {
-      // No idempotency key exists yet. A missing bind response cannot safely
-      // authorize another POST; retain the draft and require history inspection.
-      // The API's own answer about the GIF service comes before it saves
-      // anything (`resolve_gif`), so it leaves no doubt.
-      const unsaved =
-        error instanceof ApiError &&
-        (error.code === "upstream_unavailable" ||
-          error.code === "upstream_quota");
-      const uncertain =
-        attempt.stage === "bind" &&
-        !unsaved &&
-        (!(error instanceof ApiError) ||
-          error.code === "network" ||
-          error.status === 0 ||
-          error.status === 408 ||
-          error.status >= 500);
+      const status = sendOutcome(error, attempt.stage, serverDedupesSends());
       // The bind may have gone through: these ids may be taken already, so
       // a retry or a draft taken back uploads the files again.
-      if (uncertain) for (const file of attempt.files) arrived.delete(file);
+      if (status === "uncertain")
+        for (const file of attempt.files) arrived.delete(file);
       const rejected = rejectedUploads(error, attempt.files);
       if (rejected)
         for (const file of rejectedFiles(error, attempt.files))
           arrived.delete(file);
-      const failure = uncertain
-        ? { text: uncertainFailure(error, attempt.stage), retry: false }
-        : rejected
-          ? // A rejection naming its files says why itself.
-            {
-              text: sendFailure(null, attempt.stage, false).text,
-              retry: uploadRetryHelps(error),
-            }
-          : sendFailure(error, attempt.stage, attempt.gif !== undefined);
+      const failure =
+        status === "queued"
+          ? // The row says it waits for the connection.
+            { text: undefined, retry: false }
+          : status === "uncertain"
+            ? { text: uncertainFailure(error, attempt.stage), retry: false }
+            : rejected
+              ? // A rejection naming its files says why itself.
+                {
+                  text: sendFailure(null, attempt.stage, false).text,
+                  retry: uploadRetryHelps(error),
+                }
+              : sendFailure(error, attempt.stage, attempt.gif !== undefined);
       saveAttempt({
         ...attempt,
         // Uploads the server turned down (expired, gone, wrong size or
         // content) go up again on a retry; the others bind as they are.
         uploadedIds: rejected ? [] : attempt.uploadedIds,
-        status: uncertain ? "uncertain" : "failed",
-        error: [failure.text, ...(rejected ?? [])].join(" "),
+        status,
+        error:
+          failure.text === undefined
+            ? undefined
+            : [failure.text, ...(rejected ?? [])].join(" "),
         retry: failure.retry,
       });
       // No toast: the row itself says it was not sent and offers the retry.
     }
     throw error;
   }
+}
+
+function statusOf(id: string): SendAttempt["status"] | undefined {
+  return usePendingMessages.getState().attempts[id]?.status;
+}
+
+/** Waits between tries while sends wait for the connection: also where
+ *  only the socket is blocked, or the device says offline wrongly (captive
+ *  portals, some VPN or WebKitGTK setups). */
+export const FLUSH_RETRY_MS = { first: 2_000, max: 60_000 } as const;
+
+/** The queue's runner. Each account generation gets its own, so a run or
+ *  a timer of the previous account never sends for, or blocks, the next. */
+type Runner = {
+  generation: number;
+  running: boolean;
+  /** A trigger came during the run: once it ends, it runs again. */
+  again: boolean;
+  /** The attempt the run is sending. */
+  current: string | null;
+  delay: number;
+  timer: ReturnType<typeof setTimeout> | undefined;
+};
+let runner: Runner | null = null;
+
+function currentRunner(): Runner {
+  const generation = scopeGeneration();
+  if (runner?.generation !== generation) {
+    clearTimeout(runner?.timer);
+    runner = {
+      generation,
+      running: false,
+      again: false,
+      current: null,
+      delay: FLUSH_RETRY_MS.first,
+      timer: undefined,
+    };
+  }
+  return runner;
+}
+
+/** The oldest queued send of the account, if any. */
+function nextQueued(): SendAttempt | undefined {
+  let next: SendAttempt | undefined;
+  for (const attempt of Object.values(usePendingMessages.getState().attempts))
+    if (
+      attempt.status === "queued" &&
+      stampHolds(attempt.stamp) &&
+      (!next || attempt.createdAt < next.createdAt)
+    )
+      next = attempt;
+  return next;
+}
+
+/** Whether an earlier send of the channel waits for, or is being sent by,
+ *  the queue. */
+function queueAhead(attempt: SendAttempt): boolean {
+  const attempts = usePendingMessages.getState().attempts;
+  const flushing = attempts[currentRunner().current ?? ""];
+  if (flushing?.channelId === attempt.channelId) return true;
+  return Object.values(attempts).some(
+    (other) =>
+      other.id !== attempt.id &&
+      other.channelId === attempt.channelId &&
+      other.status === "queued" &&
+      other.createdAt <= attempt.createdAt,
+  );
+}
+
+/**
+ * Sends the queued messages now, one at a time, oldest first. One the
+ * connection keeps from going stops the run, and the next try comes after
+ * a wait that doubles up to a minute; one the server refuses stays failed
+ * and the run goes on.
+ */
+export function flushOutbox(): void {
+  const run = currentRunner();
+  clearTimeout(run.timer);
+  run.timer = undefined;
+  if (run.running) {
+    run.again = true;
+    return;
+  }
+  run.running = true;
+  void drain(run).finally(() => {
+    run.running = false;
+    run.current = null;
+    if (scopeGeneration() === run.generation && nextQueued()) flushLater();
+  });
+}
+
+/** The next try, after the current wait, unless one is due already. */
+function flushLater(): void {
+  const run = currentRunner();
+  if (run.running || run.timer !== undefined) return;
+  const delay = run.delay;
+  run.delay = Math.min(delay * 2, FLUSH_RETRY_MS.max);
+  run.timer = setTimeout(() => {
+    run.timer = undefined;
+    if (scopeGeneration() === run.generation) flushOutbox();
+  }, delay);
+}
+
+async function drain(run: Runner): Promise<void> {
+  const live = () => scopeGeneration() === run.generation;
+  do {
+    run.again = false;
+    for (let next = nextQueued(); next && live(); next = nextQueued()) {
+      run.current = next.id;
+      try {
+        settleAttempt(next.id, { message: await deliver(next) });
+        run.delay = FLUSH_RETRY_MS.first;
+      } catch (error) {
+        if (statusOf(next.id) === "queued") break;
+        settleAttempt(next.id, { error });
+      }
+    }
+    run.current = null;
+  } while (run.again && live());
+  if (!nextQueued()) run.delay = FLUSH_RETRY_MS.first;
+}
+
+/** What starts a run of the queue: the gateway connecting, and the device
+ *  going online. Returns the unsubscribe. */
+export function watchOutbox(gateway: Pick<Gateway, "onStatus">): () => void {
+  const offStatus = gateway.onStatus((status) => {
+    if (status === "open") flushOutbox();
+  });
+  const offOnline = onlineManager.subscribe((online) => {
+    if (online) flushOutbox();
+  });
+  // Sends that came back with the account go now.
+  flushOutbox();
+  return () => {
+    offStatus();
+    offOnline();
+  };
+}
+
+/** Mounted once per signed-in account (AppShell). */
+export function useOutbox(userId: string | null): void {
+  useEffect(() => (userId ? watchOutbox(getGateway()) : undefined), [userId]);
 }
 
 /** Uploads that arrived, by file. A retry, or a draft taken back from a
@@ -749,7 +894,7 @@ export function sendMessageOptions(
       sendMessageAttempt(channelId, author, input),
     retry: false,
     // Paused offline, the attempt would not even show its row; it waits
-    // for the network itself instead.
+    // in the queue instead.
     networkMode: "always" as const,
   };
 }
