@@ -324,6 +324,24 @@ impl<'w> tracing_subscriber::fmt::MakeWriter<'w> for LogBuffer {
 }
 
 impl LogBuffer {
+    /// Captures what this thread logs until the guard drops. The subscriber
+    /// is this thread's only, so the tests that run beside it in the
+    /// process log nowhere.
+    fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        // While at most one subscriber is alive, tracing-core 0.1 asks the
+        // thread that first reaches a log statement whether it is enabled,
+        // and remembers the answer for every thread: a test on another
+        // thread, which has no subscriber, disables it for this one too. A
+        // second subscriber that lives as long as the process makes it ask
+        // every subscriber instead.
+        static OTHER: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+        OTHER.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+        tracing::subscriber::set_default(gelabber_api::telemetry::subscriber(
+            tracing_subscriber::EnvFilter::new("info"),
+            self.clone(),
+        ))
+    }
+
     /// The JSON lines that mention `id` anywhere.
     fn lines_with(&self, id: &str) -> Vec<Value> {
         let bytes = self.0.lock().unwrap().clone();
@@ -336,14 +354,25 @@ impl LogBuffer {
     }
 }
 
+/// A line is captured even when a test on another thread, which logs
+/// nowhere, reached the same log statement first.
+#[test]
+fn a_line_is_captured_after_another_thread_reached_its_statement() {
+    fn say(id: &str) {
+        tracing::info!(id, "said");
+    }
+    let log = LogBuffer::default();
+    let _logging = log.capture();
+    std::thread::spawn(|| say("elsewhere")).join().unwrap();
+    say("here");
+    assert_eq!(log.lines_with("here").len(), 1);
+}
+
 /// The access line of a request holds the id its response names.
 #[tokio::test]
 async fn the_access_line_names_the_request_id() {
     let log = LogBuffer::default();
-    let _logging = tracing::subscriber::set_default(gelabber_api::telemetry::subscriber(
-        tracing_subscriber::EnvFilter::new("info"),
-        log.clone(),
-    ));
+    let _logging = log.capture();
     let (unreachable, _bound) = closed_port().await;
     let mut state = AppState::from_config(&config(unreachable, unreachable, 500)).unwrap();
     state.workers = Workers::none();
@@ -371,10 +400,7 @@ async fn the_access_line_names_the_request_id() {
 #[tokio::test]
 async fn a_server_fault_names_its_request_in_body_header_and_log() {
     let log = LogBuffer::default();
-    let _logging = tracing::subscriber::set_default(gelabber_api::telemetry::subscriber(
-        tracing_subscriber::EnvFilter::new("info"),
-        log.clone(),
-    ));
+    let _logging = log.capture();
     // No database: looking up the session cookie fails.
     let (unreachable, _bound) = closed_port().await;
     let mut state = AppState::from_config(&config(unreachable, unreachable, 300)).unwrap();
