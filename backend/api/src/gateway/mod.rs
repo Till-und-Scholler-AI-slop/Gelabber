@@ -27,8 +27,8 @@ pub mod protocol;
 mod signal;
 
 use axum::Router;
+use axum::extract::State;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{RawQuery, State};
 use axum::http::HeaderMap;
 use axum::http::header::{HOST, ORIGIN};
 use axum::response::{IntoResponse, Response};
@@ -54,15 +54,15 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/ws", get(upgrade))
 }
 
-/// `GET /ws`. With `limit` among its `caps` an upgrade
-/// over [`MAX_SOCKETS_PER_ACCOUNT`] is accepted and closed at once with
-/// [`conn::TOO_MANY_CONNECTIONS`] (GEL-541): a browser cannot read the status
-/// of a refused upgrade.
+/// `GET /ws`. An upgrade over [`MAX_SOCKETS_PER_ACCOUNT`] is accepted and
+/// closed at once with [`conn::TOO_MANY_CONNECTIONS`] (GEL-541): a browser
+/// cannot read the status of a refused upgrade. Clients still send
+/// `caps=limit` for v0.17 servers, which close only such a socket; the query
+/// is not read.
 async fn upgrade(
     State(state): State<AppState>,
     session: CurrentSession,
     headers: HeaderMap,
-    RawQuery(query): RawQuery,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     if !origin_allowed(&headers, state.cookie_secure) {
@@ -91,13 +91,6 @@ async fn upgrade(
         )
             .into_response());
     }
-    let caps: Vec<&str> = query
-        .as_deref()
-        .into_iter()
-        .flat_map(|query| query.split('&'))
-        .filter_map(|pair| pair.strip_prefix("caps="))
-        .flat_map(|caps| caps.split(','))
-        .collect();
     let ws = ws
         .max_message_size(conn::MAX_CLIENT_BYTES)
         .max_frame_size(conn::MAX_CLIENT_BYTES);
@@ -106,13 +99,7 @@ async fn upgrade(
         .reserve_socket(session.user.id, MAX_SOCKETS_PER_ACCOUNT)
     else {
         tracing::warn!(user_id = %session.user.id, "refused WebSocket upgrade: socket limit");
-        if caps.contains(&"limit") {
-            return Ok(ws.on_upgrade(conn::refuse_over_limit));
-        }
-        // remove in v0.18: a client before v0.17 does not send `limit`; it
-        // would read the accepted upgrade as a restored connection on every
-        // retry.
-        return Err(ApiError::RateLimited { retry_after: 5 });
+        return Ok(ws.on_upgrade(conn::refuse_over_limit));
     };
     Ok(ws.on_upgrade(move |socket| async move {
         conn::run(socket, state, session).await;
