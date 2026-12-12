@@ -1,0 +1,7 @@
+[
+  {
+    "version": "0.17.0",
+    "de": "Fehlermeldungen sagen in klaren Worten, was schiefging, und Limits nennen ihren Grund. Klappt ein Anruf nicht, sagt Gelabber, ob der Sprachserver nicht antwortet oder das Netz den Weg sperrt, und was du versuchen kannst. Leere Listen zeigen den nächsten Schritt, und jeder Begriff heißt in der Web-App und in der Desktop-App gleich.",
+    "en": "Error messages say in plain words what went wrong, and limits name their reason. When a call cannot connect, Gelabber says whether the voice server does not answer or the network blocks the way, and what to try. Empty lists show the next step, and each term has the same name in the web app and the desktop app."
+  }
+]
