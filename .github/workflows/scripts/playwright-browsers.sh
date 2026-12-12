@@ -16,7 +16,7 @@ if [ "$status" -ne 0 ] && ! grep -q '^Missing system dependencies' <<<"$listing"
   printf '%s\n' "$listing" >&2
   exit "$status"
 fi
-mapfile -t deps < <(printf '%s\n' "$listing" | sed -n 's/^  \([^ ]\+\)$/\1/p')
+mapfile -t deps < <(printf '%s\n' "$listing" | sed -En 's/^  ([^ ]+)$/\1/p')
 echo "System packages for $*: ${deps[*]:-none}"
 if [ "${#deps[@]}" -gt 0 ]; then
   "$root/.github/workflows/scripts/apt-install.sh" "${deps[@]}"
