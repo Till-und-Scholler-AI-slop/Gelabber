@@ -34,7 +34,7 @@ AREAS = {
                 # The workflows that build, store and release the desktop app,
                 # and the scripts they install with.
                 CI, '.github/workflows/desktop-native.yml', '.github/workflows/desktop-arch-repo.yml',
-                '.github/workflows/desktop-release.yml',
+                '.github/workflows/desktop-release.yml', '.github/workflows/desktop-caches.yml',
                 '.github/workflows/libwebrtc-store.yml', '.github/workflows/scripts/apt-install.sh',
                 '.github/workflows/scripts/rust-toolchain.sh', '.github/workflows/scripts/install-nextest.sh'),
     # What the media core's own tests read (desktop-native.yml): the core, its
