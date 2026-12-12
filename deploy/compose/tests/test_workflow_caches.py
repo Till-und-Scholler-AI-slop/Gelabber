@@ -186,7 +186,7 @@ class ReleaseCaches(unittest.TestCase):
 
 
 class NpmCache(unittest.TestCase):
-    """One npm cache, which the web job saves on pushes; every other job
+    """One npm cache, which web-lint-build saves on pushes; every other job
     only restores it. setup-node's own cache saved a copy for every branch
     and pull request it ran for, which caches.py then had to find (GEL-578)."""
 
@@ -195,19 +195,19 @@ class NpmCache(unittest.TestCase):
                  for job_id, step in workflow_data.steps(workflow_data.load(name))
                  if step.get('uses', '').startswith('actions/setup-node@')
                  and {'cache', 'cache-dependency-path'} & set(step.get('with') or {})]
-        self.assertEqual(found, [], 'Restore ~/.npm with actions/cache/restore and the key ci.yml\'s web job saves.')
+        self.assertEqual(found, [], 'Restore ~/.npm with actions/cache/restore and the key ci.yml\'s web-lint-build saves.')
 
     def test_only_pushes_save_it(self):
         saves = [(name, job_id, step) for name in workflow_data.names()
                  for job_id, step in workflow_data.steps(workflow_data.load(name))
                  if re.match(r'actions/cache(?:/save)?@', step.get('uses', ''))
                  and str((step.get('with') or {}).get('path', '')).strip() == '~/.npm']
-        self.assertEqual([(name, job_id) for name, job_id, _ in saves], [('ci.yml', 'web')])
+        self.assertEqual([(name, job_id) for name, job_id, _ in saves], [('ci.yml', 'web-lint-build')])
         self.assertIn("github.event_name == 'push'", saves[0][2]['if'])
 
     def test_the_extended_e2e_jobs_restore_the_web_jobs_key(self):
         web = next(step for job_id, step in workflow_data.steps(workflow_data.load('ci.yml'))
-                   if job_id == 'web' and step.get('id') == 'npm-cache')
+                   if job_id == 'web-lint-build' and step.get('id') == 'npm-cache')
         for job in ('faults', 'desktop-live'):
             with self.subTest(job=job):
                 steps = workflow_data.load('e2e-extended.yml')['jobs'][job]['steps']

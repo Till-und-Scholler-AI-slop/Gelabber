@@ -1,6 +1,6 @@
 """Which Actions caches are superseded, and their deletion (cache-cleanup.yml).
 
-The repository's caches share a 10 GB quota. rust-cache, the web job's npm
+The repository's caches share a 10 GB quota. rust-cache, web-lint-build's npm
 cache, the libwebrtc jobs and the Windows core (desktop-native.yml) save a
 new entry whenever their key changes and never delete the old one; GitHub
 then evicts by least recent use, whatever that hits.

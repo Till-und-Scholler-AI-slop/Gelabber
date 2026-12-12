@@ -364,7 +364,7 @@ class Images(unittest.TestCase):
         self.assertEqual(changes.images(['backend/build/run-native-ci.sh']), set())
 
     def test_tests_and_scripts_no_build_reads_build_nothing(self):
-        # GEL-578: the web job type-checks and builds the client for them.
+        # GEL-578: web-lint-build type-checks and builds the client for them.
         for path in ('backend/api/tests/integration.rs', 'backend/media/tests/health.rs',
                      'web/src/account/uploadQuota.test.tsx', 'web/src/components/AppShell.browser.test.tsx',
                      'web/src/voice/inputGate.test.mjs', 'web/scripts/e2e/run.mjs',
@@ -385,7 +385,8 @@ class Images(unittest.TestCase):
     def test_web_build_runs_the_prerender_and_type_checks_only_src(self):
         """What NOT_BUILT leaves out of the web image: `npm run build` runs
         tsc over web/tsconfig.json's include, Vite and one script."""
-        build = json.loads((ROOT / 'web/package.json').read_text())['scripts']['build']
+        scripts = json.loads((ROOT / 'web/package.json').read_text())['scripts']
+        build = re.sub(r'npm run (\S+)', lambda run: scripts[run.group(1)], scripts['build'])
         self.assertEqual(re.findall(r'node (scripts/\S+)', build), ['scripts/public-pages/prerender.mjs'])
         include = json.loads((ROOT / 'web/tsconfig.json').read_text())['include']
         self.assertFalse([path for path in include if path.startswith('scripts')])

@@ -18,7 +18,7 @@ AREAS = {
     'backend': ('backend/', 'rust-toolchain.toml', '.dockerignore', CI,
                 '.github/workflows/scripts/previous_release.sh', '.github/workflows/scripts/upgrade-from.sh'),
     # The emoji data is generated into the backend, the web client and the
-    # desktop app, and checked in the web job; landingImage.test.mjs reads the
+    # desktop app, and checked in web-lint-build; landingImage.test.mjs reads the
     # drawn preview the landing page must not show.
     'web': ('web/', 'backend/shared/data/', 'desktop/ui/assets/emoji/',
             'docs/design/v0.10/landing-preview-en.png', CI),
@@ -71,12 +71,12 @@ MINIO_BUILD = {'minio': ('deploy/compose/minio/', '.github/workflows/minio-image
                'mc': ('deploy/compose/mc/', '.github/workflows/minio-images.yml')}
 # Read by no check: a change here alone starts nothing.
 NO_AREA = ('.github/ISSUE_TEMPLATE/', '.github/release-notes/')
-# The web client's unit tests: only vitest and tsc read them, in the web job.
+# The web client's unit tests: only vitest and tsc read them, in web-test and web-lint-build.
 WEB_UNIT_TESTS = re.compile(r'web/src/.+\.test\.[^/]+')
 # In an image's build context, but no image is built from them: the crates'
 # integration tests (cargo only wants a declared test target to exist, which
 # the Rust jobs check too), the web client's unit tests (the image's `npm run
-# build` type-checks them, as the web job's build does) and the web scripts
+# build` type-checks them, as web-lint-build does) and the web scripts
 # other than the public pages' prerender, which `npm run build` runs.
 NOT_BUILT = (re.compile(r'backend/[^/]+/tests/.+'), WEB_UNIT_TESTS,
              re.compile(r'web/scripts/(?!public-pages/).+'))
