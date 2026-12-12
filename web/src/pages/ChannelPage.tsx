@@ -21,6 +21,7 @@ import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { peekMessageJump } from "../messages/messageJump.ts";
+import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
@@ -38,6 +39,9 @@ export function ChannelPage() {
   const userId = useUserId();
   const remember = useLastChannel((s) => s.remember);
   const channel = server?.channels.find((c) => c.id === channelId);
+  usePlaceTitle(
+    server && channel ? channelPlace(channel.name, server.name) : null,
+  );
 
   useEffect(() => {
     if (channel && userId) remember(userId, serverId, channel.id);

@@ -1,6 +1,8 @@
 // Unread state outside the page: the tab title, the favicon and the
 // installed app's badge (issues #239, #240, #246). One summary drives all.
+// The title also names the place the user is in (GEL-315).
 import { useEffect } from "react";
+import { create } from "zustand";
 
 import { useMediaSettings } from "../voice/settings.ts";
 import { outsideBadgeOf, sumBadges } from "./notifyLevel.ts";
@@ -32,17 +34,32 @@ export function unreadMark(
   };
 }
 
-// What this module puts in front of a title: "(3) " or "• ".
-const TITLE_MARK = /^(?:\(\d+\+?\)|•) /;
-
 /** `(3) Gelabber`, `(99+) Gelabber` from 100 on, `• Gelabber` for unread
- * messages without a number, the plain title otherwise. A title some page
- * set in between keeps its text. */
-export function titleWith(title: string, mark: UnreadMark): string {
-  const base = title.replace(TITLE_MARK, "");
+ * messages without a number, the plain title otherwise. A `place` goes
+ * before the app's name: `(3) #allgemein · Server – Gelabber`. */
+export function titleWith(place: string | null, mark: UnreadMark): string {
+  const base = place ? `${place} – Gelabber` : "Gelabber";
   if (mark.count > 0)
     return `(${mark.count > 99 ? "99+" : mark.count}) ${base}`;
   return mark.any ? `• ${base}` : base;
+}
+
+/** The place the shown page names, `null` on pages that name none. */
+const usePlace = create<{ place: string | null }>(() => ({ place: null }));
+
+/** Names the shown page in the title while it is mounted: a channel as
+ * `#Kanal · Server`, a DM as its person, settings as "Einstellungen". The
+ * text follows renames because the page renders with the new name. */
+export function usePlaceTitle(place: string | null): void {
+  useEffect(() => {
+    usePlace.setState({ place });
+    return () => usePlace.setState({ place: null });
+  }, [place]);
+}
+
+/** `#Kanal · Server`, the place of a server's channel. */
+export function channelPlace(channel: string, server: string): string {
+  return `#${channel} · ${server}`;
 }
 
 type BadgeNavigator = {
@@ -125,8 +142,7 @@ function showIconDot(on: boolean): void {
   });
 }
 
-function apply(mark: UnreadMark): void {
-  document.title = titleWith(document.title, mark);
+function showMark(mark: UnreadMark): void {
   showIconDot(mark.any);
   setAppBadge(mark.count);
 }
@@ -137,9 +153,19 @@ export function useUnreadIndicators(): void {
   const now = useMuteClock();
   const { data } = useReadState();
   const dot = useMediaSettings((settings) => settings.unreadDot);
+  const place = usePlace((state) => state.place);
   const { count, any } = unreadMark(data ?? [], reading, now, dot);
   useEffect(() => {
-    apply({ count, any });
+    document.title = titleWith(place, { count, any });
+  }, [place, count, any]);
+  useEffect(() => {
+    showMark({ count, any });
   }, [count, any]);
-  useEffect(() => () => apply({ count: 0, any: false }), []);
+  useEffect(
+    () => () => {
+      document.title = titleWith(null, { count: 0, any: false });
+      showMark({ count: 0, any: false });
+    },
+    [],
+  );
 }
