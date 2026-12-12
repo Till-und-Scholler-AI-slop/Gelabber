@@ -20,6 +20,7 @@ import type { Member } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 import { notify } from "../components/toasts.ts";
+import { usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { ClosedBar } from "../blocks/ClosedBar.tsx";
 import { RequestBar } from "../friends/RequestsPage.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
@@ -85,6 +86,7 @@ function DmChat({ dm }: { dm: DirectMessage }) {
   );
   const [profileOpen, setProfileOpen] = useState(false);
   const me = useSession((s) => s.user);
+  usePlaceTitle(dm.peer.name);
   const mentionable = useMemo(
     () => [
       { id: dm.peer.id, name: dm.peer.name },

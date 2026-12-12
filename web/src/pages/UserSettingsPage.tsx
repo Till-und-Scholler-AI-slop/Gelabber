@@ -22,6 +22,7 @@ import { UserPanel } from "../components/UserPanel.tsx";
 import { useFeedbackStatus } from "../feedback/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
+import { usePlaceTitle } from "../messages/unreadIndicators.ts";
 import {
   DEFAULT_SETTINGS_AREA,
   isSettingsArea,
@@ -105,6 +106,7 @@ export function SettingsSidebar() {
 export function SettingsListPage() {
   const listFirst = useMediaQuery(SETTINGS_LIST_QUERY);
   const t = useT(settings);
+  usePlaceTitle(t("title"));
   if (!listFirst)
     return (
       <Navigate
@@ -152,6 +154,7 @@ export function UserSettingsPage() {
   const current = isSettingsArea(area) ? area : DEFAULT_SETTINGS_AREA;
   const info = settingsArea(current);
   const t = useT(settings);
+  usePlaceTitle(t("title"));
   const listFirst = useMediaQuery(SETTINGS_LIST_QUERY);
   const heading = useRef<HTMLHeadingElement>(null);
   const scroller = useRef<HTMLDivElement>(null);

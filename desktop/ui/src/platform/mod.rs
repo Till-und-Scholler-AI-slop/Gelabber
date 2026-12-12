@@ -464,12 +464,13 @@ impl Platform {
             keeper.tick(client);
         }
         let dot = prefs::get(ctx).unread_dot;
-        let (me, unread) = client.with_state(|s| {
+        let (me, unread, place) = client.with_state(|s| {
             let reading = s.view.channel.filter(|_| in_front);
             let now = client.http().server_now();
             (
                 s.me().map(|u| u.id),
                 tray::Unread::of(s.outside_badge(reading, now), dot),
+                title::place(route, s),
             )
         });
         // Signed out: nothing unread (useUnreadIndicators unmounts).
@@ -479,7 +480,7 @@ impl Platform {
             tray::Unread::default()
         };
         let host = title::instance_host(client.http().base());
-        let window = title::window_title(route, host.as_deref(), unread);
+        let window = title::window_title(route, host.as_deref(), place.as_deref(), unread);
         self.show_unread(ctx, unread, window);
         self.remember(ctx, me);
     }
@@ -783,9 +784,10 @@ mod tests {
             out.textures_delta.clear();
             platform.title.clone()
         };
-        assert_eq!(title(true), "• Gelabber");
-        assert_eq!(title(false), "Gelabber");
-        assert_eq!(title(true), "• Gelabber");
+        // On /settings the title names the place behind the mark (GEL-315).
+        assert_eq!(title(true), "• Einstellungen – Gelabber");
+        assert_eq!(title(false), "Einstellungen – Gelabber");
+        assert_eq!(title(true), "• Einstellungen – Gelabber");
     }
 
     /// GEL-510: each pass tells the client which voice channel on the page

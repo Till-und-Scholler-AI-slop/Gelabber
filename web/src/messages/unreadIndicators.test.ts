@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { setAppBadge, titleWith, unreadMark } from "./unreadIndicators.ts";
+import {
+  channelPlace,
+  setAppBadge,
+  titleWith,
+  unreadMark,
+} from "./unreadIndicators.ts";
 
 describe("unread indicators", () => {
   it("counts mentions and direct messages, dots the rest", () => {
@@ -88,7 +93,7 @@ describe("unread indicators", () => {
     const plain = row("quiet", "s", 3);
     const off = unreadMark([plain], null, 0, false);
     expect(off).toEqual({ count: 0, any: false });
-    expect(titleWith("Gelabber", off)).toBe("Gelabber");
+    expect(titleWith(null, off)).toBe("Gelabber");
     expect(
       unreadMark(
         [plain, row("general", "s", 5, 1), row("dm", null, 2)],
@@ -102,19 +107,30 @@ describe("unread indicators", () => {
 
   it("formats the tab title", () => {
     const mark = (count: number) => ({ count, any: count > 0 });
-    expect(titleWith("Gelabber", mark(0))).toBe("Gelabber");
-    expect(titleWith("Gelabber", mark(1))).toBe("(1) Gelabber");
-    expect(titleWith("Gelabber", mark(99))).toBe("(99) Gelabber");
-    expect(titleWith("Gelabber", mark(100))).toBe("(99+) Gelabber");
-    expect(titleWith("Gelabber", mark(250))).toBe("(99+) Gelabber");
-    // Its own mark is replaced, never stacked, and taken off at 0.
-    expect(titleWith("(3) Gelabber", mark(4))).toBe("(4) Gelabber");
-    expect(titleWith("(99+) Gelabber", mark(0))).toBe("Gelabber");
-    expect(titleWith("• Gelabber", { count: 0, any: true })).toBe("• Gelabber");
-    expect(titleWith("• Gelabber", mark(2))).toBe("(2) Gelabber");
-    // A title a page set keeps its text.
-    expect(titleWith("Einstellungen · Gelabber", mark(2))).toBe(
-      "(2) Einstellungen · Gelabber",
+    expect(titleWith(null, mark(0))).toBe("Gelabber");
+    expect(titleWith(null, mark(1))).toBe("(1) Gelabber");
+    expect(titleWith(null, mark(99))).toBe("(99) Gelabber");
+    expect(titleWith(null, mark(100))).toBe("(99+) Gelabber");
+    expect(titleWith(null, mark(250))).toBe("(99+) Gelabber");
+    expect(titleWith(null, { count: 0, any: true })).toBe("• Gelabber");
+  });
+
+  // GEL-315: the tab names the place, the unread mark stays in front.
+  it("names the place before the app, behind the unread mark", () => {
+    const place = channelPlace("allgemein", "Lerngruppe");
+    expect(place).toBe("#allgemein · Lerngruppe");
+    expect(titleWith(place, { count: 0, any: false })).toBe(
+      "#allgemein · Lerngruppe – Gelabber",
+    );
+    expect(titleWith(place, { count: 3, any: true })).toBe(
+      "(3) #allgemein · Lerngruppe – Gelabber",
+    );
+    expect(titleWith("Anna", { count: 0, any: true })).toBe(
+      "• Anna – Gelabber",
+    );
+    // Read again: the mark goes, the place stays.
+    expect(titleWith("Einstellungen", { count: 0, any: false })).toBe(
+      "Einstellungen – Gelabber",
     );
   });
 
