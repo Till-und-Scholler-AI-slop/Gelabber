@@ -885,13 +885,10 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        // `vc`: this client shows the chats of voice channels (GEL-211), so
-        // their events and typing come here too. A v0.16 server sends them
-        // only to an app that asks; from v0.17 on every app gets them.
-        // remove in v0.18. `limit`: over the
-        // account's socket limit, close with TOO_MANY_CONNECTIONS rather
-        // than answer 429 (GEL-541).
-        .ws_url("/ws?caps=vc,limit")
+        // `limit`: over the account's socket limit, a v0.17 server closes
+        // with TOO_MANY_CONNECTIONS rather than answer 429 (GEL-541); from
+        // v0.18 every socket gets the close. remove in v0.19.
+        .ws_url("/ws?caps=limit")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();
@@ -1536,7 +1533,7 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        assert!(uri.ends_with("/ws?caps=vc,limit"), "{uri}");
+        assert!(uri.ends_with("/ws?caps=limit"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.
         assert!(upgrades.recv_timeout(Duration::from_millis(500)).is_err());

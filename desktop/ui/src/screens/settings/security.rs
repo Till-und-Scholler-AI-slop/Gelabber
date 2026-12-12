@@ -575,12 +575,6 @@ fn upload_quota(ui: &mut Ui, app: &mut AppCtx) {
     let (quota, op) = app
         .client
         .with_state(|st| (st.upload_quota.clone(), st.op("upload_quota").cloned()));
-    // A v0.16 server has no `/api/me/upload-quota` and answers 404 (an empty
-    // body, so the status, not the code): no section rather than a read
-    // that always fails. Remove in v0.18.
-    if quota.is_none() && matches!(&op, Some(OpState::Failed(e)) if e.status() == Some(404)) {
-        return;
-    }
     section_heading(
         ui,
         settings_texts::upload_quota_title(),
@@ -1298,8 +1292,7 @@ mod drawn {
 
     use crate::Launcher;
     use crate::app::testkit::{
-        FakeApi, HOME, Reply, eventually, launcher, wait_for, wait_for_label, wait_until_idle,
-        workspace,
+        FakeApi, HOME, Reply, launcher, wait_for, wait_for_label, workspace,
     };
 
     const OTHER: &str = "00000000-0000-4000-8000-0000000000d2";
@@ -1569,28 +1562,6 @@ mod drawn {
         let y = |label: &str| h.get_by_label(label).rect().top();
         assert!(y("Angemeldete Geräte") < y("Uploads"));
         assert!(y("Uploads") < y("Kontodaten"));
-    }
-
-    /// A v0.16 server has no upload quota and answers its read with 404: the
-    /// page leaves "Uploads" out instead of a read that always fails
-    /// (GEL-227; remove in v0.18).
-    #[test]
-    fn a_server_without_the_quota_leaves_uploads_out() {
-        let _config = crate::platform::paths::testing::TempConfig::new("security-quota-404");
-        let api = FakeApi::start(true, |method, path, _| match (method, path) {
-            ("GET", "/me/upload-quota") => Some(Reply::status(404, Value::Null)),
-            _ => page(method, path),
-        });
-        let mut h = launcher(&api, "/settings/security");
-        wait_for_label(&mut h, "Kontodaten");
-        eventually("the quota read", || api.saw("GET /me/upload-quota"));
-        wait_until_idle(&mut h);
-        assert!(h.query_by_label("Uploads").is_none());
-        assert!(
-            h.query_by_label("Die heutigen Uploads konnten nicht geladen werden.")
-                .is_none()
-        );
-        assert!(h.query_by_label("Kontodaten").is_some());
     }
 
     /// A wrong password stays in the dialog; a failure of the request says

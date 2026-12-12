@@ -528,9 +528,7 @@ fn the_overview_counts_an_unread_voice_chat_and_opens_it() {
     wait_for(&mut harness, "the voice chat's card", |h| card(h).is_some());
     wait_for_label(&mut harness, "Wer kommt heute?");
     wait_for_label(&mut harness, "Antworten in Wohnzimmer");
-    assert!(api.asked(&format!(
-        "GET /api/servers/{HOME}/attachments?limit=12&voice=1"
-    )));
+    assert!(api.asked(&format!("GET /api/servers/{HOME}/attachments?limit=12")));
     wait_until_idle(&mut harness);
     click_node(&mut harness, "the voice chat's card", card);
     wait_for(&mut harness, "the chat", chat_open);
@@ -967,19 +965,4 @@ fn a_notifications_path_opens_the_chat() {
     wait_for(&mut harness, "the chat", chat_open);
     wait_for_label(&mut harness, "Wer kommt heute?");
     assert!(layout::sidebars(&harness.ctx).chat_open);
-}
-
-/// For v0.16 servers, remove in v0.18.
-#[test]
-fn the_app_tells_the_server_that_it_shows_voice_chats() {
-    let _config = TempConfig::new("voice-chat-asks");
-    let api = api(&unread(json!([chat_row(0, 0)])));
-    let harness = open(&api);
-    // A v0.16 server gives a desktop app the chats of voice channels only
-    // when it asks for them (its backend's `client_version::knows_voice_chat`):
-    // their unread rows with `voice=1`, their events with the gateway
-    // capability `vc`, which it splits out of the list next to `limit`.
-    assert!(api.asked("GET /api/messages/unread?voice=1"));
-    assert!(api.asked("GET /ws?caps=vc,limit"));
-    drop(harness);
 }
