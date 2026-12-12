@@ -36,6 +36,8 @@ pub enum Action {
     FeedbackDone,
     FeedbackReopen,
     FeedbackDelete,
+    NoticePublish,
+    NoticeRemove,
 }
 
 impl Action {
@@ -63,6 +65,8 @@ impl Action {
             Self::FeedbackDone => "feedback.done",
             Self::FeedbackReopen => "feedback.reopen",
             Self::FeedbackDelete => "feedback.delete",
+            Self::NoticePublish => "notice.publish",
+            Self::NoticeRemove => "notice.remove",
         }
     }
 }
@@ -143,12 +147,15 @@ mod tests {
             Action::FeedbackDone,
             Action::FeedbackReopen,
             Action::FeedbackDelete,
+            Action::NoticePublish,
+            Action::NoticeRemove,
         ];
         let names: std::collections::HashSet<_> = all.iter().map(|a| a.as_str()).collect();
         assert_eq!(names.len(), all.len());
         assert!(names.contains("servers.block"));
         assert!(names.contains("usage.read"));
         assert!(names.contains("feedback.delete"));
+        assert!(names.contains("notice.publish"));
         assert!(names.iter().all(|name| name.split('.').count() == 2));
     }
 }

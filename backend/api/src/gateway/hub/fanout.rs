@@ -121,6 +121,18 @@ impl ConnTable {
             }
             return;
         }
+        if channel == BROADCAST_CHANNEL {
+            match serde_json::from_str::<super::super::protocol::BroadcastFrame>(raw) {
+                Ok(frame) => {
+                    let frame = ServerFrame::from(frame);
+                    for socket in self.inner.sockets.read().await.values() {
+                        socket.send(frame.clone());
+                    }
+                }
+                Err(_) => warn!(channel, "redis payload is not a broadcast frame"),
+            }
+            return;
+        }
         if let Some(raw_user) = channel.strip_prefix("gb:dm:") {
             if let (Ok(user), Ok(Discovery { c })) = (
                 raw_user.parse::<Uuid>(),
