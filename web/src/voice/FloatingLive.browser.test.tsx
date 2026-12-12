@@ -160,13 +160,16 @@ function Shell({
                   </div>
                 ) : null}
                 {jump ? (
-                  <button
-                    type="button"
-                    className="lr-jump-latest"
-                    data-testid="jump"
-                  >
-                    Zur neuesten Nachricht
-                  </button>
+                  // As MessagePane.tsx: the pills in their row.
+                  <div className="lr-jump-pills">
+                    <button
+                      type="button"
+                      className="lr-jump-pill lr-jump-latest"
+                      data-testid="jump"
+                    >
+                      Zur neuesten Nachricht
+                    </button>
+                  </div>
                 ) : null}
               </div>
               {saveBar ? (

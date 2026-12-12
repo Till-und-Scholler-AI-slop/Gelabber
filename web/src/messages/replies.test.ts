@@ -127,14 +127,17 @@ describe("replies", () => {
       pages: [{ messages: [reply], has_more: false }],
       pageParams: [undefined],
     });
-    client.setQueryData(contextKey, { messages: [original, reply] });
+    client.setQueryData(contextKey, {
+      pages: [{ messages: [original, reply] }],
+      pageParams: [{ around: "r" }],
+    });
     applyMessageEdited(client, "me", 1, "c1", { ...original, content: "neu" });
     const hit = () =>
       client.getQueryData<InfiniteData<MessagePage>>(searchKey)!.pages[0]!
         .messages[0]!.reply;
     const context = () =>
-      client.getQueryData<{ messages: Message[] }>(contextKey)!.messages[1]!
-        .reply;
+      client.getQueryData<InfiniteData<{ messages: Message[] }>>(contextKey)!
+        .pages[0]!.messages[1]!.reply;
     expect(hit()?.excerpt).toBe("neu");
     expect(context()?.excerpt).toBe("neu");
     applyMessageDeleted(client, "me", 1, "c1", "o");

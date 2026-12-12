@@ -29,6 +29,7 @@ import {
   unreadAnchor,
   type ReadMark,
 } from "../messages/pages.ts";
+import type { Anchor } from "../messages/messageJump.ts";
 import type { Message } from "../messages/types.ts";
 import { anchoredScrollTop } from "./scrollAnchor.ts";
 import { inList, scrollsList } from "./listInput.ts";
@@ -47,6 +48,8 @@ export function useMessageScroll({
   onAtLatest,
   latestRequest,
   focusRequest,
+  restoreRequest,
+  placeRef,
   unreadJump,
   onOpened,
   estimateSize,
@@ -68,6 +71,11 @@ export function useMessageScroll({
   onAtLatest: (value: boolean) => void;
   latestRequest: number;
   focusRequest: { id: string; n: number } | null;
+  /** Show this loaded row this far from the top again: back to where the
+   * reader was, or where a context view handed over (GEL-314). */
+  restoreRequest?: (Anchor & { n: number }) | null;
+  /** Written with the row on top and its distance from the top. */
+  placeRef?: { current: Anchor | null };
   unreadJump: number;
   onOpened: (atUnread: boolean) => void;
   /** A row's height before it is measured. */
@@ -116,6 +124,7 @@ export function useMessageScroll({
   const seekPages = useRef(0);
   const seekBudget = useRef(UNREAD_SEEK_PAGES);
   const lastJump = useRef(unreadJump);
+  const handledRestore = useRef(restoreRequest?.n);
 
   // Not on the React Compiler; the warning is about memoising its return value.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -172,6 +181,12 @@ export function useMessageScroll({
       const firstId = first ? itemsRef.current[first.index]?.id : undefined;
       if (first && firstId)
         pin.current = { id: firstId, offset: first.start - element.scrollTop };
+      // Row offsets count from the rows' box, below the paging line.
+      if (placeRef && pin.current)
+        placeRef.current = {
+          id: pin.current.id,
+          offset: pin.current.offset + (contentRef.current?.offsetTop ?? 0),
+        };
       onAtLatest(
         active &&
           opening.current === "done" &&
@@ -180,7 +195,7 @@ export function useMessageScroll({
           endDistance(position) <= AT_END,
       );
     },
-    [active, onAtLatest, virtualizer],
+    [active, onAtLatest, placeRef, virtualizer],
   );
 
   useLayoutEffect(() => {
@@ -249,8 +264,9 @@ export function useMessageScroll({
       opening.current = newAfter ? "seek" : "done";
     if (opening.current === "seek" && loadError) opening.current = "done";
     // Where the first unread row goes, once it is loaded (or the pages to
-    // look for it are used up: then the oldest loaded one).
-    let unreadTop: { id: string; offset: number } | null = null;
+    // look for it are used up: then the oldest loaded one), or a row shown
+    // again where the reader had it.
+    let toHold: { id: string; offset: number } | null = null;
     if (opening.current === "seek") {
       const anchor = unreadAnchor(items, newAfter ?? null, hasOlder);
       const settled =
@@ -285,12 +301,12 @@ export function useMessageScroll({
           // no scroll as the reader's, so it would pull the list back to
           // the first row at the next change (GEL-122, a channel never read
           // opens at its first row).
-          unreadTop = {
+          toHold = {
             id: items[index]!.id,
             offset: Math.min(Math.round(viewport / 3) - above - inset, start),
           };
         }
-        onOpened(unreadTop !== null);
+        onOpened(toHold !== null);
       }
     }
     // The reader moved the list since the hold was applied, possibly before
@@ -326,8 +342,25 @@ export function useMessageScroll({
         hold.current === null || heldAfterVanish.current;
       hold.current = pin.current;
     }
-    if (unreadTop) {
-      hold.current = unreadTop;
+    if (restoreRequest && restoreRequest.n !== handledRestore.current) {
+      handledRestore.current = restoreRequest.n;
+      const place = {
+        id: restoreRequest.id,
+        offset: restoreRequest.offset - (contentRef.current?.offsetTop ?? 0),
+      };
+      const top = anchoredScrollTop(items, place, startOf);
+      const element = scrollRef.current;
+      if (top !== undefined && element) {
+        opening.current = "done";
+        // A place the list cannot scroll down to is its end, which then
+        // follows the newest message again.
+        stickToBottom.current =
+          top >= element.scrollHeight - element.clientHeight - AT_END;
+        if (!stickToBottom.current) toHold = place;
+      }
+    }
+    if (toHold) {
+      hold.current = toHold;
       heldAfterVanish.current = false;
     }
     if (hold.current && scrollRef.current) {
@@ -356,6 +389,7 @@ export function useMessageScroll({
     totalSize,
     latestRequest,
     unreadJump,
+    restoreRequest,
     newAfter,
     ready,
     hasOlder,

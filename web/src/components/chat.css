@@ -175,18 +175,24 @@
   cursor: not-allowed;
 }
 
-.lr-jump-latest {
+/* "Zurück zur vorherigen Stelle" and "Zu den neuesten Nachrichten". */
+.lr-jump-pills {
   position: absolute;
   /* Beside the floating Live in a bottom corner (floating.css). */
   left: calc(50% + var(--lr-live-float-shift, 0px));
   bottom: 10px;
   z-index: 5;
+  display: flex;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+}
+.lr-jump-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   height: 32px;
   padding: 0 14px;
-  transform: translateX(-50%);
   border: 1px solid var(--lr-border);
   border-radius: 16px;
   background: var(--lr-surface);
@@ -196,7 +202,7 @@
   white-space: nowrap;
   box-shadow: 0 6px 20px #0000003d;
 }
-.lr-jump-latest:hover {
+.lr-jump-pill:hover {
   background: var(--lr-hover);
 }
 .lr-jump-latest.has-news {
@@ -209,7 +215,7 @@
   filter: brightness(1.08);
 }
 /* Rises into view when the reader leaves the end of the conversation. */
-.lr-jump-latest {
+.lr-jump-pill {
   transition:
     opacity var(--lr-dur) var(--lr-ease-enter),
     translate var(--lr-dur) var(--lr-ease-enter),
@@ -217,7 +223,7 @@
     color var(--lr-dur-micro) var(--lr-ease-standard);
 }
 @starting-style {
-  .lr-jump-latest {
+  .lr-jump-pill {
     opacity: 0;
     translate: 0 6px;
   }

@@ -11,6 +11,7 @@ import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import type { Message } from "./types.ts";
 import { MessageContent } from "./MessageContent.tsx";
 import { MessageContextView } from "./MessageContext.tsx";
+import type { Anchor } from "./messageJump.ts";
 import { readableMentions } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
 import { searchTerms } from "./searchTerms.ts";
@@ -32,11 +33,16 @@ export function MessageSearch({
   q,
   onClose,
   renderMessage,
+  listed,
+  onJoin,
 }: {
   channelId: string;
   q: string;
   onClose: () => void;
   renderMessage: (message: Message) => ReactNode;
+  /** A hit's context hands over to the live list (MessageContextView). */
+  listed?: (id: string) => boolean;
+  onJoin?: (anchor: Anchor) => void;
 }) {
   const t = useT(chat);
   const userId = useUserId();
@@ -86,6 +92,8 @@ export function MessageSearch({
         onBack={() => setOpened(null)}
         onClose={onClose}
         renderMessage={renderMessage}
+        listed={listed}
+        onJoin={onJoin}
       />
     );
   return (

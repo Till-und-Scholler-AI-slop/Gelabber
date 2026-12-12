@@ -104,7 +104,7 @@ fn a_link_to_this_instance_opens_in_the_app() {
     click_role(&mut harness, Role::Link, &link);
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{MUSIK}"));
     wait_for_label(&mut harness, "Das Lied von gestern");
-    wait_for_label(&mut harness, "Zurück zum Chat");
+    wait_for_label(&mut harness, "Zu den neuesten Nachrichten");
     assert_eq!(opened.opened(), ["https://example.org/plan"]);
     // The address keeps the channel alone.
     let href = harness
@@ -130,7 +130,7 @@ fn a_message_link_into_a_voice_channel_opens_its_chat() {
     });
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{LOUNGE}?m={HIT}"));
     wait_for_label(&mut harness, "Wer kommt heute?");
-    wait_for_label(&mut harness, "Zurück zum Chat");
+    wait_for_label(&mut harness, "Zu den neuesten Nachrichten");
 }
 
 /// A message link to a channel the server does not show this account

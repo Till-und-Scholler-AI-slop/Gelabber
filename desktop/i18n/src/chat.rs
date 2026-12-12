@@ -17,6 +17,7 @@ crate::strings! {
     pane_mark_read = "Als gelesen markieren" | "Mark as read";
     pane_back_to_chat = "Zurück zum Chat" | "Back to chat";
     pane_to_latest = "Zu den neuesten Nachrichten" | "Jump to the latest messages";
+    pane_to_previous = "Zurück zur vorherigen Stelle" | "Back to where you were";
     list_label = "Nachrichten" | "Messages";
     list_failed = "Nachrichten konnten nicht geladen werden." | "Couldn’t load messages.";
     list_older_failed = "Ältere Nachrichten konnten nicht geladen werden." | "Couldn’t load older messages.";

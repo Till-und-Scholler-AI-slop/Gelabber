@@ -1,0 +1,367 @@
+// Jumping in a conversation (GEL-314): the real message pane against a
+// server of 200 messages, of which the list loads the newest 50. A jump to
+// an original that is not loaded opens its context; the context reads on
+// both ways until it joins the list, and "Zurück zur vorherigen Stelle"
+// returns to the row and offset the reader left.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+vi.mock("../blocks/queries.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
+  useBlockedIds: () => new Set<string>(),
+}));
+
+import { useSession } from "../auth/store.ts";
+import type { Message } from "../messages/types.ts";
+import { MessagePane } from "./MessagePane.tsx";
+import "./chat.css";
+
+// Tailwind does not run in these tests: what makes the panes scroll and the
+// list hide under an open context.
+const utilities = document.createElement("style");
+utilities.textContent = `
+  .relative { position: relative; }
+  .absolute { position: absolute; }
+  .inset-0 { inset: 0; }
+  .inset-x-0 { left: 0; right: 0; }
+  .flex { display: flex; }
+  .flex-col { flex-direction: column; }
+  .flex-1 { flex: 1 1 0%; }
+  .min-h-0 { min-height: 0; }
+  .overflow-y-auto { overflow-y: auto; }
+  .mt-auto { margin-top: auto; }
+  .w-full { width: 100%; }
+  .shrink-0 { flex-shrink: 0; }
+  .invisible { visibility: hidden; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+`;
+document.head.append(utilities);
+
+const COUNT = 200;
+const author = (i: number) =>
+  i % 2 === 0
+    ? { id: "u1", name: "Ada", avatar_url: null }
+    : { id: "u2", name: "Bea", avatar_url: null };
+// Every fifth of the loaded messages answers one far up, which the list
+// does not have; the newest answers one it has; one in the middle of the
+// history answers one at its start.
+const repliesTo = (i: number): number | null =>
+  i === COUNT - 1
+    ? 170
+    : i >= 150 && i % 5 === 0
+      ? i - 150
+      : i === 60
+        ? 5
+        : null;
+const message = (i: number): Message => {
+  const original = repliesTo(i);
+  return {
+    id: `m${i}`,
+    channel_id: "c1",
+    author: author(i),
+    content: `Nachricht ${i}`,
+    created_at: new Date(Date.UTC(2026, 10, 27, 8, i)).toISOString(),
+    edited_at: null,
+    attachments: [],
+    reactions: [],
+    mentions: [],
+    mention_everyone: false,
+    revision: 1,
+    ...(original === null
+      ? {}
+      : {
+          reply: {
+            id: `m${original}`,
+            deleted: false,
+            author: author(original),
+            excerpt: `Nachricht ${original}`,
+          },
+        }),
+  };
+};
+const all = Array.from({ length: COUNT }, (_, i) => message(i));
+const cursor = (m: Message) => `${m.created_at}|${m.id}`;
+const indexOf = (value: string) =>
+  all.findIndex((m) => m.id === value.slice(value.lastIndexOf("|") + 1));
+
+/** The history and context reads the pane made. */
+let reads: string[] = [];
+
+function answer(url: URL): unknown {
+  const context = url.pathname.match(
+    /^\/api\/channels\/c1\/messages\/([^/]+)\/context$/,
+  );
+  if (context) {
+    const at = indexOf(context[1]!);
+    const rows = all.slice(Math.max(0, at - 30), at + 31);
+    return {
+      target_id: context[1],
+      messages: rows,
+      before: cursor(rows[0]!),
+      after: cursor(rows.at(-1)!),
+    };
+  }
+  if (url.pathname !== "/api/channels/c1/messages") return [];
+  const limit = Number(url.searchParams.get("limit") ?? 50);
+  const before = url.searchParams.get("before");
+  const after = url.searchParams.get("after");
+  if (before) {
+    const at = indexOf(before);
+    return {
+      messages: all.slice(Math.max(0, at - limit), at),
+      has_more: at - limit > 0,
+    };
+  }
+  if (after) {
+    const at = indexOf(after) + 1;
+    return {
+      messages: all.slice(at, at + limit),
+      has_more: at + limit < COUNT,
+    };
+  }
+  return { messages: all.slice(COUNT - limit), has_more: true };
+}
+
+beforeEach(() => {
+  reads = [];
+  useSession.setState({
+    status: "authenticated",
+    user: {
+      id: "u1",
+      email: "ada@example.com",
+      name: "Ada",
+      avatar_url: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      locale: "de",
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname.startsWith("/api/channels/c1/messages"))
+        reads.push(`${url.pathname}${url.search}`);
+      return Promise.resolve(
+        new Response(JSON.stringify(answer(url)), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+async function renderPane() {
+  const screen = await render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
+        <MessagePane
+          title={<h1>allgemein</h1>}
+          channelId="c1"
+          channelName="allgemein"
+          path="/servers/s1/c1"
+          canSend
+        />
+      </div>
+    </QueryClientProvider>,
+  );
+  await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
+  return screen;
+}
+
+const list = () => document.querySelector<HTMLElement>('[role="log"]')!;
+const contextList = () =>
+  document.querySelector<HTMLElement>(
+    'section[aria-label="Nachrichtenkontext"] > .overflow-y-auto',
+  );
+const contextShown = () => contextList() !== null;
+
+/** The row on top of a scroller, and its top edge below the scroller's. */
+function topRow(scroller: HTMLElement, rows: string) {
+  const top = scroller.getBoundingClientRect().top;
+  for (const row of scroller.querySelectorAll<HTMLElement>(rows)) {
+    const box = row.getBoundingClientRect();
+    if (box.bottom > top)
+      return { text: row.textContent, offset: box.top - top };
+  }
+  return null;
+}
+const listTop = () => topRow(list(), "[data-index]");
+
+function scrollTo(scroller: HTMLElement, top: number) {
+  scroller.scrollTop = top;
+  scroller.dispatchEvent(new Event("scroll"));
+}
+
+const backPill = () =>
+  page.getByRole("button", { name: "Zurück zur vorherigen Stelle" });
+
+describe("jumping in a conversation", () => {
+  it("reads on above and below a jumped-to message until it joins the list", async () => {
+    const screen = await renderPane();
+    await screen
+      .getByRole("button", { name: /Antwort auf Ada: Nachricht 40\./ })
+      .click();
+    const region = page.getByRole("region", { name: "Nachrichtenkontext" });
+    await expect
+      .element(
+        region.getByRole("article", { name: "Gefundene Nachricht von Ada" }),
+      )
+      .toBeVisible();
+    expect(region.getByText("Nachricht 9", { exact: true }).query()).toBeNull();
+
+    // To the top: the page above comes in, and the row on top stays put.
+    const scroller = contextList()!;
+    scrollTo(scroller, 0);
+    const before = topRow(scroller, "[data-message-id]")!;
+    await expect
+      .element(region.getByText("Nachricht 0", { exact: true }))
+      .toBeInTheDocument();
+    await expect
+      .poll(() => {
+        const now = topRow(scroller, "[data-message-id]");
+        return (
+          now?.text === before.text && Math.abs(now.offset - before.offset) <= 1
+        );
+      })
+      .toBe(true);
+
+    // Down to the newest message: newer pages, then the list takes over.
+    // Live messages do not reach the context, so nothing moves under the
+    // reader on the way.
+    await expect
+      .poll(
+        () => {
+          const element = contextList();
+          if (element) scrollTo(element, element.scrollHeight);
+          return contextShown();
+        },
+        { timeout: 5000, interval: 100 },
+      )
+      .toBe(false);
+    expect(reads.some((read) => read.includes("after="))).toBe(true);
+    await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
+    // The list shows where the context stood: the reader is not taken to
+    // anywhere else, and can go on reading the live list.
+    expect(listTop()?.text).toMatch(/Nachricht 1[5-9]\d/);
+    // There it is at the newest message, and follows it.
+    await expect
+      .element(
+        page.getByRole("button", { name: "Zu den neuesten Nachrichten" }),
+      )
+      .not.toBeInTheDocument();
+  });
+
+  it("goes back to the row and offset before the jump, more than once", async () => {
+    await renderPane();
+    const log = list();
+    // Into the history, where a reply to a message far up is in view.
+    for (let round = 0; round < 2; round++) {
+      scrollTo(log, log.scrollTop - 260);
+      await expect.poll(() => listTop()).not.toBeNull();
+      const left = listTop()!;
+      // A reply in view whose original the list does not have.
+      const box = log.getBoundingClientRect();
+      const inView = [
+        ...log.querySelectorAll<HTMLElement>(".lr-reply-header"),
+      ].find((button) => {
+        const own = button.getBoundingClientRect();
+        return (
+          own.top > box.top &&
+          own.bottom < box.bottom &&
+          !/Nachricht 170\./.test(button.getAttribute("aria-label") ?? "")
+        );
+      })!;
+      const reply = page.elementLocator(inView);
+      await reply.click();
+      await expect.poll(contextShown).toBe(true);
+      await backPill().click();
+      await expect.poll(contextShown).toBe(false);
+      await expect
+        .poll(() => {
+          const now = listTop();
+          return (
+            now?.text === left.text && Math.abs(now.offset - left.offset) <= 2
+          );
+        })
+        .toBe(true);
+    }
+    await expect.element(backPill()).not.toBeInTheDocument();
+  });
+
+  it("goes back from an original the list has, to the newest message", async () => {
+    const screen = await renderPane();
+    for (let round = 0; round < 2; round++) {
+      await screen
+        .getByRole("button", { name: /Antwort auf Ada: Nachricht 170\./ })
+        .click();
+      await expect
+        .poll(() => listTop()?.text ?? "")
+        .not.toMatch(/Nachricht 19\d/);
+      await backPill().click();
+      await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
+      await expect.element(backPill()).not.toBeInTheDocument();
+    }
+  });
+
+  it("goes back through a context to the list, one jump at a time", async () => {
+    const screen = await renderPane();
+    await screen
+      .getByRole("button", { name: /Antwort auf Ada: Nachricht 40\./ })
+      .click();
+    const region = page.getByRole("region", { name: "Nachrichtenkontext" });
+    const scroller = await vi.waitFor(() => {
+      const element = contextList();
+      if (!element?.querySelector('[data-message-id="m60"]'))
+        throw new Error("no context yet");
+      return element;
+    });
+    // The answer to the message at the start, in view in the context.
+    region
+      .getByRole("button", { name: /Antwort auf Bea: Nachricht 5\./ })
+      .element()
+      .scrollIntoView({ block: "center" });
+    scroller.dispatchEvent(new Event("scroll"));
+    const left = topRow(scroller, "[data-message-id]")!;
+    await region
+      .getByRole("button", { name: /Antwort auf Bea: Nachricht 5\./ })
+      .click();
+    await expect
+      .element(
+        page
+          .getByRole("region", { name: "Nachrichtenkontext" })
+          .getByRole("article", { name: "Gefundene Nachricht von Bea" }),
+      )
+      .toBeVisible();
+    // Back into the first context, at the row and offset it was left at.
+    await backPill().click();
+    await expect
+      .poll(() => {
+        const element = contextList();
+        const now = element && topRow(element, "[data-message-id]");
+        return (
+          now?.text === left.text && Math.abs(now.offset - left.offset) <= 2
+        );
+      })
+      .toBe(true);
+    await expect
+      .element(
+        page.getByRole("article", { name: "Gefundene Nachricht von Ada" }),
+      )
+      .toBeInTheDocument();
+    // And back to the newest message, where it all began.
+    await backPill().click();
+    await expect.poll(contextShown).toBe(false);
+    await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
+    await expect.element(backPill()).not.toBeInTheDocument();
+  });
+});

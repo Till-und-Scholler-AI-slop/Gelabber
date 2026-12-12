@@ -21,6 +21,7 @@ pub(crate) mod mentions;
 mod notice;
 mod pane;
 pub(crate) mod pictures;
+mod place;
 mod reactions;
 mod row;
 mod search;
@@ -554,10 +555,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // Opening a conversation starts its list afresh (the web remounts the
     // pane): at the end or the first unread row, no menu, no edit.
     let frame = ui.ctx().cumulative_frame_nr();
-    if chat
+    let fresh = chat
         .shown
-        .is_none_or(|(c, f)| c != channel || f + 1 < frame)
-    {
+        .is_none_or(|(c, f)| c != channel || f + 1 < frame);
+    if fresh {
         chat.panes.insert(channel, PaneState::default());
         chat.contexts.remove(&channel);
         // So do the search and its hits.
@@ -578,11 +579,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
     chat.shown = Some((channel, frame));
     // A request no page took up in time is dropped, as on the web: a
-    // later visit opens as usual.
+    // later visit opens as usual. A link within the open conversation
+    // leaves a way back.
     if let Some((id, at)) = chat.jumps.remove(&channel)
         && at.elapsed() < JUMP_TTL
     {
-        jump_to(chat, client, channel, id);
+        let from = (!fresh).then(|| here(chat, channel, ui.input(|i| i.time)));
+        jump_to(chat, client, channel, id, from);
     }
     let me = client
         .with_state(|s| s.me().map(|u| u.id))
@@ -827,8 +830,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             .get(&channel)
             .map(|p| p.revealed.clone())
             .unwrap_or_default();
+        let back = chat.panes.get(&channel).is_some_and(|p| !p.back.is_empty());
         context_actions = context::show(
-            &mut child, list_rect, client, channel, view, &input, &revealed,
+            &mut child, list_rect, client, channel, view, &input, &revealed, back,
         );
     } else if searching {
         let s = chat.searches.get_mut(&channel).expect("search state");
@@ -950,6 +954,22 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                     ui.memory_mut(|m| m.request_focus(header::search_id(channel)));
                 }
             }
+            context::ContextAction::Latest => {
+                chat.contexts.remove(&channel);
+                chat.panes.entry(channel).or_default().go_latest();
+            }
+            context::ContextAction::Back => go_back(chat, client, channel),
+            context::ContextAction::Join(id, offset) => {
+                chat.contexts.remove(&channel);
+                chat.panes.entry(channel).or_default().place_at = Some((id, offset));
+            }
+            context::ContextAction::Row(RowAction::JumpTo(id)) => {
+                let from = chat
+                    .contexts
+                    .get(&channel)
+                    .map(context::ContextState::place);
+                jump_to(chat, client, channel, id, from);
+            }
             context::ContextAction::Row(row) => list_actions.push(ListAction::Row(row)),
         }
     }
@@ -977,7 +997,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
             ListAction::MarkReadNow => client.mark_read(channel),
             ListAction::Reload => client.reload_channel(channel),
-            ListAction::Row(RowAction::JumpTo(id)) => jump_to(chat, client, channel, id),
+            ListAction::Row(RowAction::JumpTo(id)) => {
+                let from = chat.panes.get(&channel).map(PaneState::place);
+                jump_to(chat, client, channel, id, from);
+            }
+            ListAction::Back => go_back(chat, client, channel),
             ListAction::Row(RowAction::Invite(action)) => match action {
                 invite_card::InviteAction::Join(code) => chat.invites.join(client, &code),
                 invite_card::InviteAction::Open(server) => {
@@ -1001,7 +1025,14 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 } else {
                     client.send_files(channel, &text, files, reply);
                 }
-                pane_state.to_latest = true;
+                pane_state.go_latest();
+                if chat
+                    .contexts
+                    .get(&channel)
+                    .is_some_and(|x| x.query.is_none())
+                {
+                    chat.contexts.remove(&channel);
+                }
             }
             ComposerAction::Typing(text) => client.typing_input(channel, &text),
             ComposerAction::StopTyping => client.stop_typing(),
@@ -1165,9 +1196,35 @@ fn message_path(conv: &Conversation, message: Uuid) -> String {
     format!("{}?m={message}", route.path())
 }
 
+/// Where the reader is in the conversation: in the context shown, or in
+/// the list.
+fn here(chat: &mut ChatState, channel: Uuid, now: f64) -> place::Place {
+    let searching = chat
+        .searches
+        .get_mut(&channel)
+        .is_some_and(|s| s.active(now));
+    match chat.contexts.get(&channel) {
+        Some(view) if view.query.is_some() == searching => view.place(),
+        _ => chat
+            .panes
+            .get(&channel)
+            .map_or(place::Place::Latest, PaneState::place),
+    }
+}
+
 /// `jumpTo`: the search closes; a loaded message is scrolled to, one that
-/// is not opens in its context.
-fn jump_to(chat: &mut ChatState, client: &Client, channel: Uuid, id: Uuid) {
+/// is not opens in its context. `from`, where the reader was, is where
+/// "Zurück zur vorherigen Stelle" goes back to.
+fn jump_to(
+    chat: &mut ChatState,
+    client: &Client,
+    channel: Uuid,
+    id: Uuid,
+    from: Option<place::Place>,
+) {
+    if let Some(from) = from {
+        chat.panes.entry(channel).or_default().back.push(from);
+    }
     if let Some(s) = chat.searches.get_mut(&channel) {
         s.text.clear();
     }
@@ -1178,6 +1235,31 @@ fn jump_to(chat: &mut ChatState, client: &Client, channel: Uuid, id: Uuid) {
     } else {
         chat.contexts
             .insert(channel, context::ContextState::new(id, None));
+    }
+}
+
+/// "Zurück zur vorherigen Stelle": the place before the last jump, in the
+/// list when it holds the row, otherwise in a context around it.
+fn go_back(chat: &mut ChatState, client: &Client, channel: Uuid) {
+    let pane = chat.panes.entry(channel).or_default();
+    let Some(place) = pane.back.pop() else {
+        return;
+    };
+    let loaded =
+        |id| client.with_state(|s| s.messages(channel).is_some_and(|h| h.get(id).is_some()));
+    match place::restore(place, loaded) {
+        place::Restore::Latest => {
+            chat.contexts.remove(&channel);
+            pane.to_latest = true;
+        }
+        place::Restore::List { id, offset } => {
+            chat.contexts.remove(&channel);
+            pane.place_at = Some((id, offset));
+        }
+        place::Restore::Context { target, id, offset } => {
+            chat.contexts
+                .insert(channel, context::ContextState::at(target, id, offset));
+        }
     }
 }
 
@@ -1961,6 +2043,8 @@ fn menu_row(ui: &mut Ui, icon: crate::icons::Icon, label: &str, danger: bool) ->
     response.clicked()
 }
 
+#[cfg(test)]
+mod tests_jumps;
 #[cfg(test)]
 mod tests_links;
 

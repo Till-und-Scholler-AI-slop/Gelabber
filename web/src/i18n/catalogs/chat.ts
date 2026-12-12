@@ -16,6 +16,7 @@ export const chat = defineCatalog(
     "pane.markRead": "Als gelesen markieren",
     "pane.backToChat": "Zurück zum Chat",
     "pane.toLatest": "Zu den neuesten Nachrichten",
+    "pane.toPrevious": "Zurück zur vorherigen Stelle",
     // `n` is the count as shown ("99+" past 99).
     "pane.newMessages": {
       one: "{n} neue Nachricht",
@@ -292,6 +293,8 @@ export const chat = defineCatalog(
       "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr.",
     "context.failed": "Der Nachrichtenkontext konnte nicht geladen werden.",
     "context.foundLabel": "Gefundene Nachricht von {name}",
+    "context.loadingNewer": "Neuere Nachrichten…",
+    "context.newerFailed": "Neuere Nachrichten konnten nicht geladen werden.",
 
     // Message toasts and notifications.
     "toast.newCount": "{where} · {count} neu",
@@ -336,6 +339,7 @@ export const chat = defineCatalog(
     "pane.markRead": "Mark as read",
     "pane.backToChat": "Back to chat",
     "pane.toLatest": "Jump to the latest messages",
+    "pane.toPrevious": "Back to where you were",
     "pane.newMessages": {
       one: "{n} new message",
       other: "{n} new messages",
@@ -585,6 +589,8 @@ export const chat = defineCatalog(
       "This message is no longer available, or you no longer have access to it.",
     "context.failed": "Couldn’t load the message context.",
     "context.foundLabel": "Found message from {name}",
+    "context.loadingNewer": "Newer messages…",
+    "context.newerFailed": "Couldn’t load newer messages.",
 
     "toast.newCount": "{where} · {count} new",
     "toast.mentionedYou": "mentioned you",
