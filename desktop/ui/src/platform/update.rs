@@ -1,8 +1,9 @@
 //! Updates as the Tauri app (up to 0.8) did them: shortly after the start
 //! and every six hours the manifest of the latest release is read, and a
 //! newer version shows the notice of its `BANNER` ([`Notice`];
-//! desktop/parity/reference/update-banner.js). Never during a call
-//! ([`CallLock`]).
+//! desktop/parity/reference/update-banner.js). A call does not hold it: the
+//! restart keeps the call, and the new version joins it again (GEL-290,
+//! [`restarting`]).
 //!
 //! What the notice offers depends on how the app was installed ([`Install`]):
 //! the Windows setup downloads the installer named in the manifest, checks its
@@ -61,13 +62,6 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 pub const RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 /// No installer of ours comes near it; an endless body stops here.
 const MAX_DOWNLOAD: u64 = 512 << 20;
-/// How long after a call (or the microphone test) the app still counts as
-/// in one, as media.rs `BUSY_AFTER`: a quick rejoin is not cut off.
-pub const BUSY_AFTER: Duration = Duration::from_secs(60);
-/// The Tauri app's refusal of an install during a call.
-pub fn in_call() -> &'static str {
-    gelabber_i18n::app::update_in_call()
-}
 
 /// The releases' key, or the build's own (`GELABBER_UPDATER_PUBKEY`, CI
 /// test builds); the 0.8 Tauri apps check their updates with the same key.
@@ -314,9 +308,6 @@ pub struct SetupView {
     /// The update found: what it offers and how far its install is, also
     /// after "Später".
     pub notice: Option<Notice>,
-    /// A call holds the app ([`CallLock`]): no install starts, and the
-    /// notice and the user menu's entry wait for its end.
-    pub in_call: bool,
 }
 
 impl SetupView {
@@ -355,12 +346,11 @@ impl SetupView {
 
     /// The update found while it waits for a click, also after "Später":
     /// the install or the release page; not pacman's, which the app does
-    /// not install, nor while an install is at work or a call holds the
-    /// app (a click then would only fail, unseen).
+    /// not install, nor while an install is at work.
     pub fn waiting(&self) -> Option<&Notice> {
         self.notice
             .as_ref()
-            .filter(|n| !self.in_call && n.offer.action().is_some() && n.enabled())
+            .filter(|n| n.offer.action().is_some() && n.enabled())
     }
 
     /// An install at work (downloading, then installing).
@@ -624,6 +614,11 @@ pub fn installer_parameters(app_args: &[String], dir: &Path) -> String {
 /// The installer to run once the app has ended, and the folder it installs to.
 static PENDING: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
 
+/// The app ends for an update's installer, which starts the new version.
+pub fn restarting() -> bool {
+    PENDING.lock().is_some()
+}
+
 /// After the window closed (main.rs): runs the installer an accepted update
 /// left, which replaces the binary and starts the new version. `Ok(false)`
 /// when there is none.
@@ -677,41 +672,6 @@ fn start_installer(installer: &Path, _parameters: &str) -> Result<(), String> {
         "{}: only the Windows setup installs", // i18n-ok
         installer.display()
     ))
-}
-
-/// Whether the app is in a call: the Tauri app's `Media::busy` (a transport
-/// or a source, or one less than [`BUSY_AFTER`] ago). Restarting would end it.
-#[derive(Debug, Default)]
-pub struct CallLock {
-    last_busy: Option<Instant>,
-}
-
-impl CallLock {
-    /// `busy`: a call or the microphone test right now.
-    pub fn locked(&mut self, busy: bool, now: Instant) -> bool {
-        if busy {
-            self.last_busy = Some(now);
-        }
-        self.last_busy
-            .is_some_and(|last| now.saturating_duration_since(last) < BUSY_AFTER)
-    }
-}
-
-/// A call or the microphone test holds the devices.
-pub fn call_busy(call: &gelabber_call::Call) -> bool {
-    use gelabber_call::{CallStatus, MicTestPhase};
-    let in_call = call.with_state(|s| {
-        s.channel.is_some()
-            || matches!(
-                s.status,
-                CallStatus::Connecting | CallStatus::Connected | CallStatus::Reconnecting
-            )
-    });
-    in_call
-        || matches!(
-            call.mic_test().phase,
-            MicTestPhase::Pending | MicTestPhase::Active
-        )
 }
 
 /// What the notice's main button does.
@@ -1112,8 +1072,6 @@ pub struct Updater {
     ready: Option<PathBuf>,
     /// "Update installieren" was clicked; the next tick starts the download.
     requested: bool,
-    lock: CallLock,
-    locked: bool,
     /// The key a download must be signed with: [`pubkey`], a test's own.
     key: &'static str,
     /// Why the last check failed, for the setup section.
@@ -1146,8 +1104,6 @@ impl Updater {
             downloading: None,
             ready: None,
             requested: false,
-            lock: CallLock::default(),
-            locked: false,
             key: pubkey(),
             error: None,
             detail: None,
@@ -1209,7 +1165,6 @@ impl Updater {
                 detail: self.detail.clone(),
                 installs: self.updates_itself(),
                 notice,
-                in_call: self.locked,
             }),
         );
     }
@@ -1224,11 +1179,11 @@ impl Updater {
     }
 
     /// Every pass with the app: checks when due, runs an accepted update and
-    /// says when the app is to end for its installer. `busy`: [`call_busy`].
-    pub fn tick(&mut self, client: &Client, now: Instant, busy: bool) -> bool {
+    /// says when the app is to end for its installer.
+    pub fn tick(&mut self, client: &Client, now: Instant) -> bool {
         let repaint = client.clone();
         let wake: Wake = Arc::new(move || repaint.repaint());
-        if self.advance(&wake, busy) {
+        if self.advance(&wake) {
             return true;
         }
         if self.checking.is_none() && self.at_rest() && now >= self.next {
@@ -1252,44 +1207,25 @@ impl Updater {
     /// install asked for ("Update installieren") runs at once; true when the
     /// app is to end for its installer.
     pub fn tick_setup(&mut self, ctx: &Context) -> bool {
-        // The way to setup left the call: its minute after does not hold.
-        self.lock = CallLock::default();
         let repaint = ctx.clone();
-        self.advance(
-            &(Arc::new(move || repaint.request_repaint()) as Wake),
-            false,
-        )
+        self.advance(&(Arc::new(move || repaint.request_repaint()) as Wake))
     }
 
     /// An accepted update: downloads it, and once it is checked hands the
-    /// installer to main.rs ([`PENDING`]) unless a call holds the app.
-    fn advance(&mut self, wake: &Wake, busy: bool) -> bool {
-        self.locked = self.lock.locked(busy, Instant::now());
+    /// installer to main.rs ([`PENDING`]).
+    fn advance(&mut self, wake: &Wake) -> bool {
         self.take_check();
         self.take_download();
         if self.requested {
             self.requested = false;
-            if self.locked {
-                self.phase = Phase::Failed(in_call().into());
-            } else if self.ready.is_some() {
-                // The installer refused by a call is not loaded again.
-                self.phase = Phase::Ready;
-            } else {
-                self.start_download(wake.clone());
-            }
+            self.start_download(wake.clone());
         }
         if self.phase == Phase::Ready
             && let (Some(installer), Install::Setup { dir }) = (self.ready.clone(), &self.install)
         {
-            // A call that began during the download refuses, as in the Tauri
-            // app: the installer stays for the next "Update installieren".
-            if self.locked {
-                self.phase = Phase::Failed(in_call().into());
-            } else {
-                *PENDING.lock() = Some((installer, dir.clone()));
-                self.phase = Phase::Installing;
-                return true;
-            }
+            *PENDING.lock() = Some((installer, dir.clone()));
+            self.phase = Phase::Installing;
+            return true;
         }
         false
     }
@@ -1437,8 +1373,8 @@ impl Updater {
     /// The notice as it stands, `None` while there is none to show.
     pub fn notice(&self) -> Option<Notice> {
         let found = self.found.as_ref()?;
-        // Not over a call, as the Tauri app's notice; nor once put away.
-        if self.locked || self.dismissed.as_deref() == Some(found.version.as_str()) {
+        // Not once put away.
+        if self.dismissed.as_deref() == Some(found.version.as_str()) {
             return None;
         }
         Some(Notice {
@@ -1957,7 +1893,7 @@ mod tests {
                 package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
             }));
             updater.requested = true;
-            assert!(!updater.tick(&client, Instant::now(), false));
+            assert!(!updater.tick(&client, Instant::now()));
             assert!(!until_downloaded(&mut updater, &client));
             assert_eq!(updater.phase, Phase::Failed(text.into()), "{text}");
             let shown = updater.detail.clone().expect("the detail");
@@ -2142,70 +2078,6 @@ mod tests {
         assert_eq!(pacman.buttons(), [("Später", Click::Later)]);
     }
 
-    #[test]
-    fn the_call_lock_holds_during_a_call_and_a_minute_after() {
-        let mut lock = CallLock::default();
-        let t = Instant::now();
-        assert!(!lock.locked(false, t));
-        assert!(lock.locked(true, t));
-        assert!(lock.locked(false, t + Duration::from_secs(59)));
-        assert!(!lock.locked(false, t + BUSY_AFTER));
-        // A clock read out of order does not lift it early.
-        assert!(lock.locked(true, t + BUSY_AFTER));
-        assert!(lock.locked(false, t));
-    }
-
-    #[test]
-    fn a_call_hides_the_notice_and_refuses_the_install_as_the_tauri_app() {
-        let _pending = PENDING_TESTS.lock();
-        let _config = crate::platform::paths::testing::TempConfig::new("update-lock");
-        let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
-        let dir = temp_dir("lock");
-        let mut updater = Updater::new(Install::Setup { dir: dir.clone() });
-        updater.set_found(Some(Found {
-            version: "0.9.1".into(),
-            whats_new: None,
-            package: Some(("http://127.0.0.1:9/setup.exe".into(), SIG_A.into())),
-        }));
-        updater.next = Instant::now() + Duration::from_secs(3600);
-        assert!(!updater.tick(&client, Instant::now(), false));
-        assert_eq!(updater.notice().unwrap().offer, Offer::Restart);
-        // In a call: no notice, and "Update installieren" cannot have been clicked.
-        assert!(!updater.tick(&client, Instant::now(), true));
-        assert_eq!(updater.notice(), None);
-        // Nor an entry in the user menu, whose click would fail unseen.
-        let ctx = egui::Context::default();
-        updater.setup(&ctx);
-        let view = setup_view(&ctx).unwrap();
-        assert!(view.in_call);
-        assert_eq!(view.waiting(), None);
-        // The download was done when a call began: refused, not put off.
-        updater.ready = Some(dir.join("setup.exe"));
-        updater.phase = Phase::Ready;
-        assert!(!updater.tick(&client, Instant::now(), true));
-        assert_eq!(*PENDING.lock(), None);
-        assert_eq!(updater.phase, Phase::Failed(in_call().into()));
-        // A minute after the call the notice says so, and nothing installs.
-        updater.lock.last_busy = Some(Instant::now() - BUSY_AFTER);
-        assert!(!updater.tick(&client, Instant::now(), false));
-        assert_eq!(*PENDING.lock(), None);
-        let notice = updater.notice().unwrap();
-        assert_eq!(notice.text(), in_call());
-        assert!(notice.enabled());
-        // "Update installieren" again: the loaded installer, into the same folder.
-        updater.requested = true;
-        assert!(updater.tick(&client, Instant::now(), false));
-        assert_eq!(updater.phase, Phase::Installing);
-        assert_eq!(
-            PENDING.lock().take(),
-            Some((dir.join("setup.exe"), dir.clone()))
-        );
-        assert_eq!(
-            updater.notice().unwrap().text(),
-            "Update wird installiert, Gelabber startet neu …"
-        );
-    }
-
     /// The update controls (Settings › App, the setup screen): the line as
     /// setup.js writes it, the switch into update.json, and whether the app
     /// installs updates itself.
@@ -2307,7 +2179,7 @@ mod tests {
         let mut end = false;
         while matches!(updater.phase, Phase::Downloading { .. }) {
             std::thread::sleep(Duration::from_millis(10));
-            end = updater.tick(client, Instant::now(), false);
+            end = updater.tick(client, Instant::now());
         }
         end
     }
@@ -2327,7 +2199,7 @@ mod tests {
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.requested = true;
-        assert!(!updater.tick(&client, Instant::now(), false));
+        assert!(!updater.tick(&client, Instant::now()));
         // The pass that sees it checked ends the app and leaves the
         // installer to main.rs.
         assert!(until_downloaded(&mut updater, &client));
@@ -2355,8 +2227,6 @@ mod tests {
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.dismissed = Some("0.9.1".into());
-        // The call left on the way here ("Instanz wechseln …") ended just now.
-        assert!(updater.lock.locked(true, Instant::now()));
         ask(&ctx, SetupAsk::Install);
         updater.setup(&ctx);
         assert!(updater.requested);
@@ -2392,7 +2262,7 @@ mod tests {
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.requested = true;
-        assert!(!updater.tick(&client, Instant::now(), false));
+        assert!(!updater.tick(&client, Instant::now()));
         assert!(matches!(updater.phase, Phase::Downloading { .. }));
         assert!(!updater.notice().unwrap().enabled());
         // The releases' key refuses the test installer: the notice says so

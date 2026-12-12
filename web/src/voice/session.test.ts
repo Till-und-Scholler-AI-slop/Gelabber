@@ -16,6 +16,7 @@ import {
   joinVoice,
   leaveVoice,
   resetVoiceForTests,
+  resumeCall,
   toggleCamera,
   toggleDeafen,
   toggleMute,
@@ -46,7 +47,9 @@ import {
 import { videoBitrateCeiling } from "./videoLimits.ts";
 import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { QUIET_MS } from "./testTiming.ts";
-import { MEDIA_REQUEST_DEADLINE_MS } from "./mediaPeer.ts";
+import { LOST_SEAT_BUDGET_MS, MEDIA_REQUEST_DEADLINE_MS } from "./mediaPeer.ts";
+import { REJOIN_WINDOW_MS } from "./callIntent.ts";
+import { useToasts } from "../components/toasts.ts";
 import { resetVoiceRoster, useVoiceRoster, voiceOf } from "./roster.ts";
 import {
   resetMediaSettingsForTests,
@@ -3886,7 +3889,10 @@ describe("source and transport continuity", () => {
   it("GEL-237: a join whose media connected once is not called blocked", async () => {
     const env = await connected();
     env.peers[0]!.setTransportState("send", "connected");
-    expect(await failEachSeat(env)).toBe(8);
+    const lost = Date.now();
+    // GEL-290: it keeps trying for minutes, not seven times.
+    expect(await failEachSeat(env)).toBeGreaterThan(8);
+    expect(Date.now() - lost).toBeGreaterThanOrEqual(LOST_SEAT_BUDGET_MS);
     expect(useVoice.getState().lostCall?.cause).toBe("connectionLost");
     expect(messages(env.errors)).toEqual([
       "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.",
@@ -3898,7 +3904,11 @@ describe("source and transport continuity", () => {
     const env = await connected({ refuseMedia: (index) => index > 0 });
     env.peers[0]!.setTransportState("send", "connected");
     env.closeMedia();
+    // GEL-290: a call that worked waits minutes for its server to return.
     await vi.advanceTimersByTimeAsync(60_000);
+    expect(useVoice.getState().status).toBe("joined");
+    expect(useVoice.getState().connection).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(LOST_SEAT_BUDGET_MS);
     expect(useVoice.getState().status).toBe("idle");
     expect(useVoice.getState().lostCall?.cause).toBe("serverDown");
     expect(messages(env.errors)).toEqual([
@@ -5456,5 +5466,184 @@ describe("voice session reset", () => {
     expect(current.seatRetry.active).toBe(false);
     expect(current.receivedAudio.playbackBlocked).toBe(false);
     expect(useVoice.getState().status).toBe("idle");
+  });
+});
+
+describe("GEL-290: a call is an intention that outlives interruptions", () => {
+  /** A page with its own sessionStorage; `reload` keeps the storage and
+   * starts the voice module afresh, as a reload does. */
+  function page() {
+    const store = new Map<string, string>();
+    const sessionStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+    };
+    const target = Object.assign(new EventTarget(), { sessionStorage });
+    vi.stubGlobal("window", target);
+    return {
+      store,
+      /** Whether leaving the page now would make the browser ask. */
+      asksBeforeLeaving: () => {
+        const event = new Event("beforeunload", { cancelable: true });
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+      },
+      reload: () => {
+        target.dispatchEvent(new Event("pagehide"));
+        const kept = new Map(store);
+        resetVoiceForTests();
+        store.clear();
+        for (const [key, value] of kept) store.set(key, value);
+      },
+    };
+  }
+
+  const LOUNGE = { serverId: "srv", channelId: "voice", channelName: "Lounge" };
+
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    useToasts.setState({ toasts: [] });
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function joins(sent: ClientFrame[]) {
+    return sent.filter((frame) => frame.op === "sig" && frame.t === "j");
+  }
+
+  it("rejoins the same channel after a reload, muted and deafened as before, and says so", async () => {
+    const tab = page();
+    install();
+    joinVoice(LOUNGE);
+    toggleDeafen();
+    expect(tab.asksBeforeLeaving()).toBe(true);
+    tab.reload();
+    // The device's start flags say otherwise; the tab's call wins.
+    useMediaSettings
+      .getState()
+      .patch({ joinMuted: false, joinDeafened: false });
+
+    const f = install();
+    resumeCall("u-self");
+    expect(useVoice.getState()).toMatchObject({
+      status: "joined",
+      serverId: "srv",
+      channelId: "voice",
+      muted: true,
+      deafened: true,
+    });
+    expect(joins(f.sent)).toEqual([
+      { op: "sig", t: "j", s: "srv", c: "voice" },
+    ]);
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    const [notice] = useToasts.getState().toasts;
+    expect(notice?.message).toBe("Wieder im Anruf in Lounge");
+    expect(notice?.action?.label).toBe("Verlassen");
+    notice!.action!.onClick();
+    expect(useVoice.getState().status).toBe("idle");
+  });
+
+  it("keeps an open microphone open, and a muted one muted after undeafening", () => {
+    const tab = page();
+    install();
+    joinVoice(LOUNGE);
+    toggleMute();
+    toggleDeafen();
+    toggleDeafen();
+    tab.reload();
+    install();
+    resumeCall("u-self");
+    expect(useVoice.getState()).toMatchObject({ muted: true, deafened: false });
+  });
+
+  it("does not rejoin after leaving on purpose", () => {
+    const tab = page();
+    install();
+    joinVoice(LOUNGE);
+    leaveVoice();
+    expect(tab.asksBeforeLeaving()).toBe(false);
+    tab.reload();
+    const f = install();
+    resumeCall("u-self");
+    expect(useVoice.getState().status).toBe("idle");
+    expect(joins(f.sent)).toEqual([]);
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("does not rejoin a channel the server refused", () => {
+    const tab = page();
+    const first = install();
+    joinVoice(LOUNGE);
+    first.emitErr({ op: "err", e: "forbidden", s: "srv", c: "voice" });
+    expect(useVoice.getState().status).toBe("idle");
+    tab.reload();
+    const f = install();
+    resumeCall("u-self");
+    expect(joins(f.sent)).toEqual([]);
+  });
+
+  it("does not rejoin after five minutes, for another account, or twice", () => {
+    for (const [userId, later] of [
+      ["u-self", REJOIN_WINDOW_MS + 1],
+      ["u-other", 0],
+    ] as const) {
+      const tab = page();
+      install();
+      joinVoice(LOUNGE);
+      tab.reload();
+      vi.advanceTimersByTime(later);
+      const f = install();
+      resumeCall(userId);
+      expect(joins(f.sent), userId).toEqual([]);
+      resumeCall("u-self");
+      expect(joins(f.sent), userId).toEqual([]);
+      resetVoiceForTests();
+    }
+  });
+
+  it("does not join in a duplicated tab while the first one is still in the call", () => {
+    const tab = page();
+    install();
+    joinVoice(LOUNGE);
+    // A duplicate copies the storage of a page that never went away.
+    const copy = new Map(tab.store);
+    resetVoiceForTests();
+    for (const [key, value] of copy) tab.store.set(key, value);
+    const f = install();
+    resumeCall("u-self");
+    expect(joins(f.sent)).toEqual([]);
+  });
+
+  it("keeps rebuilding a lost connection while the network is away and is back at once with the gateway", async () => {
+    let offline = false;
+    const f = install({
+      ticketError: () =>
+        offline ? new ApiError("network", 0, "offline") : undefined,
+    });
+    joinVoice(LOUNGE);
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    f.peers[0]!.setTransportState("send", "connected");
+    f.peers[0]!.setTransportState("recv", "connected");
+    offline = true;
+    f.closeMedia();
+    // Far past the seven quick tries: still in the call, reconnecting.
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(useVoice.getState()).toMatchObject({
+      status: "joined",
+      connection: "reconnecting",
+      lostCall: null,
+    });
+    expect(f.errors).toEqual([]);
+    const tries = f.ticketCalls();
+    offline = false;
+    f.emitReady();
+    // The next try does not wait out the backoff.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.ticketCalls()).toBe(tries + 1);
+    await until(() => expect(f.peers[1]?.audio).toBeTruthy());
+    expect(useVoice.getState().status).toBe("joined");
   });
 });

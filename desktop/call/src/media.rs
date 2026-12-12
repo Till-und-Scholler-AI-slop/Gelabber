@@ -128,7 +128,13 @@ async fn blocking<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -
 
 // ------------------------------------------------------------- commands
 
-pub(crate) fn join(inner: &Arc<Inner>, server: Uuid, channel: Uuid, mute: bool) {
+pub(crate) fn join(
+    inner: &Arc<Inner>,
+    server: Uuid,
+    channel: Uuid,
+    mute: bool,
+    kept: Option<(bool, bool)>,
+) {
     let client = inner.client().clone();
     let Some(me) = me(&client) else { return };
     let previous = inner.media.session.lock().take();
@@ -140,10 +146,10 @@ pub(crate) fn join(inner: &Arc<Inner>, server: Uuid, channel: Uuid, mute: bool) 
             s.server == Some(server) && s.channel == Some(channel),
         )
     });
-    let kept = {
+    let kept = kept.unwrap_or_else(|| {
         let settings = inner.settings();
         (settings.join_muted, settings.join_deafened)
-    };
+    });
     let (muted, deafened, pre_deafen_muted) = logic::join_flags(current, kept, mute);
     if let Some(previous) = previous {
         previous.stop();
@@ -842,8 +848,14 @@ struct St {
     seat: Option<Arc<Seat>>,
     /// The media connection under way until it holds its seat.
     connecting: Option<u64>,
+    /// Rebuilds of the current run of failures; a connected transport ends
+    /// the run.
     attempts: u32,
+    /// When the current run of failures began.
+    failing_since: Option<Instant>,
     rebuilding: bool,
+    /// Ends a planned rebuild's wait early: the gateway is back.
+    rebuild_wake: Option<tokio::sync::oneshot::Sender<()>>,
     watching: HashSet<Uuid>,
     /// GEL-454: owners whose Live this client watches and who left the
     /// room while its picture still arrived. A seat that comes back keeps
@@ -2197,8 +2209,17 @@ impl Session {
         }
         self.publish_participants();
         if !keep_media {
-            let generation = self.seats.load(Ordering::Acquire);
-            self.schedule_rebuild(generation);
+            // A rebuild that waits goes ahead now: the way back is open.
+            let wake = self.st.lock().rebuild_wake.take();
+            match wake {
+                Some(wake) => {
+                    let _ = wake.send(());
+                }
+                None => {
+                    let generation = self.seats.load(Ordering::Acquire);
+                    self.schedule_rebuild(generation);
+                }
+            }
         }
     }
 
@@ -2513,6 +2534,7 @@ impl Session {
                 let mut st = self.st.lock();
                 st.recovery.remove(direction);
                 st.attempts = 0;
+                st.failing_since = None;
                 st.path.connected = true;
                 st.recovery.is_empty()
             };
@@ -2576,7 +2598,7 @@ impl Session {
         if !self.live() || self.seats.load(Ordering::Acquire) != generation {
             return;
         }
-        let (attempt, seat) = {
+        let (attempt, retry, seat) = {
             let mut st = self.st.lock();
             if st.rebuilding {
                 return;
@@ -2586,13 +2608,15 @@ impl Session {
             st.announced.clear();
             let attempt = st.attempts;
             st.attempts += 1;
-            (attempt, st.seat.take())
+            let failing_for = st.failing_since.get_or_insert_with(Instant::now).elapsed();
+            let retry = logic::seat_retry(attempt, st.path.connected, failing_for);
+            (attempt, retry, st.seat.take())
         };
         if let Some(seat) = seat {
             seat.close(true);
         }
         self.end_watches_away();
-        if attempt >= logic::SEAT_RETRIES {
+        if !retry {
             self.st.lock().rebuilding = false;
             self.give_up(Leave::Lost);
             return;
@@ -2603,10 +2627,19 @@ impl Session {
         });
         let jitter = 0.8 + 0.4 * f64::from(rand_unit());
         let wait = logic::seat_backoff(attempt, jitter);
+        let (wake_tx, wake) = tokio::sync::oneshot::channel();
+        self.st.lock().rebuild_wake = Some(wake_tx);
         let session = self.clone();
         inner.runtime().spawn(async move {
-            tokio::time::sleep(wait).await;
-            session.st.lock().rebuilding = false;
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                Ok(()) = wake => {}
+            }
+            {
+                let mut st = session.st.lock();
+                st.rebuilding = false;
+                st.rebuild_wake = None;
+            }
             if session.live() && session.seats.load(Ordering::Acquire) == generation {
                 session.run_seat().await;
             }
@@ -4785,6 +4818,57 @@ mod tests {
         // Without a connect under way, a lost media socket is rebuilt.
         session.on_ready();
         assert_eq!(session.st.lock().attempts, 1);
+        session.stop();
+    }
+
+    /// GEL-290: a seat that had connected in this join is rebuilt past
+    /// seven attempts, until three minutes after the first failure.
+    #[test]
+    fn a_lost_seat_that_had_connected_is_rebuilt_for_three_minutes() {
+        let call = offline();
+        let session = session(&call);
+        session.seats.store(1, Ordering::Release);
+        call.inner.write(|s| s.channel = Some(session.channel));
+        session.st.lock().path.connected = true;
+        for _ in 0..logic::SEAT_RETRIES + 3 {
+            // Each wait over, as its timer would end it.
+            session.st.lock().rebuilding = false;
+            session.schedule_rebuild(1);
+            assert!(call.inner.media.current().is_some());
+            assert_eq!(
+                call.inner.read(|s| s.status.clone()),
+                CallStatus::Reconnecting
+            );
+        }
+        let first_failure = Instant::now()
+            .checked_sub(logic::SEAT_RECONNECT_WINDOW)
+            .expect("an instant three minutes ago");
+        session.st.lock().failing_since = Some(first_failure);
+        session.st.lock().rebuilding = false;
+        session.schedule_rebuild(1);
+        assert!(call.inner.media.current().is_none(), "the call ends");
+        let lost = call.inner.read(|s| s.lost_call.map(|l| l.cause));
+        assert_eq!(lost, Some(logic::LostCause::ConnectionLost));
+    }
+
+    /// GEL-290: the gateway back while a rebuild waits: it goes ahead at
+    /// once instead of after its back-off.
+    #[test]
+    fn a_gateway_reconnect_ends_a_rebuilds_wait() {
+        let call = offline();
+        let session = session(&call);
+        session.seats.store(1, Ordering::Release);
+        // The next wait is about four seconds.
+        session.st.lock().attempts = 6;
+        session.schedule_rebuild(1);
+        assert!(session.st.lock().rebuilding);
+        session.on_ready();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while session.st.lock().rebuilding {
+            assert!(Instant::now() < deadline, "the rebuild still waits");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(session.st.lock().attempts, 7, "the same attempt, sooner");
         session.stop();
     }
     /// The `w` requests this client sent on the gateway: waits for `count`

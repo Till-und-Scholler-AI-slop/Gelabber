@@ -273,6 +273,69 @@ async fn disconnect_leaves_the_room(pool: PgPool) {
     assert_eq!(left["u"], ada.to_string());
 }
 
+/// GEL-290: a client that died in a call without closing its socket (power
+/// loss, a network gone) leaves the call within seconds, long before the
+/// heartbeat's silent death. One that only answers the seat's pings stays.
+#[sqlx::test]
+async fn a_silent_seat_leaves_within_seconds_and_pongs_keep_one(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Ghost").await;
+    let (server_id, _) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let voice_id = create_voice(&mut owner, server_id).await;
+    let ada = owner_id(&server);
+
+    // Production timing: no text heartbeat within the test, silent death
+    // only after a minute.
+    let state = common::ws_state_with(
+        pool,
+        &[
+            ("API_WS_HEARTBEAT_MS", "20000".into()),
+            ("API_WS_DEAD_MS", "60000".into()),
+            ("API_WS_PRESENCE_TTL_MS", "45000".into()),
+        ],
+    );
+    let addr = common::serve_ws_state(state).await;
+    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
+    send(
+        &mut owner_ws,
+        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
+    )
+    .await;
+    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    let mut member_ws = connect(addr, &session_cookie(&member)).await;
+    send(
+        &mut member_ws,
+        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
+    )
+    .await;
+    until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+
+    // The owner's client dies: it reads nothing more, so it answers no Ping.
+    // The member reads on, and so answers each Ping, but sends no frame.
+    let left = ws::within(&mut member_ws, Duration::from_secs(15), |f| {
+        f["op"] == "sig" && f["t"] == "l"
+    })
+    .await
+    .expect("the silent seat left the call");
+    assert_eq!(left["u"], ada.to_string());
+    assert_eq!(left["c"], voice_id.to_string());
+    drop(owner_ws);
+
+    // The member is still in the call: a new socket's join replays it.
+    let mut observer = connect(addr, &session_cookie(&owner)).await;
+    send(
+        &mut observer,
+        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
+    )
+    .await;
+    let replayed = until(&mut observer, |f| {
+        f["op"] == "sig" && f["t"] == "j" && f["u"] != ada.to_string()
+    })
+    .await;
+    assert_eq!(replayed["c"], voice_id.to_string());
+}
+
 #[sqlx::test]
 async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;

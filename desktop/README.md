@@ -301,8 +301,9 @@ attached, so neither the apps nor the web's download links see a release
 without them. Pre-releases never get the mark, and neither does a release
 older than the one that has it (a hotfix of an older line, a repeated
 build), so the apps of the newer line keep theirs (they never go back:
-only a higher version is offered). Not during a call: the notice waits,
-and an installer downloaded before the call installs once it ended.
+only a higher version is offered). It also installs during a call: the
+restarted app joins the call again (see "Call intent" in
+docs/native/platform.md).
 `GELABBER_UPDATE_ENDPOINT` points the check at another manifest (HTTPS
 only), e.g. one of a test release; its installer needs the same signature.
 

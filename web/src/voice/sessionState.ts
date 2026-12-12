@@ -80,6 +80,8 @@ export type VoiceSession = {
   /** Remember a deliberate mute while temporarily deafened, also across
    * room switches. */
   preDeafenMuted: boolean;
+  /** The page looked for a call to resume after a reload (GEL-290). */
+  resumeChecked: boolean;
   soundOnJoin: boolean;
   /** One stream toast per join. Further failures stay in the console. */
   streamReported: boolean;
@@ -196,6 +198,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     unsubscribePushToTalk: null,
     unsubscribeFilterRetry: null,
     preDeafenMuted: false,
+    resumeChecked: false,
     soundOnJoin: false,
     streamReported: false,
     awaitingJoin: null,

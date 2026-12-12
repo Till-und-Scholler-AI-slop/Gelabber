@@ -119,6 +119,24 @@ pub fn with_query(path: &str, query: &[(&str, &str)]) -> String {
     }
 }
 
+/// A call or the microphone test holds the devices: no dialog opens over
+/// it.
+fn call_busy(call: &gelabber_call::Call) -> bool {
+    use gelabber_call::{CallStatus, MicTestPhase};
+    let in_call = call.with_state(|s| {
+        s.channel.is_some()
+            || matches!(
+                s.status,
+                CallStatus::Connecting | CallStatus::Connected | CallStatus::Reconnecting
+            )
+    });
+    in_call
+        || matches!(
+            call.mic_test().phase,
+            MicTestPhase::Pending | MicTestPhase::Active
+        )
+}
+
 fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -520,6 +538,19 @@ impl GelabberApp {
         &self.call
     }
 
+    /// Tests: the toasts shown now, oldest first.
+    #[cfg(test)]
+    pub(crate) fn toast_texts(&self) -> Vec<&str> {
+        self.toasts.texts()
+    }
+
+    /// Joins the call a crash or an update restart ended and says so, with
+    /// "Verlassen" (GEL-290).
+    pub fn resume_call(&mut self, intent: &gelabber_call::logic::CallIntent) {
+        self.call.resume(intent);
+        self.toasts.call_resumed(&intent.channel_name);
+    }
+
     pub fn navigate(&mut self, href: &str) {
         self.nav.navigate(href);
     }
@@ -739,7 +770,7 @@ impl GelabberApp {
         });
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
         screens::voice::sync::sync(&ctx, &self.call, &mut self.toasts, signed_in);
-        let in_call = crate::platform::update::call_busy(&self.call);
+        let in_call = call_busy(&self.call);
         self.show_whats_new(&ctx, signed_in && !in_call);
         self.guard();
         if self.nav.take_changed() {
@@ -798,11 +829,14 @@ impl GelabberApp {
 
     /// The toasts, with the notices queued on the context since the last
     /// pass: where a save went or why not, a link the system could not
-    /// open. A toast's action ("Ansehen") opens its page.
+    /// open. A toast's action opens its page ("Ansehen") or leaves the
+    /// call ("Verlassen").
     fn show_toasts(&mut self, ui: &mut Ui) {
         self.toasts.take_queued(ui.ctx());
-        if let Some(href) = self.toasts.show(ui, !is_workspace(self.nav.route())) {
-            self.nav.navigate(&href);
+        match self.toasts.show(ui, !is_workspace(self.nav.route())) {
+            Some(crate::toasts::Acted::Open(href)) => self.nav.navigate(&href),
+            Some(crate::toasts::Acted::LeaveCall) => self.call.leave(),
+            None => {}
         }
     }
 }
