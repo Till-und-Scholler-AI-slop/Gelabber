@@ -2,7 +2,7 @@
 //! notification settings and gateway events of a text channel, for members
 //! who see the voice channel, whether they may join the call or not.
 
-mod common;
+use crate::common;
 
 use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};

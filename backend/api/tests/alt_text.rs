@@ -1,7 +1,7 @@
 //! Alt text per picture (#575): set with the send, changed or cleared by
 //! the author through an edit, checked like message text, pictures only.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use image::{ImageEncoder, Rgba, RgbaImage};

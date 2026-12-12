@@ -1,7 +1,7 @@
 //! Server roles (v0.10, issue #516): the schema, the union of the base role
 //! and custom roles, channels limited to roles, and the role routes.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::servers::access;

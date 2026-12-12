@@ -1,7 +1,7 @@
 //! The operators' notice (GEL-308): operators publish and remove it,
 //! everyone signed in reads it, and every socket hears of a change.
 
-mod common;
+use crate::common;
 
 use std::collections::HashSet;
 use std::sync::Arc;

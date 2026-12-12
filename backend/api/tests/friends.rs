@@ -1,7 +1,7 @@
 //! Friends, friend codes and message requests (#563): who may write whom,
 //! the request limits, the friend request lifecycle and their events.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;

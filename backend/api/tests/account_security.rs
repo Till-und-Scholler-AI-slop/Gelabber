@@ -2,7 +2,7 @@
 //! per account and address (GEL-44), HSTS behind TLS, password change and
 //! signing out everywhere.
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 

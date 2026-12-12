@@ -2,7 +2,7 @@
 //! their requests and their `/ws` upgrade with `426 update_required`, read
 //! from the `User-Agent`; everybody else is answered as before.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::Client;

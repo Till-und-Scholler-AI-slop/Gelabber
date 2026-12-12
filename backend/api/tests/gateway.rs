@@ -1,7 +1,7 @@
 //! Native WS gateway (issue #6): session auth, subscribe, compact events,
 //! heartbeat, Redis Pub/Sub fan-out, reconnect catch-up.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

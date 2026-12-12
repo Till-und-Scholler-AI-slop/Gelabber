@@ -2,7 +2,7 @@
 //! decoration and an uploaded banner on `PATCH /api/me`, and who may read
 //! someone else's card on `GET /api/users/{id}`.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};

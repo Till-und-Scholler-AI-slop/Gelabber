@@ -4,7 +4,7 @@
 //! row. A member leaving on their own (GEL-22) publishes one
 //! `{"t": "c", "d": {"k": "l"}}`, never the removal event `t: "d"`.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;

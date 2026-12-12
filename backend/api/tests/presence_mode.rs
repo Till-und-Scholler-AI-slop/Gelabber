@@ -2,7 +2,7 @@
 //! them, the account's own sockets, typing while invisible, and the end of
 //! a mode.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

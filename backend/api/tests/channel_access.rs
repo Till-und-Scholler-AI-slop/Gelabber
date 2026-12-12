@@ -2,7 +2,7 @@
 //! create and PATCH, the filtered server detail, and the 404 every lookup
 //! gives a member who cannot see the channel.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

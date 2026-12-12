@@ -2,7 +2,7 @@
 //! throw-away database per test from `DATABASE_URL` and applies
 //! `api/migrations`). Requests are driven in-process via `common::Client`.
 
-mod common;
+use crate::common;
 
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Method, StatusCode};

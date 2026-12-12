@@ -1,7 +1,7 @@
 //! Voice signaling (issue #10 + #12): own `op: "sig"`, session + join_voice,
 //! join/leave / mute/deafen / pub/unpub.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

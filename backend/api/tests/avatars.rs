@@ -1,7 +1,7 @@
 //! Uploaded avatars (#208): stored and served by the API, replaced objects
 //! deleted, foreign upload paths refused on `PATCH /api/me`.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use serde_json::json;
