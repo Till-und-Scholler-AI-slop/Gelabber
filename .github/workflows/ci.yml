@@ -459,6 +459,11 @@ jobs:
           python3 -m pip install --quiet --require-hashes --only-binary=:all: \
             --target "$RUNNER_TEMP/python" -r deploy/compose/tests/requirements.txt
 
+      # cargo in the tests makes rustup install rust-toolchain.toml's toolchain
+      # on first use, and two test processes doing that at once collide.
+      - name: Rust toolchain for the tests
+        run: .github/workflows/scripts/rust-toolchain.sh rustfmt
+
       # Also checks that every workflow action is pinned to a commit SHA. The
       # same tests as unittest discover, one class per process (GEL-581).
       - name: Test deployment config

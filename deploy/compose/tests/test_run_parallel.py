@@ -8,6 +8,8 @@ import tempfile
 import textwrap
 import unittest
 
+import workflow_data
+
 RUNNER = Path(__file__).resolve().parent / 'run_parallel.py'
 
 SUITE = {
@@ -97,6 +99,18 @@ class RunParallel(unittest.TestCase):
         result, printed = run(files, str(RUNNER))
         self.assertEqual(result[0], 1)
         self.assertIn('unittest discover finds 5 tests, but the classes held 3', printed)
+
+
+class InCi(unittest.TestCase):
+    def test_the_toolchain_is_installed_before_the_tests_run(self):
+        # The stop hook's cargo fmt and the recipe's cargo metadata each made
+        # rustup install the toolchain; at the same time, they failed (GEL-581).
+        steps = workflow_data.load('ci.yml')['jobs']['deploy']['steps']
+        runs = [str(step.get('run', '')) for step in steps]
+        tests = next(i for i, run in enumerate(runs) if 'run_parallel.py' in run)
+        toolchain = next(i for i, run in enumerate(runs) if 'scripts/rust-toolchain.sh' in run)
+        self.assertLess(toolchain, tests)
+        self.assertIn('rustfmt', runs[toolchain].split())
 
 
 if __name__ == '__main__':
