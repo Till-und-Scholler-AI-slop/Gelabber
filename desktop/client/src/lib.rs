@@ -106,6 +106,9 @@ struct Inner {
     opening: Mutex<std::collections::HashSet<View>>,
     /// Debounce generation for unread refreshes.
     unread_generation: AtomicU64,
+    /// The newest "server detail changed" event per server whose refetch
+    /// waits for the burst to end, numbered across servers.
+    detail_refresh: Mutex<(u64, std::collections::HashMap<uuid::Uuid, u64>)>,
     /// Bumped on every gateway start and stop: events of a socket that was
     /// already replaced are dropped.
     gateway_generation: AtomicU64,
@@ -174,6 +177,7 @@ impl Client {
                 notices: Mutex::new(Vec::new()),
                 opening: Mutex::new(Default::default()),
                 unread_generation: AtomicU64::new(0),
+                detail_refresh: Mutex::new(Default::default()),
                 gateway_generation: AtomicU64::new(0),
                 event_tap: RwLock::new(None),
                 locale_change: AtomicU64::new(0),
@@ -844,5 +848,150 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(fetches(), (1, 1), "{:?}", seen.lock());
+    }
+
+    /// Spins until no request and no timer of `client` is left: waits for
+    /// the debounces to fire and their requests to end, not for a time.
+    fn settle(client: &Client) {
+        let start = Instant::now();
+        while client.busy() || client.scheduled() > 0 {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "the client did not settle"
+            );
+            std::thread::yield_now();
+        }
+    }
+
+    /// A burst of "server detail changed" events (GEL-278: a channel
+    /// renamed, moved, a category added …) reads the server's detail and
+    /// the list once, after the burst.
+    #[test]
+    fn a_burst_of_detail_changes_is_one_refetch() {
+        let (url, seen) = recording_server("kaputt");
+        let client = Client::new(&url).unwrap();
+        let server = uuid::Uuid::from_u128(3);
+        for n in 1..=5 {
+            client.on_gateway(GatewayEvent::Event(EventFrame {
+                t: EventKind::E,
+                s: server,
+                c: None,
+                n,
+                ep: None,
+                i: None,
+                d: Some(serde_json::json!({"k": "a"})),
+                r: None,
+            }));
+        }
+        settle(&client);
+        let seen = seen.lock().clone();
+        let count = |prefix: &str| seen.iter().filter(|l| l.starts_with(prefix)).count();
+        assert_eq!(count("GET /api/servers "), 1, "{seen:?}");
+        assert_eq!(count(&format!("GET /api/servers/{server} ")), 1, "{seen:?}");
+    }
+
+    /// `channel_deleted` of the channel on screen says so once
+    /// ("Dieser Kanal wurde gelöscht.", GEL-278) and the channel leaves
+    /// the detail, so the page moves on. Another channel deleted, or the
+    /// open one taken away by a role change, says nothing.
+    #[test]
+    fn the_open_channel_deleted_is_a_notice() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let detail: ServerDetail =
+            serde_json::from_str(include_str!("../tests/fixtures/server_detail.json")).unwrap();
+        let server = detail.server.id;
+        let allgemein = detail.channels[0].id;
+        let wohnzimmer = detail.channels[1].id;
+        client.write(|s| {
+            s.server_details.insert(server, detail);
+            s.view = View {
+                server: Some(server),
+                channel: Some(allgemein),
+            };
+        });
+        let changed = |n: u64, d: serde_json::Value| {
+            GatewayEvent::Event(EventFrame {
+                t: EventKind::E,
+                s: server,
+                c: None,
+                n,
+                ep: None,
+                i: None,
+                d: Some(d),
+                r: None,
+            })
+        };
+        let listed = |channel: uuid::Uuid| {
+            client.with_state(|s| {
+                s.detail(server)
+                    .unwrap()
+                    .channels
+                    .iter()
+                    .any(|c| c.id == channel)
+            })
+        };
+        // Lost access: the refetch drops it, nothing says "deleted".
+        client.on_gateway(changed(1, serde_json::json!({"k": "a"})));
+        client.on_gateway(changed(
+            2,
+            serde_json::json!({"k": "a", "channel_deleted": wohnzimmer}),
+        ));
+        assert!(!listed(wohnzimmer));
+        assert_eq!(client.take_notices(), []);
+
+        client.on_gateway(changed(
+            3,
+            serde_json::json!({"k": "a", "channel_deleted": allgemein}),
+        ));
+        assert!(!listed(allgemein));
+        assert_eq!(
+            client.take_notices(),
+            [Notice::Info("Dieser Kanal wurde gelöscht.".into())]
+        );
+    }
+
+    /// `pf` (GEL-278): a DM peer's new profile names the DM and their
+    /// messages in it at once.
+    #[test]
+    fn a_profile_frame_renames_the_dm_peer() {
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let dm = uuid::Uuid::from_u128(5);
+        let peer = uuid::Uuid::from_u128(2);
+        client.write(|s| {
+            s.dms = vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": dm, "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+                    "peer": {"id": peer, "name": "Lena", "avatar_url": null},
+                }))
+                .unwrap(),
+            ];
+            let history = s.channel_mut(dm);
+            history.loaded = true;
+            history.upsert(
+                serde_json::from_value(serde_json::json!({
+                    "id": uuid::Uuid::from_u128(9), "channel_id": dm,
+                    "author": {"id": peer, "name": "Lena", "avatar_url": null},
+                    "content": "Hallo", "created_at": "2026-11-01T00:00:00Z",
+                    "revision": 1, "created_order": 1,
+                }))
+                .unwrap(),
+            );
+        });
+        let frame: ServerFrame = serde_json::from_value(serde_json::json!({
+            "op": "pf",
+            "p": {"user_id": peer, "name": "Lena K.", "avatar_url": "/a/lena.png",
+                  "status_text": null, "accent_color": null, "avatar_decoration": null},
+        }))
+        .unwrap();
+        client.on_gateway(GatewayEvent::Frame(frame));
+        client.with_state(|s| {
+            let listed = &s.dm(dm).unwrap().peer;
+            assert_eq!(listed.name, "Lena K.");
+            assert_eq!(listed.avatar_url.as_deref(), Some("/a/lena.png"));
+            let author = &s.messages(dm).unwrap().messages[0].author;
+            assert_eq!(author.name, "Lena K.");
+            assert_eq!(author.avatar_url.as_deref(), Some("/a/lena.png"));
+        });
     }
 }

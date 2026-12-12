@@ -950,6 +950,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ProfileUpdate;
 
     fn id(n: u128) -> Uuid {
         Uuid::from_u128(n)
@@ -1124,6 +1125,35 @@ mod tests {
             assert_eq!(f, frame);
             assert_eq!(serde_json::to_string(&f).unwrap(), text);
         }
+    }
+
+    /// `pf` (GEL-278) as the server sends it reads as a profile; one whose
+    /// profile does not read is not a frame, and an op this client does
+    /// not know stays unknown whatever it carries.
+    #[test]
+    fn a_profile_frame_decodes_like_the_server_sends_it() {
+        let pf = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","avatar_url":null,"status_text":"da","accent_color":"#aabbcc","avatar_decoration":null}}"##;
+        let f: ServerFrame = serde_json::from_str(pf).unwrap();
+        assert_eq!(
+            f,
+            ServerFrame::Profile {
+                p: ProfileUpdate {
+                    user_id: id(1),
+                    name: "Ada".into(),
+                    avatar_url: None,
+                    status_text: Some("da".into()),
+                    accent_color: Some("#aabbcc".into()),
+                    avatar_decoration: None,
+                }
+            }
+        );
+        let bad = r#"{"op":"pf","p":{"user_id":"ada","name":"Ada"}}"#;
+        assert!(serde_json::from_str::<ServerFrame>(bad).is_err());
+        assert_eq!(undecodable_topic(bad), None);
+        let unknown =
+            r#"{"op":"pz","p":{"user_id":"00000000-0000-0000-0000-000000000001"},"s":"x","n":[1]}"#;
+        let f: ServerFrame = serde_json::from_str(unknown).unwrap();
+        assert_eq!(f, ServerFrame::Unknown);
     }
 
     #[test]

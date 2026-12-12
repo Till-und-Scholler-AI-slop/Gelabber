@@ -1,7 +1,7 @@
 //! Servers (web/src/i18n/catalogs/servers.ts): adding, creating and joining
 //! one, the category and channel dialogs, invite links, the server's
-//! overview, the sidebar's voice heading and the toasts of failed server
-//! writes.
+//! overview, the sidebar's voice heading, the toasts of failed server
+//! writes and of a deleted channel.
 
 use crate::{Locale, get, plural};
 
@@ -91,6 +91,9 @@ crate::strings! {
     overview_own_screen = "Dein Bildschirm" | "Your screen";
 
     load_server = "Der Server konnte nicht geladen werden." | "The server couldn’t be loaded.";
+    /// The open channel was deleted; the page moved to the server's first
+    /// channel (GEL-278).
+    channel_deleted = "Dieser Kanal wurde gelöscht." | "This channel was deleted.";
 
     error_server_not_saved = "Server nicht gespeichert." | "Server not saved.";
     error_server_not_deleted = "Server nicht gelöscht." | "Server not deleted.";
