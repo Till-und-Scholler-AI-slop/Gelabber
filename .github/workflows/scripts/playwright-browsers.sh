@@ -16,6 +16,9 @@ if [ "${1:-}" = --web ]; then
 fi
 [ "$#" -gt 0 ] || { echo "usage: playwright-browsers.sh [--web <dir>] <browser>..." >&2; exit 2; }
 cd "$web"
+# The dry run reads apt's package lists: stale ones, as the image has them,
+# leave out the upgrades the install's fresh ones then call missing (GEL-583).
+"$root/.github/workflows/scripts/apt-install.sh" --update
 # The dry run lists the missing packages indented by two spaces, one per
 # line, and then exits 1; any other failure stops here.
 status=0

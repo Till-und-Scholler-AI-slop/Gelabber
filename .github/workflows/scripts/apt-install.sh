@@ -13,10 +13,16 @@
 # packages comes from one, and one failing fails the whole update.
 #
 # Usage: apt-install.sh PACKAGE...
+#        apt-install.sh --update    only the package lists, once per job, for
+#                                   apt's dry runs (playwright-browsers.sh)
 set -euo pipefail
 
-if [ "$#" -eq 0 ]; then
-  echo "usage: $0 PACKAGE..." >&2
+update_only=false
+if [ "${1:-}" = --update ] && [ "$#" -eq 1 ]; then
+  update_only=true
+  shift
+elif [ "$#" -eq 0 ] || [ "${1:-}" = --update ]; then
+  echo "usage: $0 PACKAGE... | --update" >&2
   exit 2
 fi
 
@@ -98,6 +104,9 @@ for attempt in "${!limits[@]}"; do
   if [ ! -e "$updated" ]; then
     apt_get_within "$update_limit" update || continue
     touch "$updated"
+  fi
+  if $update_only; then
+    exit 0
   fi
   if apt_get_within "$limit" install -y --no-install-recommends --download-only "$@"; then
     echo "apt-install: fetched in $((SECONDS - start)) s (attempt $((attempt + 1)))"

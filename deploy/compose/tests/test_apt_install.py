@@ -77,8 +77,9 @@ MICROSOFT = 'https://packages.microsoft.com/ubuntu/24.04/prod/'
 
 
 class AptInstall(unittest.TestCase):
-    def run_script(self, *packages, layout='deb822', broken=(), missing=()):
-        """Runs the script; returns (result, apt-get calls, mirror list after)."""
+    def run_script(self, *packages, layout='deb822', broken=(), missing=(), earlier=None):
+        """Runs the script, after a run with `earlier` arguments in the same
+        job if given; returns (result, apt-get calls, mirror list after)."""
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         etc, bin_dir = tmp / 'etc-apt', tmp / 'bin'
         (etc / 'sources.list.d').mkdir(parents=True)
@@ -104,8 +105,9 @@ class AptInstall(unittest.TestCase):
         env = dict(os.environ, PATH=f'{bin_dir}:{os.environ["PATH"]}', APT_INSTALL_ETC=str(etc),
                    RUNNER_TEMP=str(tmp), CALLS=str(calls), BROKEN=' '.join(broken),
                    MISSING=' '.join(missing))
-        result = subprocess.run(['bash', str(SCRIPT), *packages], env=env,
-                                capture_output=True, text=True, timeout=60)
+        for args in ([earlier] if earlier else []) + [packages]:
+            result = subprocess.run(['bash', str(SCRIPT), *args], env=env,
+                                    capture_output=True, text=True, timeout=60)
         return result, calls.read_text().splitlines(), mirrors.read_text().split()[0]
 
     def test_a_failing_third_party_repository_does_not_fail_the_install(self):
@@ -129,6 +131,21 @@ class AptInstall(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f'switching to {ARCHIVE}', result.stdout)
         self.assertEqual(first, ARCHIVE)
+        self.assertIn('install -y --no-install-recommends --no-download nsis', calls)
+
+    def test_update_fetches_only_the_lists_and_once_per_job(self):
+        result, calls, _ = self.run_script('--update', broken=[MICROSOFT])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ['update'])
+        for args in ((), ('--update', 'nsis')):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_script(*args)[0].returncode, 2)
+
+    def test_an_install_after_an_update_fetches_the_lists_no_more(self):
+        result, calls, _ = self.run_script('nsis', earlier=['--update'])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls[0], 'update')
+        self.assertEqual(calls.count('update'), 1)
         self.assertIn('install -y --no-install-recommends --no-download nsis', calls)
 
     def test_a_missing_package_fails(self):
