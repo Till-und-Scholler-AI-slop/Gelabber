@@ -1523,20 +1523,14 @@ mod tests {
         wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
         assert_eq!(opened.opened(), [release_page("0.99.0")]);
 
-        // Nothing to click: pacman's update, an install at work, or a call
-        // that holds the app (the click would fail unseen).
+        // Nothing to click: pacman's update, or an install at work.
         let downloading = Phase::Downloading {
             downloaded: 1,
             total: Some(2),
         };
-        let in_call = SetupView {
-            in_call: true,
-            ..waiting(Offer::Restart, Phase::Offer)
-        };
         for view in [
             waiting(Offer::PackageManager, Phase::Offer),
             waiting(Offer::Restart, downloading),
-            in_call,
         ] {
             show_setup(&harness.ctx, Some(view));
             wait_for(&mut harness, "the plain name", |h| {

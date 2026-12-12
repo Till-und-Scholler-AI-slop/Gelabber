@@ -62,8 +62,6 @@ crate::strings! {
     setup_checking_updates = "Suche läuft…" | "Checking…";
 
     // Updates (native only).
-    update_in_call = "Während eines Anrufs startet Gelabber nicht neu. Das Update kommt nach dem Auflegen."
-        | "Gelabber doesn’t restart during a call. The update comes after you hang up.";
     update_line_checking = " Suche läuft …" | " Checking…";
     update_line_latest = " Das ist die neueste Version." | " This is the latest version.";
     /// The update server answered with an error (GEL-540); the status sits

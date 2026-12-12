@@ -34,7 +34,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{Context, Id, ViewportCommand};
-use gelabber_client::Client;
+use gelabber_call::logic::{self as call_logic, CallIntent, Resume};
+use gelabber_client::{Client, GatewayStatus};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -158,6 +159,9 @@ pub struct Platform {
     stored: state::Stored,
     saved: state::Stored,
     restored_for: Option<Uuid>,
+    /// The call a crash or an update restart ended, until the gateway is
+    /// ready to join it again (GEL-290).
+    resume: Option<CallIntent>,
     ptt: PttLink,
     updates: update::Updater,
     /// The window title last sent (`titleWith`, or a sign-in page's).
@@ -199,6 +203,7 @@ impl Platform {
             saved: stored.clone(),
             stored,
             restored_for: None,
+            resume: None,
             ptt: PttLink::default(),
             updates: update::Updater::default(),
             title: "Gelabber".into(),
@@ -355,6 +360,9 @@ impl Platform {
         self.updates.setup(ctx);
         self.in_setup = app.is_none();
         let Some(app) = app else {
+            // Leaving for another instance left the call.
+            self.follow_call(None);
+            self.save();
             self.show_unread(ctx, tray::Unread::default(), "Gelabber".into());
             // The call ended with the app: the global key goes with it.
             self.ptt.stop(ctx);
@@ -440,11 +448,12 @@ impl Platform {
         }
         if self.next_tick.is_none_or(|next| now >= next) {
             self.next_tick = Some(now + Duration::from_millis(500));
+            self.follow_call(Some(&mut *app));
             let route = app.nav().route().clone();
             self.tick(ctx, &client, &route, in_front);
         }
         // An accepted update: the window closes, main.rs runs the installer.
-        if self.updates.tick(&client, now, update::call_busy(&call)) {
+        if self.updates.tick(&client, now) {
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -519,12 +528,65 @@ impl Platform {
             self.restored_for = Some(user);
             chat::switch_account(ctx, user);
             shell::switch_account(ctx, user);
+            self.resume = None;
             if let Some(account) = self.stored.accounts.get(&user) {
                 shell::restore_memory(ctx, user, account.memory());
                 chat::restore_drafts(ctx, account.fresh_drafts(state::now_ms()));
                 client.restore_outbox(user, account.outbox.clone());
+                self.resume = account.call.clone();
             }
         }
+    }
+
+    /// The stored call intent follows the call (GEL-290): a start's intent
+    /// waits for the gateway and is joined once, then the running call is
+    /// kept, and none once it ended. No app (the setup screen) is no call.
+    fn follow_call(&mut self, mut app: Option<&mut GelabberApp>) {
+        let Some(user) = self.restored_for else {
+            return;
+        };
+        let now = state::now_ms();
+        if let Some(intent) = self.resume.clone() {
+            let (ready, in_call) = app.as_deref().map_or((false, false), |app| {
+                (
+                    app.client()
+                        .with_state(|s| s.gateway == GatewayStatus::Open),
+                    app.call().with_state(|s| s.channel.is_some()),
+                )
+            });
+            match call_logic::resume(&intent, user, now, ready, in_call) {
+                Resume::Wait => return,
+                Resume::Join => {
+                    if let Some(app) = app.as_deref_mut() {
+                        app.resume_call(&intent);
+                    }
+                }
+                Resume::Drop => {}
+            }
+            self.resume = None;
+        }
+        let account = self.stored.accounts.entry(user).or_default();
+        let current = app.and_then(|app| {
+            let call = app.call().state();
+            let client = app.client();
+            let stored = account.call.as_ref();
+            CallIntent::of(
+                &call,
+                user,
+                |server, channel| {
+                    client
+                        .with_state(|s| s.channel(channel).map(|c| c.name.clone()))
+                        .or_else(|| {
+                            stored
+                                .filter(|i| (i.server_id, i.channel_id) == (server, channel))
+                                .map(|i| i.channel_name.clone())
+                        })
+                        .unwrap_or_default()
+                },
+                now,
+            )
+        });
+        account.call = call_logic::follow_call(account.call.as_ref(), current);
     }
 
     fn remember(&mut self, ctx: &Context, client: &Client, me: Option<Uuid>) {
@@ -544,6 +606,11 @@ impl Platform {
         }
         self.track_window(ctx);
         self.stored.sidebars = crate::screens::layout::sidebars(ctx);
+        self.save();
+    }
+
+    /// Writes what changed since the last write.
+    fn save(&mut self) {
         if self.stored != self.saved {
             state::save(&self.stored);
             self.saved = self.stored.clone();
@@ -600,12 +667,23 @@ impl Platform {
 
     /// The app ends: what it showed goes, what it remembers is written.
     pub fn on_exit(&mut self) {
+        self.exit(update::restarting());
+    }
+
+    /// [`Self::on_exit`]. Quitting leaves the call on purpose; the restart
+    /// for an update (`restarting`) keeps its intent for the new version to
+    /// join (GEL-290).
+    fn exit(&mut self, restarting: bool) {
         self.notifier.clear();
         self.screen = None;
-        if self.stored != self.saved {
-            state::save(&self.stored);
-            self.saved = self.stored.clone();
+        if !restarting
+            && let Some(account) = self
+                .restored_for
+                .and_then(|u| self.stored.accounts.get_mut(&u))
+        {
+            account.call = None;
         }
+        self.save();
         // The queued writes (state, settings, volumes) finish before the process ends.
         if !paths::flush(Duration::from_secs(3)) {
             tracing::warn!("state: writes still running at exit");
@@ -731,6 +809,156 @@ mod tests {
         let window = stored.window.unwrap();
         assert_eq!((window.width, window.height), (900.0, 700.0));
         drop(config);
+    }
+
+    /// GEL-290: the call a crash left a minute ago is joined again once the
+    /// gateway is ready, and a notice says so; the running call then keeps
+    /// its intent current.
+    #[test]
+    fn a_start_joins_the_call_a_crash_left_once_the_gateway_is_ready() {
+        use crate::app::testkit::{FakeApi, HOME, LENA, eventually, workspace};
+        use gelabber_call::{CallState, CallStatus};
+        // Wohnzimmer, the fixture's voice channel.
+        const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
+        let _config = paths::testing::TempConfig::new("platform-resume");
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let (home, sofa, lena): (Uuid, Uuid, Uuid) = (
+            HOME.parse().unwrap(),
+            SOFA.parse().unwrap(),
+            LENA.parse().unwrap(),
+        );
+        let left = CallIntent {
+            server_id: home,
+            channel_id: sofa,
+            channel_name: "Wohnzimmer".into(),
+            muted: true,
+            deafened: true,
+            user_id: lena,
+            at: state::now_ms() - 60_000,
+        };
+        let mut stored = state::Stored::default();
+        stored.accounts.entry(lena).or_default().call = Some(left.clone());
+        state::save(&stored);
+        assert!(paths::flush(Duration::from_secs(3)));
+
+        let ctx = Context::default();
+        let pass = |platform: &mut Platform, app: &mut GelabberApp| {
+            platform.next_tick = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(app));
+            });
+            out.textures_delta.clear();
+        };
+        let start = |api: &FakeApi| {
+            let client = Client::new(&api.origin).unwrap();
+            let app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+            app.call().count_joins_only();
+            client.restore_session();
+            (Platform::new(None), app, client)
+        };
+
+        // A gateway that does not open: the intent waits, and stays.
+        let down = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let (mut platform, mut app, client) = start(&down);
+        eventually("the gateway's first try", || {
+            client.with_state(|s| s.me().is_some() && s.gateway != GatewayStatus::Idle)
+        });
+        pass(&mut platform, &mut app);
+        assert_eq!(platform.restored_for, Some(lena));
+        assert_eq!(app.call().join_attempts(), 0);
+        assert_eq!(platform.stored.accounts[&lena].call, Some(left.clone()));
+        platform.exit(true);
+        drop((platform, app, client));
+
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let (mut platform, mut app, client) = start(&api);
+        eventually("the join", || {
+            pass(&mut platform, &mut app);
+            app.call().join_attempts() > 0
+        });
+        assert_eq!(app.call().last_join(), Some((home, sofa, false)));
+        assert_eq!(app.toast_texts(), ["Anruf in Wohnzimmer fortgesetzt."]);
+
+        // The call runs as the join started it, its server open: its
+        // intent stays, renewed.
+        client.open_server(home);
+        eventually("the server's channels", || {
+            client.with_state(|s| s.channel(sofa).is_some())
+        });
+        app.call().set_state(CallState {
+            status: CallStatus::Connecting,
+            server: Some(home),
+            channel: Some(sofa),
+            muted: true,
+            deafened: true,
+            pre_deafen_muted: true,
+            ..CallState::default()
+        });
+        pass(&mut platform, &mut app);
+        let kept = platform.stored.accounts[&lena].call.clone().unwrap();
+        assert_eq!(
+            kept,
+            CallIntent {
+                at: kept.at,
+                ..left.clone()
+            }
+        );
+        assert!(kept.at >= left.at + 60_000);
+        // Joined once only.
+        pass(&mut platform, &mut app);
+        assert_eq!(app.call().join_attempts(), 1);
+    }
+
+    /// GEL-290: the intent goes with the call, also when the app goes for
+    /// another instance; quitting forgets it, the restart for an update
+    /// keeps it for the new version.
+    #[test]
+    fn only_the_restart_for_an_update_keeps_the_call_for_the_next_start() {
+        use gelabber_call::{CallState, CallStatus};
+        let user = Uuid::from_u128(7);
+        let running = CallState {
+            status: CallStatus::Connected,
+            server: Some(Uuid::from_u128(1)),
+            channel: Some(Uuid::from_u128(2)),
+            ..CallState::default()
+        };
+        let stored_call = |platform: &Platform| {
+            platform
+                .stored
+                .accounts
+                .get(&user)
+                .and_then(|a| a.call.clone())
+        };
+        for restarting in [true, false] {
+            let config = paths::testing::TempConfig::new("platform-call-exit");
+            let ctx = Context::default();
+            let client = Client::new("http://127.0.0.1:9").unwrap();
+            let mut platform = Platform::new(None);
+            let mut app = GelabberApp::with_context(&ctx, client, None);
+            platform.restored_for = Some(user);
+            app.call().set_state(running.clone());
+            platform.follow_call(Some(&mut app));
+            assert!(stored_call(&platform).is_some());
+            // "Verlassen", a kick, a lost connection: no call runs.
+            app.call().set_state(CallState::default());
+            platform.follow_call(Some(&mut app));
+            assert_eq!(stored_call(&platform), None);
+            // Another instance: no app, no call.
+            app.call().set_state(running.clone());
+            platform.follow_call(Some(&mut app));
+            platform.follow_call(None);
+            assert_eq!(stored_call(&platform), None);
+
+            app.call().set_state(running.clone());
+            platform.follow_call(Some(&mut app));
+            platform.exit(restarting);
+            let next_start = state::load()
+                .accounts
+                .get(&user)
+                .and_then(|a| a.call.clone());
+            assert_eq!(next_start.is_some(), restarting, "restarting: {restarting}");
+            drop(config);
+        }
     }
 
     /// Signed out on the sign-in page, the window title names the page and

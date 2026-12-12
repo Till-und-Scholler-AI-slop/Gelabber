@@ -200,11 +200,9 @@ starts the setup with ShellExecuteW as the updater plugin does:
 passively into the same folder, keeps the shortcuts with their
 AppUserModelID and starts the new version with the same arguments.
 
-The call lock works as the Tauri app's `Media::busy` did: during a call (joining,
-connected, reconnecting, a channel held) or the microphone test, and for a
-minute after, no notice shows. An installer downloaded when a call began
-waits and installs once the lock lifts. "Später" hides the notice for the
-version until the next start; the update stays in reach: a dot on the
+A call does not hold the update (GEL-290; the Tauri app's call lock is
+gone): the restart keeps the call intent, and the new version joins the
+call again. "Später" hides the notice for the version until the next start; the update stays in reach: a dot on the
 avatar and "Update installieren (x.y.z)" or "Update herunterladen (x.y.z)"
 in the user menu, above "Instanz wechseln …" (not for pacman's update).
 
@@ -213,9 +211,29 @@ suchen" and the state ("Installiert: x. Verfügbar: y."), for every install,
 with what the update found offers ("Update installieren" in the Windows
 setup, "Update herunterladen", or pacman's line). The setup screen shows the state
 and "Update installieren" only where the app installs itself; installing
-from there needs no server (the download runs on a thread of its own) and
-no call holds it (the way to setup left the call). There the card shows the
-install, so the notice does not.
+from there needs no server (the download runs on a thread of its own).
+There the card shows the install, so the notice does not.
+
+## Call intent (GEL-290)
+
+Being in a call outlives the process. While a call runs (connecting,
+connected or reconnecting), `native-state.json` keeps its intent in the
+account's entry, `call`: `server_id`, `channel_id`, `channel_name`, `muted`
+(the microphone choice without deafen), `deafened`, `user_id` and `at`
+(milliseconds since 1970). `Platform::follow_call` derives it from the call
+twice a second and writes it again on a change and every 30 seconds, so a
+crash leaves a recent one. Every other end of the call clears it, as the
+call state then shows no running call: "Verlassen", a kick or ban, a seat
+the server refuses (access taken away), signing out, switching the instance
+(no app on the setup screen), and the connection lost for good. Quitting
+the app leaves the call on purpose and clears it too; only the exit for an
+update's installer (`update::restarting`) keeps it.
+
+At the next start the account's intent, if at most five minutes old
+(`gelabber_call::logic::resume`), waits for the gateway and is then joined
+with its mute and deafen; a notice says "Anruf in … fortgesetzt." with
+"Verlassen". An older intent, another account's, or a call joined meanwhile
+drops it.
 
 ## AppUserModelID (`aumid.rs`)
 
@@ -232,7 +250,7 @@ notification service, the portal and the screen inhibition (portal, screen
 saver, neither) against fakes on a private
 `dbus-daemon` (skipped where it is missing), signatures (throwaway keys:
 wrong key, wrong or missing version, tampered file), the manifest, the
-call lock, the update check and the installer download against a local
+update check and the installer download against a local
 HTTP server, the setup's command line, the notice's texts and buttons,
 and a pass of `Platform` without a desktop. The parity scenes
 `update-notice` and `update-downloading` compare the notice with the

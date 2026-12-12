@@ -128,7 +128,13 @@ async fn blocking<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -
 
 // ------------------------------------------------------------- commands
 
-pub(crate) fn join(inner: &Arc<Inner>, server: Uuid, channel: Uuid, mute: bool) {
+pub(crate) fn join(
+    inner: &Arc<Inner>,
+    server: Uuid,
+    channel: Uuid,
+    mute: bool,
+    kept: Option<(bool, bool)>,
+) {
     let client = inner.client().clone();
     let Some(me) = me(&client) else { return };
     let previous = inner.media.session.lock().take();
@@ -140,10 +146,10 @@ pub(crate) fn join(inner: &Arc<Inner>, server: Uuid, channel: Uuid, mute: bool) 
             s.server == Some(server) && s.channel == Some(channel),
         )
     });
-    let kept = {
+    let kept = kept.unwrap_or_else(|| {
         let settings = inner.settings();
         (settings.join_muted, settings.join_deafened)
-    };
+    });
     let (muted, deafened, pre_deafen_muted) = logic::join_flags(current, kept, mute);
     if let Some(previous) = previous {
         previous.stop();

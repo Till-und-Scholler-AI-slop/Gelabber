@@ -3,11 +3,13 @@
 //! lastChannel.ts, dms/lastDm.ts), unsent texts for a week
 //! (messages/drafts.ts), the messages not sent yet (GEL-306), the window's
 //! size and position, and the sidebars' widths and the folded channel list
-//! (components/sidebarLayout.ts). Per-person volumes are
-//! screens/voice/volume.rs's (`user-volumes.json`).
+//! (components/sidebarLayout.ts), and the call a crash or an update restart
+//! would end (GEL-290). Per-person volumes are screens/voice/volume.rs's
+//! (`user-volumes.json`).
 
 use std::collections::HashMap;
 
+use gelabber_call::logic::CallIntent;
 use gelabber_client::StoredSend;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -52,6 +54,9 @@ pub struct Account {
         deserialize_with = "readable_sends"
     )]
     pub outbox: Vec<StoredSend>,
+    /// The call that runs, for the next start to join again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<CallIntent>,
 }
 
 /// The sends this build can read: one it cannot (a newer version's) is left
@@ -236,6 +241,7 @@ impl From<&Memory> for Account {
             dm: m.dm,
             drafts: HashMap::new(),
             outbox: Vec::new(),
+            call: None,
         }
     }
 }

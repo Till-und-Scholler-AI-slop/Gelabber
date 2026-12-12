@@ -408,6 +408,15 @@ pub fn percent(percent: &str) -> String {
     }
 }
 
+/// After a crash or an update restart the app joined the call again
+/// (GEL-290); the notice offers "Verlassen".
+pub fn call_resumed(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Anruf in {channel} fortgesetzt."),
+        Locale::En => format!("Call in {channel} resumed."),
+    }
+}
+
 /// "Taub in {channel}".
 pub fn state_icons_deafened_in(channel: &str) -> String {
     match get() {

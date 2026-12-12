@@ -784,16 +784,29 @@ impl Call {
     /// with the settings' `join_muted`/`join_deafened`; a move keeps the
     /// call's.
     pub fn join(&self, server: Uuid, channel: Uuid) {
-        self.join_as(server, channel, false);
+        self.join_as(server, channel, false, None);
     }
 
     /// [`Self::join`], with the microphone closed when it starts a call
     /// ("Zuschauen" from outside one, GEL-114); a move keeps the call's.
     pub fn join_muted(&self, server: Uuid, channel: Uuid) {
-        self.join_as(server, channel, true);
+        self.join_as(server, channel, true, None);
     }
 
-    fn join_as(&self, server: Uuid, channel: Uuid, mute: bool) {
+    /// Joins the call of `intent` again, with its microphone choice and
+    /// deafen instead of the settings' (GEL-290).
+    pub fn resume(&self, intent: &logic::CallIntent) {
+        self.join_as(
+            intent.server_id,
+            intent.channel_id,
+            false,
+            Some((intent.muted, intent.deafened)),
+        );
+    }
+
+    /// `kept`: the microphone choice and deafen a join from outside a call
+    /// starts with; `None` takes the settings'.
+    fn join_as(&self, server: Uuid, channel: Uuid, mute: bool, kept: Option<(bool, bool)>) {
         #[cfg(feature = "testing")]
         {
             self.inner.joins.fetch_add(1, Ordering::AcqRel);
@@ -804,12 +817,12 @@ impl Call {
         }
         #[cfg(feature = "media")]
         {
-            media::join(&self.inner, server, channel, mute);
+            media::join(&self.inner, server, channel, mute, kept);
             self.sync_push_to_talk();
         }
         #[cfg(not(feature = "media"))]
         {
-            let _ = (server, channel, mute);
+            let _ = (server, channel, mute, kept);
             self.inner
                 .write(|s| s.status = CallStatus::Failed(logic::no_media_core().into()));
             self.inner.notify(logic::no_media_core());
