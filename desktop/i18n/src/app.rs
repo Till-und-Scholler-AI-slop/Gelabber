@@ -58,6 +58,14 @@ crate::strings! {
     setup_switch_in_call_message = "Du verlässt dabei den Sprachkanal."
         | "This makes you leave the voice channel.";
     setup_switch_in_call_confirm = "Instanz wechseln" | "Switch instance";
+
+    // `gelabber://` links (GEL-312, native only).
+    link_refused = "Diesen Link kann Gelabber nicht öffnen."
+        | "Gelabber can’t open this link.";
+    link_switch_message = "Der Link gehört zu einer anderen Instanz. Du wechselst dafür dorthin."
+        | "The link belongs to another instance. Opening it switches you there.";
+    link_switch_in_call = "Der Link gehört zu einer anderen Instanz. Du verlässt dafür den Sprachkanal."
+        | "The link belongs to another instance. Opening it makes you leave the voice channel.";
     setup_updates_title = "Updates" | "Updates";
     setup_installing = "Wird installiert…" | "Installing…";
     setup_check_updates = "Nach Updates suchen" | "Check for updates";
@@ -174,6 +182,14 @@ pub fn recovery_retry_in(seconds: u64) -> String {
     match get() {
         Locale::De => format!("Neuer Versuch in {seconds} s"),
         Locale::En => format!("Trying again in {seconds} s"),
+    }
+}
+
+/// The question before a `gelabber://` link switches to its instance.
+pub fn link_switch_title(host: &str) -> String {
+    match get() {
+        Locale::De => format!("Zu {host} wechseln?"),
+        Locale::En => format!("Switch to {host}?"),
     }
 }
 
