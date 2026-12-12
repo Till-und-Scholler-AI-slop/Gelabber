@@ -23,6 +23,8 @@ import os, sys
 args = sys.argv[1:]
 with open(os.environ['CALLS'], 'a') as calls:
     calls.write('npx ' + ' '.join(args) + '\n')
+with open(os.environ['CALLS'] + '.where', 'a') as where:
+    where.write(os.getcwd() + '\n')
 if args[:3] == ['playwright', 'install-deps', '--dry-run']:
     installed = any(line.startswith('apt-install.sh') for line in open(os.environ['CALLS']))
     missing = os.environ['STILL_MISSING' if installed else 'MISSING'].split()
@@ -61,7 +63,10 @@ class PlaywrightBrowsers(unittest.TestCase):
                    MISSING=' '.join(missing), STILL_MISSING=' '.join(still_missing),
                    BROKEN='1' if broken else '')
         result = subprocess.run(['bash', str(scripts / 'playwright-browsers.sh'), *browsers],
-                                env=env, capture_output=True, text=True, timeout=60)
+                                env=env, capture_output=True, text=True, timeout=60, cwd=tmp)
+        # The directories npx ran in.
+        self.root = tmp.resolve()
+        self.where = {Path(line).resolve() for line in Path(f'{calls}.where').read_text().splitlines()}
         return result, calls.read_text().splitlines()
 
     def test_missing_packages_go_through_apt_install(self):
@@ -71,6 +76,21 @@ class PlaywrightBrowsers(unittest.TestCase):
                                  'apt-install.sh fonts-unifont libnss3',
                                  'npx playwright install-deps --dry-run chromium firefox',
                                  'npx playwright install chromium firefox'])
+
+    def test_it_runs_the_playwright_of_web_by_default(self):
+        result, _ = self.run_script('chromium', missing=['libnss3'])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.where, {self.root / 'web'})
+
+    def test_another_web_client_brings_its_own_playwright(self):
+        # desktop-live's previous minor leg: that release's Chromium and its
+        # packages, nothing of this tree's web/ (GEL-583).
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        result, calls = self.run_script('--web', str(tmp), 'chromium', missing=['libnss3'])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ['npx playwright install-deps --dry-run chromium', 'apt-install.sh libnss3',
+                                 'npx playwright install-deps --dry-run chromium', 'npx playwright install chromium'])
+        self.assertEqual(self.where, {tmp.resolve()})
 
     def test_a_package_still_missing_after_the_install_fails(self):
         result, calls = self.run_script('chromium', missing=['libnss3', 'fonts-unifont'],
