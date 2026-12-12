@@ -43,6 +43,7 @@ jobs:
       minio: ${{ steps.areas.outputs.minio }}
       minio-build: ${{ steps.areas.outputs.minio-build }}
       images: ${{ steps.areas.outputs.images }}
+      release-caches: ${{ steps.areas.outputs.release-caches }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,8 +112,9 @@ jobs:
           elif [ "$EVENT" = pull_request ]; then
             git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py >> "$GITHUB_OUTPUT"
           elif [ -n "$REUSED_RUN" ]; then
-            echo "Run $REUSED_RUN passed this tree: no area runs again." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Run $REUSED_RUN passed this tree: no area runs again. The desktop apps build once more as that release candidate did, for main's caches." | tee -a "$GITHUB_STEP_SUMMARY"
             python3 .github/workflows/scripts/changes.py < /dev/null >> "$GITHUB_OUTPUT"
+            echo "release-caches=true" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "A push to main that reuses no run checks every area." | tee -a "$GITHUB_STEP_SUMMARY"
             python3 .github/workflows/scripts/changes.py --all < /dev/null >> "$GITHUB_OUTPUT"
@@ -699,10 +701,14 @@ jobs:
     with:
       build: ${{ needs.changes.outputs.minio-build == 'true' }}
 
+  # A release pull request reads main's caches, not the development line's,
+  # and a push to main that reuses its run checks nothing. So that push
+  # builds the desktop apps as the candidate did, to keep main's Rust caches
+  # (7 days unused, then GitHub drops them) for the next release (GEL-586).
   desktop:
     name: Desktop
     needs: changes
-    if: needs.changes.outputs.desktop == 'true'
+    if: needs.changes.outputs.desktop == 'true' || needs.changes.outputs.release-caches == 'true'
     # read: desktop-native.yml's prebuilt job asks for it; GitHub checks the grant even where it is skipped.
     permissions:
       actions: read
@@ -711,7 +717,7 @@ jobs:
     with:
       # Packages after merge, for manual runs and for release candidates; never for other pull requests.
       package: ${{ github.event_name != 'pull_request' || needs.changes.outputs.candidate == 'true' }}
-      candidate: ${{ needs.changes.outputs.candidate == 'true' }}
+      candidate: ${{ needs.changes.outputs.candidate == 'true' || needs.changes.outputs.release-caches == 'true' }}
       # The media core's own tests, unless a pull request changes nothing they
       # read (GEL-559). Pushes run them: the development line sees a runner
       # image that breaks them, and the Windows cache holds their worker.

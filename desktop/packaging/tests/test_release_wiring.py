@@ -139,14 +139,38 @@ class NativeWiring(unittest.TestCase):
         # In which modes they are made (never for a pull request but a
         # release candidate): deploy/compose/tests/test_desktop_native_modes.py.
 
+    def smoke_test(self, package):
+        """What core-linux's smoke test builds and starts, as lines of
+        `cargo ...` and `smoke.sh ...`, with the input package."""
+        smoke = step(job(BUILD, 'core-linux'), 'Native app smoke test')
+        self.assertEqual(smoke['env']['PACKAGED'], '${{ inputs.package }}')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path, name in (('bin/cargo', 'cargo'), ('desktop/packaging/native/smoke.sh', 'smoke.sh')):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(f'#!/bin/sh\necho "{name} $*" >> "$LOG"\n')
+                (root / path).chmod(0o755)
+            env = {**os.environ, 'PATH': f'{root / "bin"}{os.pathsep}{os.environ["PATH"]}',
+                   'LOG': str(root / 'log'), 'PACKAGED': 'true' if package else 'false'}
+            subprocess.run(['bash', '-c', smoke['run']], cwd=root, env=env, check=True)
+            return (root / 'log').read_text().splitlines()
+
     def test_pull_requests_build_and_start_the_native_app(self):
         linux, windows = job(BUILD, 'core-linux'), job(BUILD, 'core-windows')
-        self.assertIn('desktop/packaging/native/smoke.sh desktop/target/debug/gelabber',
-                      step(linux, 'Native app smoke test')['run'])
+        self.assertEqual(self.smoke_test(package=False), [
+            'cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber',
+            'smoke.sh desktop/target/debug/gelabber 10'])
         self.assertEqual(step(windows, 'Native app smoke test')['run'], './desktop/packaging/native/windows/smoke.ps1')
         self.assertRegex(scripts(windows), r'cargo build --release [^\n]*-p gelabber\n')
         for owner in (linux, windows):
             self.assertNotIn('pull_request', str(step(owner, 'Native app smoke test').get('if', '')))
+
+    def test_a_packaging_run_starts_the_release_build_it_packed(self):
+        # Not a second build of the app in debug (GEL-586).
+        self.assertEqual(self.smoke_test(package=True), ['smoke.sh desktop/target/release/gelabber 10'])
+        names = [step['name'] for step in job(BUILD, 'core-linux')['steps']]
+        self.assertLess(names.index('Package the native app'), names.index('Native app smoke test'))
+        self.assertIn('cargo build --release', (ROOT / 'desktop/packaging/native/tarball.sh').read_text())
 
     def test_the_release_uploads_the_native_assets_and_their_manifests(self):
         linux, windows = job(RELEASE, 'release-asset'), job(RELEASE, 'release-asset-windows')

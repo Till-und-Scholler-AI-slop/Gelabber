@@ -147,7 +147,7 @@ class Checks(unittest.TestCase):
     def test_linux_runs_the_media_core_tests_and_builds_the_app(self):
         _, tests = self.run_step('Linux', 'test')
         self.assertIn(['--profile', 'ci-media'], [call['args'][2:4] for call in tests])
-        self.assertTrue(any('package(gelabber-media-core) | package(gelabber-call)' in call['args'] for call in tests))
+        self.assertTrue(any('package(gelabber-media-core) | (package(gelabber-call) & test(/^media::/))' in call['args'] for call in tests))
         self.assertTrue(all('--exclude' not in call['args'] and call['core'] is None for call in tests))
         result, builds = self.run_step('Linux', 'build')
         self.assertEqual([call['args'] for call in builds], [ ['build', '--locked', '--manifest-path', 'desktop/Cargo.toml', '-p', 'gelabber']])

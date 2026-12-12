@@ -6,13 +6,17 @@ fail-on-cache-miss. So the save must run for every event the core jobs run
 for, pull requests included, or a pull request that changes the key can
 never pass.
 """
+import os
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 import yaml
 
 import workflow_data
+from workflow_expressions import condition, evaluate
 
 ROOT = Path(__file__).resolve().parents[3]
 # Inside a called workflow, github.event_name is the caller's event.
@@ -130,6 +134,49 @@ class SharedRustCache(unittest.TestCase):
         self.assertTrue(tested, 'app-tests-windows runs no tests')
         built = builds('core-windows', 'cargo test', only_saving=True)
         self.assertLessEqual(tested, built, 'core-windows saves the cache without the build app-tests-windows tests')
+
+
+class ReleaseCaches(unittest.TestCase):
+    """A release pull request (release/v* into main) reads the caches of
+    main, not those of the development line, and GitHub drops a cache unused
+    for 7 days. The push to main that merges it reuses the pull request's run
+    (tested_tree.py), so without more nothing would write them, and every
+    release would build the desktop apps from nothing (GEL-586)."""
+
+    def areas(self, **env):
+        """The outputs of ci.yml's step Areas, run with `env`."""
+        step = next(step for _, step in workflow_data.steps(workflow_data.load('ci.yml'))
+                    if step.get('id') == 'areas')
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'output'
+            environment = {**os.environ, 'EVENT': 'push', 'NEVER_MERGED': 'false', 'CANDIDATE': '',
+                           'REUSED_RUN': '', 'BEFORE': '', 'GITHUB_REF': 'refs/heads/main',
+                           'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(Path(tmp) / 'summary'), **env}
+            subprocess.run(['bash', '-c', step['run']], cwd=ROOT, env=environment, check=True,
+                           capture_output=True, stdin=subprocess.DEVNULL)
+            return dict(line.split('=', 1) for line in output.read_text().splitlines())
+
+    def runs_desktop(self, outputs):
+        ci = workflow_data.load('ci.yml')
+        self.assertIn('release-caches', ci['jobs']['changes']['outputs'])
+        values = {f'needs.changes.outputs.{name}': value for name, value in outputs.items()}
+        return condition(ci['jobs']['desktop']['if'], lambda path: values.get(path, ''))
+
+    def test_the_merge_of_a_release_builds_the_desktop_apps_for_mains_caches(self):
+        outputs = self.areas(REUSED_RUN='46000000000')
+        self.assertEqual(outputs['desktop'], 'false')
+        self.assertTrue(self.runs_desktop(outputs))
+        # A push writes the Rust caches, the release's pull request reads them.
+        for job in ('core-linux', 'core-windows'):
+            with self.subTest(job=job):
+                cache = next(step for step in workflow_data.load('desktop-native.yml')['jobs'][job]['steps']
+                             if step.get('uses', '').startswith('Swatinem/rust-cache@'))
+                self.assertTrue(evaluate(cache['with']['save-if'], {'github.event_name': 'push'}.__getitem__))
+
+    def test_a_push_that_reuses_no_run_builds_them_only_for_its_changes(self):
+        outputs = self.areas()
+        self.assertNotIn('release-caches', outputs)
+        self.assertFalse(self.runs_desktop({**outputs, 'desktop': 'false'}))
 
 
 class NpmCache(unittest.TestCase):

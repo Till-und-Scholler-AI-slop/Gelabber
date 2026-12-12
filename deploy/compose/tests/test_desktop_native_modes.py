@@ -33,6 +33,11 @@ MODES = {
                    {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'false'}),
     'push to main': ('ci.yml', 'desktop', {'github.event_name': 'push', 'github.ref': 'refs/heads/main'},
                      {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'true'}),
+    # The merge of a release pull request whose run main reuses: the
+    # candidate's build again, for main's caches (GEL-586).
+    'release merged to main': ('ci.yml', 'desktop', {'github.event_name': 'push', 'github.ref': 'refs/heads/main'},
+                               {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'false',
+                                'needs.changes.outputs.release-caches': 'true'}),
     'manual run': ('ci.yml', 'desktop', {'github.event_name': 'workflow_dispatch',
                                         'github.ref': 'refs/heads/ci/gel-395-x'},
                    {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'true'}),
@@ -41,8 +46,13 @@ MODES = {
     'release from prebuilt': ('desktop-release.yml', 'build', DISPATCH_TAG,
                               {'needs.candidate.outputs.run': '46000000000'}),
 }
+for _caller, _job, _event, _outputs in MODES.values():
+    if _caller == 'ci.yml':
+        _outputs.setdefault('needs.changes.outputs.release-caches', '')
 ALL = frozenset(MODES)
 CI = frozenset(mode for mode, (caller, *_) in MODES.items() if caller == 'ci.yml')
+# Packaged as the release ships them, unsigned: never the release itself.
+CANDIDATES = {'release candidate', 'release merged to main'}
 BUILT = ALL - {'release from prebuilt'}
 PACKAGED = ALL - {'pull request', 'app pull request'}
 # With the media core's own tests.
@@ -63,14 +73,14 @@ JOBS = {
     # The pacman repository (desktop-arch-repo.yml): not for a candidate, which
     # desktop-release.yml repeats, nor for a release, whose own job builds it
     # beside the uploads of the apps (GEL-582).
-    'arch-repo': PACKAGED - {'release candidate', 'release build', 'release from prebuilt'},
+    'arch-repo': PACKAGED - CANDIDATES - {'release build', 'release from prebuilt'},
 }
 # (job, step) -> modes it runs in, for every step that does not run in all
 # of its job's modes.
 STEPS = {
     # The libwebrtc-packages release is written after pushes and releases only.
-    ('libwebrtc-linux', 'Is the package stored?'): BUILT & PACKAGED - {'release candidate'},
-    ('libwebrtc-windows', 'Is the package stored?'): BUILT & PACKAGED - {'release candidate'},
+    ('libwebrtc-linux', 'Is the package stored?'): BUILT & PACKAGED - CANDIDATES,
+    ('libwebrtc-windows', 'Is the package stored?'): BUILT & PACKAGED - CANDIDATES,
     # A release build runs one loopback call; CI ran the rest on the same tree.
     **{('core-linux', step): CI for step in (
         'Format', 'Clippy', 'Install cargo-nextest', 'Loopback call against mediasoup 0.33',
@@ -82,12 +92,15 @@ STEPS = {
         'Loopback call with failing GStreamer AV1 codecs', 'Screen capture through the ScreenCast portal',
         'Voice through PulseAudio devices')},
     ('core-linux', 'Voice test backtrace'): set(),
+    # The core from the cache of earlier checks, as on Windows (GEL-586).
+    **{('core-linux', step): CI - CANDIDATES for step in ('Native core cache key', 'Restore the native core')},
+    ('core-linux', 'Save the native core'): {'push to v*', 'push to main'},
     ('core-linux', 'Loopback call of the release build'): {'release build'},
     ('core-linux', 'Package the native app'): PACKAGED - {'release from prebuilt'},
     ('core-linux', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
     # The Windows core from the cache of earlier checks (GEL-560): a release
     # and its candidate build it, and pull requests only read the cache.
-    **{('core-windows', step): CI - {'release candidate'} for step in (
+    **{('core-windows', step): CI - CANDIDATES for step in (
         'Native core cache key', 'Restore the native core')},
     ('core-windows', 'Save the native core'): {'push to v*', 'push to main'},
     **{('core-windows', step): PACKAGED - {'release from prebuilt'} for step in (
@@ -95,8 +108,10 @@ STEPS = {
     **{('core-windows', step): TEST_SIGNED for step in (
         'Authenticode test certificate', 'Sign the app and the uninstaller', 'Sign the setup')},
     # A candidate's installer is signed once its tag exists (prebuilt).
-    ('core-windows', 'Sign the native update'): PACKAGED - {'release from prebuilt', 'release candidate'},
-    ('core-windows', 'Native update signature'): PACKAGED - {'release from prebuilt', 'release candidate'},
+    ('core-windows', 'Sign the native update'): PACKAGED - CANDIDATES - {'release from prebuilt'},
+    ('core-windows', 'Native update signature'): PACKAGED - CANDIDATES - {'release from prebuilt'},
+    # Its key goes into the installer's app only.
+    ('core-windows', 'Updater key'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Install, update and remove like a user'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Upload the native app'): PACKAGED - {'release from prebuilt'},
     ('core-windows', 'Loopback call with libwebrtc logs'): set(),
@@ -106,7 +121,8 @@ STEPS = {
         'Tests of the core with their mediasoup worker (build)', 'Rust cache also from a run that fails from here on',
         'Address for the loopback call', 'Loopback call against mediasoup 0.33')},
     # Only the runs that save the Rust cache app-tests-windows reads.
-    ('core-windows', 'Platform tests of the app (build, for the cache)'): {'push to v*', 'push to main'},
+    ('core-windows', 'Platform tests of the app (build, for the cache)'): {
+        'push to v*', 'push to main', 'release merged to main'},
     ('core-windows', 'Clippy'): CI,
 }
 
@@ -217,6 +233,15 @@ class Modes(unittest.TestCase):
                     found[(job_id, step['name'])] = modes
         self.assertEqual(found, {key: set(modes) for key, modes in STEPS.items()})
 
+    def test_a_release_merged_to_main_builds_as_its_candidate_did(self):
+        merged, _ = inputs_from('release merged to main')
+        candidate, _ = inputs_from('release candidate')
+        self.assertEqual(merged, candidate)
+        # Except for what only a run that saves the Rust cache builds.
+        merged_runs = {job: [step for step in steps if step != 'Platform tests of the app (build, for the cache)']
+                       for job, steps in self.runs['release merged to main'].items()}
+        self.assertEqual(merged_runs, self.runs['release candidate'])
+
     def test_only_a_pull_request_that_changes_none_of_their_inputs_skips_the_core_tests(self):
         for mode in MODES:
             with self.subTest(mode=mode):
@@ -291,7 +316,7 @@ class WindowsCoreCache(unittest.TestCase):
                          ['actions/cache/restore', 'actions/cache/save'])
 
     def test_a_release_and_its_candidate_never_read_or_write_it(self):
-        for mode in ('release candidate', 'release build'):
+        for mode in (*CANDIDATES, 'release build'):
             with self.subTest(mode=mode):
                 self.assertEqual([step for step in runs(mode)['core-windows'] if step in self.caches], [])
 
@@ -300,7 +325,7 @@ class WindowsCoreCache(unittest.TestCase):
         for mode in JOBS['core-windows']:
             with self.subTest(mode=mode):
                 ran = saves & set(runs(mode)['core-windows'])
-                self.assertEqual(bool(ran), MODES[mode][2]['github.event_name'] == 'push')
+                self.assertEqual(bool(ran), MODES[mode][2]['github.event_name'] == 'push' and mode not in CANDIDATES)
 
 
 class WindowsPackage(unittest.TestCase):

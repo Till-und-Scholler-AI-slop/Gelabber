@@ -181,14 +181,15 @@ class Workflows(unittest.TestCase):
         profiles = tomllib.loads((ROOT / 'desktop/.config/nextest.toml').read_text())['profile']
         self.assertEqual(profiles['ci-media']['test-threads'], 1)
         self.assertNotIn('test-threads', profiles['ci'])
-        media = 'package(gelabber-media-core) | package(gelabber-call)'
+        media = 'package(gelabber-media-core) | (package(gelabber-call) & test(/^media::/))'
         self.assertEqual(self.nextest_filters(core_tests=True), {'ci-media': media, 'ci': f'not ({media})'})
 
-    def test_without_the_core_tests_the_call_crate_still_runs_alone(self):
-        # GEL-559: the core's own tests are left out, and still not run side by side.
-        media = 'package(gelabber-media-core) | package(gelabber-call)'
-        self.assertEqual(self.nextest_filters(core_tests=False),
-                         {'ci-media': 'package(gelabber-call)', 'ci': f'not ({media})'})
+    def test_without_the_core_tests_the_call_crates_engine_tests_still_run_alone(self):
+        # GEL-559: the core's own tests are left out, and the call crate's
+        # tests that start its engine still not run side by side (GEL-586).
+        engine = 'package(gelabber-call) & test(/^media::/)'
+        media = f'package(gelabber-media-core) | ({engine})'
+        self.assertEqual(self.nextest_filters(core_tests=False), {'ci-media': engine, 'ci': f'not ({media})'})
 
 
 if __name__ == '__main__':
