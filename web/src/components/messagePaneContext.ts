@@ -7,6 +7,10 @@ import { type SendAttempt } from "../messages/pending.ts";
 // context from the server.
 export const JumpTo = createContext<(id: string) => void>(() => {});
 
+/** The address of the pane's conversation (`appLinks.conversationPath`),
+ * which a message's copied link is built on; none outside a pane. */
+export const ConversationPath = createContext<string | null>(null);
+
 /** What a row that was not sent offers besides "Verwerfen". */
 export type AttemptActions = {
   retry: (attempt: SendAttempt) => void;

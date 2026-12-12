@@ -41,6 +41,7 @@ import type {
   CreateInviteInput,
   CreateRoleInput,
   Invite,
+  InvitePreview,
   Member,
   Permission,
   Server,
@@ -1333,14 +1334,34 @@ export function useUnbanMember(serverId: string) {
   });
 }
 
+/** What an invite link leads to (its page, a card in chat): the server,
+ * and whether the caller is in it. Not retried: a dead link says so at
+ * once. */
+export function useInvitePreview(code: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.invite(userId, generation, code),
+    queryFn: ({ signal }) => remote.previewInvite(code, signal),
+    enabled: userId.length > 0,
+    staleTime: STALE_MS,
+    retry: false,
+  });
+}
+
 export function useJoinInvite() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (code: string) => remote.joinInvite(code),
     onMutate: () => takeStamp(),
-    onSuccess: (server, _code, stamp) => {
+    onSuccess: (server, code, stamp) => {
       if (!stampHolds(stamp)) return;
       rememberJoinedServer(client, stamp, server);
+      // Its other cards offer "Öffnen" now.
+      client.setQueryData<InvitePreview>(
+        serverKeys.invite(stamp.userId, stamp.generation, code),
+        (current) => (current ? { ...current, member: true } : current),
+      );
     },
     // Joined although the answer was rejected: the list shows it.
     onError: (error, _code, stamp) => {

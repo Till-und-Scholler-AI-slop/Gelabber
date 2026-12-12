@@ -16,15 +16,8 @@ vi.mock("@tanstack/react-router", () => ({
     <a href={to}>{children}</a>
   ),
 }));
-vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => fixture.preview,
-}));
-vi.mock("../auth/scope.ts", () => ({
-  useUserId: () => "u1",
-  scopeGeneration: () => 1,
-}));
 vi.mock("../servers/queries.ts", () => ({
-  serverKeys: { invite: () => ["invite"] },
+  useInvitePreview: () => fixture.preview,
   useJoinInvite: () => fixture.join,
 }));
 

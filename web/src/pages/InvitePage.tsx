@@ -2,12 +2,10 @@
 // visitor is signed in (register/login bounce back here), then one click
 // joins and lands in the server.
 
-import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import type { CSSProperties } from "react";
 
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
-import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import {
   apiErrorMessage,
   errorMessage,
@@ -23,9 +21,8 @@ import { SkeletonCard } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
-import { previewInvite } from "../servers/api.ts";
 import { inviteExpiry } from "../servers/inviteCode.ts";
-import { serverKeys, useJoinInvite } from "../servers/queries.ts";
+import { useInvitePreview, useJoinInvite } from "../servers/queries.ts";
 import type { InvitePreview } from "../servers/types.ts";
 
 /** Answers that say the link itself is no good, not that loading failed. */
@@ -48,14 +45,7 @@ export function InvitePage() {
   const tc = useT(common);
   const { code } = useParams({ from: "/auth/invite/$code" });
   const navigate = useNavigate();
-  const userId = useUserId();
-  const generation = scopeGeneration();
-  const preview = useQuery({
-    queryKey: serverKeys.invite(userId, generation, code),
-    queryFn: ({ signal }) => previewInvite(code, signal),
-    enabled: userId.length > 0,
-    retry: false,
-  });
+  const preview = useInvitePreview(code);
   const join = useJoinInvite();
   const joinFailure = join.error ? errorCode(join.error) : null;
 
