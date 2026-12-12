@@ -26,6 +26,7 @@ import { useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
 import { membersWhoSee } from "../servers/roles.ts";
+import { channelOrder } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 
@@ -59,7 +60,17 @@ export function ChannelPage() {
     );
   if (!server) return <MainSkeleton kind="chat" />;
   if (!channel) {
-    return <Redirect to="/s/$serverId" params={{ serverId }} />;
+    // Deleted, out of sight or never there: the first channel the user can
+    // see takes its place, never an error.
+    const first = channelOrder(server)[0];
+    return first ? (
+      <Redirect
+        to="/s/$serverId/c/$channelId"
+        params={{ serverId, channelId: first.id }}
+      />
+    ) : (
+      <Redirect to="/s/$serverId" params={{ serverId }} />
+    );
   }
 
   const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;

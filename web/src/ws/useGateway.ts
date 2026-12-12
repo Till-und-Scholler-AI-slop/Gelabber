@@ -254,5 +254,5 @@ export function useAuthenticatedSubscriptions(): void {
       current === serverId ? undefined : current,
     );
   }, []);
-  useRealtimeBridge(routeServerId, clearRememberedServer);
+  useRealtimeBridge(routeServerId, clearRememberedServer, routeChannelId);
 }

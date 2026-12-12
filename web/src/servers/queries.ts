@@ -28,6 +28,7 @@ import {
 import { notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
+import type { ProfileChange } from "../profile/changes.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import * as remote from "./api.ts";
 import { effectivePermissions } from "./roles.ts";
@@ -1193,6 +1194,44 @@ export function applyMemberJoined(
     members[at] = { ...members[at], ...member };
     return { ...detail, members };
   });
+}
+
+/** A member changed their profile (GEL-278): their row in every cached
+ * server shows it; role, roles and join date stay. */
+export function applyMemberProfile(
+  client: QueryClient,
+  ownerId: string,
+  generation: number,
+  profile: ProfileChange,
+): void {
+  const theirs = (member: Member) => member.user_id === profile.user_id;
+  for (const query of client.getQueryCache().findAll({
+    queryKey: [...serverKeys.all(ownerId, generation), "detail"],
+  })) {
+    const detail = query.state.data as ServerDetail | undefined;
+    if (!detail?.members.some(theirs)) continue;
+    client.setQueryData<ServerDetail>(query.queryKey, {
+      ...detail,
+      members: detail.members.map((member) =>
+        theirs(member) ? { ...member, ...profile } : member,
+      ),
+    });
+  }
+}
+
+/** A channel was deleted (GEL-278): it is gone for everyone, so it leaves
+ * the cached server before the server is read again. */
+export function applyChannelDeleted(
+  client: QueryClient,
+  ownerId: string,
+  generation: number,
+  serverId: string,
+  channelId: string,
+): void {
+  const key = serverKeys.detail(ownerId, generation, serverId);
+  const detail = client.getQueryData<ServerDetail>(key);
+  if (detail?.channels.some((channel) => channel.id === channelId))
+    client.setQueryData(key, withoutChannel(channelId)(detail));
 }
 
 /** A kick or ban that failed: the member goes back into the list, unless

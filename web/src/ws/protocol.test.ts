@@ -165,6 +165,18 @@ describe("ws protocol", () => {
       { op: "mr" },
       { op: "bl" },
       { op: "nf", front: ["ch"], native: true },
+      // A DM peer's new profile (GEL-278).
+      {
+        op: "pf",
+        p: {
+          user_id: "u2",
+          name: "Bea",
+          avatar_url: null,
+          status_text: null,
+          accent_color: "#ff8800",
+          avatar_decoration: null,
+        },
+      },
     ])
       expect(decode(JSON.stringify(frame)), frame.op).toEqual(frame);
   });
