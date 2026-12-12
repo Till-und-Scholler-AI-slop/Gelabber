@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import unittest
 
+import workflow_data
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/playwright-browsers.sh'
 
@@ -91,6 +93,18 @@ class PlaywrightBrowsers(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('apt-get install -s exited with code 100', result.stderr)
         self.assertEqual(calls, ['npx playwright install-deps --dry-run chromium'])
+
+
+
+class Workflows(unittest.TestCase):
+    def test_no_workflow_installs_browsers_with_deps(self):
+        """--with-deps reads every apt source the runner lists, and one
+        broken third-party source fails the job (GEL-404); the script reads
+        only Ubuntu's."""
+        for name in workflow_data.names():
+            for job_id, step, script in workflow_data.scripts(workflow_data.load(name)):
+                with self.subTest(workflow=name, job=job_id, step=step):
+                    self.assertNotRegex(script, r'playwright\s+install\b.*--with-deps')
 
 
 if __name__ == '__main__':

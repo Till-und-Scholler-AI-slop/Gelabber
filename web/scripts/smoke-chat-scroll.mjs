@@ -20,19 +20,16 @@
 // and repeated clicks save it once (#391). A toast above the composer leaves
 // the newest message and its actions uncovered (#354).
 // Run in web/: node scripts/smoke-chat-scroll.mjs
+// GELABBER_WEB_DIST names an app already built (scripts/built-app.mjs).
 // GELABBER_CHAT_BROWSER_EXECUTABLE names a Chromium other than Playwright's.
 /* global process, console, window, document, getComputedStyle, URL, requestAnimationFrame, setTimeout, localStorage, MessageEvent */
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import { chromium } from "playwright";
-import { build } from "vite";
+import { builtApp } from "./built-app.mjs";
 
-const web = fileURLToPath(new URL("..", import.meta.url));
 // Secure, as the session's Web Locks need it, and without a server behind it.
 const ORIGIN = "https://chat.test";
 /** How long the older page is held back after it was asked for. */
@@ -252,10 +249,9 @@ const rowTop = (page, name) =>
       : null;
   }, name);
 
-const out = await mkdtemp(join(tmpdir(), "gelabber-chat-scroll-"));
+const { out, files, remove } = await builtApp("chat-scroll");
 let browser;
 const problems = [];
-let files;
 
 /** The rows of `name` that are visible now: the first whose bottom is in. */
 const visibleNames = (page) =>
@@ -597,14 +593,6 @@ async function olderPage(
 }
 
 try {
-  await build({
-    root: web,
-    logLevel: "error",
-    build: { outDir: out, emptyOutDir: true },
-  });
-  files = new Set(
-    (await readdir(out, { recursive: true })).map((name) => `/${name}`),
-  );
   browser = await chromium.launch({
     executablePath: process.env.GELABBER_CHAT_BROWSER_EXECUTABLE || undefined,
     headless: true,
@@ -1204,5 +1192,5 @@ try {
   );
 } finally {
   await browser?.close();
-  await rm(out, { recursive: true, force: true });
+  await remove();
 }

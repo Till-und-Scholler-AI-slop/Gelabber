@@ -8,15 +8,15 @@
 //  - a chunk the server no longer has (as after a deploy) shows an error in
 //    place, with no automatic reload, and "Seite neu laden" recovers.
 // Run in web/: node scripts/smoke-lazy-parts.mjs
+// GELABBER_WEB_DIST names an app already built (scripts/built-app.mjs).
 // GELABBER_LAZY_BROWSER_EXECUTABLE names a Chromium other than Playwright's.
 /* global process, console, window, URL, performance */
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { build } from "vite";
+import { builtApp } from "./built-app.mjs";
 
 const web = fileURLToPath(new URL("..", import.meta.url));
 // Every lazy part of the app, by the module its chunk is named after: each
@@ -125,18 +125,10 @@ function answer(path) {
   if (path.endsWith("/invites") || path.endsWith("/bans")) return [];
   return {};
 }
-const out = await mkdtemp(join(tmpdir(), "gelabber-lazy-"));
+const { out, files, remove } = await builtApp("lazy");
 let browser;
 const problems = [];
 try {
-  await build({
-    root: web,
-    logLevel: "error",
-    build: { outDir: out, emptyOutDir: true },
-  });
-  const files = new Set(
-    (await readdir(out, { recursive: true })).map((n) => `/${n}`),
-  );
   browser = await chromium.launch({
     executablePath: process.env.GELABBER_LAZY_BROWSER_EXECUTABLE || undefined,
     headless: true,
@@ -296,5 +288,5 @@ try {
   );
 } finally {
   await browser?.close();
-  await rm(out, { recursive: true, force: true });
+  await remove();
 }

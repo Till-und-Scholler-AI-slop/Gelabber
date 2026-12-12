@@ -610,6 +610,9 @@ try {
     build: {
       outDir: out,
       emptyOutDir: true,
+      // Not public/ (27 MB): of it the pages ask only for the app icon,
+      // which nothing here checks.
+      copyPublicDir: false,
       manifest: true,
       rollupOptions: { input: [join(web, "index.html"), join(web, PAGE)] },
     },

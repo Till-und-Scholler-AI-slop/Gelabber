@@ -8,6 +8,7 @@
 // the list can be scrolled to, and focus survives the focused member going
 // offline (their row leaves the page).
 // Run in web/: node scripts/smoke-member-list.mjs
+// GELABBER_WEB_DIST names an app already built (scripts/built-app.mjs).
 // GELABBER_MEMBER_LIST_COUNTS: members online per run, comma-separated
 //   (default 2000). GELABBER_MEMBER_LIST_MEASURE_ONLY=1 skips the checks,
 //   to measure a build without the virtual list.
@@ -16,14 +17,11 @@
 //   Playwright's.
 /* global process, console, document, URL, requestAnimationFrame */
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { build } from "vite";
+import { builtApp } from "./built-app.mjs";
 
-const web = fileURLToPath(new URL("..", import.meta.url));
 // Secure, as the session's Web Locks need it, and without a server behind it.
 const ORIGIN = "https://members.test";
 const COUNTS = (process.env.GELABBER_MEMBER_LIST_COUNTS ?? "2000")
@@ -224,10 +222,9 @@ async function measure(browser, page) {
   };
 }
 
-const out = await mkdtemp(join(tmpdir(), "gelabber-member-list-"));
+const { out, files, remove } = await builtApp("member-list");
 let browser;
 const problems = [];
-let files;
 
 async function open(count, viewport = { width: 1280, height: 800 }) {
   const context = await browser.newContext({
@@ -300,14 +297,6 @@ const focusedName = (page) =>
   page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
 
 try {
-  await build({
-    root: web,
-    logLevel: "error",
-    build: { outDir: out, emptyOutDir: true },
-  });
-  files = new Set(
-    (await readdir(out, { recursive: true })).map((name) => `/${name}`),
-  );
   browser = await chromium.launch({
     executablePath:
       process.env.GELABBER_MEMBER_LIST_BROWSER_EXECUTABLE || undefined,
@@ -492,5 +481,5 @@ try {
   );
 } finally {
   await browser?.close();
-  await rm(out, { recursive: true, force: true });
+  await remove();
 }
