@@ -1058,6 +1058,18 @@ export async function click(actor, name) {
   if ((await row.count()) > 0) await row.hover();
   await target.click();
 }
+/** Loads `path` as a new page, outside any call. A reload no longer ends
+ * the call the page is in: the tab joins it again (GEL-290). So the actor
+ * leaves first, as a person would, and every scenario still starts its
+ * own call with its own join. */
 export async function navigate(actor, path, base) {
+  // The open call bar's: a closing one plays its exit inert.
+  const leave = actor.page
+    .locator('.voice-session-dock[data-state="open"] .voice-control-leave')
+    .first();
+  if (await leave.count()) {
+    await leave.click();
+    await leave.waitFor({ state: "detached" });
+  }
   await actor.page.goto(`${base}${path}`);
 }
