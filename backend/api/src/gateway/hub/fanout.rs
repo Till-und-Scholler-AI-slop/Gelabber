@@ -156,6 +156,11 @@ impl ConnTable {
                 raw_user.parse::<Uuid>(),
                 serde_json::from_str::<super::super::protocol::UserFrame>(raw),
             ) {
+                (Ok(user), Ok(super::super::protocol::UserFrame::VoiceMoved { s, c, n })) => {
+                    // Off the subscriber loop: it waits for `voice_ops`.
+                    let this = self.clone();
+                    tokio::spawn(async move { this.voice_moved(user, s, c, n).await });
+                }
                 (Ok(user), Ok(frame)) => {
                     let frame = ServerFrame::from(frame);
                     for socket in self
@@ -197,6 +202,44 @@ impl ConnTable {
             return;
         };
         self.deliver(topic, event).await;
+    }
+
+    /// A take-over stamped `n` (GEL-304): every local socket of `user` but
+    /// the taker, and any later one, leaves its seats and hears where the
+    /// call went. A socket that no longer reads loses its seat all the same.
+    pub(in crate::gateway) async fn voice_moved(&self, user: Uuid, s: Uuid, c: Uuid, n: u64) {
+        let _guard = self.inner.voice_ops.lock().await;
+        let mut moved = Vec::new();
+        let mut seats = Vec::new();
+        for (id, socket) in self.inner.sockets.write().await.iter_mut() {
+            if socket.user_id != user
+                || socket
+                    .rooms
+                    .values()
+                    .any(|seat| seat.taken.is_some_and(|taken| taken >= n))
+            {
+                continue;
+            }
+            seats.extend(socket.rooms.drain());
+            moved.push(*id);
+        }
+        let voice = VoiceRoster {
+            connections: self.clone(),
+        };
+        for (channel_id, seat) in seats {
+            if let Err(err) = voice
+                .drop_seat(user, channel_id, seat, SeatExit::Leave)
+                .await
+            {
+                warn!(error = err.code(), "voice seat not dropped on a take-over");
+            }
+        }
+        let sockets = self.inner.sockets.read().await;
+        for id in moved {
+            if let Some(socket) = sockets.get(&id) {
+                socket.send(ServerFrame::VoiceMoved { s, c });
+            }
+        }
     }
 
     pub(super) async fn deliver_sig(&self, channel_id: Uuid, frame: ServerFrame) {
