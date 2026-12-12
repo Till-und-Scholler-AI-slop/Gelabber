@@ -1,14 +1,12 @@
 //! Native mediasoup resource/authority boundaries over the public v4 protocol.
 //! Real decoded A/V and loss/keyframe recovery are covered by the browser suite.
+use crate::support::authority;
+use crate::support::control;
+use control::{Peer, produce, serve};
 use gelabber_shared::ticket::{self, TicketClaim};
 use serde_json::{Value, json};
 use std::time::Duration;
 use uuid::Uuid;
-#[path = "support/authority.rs"]
-mod authority;
-#[path = "support/control.rs"]
-mod control;
-use control::{Peer, produce, serve};
 async fn member(
     state: &gelabber_media::AppState,
     user: Uuid,

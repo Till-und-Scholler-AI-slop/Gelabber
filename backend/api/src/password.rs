@@ -19,8 +19,26 @@ use zeroize::Zeroize;
 use crate::error::ApiError;
 
 /// OWASP's current recommendation for Argon2id: 19 MiB, 2 iterations, 1 lane.
-fn params() -> Params {
+/// Every release build hashes with these.
+fn owasp_params() -> Params {
     Params::new(19 * 1024, 2, 1, None).expect("static Argon2 params are valid")
+}
+
+/// Whether new hashes cost Argon2's minimum (8 KiB, one pass): only in a
+/// debug build with the `test-fast-password-hashing` feature, which the
+/// crate's tests turn on. A release build cannot, whatever its features.
+pub const FAST_TEST_HASHING: bool = cfg!(all(
+    debug_assertions,
+    feature = "test-fast-password-hashing"
+));
+
+/// The parameters of new hashes.
+fn params() -> Params {
+    if FAST_TEST_HASHING {
+        Params::new(8, 1, 1, None).expect("static Argon2 params are valid")
+    } else {
+        owasp_params()
+    }
 }
 
 fn hasher() -> Argon2<'static> {
@@ -246,7 +264,42 @@ mod tests {
     #[tokio::test]
     async fn round_trips_and_uses_argon2id() {
         let stored = hash("correct horse".into()).await.unwrap();
-        assert!(stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+        assert!(stored.starts_with("$argon2id$v=19$"), "{stored}");
+        assert!(
+            verify("correct horse".into(), Some(stored.clone()))
+                .await
+                .unwrap()
+        );
+        assert!(!verify("wrong".into(), Some(stored)).await.unwrap());
+    }
+
+    /// Tests hash at the minimum cost in a debug build; a release build,
+    /// its tests included, keeps OWASP's parameters.
+    #[test]
+    fn only_debug_builds_hash_fast() {
+        let params = params();
+        let expected = if cfg!(debug_assertions) {
+            (8, 1, 1)
+        } else {
+            (19 * 1024, 2, 1)
+        };
+        assert_eq!(
+            (params.m_cost(), params.t_cost(), params.p_cost()),
+            expected
+        );
+    }
+
+    /// The parameters every release build hashes with, used for real.
+    #[tokio::test]
+    async fn owasp_parameters_hash_and_verify() {
+        let stored = Argon2::new(Algorithm::Argon2id, Version::V0x13, owasp_params())
+            .hash_password(b"correct horse")
+            .unwrap()
+            .to_string();
+        assert!(
+            stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+            "{stored}"
+        );
         assert!(
             verify("correct horse".into(), Some(stored.clone()))
                 .await

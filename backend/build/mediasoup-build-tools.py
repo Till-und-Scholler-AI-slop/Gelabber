@@ -28,14 +28,14 @@ def debian_packages(architecture):
 
 
 def native_launcher_source(python):
-    # The SDK computes Meson jobs from inherited CPU affinity, independently of
-    # cargo's job count. Apply the same bound before any upstream Python starts.
+    # The SDK computes Meson jobs from inherited CPU affinity. Bound only the
+    # native build here, so rustc keeps every core Cargo gives it.
     return f'''#!/usr/bin/env python3
 import os
 import sys
-jobs = int(os.environ.get("CARGO_BUILD_JOBS", "2"))
+jobs = int(os.environ.get("MEDIASOUP_BUILD_JOBS", "2"))
 if not 1 <= jobs <= 2:
-    raise SystemExit("native build supports one or two concurrent jobs")
+    raise SystemExit("MEDIASOUP_BUILD_JOBS: native build supports one or two concurrent jobs")
 if not hasattr(os, "sched_getaffinity") or not hasattr(os, "sched_setaffinity"):
     raise SystemExit("native build needs Linux CPU affinity support")
 allowed = sorted(os.sched_getaffinity(0))

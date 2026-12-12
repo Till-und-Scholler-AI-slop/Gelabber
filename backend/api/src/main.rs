@@ -88,6 +88,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|err| format!("password hasher warm-up failed: {}", err.code()))?;
     gelabber_api::password::spawn_idle_release();
+    if gelabber_api::password::FAST_TEST_HASHING {
+        tracing::warn!("passwords are hashed at Argon2's minimum cost; a test build only");
+    }
 
     let listener = TcpListener::bind(config.api_addr)
         .await

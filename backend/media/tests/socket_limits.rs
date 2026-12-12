@@ -1,7 +1,5 @@
-#[path = "support/authority.rs"]
-mod authority;
-#[path = "support/control.rs"]
-mod control;
+use crate::support::authority;
+use crate::support::control;
 // `/media/ws` caps sockets without a joined room per client address and in
 // total, and evicts joined peers that answer no heartbeat (#286).
 

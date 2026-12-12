@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "Gelabber media gateway: own signaling and authority, mediasoup engine"
+# The integration tests are one binary, tests/integration.rs (GEL-579).
+autotests = false
 
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
@@ -27,3 +29,7 @@ tower = { version = "0.5.3", features = ["util"] }
 # Tests only. axum 0.8's `ws` still uses 0.29, so this compiles a second
 # copy until axum moves to 0.30.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
