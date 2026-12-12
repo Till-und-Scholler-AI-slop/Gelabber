@@ -1,6 +1,7 @@
 // `/invite/$code`: what an invite link opens. The route guard makes sure the
 // visitor is signed in (register/login bounce back here), then one click
-// joins and lands in the server.
+// joins and lands in the server. On Windows and Linux the desktop app can
+// open the same invite (GEL-312).
 
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import type { CSSProperties } from "react";
@@ -21,6 +22,8 @@ import { SkeletonCard } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { desktopAppLink } from "../pwa/desktopApp.ts";
+import { useInstallation } from "../pwa/install.ts";
 import { inviteExpiry } from "../servers/inviteCode.ts";
 import { useInvitePreview, useJoinInvite } from "../servers/queries.ts";
 import type { InvitePreview } from "../servers/types.ts";
@@ -47,6 +50,7 @@ export function InvitePage() {
   const navigate = useNavigate();
   const preview = useInvitePreview(code);
   const join = useJoinInvite();
+  const desktop = useInstallation((state) => state.desktop);
   const joinFailure = join.error ? errorCode(join.error) : null;
 
   if (preview.isPending) {
@@ -131,6 +135,15 @@ export function InvitePage() {
             </SubmitButton>
           </form>
         )}
+        {desktop ? (
+          // The app joins only after its own click on "Beitreten".
+          <a
+            href={desktopAppLink(location.host, `/invite/${code}`)}
+            className={buttonClass({ size: "lg" })}
+          >
+            {t("invite.openInDesktopApp")}
+          </a>
+        ) : null}
         <Link to="/" className={buttonClass({ variant: "ghost", size: "lg" })}>
           {tc("cancel")}
         </Link>

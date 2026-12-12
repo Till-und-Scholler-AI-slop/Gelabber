@@ -1,14 +1,15 @@
 import { askForVoiceChat } from "../components/voiceChatState.ts";
 import { voiceChatTarget } from "../messages/notify.ts";
+import { followLaunches, type LaunchQueue } from "./launch.ts";
 import { followNotificationTaps } from "./notifications.ts";
 import { registerServiceWorker } from "./register.ts";
 
 /**
  * What only the production build in a browser starts: the service worker
  * (the offline page, and on phones the notifications, which go through its
- * registration) and the change of route a tap on such a notification leads
- * to. Vite's dev server gets neither. Answers whether it
- * started them.
+ * registration), the change of route a tap on such a notification leads
+ * to, and the links the installed app is launched with (GEL-312). Vite's
+ * dev server gets none of them. Answers whether it started them.
  */
 export function startPwa(app: {
   user: () => string | undefined;
@@ -16,6 +17,9 @@ export function startPwa(app: {
 }): boolean {
   if (!import.meta.env.PROD) return false;
   registerServiceWorker();
+  followLaunches(window as Window & { launchQueue?: LaunchQueue }, (href) => {
+    void app.navigate({ href });
+  });
   followNotificationTaps({
     user: app.user,
     open: (path) => {

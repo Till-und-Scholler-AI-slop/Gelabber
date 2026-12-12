@@ -22,6 +22,15 @@ export const LINUX_TARBALL_URL = `${LATEST}/gelabber-native-linux-x64.tar.gz`;
 export const ARCH_INSTALL_COMMAND =
   "curl -fsSL https://till-und-scholler-ai-slop.github.io/Gelabber/install.sh | sudo sh";
 
+/**
+ * The address that opens `path` of this instance in the desktop app
+ * (GEL-312): the scheme its packages register, then `location.host`, which
+ * the app compares with the instance it is on.
+ */
+export function desktopAppLink(host: string, path: string): string {
+  return `gelabber://${host}${path}`;
+}
+
 type PlatformNavigator = {
   userAgent: string;
   userAgentData?: { platform?: string; mobile?: boolean };
