@@ -174,6 +174,48 @@ async fn a_disconnected_live_ends_only_if_it_does_not_return() {
 }
 
 #[tokio::test]
+async fn a_live_that_reconnects_twice_within_the_grace_does_not_end() {
+    let first_api = short_lived_gateway();
+    let api = gateway();
+    let (u, s, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (tx, _rx) = mpsc::channel(128);
+    let (other, _) = api.attach_session(u, "a".repeat(64), tx).await;
+    api.join_voice(other, u, s, c).await.unwrap();
+    let (tx, _rx) = mpsc::channel(128);
+    let (first, _) = first_api.attach_session(u, "b".repeat(64), tx).await;
+    first_api.join_voice(first, u, s, c).await.unwrap();
+    for kind in [TrackKind::S, TrackKind::Sa] {
+        first_api
+            .set_voice_pub(first, u, s, c, kind, true)
+            .await
+            .unwrap();
+    }
+
+    let mut sub = subscriber(c).await;
+    first_api.detach(first).await;
+    left(&mut sub, false, false).await;
+    let (tx, _rx) = mpsc::channel(128);
+    let (second, _) = api.attach_session(u, "b".repeat(64), tx).await;
+    api.join_voice(second, u, s, c).await.unwrap();
+    assert_eq!(next(&mut sub).await.t, SigKind::J);
+    api.set_voice_pub(second, u, s, c, TrackKind::S, true)
+        .await
+        .unwrap();
+    assert_eq!(next(&mut sub).await.t, SigKind::P);
+
+    // The second socket drops too, before the first one's grace is over.
+    // The first grace must not end the screen of the second reconnect,
+    // which still has its own grace. The sound only the first seat
+    // published ends, and marks the end of the first grace.
+    api.detach(second).await;
+    left(&mut sub, false, false).await;
+    let ended = next(&mut sub).await;
+    assert_eq!((ended.t, ended.k), (SigKind::U, Some(TrackKind::Sa)));
+    quiet(&mut sub, c).await;
+    api.detach(other).await;
+}
+
+#[tokio::test]
 async fn stopping_a_live_or_leaving_with_another_seat_ends_watches_immediately() {
     let api = gateway();
     let (u, s, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
