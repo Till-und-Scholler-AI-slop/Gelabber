@@ -375,8 +375,21 @@ mod tests {
                     https://other.example.org/invite/zzz, `https://chat.example.org/invite/code` \
                     https://chat.example.org/invite/bbb https://chat.example.org/s/x \
                     ||https://chat.example.org/invite/ccc|| https://chat.example.org/invite/ddd";
-        assert_eq!(codes(&base(), text), ["aaa", "bbb", "ccc"]);
+        assert_eq!(codes(&base(), text), ["aaa", "bbb", "ddd"]);
         assert!(codes(&base(), "Keine Einladung").is_empty());
+    }
+
+    /// A card names the server, so an invite in a spoiler gets none, also
+    /// inside other formatting (as `inviteCodesIn` on the web).
+    #[test]
+    fn an_invite_in_a_spoiler_shows_no_card() {
+        for text in [
+            "||https://chat.example.org/invite/aaa||",
+            "**||[hier](https://chat.example.org/invite/aaa)||**",
+            "> ||https://chat.example.org/invite/aaa||",
+        ] {
+            assert!(codes(&base(), text).is_empty(), "{text}");
+        }
     }
 
     fn api(status: u16, code: &str) -> ApiError {

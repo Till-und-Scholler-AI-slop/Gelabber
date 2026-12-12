@@ -548,17 +548,15 @@ pub fn safe_href(raw: &str) -> Option<String> {
 }
 
 /// The links of a message's text, in order: what its paragraphs and quotes
-/// link to, not what a code block or code span shows.
+/// link to, not what a code block or code span shows, nor a spoiler hides.
 pub fn links(src: &str) -> Vec<String> {
     fn inline(nodes: &[Inline], out: &mut Vec<String>) {
         for node in nodes {
             match node {
                 Inline::Link { href, .. } => out.push(href.clone()),
-                Inline::Strong(c)
-                | Inline::Em(c)
-                | Inline::Underline(c)
-                | Inline::Strike(c)
-                | Inline::Spoiler(c) => inline(c, out),
+                Inline::Strong(c) | Inline::Em(c) | Inline::Underline(c) | Inline::Strike(c) => {
+                    inline(c, out);
+                }
                 _ => {}
             }
         }
