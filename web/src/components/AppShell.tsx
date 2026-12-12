@@ -45,6 +45,7 @@ import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { useOutbox } from "../messages/queries.ts";
 
 function AuthenticatedRealtime() {
   useAuthenticatedSubscriptions();
@@ -84,6 +85,8 @@ export function AppShell() {
   // The channel on the page: the floating view stays off its call's page.
   const shownChannel = useParams({ strict: false }).channelId ?? null;
   useNotifiersBridge(user?.id ?? null);
+  // Sends that wait for the connection go once it is back (GEL-306).
+  useOutbox(user?.id ?? null);
   usePresenceModeBridge(user?.id ?? null);
   usePushSubscription(user?.id ?? null);
   useMessageToastsBridge();

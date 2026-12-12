@@ -6,6 +6,7 @@ import { formatTime } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
 import {
   sendFailure,
+  sendOutcome,
   uncertainFailure,
   uploadRetryHelps,
 } from "./sendFailure.ts";
@@ -288,5 +289,62 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
         refused(422, "validation_failed", { "attachment_ids.0": "too_long" }),
       ),
     ).toBe(false);
+  });
+});
+
+// GEL-306: what the connection alone kept from going out goes by itself
+// later; what the server refused stays refused.
+describe("sendOutcome", () => {
+  const network = new ApiError("network", 0, "Network error.");
+  const timeout = new ApiError("timeout", 0, "Request timed out.");
+
+  it.each(["presign", "upload", "bind"] as const)(
+    "queues a %s that got no answer from the API",
+    (stage) => {
+      for (const error of [
+        network,
+        timeout,
+        refused(408, "internal"),
+        refused(502, "internal"),
+        refused(503, "internal"),
+        refused(504, "internal"),
+      ])
+        expect(sendOutcome(error, stage, true)).toBe("queued");
+    },
+  );
+
+  it("queues an upload that got no answer from any server", () => {
+    expect(sendOutcome(network, "presign", false)).toBe("queued");
+    expect(sendOutcome(network, "upload", false)).toBe("queued");
+  });
+
+  it("keeps a bind without an answer uncertain against a server that cannot tell a repeat", () => {
+    for (const error of [
+      network,
+      timeout,
+      refused(408, "internal"),
+      refused(500, "internal"),
+      refused(504, "internal"),
+      new Error("garbled"),
+    ])
+      expect(sendOutcome(error, "bind", false)).toBe("uncertain");
+  });
+
+  it("calls a server fault at bind final once the server tells a repeat", () => {
+    expect(sendOutcome(refused(500, "internal"), "bind", true)).toBe("failed");
+  });
+
+  it.each([
+    refused(403, "forbidden"),
+    refused(403, "blocked"),
+    refused(422, "validation_failed", { content: "too_long" }),
+    refused(429, "rate_limited"),
+    refused(404, "not_found"),
+    refused(502, "upstream_unavailable"),
+    refused(503, "upstream_quota"),
+  ])("never queues the answer $status $code", (error) => {
+    for (const stage of ["presign", "upload", "bind"] as const)
+      for (const dedupes of [true, false])
+        expect(sendOutcome(error, stage, dedupes)).toBe("failed");
   });
 });

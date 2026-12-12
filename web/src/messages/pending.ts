@@ -3,9 +3,20 @@
 
 import { create } from "zustand";
 
-import type { ScopeStamp } from "../auth/scope.ts";
+import { stampHolds, takeStamp, type ScopeStamp } from "../auth/scope.ts";
+import { useSession } from "../auth/store.ts";
 import type { GifPick } from "../gifs/api.ts";
+import { translate } from "../i18n/catalog.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
+import { serverDedupesSends } from "../serverVersion.ts";
 
+import {
+  storedSends,
+  storeSend,
+  unstoreSend,
+  type StoredSend,
+} from "./outbox.ts";
+import { uncertainFailure } from "./sendFailure.ts";
 import type { Message, Reply } from "./types.ts";
 
 /** Stable empty list so a Zustand selector does not return a new `[]` every
@@ -13,6 +24,16 @@ import type { Message, Reply } from "./types.ts";
 export const nonePending: Message[] = [];
 
 export type SendStage = "presign" | "upload" | "bind";
+/**
+ * Where a send stands (GEL-306):
+ * - `sending`: a request is on its way;
+ * - `queued`: not sent only because the connection is missing; it goes by
+ *   itself, in creation order per channel, with the same nonce;
+ * - `failed`: the server refused it, or it cannot go by itself;
+ * - `uncertain`: it may be saved, and the server cannot tell a repeat
+ *   (before v0.18); the history has to say.
+ */
+export type SendStatus = "sending" | "queued" | "failed" | "uncertain";
 export type SendAttempt = {
   id: string;
   channelId: string;
@@ -22,7 +43,9 @@ export type SendAttempt = {
   gif?: GifPick;
   /** The answered message, kept for a retry. */
   reply?: Reply;
-  status: "sending" | "failed" | "uncertain";
+  /** Epoch ms of the first try: queued sends go in this order. */
+  createdAt: number;
+  status: SendStatus;
   stage: SendStage;
   error?: string;
   /** A failed send offers "Erneut senden": not where the same send would
@@ -213,7 +236,10 @@ export function confirmEcho(
     return;
   confirmPending(channelId, id, message);
   if (attempt.status === "sending") echoed.set(id, message);
-  else forgetAttempt(id);
+  else {
+    forgetAttempt(id);
+    settleAttempt(id, { message });
+  }
 }
 
 /** The live copy of a send still waiting for its POST answer, taken once. */
@@ -223,8 +249,47 @@ export function takeEcho(id: string): Message | undefined {
   return message;
 }
 
+/** Sends waiting in the queue, by attempt id: what their `sendMessageAttempt`
+ *  waits for. */
+const waiting = new Map<
+  string,
+  {
+    promise: Promise<Message>;
+    resolve: (message: Message) => void;
+    reject: (error: unknown) => void;
+  }
+>();
+
+/** Settles once the queued attempt is sent, refused, cancelled or dropped. */
+export function awaitAttempt(id: string): Promise<Message> {
+  const known = waiting.get(id);
+  if (known) return known.promise;
+  let resolve!: (message: Message) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<Message>((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  waiting.set(id, { promise, resolve, reject });
+  return promise;
+}
+
+export function settleAttempt(
+  id: string,
+  outcome: { message: Message } | { error: unknown },
+): void {
+  const waiter = waiting.get(id);
+  if (!waiter) return;
+  waiting.delete(id);
+  if ("message" in outcome) waiter.resolve(outcome.message);
+  else waiter.reject(outcome.error);
+}
+
+const dropped = () => new DOMException("Send cancelled", "AbortError");
+
 /** Drop every in-flight optimistic row. Account switches must not keep them. */
 export function resetPendingMessages(): void {
+  for (const id of [...waiting.keys()]) settleAttempt(id, { error: dropped() });
   echoed.clear();
   const state = usePendingMessages.getState();
   for (const attempt of Object.values(state.attempts))
@@ -234,23 +299,112 @@ export function resetPendingMessages(): void {
   usePendingMessages.setState({ byChannel: {}, attempts: {} });
 }
 
+/** Keeps the attempt, and on this device until it is sent or dropped. */
 export function saveAttempt(attempt: SendAttempt): void {
   usePendingMessages.setState((state) => ({
     attempts: { ...state.attempts, [attempt.id]: attempt },
   }));
+  if (stampHolds(attempt.stamp))
+    storeSend(attempt.stamp.userId, {
+      id: attempt.id,
+      channelId: attempt.channelId,
+      content: attempt.content,
+      gif: attempt.gif,
+      reply: attempt.reply,
+      createdAt: attempt.createdAt,
+      status: attempt.status,
+      stage: attempt.stage,
+      error: attempt.error,
+      retry: attempt.retry,
+      files: attempt.files.map((file) => file.name),
+    });
 }
 
+/** "Verwerfen", and "Abbrechen" of a queued send: nothing more is sent. */
 export function discardAttempt(id: string): void {
   const attempt = usePendingMessages.getState().attempts[id];
   if (!attempt || attempt.status === "sending") return;
   removePending(attempt.channelId, id);
   forgetAttempt(id);
+  settleAttempt(id, { error: dropped() });
 }
 
 export function forgetAttempt(id: string): void {
+  const attempt = usePendingMessages.getState().attempts[id];
+  if (!attempt) return;
   usePendingMessages.setState((state) => {
     const attempts = { ...state.attempts };
     delete attempts[id];
     return { attempts };
   });
+  if (stampHolds(attempt.stamp)) unstoreSend(attempt.stamp.userId, id);
+}
+
+/** A stored send as it comes back after a reload (GEL-306): what was on its
+ *  way is queued again, unless its bind may have been saved by a server
+ *  that cannot tell a repeat; one whose files are lost cannot go by itself. */
+function restoredState(
+  send: StoredSend,
+  serverDedupes: boolean,
+): Pick<SendAttempt, "status" | "error" | "retry"> {
+  if (send.files.length > 0) {
+    const lost = translate(chat, "send.filesLost", {
+      names: send.files.join(", "),
+    });
+    return {
+      status: send.status === "uncertain" ? "uncertain" : "failed",
+      error: [send.error, lost].filter(Boolean).join(" "),
+      retry: false,
+    };
+  }
+  const unclear = send.status === "sending" && send.stage === "bind";
+  if (unclear && !serverDedupes)
+    return {
+      status: "uncertain",
+      error: uncertainFailure(null, "bind"),
+      retry: false,
+    };
+  if (send.status === "sending" || send.status === "queued")
+    return { status: "queued", error: undefined, retry: false };
+  return { status: send.status, error: send.error, retry: send.retry };
+}
+
+/** The signed-in account's stored sends come back, rows and all. */
+export function restorePendingMessages(): void {
+  const stamp = takeStamp();
+  const user = useSession.getState().user;
+  if (!stamp || user?.id !== stamp.userId) return;
+  const author = { id: user.id, name: user.name, avatar_url: user.avatar_url };
+  const dedupes = serverDedupesSends();
+  for (const send of storedSends(stamp.userId)) {
+    if (usePendingMessages.getState().attempts[send.id]) continue;
+    addPending(send.channelId, {
+      id: send.id,
+      channel_id: send.channelId,
+      author,
+      content: send.content,
+      created_at: new Date(send.createdAt).toISOString(),
+      edited_at: null,
+      attachments: [],
+      gif: send.gif?.gif ?? null,
+      reply: send.reply ?? null,
+      reactions: [],
+      mentions: [],
+      mention_everyone: false,
+    });
+    saveAttempt({
+      id: send.id,
+      channelId: send.channelId,
+      stamp,
+      content: send.content,
+      files: [],
+      gif: send.gif,
+      reply: send.reply,
+      createdAt: send.createdAt,
+      stage: send.files.length > 0 ? send.stage : "bind",
+      uploadedIds: [],
+      controller: new AbortController(),
+      ...restoredState(send, dedupes),
+    });
+  }
 }

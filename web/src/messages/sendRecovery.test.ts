@@ -22,9 +22,10 @@ import {
   deleteMessageOptions,
   editMessageOptions,
   messageKeys,
+  FLUSH_RETRY_MS,
   messageQueryOptions,
-  OFFLINE_SEND_WAIT_MS,
   sendMessageAttempt,
+  watchOutbox,
 } from "./queries.ts";
 import type { Message, MessagePage } from "./types.ts";
 
@@ -433,12 +434,14 @@ describe("durable send attempts with controlled HTTP responses", () => {
   it("shows a send made offline at once and sends it once the device is back", async () => {
     routes(() => json(200, row("server-o", "offline")));
     await login(user.email, "password");
+    const stop = watchOutbox({ onStatus: () => () => {} });
     onlineManager.setOnline(false);
     try {
       const sending = sendMessageAttempt("c", author, { content: "offline" });
       await new Promise((resolve) => setTimeout(resolve, 0));
+      // GEL-306: it waits for the connection, said so on its row.
       expect(attempts()).toMatchObject([
-        { content: "offline", status: "sending" },
+        { content: "offline", status: "queued" },
       ]);
       expect(
         usePendingMessages.getState().byChannel.c?.map((m) => m.content),
@@ -449,6 +452,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
       expect(attempts()).toEqual([]);
       expect(requests.filter((k) => k.endsWith("/messages"))).toHaveLength(1);
     } finally {
+      stop();
       onlineManager.setOnline(true);
     }
   });
@@ -460,9 +464,9 @@ describe("durable send attempts with controlled HTTP responses", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const sending = sendMessageAttempt("c", author, { content: "waited" });
-      await vi.advanceTimersByTimeAsync(OFFLINE_SEND_WAIT_MS - 1);
+      await vi.advanceTimersByTimeAsync(FLUSH_RETRY_MS.first - 1);
       expect(attempts()).toMatchObject([
-        { content: "waited", status: "sending" },
+        { content: "waited", status: "queued" },
       ]);
       expect(requests.filter((k) => k.endsWith("/messages"))).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
