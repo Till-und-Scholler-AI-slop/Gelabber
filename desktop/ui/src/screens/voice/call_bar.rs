@@ -85,7 +85,7 @@ fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: gelabber_call::LostCall
         vec2(width, 36.0),
     );
     if ui.put(retry, Button::new(label)).clicked() {
-        app.call.join(server, channel);
+        session::join(ui.ctx(), app, server, channel);
     }
     // A server or path problem: the diagnostics say more (GEL-237).
     let mut end = retry.left();
@@ -1184,7 +1184,7 @@ fn status(
         let width = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
         let r = Rect::from_min_size(pos2(head.right() - width, cy - 18.0), vec2(width, 36.0));
         if ui.put(r, Button::new(label)).clicked() {
-            app.call.join(server, channel);
+            session::join(ui.ctx(), app, server, channel);
         }
         link_right = r.left() - 8.0;
     }

@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gelabber_client::{Client, GatewayEvent};
+use gelabber_client::{Client, GatewayEvent, ServerFrame};
 use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
@@ -452,6 +452,8 @@ pub(crate) struct Inner {
     #[cfg(feature = "testing")]
     last_join: Mutex<Option<(Uuid, Uuid, bool)>>,
     #[cfg(feature = "testing")]
+    last_join_moved_here: AtomicBool,
+    #[cfg(feature = "testing")]
     joins_counted_only: AtomicBool,
     #[cfg(feature = "testing")]
     refreshes: std::sync::atomic::AtomicU64,
@@ -709,6 +711,8 @@ impl Call {
                 #[cfg(feature = "testing")]
                 last_join: Mutex::new(None),
                 #[cfg(feature = "testing")]
+                last_join_moved_here: AtomicBool::new(false),
+                #[cfg(feature = "testing")]
                 joins_counted_only: AtomicBool::new(false),
                 #[cfg(feature = "testing")]
                 refreshes: std::sync::atomic::AtomicU64::new(0),
@@ -784,13 +788,20 @@ impl Call {
     /// with the settings' `join_muted`/`join_deafened`; a move keeps the
     /// call's.
     pub fn join(&self, server: Uuid, channel: Uuid) {
-        self.join_as(server, channel, false, None);
+        self.join_as(server, channel, false, None, false);
     }
 
     /// [`Self::join`], with the microphone closed when it starts a call
     /// ("Zuschauen" from outside one, GEL-114); a move keeps the call's.
     pub fn join_muted(&self, server: Uuid, channel: Uuid) {
-        self.join_as(server, channel, true, None);
+        self.join_as(server, channel, true, None, false);
+    }
+
+    /// [`Self::join`], or with `mute` [`Self::join_muted`], that takes the
+    /// call from the account's other devices ("Hierher holen", GEL-304):
+    /// the gateway drops their seats.
+    pub fn move_here(&self, server: Uuid, channel: Uuid, mute: bool) {
+        self.join_as(server, channel, mute, None, true);
     }
 
     /// Joins the call of `intent` again, with its microphone choice and
@@ -801,28 +812,40 @@ impl Call {
             intent.channel_id,
             false,
             Some((intent.muted, intent.deafened)),
+            false,
         );
     }
 
     /// `kept`: the microphone choice and deafen a join from outside a call
-    /// starts with; `None` takes the settings'.
-    fn join_as(&self, server: Uuid, channel: Uuid, mute: bool, kept: Option<(bool, bool)>) {
+    /// starts with; `None` takes the settings'. `take_over`: see
+    /// [`Self::move_here`].
+    fn join_as(
+        &self,
+        server: Uuid,
+        channel: Uuid,
+        mute: bool,
+        kept: Option<(bool, bool)>,
+        take_over: bool,
+    ) {
         #[cfg(feature = "testing")]
         {
             self.inner.joins.fetch_add(1, Ordering::AcqRel);
             *self.inner.last_join.lock() = Some((server, channel, mute));
+            self.inner
+                .last_join_moved_here
+                .store(take_over, Ordering::Release);
             if self.inner.joins_counted_only.load(Ordering::Acquire) {
                 return;
             }
         }
         #[cfg(feature = "media")]
         {
-            media::join(&self.inner, server, channel, mute, kept);
+            media::join(&self.inner, server, channel, mute, kept, take_over);
             self.sync_push_to_talk();
         }
         #[cfg(not(feature = "media"))]
         {
-            let _ = (server, channel, mute, kept);
+            let _ = (server, channel, mute, kept, take_over);
             self.inner
                 .write(|s| s.status = CallStatus::Failed(logic::no_media_core().into()));
             self.inner.notify(logic::no_media_core());
@@ -912,6 +935,13 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn last_join(&self) -> Option<(Uuid, Uuid, bool)> {
         *self.inner.last_join.lock()
+    }
+
+    /// Tests: whether the last join took the call from the account's other
+    /// devices ([`Self::move_here`]).
+    #[cfg(feature = "testing")]
+    pub fn last_join_moved_here(&self) -> bool {
+        self.inner.last_join_moved_here.load(Ordering::Acquire)
     }
 
     /// Tests: what [`Self::watch`] was asked, in order.
@@ -1267,10 +1297,29 @@ impl Call {
     }
 
     fn on_gateway(&self, event: &GatewayEvent) {
+        if let GatewayEvent::Frame(ServerFrame::VoiceMoved { .. }) = event {
+            return self.moved_away();
+        }
         #[cfg(feature = "media")]
         media::on_gateway(&self.inner, event);
-        #[cfg(not(feature = "media"))]
-        let _ = event;
+    }
+
+    /// The account took its call to another device (`vm`, GEL-304): the
+    /// call ends here as "Verlassen" ends it, without leaving the seat the
+    /// gateway dropped already. The client lets the seat go and says why.
+    fn moved_away(&self) {
+        #[cfg(feature = "media")]
+        media::end(&self.inner, false);
+        self.inner.write(|s| {
+            if s.channel.is_some() {
+                *s = CallState {
+                    devices: std::mem::take(&mut s.devices),
+                    push_to_talk_open: s.push_to_talk_open,
+                    ..CallState::default()
+                }
+            }
+        });
+        self.sync_push_to_talk();
     }
 }
 
@@ -1354,6 +1403,49 @@ mod tests {
             ["", "USB Headset", "USB Headset", "USB Headset"]
         );
         call.inner.stop_sounds();
+    }
+
+    /// GEL-304: a move to another device ends the call in any state, with
+    /// nothing left to rejoin; outside a call it changes nothing.
+    #[test]
+    fn a_move_to_another_device_ends_the_call() {
+        let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
+        let moved = GatewayEvent::Frame(ServerFrame::VoiceMoved {
+            s: Uuid::new_v4(),
+            c: Uuid::new_v4(),
+        });
+        for status in [
+            CallStatus::Connecting,
+            CallStatus::Connected,
+            CallStatus::Reconnecting,
+        ] {
+            call.inner.write(|s| {
+                *s = CallState {
+                    status,
+                    server: Some(Uuid::new_v4()),
+                    channel: Some(Uuid::new_v4()),
+                    muted: true,
+                    push_to_talk_open: true,
+                    ..CallState::default()
+                }
+            });
+            call.on_gateway(&moved);
+            assert_eq!(
+                call.state(),
+                CallState {
+                    push_to_talk_open: true,
+                    ..CallState::default()
+                }
+            );
+        }
+        let lost = CallState {
+            status: CallStatus::Failed("weg".into()),
+            push_to_talk_open: true,
+            ..CallState::default()
+        };
+        call.inner.write(|s| *s = lost.clone());
+        call.on_gateway(&moved);
+        assert_eq!(call.state(), lost);
     }
 
     #[test]

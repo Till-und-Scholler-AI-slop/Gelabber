@@ -134,6 +134,7 @@ pub(crate) fn join(
     channel: Uuid,
     mute: bool,
     kept: Option<(bool, bool)>,
+    take_over: bool,
 ) {
     let client = inner.client().clone();
     let Some(me) = me(&client) else { return };
@@ -173,7 +174,12 @@ pub(crate) fn join(
         }
     });
     // The gateway seat first, in socket order before any media work.
-    client.voice_join_flags(server, channel, Some((pre_deafen_muted, deafened)));
+    client.voice_join_flags(
+        server,
+        channel,
+        Some((pre_deafen_muted, deafened)),
+        take_over,
+    );
     let session = Arc::new(Session {
         call: Arc::downgrade(inner),
         server,
@@ -197,6 +203,12 @@ pub(crate) fn join(
 }
 
 pub(crate) fn leave(inner: &Arc<Inner>) {
+    end(inner, true);
+}
+
+/// Ends the call as "Verlassen" does; `leave_seat` lets the gateway seat
+/// go too, which a move to another device (GEL-304) did already.
+pub(crate) fn end(inner: &Arc<Inner>, leave_seat: bool) {
     let Some(session) = inner.media.session.lock().take() else {
         return;
     };
@@ -208,7 +220,9 @@ pub(crate) fn leave(inner: &Arc<Inner>) {
     }
     inner.set_sounds_deafened(false);
     session.stop();
-    inner.client().voice_leave();
+    if leave_seat {
+        inner.client().voice_leave();
+    }
     inner.drop_frames();
     inner.write(|s| {
         *s = CallState {
@@ -4750,6 +4764,50 @@ mod tests {
         assert!(session.stopped.load(Ordering::Acquire));
         // Out of the call, push-to-talk no longer holds the microphone shut.
         assert!(call.inner.read(|s| s.push_to_talk_open));
+    }
+
+    /// GEL-304: a move to another device ends the call as "Verlassen"
+    /// does, but leaves no seat: the gateway dropped it already.
+    #[test]
+    fn a_move_to_another_device_ends_the_call_without_a_leave() {
+        let call = offline();
+        let session = session(&call);
+        let client = call.client().clone();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let tap = sent.clone();
+        client.set_frame_tap(Some(Arc::new(
+            move |frame: &gelabber_client::ClientFrame| {
+                if let gelabber_client::ClientFrame::Sig { t, .. } = frame {
+                    tap.lock().push(*t);
+                }
+            },
+        )));
+        let wait_for = |count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while sent.lock().len() < count {
+                assert!(Instant::now() < deadline, "{:?}", sent.lock());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        client.voice_join(session.server, session.channel);
+        wait_for(1);
+        call.inner.write(|s| {
+            s.status = CallStatus::Connected;
+            s.server = Some(session.server);
+            s.channel = Some(session.channel);
+        });
+        call.on_gateway(&GatewayEvent::Frame(ServerFrame::VoiceMoved {
+            s: session.server,
+            c: Uuid::new_v4(),
+        }));
+        assert!(call.inner.media.current().is_none());
+        assert!(session.stopped.load(Ordering::Acquire));
+        assert_eq!(call.inner.read(|s| s.status.clone()), CallStatus::default());
+        // The client still holds its seat here (its own `vm` handling lets
+        // it go): a mute is sent on it, after anything the call queued.
+        client.set_voice_muted(true);
+        wait_for(2);
+        assert_eq!(*sent.lock(), [SigKind::J, SigKind::M]);
     }
 
     #[test]

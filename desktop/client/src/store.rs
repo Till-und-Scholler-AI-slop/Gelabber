@@ -792,6 +792,9 @@ pub struct State {
     /// each room's set, and one person's seats can sit in two rooms.
     pub watches: HashMap<Uuid, HashMap<Uuid, HashMap<Uuid, Vec<Uuid>>>>,
     pub voice_self: VoiceSelf,
+    /// The account took its call to another device (`vm`, GEL-304) since
+    /// its data loaded: a call a start would join again stays left.
+    pub voice_moved: bool,
     pub gateway: GatewayStatus,
     /// Why the gateway's upgrade is turned down (`HTTP 403`, `TLS: …`,
     /// `too_many_connections`) while it retries only slowly; `None` once
@@ -1699,6 +1702,20 @@ impl State {
             (name, *u)
         });
         out
+    }
+
+    /// Where the account sits in a voice channel on another device
+    /// (GEL-304, the web's `seatElsewhere`): its own seat in the roster of
+    /// any server, in a channel other than `here`, the one this device's
+    /// call is in (`None` outside a call). The first by server and channel
+    /// when there are several.
+    pub fn seat_elsewhere(&self, here: Option<(Uuid, Uuid)>) -> Option<(Uuid, Uuid)> {
+        let me = self.me()?.id;
+        self.voice
+            .iter()
+            .filter_map(|(server, seats)| Some((*server, seats.get(&me)?.channel_id)))
+            .filter(|seat| Some(*seat) != here)
+            .min()
     }
 
     /// A server's occupied voice channels as its rail tile tells of them
@@ -3094,6 +3111,47 @@ mod tests {
         assert_eq!(s.presence_of(id(9), id(1)), PresenceStatus::Idle);
         s.apply_presence(id(9), Some(id(1)), Some(PresenceStatus::Offline), None);
         assert_eq!(s.presence_of(id(9), id(1)), PresenceStatus::Offline);
+    }
+
+    /// GEL-304: the account's own seat in a roster is a call on another
+    /// device, unless it is the channel this device's call is in; others'
+    /// seats are not, and signed out there is none.
+    #[test]
+    fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
+        let (home, club, sofa, kino, bar, me, ada) =
+            (id(1), id(2), id(3), id(4), id(5), id(7), id(8));
+        let seat = |channel_id| VoiceOccupant {
+            channel_id,
+            muted: false,
+            deafened: false,
+        };
+        let mut s = State::default();
+        s.voice.insert(home, [(me, seat(sofa))].into());
+        assert_eq!(s.seat_elsewhere(None), None, "signed out");
+        s.session = Session::Authenticated(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "id": me, "email": "ich@example.test", "name": "Ich",
+                "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
+                "locale": "de",
+            }))
+            .unwrap(),
+        ));
+        // Not in a call here: any own seat is elsewhere.
+        assert_eq!(s.seat_elsewhere(None), Some((home, sofa)));
+        // In that very channel here: the seat is this device's.
+        assert_eq!(s.seat_elsewhere(Some((home, sofa))), None);
+        // Here in another channel, or on another server: elsewhere.
+        assert_eq!(s.seat_elsewhere(Some((home, kino))), Some((home, sofa)));
+        assert_eq!(s.seat_elsewhere(Some((club, sofa))), Some((home, sofa)));
+        // This device's seat on one server, the other device's on another.
+        s.voice
+            .insert(club, [(me, seat(bar)), (ada, seat(kino))].into());
+        assert_eq!(s.seat_elsewhere(Some((home, sofa))), Some((club, bar)));
+        // Someone else's seat is no call of mine.
+        s.voice.insert(club, [(ada, seat(bar))].into());
+        assert_eq!(s.seat_elsewhere(Some((home, sofa))), None);
+        s.voice.clear();
+        assert_eq!(s.seat_elsewhere(None), None);
     }
 
     #[test]

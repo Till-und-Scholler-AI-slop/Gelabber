@@ -2083,6 +2083,10 @@ pub enum ClientFrame {
         /// The owner of the Live a `w` watches.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         o: Option<Uuid>,
+        /// On a join: "Hierher holen" (GEL-304), the account's other devices
+        /// lose their seats. Only the one join the person asked for says it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        x: bool,
     },
     /// In front or not; `c` the conversation shown there, `n` that this app
     /// shows system notifications itself (GEL-125).
@@ -2211,6 +2215,10 @@ pub enum ServerFrame {
     /// (GEL-308): fetch `/notice` again.
     #[serde(rename = "nt")]
     OperatorNotice,
+    /// The account took its call to another device (GEL-304): the gateway
+    /// dropped this socket's seat. `s`/`c` name where the call went.
+    #[serde(rename = "vm")]
+    VoiceMoved { s: Uuid, c: Uuid },
     #[serde(other)]
     Unknown,
 }

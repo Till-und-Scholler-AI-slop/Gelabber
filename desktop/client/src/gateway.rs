@@ -1156,6 +1156,22 @@ mod tests {
         assert_eq!(f, ServerFrame::Unknown);
     }
 
+    /// `vm` (GEL-304) as the server sends it names where the call went;
+    /// without both it is not a frame.
+    #[test]
+    fn a_voice_moved_frame_decodes_like_the_server_sends_it() {
+        let vm = r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"}"#;
+        let f: ServerFrame = serde_json::from_str(vm).unwrap();
+        assert_eq!(f, ServerFrame::VoiceMoved { s: id(1), c: id(2) });
+        assert_eq!(serde_json::to_string(&f).unwrap(), vm);
+        assert!(
+            serde_json::from_str::<ServerFrame>(
+                r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001"}"#
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn only_an_unreadable_event_names_its_topic_for_a_gap() {
         let bad = r#"{"op":"e","t":"c","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002","n":"sieben"}"#;
@@ -1630,8 +1646,34 @@ mod tests {
                     k: Some(crate::models::TrackKind::Sa),
                     on: None,
                     o: None,
+                    x: false,
                 },
                 serde_json::json!({"op":"sig","t":"p","s":s,"c":c,"k":"sa"}),
+            ),
+            // "Hierher holen" (GEL-304); a plain join says nothing of it.
+            (
+                ClientFrame::Sig {
+                    t: crate::models::SigKind::J,
+                    s,
+                    c,
+                    k: None,
+                    on: None,
+                    o: None,
+                    x: true,
+                },
+                serde_json::json!({"op":"sig","t":"j","s":s,"c":c,"x":true}),
+            ),
+            (
+                ClientFrame::Sig {
+                    t: crate::models::SigKind::J,
+                    s,
+                    c,
+                    k: None,
+                    on: None,
+                    o: None,
+                    x: false,
+                },
+                serde_json::json!({"op":"sig","t":"j","s":s,"c":c}),
             ),
         ];
         for (frame, json) in cases {

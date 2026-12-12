@@ -868,7 +868,7 @@ fn channel_row(
                 );
             } else if button.clicked() {
                 focus_link_from_actions(ui.ctx(), ch.id);
-                session::join_and_open(app, server, ch.id);
+                session::join_and_open(ui.ctx(), app, server, ch.id);
                 return;
             }
         }
@@ -932,7 +932,7 @@ fn channel_row(
         app.nav.navigate(&format!("/s/{server}/c/{}", ch.id));
     }
     if join && response.double_clicked() {
-        session::join(app, server, ch.id);
+        session::join(ui.ctx(), app, server, ch.id);
     }
 }
 
@@ -1993,8 +1993,9 @@ mod tests {
                 public_pages: None,
             };
             assert!(!session::can_join(&app, id(HOME)));
-            assert!(!session::join(&app, id(HOME), id(VOICE)));
-            session::join_and_open(&mut app, id(HOME), id(VOICE));
+            let ctx = h.ctx.clone();
+            assert!(!session::join(&ctx, &mut app, id(HOME), id(VOICE)));
+            session::join_and_open(&ctx, &mut app, id(HOME), id(VOICE));
             assert_eq!(call.join_attempts(), 0);
             assert_eq!(app.nav.location().path, "/");
         }

@@ -862,7 +862,7 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         (Owner::Channel(server, ch), Act::Join) => {
             // The menu gave the focus back to what opened it.
             super::channel_sidebar::focus_link_from_actions(ctx, ch.id);
-            crate::screens::voice::session::join_and_open(app, *server, ch.id);
+            crate::screens::voice::session::join_and_open(ctx, app, *server, ch.id);
         }
         (Owner::Channel(server, ch), Act::CopyLink) => {
             let path = crate::route::Route::Channel(*server, ch.id).path();

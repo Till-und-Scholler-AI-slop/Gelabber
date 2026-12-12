@@ -411,7 +411,7 @@ pub(super) fn room_content(
                 None => {
                     let seat = i - room.occupants.len();
                     if tile::seat(ui, rect, seat_id(room.channel, seat)) {
-                        session::join(app, room.server, room.channel);
+                        session::join(ui.ctx(), app, room.server, room.channel);
                     }
                 }
             }
@@ -488,7 +488,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
             Id::unique(("voice-join", room.channel)),
         );
         if join.clicked() {
-            session::join(app, room.server, room.channel);
+            session::join(ui.ctx(), app, room.server, room.channel);
         }
         x = join_toggles(ui, app, join.rect.right() + 8.0, row.center().y);
     } else {
