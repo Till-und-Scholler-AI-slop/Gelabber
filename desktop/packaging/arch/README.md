@@ -95,10 +95,12 @@ always holds only the newest release.
   `install.sh` (its address and fingerprint swapped for the test build's),
   piped into `sh` as from `curl`: twice, then once with a wrong fingerprint,
   which has to stop before `/etc/pacman.conf` changes.
-- `.github/workflows/desktop-native.yml` (run by `ci.yml` and
-  `desktop-release.yml`): job "Arch package and repository" builds with a
-  throwaway key and runs the test, except for pull requests; the repository
-  is the `arch-repo` artifact.
+- `.github/workflows/desktop-arch-repo.yml`, job "Arch package and
+  repository": builds and signs the repository once, runs the test on a
+  copy of it, and checks that the repository it uploads (the `arch-repo`
+  artifact) is the one it built. `desktop-native.yml` runs it after merge
+  with a throwaway key, never for pull requests; `desktop-release.yml` runs
+  it for a release, beside the uploads of the apps.
 - `.github/workflows/desktop-release.yml`, on a published GitHub release
   (pre-releases included; releases made by `release.yml` dispatch it on
   their tag instead): attaches `gelabber-native-linux-x64.tar.gz` to the

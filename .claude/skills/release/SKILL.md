@@ -23,10 +23,13 @@ line by a pull request that keeps the hotfix commits.
    development line first.
 2. **Branch.** `release/vX.Y.Z` from the development line, then
    `git merge origin/main`, so hotfixes on `main` stay in.
-3. **Version.** Bump the same files as the last release commit:
-   `git show --stat "$(git log origin/main --grep '^release: v' -1 --format=%h)"`
-   (workspace manifests and lock files, `web/src/version.ts`, the image tags
-   in `deploy/compose/compose.yaml`, `deploy/README.md`). Then
+3. **Version.** `.claude/skills/release/bump_version.py X.Y.Z --dry-run`
+   shows the diff, then `.claude/skills/release/bump_version.py X.Y.Z` sets
+   it in every file that carries it (workspace manifests and lock files,
+   `web/src/version.ts`, the image tags in `deploy/compose/compose.yaml`,
+   `deploy/README.md`). It writes nothing if a file is not where it
+   expects; fix that file or the script's `SITES`, not the files by hand.
+   Then
    `PYTHONPATH=~/.cache/gelabber-pyyaml python3 -m unittest discover -s deploy/compose/tests`
    with the PyYAML that `deploy/compose/tests/requirements.txt` pins (it
    checks that the versions agree).

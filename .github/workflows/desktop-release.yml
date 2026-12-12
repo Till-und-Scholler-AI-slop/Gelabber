@@ -60,6 +60,16 @@ jobs:
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+  # The pacman repository, after `build` as the uploads of the apps but
+  # beside them: the Windows app does not wait for the Arch container (GEL-582).
+  arch-repo:
+    name: Arch package and repository
+    needs: build
+    uses: ./.github/workflows/desktop-arch-repo.yml
+    with:
+      release_tag: ${{ github.event.release.tag_name || inputs.release_tag }}
+    secrets:
       ARCH_REPO_GPG_KEY: ${{ secrets.ARCH_REPO_GPG_KEY }}
 
   # As in ci.yml: a new libwebrtc package is stored by a job that runs none
@@ -149,10 +159,11 @@ jobs:
 
   # image_set.py creates the release with --latest=false: the apps' updater and
   # the web's download links read releases/latest/download, so it becomes
-  # Latest only now that both apps are attached.
+  # Latest only now that both apps are attached and the pacman repository is
+  # built and tested.
   mark-latest:
     name: Make the release Latest
-    needs: [release-asset, release-asset-windows]
+    needs: [release-asset, release-asset-windows, arch-repo]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -181,7 +192,7 @@ jobs:
   arch-repo-pages:
     name: Prepare the pacman repository
     if: vars.ARCH_REPO_PUBLISH == 'true'
-    needs: [build, release-asset]
+    needs: [arch-repo, release-asset]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:

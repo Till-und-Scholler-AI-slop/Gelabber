@@ -60,8 +60,10 @@ JOBS = {
     # A release build runs no tests of the app; CI ran them on the same tree.
     'app-tests-windows': CI,
     'prebuilt': {'release from prebuilt'},
-    # The pacman repository: not for a candidate, which desktop-release.yml repeats.
-    'arch-repo': PACKAGED - {'release candidate'},
+    # The pacman repository (desktop-arch-repo.yml): not for a candidate, which
+    # desktop-release.yml repeats, nor for a release, whose own job builds it
+    # beside the uploads of the apps (GEL-582).
+    'arch-repo': PACKAGED - {'release candidate', 'release build', 'release from prebuilt'},
 }
 # (job, step) -> modes it runs in, for every step that does not run in all
 # of its job's modes.
@@ -106,7 +108,6 @@ STEPS = {
     # Only the runs that save the Rust cache app-tests-windows reads.
     ('core-windows', 'Platform tests of the app (build, for the cache)'): {'push to v*', 'push to main'},
     ('core-windows', 'Clippy'): CI,
-    ('arch-repo', 'Rebuild the repository for upload'): {'release build', 'release from prebuilt'},
 }
 
 
