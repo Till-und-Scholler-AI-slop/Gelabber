@@ -91,7 +91,7 @@ line by a pull request that keeps the hotfix commits.
     the release shipped a migration that changes a table or column its
     `ROWS` write, the test fails on the new line and no pull request to it
     gets a green `ci-ok` (GEL-504). See it on `main` before the cut:
-    `UPGRADE_FROM=vX.Y.Z UPGRADE_FROM_MIGRATION=<its highest migration> sh backend/build/run-native-ci.sh nextest run --locked -p gelabber-api --test upgrade`.
+    `UPGRADE_FROM=vX.Y.Z UPGRADE_FROM_MIGRATION=<its highest migration> sh backend/build/run-native-ci.sh nextest run --locked -p gelabber-api --test integration -E 'test(/^upgrade::/)'`.
     Then the new line's first pull request brings `ROWS` and the
     expectations to vX.Y.Z's schema and removes tests of the step before it.
 

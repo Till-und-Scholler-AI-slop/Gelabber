@@ -1,6 +1,6 @@
 //! Kick, ban, invite-block and moderation delete (issue #15).
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

@@ -1,7 +1,7 @@
 //! Text-channel messages: write, own edit/delete, rights, and
 //! channel-local cursor/time paging (issue #5).
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

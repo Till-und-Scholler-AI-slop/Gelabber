@@ -1,6 +1,6 @@
 //! 1:1 DMs as a channel kind: pair uniqueness, same message paths (issue #9).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};

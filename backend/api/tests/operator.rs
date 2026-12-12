@@ -1,7 +1,7 @@
 //! Operator area "Betrieb" (#517): who is an operator, the area bootstrap,
 //! the audit trail, disabling accounts and blocking and delisting servers.
 
-mod common;
+use crate::common;
 
 use std::collections::HashSet;
 use std::sync::Arc;

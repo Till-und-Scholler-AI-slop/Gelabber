@@ -3,7 +3,7 @@
 //! The one blocked writes on into an existing DM, unseen by the blocker
 //! (#619).
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

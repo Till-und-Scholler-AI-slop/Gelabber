@@ -1,5 +1,5 @@
 //! Regression for the independently confirmed fixed candidate-window starvation.
-mod common;
+use crate::common;
 use gelabber_api::gateway::{EventDraft, EventKind, delivery};
 use sqlx::PgPool;
 use uuid::Uuid;

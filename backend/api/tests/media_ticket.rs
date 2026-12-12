@@ -1,6 +1,6 @@
 //! Short SFU join tickets (issue 11). Session + join_voice + voice channel.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use serde_json::json;

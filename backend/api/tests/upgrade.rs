@@ -13,7 +13,7 @@
 //! the next version branch is cut (`.claude/skills/release/SKILL.md`,
 //! "Next line").
 
-mod common;
+use crate::common;
 
 use std::borrow::Cow;
 use std::path::Path;

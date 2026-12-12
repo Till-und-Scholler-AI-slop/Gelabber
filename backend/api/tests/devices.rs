@@ -4,7 +4,7 @@
 //! (GEL-139), both with the password. The device comes from `User-Agent` at
 //! sign-in; `last_used_at` moves with the sliding expiry.
 
-mod common;
+use crate::common;
 
 use axum::http::request::Builder;
 use axum::http::{Method, StatusCode};

@@ -339,7 +339,7 @@ jobs:
           for ((iteration=1; iteration<=repetitions; iteration++)); do
             echo "Isolated typing latency check ${iteration}/${repetitions}"
             # Same flags as above, so the built tests are reused.
-            sh backend/build/run-native-ci.sh test --locked --workspace --all-targets typing_broadcasts_fast_and_clears_on_stop -- --exact --test-threads=1
+            sh backend/build/run-native-ci.sh test --locked --workspace --all-targets gateway::typing_broadcasts_fast_and_clears_on_stop -- --exact --test-threads=1
           done
 
       # A test that passed only on retry passes the run, but never silently.

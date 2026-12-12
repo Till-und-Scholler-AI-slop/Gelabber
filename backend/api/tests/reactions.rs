@@ -1,5 +1,5 @@
 //! Idempotency, permission loss and reaction/edit/delete serialization.
-mod common;
+use crate::common;
 use axum::http::{Method, StatusCode};
 use common::Client;
 use gelabber_api::{AppState, Config};

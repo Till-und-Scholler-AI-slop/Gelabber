@@ -1,6 +1,6 @@
 //! Data export (#519): `/api/me/export`, its worker and the archive.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};

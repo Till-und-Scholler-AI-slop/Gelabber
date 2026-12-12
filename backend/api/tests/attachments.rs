@@ -1,7 +1,7 @@
 //! Presign, type/size limits, bind-to-message, and auth-gated download
 //! (issue #7). Bytes go through the in-memory store — no live MinIO.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};

@@ -4,7 +4,7 @@
 //! not holding up sending, removal by the author and the off switch. Each
 //! link's outcome is counted for `/metrics` (#349).
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};

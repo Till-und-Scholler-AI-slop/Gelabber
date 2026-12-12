@@ -1,7 +1,7 @@
 //! Server icons: uploaded by `manage_server`, served by the API, replaced,
 //! removed and deleted with their server.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};

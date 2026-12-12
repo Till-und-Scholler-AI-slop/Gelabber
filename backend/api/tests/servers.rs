@@ -1,7 +1,7 @@
 //! Servers, categories, channels, invites and the coarse permission model
 //! (issue #4), end to end against a real Postgres.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};

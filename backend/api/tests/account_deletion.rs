@@ -1,6 +1,6 @@
 //! Deleting an account (#519): `DELETE /api/me` and the purge after it.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

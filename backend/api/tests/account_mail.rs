@@ -1,7 +1,7 @@
 //! Issue #195: address confirmation and password reset through account mail,
 //! with the same answer whether or not an address has an account.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 
