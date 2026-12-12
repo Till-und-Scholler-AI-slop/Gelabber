@@ -34,7 +34,7 @@ if [ "$mode" != --client-only ]; then
 fi
 
 # Builds the targets and links (or copies) them into $1, with the shared
-# libraries the build scripts link them with ($ORIGIN is on their rpath).
+# libraries the build scripts built and link them with (the media core).
 build() {
   mkdir -p "$1"
   cargo test --locked --manifest-path "$desktop/Cargo.toml" --no-run \
@@ -86,6 +86,10 @@ if [ -z "$bins" ]; then
   build "$bins"
 fi
 bins=$(cd "$bins" && pwd) || exit 1
+# The loader finds the media core there: its build script's rpath reaches
+# only its own crate's binaries, and cargo test put the core's directory on
+# this path itself.
+export LD_LIBRARY_PATH="$bins${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 status=0
 
 # Runs one test binary's ignored tests. A test binary passes when nothing

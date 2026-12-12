@@ -618,6 +618,7 @@ class BuildOnce(unittest.TestCase):
 # A test binary: records how it ran, and reports like libtest.
 LIVE_BINARY = '''#!/bin/sh
 echo "$(basename "$0") $* (in $(basename "$PWD"))" >> "$CALLS"
+echo "${LD_LIBRARY_PATH%%:*}" >> "$CALLS.libraries"
 echo "running $COUNT tests"
 echo "test result: ok. $COUNT passed; 0 failed; 0 ignored; 0 measured; $FILTERED filtered out"
 exit "$STATUS"
@@ -717,10 +718,15 @@ class LiveTests(unittest.TestCase):
         # The media core beside the binaries ($ORIGIN), not the system's libraries.
         self.assertEqual(sorted(path.name for path in built.iterdir()),
                          ['call.live', 'client.live', 'libgelabber_media.so', 'ui.lib'])
-        done, calls = self.run_script(GELABBER_LIVE_TEST_BINARIES=str(built))
+        libraries = Path(f'{self.calls}.libraries')
+        libraries.unlink(missing_ok=True)
+        done, calls = self.run_script(GELABBER_LIVE_TEST_BINARIES=str(built), LD_LIBRARY_PATH='/opt/other')
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(len(calls), 4)
         self.assertFalse(any(call.startswith('cargo') for call in calls), calls)
+        # The core's build script sets no rpath for these binaries; cargo test
+        # put its directory on the loader's path (desktop-live, 2026-12-12).
+        self.assertEqual(set(libraries.read_text().split()), {str(built)})
 
     def test_a_binary_cargo_did_not_build_fails_the_build(self):
         done, _ = self.run_script('--build', str(self.desktop.parent / 'built'), MISSING='ui.lib')
