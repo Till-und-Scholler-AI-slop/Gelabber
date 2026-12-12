@@ -7,6 +7,8 @@ silently, though:
 `summary JUNIT...` writes every flaky test to the job summary
 ($GITHUB_STEP_SUMMARY) and as a warning on the run. A report it is named
 but cannot find is an error: retries would otherwise pass flakes unseen.
+With a flake it also writes `flaky=true` to $GITHUB_OUTPUT, and nothing
+without one: the push run then records flakes only when there are some.
 
 `issues JUNIT|FOLDER...` (push runs, with an `issues: write` token) adds
 each flake to its issue: the one .github/flaky-tests.toml names for the
@@ -248,6 +250,9 @@ def main(argv):
             return 1
         print('\n'.join(warnings(found)) or 'No flaky tests.')
         append_summary(summary(found, known, os.environ.get('JOB_LABEL', 'this job')))
+        if found and os.environ.get('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+                out.write('flaky=true\n')
         return 0
     if command == 'issues':
         repo = os.environ['GITHUB_REPOSITORY']

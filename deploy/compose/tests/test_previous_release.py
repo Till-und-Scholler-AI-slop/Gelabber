@@ -203,7 +203,7 @@ class PreviousRelease(unittest.TestCase):
         return repo
 
     def test_ci_runs_upgrade_from_for_the_upgrade_test(self):
-        step = next(step for step in workflow_data.load('ci.yml')['jobs']['rust']['steps']
+        step = next(step for step in workflow_data.load('ci.yml')['jobs']['rust-build']['steps']
                     if step.get('name') == 'Previous release for the upgrade test')
         self.assertEqual(step['run'], UPGRADE_PATH)
         self.assertEqual(step['env'], {'BASE_REF': '${{ github.base_ref }}', 'REF_NAME': '${{ github.ref_name }}'})
