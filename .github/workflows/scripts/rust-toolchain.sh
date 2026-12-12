@@ -11,7 +11,16 @@ if [ "$#" -gt 0 ]; then
   rustup component add "$@"
 fi
 toolchain=$(rustup show active-toolchain)
-rustup default "${toolchain%% *}"
+toolchain=${toolchain%% *}
+rustup default "$toolchain"
+# Swatinem/rust-cache hashes every installed toolchain into its key, so the
+# runner image's own (a new stable each image update) would change every
+# key (GEL-578). Only the pinned one stays.
+rustup toolchain list | tr -d '\r' | while read -r installed _; do
+  if [ -n "$installed" ] && [ "$installed" != "$toolchain" ]; then
+    rustup toolchain uninstall "$installed"
+  fi
+done
 # Incremental builds only grow the target directory in CI.
 if [ -n "${GITHUB_ENV:-}" ] && [ -z "${CARGO_INCREMENTAL+set}" ]; then
   echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"

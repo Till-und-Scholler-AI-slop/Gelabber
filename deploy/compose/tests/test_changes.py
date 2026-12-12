@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 import workflow_data
+from workflow_expressions import evaluate
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/changes.py'
@@ -42,7 +43,7 @@ class Areas(unittest.TestCase):
         self.assertEqual(changes.areas(['web/src/main.tsx', 'web/package.json']), {'web'})
 
     def test_a_backend_change_leaves_web_and_desktop_alone(self):
-        self.assertEqual(changes.areas(['backend/api/src/main.rs']), {'backend', 'deploy'})
+        self.assertEqual(changes.areas(['backend/api/src/main.rs']), {'backend'})
 
     def test_the_toolchain_concerns_both_rust_workspaces(self):
         self.assertTrue({'backend', 'desktop'} <= changes.areas(['rust-toolchain.toml']))
@@ -126,6 +127,48 @@ class Areas(unittest.TestCase):
                 self.assertTrue((ROOT / path).is_file())
                 self.assertIn(area, changes.areas([path]))
 
+    def test_backend_code_and_tests_leave_deploy_alone(self):
+        # GEL-578: every backend edit ran the deployment tests.
+        for path in ('backend/api/src/main.rs', 'backend/api/tests/integration.rs',
+                     'backend/media/src/lib.rs', 'backend/shared/src/lib.rs', 'backend/api/build.rs'):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertEqual(changes.areas([path]), {'backend'})
+
+    def test_every_backend_file_the_deployment_tests_read_starts_deploy(self):
+        # By name: the build scripts (test_media_native_build.py,
+        # test_rust_build_ca.py, test_rust_deps_recipe.py), the manifests
+        # (the versions, test_affected_tests.py, test_product_dependencies.py),
+        # the Dockerfiles (test_changes.py, test_rust_build_ca.py), the
+        # migrations (upgrade-from.sh), the config's keys (test_env_keys.py)
+        # and the nextest profiles (test_flaky_tests.py). Each crate's
+        # manifest and Dockerfile, so that a new crate is added here.
+        paths = ['backend/build/run-native-ci.sh', 'backend/build/rust-deps-recipe.sh',
+                 'backend/Cargo.toml', 'backend/Cargo.lock', 'backend/api/src/config.rs',
+                 'backend/api/migrations/0001_users_sessions.sql', 'backend/.config/nextest.toml',
+                 *(path.relative_to(ROOT).as_posix() for name in ('Cargo.toml', 'Dockerfile')
+                   for path in sorted((ROOT / 'backend').glob(f'*/{name}')))]
+        self.assertIn('backend/shared/Cargo.toml', paths)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertIn('deploy', changes.areas([path]))
+
+    def test_the_tests_that_read_every_file_run_for_backend_changes(self):
+        """A deployment test that lists the repository's files reads every
+        backend file, so the lint job (backend area) runs it too."""
+        tests = ROOT / 'deploy/compose/tests'
+        # Reads only the lock files; backend/Cargo.lock starts deploy.
+        by_name = {'test_product_dependencies'}
+        listing = {path.stem for path in tests.glob('test_*.py')
+                   if re.search(r"\['git', '(?:ls-files|grep)'", path.read_text())}
+        self.assertIn('test_skip_markers', listing)
+        step = next(step for step in workflow_data.load('ci.yml')['jobs']['lint']['steps']
+                    if step.get('name') == 'Repository rules')
+        self.assertEqual(step['working-directory'], 'deploy/compose/tests')
+        self.assertEqual(set(step['run'].split()[4:]), listing - by_name)
+        self.assertIn('backend', changes.areas(['backend/api/src/main.rs']))
+
     def test_docs_alone_start_nothing(self):
         self.assertEqual(changes.areas(['docs/design-qa.md', 'AGENTS.md', 'README.md', '']), set())
 
@@ -188,7 +231,7 @@ class Outputs(unittest.TestCase):
     def test_flags_and_images_for_a_backend_change(self):
         out = self.run_script(stdin='backend/media/src/main.rs\n')
         self.assertEqual(out['backend'], 'true')
-        self.assertEqual(out['web'], 'false')
+        self.assertEqual((out['web'], out['deploy']), ('false', 'false'))
         self.assertEqual([image['name'] for image in json.loads(out['images'])], ['media'])
 
     def test_only_the_web_image_for_a_web_change(self):
@@ -214,8 +257,11 @@ class Outputs(unittest.TestCase):
             with self.subTest(path=path):
                 out = self.run_script(stdin=path + '\n')
                 self.assertEqual((out['minio'], out['minio-build']), (area, build))
-        # A release candidate (--all) builds from source: operators fall back to it.
-        self.assertEqual(self.run_script('--all')['minio-build'], 'true')
+        # GEL-578: a release candidate (--all) checks the published images
+        # unless its own diff changes their sources (236 s of Go before).
+        self.assertEqual(self.run_script('--all')['minio-build'], 'false')
+        self.assertEqual(self.run_script('--all', stdin='deploy/compose/minio/Dockerfile\n')['minio-build'], 'true')
+        self.assertEqual(self.run_script('--all', stdin='web/src/main.tsx\n')['web'], 'true')
 
     def test_all_runs_everything(self):
         out = self.run_script('--all')
@@ -305,6 +351,33 @@ class Images(unittest.TestCase):
     def test_a_backend_change_outside_the_images_builds_none(self):
         self.assertEqual(changes.images(['backend/build/run-native-ci.sh']), set())
 
+    def test_tests_and_scripts_no_build_reads_build_nothing(self):
+        # GEL-578: the web job type-checks and builds the client for them.
+        for path in ('backend/api/tests/integration.rs', 'backend/media/tests/health.rs',
+                     'web/src/account/uploadQuota.test.tsx', 'web/src/components/AppShell.browser.test.tsx',
+                     'web/src/voice/inputGate.test.mjs', 'web/scripts/e2e/run.mjs',
+                     'web/scripts/parity/seed.mjs', 'web/scripts/mutation/package.json'):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertEqual(changes.images([path]), set())
+
+    def test_what_the_builds_read_beside_the_tests_builds(self):
+        for path, image in (('web/scripts/public-pages/prerender.mjs', 'web'),
+                            ('web/src/voice/MicrophoneTest.tsx', 'web'), ('web/src/voice/testTiming.ts', 'web'),
+                            ('web/vitest.config.ts', 'web'), ('web/package.json', 'web'),
+                            ('backend/media/src/sfu/tests.rs', 'media'), ('backend/media/Cargo.toml', 'media')):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertIn(image, changes.images([path]))
+
+    def test_web_build_runs_the_prerender_and_type_checks_only_src(self):
+        """What NOT_BUILT leaves out of the web image: `npm run build` runs
+        tsc over web/tsconfig.json's include, Vite and one script."""
+        build = json.loads((ROOT / 'web/package.json').read_text())['scripts']['build']
+        self.assertEqual(re.findall(r'node (scripts/\S+)', build), ['scripts/public-pages/prerender.mjs'])
+        include = json.loads((ROOT / 'web/tsconfig.json').read_text())['include']
+        self.assertFalse([path for path in include if path.startswith('scripts')])
+
 
 def areas_step():
     return next(step for step in workflow_data.load('ci.yml')['jobs']['changes']['steps']
@@ -313,6 +386,13 @@ def areas_step():
 
 def run_areas(env, diff=()):
     """ci.yml's Areas step, run with a fake git that answers `diff` with
+    these paths: the areas it starts, and the git commands it ran."""
+    out, commands = areas_outputs(env, diff)
+    return {area for area in changes.AREAS if out[area] == 'true'}, commands
+
+
+def areas_outputs(env, diff=()):
+    """ci.yml's Areas step, run with a fake git that answers `diff` with
     these paths: its outputs, and the git commands it ran."""
     with tempfile.TemporaryDirectory() as tmp:
         output, log = Path(tmp) / 'output', Path(tmp) / 'git.log'
@@ -320,7 +400,8 @@ def run_areas(env, diff=()):
         git.write_text('#!/bin/sh\necho "$*" >> "$GIT_LOG"\n'
                        'case "$*" in *" diff "*) printf "%s" "$FAKE_DIFF" ;; esac\n')
         git.chmod(0o755)
-        full = {**os.environ, 'EVENT': 'pull_request', 'CANDIDATE': '', 'REUSED_RUN': '', 'BEFORE': '',
+        full = {**os.environ, 'EVENT': 'pull_request', 'NEVER_MERGED': 'false', 'CANDIDATE': '',
+                'REUSED_RUN': '', 'BEFORE': '',
                 'GITHUB_REF': 'refs/heads/v0.14',
                 **env, 'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': os.devnull,
                 'GIT_LOG': str(log), 'FAKE_DIFF': ''.join(path + '\n' for path in diff),
@@ -329,7 +410,7 @@ def run_areas(env, diff=()):
                        capture_output=True)
         out = dict(line.split('=', 1) for line in output.read_text().splitlines())
         commands = log.read_text().splitlines() if log.exists() else []
-    return {area for area in changes.AREAS if out[area] == 'true'}, commands
+    return out, commands
 
 
 class Workflow(unittest.TestCase):
@@ -354,7 +435,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(areas_step()['env']['BEFORE'], '${{ steps.reuse.outputs.since || github.event.before }}')
         before = 'a' * 40
         ran, commands = run_areas({'EVENT': 'push', 'BEFORE': before}, ['backend/api/src/main.rs'])
-        self.assertEqual(ran, {'backend', 'deploy'})
+        self.assertEqual(ran, {'backend'})
         self.assertIn(f'-c core.quotePath=false diff --no-renames --name-only {before} HEAD', commands)
         self.assertEqual(run_areas({'EVENT': 'push', 'BEFORE': '0' * 40}, ['docs/x.md'])[0], set(changes.AREAS))
         self.assertEqual(run_areas({'EVENT': 'push', 'REUSED_RUN': '42', 'BEFORE': before},
@@ -373,6 +454,36 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(ran, expected)
                 if candidate == 'true':
                     self.assertTrue(reuse.stands_for({'schema': 1, 'tree': 't', 'areas': sorted(ran)}, 't'))
+
+    def test_a_release_candidate_builds_minio_only_for_its_own_sources(self):
+        for path, build in (('deploy/compose/minio/Dockerfile', 'true'), ('web/src/main.tsx', 'false')):
+            with self.subTest(path=path):
+                out, commands = areas_outputs({'CANDIDATE': 'true'}, [path])
+                self.assertEqual(out['minio-build'], build)
+                self.assertEqual({area for area in changes.AREAS if out[area] == 'true'}, set(changes.AREAS))
+                self.assertIn('-c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD', commands)
+
+    def test_dependabots_pull_requests_to_main_run_no_area(self):
+        """They are never merged (GEL-578): three of them took 155 runner
+        minutes. The step's NEVER_MERGED, from the pull request's author."""
+        expression = areas_step()['env']['NEVER_MERGED']
+
+        def never_merged(author, base, event='pull_request'):
+            context = {'github.event_name': event, 'github.event.pull_request.user.login': author,
+                       'github.base_ref': base}
+            return 'true' if evaluate(expression, lambda path: context.get(path)) else 'false'
+
+        diff = ['backend/Cargo.lock', 'web/package-lock.json', 'desktop/Cargo.lock']
+        self.assertEqual(never_merged('dependabot[bot]', 'main'), 'true')
+        self.assertEqual(run_areas({'NEVER_MERGED': never_merged('dependabot[bot]', 'main')}, diff),
+                         (set(), []))
+        for author, base, event in (('rafiistcool', 'main', 'pull_request'),
+                                    ('dependabot[bot]', 'v0.18', 'pull_request'),
+                                    (None, '', 'push')):
+            with self.subTest(author=author, base=base):
+                self.assertEqual(never_merged(author, base, event), 'false')
+        self.assertEqual(run_areas({'NEVER_MERGED': never_merged('rafiistcool', 'main')}, diff)[0],
+                         {'backend', 'web', 'desktop', 'desktop-core', 'deploy'})
 
     def test_every_area_gates_a_job_or_an_input(self):
         # desktop-core gates the desktop job's core_tests (GEL-559).
@@ -458,7 +569,7 @@ class Workflow(unittest.TestCase):
             git('commit', '-q', '-m', 'change')
             paths = subprocess.run(command, shell=True, cwd=tmp, env=env, check=True,
                                    capture_output=True, text=True).stdout.splitlines()
-        self.assertEqual(changed_areas(*paths), {'backend', 'deploy', 'web'})
+        self.assertEqual(changed_areas(*paths), {'backend', 'web'})
 
 
 if __name__ == '__main__':

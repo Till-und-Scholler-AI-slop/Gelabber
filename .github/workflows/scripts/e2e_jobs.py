@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from changes import touches  # noqa: E402
+from changes import WEB_UNIT_TESTS, touches  # noqa: E402
 from mutation_web import newest_version_branch  # noqa: E402
 
 WORKFLOW = ('.github/workflows/e2e-extended.yml', '.github/workflows/scripts/e2e_jobs.py',
@@ -53,12 +53,16 @@ JOBS = {
                 # It names the previous minor's release the app runs against.
                 '.github/workflows/scripts/previous_release.sh') + WORKFLOW,
 }
+# Paths under a job's prefixes that it does not read: the desktop job serves
+# the web client through Vite and never runs its unit tests (GEL-578).
+NOT_READ = {'desktop': WEB_UNIT_TESTS}
 
 
 def plan(paths):
     """The jobs the changed paths start."""
     return {job for job, prefixes in JOBS.items()
-            if any(path and touches(path, prefixes) for path in paths)}
+            if any(path and touches(path, prefixes) and not (job in NOT_READ and NOT_READ[job].fullmatch(path))
+                   for path in paths)}
 
 
 def pushed_paths(before):

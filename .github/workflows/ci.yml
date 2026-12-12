@@ -89,18 +89,25 @@ jobs:
       # --no-renames lists a move's source too; quotePath=false leaves non-ASCII paths unquoted.
       # A push runs the areas its commits touch, as a pull request does (GEL-360);
       # the caches of the others stay valid. Without a starting point, or on main: all.
+      # Dependabot's pull requests to main are never merged (.github/dependabot.yml):
+      # none of their areas runs, and ci-ok passes (GEL-578).
       - name: Areas
         id: areas
         env:
           EVENT: ${{ github.event_name }}
+          NEVER_MERGED: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.base_ref == 'main' }}
           CANDIDATE: ${{ steps.candidate.outputs.candidate }}
           REUSED_RUN: ${{ steps.reuse.outputs.run }}
           BEFORE: ${{ steps.reuse.outputs.since || github.event.before }}
         run: |
           set -euo pipefail
-          if [ "$CANDIDATE" = true ]; then
+          if [ "$NEVER_MERGED" = true ]; then
+            echo "Dependabot's pull requests to main are never merged: no area runs." | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 .github/workflows/scripts/changes.py < /dev/null >> "$GITHUB_OUTPUT"
+          elif [ "$CANDIDATE" = true ]; then
+            # Its diff only decides whether MinIO builds from source.
             echo "Release candidate: every area runs, so that main can reuse this run." | tee -a "$GITHUB_STEP_SUMMARY"
-            python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
+            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = pull_request ]; then
             git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py >> "$GITHUB_OUTPUT"
           elif [ -n "$REUSED_RUN" ]; then
@@ -108,13 +115,13 @@ jobs:
             python3 .github/workflows/scripts/changes.py < /dev/null >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "A push to main that reuses no run checks every area." | tee -a "$GITHUB_STEP_SUMMARY"
-            python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
+            python3 .github/workflows/scripts/changes.py --all < /dev/null >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = push ] && [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
               && git fetch --quiet --depth=1 origin "$BEFORE" && git cat-file -e "$BEFORE^{commit}"; then
             echo "Areas changed since $BEFORE." | tee -a "$GITHUB_STEP_SUMMARY"
             git -c core.quotePath=false diff --no-renames --name-only "$BEFORE" HEAD | python3 .github/workflows/scripts/changes.py >> "$GITHUB_OUTPUT"
           else
-            python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
+            python3 .github/workflows/scripts/changes.py --all < /dev/null >> "$GITHUB_OUTPUT"
           fi
 
       # Deleted or loosened assertions, skips, raised limits, sleeps and retries (GEL-387);
@@ -170,6 +177,12 @@ jobs:
         env:
           DOCS_RS: "1"
         run: cargo clippy --locked --manifest-path backend/Cargo.toml --workspace --all-targets -- -D warnings
+
+      # The deployment tests that read every tracked file: a backend change
+      # starts deploy only for the files it lists (changes.py, GEL-578).
+      - name: Repository rules
+        working-directory: deploy/compose/tests
+        run: python3 -m unittest -v test_compat_markers test_doc_references test_shared_redis test_skip_markers
 
   # Two runners take half of the tests each, which halves their time.
   rust:

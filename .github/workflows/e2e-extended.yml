@@ -55,7 +55,8 @@ env:
 jobs:
   plan:
     name: Which jobs run
-    # Of the pull requests to main, only a release or hotfix (Dependabot's go there too).
+    # Of the pull requests to main, only a release or hotfix (Dependabot's go there too,
+    # and are never merged).
     if: >-
       github.event_name != 'pull_request' ||
       startsWith(github.head_ref, 'release/') ||
@@ -156,8 +157,15 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26.13.1
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+
+      # The web job's cache, saved by pushes to main and the version branches;
+      # setup-node's cache saved a copy for every branch run here (GEL-578).
+      - &npm-cache
+        name: Restore the npm cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: node-cache-Linux-x64-npm-${{ hashFiles('web/package-lock.json') }}
 
       - name: Cache dependencies of the API and desktop client
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -274,6 +282,7 @@ jobs:
         run: cargo build --locked --manifest-path backend/Cargo.toml -p gelabber-api -p gelabber-media
 
       - *node
+      - *npm-cache
 
       # PulseAudio: Firefox runs an AudioContext only with an audio output (GEL-417).
       - name: Install real browsers, SQL fixture client and sound server
@@ -486,12 +495,8 @@ jobs:
           cargo test --locked --manifest-path desktop/Cargo.toml -p gelabber-ui --features media --lib --no-run
           cargo test --locked --manifest-path desktop/Cargo.toml -p gelabber-call --features media --test live --no-run
 
-      - name: Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.13.1
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+      - *node
+      - *npm-cache
 
       # Its Vite, seed and call.mjs, with the Chromium of its Playwright.
       - name: The previous minor's web client
@@ -550,11 +555,12 @@ jobs:
         run: docker rm -f gelabber-desktop-minio || true
 
   # The run's outcome from its jobs (scripts/e2e_jobs.py): a timed-out job
-  # fails it, a skipped one leaves it open. Read-only, so every run shows it.
+  # fails it, a skipped one leaves it open. Read-only, so every planned run
+  # shows it; a pull request that plans nothing starts no runner (GEL-578).
   outcome:
     name: The run's outcome
     needs: [plan, quick, faults, desktop-live]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
