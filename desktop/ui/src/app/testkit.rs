@@ -423,11 +423,27 @@ impl FakeApi {
         self.seen.lock().iter().any(|r| r == request)
     }
 
+    /// Whether a request was sent whose target starts with `prefix`.
+    pub fn asked_starting(&self, prefix: &str) -> bool {
+        self.asked.lock().iter().any(|r| r.starts_with(prefix))
+    }
+
     /// Whether a request was sent with exactly this target, as
     /// `METHOD /api/path?query` (the gateway's: `GET /ws?…`).
     pub fn asked(&self, request: &str) -> bool {
         self.asked.lock().iter().any(|r| r == request)
     }
+}
+
+thread_local! {
+    /// The query of the request a route answers.
+    static QUERY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// The query of the request being answered, for a route of
+/// [`FakeApi::start`] (it runs on that request's thread): `before=…&limit=50`.
+pub fn query() -> String {
+    QUERY.with(|q| q.borrow().clone())
 }
 
 fn serve(
@@ -486,6 +502,7 @@ fn serve(
         let path = target.split('?').next().unwrap_or("").to_owned();
         let path = path.strip_prefix("/api").unwrap_or(&path).to_owned();
         log.lock().push(format!("{method} {path}"));
+        QUERY.with(|q| *q.borrow_mut() = target.split_once('?').map_or("", |(_, q)| q).to_owned());
         let reply =
             route(&method, &path, &body).unwrap_or_else(|| default(&method, &path, signed_in));
         // The route ran (a test may read what it kept); only the answer is late.

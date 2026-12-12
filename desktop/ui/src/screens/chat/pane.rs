@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{Member, Suggestion};
+use super::place::Place;
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
 use super::time;
@@ -26,6 +27,9 @@ use crate::widgets::{Button, ButtonVariant};
 
 /// "At the end" within this distance (`useMessageScroll.ts`).
 const LATEST_SLACK: f32 = 16.0;
+/// Closer to an end of a context than this, the next page that way is read
+/// (MessageContext.tsx `PAGE_AHEAD`).
+const PAGE_AHEAD: f32 = 400.0;
 const LOADING_ROW: f32 = 32.0;
 /// "Ältere Nachrichten konnten nicht geladen werden." with its button:
 /// 12 + a 19.5 line + 8 + the 31.5 button + 9.
@@ -130,6 +134,13 @@ pub struct PaneState {
     pub to_latest: bool,
     /// A loaded row to scroll to and highlight.
     pub focus: Option<Uuid>,
+    /// A loaded row to put this far below the list's top (going back, a
+    /// context the list takes over from).
+    pub place_at: Option<(Uuid, f32)>,
+    /// Where the reader was before each jump, the last on top (GEL-314).
+    pub back: Vec<Place>,
+    /// The row on top and how far below the list's top its message starts.
+    top: Option<(Uuid, f32)>,
     /// When the reader last scrolled (wheel or keys); none yet on opening.
     scrolled_at: Option<f64>,
     pub at_latest: bool,
@@ -158,6 +169,21 @@ impl PaneState {
         // From the menu or the composer: back to the message afterwards.
         self.keys.forget_edit_opener();
         self.menu = None;
+    }
+
+    /// Where the reader is in the list, for the way back.
+    pub fn place(&self) -> Place {
+        match self.top {
+            Some((id, offset)) if !self.at_latest => Place::List { id, offset },
+            _ => Place::Latest,
+        }
+    }
+
+    /// To the end, with no way back: "Zu den neuesten Nachrichten", a sent
+    /// message.
+    pub fn go_latest(&mut self) {
+        self.to_latest = true;
+        self.back.clear();
     }
 }
 
@@ -198,6 +224,8 @@ pub enum ListAction {
     MarkRead,
     Reload,
     MarkReadNow,
+    /// "Zurück zur vorherigen Stelle".
+    Back,
 }
 
 /// A row of the list: a loaded message or my own pending send.
@@ -734,6 +762,13 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.offset = (starts[i] + heights[i] / 2.0 - viewport / 2.0).clamp(0.0, max_offset);
         pane.highlight = Some((target, now_t));
     }
+    if let Some((target, offset)) = pane.place_at.take()
+        && let Some(i) = items.iter().position(|it| it.msg.id == target)
+    {
+        pane.opened = true;
+        pane.stick = false;
+        pane.anchor = Some((target, offset - pre_height(&items[i], &input.start)));
+    }
     // Hold the row that was on top in place (older pages, rows above
     // changing height); at the end, stay at the end.
     if pane.stick {
@@ -812,6 +847,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .zip(&heights)
         .position(|(s, h)| s + h > view_top);
     pane.anchor = first_visible.map(|i| (items[i].msg.id, starts[i] - view_top));
+    pane.top = first_visible.map(|i| {
+        let message = starts[i] + pre_height(&items[i], &input.start);
+        (items[i].msg.id, message - view_top)
+    });
     // Older history when the top rows come into view; while the rows do
     // not fill the list (nothing to scroll, so stuck at the end), or none
     // are left, at once.
@@ -1096,11 +1135,17 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             actions.push(action);
         }
     }
-    // The jump pill.
-    if !at_latest && !items.is_empty() && paint_jump(ui, rect, arrived) {
-        pane.opened = true;
-        pane.stick = true;
-        pane.offset = max_offset;
+    // The pills: to the latest messages, back to where the reader was.
+    let latest = (!at_latest && !items.is_empty()).then_some(arrived);
+    match pills(ui, rect, latest, !pane.back.is_empty()) {
+        Some(Pill::Latest) => {
+            pane.opened = true;
+            pane.stick = true;
+            pane.offset = max_offset;
+            pane.back.clear();
+        }
+        Some(Pill::Back) => actions.push(ListAction::Back),
+        None => {}
     }
     actions
 }
@@ -1395,93 +1440,163 @@ fn paint_unread_bar(
     out
 }
 
-/// The pill; true when clicked.
-fn paint_jump(ui: &mut Ui, rect: Rect, arrived: usize) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let label = match arrived {
-        0 => texts::pane_to_latest().to_owned(),
-        n => texts::pane_new_messages(n as u64, &n.to_string()),
-    };
-    let news = arrived > 0;
-    let fg = if news { c.accent_ink } else { c.text };
-    let block = Block::single(ui, &label, TextStyle::new(13.0, 600.0, 1.5), fg);
-    let w = 1.0 + 14.0 + 15.0 + 7.0 + block.width() + 14.0 + 1.0;
-    // Beside a floating Live in a bottom corner (GEL-147).
-    let free = crate::screens::voice::floating::beside(ui.ctx(), rect);
-    let pill = Rect::from_min_size(
-        pos2(
-            (free.center().x - w / 2.0).round(),
-            rect.bottom() - 10.0 - 32.0,
-        ),
-        vec2(w.round(), 32.0),
-    );
-    let response = ui.interact(
-        pill,
-        egui::Id::unique("gelabber-jump-latest"),
-        Sense::click(),
-    );
-    let hovered = response.hovered();
-    let fill = match (news, hovered) {
-        (true, false) => c.accent,
-        (true, true) => crate::theme::brightness(c.accent, 1.08),
-        (false, true) => c.hover,
-        (false, false) => c.surface,
-    };
-    let shadow = egui::Shadow {
-        offset: [0, 6],
-        blur: 20,
-        spread: 0,
-        color: Color32::from_black_alpha(61),
-    };
-    ui.painter().add(shadow.as_shape(pill, corner(16.0)));
-    ui.painter().rect(
-        pill,
-        corner(16.0),
-        fill,
-        Stroke::new(1.0, if news { Color32::TRANSPARENT } else { c.border }),
-        StrokeKind::Inside,
-    );
-    icons::paint(
-        ui.painter(),
-        Icon::ArrowDown,
-        pos2(pill.left() + 15.0, pill.center().y - 7.5),
-        15.0,
-        fg,
-    );
-    block.paint(
-        ui.painter(),
-        pos2(
-            pill.left() + 15.0 + 15.0 + 7.0,
-            pill.center().y - block.height() / 2.0,
-        ),
-    );
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.clicked()
+/// A pill over the bottom of the list or a context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pill {
+    /// "Zu den neuesten Nachrichten", or how many arrived.
+    Latest,
+    /// "Zurück zur vorherigen Stelle".
+    Back,
 }
 
-/// Where the context list stands (MessageContext.tsx): its scroll offset,
-/// and whether the found message was brought into view yet.
+/// The pills side by side, 8 apart: "Zurück zur vorherigen Stelle" with
+/// `back`, then the jump to the latest messages with how many `latest`
+/// arrived. The one clicked.
+pub fn pills(ui: &mut Ui, rect: Rect, latest: Option<usize>, back: bool) -> Option<Pill> {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let style = TextStyle::new(13.0, 600.0, 1.5);
+    let mut shown = Vec::new();
+    if back {
+        let block = Block::single(ui, texts::pane_to_previous(), style, c.text);
+        shown.push((
+            Pill::Back,
+            Icon::Reply,
+            block,
+            false,
+            texts::pane_to_previous().to_owned(),
+        ));
+    }
+    if let Some(arrived) = latest {
+        let label = match arrived {
+            0 => texts::pane_to_latest().to_owned(),
+            n => texts::pane_new_messages(n as u64, &n.to_string()),
+        };
+        let news = arrived > 0;
+        let block = Block::single(ui, &label, style, if news { c.accent_ink } else { c.text });
+        shown.push((Pill::Latest, Icon::ArrowDown, block, news, label));
+    }
+    if shown.is_empty() {
+        return None;
+    }
+    let width = |block: &Block| (1.0 + 14.0 + 15.0 + 7.0 + block.width() + 14.0 + 1.0).round();
+    const GAP: f32 = 8.0;
+    let total: f32 =
+        shown.iter().map(|(_, _, b, _, _)| width(b)).sum::<f32>() + GAP * (shown.len() - 1) as f32;
+    // Beside a floating Live in a bottom corner (GEL-147).
+    let free = crate::screens::voice::floating::beside(ui.ctx(), rect);
+    let mut x = (free.center().x - total / 2.0).round();
+    let mut clicked = None;
+    for (pill, icon, block, news, label) in shown {
+        let w = width(&block);
+        let r = Rect::from_min_size(pos2(x, rect.bottom() - 10.0 - 32.0), vec2(w, 32.0));
+        x += w + GAP;
+        let id = match pill {
+            Pill::Latest => egui::Id::unique("gelabber-jump-latest"),
+            Pill::Back => egui::Id::unique("gelabber-jump-back"),
+        };
+        let response = ui.interact(r, id, Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        let hovered = response.hovered();
+        let fill = match (news, hovered) {
+            (true, false) => c.accent,
+            (true, true) => crate::theme::brightness(c.accent, 1.08),
+            (false, true) => c.hover,
+            (false, false) => c.surface,
+        };
+        let shadow = egui::Shadow {
+            offset: [0, 6],
+            blur: 20,
+            spread: 0,
+            color: Color32::from_black_alpha(61),
+        };
+        ui.painter().add(shadow.as_shape(r, corner(16.0)));
+        ui.painter().rect(
+            r,
+            corner(16.0),
+            fill,
+            Stroke::new(1.0, if news { Color32::TRANSPARENT } else { c.border }),
+            StrokeKind::Inside,
+        );
+        let fg = if news { c.accent_ink } else { c.text };
+        icons::paint(
+            ui.painter(),
+            icon,
+            pos2(r.left() + 15.0, r.center().y - 7.5),
+            15.0,
+            fg,
+        );
+        block.paint(
+            ui.painter(),
+            pos2(
+                r.left() + 15.0 + 15.0 + 7.0,
+                r.center().y - block.height() / 2.0,
+            ),
+        );
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            clicked = Some(pill);
+        }
+    }
+    clicked
+}
+
+/// Where the context list stands (MessageContext.tsx).
 #[derive(Default)]
 pub struct ContextScroll {
     pub offset: f32,
-    pub centered: bool,
+    /// The row on top and how far below the view's top it starts: held
+    /// there while pages come in above. Set before the rows are placed, the
+    /// view opens with it.
+    pub top: Option<(Uuid, f32)>,
+    /// The rows were placed: around `top`, or the found message in the
+    /// middle.
+    placed: bool,
+}
+
+impl ContextScroll {
+    /// Opens with row `id` `offset` below the view's top.
+    pub fn at(id: Uuid, offset: f32) -> Self {
+        Self {
+            offset: 0.0,
+            top: Some((id, offset)),
+            placed: false,
+        }
+    }
+}
+
+/// Which way the reader scrolled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scrolled {
+    /// Towards older messages.
+    Up,
+    Down,
+}
+
+/// A context's frame: what its rows asked for, and where the reader is.
+pub struct ContextFrame {
+    pub actions: Vec<RowAction>,
+    /// The reader scrolled this frame.
+    pub scrolled: Option<Scrolled>,
+    /// The oldest row, or the newest, is less than [`PAGE_AHEAD`] away.
+    pub near_older: bool,
+    pub near_newer: bool,
 }
 
 /// The rows of a message's context, each a whole row (`continued: false`)
-/// below 12px of padding; the found one framed in the accent
+/// below 12px of padding; the found one, if any, framed in the accent
 /// (`mx-1 rounded border-2`, 12% accent fill) and scrolled to the middle.
 pub fn context_rows(
     ui: &mut Ui,
     rect: Rect,
     input: &ListInput,
     messages: &[Message],
-    target: Uuid,
+    target: Option<Uuid>,
     scroll: &mut ContextScroll,
     revealed: &HashMap<Uuid, HashSet<usize>>,
-) -> Vec<RowAction> {
+) -> ContextFrame {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let now_t = ui.input(|i| i.time);
@@ -1521,7 +1636,7 @@ pub fn context_rows(
     let mut spans = Vec::with_capacity(items.len());
     for item in &items {
         let cx = make_cx(item, input, &snap);
-        let found = item.msg.id == target;
+        let found = Some(item.msg.id) == target;
         let width = if found {
             rect.width() - 2.0 * INSET
         } else {
@@ -1535,24 +1650,44 @@ pub fn context_rows(
     }
     let content_h = y + 12.0;
     let max_offset = (content_h - rect.height()).max(0.0);
-    if !scroll.centered
-        && let Some(i) = items.iter().position(|it| it.msg.id == target)
+    let row_of = |id: Uuid| items.iter().position(|it| it.msg.id == id);
+    // The row on top stays where it was; the first time, the found
+    // message goes to the middle unless a row was asked for.
+    match scroll
+        .top
+        .and_then(|(id, delta)| row_of(id).map(|i| spans[i].0 - delta))
     {
-        scroll.centered = true;
-        let (top, h) = spans[i];
-        scroll.offset = (top + h / 2.0 - rect.height() / 2.0).clamp(0.0, max_offset);
+        Some(offset) => scroll.offset = offset,
+        None if !scroll.placed => {
+            if let Some(i) = target.and_then(row_of) {
+                let (top, h) = spans[i];
+                scroll.offset = top + h / 2.0 - rect.height() / 2.0;
+            }
+        }
+        None => {}
     }
+    scroll.placed = true;
+    let mut scrolled = None;
     if ui.rect_contains_pointer(rect) {
         let delta = ui.input(|i| i.smooth_scroll_delta.y);
         let inner = ui
             .ctx()
             .pointer_hover_pos()
             .is_some_and(|p| super::attachments::takes_wheel(ui.ctx(), p, delta));
-        if !inner {
-            scroll.offset = (scroll.offset - delta).clamp(0.0, max_offset);
+        if !inner && delta != 0.0 {
+            scroll.offset -= delta;
+            scrolled = Some(if delta > 0.0 {
+                Scrolled::Up
+            } else {
+                Scrolled::Down
+            });
         }
     }
     scroll.offset = scroll.offset.clamp(0.0, max_offset);
+    scroll.top = spans
+        .iter()
+        .position(|(top, h)| top + h > scroll.offset)
+        .map(|i| (items[i].msg.id, spans[i].0 - scroll.offset));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -1564,7 +1699,7 @@ pub fn context_rows(
             continue;
         }
         let cx = make_cx(item, input, &snap);
-        let found = item.msg.id == target;
+        let found = Some(item.msg.id) == target;
         let outer = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), h));
         let row_rect = if found {
             let frame = outer.shrink2(vec2(4.0, 0.0));
@@ -1593,7 +1728,12 @@ pub fn context_rows(
         );
         actions.extend(painted.actions);
     }
-    actions
+    ContextFrame {
+        actions,
+        scrolled,
+        near_older: scroll.offset < PAGE_AHEAD,
+        near_newer: max_offset - scroll.offset < PAGE_AHEAD,
+    }
 }
 
 #[cfg(test)]
