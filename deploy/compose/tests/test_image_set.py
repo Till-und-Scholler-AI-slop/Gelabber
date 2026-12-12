@@ -47,7 +47,7 @@ class Gates(unittest.TestCase):
         compose = yaml.safe_load((ROOT / 'deploy/compose/compose.yaml').read_text())
         version = re.fullmatch(r'caddy:(.+)-alpine', compose['services']['proxy']['image']).group(1)
         step = next(step for step in workflow_data.load('ci.yml')['jobs']['deploy']['steps']
-                    if step.get('name') == 'Install Caddy')
+                    if 'CADDY_VERSION' in step.get('env', {}))
         install = step['run']
         self.assertEqual(str(step['env']['CADDY_VERSION']), version)
         # The download API can return a newer version despite its version query.

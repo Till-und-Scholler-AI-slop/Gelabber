@@ -394,78 +394,76 @@ jobs:
         with:
           persist-credentials: false
 
-      # A new version needs its archive's SHA-256: the release asset's digest on GitHub.
-      - name: Install Caddy
+      # The job's tools, downloaded at the same time (GEL-581). A new version
+      # needs its archive's SHA-256: the release asset's digest on GitHub.
+      # backup.sh encrypts with age; in CI the two tests with the real one
+      # fail without it instead of skipping (GEL-375).
+      - name: Install the tools
         env:
           CADDY_VERSION: 2.11.9
           CADDY_SHA256: 5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
+          ZIZMOR_VERSION: 1.32.0
+          ZIZMOR_SHA256: bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          SHELLCHECK_VERSION: 0.11.0
+          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+          AGE_VERSION: 1.3.2
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
         run: |
           set -euo pipefail
-          caddy_archive="$(mktemp)"
-          trap 'rm -f "$caddy_archive"' EXIT
-          curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" -o "$caddy_archive"
-          echo "${CADDY_SHA256}  ${caddy_archive}" | sha256sum --check
-          tar -xzf "$caddy_archive" -C /usr/local/bin caddy
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          downloads=(
+            "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" caddy.tar.gz
+            "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" zizmor.tar.gz
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" actionlint.tar.gz
+            "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" shellcheck.tar.xz
+            "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz" age.tar.gz
+          )
+          pids=()
+          for ((i = 0; i < ${#downloads[@]}; i += 2)); do
+            curl -fsSL "${downloads[i]}" -o "$tools/${downloads[i + 1]}" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          printf '%s  %s\n' \
+            "$CADDY_SHA256" "$tools/caddy.tar.gz" \
+            "$ZIZMOR_SHA256" "$tools/zizmor.tar.gz" \
+            "$ACTIONLINT_SHA256" "$tools/actionlint.tar.gz" \
+            "$SHELLCHECK_SHA256" "$tools/shellcheck.tar.xz" \
+            "$AGE_SHA256" "$tools/age.tar.gz" | sha256sum --check
+          tar -xzf "$tools/caddy.tar.gz" -C /usr/local/bin caddy
           chmod +x /usr/local/bin/caddy
+          tar -xzf "$tools/zizmor.tar.gz" -C /usr/local/bin zizmor
+          tar -xzf "$tools/actionlint.tar.gz" -C "$tools" actionlint
+          tar -xJf "$tools/shellcheck.tar.xz" -C "$tools" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          tar -xzf "$tools/age.tar.gz" -C /usr/local/bin --strip-components=1 age/age age/age-keygen
           caddy version
           test "$(caddy version | cut -d ' ' -f 1)" = "v${CADDY_VERSION}"
+          zizmor --version
+          "$tools/actionlint" --version
+          "$tools/shellcheck" --version
+          test "$(age --version)" = "v${AGE_VERSION}"
 
       # Security mistakes in the workflows (template injection, risky triggers,
       # credentials, permissions); exceptions with reasons in .github/zizmor.yml.
       - name: Check workflows with zizmor
         env:
-          ZIZMOR_VERSION: 1.32.0
-          ZIZMOR_SHA256: bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          archive="$(mktemp)"
-          trap 'rm -f "$archive"' EXIT
-          curl -fsSL "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" -o "$archive"
-          echo "${ZIZMOR_SHA256}  ${archive}" | sha256sum --check
-          tar -xzf "$archive" -C /usr/local/bin zizmor
-          zizmor --version
-          zizmor --format github .github/workflows
+        run: zizmor --format github .github/workflows
 
       # Expressions, needs/outputs, runner labels and shell scripts in the
       # workflows, and the workflows' own scripts (scripts/*.sh); shellcheck
       # at warning level, its style notes are not gated.
       - name: Check workflows with actionlint
         env:
-          ACTIONLINT_VERSION: 1.7.12
-          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-          SHELLCHECK_VERSION: 0.11.0
-          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
           SHELLCHECK_OPTS: --severity=warning
         run: |
           set -euo pipefail
-          tools="$(mktemp -d)"
-          trap 'rm -rf "$tools"' EXIT
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$tools/actionlint.tar.gz"
-          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$tools/shellcheck.tar.xz"
-          echo "${ACTIONLINT_SHA256}  $tools/actionlint.tar.gz" | sha256sum --check
-          echo "${SHELLCHECK_SHA256}  $tools/shellcheck.tar.xz" | sha256sum --check
-          tar -xzf "$tools/actionlint.tar.gz" -C "$tools" actionlint
-          tar -xJf "$tools/shellcheck.tar.xz" -C "$tools" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-          "$tools/actionlint" --version
-          "$tools/shellcheck" --version
+          tools="$RUNNER_TEMP/tools"
           "$tools/actionlint" -shellcheck "$tools/shellcheck" -pyflakes=
           "$tools/shellcheck" .github/workflows/scripts/*.sh
-
-      # backup.sh encrypts with age; in CI the two tests with the real one
-      # fail without it instead of skipping (GEL-375).
-      - name: Install age
-        env:
-          AGE_VERSION: 1.3.2
-          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
-        run: |
-          set -euo pipefail
-          archive="$(mktemp)"
-          trap 'rm -f "$archive"' EXIT
-          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz" -o "$archive"
-          echo "${AGE_SHA256}  ${archive}" | sha256sum --check
-          tar -xzf "$archive" -C /usr/local/bin --strip-components=1 age/age age/age-keygen
-          test "$(age --version)" = "v${AGE_VERSION}"
 
       # The deployment tests read the workflows with this PyYAML (GEL-403);
       # --target leaves the runner's own Python packages alone.
@@ -474,11 +472,17 @@ jobs:
           python3 -m pip install --quiet --require-hashes --only-binary=:all: \
             --target "$RUNNER_TEMP/python" -r deploy/compose/tests/requirements.txt
 
-      # Also checks that every workflow action is pinned to a commit SHA.
+      # cargo in the tests makes rustup install rust-toolchain.toml's toolchain
+      # on first use, and two test processes doing that at once collide.
+      - name: Rust toolchain for the tests
+        run: .github/workflows/scripts/rust-toolchain.sh rustfmt
+
+      # Also checks that every workflow action is pinned to a commit SHA. The
+      # same tests as unittest discover, one class per process (GEL-581).
       - name: Test deployment config
         env:
           PYTHONPATH: ${{ runner.temp }}/python
-        run: python3 -m unittest discover -s deploy/compose/tests -v
+        run: python3 deploy/compose/tests/run_parallel.py -s deploy/compose/tests -v
 
   web:
     name: Frontend

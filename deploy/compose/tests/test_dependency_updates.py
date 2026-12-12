@@ -3,6 +3,7 @@
 
 vet.py runs in a clone of a local repository whose refs/pull/<n>/head hold
 crafted commits, with a fake `gh` on PATH that answers from a JSON file."""
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -375,10 +376,53 @@ CASES = {
 }
 
 
-def git(repo, *args, env=None):
+def git(repo, *args, env=None, stdin=None):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t',
                            '-c', 'commit.gpgsign=false', *args],
-                          check=True, capture_output=True, text=True, env=env).stdout.strip()
+                          check=True, capture_output=True, text=True, env=env, input=stdin).stdout.strip()
+
+
+class History:
+    """Commits for one `git fast-import`, which writes them all in one process
+    where a commit each took five (GEL-581). Each commit is a mark until
+    `write` returns the commits' SHAs by mark."""
+
+    def __init__(self):
+        self.stream, self.marks = [], 0
+
+    def commit(self, ref, files, msg, author='dependabot[bot]', parents=()):
+        """A commit of `files` (path: text, None deletes) on top of the first
+        parent's tree, as `git commit` by `author` makes it."""
+        self.marks += 1
+        when = '1700000000 +0000'
+        lines = [f'commit {ref}', f'mark :{self.marks}', f'author {author} <t@t> {when}',
+                 f'committer {author} <t@t> {when}', data(msg)]
+        lines += [f'from {parents[0]}', *(f'merge {parent}' for parent in parents[1:])] if parents else []
+        for path, text in files.items():
+            lines.append(f'D {path}' if text is None else f'M 100644 inline {path}\n' + data(text))
+        self.stream.append('\n'.join(lines) + '\n')
+        return f':{self.marks}'
+
+    def write(self, repo):
+        marks = Path(repo) / 'marks'
+        git(repo, 'fast-import', '--quiet', f'--export-marks={marks}', stdin=''.join(self.stream))
+        return dict(line.split() for line in marks.read_text().splitlines())
+
+
+def data(text):
+    return f'data {len(text.encode())}\n{text}'
+
+
+def run_vet(state, gh_dir, work, numbers):
+    """vet.py's exit code, stdout and stderr for `numbers`, run in `work` with
+    the fake gh answering from `state`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        state_file = Path(tmp) / 'state.json'
+        state_file.write_text(json.dumps(state))
+        env = dict(os.environ, PATH=f'{gh_dir}{os.pathsep}{os.environ["PATH"]}', FAKE_GH=str(state_file))
+        result = subprocess.run([sys.executable, '-I', str(SKILL / 'vet.py'), *map(str, numbers)],
+                                cwd=work, env=env, capture_output=True, text=True)
+    return result.returncode, result.stdout, result.stderr
 
 
 class Vet(unittest.TestCase):
@@ -388,69 +432,42 @@ class Vet(unittest.TestCase):
         tmp = Path(cls.tmp.name)
         cls.origin, cls.work, cls.bin = tmp / 'origin.git', tmp / 'work', tmp / 'bin'
         git(tmp, 'init', '-q', '--bare', str(cls.origin))
-        git(tmp, 'init', '-q', str(cls.work))
-        for path, text in BASE.items():
-            (cls.work / path).parent.mkdir(parents=True, exist_ok=True)
-            (cls.work / path).write_text(text)
-        git(cls.work, 'add', '-A')
-        git(cls.work, 'commit', '-q', '-m', 'base')
-        cls.base = git(cls.work, 'rev-parse', 'HEAD')
-        git(cls.work, 'remote', 'add', 'origin', str(cls.origin))
-        git(cls.work, 'push', '-q', 'origin', 'HEAD:refs/heads/main')
+        history = History()
+        base = history.commit('refs/heads/main', BASE, 'base', author='t')
+        heads = {}
+        for number, (name, (files, updates, _, options)) in enumerate(CASES.items(), start=1):
+            msg = updates if isinstance(updates, str) else message(*updates)
+            title, _, rest = msg.partition('\n')
+            heads[number] = history.commit(f'refs/pull/{number}/head', files, f'{title} (case {number})\n{rest}',
+                                           parents=[base])
+        # #475: Dependabot's commit, a maintainer's commit on top and a merge of main.
+        bot = history.commit('refs/pr475/bot', SERDE, message(('serde', '1.0.200', '1.0.201')), parents=[base])
+        notices = history.commit('refs/pr475/notices', {'README.md': 'notices\n'}, 'desktop: third-party notices',
+                                 author='rafiistcool', parents=[bot])
+        main = {'web/Dockerfile': BASE['web/Dockerfile'] + '# main\n'}
+        moved = history.commit('refs/pr475/main', main, 'main moved', author='rafiistcool', parents=[base])
+        merge = history.commit('refs/pull/475/head', main, 'Merge main', author='t', parents=[notices, moved])
+        shas = history.write(cls.origin)
+        git(cls.origin, 'update-ref', '--stdin', stdin=''.join(f'delete refs/pr475/{ref}\n'
+                                                               for ref in ('bot', 'notices', 'main')))
+        git(tmp, 'clone', '-q', str(cls.origin), str(cls.work))
         cls.bin.mkdir()
         (cls.bin / 'gh').write_text(FAKE_GH)
         (cls.bin / 'gh').chmod(0o755)
         cls.state = {'prs': {}, 'commits': {}, 'advisories': {}}
         cls.numbers = {}
-        for number, (name, (files, updates, _, options)) in enumerate(CASES.items(), start=1):
+        for number, (name, (_, _, _, options)) in enumerate(CASES.items(), start=1):
             cls.numbers[name] = number
-            cls.add_pr(number, files, updates, options)
-        cls.add_pr_475()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
-
-    @classmethod
-    def commit(cls, files, msg, author='dependabot[bot]', parent=None):
-        git(cls.work, 'checkout', '-q', '--detach', parent or cls.base)
-        for path, text in files.items():
-            target = cls.work / path
-            if text is None:
-                target.unlink()
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text)
-        git(cls.work, 'add', '-A')
-        git(cls.work, '-c', f'user.name={author}', 'commit', '-q', '-m', msg)
-        return git(cls.work, 'rev-parse', 'HEAD')
-
-    @classmethod
-    def add_pr(cls, number, files, updates, options):
-        msg = updates if isinstance(updates, str) else message(*updates)
-        title, _, rest = msg.partition('\n')
-        sha = cls.commit(files, f'{title} (case {number})\n{rest}')
-        git(cls.work, 'push', '-q', '-f', 'origin', f'{sha}:refs/pull/{number}/head')
-        pr = {'number': number, 'author': {'login': 'app/dependabot'}, 'isCrossRepository': False,
-              'headRefName': options.get('branch', 'dependabot/cargo/backend/cargo-1'),
-              'headRefOid': sha, 'state': 'OPEN',
-              'commits': [{'oid': sha, 'authors': [{'login': a} for a in options.get('authors', ['dependabot[bot]'])]}]}
-        pr.update(options.get('pr', {}))
-        cls.state['prs'][str(number)] = pr
-        if 'commit' in options:
-            cls.state['commits'][sha] = options['commit']
-
-    @classmethod
-    def add_pr_475(cls):
-        """#475: Dependabot's commit, a maintainer's commit on top and a merge of main."""
-        bot = cls.commit(SERDE, message(('serde', '1.0.200', '1.0.201')))
-        notices = cls.commit({'README.md': 'notices\n'}, 'desktop: third-party notices', author='rafiistcool', parent=bot)
-        git(cls.work, 'checkout', '-q', '--detach', cls.base)
-        main = cls.commit({'web/Dockerfile': BASE['web/Dockerfile'] + '# main\n'}, 'main moved', author='rafiistcool')
-        git(cls.work, 'checkout', '-q', '--detach', notices)
-        git(cls.work, 'merge', '-q', '--no-ff', '-m', 'Merge main', main)
-        merge = git(cls.work, 'rev-parse', 'HEAD')
-        git(cls.work, 'push', '-q', '-f', 'origin', f'{merge}:refs/pull/475/head')
+            sha = shas[heads[number]]
+            pr = {'number': number, 'author': {'login': 'app/dependabot'}, 'isCrossRepository': False,
+                  'headRefName': options.get('branch', 'dependabot/cargo/backend/cargo-1'),
+                  'headRefOid': sha, 'state': 'OPEN',
+                  'commits': [{'oid': sha, 'authors': [{'login': a} for a in options.get('authors', ['dependabot[bot]'])]}]}
+            pr.update(options.get('pr', {}))
+            cls.state['prs'][str(number)] = pr
+            if 'commit' in options:
+                cls.state['commits'][sha] = options['commit']
+        bot, notices, merge = shas[bot], shas[notices], shas[merge]
         cls.state['prs']['475'] = {
             'number': 475, 'author': {'login': 'app/dependabot'}, 'isCrossRepository': False,
             'headRefName': 'dependabot/cargo/backend/cargo-9673306035', 'headRefOid': merge, 'state': 'OPEN',
@@ -461,21 +478,32 @@ class Vet(unittest.TestCase):
             cls.state['commits'][sha] = {'commit': {'verification': {'verified': False, 'reason': 'unsigned'}},
                                          'committer': {'login': 'rafiistcool'}}
 
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
     def vet(self, *numbers, advisories=None, refuse=()):
         state = dict(self.state, advisories=advisories or {}, refuse=list(refuse))
-        with tempfile.TemporaryDirectory() as tmp:
-            state_file = Path(tmp) / 'state.json'
-            state_file.write_text(json.dumps(state))
-            env = dict(os.environ, PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}', FAKE_GH=str(state_file))
-            result = subprocess.run([sys.executable, '-I', str(SKILL / 'vet.py'), *map(str, numbers)],
-                                    cwd=self.work, env=env, capture_output=True, text=True)
-        self.assertNotIn('Traceback', result.stderr)
-        return result.returncode, [json.loads(line) for line in result.stdout.splitlines()], result.stderr
+        code, stdout, stderr = run_vet(state, self.bin, self.work, numbers)
+        self.assertNotIn('Traceback', stderr)
+        return code, [json.loads(line) for line in stdout.splitlines()], stderr
 
     def test_each_case(self):
+        # Each case in a clone of its own, so that the runs overlap (GEL-581).
+        state = dict(self.state, refuse=[])
+
+        def vet_alone(name):
+            with tempfile.TemporaryDirectory() as tmp:
+                git(tmp, 'clone', '-q', '--no-checkout', str(self.origin), 'work')
+                return run_vet(state, self.bin, Path(tmp) / 'work', [self.numbers[name]])
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            runs = dict(zip(CASES, pool.map(vet_alone, CASES)))
         for name, (_, _, rejection, _) in CASES.items():
             with self.subTest(name):
-                code, out, err = self.vet(self.numbers[name])
+                code, stdout, err = runs[name]
+                self.assertNotIn('Traceback', err)
+                out = [json.loads(line) for line in stdout.splitlines()]
                 if rejection is None:
                     self.assertEqual((code, err), (0, ''))
                     self.assertTrue(out[0]['updates'])
