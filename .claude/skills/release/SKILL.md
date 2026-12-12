@@ -44,6 +44,13 @@ line by a pull request that keeps the hotfix commits.
      clients.
    - A last line linking the compare view `vPREV...vX.Y.Z`.
 
+   Then the members' notes: a first entry `{"version": "X.Y.Z", "de": …,
+   "en": …}` in `web/src/whatsNew/notes.json`, two to five sentences per
+   language on what changed for members, with "du" in German, and nothing
+   about operators, CI or the repository. Both clients show it after the
+   update, and the desktop update banner shows it before the restart. A
+   release that changes nothing members notice gets no entry and no notice.
+
    The notes describe what ships. Pending tests and follow-ups go into
    Linear issues; the notes have no "Open" section. Source:
    `git log --first-parent --format='%h %s' <last tag>..HEAD`. Check the

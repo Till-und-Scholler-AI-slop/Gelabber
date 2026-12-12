@@ -96,3 +96,13 @@ export const IDLE_VOICE: VoiceState = {
 };
 
 export const useVoice = create<VoiceState>(() => ({ ...IDLE_VOICE }));
+
+/** A call holds the screen: joined, its sound waiting for a click, or just
+ * lost and offered again. */
+export function hasActiveMedia(state: VoiceState): boolean {
+  return (
+    state.status === "joined" ||
+    state.playbackBlocked ||
+    state.lostCall !== null
+  );
+}

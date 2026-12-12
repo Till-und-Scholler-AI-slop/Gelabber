@@ -1,5 +1,6 @@
-//! "Über": this app's version, platform and update channel, the instance
-//! with its legal pages, and the third-party licences (AboutArea.tsx).
+//! "Über": this app's version, platform and update channel, what is new
+//! in the latest versions, the instance with its legal pages, and the
+//! third-party licences (AboutArea.tsx).
 
 use std::sync::OnceLock;
 
@@ -18,6 +19,8 @@ use crate::text;
 use crate::widgets::{Button, InlineStatus, Link};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// How many versions "Was ist neu" lists.
+const WHATS_NEW: usize = 5;
 
 #[derive(Default)]
 pub struct State {
@@ -77,6 +80,9 @@ fn group(ui: &mut Ui, title: &str) {
 pub fn area(ui: &mut Ui, app: &AppCtx, s: &mut State) {
     this_app(ui, s);
     ui.add_space(32.0);
+    if whats_new(ui, crate::whats_new::entries()) {
+        ui.add_space(32.0);
+    }
     this_instance(ui, app);
     ui.add_space(32.0);
     let licences = controls::action_row(
@@ -128,6 +134,20 @@ fn this_app(ui: &mut Ui, s: &mut State) {
             ui.add(InlineStatus::new(Some(&message), tone));
         }
     });
+}
+
+/// "Was ist neu" (GEL-286): the newest versions' notes, in the interface's
+/// language; nothing without any. Says whether it drew.
+fn whats_new(ui: &mut Ui, entries: &[crate::whats_new::Entry]) -> bool {
+    if entries.is_empty() {
+        return false;
+    }
+    group(ui, texts::about_whats_new_title());
+    for entry in entries.iter().take(WHATS_NEW) {
+        let title = texts::about_whats_new_version(&entry.version.to_string());
+        controls::action_row(ui, &title, entry.text.current(), None, None);
+    }
+    true
 }
 
 fn this_instance(ui: &mut Ui, app: &AppCtx) {
@@ -338,8 +358,77 @@ mod tests {
             "Copy version",
             "Third-party licences",
             "Release notes",
+            "What’s new",
         ] {
             wait_for_label(&mut harness, label);
         }
+        let newest = &crate::whats_new::entries()[0];
+        harness.get_by_label(&newest.text.en);
+    }
+
+    /// Entries for "Was ist neu", newest first: 0.(n-1).0 down to 0.0.0.
+    fn notes(n: u64) -> Vec<crate::whats_new::Entry> {
+        (0..n)
+            .rev()
+            .map(|minor| crate::whats_new::Entry {
+                version: semver::Version::new(0, minor, 0),
+                text: crate::whats_new::Localized {
+                    de: format!("Deutsch {minor}"),
+                    en: format!("English {minor}"),
+                },
+            })
+            .collect()
+    }
+
+    /// GEL-286: the five newest versions with their text in the
+    /// interface's language; no group without notes.
+    #[test]
+    fn whats_new_lists_the_five_newest_versions_in_the_current_language() {
+        let drawn = |entries: Vec<crate::whats_new::Entry>, locale: Locale| {
+            let _locale = gelabber_i18n::on_this_thread(locale);
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(800.0, 900.0))
+                .build_ui(move |ui| {
+                    crate::fonts::install(ui.ctx());
+                    whats_new(ui, &entries);
+                });
+            harness.run_steps(2);
+            // A heading names itself in its label, a label in its value.
+            harness
+                .query_all(egui_kittest::kittest::By::new())
+                .filter_map(|n| {
+                    let node = n.accesskit_node();
+                    node.label().or_else(|| node.value())
+                })
+                .collect::<Vec<String>>()
+        };
+        let labels = drawn(notes(6), Locale::De);
+        let mut want = vec!["Was ist neu".to_owned()];
+        for minor in (1..6).rev() {
+            want.push(format!("Version 0.{minor}.0"));
+            want.push(format!("Deutsch {minor}"));
+        }
+        assert_eq!(labels, want);
+        let english = drawn(notes(1), Locale::En);
+        assert_eq!(english, ["What’s new", "Version 0.0.0", "English 0"]);
+        assert_eq!(drawn(Vec::new(), Locale::De), Vec::<String>::new());
+    }
+
+    /// GEL-286: after an update the app says once what is new, and
+    /// "Ansehen" opens Über with the notes.
+    #[test]
+    fn the_notice_after_an_update_opens_whats_new() {
+        let config = TempConfig::new("settings-about-whats-new");
+        std::fs::write(
+            config.dir.join("settings.json"),
+            r#"{"whatsNewSeen": "0.0.1"}"#,
+        )
+        .unwrap();
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/");
+        wait_for_text(&mut harness, "Neu in Gelabber ");
+        click_role(&mut harness, Role::Button, "Ansehen");
+        wait_for_label(&mut harness, "Was ist neu");
+        harness.get_by_label(&crate::whats_new::entries()[0].text.de);
     }
 }

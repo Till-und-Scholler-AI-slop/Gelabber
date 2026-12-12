@@ -1,7 +1,8 @@
-// Settings → Über: version and platform, this instance and its legal pages,
-// third-party licences.
+// Settings → Über: version and platform, what is new, this instance and its
+// legal pages, third-party licences.
 
-import type { ReactNode } from "react";
+import { useLocation } from "@tanstack/react-router";
+import { useEffect, type ReactNode } from "react";
 
 import { SettingsGroup } from "../components/SettingsGroup.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
@@ -9,11 +10,16 @@ import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import { useT } from "../i18n/catalog.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
-import { useCurrentLocale } from "../i18n/locale.ts";
+import { useCurrentLocale, type Locale } from "../i18n/locale.ts";
 import { legalPageUrl, usePublicPages } from "../public/pages.ts";
 import { LEGAL_PAGES } from "../public/urls.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { APP_VERSION } from "../version.ts";
+import {
+  entriesUpTo,
+  WHATS_NEW,
+  WHATS_NEW_SECTION,
+} from "../whatsNew/whatsNew.ts";
 import {
   aboutCopyText,
   instanceAddress,
@@ -28,6 +34,42 @@ function AboutLink({ href, children }: { href: string; children: ReactNode }) {
     <a href={href} target="_blank" rel="noreferrer" className="settings-link">
       {children}
     </a>
+  );
+}
+
+/** How many versions "Was ist neu" lists. */
+const WHATS_NEW_SHOWN = 5;
+
+/** The newest versions' notes. Reached by its hash (the notice after an
+ * update): in view, with the focus on it, after the page's own move to its
+ * top and its heading (UserSettingsPage). */
+function WhatsNewGroup({ locale }: { locale: Locale }) {
+  const t = useT(settings);
+  const wanted = useLocation({ select: (l) => l.hash === WHATS_NEW_SECTION });
+  const entries = entriesUpTo(WHATS_NEW, APP_VERSION).slice(0, WHATS_NEW_SHOWN);
+
+  useEffect(() => {
+    if (!wanted) return;
+    const frame = requestAnimationFrame(() => {
+      const group = document.getElementById(WHATS_NEW_SECTION);
+      group?.scrollIntoView({ block: "start" });
+      group?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [wanted]);
+
+  if (entries.length === 0) return null;
+  return (
+    <SettingsGroup id={WHATS_NEW_SECTION} title={t("about.whatsNew.title")}>
+      <ul className="whats-new">
+        {entries.map((entry) => (
+          <li key={entry.version}>
+            <h3>{t("about.whatsNew.version", { version: entry.version })}</h3>
+            <p>{entry[locale]}</p>
+          </li>
+        ))}
+      </ul>
+    </SettingsGroup>
   );
 }
 
@@ -80,6 +122,7 @@ export function AboutArea({
           <InlineStatus status={status} />
         </div>
       </SettingsGroup>
+      <WhatsNewGroup locale={locale} />
       <SettingsGroup title={t("about.instance.title")}>
         <dl className="about-rows">
           <div>

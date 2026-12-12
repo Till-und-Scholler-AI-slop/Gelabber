@@ -28,6 +28,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 
 use crate::text::{Block, TextStyle};
+use crate::whats_new::Localized;
 
 pub(crate) const REPOSITORY: &str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber";
 /// The native app's manifest; `latest.json` is the Tauri apps'.
@@ -80,13 +81,26 @@ pub fn pubkey() -> &'static str {
 }
 
 /// The manifest as desktop-release.yml writes it (the Tauri app's format).
+/// Keys it does not know are left alone: the apps up to 0.17 read `notes`,
+/// which the release never wrote.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Latest {
     pub version: String,
-    #[serde(default)]
-    pub notes: Option<String>,
+    /// What is new for members in this version (GEL-286); absent when the
+    /// release has no text for them.
+    #[serde(rename = "whatsNew", default, deserialize_with = "whats_new")]
+    pub whats_new: Option<Localized>,
     #[serde(default)]
     pub platforms: std::collections::HashMap<String, Platform>,
+}
+
+/// `whatsNew` with both languages, else none: a text that does not parse
+/// costs the text, not the update.
+fn whats_new<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Localized>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<Localized>(value)
+        .ok()
+        .filter(|t| !t.de.trim().is_empty() && !t.en.trim().is_empty()))
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -99,7 +113,8 @@ pub struct Platform {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub version: String,
-    pub notes: Option<String>,
+    /// The version's text for members, shown with the offer.
+    pub whats_new: Option<Localized>,
     /// The signed package for this system (url, signature), when the
     /// release has one.
     pub package: Option<(String, String)>,
@@ -123,7 +138,7 @@ pub fn newer(latest: &Latest, current: &str, target: &str) -> Option<Found> {
     }
     Some(Found {
         version: next.to_string(),
-        notes: latest.notes.clone(),
+        whats_new: latest.whats_new.clone(),
         package: latest
             .platforms
             .get(target)
@@ -761,6 +776,8 @@ pub struct Notice {
     pub version: String,
     pub offer: Offer,
     pub phase: Phase,
+    /// The version's text for members ([`Found::whats_new`]).
+    pub whats_new: Option<Localized>,
 }
 
 /// The shell header's height: the notice sits below it, clear of the
@@ -768,6 +785,11 @@ pub struct Notice {
 const HEADER: f32 = 52.0;
 /// Disabled buttons while the update is at work: dimmed, as `opacity: .5`.
 const DIMMED: f32 = 0.5;
+/// What is new under the offer's line: a size smaller, muted.
+const DETAIL: TextStyle = TextStyle::new(13.0, 400.0, 1.45);
+const DETAIL_GAP: f32 = 4.0;
+/// The text wraps at this width at least, however short the line.
+const DETAIL_WIDTH: f32 = 420.0;
 
 impl Notice {
     pub fn new(version: &str, offer: Offer) -> Self {
@@ -775,7 +797,15 @@ impl Notice {
             version: version.to_owned(),
             offer,
             phase: Phase::Offer,
+            whats_new: None,
         }
+    }
+
+    /// What is new in the version, in the interface's language, under the
+    /// line while it is offered (GEL-286); not while it installs.
+    pub fn detail(&self) -> Option<&str> {
+        let text = self.whats_new.as_ref()?;
+        matches!(self.phase, Phase::Offer).then(|| text.current())
     }
 
     /// The line, as the BANNER's `show` and `progress` write it.
@@ -853,12 +883,23 @@ impl Notice {
             "gelabber-update-notice",
             HEADER + 8.0,
             &self.text(),
-            self.progress(),
+            self.progress()
+                .map(Under::Progress)
+                .or_else(|| self.detail().map(Under::Text)),
             &labels,
             self.enabled(),
         )
         .map(|i| buttons[i].1)
     }
+}
+
+/// What [`paint_notice`] shows under its line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Under<'a> {
+    /// A thin bar: how much of the download is in, 0 to 1.
+    Progress(f32),
+    /// More text, muted and wrapped: what is new in the version offered.
+    Text(&'a str),
 }
 
 /// A button of [`paint_notice`].
@@ -870,15 +911,15 @@ pub struct NoticeButton<'a> {
 }
 
 /// The BANNER's box (14px/1.4, padding 10px 12px, gap 10px) in the theme's
-/// colours, centred at `top`: a line of `text`, an optional progress bar
-/// under it and `buttons`. Returns the index of the button clicked. The update notice and the version notice
+/// colours, centred at `top`: a line of `text`, optionally something
+/// [`Under`] it, and `buttons`. Returns the index of the button clicked. The update notice and the version notice
 /// (`screens::shell::version_notice`) share it.
 pub fn paint_notice(
     ctx: &Context,
     key: &'static str,
     top: f32,
     text: &str,
-    progress: Option<f32>,
+    under: Option<Under>,
     buttons: &[NoticeButton],
     enabled: bool,
 ) -> Option<usize> {
@@ -941,16 +982,32 @@ pub fn paint_notice(
             if block.width() > room {
                 block = Block::wrapped(ui, text, style, c.text, room);
             }
+            // As wide as the line, and at least a readable measure.
+            let detail = match under {
+                Some(Under::Text(detail)) => {
+                    let width = block.width().max(DETAIL_WIDTH).min(room);
+                    Some(Block::wrapped(ui, detail, DETAIL, c.muted, width))
+                }
+                _ => None,
+            };
+            let text_w = detail
+                .as_ref()
+                .map_or(block.width(), |d| d.width().max(block.width()));
+            let text_h = block.height() + detail.as_ref().map_or(0.0, |d| DETAIL_GAP + d.height());
             let row_h = buttons
                 .iter()
                 .map(|(b, _, button)| button_size(b, button).y)
-                .fold(block.height(), f32::max);
+                .fold(text_h, f32::max);
             let size = Vec2::new(
-                block.width() + buttons_w + 2.0 * (pad_x + 1.0),
+                text_w + buttons_w + 2.0 * (pad_x + 1.0),
                 row_h + 2.0 * (pad_y + 1.0),
             );
             let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-            crate::widgets::announce(&response, egui::Role::Status, text);
+            let said = match under {
+                Some(Under::Text(detail)) => format!("{text} {detail}"),
+                _ => text.to_owned(),
+            };
+            crate::widgets::announce(&response, egui::Role::Status, &said);
             crate::screens::shell::top_notices::report(ctx, key, rect);
             let painter = ui.painter();
             // box-shadow: 0 6px 24px rgba(0,0,0,.35).
@@ -972,10 +1029,13 @@ pub fn paint_notice(
             );
             let middle = rect.top() + 1.0 + pad_y + row_h / 2.0;
             let mut x = rect.left() + 1.0 + pad_x;
-            let text_top = middle - block.height() / 2.0;
+            let text_top = middle - text_h / 2.0;
             block.paint(painter, pos2(x, text_top));
+            if let Some(detail) = &detail {
+                detail.paint(painter, pos2(x, text_top + block.height() + DETAIL_GAP));
+            }
             // A thin bar under the line while the download runs.
-            if let Some(done) = progress {
+            if let Some(Under::Progress(done)) = under {
                 let track = Rect::from_min_size(
                     pos2(
                         x,
@@ -988,7 +1048,7 @@ pub fn paint_notice(
                 bar.set_width(track.width() * done);
                 painter.rect_filled(bar, CornerRadius::same(2), c.accent);
             }
-            x += block.width();
+            x += text_w;
             for (label, click, look) in &buttons {
                 x += gap;
                 let size = button_size(label, look);
@@ -1135,6 +1195,7 @@ impl Updater {
             version: found.version.clone(),
             offer: Offer::for_install(&self.install, found),
             phase: self.phase.clone(),
+            whats_new: found.whats_new.clone(),
         });
         show_setup(
             ctx,
@@ -1384,6 +1445,7 @@ impl Updater {
             version: found.version.clone(),
             offer: Offer::for_install(&self.install, found),
             phase: self.phase.clone(),
+            whats_new: found.whats_new.clone(),
         })
     }
 
@@ -1485,7 +1547,8 @@ mod tests {
         .unwrap();
         let found = newer(&latest, "0.9.0", "windows-x86_64").unwrap();
         assert_eq!(found.version, "0.9.1");
-        assert_eq!(found.notes.as_deref(), Some("Neu"));
+        // A manifest without `whatsNew`, and with keys no app reads, is fine.
+        assert_eq!(found.whats_new, None);
         assert_eq!(
             found.package,
             Some(("https://x/setup.exe".into(), "sig".into()))
@@ -1890,7 +1953,7 @@ mod tests {
             updater.next = Instant::now() + Duration::from_secs(3600);
             updater.set_found(Some(Found {
                 version: "0.9.1".into(),
-                notes: None,
+                whats_new: None,
                 package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
             }));
             updater.requested = true;
@@ -1997,7 +2060,7 @@ mod tests {
 
         let found = Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: Some(("u".into(), "s".into())),
         };
         let unsigned = Found {
@@ -2101,7 +2164,7 @@ mod tests {
         let mut updater = Updater::new(Install::Setup { dir: dir.clone() });
         updater.set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: Some(("http://127.0.0.1:9/setup.exe".into(), SIG_A.into())),
         }));
         updater.next = Instant::now() + Duration::from_secs(3600);
@@ -2190,6 +2253,7 @@ mod tests {
                 downloaded: 1,
                 total: Some(4),
             },
+            whats_new: None,
         });
         assert_eq!(downloading.status(), "Update wird geladen … 25 %");
         assert!(downloading.installing() && !downloading.can_install());
@@ -2209,7 +2273,7 @@ mod tests {
         // Its update links the release page; "Update installieren" does nothing.
         manual.set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: None,
         }));
         ask(&ctx, SetupAsk::Install);
@@ -2259,7 +2323,7 @@ mod tests {
         updater.next = Instant::now() + Duration::from_secs(3600);
         updater.set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.requested = true;
@@ -2287,7 +2351,7 @@ mod tests {
         updater.key = KEY_A;
         updater.set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.dismissed = Some("0.9.1".into());
@@ -2324,7 +2388,7 @@ mod tests {
         updater.next = Instant::now() + Duration::from_secs(3600);
         updater.set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.requested = true;
@@ -2354,7 +2418,7 @@ mod tests {
         let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
         updater.lock().set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: None,
         }));
         let u = updater.clone();
@@ -2378,6 +2442,77 @@ mod tests {
             (waiting.version.as_str(), waiting.offer),
             ("0.9.1", Offer::Download)
         );
+    }
+
+    /// The manifest as release.yml writes it for a version with a text for
+    /// members (GEL-286).
+    const WITH_WHATS_NEW: &str = r#"{"version":"0.18.0","pub_date":"2026-12-01T00:00:00Z",
+        "whatsNew":{"de":"Neu: Räume.","en":"New: rooms."},
+        "platforms":{"linux-x86_64":{"signature":"sig","url":"https://x/a.tar.gz"}}}"#;
+
+    #[test]
+    fn the_manifest_carries_what_is_new_into_the_update_found() {
+        let latest: Latest = serde_json::from_str(WITH_WHATS_NEW).unwrap();
+        let found = newer(&latest, "0.17.0", "linux-x86_64").unwrap();
+        assert_eq!(
+            found.whats_new,
+            Some(Localized {
+                de: "Neu: Räume.".into(),
+                en: "New: rooms.".into(),
+            })
+        );
+        // A text that does not parse costs the text, not the update.
+        for broken in [
+            r#""Neu""#,
+            r#"{"de":"Neu"}"#,
+            r#"{"de":"Neu","en":" "}"#,
+            "null",
+        ] {
+            let json = format!(r#"{{"version":"0.18.0","whatsNew":{broken}}}"#);
+            let latest: Latest = serde_json::from_str(&json).expect(&json);
+            let found = newer(&latest, "0.17.0", "linux-x86_64").expect(&json);
+            assert_eq!(found.whats_new, None, "{json}");
+        }
+    }
+
+    /// GEL-286: the update notice says what is new in the version it
+    /// offers, in the interface's language, before the restart; not once
+    /// the download runs.
+    #[test]
+    fn the_offer_says_what_is_new_in_the_interfaces_language() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let latest: Latest = serde_json::from_str(WITH_WHATS_NEW).unwrap();
+        let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
+        updater
+            .lock()
+            .set_found(newer(&latest, "0.17.0", "linux-x86_64"));
+        let status = |locale| {
+            let _locale = gelabber_i18n::on_this_thread(locale);
+            let u = updater.clone();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1280.0, 800.0))
+                .build_ui(move |ui| {
+                    crate::fonts::install(ui.ctx());
+                    u.lock().paint(ui.ctx());
+                });
+            harness.run_steps(3);
+            let node = harness.get_by_role(egui::accesskit::Role::Status);
+            node.accesskit_node().label().unwrap_or_default()
+        };
+        assert_eq!(
+            status(gelabber_i18n::Locale::De),
+            "Gelabber 0.18.0 ist da. Neu: Räume."
+        );
+        assert_eq!(
+            status(gelabber_i18n::Locale::En),
+            "Gelabber 0.18.0 is here. New: rooms."
+        );
+        updater.lock().phase = Phase::Downloading {
+            downloaded: 1,
+            total: Some(2),
+        };
+        let notice = updater.lock().notice().unwrap();
+        assert_eq!(notice.detail(), None);
     }
 
     #[test]

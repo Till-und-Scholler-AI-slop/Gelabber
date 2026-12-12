@@ -16,6 +16,7 @@ import {
   useVoice,
   type VoiceState,
 } from "../voice/session.ts";
+import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { HoldToTalk, VoiceControls } from "./VoiceControls.tsx";
 import {
   CheckIcon,
@@ -76,10 +77,7 @@ export function VoiceSessionControls() {
   // "Mikrofon sendet wieder", for a few seconds after the notice.
   const micBack = useSilentMic((s) => s.back);
   const touch = useMediaQuery("(pointer: coarse)");
-  const visible =
-    session.status === "joined" ||
-    session.playbackBlocked ||
-    session.lostCall !== null;
+  const visible = hasActiveMedia(session);
   // Leaving, the bar slides away as it was, not emptied by the leave.
   const [voice] = useLastOpen(visible, [session] as const);
   const presence = usePresence(visible, dockRef);

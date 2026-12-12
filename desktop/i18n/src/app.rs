@@ -94,6 +94,8 @@ crate::strings! {
     /// The user menu's button while an update waits for a click.
     update_ready = "Update bereit" | "Update ready";
     update_later = "Später" | "Later";
+    // After an update, once (GEL-286): its button opens Settings › About.
+    whats_new_view = "Ansehen" | "View";
     // This app and the server more than one minor version apart (GEL-283).
     version_app_too_old = "Diese App ist zu alt für diesen Server. Lade die neue Version herunter."
         | "This app is too old for this server. Download the new version.";
@@ -263,6 +265,14 @@ pub fn update_entry(action: &str, version: &str) -> String {
     match get() {
         Locale::De => format!("{action} ({version})"),
         Locale::En => format!("{action} ({version})"),
+    }
+}
+
+/// The notice after an update to `version` (GEL-286).
+pub fn whats_new_notice(version: &str) -> String {
+    match get() {
+        Locale::De => format!("Neu in Gelabber {version}"),
+        Locale::En => format!("New in Gelabber {version}"),
     }
 }
 

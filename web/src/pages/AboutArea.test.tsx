@@ -1,10 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Only the hash of the notice's link is read; no router in this test.
+vi.mock("@tanstack/react-router", () => ({ useLocation: () => false }));
 
 import { setLocale } from "../i18n/locale.ts";
 import { NO_PUBLIC_PAGES, type PublicPages } from "../public/pages.ts";
 import { APP_VERSION } from "../version.ts";
+import { entriesUpTo, WHATS_NEW } from "../whatsNew/whatsNew.ts";
 import { AboutArea } from "./AboutArea.tsx";
 
 const PUBLISHED: PublicPages = {
@@ -70,6 +74,27 @@ describe("the About area", () => {
     for (const link of links) {
       expect(link).toContain('target="_blank"');
       expect(link).toContain('rel="noreferrer"');
+    }
+  });
+
+  it("lists what is new in this version, in the interface language", () => {
+    const [newest] = entriesUpTo(WHATS_NEW, APP_VERSION);
+    if (!newest) throw new Error("notes.json has no entry for this version");
+    const escaped = (text: string) => renderToStaticMarkup(<>{text}</>);
+    const german = area();
+    expect(german).toContain('id="whats-new"');
+    expect(german).toContain(">Was ist neu<");
+    expect(german).toContain(`>Version ${newest.version}<`);
+    expect(german).toContain(escaped(newest.de));
+    expect(german).not.toContain(escaped(newest.en));
+    setLocale("en", { persist: false });
+    try {
+      const english = area();
+      expect(english).toContain(">What&#x27;s new<");
+      expect(english).toContain(escaped(newest.en));
+      expect(english).not.toContain(escaped(newest.de));
+    } finally {
+      setLocale("de", { persist: false });
     }
   });
 

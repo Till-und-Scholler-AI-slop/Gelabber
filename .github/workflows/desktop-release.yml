@@ -112,6 +112,15 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: gelabber-native-windows-x64
+      # The members' notes of the release, which the update banner shows
+      # before the restart (GEL-286).
+      - name: Checkout the members' notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: src
+          sparse-checkout: web/src/whatsNew/notes.json
+          sparse-checkout-cone-mode: false
       - name: Upload to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -126,10 +135,14 @@ jobs:
           sha256sum --check gelabber-native-windows-x64-setup.exe.sha256
           setup=gelabber-native-windows-x64-setup.exe
           url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$setup"
+          # A release without members' notes leaves whatsNew out.
+          whats_new=$(jq -c --arg v "${TAG#v}" 'map(select(.version == $v) | {de, en}) | first // null' \
+            src/web/src/whatsNew/notes.json)
           jq -n --arg version "${TAG#v}" --arg url "$url" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --rawfile signature "$setup.sig" \
+            --rawfile signature "$setup.sig" --argjson whatsNew "$whats_new" \
             '{version: $version, pub_date: $date,
-              platforms: {"windows-x86_64": {url: $url, signature: ($signature | rtrimstr("\n"))}}}' > latest-native.json
+              platforms: {"windows-x86_64": {url: $url, signature: ($signature | rtrimstr("\n"))}}}
+             + if $whatsNew then {whatsNew: $whatsNew} else {} end' > latest-native.json
           cat latest-native.json
           gh release upload "$TAG" "$setup" "$setup.sha256" "$setup.sig" latest-native.json \
             --clobber --repo "$GITHUB_REPOSITORY"

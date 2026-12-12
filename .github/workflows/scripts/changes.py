@@ -23,6 +23,8 @@ AREAS = {
     'desktop': ('desktop/', 'rust-toolchain.toml',
                 # theme.rs checks its tokens against the web's (#561).
                 'web/src/theme/tokens.fixture.json',
+                # The app shows the members' notes of each release (GEL-286).
+                'web/src/whatsNew/notes.json',
                 # The packaging tests skip or fail through it (GEL-375), and
                 # read the workflows with its neighbours (GEL-431).
                 'deploy/compose/tests/prerequisites.py', 'deploy/compose/tests/workflow_data.py',
