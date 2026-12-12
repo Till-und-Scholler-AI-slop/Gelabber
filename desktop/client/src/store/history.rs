@@ -1,0 +1,201 @@
+use super::{PendingMessage, TOMBSTONES};
+use crate::http::ApiError;
+use crate::models::{Message, MessagePage, Reply};
+use gelabber_i18n::shell;
+use uuid::Uuid;
+
+/// One conversation's loaded history.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChannelMessages {
+    /// Oldest → newest, by `(created_at, id)`.
+    pub messages: Vec<Message>,
+    /// Older messages exist on the server.
+    pub has_more: bool,
+    pub loaded: bool,
+    pub loading: bool,
+    pub loading_older: bool,
+    pub error: Option<ApiError>,
+    pub pending: Vec<PendingMessage>,
+    /// Missed events (gap): fetch again when opened.
+    pub stale: bool,
+    /// The last read mark was not saved ("Lesestatus nicht gespeichert.").
+    pub read_failed: bool,
+    /// The newest deleted ids, oldest first; never shown again.
+    pub(super) deleted: std::collections::VecDeque<Uuid>,
+}
+
+impl ChannelMessages {
+    pub fn get(&self, id: Uuid) -> Option<&Message> {
+        self.messages.iter().find(|m| m.id == id)
+    }
+
+    /// Inserts or updates by id; a stale copy never replaces a newer one.
+    /// Clears the pending row its nonce names.
+    pub fn upsert(&mut self, message: Message) {
+        if let Some(nonce) = message.nonce {
+            self.pending.retain(|p| p.nonce != nonce);
+        }
+        if self.deleted.contains(&message.id) {
+            return;
+        }
+        if let Some(existing) = self.messages.iter_mut().find(|m| m.id == message.id) {
+            if message.is_newer_than(existing) {
+                *existing = message;
+            }
+            let updated = existing.clone();
+            self.refresh_replies(&updated);
+            return;
+        }
+        let key = message.order_key();
+        let at = self.messages.partition_point(|m| m.order_key() < key);
+        self.messages.insert(at, message);
+    }
+
+    pub fn remove(&mut self, id: Uuid) -> bool {
+        if !self.deleted.contains(&id) {
+            self.deleted.push_back(id);
+            if self.deleted.len() > TOMBSTONES {
+                self.deleted.pop_front();
+            }
+        }
+        let before = self.messages.len();
+        self.messages.retain(|m| m.id != id);
+        for message in &mut self.messages {
+            if let Some(reply) = &mut message.reply
+                && reply.id == id
+            {
+                *reply = Reply {
+                    id,
+                    deleted: true,
+                    author: None,
+                    excerpt: None,
+                    has_attachment: false,
+                    has_gif: false,
+                };
+            }
+        }
+        before != self.messages.len()
+    }
+
+    /// Rows that quote an edited message show its new text.
+    fn refresh_replies(&mut self, original: &Message) {
+        for message in &mut self.messages {
+            if let Some(reply) = &mut message.reply
+                && reply.id == original.id
+                && !reply.deleted
+            {
+                reply.excerpt = Some(excerpt(&original.content));
+                reply.has_attachment = !original.attachments.is_empty();
+                reply.has_gif = original.gif.is_some();
+            }
+        }
+    }
+
+    /// The first page (or a refetch after a gap) replaces what was loaded.
+    /// Rows newer than the page came live while it was requested and stay;
+    /// before the first load, every row held came that way.
+    pub fn replace(&mut self, mut page: MessagePage) {
+        let first_load = !self.loaded;
+        page.messages.retain(|m| !self.deleted.contains(&m.id));
+        let newest = page.messages.last().map(Message::order_key);
+        // With more history on the server, a row older than the page (an
+        // edit of an old message) would hide everything between.
+        let oldest = page
+            .messages
+            .first()
+            .filter(|_| page.has_more)
+            .map(Message::order_key);
+        let held = std::mem::replace(&mut self.messages, page.messages);
+        for message in held {
+            let keep = if first_load {
+                oldest.is_none_or(|o| message.order_key() >= o)
+            } else {
+                newest.is_some_and(|n| message.order_key() > n)
+            };
+            if keep {
+                self.upsert(message);
+            }
+        }
+        self.has_more = page.has_more;
+        self.loaded = true;
+        self.loading = false;
+        self.stale = false;
+        self.error = None;
+    }
+
+    /// An older page goes in front; duplicates are skipped.
+    pub fn prepend(&mut self, page: MessagePage) {
+        self.loading_older = false;
+        // Nothing in it could be read: the cursor would not move and the
+        // pane would ask for the same page again. The error row stops it.
+        if page.messages.is_empty() && page.has_more {
+            self.error = Some(ApiError::Decode(shell::error_unreadable_page().into()));
+            return;
+        }
+        self.has_more = page.has_more;
+        for message in page.messages {
+            if self.get(message.id).is_none() {
+                self.upsert(message);
+            }
+        }
+    }
+
+    /// The newest page after missed events: rows in its range that it lacks
+    /// were deleted meanwhile; without overlap it replaces everything.
+    pub fn merge_latest(&mut self, page: MessagePage) {
+        let overlaps = match (page.messages.first(), self.messages.last()) {
+            (Some(first), Some(last)) => first.order_key() <= last.order_key(),
+            _ => false,
+        };
+        if !overlaps {
+            self.replace(page);
+            return;
+        }
+        let start = page.messages[0].order_key();
+        let end = page.messages[page.messages.len() - 1].order_key();
+        // Rows past the page's end came live after it was read.
+        self.messages.retain(|m| {
+            let key = m.order_key();
+            key < start || key > end || page.messages.iter().any(|p| p.id == m.id)
+        });
+        for message in page.messages {
+            self.upsert(message);
+        }
+        self.stale = false;
+        self.error = None;
+    }
+
+    pub fn oldest_cursor(&self) -> Option<String> {
+        self.messages.first().map(Message::cursor)
+    }
+}
+
+/// The server's reply excerpt (`messages/replies.rs`): one line, spoilers
+/// masked, at most 100 characters plus `…`, no cut mention token.
+pub fn excerpt(content: &str) -> String {
+    let line = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    let parts: Vec<&str> = line.split("||").collect();
+    let mut masked = String::with_capacity(line.len());
+    for (index, part) in parts.iter().enumerate() {
+        let inside = index % 2 == 1;
+        if inside && index + 1 < parts.len() {
+            masked.push_str("▒▒▒");
+        } else {
+            if inside {
+                masked.push_str("||");
+            }
+            masked.push_str(part);
+        }
+    }
+    let mut chars = masked.chars();
+    let mut out: String = chars.by_ref().take(100).collect();
+    if chars.next().is_some() {
+        if let Some(start) = out.rfind("<@")
+            && !out[start..].contains('>')
+        {
+            out.truncate(start);
+        }
+        out.push('…');
+    }
+    out
+}

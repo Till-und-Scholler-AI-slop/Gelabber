@@ -1,0 +1,515 @@
+use super::record_locale;
+use crate::Client;
+use crate::api::HistoryQuery;
+use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
+use crate::models::{
+    ClientFrame, EventKind, ModeState, Notifiers, PresenceStatus, ServerFrame, Topic,
+};
+use crate::store::{Notice, PAGE_SIZE, SessionEnd};
+use futures_util::future::join_all;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+/// Recovery after a reconnect waits up to this long so clients spread out.
+const READY_SPREAD: Duration = Duration::from_millis(1_000);
+/// A failed recovery round is tried again after this, doubling up to the
+/// max, while the socket is wanted: missed events stay missing until then.
+const RECOVERY_RETRY: Duration = Duration::from_secs(1);
+const RECOVERY_RETRY_MAX: Duration = Duration::from_secs(30);
+/// Failed rounds retried in a row before waiting for the next event.
+const RECOVERY_RETRIES: u32 = 5;
+/// Unread counts are refetched this long after the last event (web 750 ms,
+/// at most 5 s while events keep coming).
+const UNREAD_DEBOUNCE: Duration = Duration::from_millis(750);
+const UNREAD_MAX_WAIT: Duration = Duration::from_secs(5);
+
+impl Client {
+    pub(super) fn ensure_gateway(&self) {
+        let mut slot = self.inner.gateway.lock();
+        if slot.is_some() {
+            return;
+        }
+        let generation = self.inner.gateway_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let weak = self.weak();
+        // A stopped socket may still hand over a frame or its last status;
+        // after a sign-out that belongs to nobody.
+        let handler = Arc::new(move |event: GatewayEvent| {
+            if let Some(client) = Client::from_weak(&weak)
+                && client.inner.gateway_generation.load(Ordering::Acquire) == generation
+            {
+                client.on_gateway(event);
+            }
+        });
+        let config = *self.inner.gateway_config.lock();
+        *slot = Some(Gateway::start(
+            self.runtime().handle(),
+            self.http().clone(),
+            config,
+            handler,
+        ));
+        // A focus claim made before the socket existed.
+        let claim = {
+            let mut local = self.inner.local.lock();
+            local.claimed = None;
+            FocusClaim {
+                on: local.in_front,
+                channel: None,
+                notifies: local.notifies,
+            }
+        };
+        if claim.says_anything()
+            && let Some(gateway) = slot.as_ref()
+        {
+            gateway.set_focus(claim);
+        }
+    }
+
+    pub(super) fn stop_gateway(&self) {
+        let mut slot = self.inner.gateway.lock();
+        self.inner.gateway_generation.fetch_add(1, Ordering::AcqRel);
+        if let Some(gateway) = slot.take() {
+            gateway.stop();
+        }
+    }
+
+    pub(crate) fn on_gateway(&self, event: GatewayEvent) {
+        match event {
+            GatewayEvent::Status(status) => {
+                if status != GatewayStatus::Open {
+                    *self.inner.voice_unseated.lock() = true;
+                }
+                self.write(|s| s.gateway = status);
+            }
+            GatewayEvent::Ready => {
+                // A new socket hears who announces from the server again.
+                self.write(|s| {
+                    s.notifiers = Notifiers::default();
+                    s.session_end_said = None;
+                });
+                let this = self.clone();
+                self.spawn(async move { this.reload_presence_mode().await });
+                // The server marks a new socket online; say so if we idle.
+                if self.inner.local.lock().presence.idle() {
+                    self.send_frame(ClientFrame::Presence {
+                        st: Some(PresenceStatus::Idle),
+                    });
+                }
+                if self.with_state(|s| s.voice_self.channel.is_some()) {
+                    self.voice_hook(&GatewayEvent::Ready);
+                    let mut unseated = self.inner.voice_unseated.lock();
+                    self.send_join_frames(false);
+                    *unseated = false;
+                } else {
+                    *self.inner.voice_unseated.lock() = false;
+                }
+                self.schedule_recovery(true);
+                // Connected again: what waited for it goes now.
+                self.flush_outbox();
+            }
+            GatewayEvent::Event(event) => {
+                let (removed, created, closed) = self.write(|s| {
+                    // The channel on screen was deleted (GEL-278); one the
+                    // user lost access to is not.
+                    let closed = event
+                        .deleted_channel()
+                        .filter(|c| s.view.server == Some(event.s) && s.view.channel == Some(*c));
+                    let removed = s.apply_event(&event);
+                    let me = s.me().map(|u| u.id);
+                    // Server-topic `c` events are member joins and leaves,
+                    // not messages.
+                    let created = (event.t == EventKind::C && event.c.is_some())
+                        .then(|| event.message())
+                        .flatten()
+                        .filter(|m| Some(m.author.id) != me)
+                        // Someone blocked raises nothing, not even a
+                        // mention (#565).
+                        .filter(|m| !s.blocks_user(m.author.id));
+                    (removed, created, closed)
+                });
+                if let Some((server, banned)) = removed {
+                    self.removed_from(server, banned);
+                } else if event.is_access_change() {
+                    self.schedule_detail_refresh(event.s);
+                }
+                // The page leaves it for the server's first channel, as it
+                // leaves any channel the detail no longer has; this says why.
+                if closed.is_some() {
+                    self.notify(Notice::Info(
+                        gelabber_i18n::servers::channel_deleted().into(),
+                    ));
+                }
+                // Ownership moved (`k: "o"`): the caller's role and rights
+                // may have too.
+                if event.c.is_none() && event.t == EventKind::E && event.kind() == Some("o") {
+                    let this = self.clone();
+                    let server = event.s;
+                    self.spawn(async move {
+                        this.reload_servers().await;
+                        let _ = this.reload_server(server).await;
+                    });
+                }
+                if let Some(message) = created {
+                    self.notify(Notice::Message {
+                        server: event.s,
+                        message: Box::new(message),
+                    });
+                }
+                self.schedule_unread_refresh();
+                let tap = self.inner.event_tap.read().clone();
+                if let Some(tap) = tap {
+                    tap(&event);
+                }
+            }
+            GatewayEvent::Gap(_) => self.schedule_recovery(false),
+            GatewayEvent::Resync => self.schedule_recovery(false),
+            GatewayEvent::Refused(reason) => self.write(|s| s.gateway_refused = reason),
+            GatewayEvent::SessionEnded(reason) => {
+                self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
+            }
+            GatewayEvent::Frame(frame) => {
+                let voice = matches!(
+                    frame,
+                    ServerFrame::Sig(_) | ServerFrame::Err { .. } | ServerFrame::VoiceMoved { .. }
+                );
+                let event = voice.then(|| GatewayEvent::Frame(frame.clone()));
+                self.on_frame(frame);
+                if let Some(event) = event {
+                    self.voice_hook(&event);
+                }
+            }
+        }
+    }
+
+    fn on_frame(&self, frame: ServerFrame) {
+        match frame {
+            ServerFrame::Sig(sig) => {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as i64);
+                let at = self.http().server_now();
+                self.write(|s| {
+                    s.live_event(&sig, now_ms, at);
+                    s.apply_sig(&sig)
+                })
+            }
+            ServerFrame::Presence { s, u, st, snap } => {
+                self.write(|state| state.apply_presence(s, u, st, snap.as_deref()));
+            }
+            ServerFrame::Typing { c, u, on, .. } => {
+                let now = Instant::now();
+                self.write(|s| s.apply_typing(c, u, on, now));
+            }
+            ServerFrame::Err { e, s, c } => {
+                self.write(|st| st.gateway_error = Some((e.clone(), s, c)));
+                match (e.as_str(), s, c) {
+                    ("kicked", Some(server), _) => self.removed_from(server, false),
+                    ("banned", Some(server), _) => self.removed_from(server, true),
+                    ("server_blocked", Some(server), _) => self.server_blocked(server),
+                    ("not_found", Some(server), Some(channel)) => {
+                        if let Some(gateway) = self.gateway() {
+                            gateway.forget_topic(Topic::channel(server, channel));
+                        }
+                    }
+                    ("not_found", Some(_), None) => self.schedule_recovery(false),
+                    _ => {}
+                }
+            }
+            ServerFrame::NotificationSettings => {
+                let this = self.clone();
+                self.spawn(async move { this.reload_notification_settings().await });
+            }
+            ServerFrame::Read { d } => {
+                let recount = self.write(|s| s.apply_read_sync(&d));
+                if recount {
+                    self.refresh_unread();
+                }
+            }
+            ServerFrame::Dm { .. } => self.schedule_recovery(false),
+            ServerFrame::Locale { l } => self.write(|s| record_locale(s, l)),
+            ServerFrame::PresenceMode { m, u } => self.write(|s| {
+                s.presence_mode = ModeState { mode: m, until: u };
+            }),
+            ServerFrame::Joined { s } => {
+                let this = self.clone();
+                self.spawn(async move { this.joined(s).await });
+            }
+            ServerFrame::JoinRequests { s, n } => self.write(|st| st.set_join_requests(s, n)),
+            ServerFrame::Friends => self.load_friends(),
+            ServerFrame::MessageRequests => self.load_dm_requests(),
+            ServerFrame::Blocks => self.blocks_changed(),
+            ServerFrame::Notifiers { front, native } => {
+                self.write(|s| s.notifiers = Notifiers { front, native });
+            }
+            ServerFrame::Profile { p } => self.write(|s| s.apply_profile(&p)),
+            ServerFrame::OperatorNotice => self.load_notice(),
+            ServerFrame::VoiceMoved { .. } => self.voice_moved(),
+            _ => {}
+        }
+    }
+
+    /// Kicked or banned (`useRealtime.ts`): leave voice there, toast with
+    /// the server's name as listed before it goes, drop the server.
+    fn removed_from(&self, server: Uuid, banned: bool) {
+        let (in_voice, name) = self.with_state(|s| {
+            (
+                s.voice_self.server == Some(server),
+                s.server(server)
+                    .or_else(|| s.detail(server).map(|d| &d.server))
+                    .map(|v| v.name.clone()),
+            )
+        });
+        if in_voice {
+            self.voice_leave();
+        }
+        self.write(|s| s.forget_server(server));
+        self.sync_topics();
+        use gelabber_i18n::shell;
+        self.notify(if banned {
+            Notice::Banned {
+                server,
+                text: name.map_or_else(
+                    || shell::removed_banned().into(),
+                    |name| shell::removed_banned_from(&name),
+                ),
+            }
+        } else {
+            Notice::Kicked {
+                server,
+                text: name.map_or_else(
+                    || shell::removed_kicked().into(),
+                    |name| shell::removed_kicked_from(&name),
+                ),
+            }
+        });
+    }
+
+    /// An operator blocked the server (`applyServerBlocked` in
+    /// useRealtime.ts): leave voice there; the first time, mark it in the
+    /// list, drop the rest of it and toast. Later subscribes meet the same
+    /// error and only drop voice again.
+    fn server_blocked(&self, server: Uuid) {
+        let in_voice = self.with_state(|s| s.voice_self.server == Some(server));
+        if in_voice {
+            self.voice_leave();
+        }
+        if !self.write(|s| s.mark_server_blocked(server)) {
+            return;
+        }
+        self.sync_topics();
+        self.notify(Notice::Blocked {
+            server,
+            text: gelabber_i18n::auth::error_server_blocked().into(),
+        });
+    }
+
+    /// `jn` (`applyDirectoryFrame`): the server list is read again, then a
+    /// toast names the new server. Nothing when the list does not hold it
+    /// or the account changed meanwhile.
+    async fn joined(&self, server: Uuid) {
+        let epoch = self.epoch();
+        self.reload_servers().await;
+        let name = self.with_state(|s| {
+            (s.epoch() == epoch)
+                .then(|| s.server(server).map(|v| v.name.clone()))
+                .flatten()
+        });
+        if let Some(name) = name {
+            self.notify(Notice::Joined {
+                server,
+                text: gelabber_i18n::discovery::toasts_joined(&name),
+            });
+        }
+    }
+
+    /// Coalesces gap/ready/resync/dm into REST rounds (`useRealtime.ts`):
+    /// lists, details and the visible history again; other histories are
+    /// marked stale and refetch when opened.
+    pub(super) fn schedule_recovery(&self, spread: bool) {
+        {
+            let mut r = self.inner.recovery.lock();
+            if r.running {
+                r.rerun = true;
+                return;
+            }
+            r.running = true;
+            // A retry still waiting is replaced by this round.
+            r.retry += 1;
+        }
+        self.recovery_rounds(spread, 0);
+    }
+
+    /// Runs rounds until one succeeds or nothing asks for another. A failed
+    /// one is retried after a wait that neither counts as `busy` nor keeps
+    /// the client alive, at most [`RECOVERY_RETRIES`] times in a row.
+    fn recovery_rounds(&self, spread: bool, failures: u32) {
+        let this = self.clone();
+        self.spawn(async move {
+            if spread {
+                tokio::time::sleep(READY_SPREAD.mul_f64(crate::gateway::jitter())).await;
+            }
+            let mut failures = failures;
+            let token = loop {
+                let gaps = this
+                    .gateway()
+                    .map(|g| g.gap_recoveries())
+                    .unwrap_or_default();
+                let ok = this.recover().await;
+                if ok && let Some(gateway) = this.gateway() {
+                    for gap in gaps {
+                        gateway.complete_gap(gap);
+                    }
+                }
+                let mut r = this.inner.recovery.lock();
+                if r.rerun {
+                    r.rerun = false;
+                    failures = 0;
+                    continue;
+                }
+                r.running = false;
+                // Something that keeps failing (one server's detail) is not
+                // fetched with everything else for the whole session.
+                if ok || this.gateway().is_none() || failures >= RECOVERY_RETRIES {
+                    return;
+                }
+                r.retry += 1;
+                break r.retry;
+            };
+            let wait = RECOVERY_RETRY
+                .saturating_mul(1 << failures.min(5))
+                .min(RECOVERY_RETRY_MAX);
+            let weak = this.weak();
+            let timer = this.timer();
+            this.runtime().spawn(async move {
+                let _timer = timer;
+                tokio::time::sleep(wait).await;
+                let Some(client) = Client::from_weak(&weak) else {
+                    return;
+                };
+                {
+                    let mut r = client.inner.recovery.lock();
+                    // A round started meanwhile, or the retry was replaced.
+                    if r.running || r.retry != token {
+                        return;
+                    }
+                    r.running = true;
+                }
+                client.recovery_rounds(false, failures + 1);
+            });
+        });
+    }
+
+    /// Every round refetches the server and DM lists, so a resync's
+    /// rediscovery needs nothing extra.
+    pub(super) async fn recover(&self) -> bool {
+        if self.with_state(|s| s.me().is_none()) {
+            return true;
+        }
+        // A notice published or removed while the socket was down sent
+        // its `nt` to nobody here.
+        self.load_notice();
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        let (servers, dms, unread) = tokio::join!(http.servers(), http.dms(), http.unread());
+        let mut ok = servers.is_ok() && dms.is_ok() && unread.is_ok();
+        let current = self.write_in(epoch, |s| {
+            if let Ok(list) = servers {
+                let gone: Vec<Uuid> = s
+                    .server_details
+                    .keys()
+                    .filter(|id| !list.iter().any(|v| v.id == **id))
+                    .copied()
+                    .collect();
+                for id in gone {
+                    s.forget_server(id);
+                }
+                s.servers = list;
+                s.servers_fetched = Some(Instant::now());
+            }
+            if let Ok(list) = dms {
+                s.dms = list;
+            }
+            if let Ok(rows) = unread {
+                s.replace_read_states(rows);
+            }
+        });
+        if current.is_none() {
+            return true;
+        }
+        let loaded: Vec<Uuid> = self.with_state(|s| s.server_details.keys().copied().collect());
+        let results = join_all(loaded.into_iter().map(|id| self.reload_server(id))).await;
+        ok &= results.iter().all(|r| {
+            r.as_ref()
+                .map_or_else(|e| e.is_gone() || e.code() == "server_blocked", |_| true)
+        });
+        let visible = self.with_state(|s| s.view.channel);
+        self.write(|s| {
+            for (id, history) in s.channels.iter_mut() {
+                if Some(*id) != visible && history.loaded {
+                    history.stale = true;
+                }
+            }
+        });
+        if let Some(channel) = visible
+            && self.with_state(|s| s.channels.get(&channel).is_some_and(|h| h.loaded))
+        {
+            match self
+                .http()
+                .messages(channel, &HistoryQuery::latest(PAGE_SIZE))
+                .await
+            {
+                Ok(page) => {
+                    self.write_in(epoch, |s| s.channel_mut(channel).merge_latest(page));
+                }
+                Err(e) if e.is_gone() => {}
+                Err(_) => {
+                    // Opening it fetches once more, then shows the error row.
+                    self.write_in(epoch, |s| s.channel_mut(channel).stale = true);
+                    ok = false;
+                }
+            }
+        }
+        self.sync_topics();
+        ok
+    }
+
+    /// Unread counts follow events after a short debounce.
+    fn schedule_unread_refresh(&self) {
+        let generation = self
+            .inner
+            .unread_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
+        let first = {
+            let mut local = self.inner.local.lock();
+            *local.unread_since.get_or_insert(Instant::now())
+        };
+        let weak = self.weak();
+        let timer = self.timer();
+        self.runtime().spawn(async move {
+            let _timer = timer;
+            let wait = UNREAD_DEBOUNCE.min(UNREAD_MAX_WAIT.saturating_sub(first.elapsed()));
+            tokio::time::sleep(wait).await;
+            let Some(client) = Client::from_weak(&weak) else {
+                return;
+            };
+            let fire = {
+                let mut local = client.inner.local.lock();
+                let latest = client.inner.unread_generation.load(Ordering::Acquire);
+                // Past the max wait only the round's first waker fetches;
+                // the others of that burst would repeat the same request.
+                let overdue =
+                    first.elapsed() >= UNREAD_MAX_WAIT && local.unread_since == Some(first);
+                let fire = latest == generation || overdue;
+                if fire {
+                    local.unread_since = None;
+                }
+                fire
+            };
+            if fire {
+                client.reload_unread().await;
+            }
+        });
+    }
+}

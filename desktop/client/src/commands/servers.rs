@@ -1,0 +1,419 @@
+use crate::Client;
+use crate::http::ApiError;
+use crate::models::{
+    ChannelKind, ChannelPatch, NewRole, Permission, RolePatch, Server, ServerPatch,
+};
+use crate::store::{OpState, State};
+use uuid::Uuid;
+
+impl Client {
+    /// Op key `create_server`; the new server joins the list.
+    pub fn create_server(&self, name: &str) {
+        let name = name.to_owned();
+        let this = self.clone();
+        self.spawn(async move {
+            let epoch = this.epoch();
+            let http = this.http().clone();
+            if let Some(detail) = this.op("create_server", http.create_server(&name)).await {
+                this.write_in(epoch, |s| {
+                    if s.server(detail.server.id).is_none() {
+                        s.servers.push(detail.server.clone());
+                    }
+                    s.server_details.insert(detail.server.id, detail);
+                });
+                // Now that the state has it.
+                this.sync_topics();
+            }
+        });
+    }
+
+    /// Op key `join`; refetches the list.
+    pub fn join_invite(&self, code: &str) {
+        let this = self.clone();
+        let code = code.to_owned();
+        self.spawn(async move {
+            let http = this.http().clone();
+            if this.op("join", http.join_invite(&code)).await.is_some() {
+                this.reload_servers().await;
+                this.reload_unread().await;
+            }
+        });
+    }
+
+    /// Op key `server_update:<id>`.
+    pub fn update_server(&self, id: Uuid, patch: ServerPatch) {
+        self.server_update(format!("server_update:{id}"), id, patch);
+    }
+
+    /// "Alle Mitglieder": the members' permissions, one op per write so
+    /// quick toggles each get their own answer. Op key
+    /// `member_permissions:<id>:<seq>`; see
+    /// [`Self::member_permissions_answered`].
+    pub fn update_member_permissions(&self, id: Uuid, permissions: Vec<Permission>, seq: u64) {
+        let patch = ServerPatch {
+            name: None,
+            member_permissions: Some(permissions),
+        };
+        let http = self.http().clone();
+        let op = format!("member_permissions:{id}:{seq}");
+        let epoch = self.write(|s| {
+            s.ops.insert(op, OpState::Pending);
+            s.epoch
+        });
+        let this = self.clone();
+        self.spawn(async move {
+            let result = http.update_server(id, &patch).await;
+            if this.epoch() != epoch {
+                return;
+            }
+            let result = result.map(|server| {
+                this.write_in(epoch, |s| apply_server(s, id, server));
+            });
+            this.member_permissions_answered(id, seq, result);
+        });
+    }
+
+    /// An "Alle Mitglieder" write answered, also for the pages' tests: its
+    /// op, and for a refusal the error toast's notice, unless a newer write
+    /// of the server's member permissions was taken already. Each write
+    /// sends the whole list, so the newer one holds this one's change
+    /// (GEL-452). A write whose outcome is unknown always gets its notice:
+    /// the server may still apply it after the newer one. The client says
+    /// it, not the roles panel, which a refusal after the page was left
+    /// would no longer reach.
+    pub fn member_permissions_answered(
+        &self,
+        server: Uuid,
+        seq: u64,
+        result: Result<(), ApiError>,
+    ) {
+        let op = format!("member_permissions:{server}:{seq}");
+        match result {
+            Ok(()) => self.write(|s| {
+                let taken = s.member_permissions_taken.entry(server).or_default();
+                *taken = (*taken).max(seq);
+                s.ops.insert(op, OpState::Done);
+            }),
+            Err(error) => {
+                let moot = !error.outcome_unknown()
+                    && self.with_state(|s| {
+                        s.member_permissions_taken
+                            .get(&server)
+                            .is_some_and(|taken| *taken > seq)
+                    });
+                if moot {
+                    self.write(|s| {
+                        *s.failures.entry(op.clone()).or_default() += 1;
+                        s.ops.insert(op, OpState::Failed(error));
+                    });
+                } else {
+                    self.fail_op(&op, error);
+                }
+            }
+        }
+    }
+
+    fn server_update(&self, op: String, id: Uuid, patch: ServerPatch) {
+        let http = self.http().clone();
+        self.run(
+            op,
+            async move { http.update_server(id, &patch).await },
+            move |s, server| apply_server(s, id, server),
+        );
+    }
+
+    pub fn leave_server(&self, id: Uuid) {
+        self.drop_server(id, false);
+    }
+
+    /// Owner only.
+    pub fn delete_server(&self, id: Uuid) {
+        self.drop_server(id, true);
+    }
+
+    fn drop_server(&self, id: Uuid, delete: bool) {
+        let key = if delete {
+            format!("delete_server:{id}")
+        } else {
+            format!("leave:{id}")
+        };
+        // Pending at once: the shell reads an earlier failure of this key
+        // as this request's end and would offer the server again.
+        self.write(|s| s.ops.insert(key.clone(), OpState::Pending));
+        let this = self.clone();
+        self.spawn(async move {
+            let http = this.http().clone();
+            let work = async move {
+                if delete {
+                    http.delete_server(id).await
+                } else {
+                    http.leave_server(id).await
+                }
+            };
+            if this.op(&key, work).await.is_some() {
+                this.write(|s| s.forget_server(id));
+                this.sync_topics();
+            }
+        });
+    }
+
+    /// Changes on a server, then its detail is fetched again. Op key `op`.
+    /// A refusal for a role deleted in the meantime reads it again as well.
+    pub fn server_change<T, F>(&self, op: impl Into<String>, server: Uuid, work: F)
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, ApiError>> + Send + 'static,
+    {
+        let this = self.clone();
+        let op = op.into();
+        self.spawn(async move {
+            if this.op(&op, work).await.is_some() || this.failed_on_stale_roles(&op) {
+                let _ = this.reload_server(server).await;
+            }
+        });
+    }
+
+    /// Whether the op `key` failed because one of the roles it sent no
+    /// longer exists: another admin deleted it before this client heard of
+    /// it, and the server's roles are read again (GEL-135).
+    fn failed_on_stale_roles(&self, key: &str) -> bool {
+        self.with_state(|s| {
+            matches!(
+                s.op(key),
+                Some(OpState::Failed(error))
+                    if error.code() == "validation_failed"
+                        && error.field("role_ids") == Some("invalid")
+            )
+        })
+    }
+
+    /// `role_ids` limits the new channel to those roles; `None`: everyone.
+    pub fn create_channel(
+        &self,
+        server: Uuid,
+        name: &str,
+        kind: ChannelKind,
+        category: Option<Uuid>,
+        role_ids: Option<Vec<Uuid>>,
+    ) {
+        let http = self.http().clone();
+        let name = name.to_owned();
+        self.server_change("create_channel", server, async move {
+            http.create_channel(server, &name, kind, category, role_ids.as_deref())
+                .await
+        });
+    }
+
+    pub fn update_channel(&self, server: Uuid, channel: Uuid, patch: ChannelPatch) {
+        let http = self.http().clone();
+        self.server_change(format!("channel:{channel}"), server, async move {
+            http.update_channel(channel, &patch).await
+        });
+    }
+
+    pub fn delete_channel(&self, server: Uuid, channel: Uuid) {
+        let http = self.http().clone();
+        self.server_change(format!("delete_channel:{channel}"), server, async move {
+            http.delete_channel(channel).await
+        });
+    }
+
+    pub fn create_category(&self, server: Uuid, name: &str) {
+        let http = self.http().clone();
+        let name = name.to_owned();
+        self.server_change("create_category", server, async move {
+            http.create_category(server, &name).await
+        });
+    }
+
+    pub fn rename_category(&self, server: Uuid, category: Uuid, name: &str) {
+        let http = self.http().clone();
+        let name = name.to_owned();
+        self.server_change(format!("category:{category}"), server, async move {
+            http.rename_category(category, &name).await
+        });
+    }
+
+    pub fn delete_category(&self, server: Uuid, category: Uuid) {
+        let http = self.http().clone();
+        self.server_change(format!("delete_category:{category}"), server, async move {
+            http.delete_category(category).await
+        });
+    }
+
+    pub fn kick(&self, server: Uuid, user: Uuid) {
+        let http = self.http().clone();
+        self.server_change(format!("kick:{user}"), server, async move {
+            http.kick(server, user).await
+        });
+    }
+
+    pub fn ban(&self, server: Uuid, user: Uuid) {
+        let http = self.http().clone();
+        self.server_change(format!("ban:{user}"), server, async move {
+            http.ban(server, user).await
+        });
+    }
+
+    /// A role write, then the server's detail and the list are read again:
+    /// the caller's own rights may have changed. Op key `op`.
+    fn role_change<T, F>(&self, op: String, server: Uuid, work: F)
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, ApiError>> + Send + 'static,
+    {
+        // Pending before the task runs: the panel reads a state left by an
+        // earlier write of the same key as this one's answer otherwise.
+        self.write(|s| s.ops.insert(op.clone(), OpState::Pending));
+        let this = self.clone();
+        self.spawn(async move {
+            if this.op(&op, work).await.is_some() {
+                this.reload_servers().await;
+                let _ = this.reload_server(server).await;
+            } else if this.failed_on_stale_roles(&op) {
+                let _ = this.reload_server(server).await;
+            }
+        });
+    }
+
+    /// Op key `create_role:<server>`. The new role is in the detail at once.
+    pub fn create_role(&self, server: Uuid, role: NewRole) {
+        let http = self.http().clone();
+        let this = self.clone();
+        self.role_change(format!("create_role:{server}"), server, async move {
+            let epoch = this.epoch();
+            let created = http.create_role(server, &role).await?;
+            this.write_in(epoch, |s| {
+                if let Some(detail) = s.server_details.get_mut(&server)
+                    && !detail.roles.iter().any(|r| r.id == created.id)
+                {
+                    detail.roles.push(created.clone());
+                }
+            });
+            Ok(created)
+        });
+    }
+
+    /// Op key `role:<id>:<seq>`: each write its own answer.
+    pub fn update_role(&self, server: Uuid, role: Uuid, patch: RolePatch, seq: u64) {
+        let http = self.http().clone();
+        self.role_change(format!("role:{role}:{seq}"), server, async move {
+            http.update_role(role, &patch).await
+        });
+    }
+
+    /// Op key `delete_role:<id>`.
+    pub fn delete_role(&self, server: Uuid, role: Uuid) {
+        let http = self.http().clone();
+        self.role_change(format!("delete_role:{role}"), server, async move {
+            http.delete_role(role).await
+        });
+    }
+
+    /// Full replacement of a member's custom roles. Op key
+    /// `member_roles:<user>:<seq>`: each write its own answer.
+    pub fn set_member_roles(&self, server: Uuid, user: Uuid, role_ids: Vec<Uuid>, seq: u64) {
+        let http = self.http().clone();
+        self.role_change(format!("member_roles:{user}:{seq}"), server, async move {
+            http.set_member_roles(server, user, &role_ids).await
+        });
+    }
+
+    /// Revokes an invite link in the background (one a dialog made and
+    /// nobody got). Op key `revoke:<code>`.
+    pub fn revoke_invite(&self, code: &str) {
+        let http = self.http().clone();
+        let code = code.to_owned();
+        self.run(
+            format!("revoke:{code}"),
+            async move { http.revoke_invite(&code).await },
+            |_, ()| {},
+        );
+    }
+
+    // ------------------------------------------------- account & settings
+
+    /// "Übergeben": `user` becomes the server's owner. The answer (the
+    /// caller now a member) goes into the list and the detail in the same
+    /// write that settles the op, as the web's `mergeServer`, so the
+    /// owner's Gefahrenzone is gone at once; then the detail is read
+    /// again. Op key `transfer:<server>`.
+    pub fn transfer_server(&self, server: Uuid, user: Uuid) {
+        let http = self.http().clone();
+        let op = format!("transfer:{server}");
+        let epoch = self.write(|s| {
+            s.ops.insert(op.clone(), OpState::Pending);
+            s.epoch
+        });
+        let this = self.clone();
+        self.spawn(async move {
+            match http.transfer_server(server, user).await {
+                Ok(view) => {
+                    this.write_in(epoch, |s| {
+                        s.ops.insert(op, OpState::Done);
+                        if let Some(entry) = s.servers.iter_mut().find(|v| v.id == server) {
+                            *entry = view.clone();
+                        }
+                        if let Some(detail) = s.server_details.get_mut(&server) {
+                            detail.server = view;
+                        }
+                    });
+                    let _ = this.reload_server(server).await;
+                }
+                Err(error) => {
+                    if this.epoch() == epoch {
+                        this.fail_op(&op, error);
+                    }
+                }
+            }
+        });
+    }
+
+    /// "Beitreten" in Entdecken (`useJoinListing`): the server is in the
+    /// list as soon as the op is done (`rememberJoinedServer`), then the
+    /// list and the unread counts are read again. Op key
+    /// `join_listing:<server>`.
+    pub fn join_listing(&self, server: Uuid) {
+        let key = format!("join_listing:{server}");
+        let epoch = self.write(|s| {
+            s.ops.insert(key.clone(), OpState::Pending);
+            s.epoch
+        });
+        let this = self.clone();
+        self.spawn(async move {
+            let http = this.http().clone();
+            match http.join_listing(server).await {
+                Ok(joined) => {
+                    let kept = this.write_in(epoch, |s| {
+                        if s.server(joined.id).is_none() {
+                            s.servers.push(joined);
+                        }
+                        s.ops.insert(key, OpState::Done);
+                    });
+                    if kept.is_some() {
+                        this.sync_topics();
+                        this.reload_servers().await;
+                        this.reload_unread().await;
+                    }
+                }
+                Err(error) => {
+                    if this.epoch() == epoch {
+                        this.fail_op(&key, error);
+                    }
+                }
+            }
+        });
+    }
+
+    // ------------------------------------------------------------- gateway
+}
+
+/// A server's new settings, in the list and its detail.
+fn apply_server(s: &mut State, id: Uuid, server: Server) {
+    if let Some(entry) = s.servers.iter_mut().find(|v| v.id == id) {
+        *entry = server.clone();
+    }
+    if let Some(detail) = s.server_details.get_mut(&id) {
+        detail.server = server;
+    }
+}

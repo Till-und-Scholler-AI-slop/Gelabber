@@ -1,0 +1,557 @@
+use super::actions::{message_path, open_message_link, react};
+use super::{
+    ChatState, Conversation, alt_text, attachments, clipboard, emoji, emoji_usage, gif, mentions,
+    row,
+};
+use crate::app::AppCtx;
+use crate::text::{Block, TextStyle};
+use crate::theme::Theme;
+use crate::widgets::{Button, Modal};
+use egui::{Rect, Ui, pos2, vec2};
+use gelabber_i18n::{chat as texts, common};
+use uuid::Uuid;
+
+/// The menu of a row, the pickers and the delete confirmation.
+pub(super) fn overlays(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    conv: &Conversation,
+    chat: &mut ChatState,
+    me: Uuid,
+) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let ctx = ui.ctx().clone();
+    let client = app.client;
+    let channel = conv.channel;
+    let now_t = ui.input(|i| i.time);
+    let pane = chat.panes.entry(channel).or_default();
+
+    // Message menu: quick reactions, what was clicked, reply, edit, copy,
+    // delete.
+    if pane.menu.is_none() {
+        pane.menu_target = Default::default();
+    }
+    if let Some((id, anchor)) = pane.menu {
+        let message = client.with_state(|s| s.messages(channel).and_then(|h| h.get(id).cloned()));
+        let Some(message) = message else {
+            pane.menu = None;
+            return;
+        };
+        let mine = message.author.id == me;
+        let can_react = conv.can_send;
+        let can_edit = mine && conv.can_send && message.gif.is_none();
+        let can_delete = mine || conv.can_moderate;
+        let reacted: Vec<String> = message
+            .reactions
+            .iter()
+            .filter(|r| r.user_ids.contains(&me))
+            .map(|r| r.emoji.clone())
+            .collect();
+        let target = pane.menu_target.clone();
+        let entries = menu_entries(
+            &target,
+            conv.can_send,
+            can_edit,
+            !message.content.is_empty(),
+            can_delete,
+        );
+        let mut chosen: Option<MenuChoice> = None;
+        let open = crate::widgets::Popover::new(("message-menu", id), anchor)
+            .align_end()
+            .min_width(if can_react { 280.0 } else { 220.0 })
+            .show(&ctx, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                if can_react {
+                    let (row, _) =
+                        ui.allocate_exact_size(vec2(280.0, 2.0 + 36.0 + 8.0), egui::Sense::hover());
+                    let mut x = row.left() + 2.0;
+                    for emoji in ["👍", "❤️", "😂", "😮", "😢", "🎉"] {
+                        let r = Rect::from_min_size(pos2(x, row.top() + 2.0), vec2(36.0, 36.0));
+                        let resp = ui.interact(
+                            r,
+                            egui::Id::unique(("gelabber-quick", id, emoji)),
+                            egui::Sense::click(),
+                        );
+                        let given = reacted.iter().any(|e| e == emoji);
+                        let fill = if given {
+                            c.selected
+                        } else if resp.hovered() {
+                            c.hover
+                        } else {
+                            c.surface
+                        };
+                        ui.painter().circle_filled(r.center(), 18.0, fill);
+                        if given {
+                            ui.painter().circle_stroke(
+                                r.center(),
+                                17.5,
+                                egui::Stroke::new(1.0, c.accent),
+                            );
+                        }
+                        let glyph =
+                            Block::single(ui, emoji, TextStyle::new(18.0, 400.0, 1.5), c.text);
+                        glyph.paint(ui.painter(), r.center() - glyph.size() / 2.0);
+                        let label = if given {
+                            texts::menu_remove_reaction(emoji)
+                        } else {
+                            texts::menu_react_with(emoji)
+                        };
+                        crate::widgets::Tooltip::new(&label)
+                            .on_hover(&resp, crate::widgets::tooltip::Side::Above);
+                        if resp.clicked() {
+                            chosen = Some(MenuChoice::React(emoji.to_owned(), !given));
+                        }
+                        x += 40.0;
+                    }
+                    let r = Rect::from_min_size(pos2(x, row.top() + 2.0), vec2(36.0, 36.0));
+                    let resp = ui.interact(
+                        r,
+                        egui::Id::unique(("gelabber-quick-more", id)),
+                        egui::Sense::click(),
+                    );
+                    ui.painter().circle_filled(
+                        r.center(),
+                        18.0,
+                        if resp.hovered() { c.hover } else { c.surface },
+                    );
+                    crate::icons::paint_centered(
+                        ui.painter(),
+                        crate::icons::Icon::Plus,
+                        r,
+                        18.0,
+                        if resp.hovered() { c.text } else { c.muted },
+                    );
+                    crate::widgets::Tooltip::new(texts::menu_other_reaction())
+                        .on_hover(&resp, crate::widgets::tooltip::Side::Above);
+                    if resp.clicked() {
+                        chosen = Some(MenuChoice::Picker);
+                    }
+                    crate::widgets::rule_h(
+                        ui.painter(),
+                        c.border,
+                        row.left()..=row.left() + 280.0,
+                        row.bottom() - 1.0,
+                    );
+                    ui.add_space(4.0);
+                }
+                let mut after_target = false;
+                for entry in entries {
+                    if entry == MenuEntry::Delete || (after_target && !entry.of_target()) {
+                        ui.add_space(4.0);
+                        let (line, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), 1.0),
+                            egui::Sense::hover(),
+                        );
+                        crate::widgets::rule_h(ui.painter(), c.border, line.x_range(), line.top());
+                        ui.add_space(4.0);
+                    }
+                    after_target = entry.of_target();
+                    let (icon, label) = entry.look();
+                    if menu_row(ui, icon, label, entry == MenuEntry::Delete) {
+                        chosen = Some(MenuChoice::Entry(entry));
+                    }
+                }
+            });
+        if open.is_none() {
+            pane.menu = None;
+        }
+        if let Some(choice) = chosen {
+            pane.menu = None;
+            match choice {
+                MenuChoice::React(emoji, add) => {
+                    react(&ctx, client, pane, me, id, &emoji, add, now_t);
+                }
+                MenuChoice::Picker => pane.picker = Some(id),
+                MenuChoice::Entry(MenuEntry::CopySelection) => {
+                    if let Some(text) = &target.selection {
+                        clipboard::copy_message(&ctx, text, app.toasts);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::CopyLink) => {
+                    if let Some(link) = &target.link {
+                        clipboard::copy_message(&ctx, link, app.toasts);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::OpenLink) => {
+                    if let Some(link) = &target.link {
+                        open_message_link(&ctx, app, link);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::CopyMessageLink) => {
+                    let link = client.http().url(&message_path(conv, id));
+                    clipboard::copy_place_link(&ctx, &link, app.toasts);
+                }
+                MenuChoice::Entry(MenuEntry::Reply) => {
+                    let composer = chat.composers.entry(channel).or_default();
+                    composer.reply = Some((id, message.author.name.clone()));
+                    composer.focus = true;
+                }
+                MenuChoice::Entry(MenuEntry::Edit) => {
+                    pane.start_edit(id, mentions::from_wire(&message.content, &conv.members));
+                }
+                MenuChoice::Entry(MenuEntry::CopyText) => {
+                    let text = mentions::from_wire(&message.content, &conv.members);
+                    clipboard::copy_message(&ctx, &text, app.toasts);
+                }
+                MenuChoice::Entry(MenuEntry::Delete) => {
+                    if ctx.input(|i| i.modifiers.shift) {
+                        client.delete_message(id);
+                    } else {
+                        pane.confirm_delete = Some(id);
+                    }
+                }
+            }
+        }
+    }
+    let pane = chat.panes.entry(channel).or_default();
+
+    // Delete confirmation.
+    if let Some(id) = pane.confirm_delete {
+        let author = client.with_state(|s| {
+            s.find_message(id)
+                .map(|m| (m.author.id, m.author.name.clone()))
+        });
+        match author {
+            None => pane.confirm_delete = None,
+            Some((author_id, name)) => {
+                let title = if author_id == me {
+                    texts::delete_title_own().to_owned()
+                } else {
+                    texts::delete_title_other(&name)
+                };
+                let mut confirm = false;
+                let mut cancel = false;
+                let output = Modal::new(("delete", id), &title).show(
+                    &ctx,
+                    |ui| {
+                        crate::text::label(ui, texts::delete_message(), crate::text::BODY, c.muted);
+                    },
+                    Some(&mut |ui: &mut Ui| {
+                        if ui.add(Button::new(common::delete()).danger()).clicked() {
+                            confirm = true;
+                        }
+                        if ui.add(Button::new(common::cancel())).clicked() {
+                            cancel = true;
+                        }
+                    }),
+                );
+                if confirm {
+                    client.delete_message(id);
+                }
+                if confirm || cancel || output.close_requested {
+                    pane.confirm_delete = None;
+                }
+            }
+        }
+    }
+
+    // The reaction picker.
+    if let Some(id) = pane.picker {
+        match emoji::show(
+            &ctx,
+            ("reaction", id),
+            texts::reactions_pick(),
+            me,
+            &mut chat.picker,
+        ) {
+            Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
+                let pane = chat.panes.entry(channel).or_default();
+                let add = !client
+                    .with_state(|s| s.find_message(id).is_some_and(|m| m.reacted(&emoji, me)));
+                react(&ctx, client, pane, me, id, &emoji, add, now_t);
+                // With Shift the picker stays for the next reaction.
+                if !keep_open {
+                    pane.picker = None;
+                    chat.picker = Default::default();
+                }
+            }
+            Some(emoji::PickerEvent::Closed) => {
+                chat.panes.entry(channel).or_default().picker = None;
+                chat.picker = Default::default();
+            }
+            None => {}
+        }
+    }
+    // The composer's emoji picker.
+    let open = chat.composers.get(&channel).is_some_and(|c| c.emoji_open);
+    if open {
+        match emoji::show(
+            &ctx,
+            ("composer", channel),
+            texts::composer_insert_emoji(),
+            me,
+            &mut chat.picker,
+        ) {
+            Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
+                emoji_usage::record(&ctx, me, &emoji, emoji_usage::Use::Insert);
+                let composer = chat.composers.entry(channel).or_default();
+                // With Shift the picker stays open and keeps the keyboard;
+                // the next emoji goes after this one.
+                composer.insert(&emoji, !keep_open);
+                if !keep_open {
+                    composer.emoji_open = false;
+                    chat.picker = Default::default();
+                }
+            }
+            Some(emoji::PickerEvent::Closed) => {
+                let composer = chat.composers.entry(channel).or_default();
+                composer.emoji_open = false;
+                // After picks with Shift the keyboard returns to the draft,
+                // as the web's dialog returns it to the page.
+                composer.focus = true;
+                chat.picker = Default::default();
+            }
+            None => {}
+        }
+    }
+    // The message editor's emoji picker.
+    let pane = chat.panes.entry(channel).or_default();
+    if pane.edit_ui.emoji_open {
+        let event = match &pane.editing {
+            Some((id, _)) => emoji::show(
+                &ctx,
+                ("edit", *id),
+                texts::composer_insert_emoji(),
+                me,
+                &mut chat.picker,
+            ),
+            // The edit closed under it.
+            None => Some(emoji::PickerEvent::Closed),
+        };
+        let mut stays = event.is_none();
+        if let Some(emoji::PickerEvent::Picked { emoji, keep_open }) = event {
+            emoji_usage::record(&ctx, me, &emoji, emoji_usage::Use::Insert);
+            if let Some((_, draft)) = pane.editing.as_mut() {
+                pane.edit_ui.insert(draft, &emoji);
+            }
+            // With Shift the picker stays for the next emoji.
+            stays = keep_open;
+        }
+        if !stays {
+            pane.edit_ui.emoji_open = false;
+            chat.picker = Default::default();
+        }
+    }
+    // A picture shown large.
+    let pane = chat.panes.entry(channel).or_default();
+    if let Some(view) = pane.lightbox.as_mut() {
+        let (close, download) = attachments::lightbox(&ctx, app.images, view);
+        if let Some(shown) = view.current().filter(|_| download) {
+            let (url, name) = (shown.url.clone(), shown.name.clone());
+            // An attachment as a download; a preview's picture as it is.
+            let fetch = if url.starts_with("/api/attachments/") {
+                format!("{url}?download=1")
+            } else {
+                url.clone()
+            };
+            let name = if name.is_empty() {
+                url.rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .split('?')
+                    .next()
+                    .unwrap_or("")
+                    .to_owned()
+            } else {
+                name.clone()
+            };
+            attachments::download(&ctx, client, &fetch, &name);
+        }
+        if close {
+            pane.lightbox = None;
+        }
+    }
+    // An alt text being written (#575): for a composer file, or one of my
+    // sent pictures.
+    let pane = chat.panes.entry(channel).or_default();
+    // A save in flight keeps the dialog open: it closes once the server took
+    // the text, and stays with the text (and a toast) when it did not.
+    if let Some(dialog) = pane.alt.as_mut()
+        && let alt_text::AltTarget::Sent { message, .. } = &dialog.target
+        && dialog.saving
+    {
+        let op = format!("alt:{message}");
+        match client.with_state(|s| s.op(&op).cloned()) {
+            Some(gelabber_client::OpState::Pending) => {}
+            Some(gelabber_client::OpState::Failed(_)) => {
+                dialog.saving = false;
+                client.clear_op(op);
+            }
+            _ => {
+                pane.alt = None;
+                client.clear_op(op);
+            }
+        }
+    }
+    if let Some(dialog) = pane.alt.as_mut() {
+        match alt_text::show(&ctx, dialog) {
+            alt_text::AltOutcome::Open => {}
+            alt_text::AltOutcome::Close => pane.alt = None,
+            alt_text::AltOutcome::Save(_) if dialog.saving => {}
+            alt_text::AltOutcome::Save(text) => {
+                if let alt_text::AltTarget::Sent {
+                    message,
+                    attachment,
+                } = &dialog.target
+                {
+                    let text = alt_text::normalised(&text).unwrap_or_default();
+                    client.edit_alt_text(*message, *attachment, &text);
+                    dialog.saving = true;
+                } else {
+                    pane.alt = None;
+                }
+            }
+        }
+    }
+    if let Some(composer) = chat.composers.get_mut(&channel)
+        && let Some(dialog) = composer.alt.as_mut()
+    {
+        match alt_text::show(&ctx, dialog) {
+            alt_text::AltOutcome::Open => {}
+            alt_text::AltOutcome::Close => composer.alt = None,
+            alt_text::AltOutcome::Save(text) => {
+                if let alt_text::AltTarget::Composer(i) = dialog.target
+                    && let Some(file) = composer.files.get_mut(i)
+                {
+                    file.description = alt_text::normalised(&text);
+                }
+                composer.alt = None;
+            }
+        }
+    }
+    // The composer's GIF picker.
+    let open = chat.composers.get(&channel).is_some_and(|c| c.gif_open);
+    if open {
+        match gif::show(&ctx, client, app.images, &mut chat.gif) {
+            Some(Some(pick)) => {
+                let composer = chat.composers.entry(channel).or_default();
+                composer.gif_open = false;
+                let reply = composer.reply.take().map(|(id, _)| id);
+                composer.focus = true;
+                client.send_gif(channel, pick, reply);
+                chat.panes.entry(channel).or_default().to_latest = true;
+                chat.gif = Default::default();
+            }
+            Some(None) => {
+                chat.composers.entry(channel).or_default().gif_open = false;
+                chat.gif = Default::default();
+            }
+            None => {}
+        }
+    }
+    // My optimistic votes end once the server agrees, or after a while.
+    let pane = chat.panes.entry(channel).or_default();
+    // A refused vote ends at once: the toast says so, the chip goes back.
+    let failures = &mut pane.intent_failures;
+    pane.intents.retain(|(id, emoji), (add, since)| {
+        let (settled, failed) = client.with_state(|s| {
+            (
+                s.find_message(*id)
+                    .is_some_and(|m| m.reacted(emoji, me) == *add),
+                s.failures(&format!("react:{id}")),
+            )
+        });
+        let refused = *failures.entry(*id).or_insert(failed) != failed;
+        !settled && !refused && now_t - *since < 8.0
+    });
+    failures.retain(|id, _| pane.intents.keys().any(|(i, _)| i == id));
+}
+
+enum MenuChoice {
+    React(String, bool),
+    Picker,
+    Entry(MenuEntry),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MenuEntry {
+    CopySelection,
+    CopyLink,
+    OpenLink,
+    Reply,
+    Edit,
+    CopyText,
+    /// The message's own address (GEL-310).
+    CopyMessageLink,
+    Delete,
+}
+
+impl MenuEntry {
+    /// Whether it is about what was clicked, not the whole message.
+    fn of_target(self) -> bool {
+        matches!(self, Self::CopySelection | Self::CopyLink | Self::OpenLink)
+    }
+
+    fn look(self) -> (crate::icons::Icon, &'static str) {
+        use crate::icons::Icon;
+        match self {
+            Self::CopySelection => (Icon::Copy, common::copy()),
+            Self::CopyLink => (Icon::Copy, texts::menu_copy_link()),
+            Self::OpenLink => (Icon::Link, texts::menu_open_link()),
+            Self::Reply => (Icon::Reply, texts::row_reply()),
+            Self::Edit => (Icon::Pencil, texts::row_edit()),
+            Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
+            Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
+            Self::Delete => (Icon::Trash, common::delete()),
+        }
+    }
+}
+
+/// The menu's rows below the quick reactions, in order.
+pub(super) fn menu_entries(
+    target: &row::MenuTarget,
+    can_reply: bool,
+    can_edit: bool,
+    has_text: bool,
+    can_delete: bool,
+) -> Vec<MenuEntry> {
+    [
+        (target.selection.is_some(), MenuEntry::CopySelection),
+        (target.link.is_some(), MenuEntry::CopyLink),
+        (target.link.is_some(), MenuEntry::OpenLink),
+        (can_reply, MenuEntry::Reply),
+        (can_edit, MenuEntry::Edit),
+        (has_text, MenuEntry::CopyText),
+        (true, MenuEntry::CopyMessageLink),
+        (can_delete, MenuEntry::Delete),
+    ]
+    .into_iter()
+    .filter_map(|(shown, entry)| shown.then_some(entry))
+    .collect()
+}
+
+/// `.lr-message-menu-item`: gap 10, min-height 32, padding 0 10, icon 18.
+fn menu_row(ui: &mut Ui, icon: crate::icons::Icon, label: &str, danger: bool) -> bool {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let width = ui.available_width().max(220.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, label));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, crate::theme::corner(5.0), c.hover);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let fg = if danger { c.danger } else { c.text };
+    crate::icons::paint(
+        ui.painter(),
+        icon,
+        pos2(rect.left() + 10.0, rect.center().y - 9.0),
+        18.0,
+        if danger { c.danger } else { c.muted },
+    );
+    let block = Block::single(ui, label, crate::text::UI, fg);
+    block.paint(
+        ui.painter(),
+        pos2(
+            rect.left() + 10.0 + 18.0 + 10.0,
+            rect.center().y - block.height() / 2.0,
+        ),
+    );
+    if danger {
+        crate::widgets::Tooltip::new(texts::menu_delete_hint())
+            .on_hover(&response, crate::widgets::tooltip::Side::Above);
+    }
+    response.clicked()
+}

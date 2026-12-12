@@ -1,0 +1,288 @@
+use crate::Client;
+use crate::models::{ClientFrame, SigFrame, SigKind, TrackKind};
+use crate::store::{Notice, VoiceSelf};
+use uuid::Uuid;
+
+impl Client {
+    /// Takes a seat in a voice channel on the gateway (presence only; the
+    /// media connection is separate). Leaves another seat first.
+    pub fn voice_join(&self, server: Uuid, channel: Uuid) {
+        self.voice_join_flags(server, channel, None, false);
+    }
+
+    /// [`Self::voice_join`] with the flags to take into the channel: the
+    /// mute choice (which undeafening returns to) and deafen; `None` keeps
+    /// the current ones. `take_over` ("Hierher holen", GEL-304) has the
+    /// gateway drop the seats of the account's other devices; only this
+    /// join frame says so, not the ones a new socket sends again.
+    pub fn voice_join_flags(
+        &self,
+        server: Uuid,
+        channel: Uuid,
+        flags: Option<(bool, bool)>,
+        take_over: bool,
+    ) {
+        self.voice_queue(move |this| {
+            let mut current = this.with_state(|s| s.voice_self);
+            if let Some((muted, deafened)) = flags {
+                current.muted = muted || deafened;
+                current.deafened = deafened;
+                this.inner.local.lock().muted_before_deafen = muted;
+            }
+            if let (Some(s), Some(c)) = (current.server, current.channel)
+                && (s, c) != (server, channel)
+            {
+                this.send_frame(ClientFrame::Sig {
+                    t: SigKind::L,
+                    s,
+                    c,
+                    k: None,
+                    on: None,
+                    o: None,
+                    x: false,
+                });
+            }
+            let me = this.with_state(|s| s.me().map(|u| u.id));
+            this.write(|s| {
+                s.voice_self = VoiceSelf {
+                    server: Some(server),
+                    channel: Some(channel),
+                    ..current
+                };
+                if let Some(me) = me {
+                    s.apply_sig(&SigFrame {
+                        t: SigKind::J,
+                        s: server,
+                        c: Some(channel),
+                        u: Some(me),
+                        k: None,
+                        on: None,
+                        m: Some(current.muted),
+                        d: Some(current.deafened),
+                        snap: None,
+                        replay: false,
+                        w: None,
+                    });
+                }
+            });
+            this.sync_topics();
+            this.send_join_frames(take_over);
+        });
+    }
+
+    /// The account took its call to another device (`vm`, GEL-304): the
+    /// gateway dropped this socket's seat already, so it goes here without
+    /// a leave, and a notice says why. The roster follows
+    /// the gateway's frames: the account may still sit in that channel.
+    pub(super) fn voice_moved(&self) {
+        self.voice_queue(move |this| {
+            let seated = this.write(|s| {
+                s.voice_moved = true;
+                let seated = s.voice_self.channel.is_some();
+                s.voice_self = VoiceSelf {
+                    muted: s.voice_self.muted,
+                    deafened: s.voice_self.deafened,
+                    ..VoiceSelf::default()
+                };
+                seated
+            });
+            if seated {
+                this.sync_topics();
+                this.notify(Notice::Info(gelabber_i18n::voice::call_moved_away().into()));
+            }
+        });
+    }
+
+    /// The join frame has no mute fields: `m`/`d` follow when set.
+    pub(super) fn send_join_frames(&self, take_over: bool) {
+        let me = self.with_state(|s| s.voice_self);
+        let (Some(s), Some(c)) = (me.server, me.channel) else {
+            return;
+        };
+        let sig = |t, on| ClientFrame::Sig {
+            t,
+            s,
+            c,
+            k: None,
+            on,
+            o: None,
+            x: take_over && t == SigKind::J,
+        };
+        self.send_frame(sig(SigKind::J, None));
+        if me.muted {
+            self.send_frame(sig(SigKind::M, Some(true)));
+        }
+        if me.deafened {
+            self.send_frame(sig(SigKind::D, Some(true)));
+        }
+    }
+
+    pub fn voice_leave(&self) {
+        self.voice_queue(move |this| {
+            let current = this.with_state(|s| s.voice_self);
+            let (Some(s), Some(c)) = (current.server, current.channel) else {
+                return;
+            };
+            this.send_frame(ClientFrame::Sig {
+                t: SigKind::L,
+                s,
+                c,
+                k: None,
+                on: None,
+                o: None,
+                x: false,
+            });
+            let me = this.with_state(|st| st.me().map(|u| u.id));
+            this.write(|st| {
+                st.voice_self = VoiceSelf {
+                    muted: current.muted,
+                    deafened: current.deafened,
+                    ..VoiceSelf::default()
+                };
+                if let Some(me) = me {
+                    st.apply_sig(&SigFrame {
+                        t: SigKind::L,
+                        s,
+                        c: Some(c),
+                        u: Some(me),
+                        k: None,
+                        on: None,
+                        m: None,
+                        d: None,
+                        snap: None,
+                        replay: false,
+                        w: None,
+                    });
+                }
+            });
+            this.sync_topics();
+        });
+    }
+
+    /// Mute; unmuting while deafened also undeafens (`session.ts`).
+    pub fn set_voice_muted(&self, muted: bool) {
+        self.voice_queue(move |this| {
+            let current = this.with_state(|s| s.voice_self);
+            let deafened = current.deafened && muted;
+            this.write(|s| {
+                s.voice_self.muted = muted;
+                s.voice_self.deafened = deafened;
+            });
+            if let (Some(s), Some(c)) = (current.server, current.channel) {
+                if current.muted != muted {
+                    this.send_frame(ClientFrame::Sig {
+                        t: SigKind::M,
+                        s,
+                        c,
+                        k: None,
+                        on: Some(muted),
+                        o: None,
+                        x: false,
+                    });
+                }
+                if current.deafened != deafened {
+                    this.send_frame(ClientFrame::Sig {
+                        t: SigKind::D,
+                        s,
+                        c,
+                        k: None,
+                        on: Some(deafened),
+                        o: None,
+                        x: false,
+                    });
+                }
+            }
+        });
+    }
+
+    /// Deafen implies mute; undeafen restores the mute from before.
+    pub fn set_voice_deafened(&self, deafened: bool) {
+        self.voice_queue(move |this| {
+            let current = this.with_state(|s| s.voice_self);
+            if current.deafened == deafened {
+                return;
+            }
+            let muted = {
+                let mut local = this.inner.local.lock();
+                if deafened {
+                    local.muted_before_deafen = current.muted;
+                    true
+                } else {
+                    local.muted_before_deafen
+                }
+            };
+            this.write(|s| {
+                s.voice_self.deafened = deafened;
+                s.voice_self.muted = muted;
+            });
+            if let (Some(s), Some(c)) = (current.server, current.channel) {
+                if current.muted != muted {
+                    this.send_frame(ClientFrame::Sig {
+                        t: SigKind::M,
+                        s,
+                        c,
+                        k: None,
+                        on: Some(muted),
+                        o: None,
+                        x: false,
+                    });
+                }
+                this.send_frame(ClientFrame::Sig {
+                    t: SigKind::D,
+                    s,
+                    c,
+                    k: None,
+                    on: Some(deafened),
+                    o: None,
+                    x: false,
+                });
+            }
+        });
+    }
+
+    /// Announces (`on`) or retracts a published track of my seat.
+    pub fn voice_publish(&self, kind: TrackKind, on: bool) {
+        self.voice_queue(move |this| {
+            let me = this.with_state(|s| s.voice_self);
+            let (Some(s), Some(c)) = (me.server, me.channel) else {
+                return;
+            };
+            this.send_frame(ClientFrame::Sig {
+                t: if on { SigKind::P } else { SigKind::U },
+                s,
+                c,
+                k: Some(kind),
+                on: None,
+                o: None,
+                x: false,
+            });
+        });
+    }
+
+    /// Announces (`on`) or retracts watching `owner`'s Live from my seat;
+    /// the gateway tells the room who watches (`sig t:"w"`).
+    pub fn voice_watch(&self, owner: Uuid, on: bool) {
+        self.voice_queue(move |this| {
+            // Held while sending, so a new socket's `J` goes first.
+            let unseated = this.inner.voice_unseated.lock();
+            if *unseated {
+                return;
+            }
+            let me = this.with_state(|s| s.voice_self);
+            let (Some(s), Some(c)) = (me.server, me.channel) else {
+                return;
+            };
+            this.send_frame(ClientFrame::Sig {
+                t: SigKind::W,
+                s,
+                c,
+                k: Some(TrackKind::S),
+                on: Some(on),
+                o: Some(owner),
+                x: false,
+            });
+        });
+    }
+
+    // -------------------------------------------------- servers & channels
+}
