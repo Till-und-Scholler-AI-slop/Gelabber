@@ -63,7 +63,9 @@ crate::strings! {
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     menu_copy_text = "Text kopieren" | "Copy text";
-    menu_copy_link = "Link kopieren" | "Copy link";
+    /// The address of the link that was right-clicked (GEL-310: "Link
+    /// kopieren" is the message's own link).
+    menu_copy_link = "Linkadresse kopieren" | "Copy link address";
     menu_open_link = "Link öffnen" | "Open link";
     menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
 
@@ -219,6 +221,20 @@ crate::strings! {
 
     // The invite link's copy line (web servers `invite.copyFailed`).
     link_copy_failed = "Kopieren fehlgeschlagen. Kopiere den Link manuell." | "Couldn’t copy. Copy the link by hand.";
+
+    // The link to a channel or a message (GEL-310): the message menu and a
+    // channel row's menu copy it, a link to a place without access says so.
+    place_link_copy = "Link kopieren" | "Copy link";
+    place_link_copied = "Link kopiert." | "Link copied.";
+    place_link_copy_failed = "Der Link konnte nicht kopiert werden." | "Couldn’t copy the link.";
+    no_access_title = "Kein Zugriff" | "No access";
+    no_access_line = "Du hast keinen Zugriff auf diesen Kanal oder diese Unterhaltung."
+        | "You don’t have access to this channel or conversation.";
+
+    // The card under a message with an invite link of this instance
+    // (GEL-310); join, members and "Kein Zutritt" are the invite page's.
+    invite_card_open = "Öffnen" | "Open";
+    invite_card_invalid = "Einladung ungültig" | "Invalid invite";
 
     // Shared widgets (web shell `password.*`, `discard.*`, `presence.i`).
     password_show = "Passwort anzeigen" | "Show password";

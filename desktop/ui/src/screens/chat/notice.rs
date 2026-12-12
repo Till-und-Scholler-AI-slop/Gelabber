@@ -95,6 +95,47 @@ pub fn load_error(ui: &mut Ui, at: egui::Pos2, width: f32, message: &str, pendin
         && !pending
 }
 
+/// A message link to a place this account does not see (GEL-310): "Kein
+/// Zugriff" and one line, in the middle of the page, without the place's
+/// name or an error code.
+pub fn no_access(ui: &mut Ui) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let page = ui.max_rect();
+    ui.painter().rect_filled(page, 0.0, c.bg);
+    let width = (page.width() - 64.0).clamp(0.0, 420.0);
+    let title = Block::wrapped(
+        ui,
+        gelabber_i18n::chat::no_access_title(),
+        text::TITLE,
+        c.text,
+        width,
+    );
+    let line = Block::wrapped(
+        ui,
+        gelabber_i18n::chat::no_access_line(),
+        text::BODY,
+        c.muted,
+        width,
+    );
+    let height = title.height() + 8.0 + line.height();
+    let mut y = page.center().y - height / 2.0;
+    for (block, label, key) in [
+        (&title, gelabber_i18n::chat::no_access_title(), "title"),
+        (&line, gelabber_i18n::chat::no_access_line(), "line"),
+    ] {
+        let at = pos2(page.center().x - block.width() / 2.0, y);
+        block.paint(ui.painter(), at);
+        ui.interact(
+            Rect::from_min_size(at, block.size()),
+            egui::Id::unique(("gelabber-no-access", key)),
+            Sense::hover(),
+        )
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+        y += block.height() + 8.0;
+    }
+}
+
 /// `.lr-inline-notice`: the panel line with a muted 12px text and the
 /// bold action at its end; true when the action was pressed.
 pub fn inline_notice(ui: &mut Ui, rect: Rect, message: &str, action: &str) -> bool {

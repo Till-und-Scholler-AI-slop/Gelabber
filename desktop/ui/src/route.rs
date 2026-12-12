@@ -108,6 +108,18 @@ pub const OLD_OPERATOR_PAGES: [(&str, &str); 6] = [
     ("auslastung", "usage"),
 ];
 
+/// The message a channel's or a DM's address points at (`?m=`, GEL-310):
+/// beside the route, not part of it, so the "last place" memory never
+/// holds one.
+pub fn message_in(href: &str) -> Option<Uuid> {
+    let href = href.split('#').next().unwrap_or("");
+    let (_, query) = href.split_once('?')?;
+    Route::parse(href).conversation()?;
+    url::form_urlencoded::parse(query.as_bytes())
+        .find(|(key, _)| key == "m")
+        .and_then(|(_, value)| Uuid::parse_str(&value).ok())
+}
+
 impl Route {
     /// A path, with its query: only `/discover` reads one.
     pub fn parse(path: &str) -> Self {
@@ -177,6 +189,14 @@ impl Route {
             Self::SignInName => "/sign-in/name".into(),
             Self::Operator(None) => "/operator".into(),
             Self::Operator(Some(page)) => format!("/operator/{page}"),
+        }
+    }
+
+    /// The conversation a message link opens in: a channel's or a DM's.
+    pub fn conversation(&self) -> Option<Uuid> {
+        match self {
+            Self::Channel(_, c) | Self::Dm(c) => Some(*c),
+            _ => None,
         }
     }
 
@@ -264,6 +284,30 @@ mod tests {
         );
         // Other routes ignore a query.
         assert_eq!(Route::parse("/d?q=1"), Route::Dms);
+    }
+
+    /// `?m=` names a message of a channel or DM; elsewhere, or when it is
+    /// no id, there is none, and the route stays the conversation's.
+    #[test]
+    fn a_message_link_names_its_message_beside_the_route() {
+        let s = Uuid::from_u128(1);
+        let c = Uuid::from_u128(2);
+        let m = Uuid::from_u128(3);
+        let channel = format!("/s/{s}/c/{c}?m={m}");
+        assert_eq!(message_in(&channel), Some(m));
+        assert_eq!(Route::parse(&channel), Route::Channel(s, c));
+        assert_eq!(message_in(&format!("/d/{c}?m={m}")), Some(m));
+        assert_eq!(message_in(&format!("/d/{c}?x=1&m={m}#chat")), Some(m));
+        for href in [
+            format!("/s/{s}/c/{c}"),
+            format!("/s/{s}/c/{c}?m=abc"),
+            format!("/s/{s}/c/{c}#m={m}"),
+            format!("/s/{s}?m={m}"),
+            format!("/d/friends?m={m}"),
+            format!("/invite/abc?m={m}"),
+        ] {
+            assert_eq!(message_in(&href), None, "{href}");
+        }
     }
 
     /// The name step of a provider sign-in; its token is in the fragment.

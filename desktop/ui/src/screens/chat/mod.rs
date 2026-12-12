@@ -13,6 +13,7 @@ mod emoji_usage;
 mod files;
 mod gif;
 mod header;
+mod invite_card;
 pub(crate) use header::members_toggle;
 mod list_keys;
 pub mod markdown;
@@ -77,6 +78,11 @@ struct ChatState {
     /// "Geteilt"), per conversation.
     /// channel → the message to open at, and when it was asked for.
     jumps: HashMap<Uuid, (Uuid, std::time::Instant)>,
+    /// The channel a message link asked for that this account does not
+    /// see, and the frame its notice was shown in.
+    denied: Option<(Uuid, u64)>,
+    /// The invite cards' previews and joins (GEL-310).
+    invites: invite_card::Invites,
 }
 
 fn chat_state(ctx: &egui::Context) -> Arc<Mutex<ChatState>> {
@@ -172,8 +178,16 @@ pub fn switch_account(ctx: &egui::Context, user: Uuid) {
     let state = chat_state(ctx);
     let mut chat = state.lock();
     if chat.account != Some(user) {
+        // A message link opened before any account was known is the
+        // first one's.
+        let jumps = if chat.account.is_none() {
+            std::mem::take(&mut chat.jumps)
+        } else {
+            HashMap::new()
+        };
         *chat = ChatState {
             account: Some(user),
+            jumps,
             ..ChatState::default()
         };
     }
@@ -235,6 +249,31 @@ pub fn open_at(ctx: &egui::Context, channel: Uuid, message: Uuid) {
         .lock()
         .jumps
         .insert(channel, (message, std::time::Instant::now()));
+}
+
+/// Whether the page of `channel`, which the server does not list, says
+/// "Kein Zugriff": a message link asked for it, in this opening.
+fn denied(chat: &mut ChatState, channel: Uuid, frame: u64) -> bool {
+    let fresh = chat
+        .jumps
+        .remove(&channel)
+        .is_some_and(|(_, at)| at.elapsed() < JUMP_TTL);
+    let kept = chat
+        .denied
+        .is_some_and(|(c, f)| c == channel && f + 1 >= frame);
+    let shown = fresh || kept;
+    chat.denied = shown.then_some((channel, frame));
+    shown
+}
+
+/// Whether a request to open `channel` at a message waits (`peekMessageJump`):
+/// a voice channel's chat opens for it.
+pub fn jump_pending(ctx: &egui::Context, channel: Uuid) -> bool {
+    chat_state(ctx)
+        .lock()
+        .jumps
+        .get(&channel)
+        .is_some_and(|(_, at)| at.elapsed() < JUMP_TTL)
 }
 
 /// Requests since the last call, for whoever draws those dialogs.
@@ -382,6 +421,11 @@ fn server_conversation(
                 ))
             });
             match gone {
+                // A message link to a channel this account does not see (one
+                // limited to roles) says so, without its name (GEL-310).
+                Some(_) if denied(&mut chat.lock(), channel, ui.ctx().cumulative_frame_nr()) => {
+                    notice::no_access(ui);
+                }
                 Some(Some(first)) => app.nav.replace(&format!("/s/{server}/c/{first}")),
                 Some(None) => app.nav.replace(&format!("/s/{server}")),
                 None => {}
@@ -765,6 +809,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             now,
             images: app.images,
             http: client.http(),
+            client,
+            invites: &chat.invites,
             fold: conv.server.is_some(),
             // A context's rows have no bar.
             quick: &[],
@@ -817,6 +863,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             now,
             images: app.images,
             http: client.http(),
+            client,
+            invites: &chat.invites,
             fold: conv.server.is_some(),
             quick: &quick,
             shift,
@@ -908,6 +956,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     for text in attachments::take_download_errors(ui.ctx()) {
         app.toasts.error(text);
     }
+    // An invite card's join: the server opens, as from the invite page.
+    for joined in chat.invites.take_joined() {
+        match joined {
+            invite_card::Joined::Open(server) => {
+                client.refresh_servers();
+                app.nav.navigate(&format!("/s/{server}"));
+            }
+            invite_card::Joined::Refused(text) => app.toasts.error(text),
+        }
+    }
     let now_t = ui.input(|i| i.time);
     for action in list_actions {
         match action {
@@ -920,6 +978,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             ListAction::MarkReadNow => client.mark_read(channel),
             ListAction::Reload => client.reload_channel(channel),
             ListAction::Row(RowAction::JumpTo(id)) => jump_to(chat, client, channel, id),
+            ListAction::Row(RowAction::Invite(action)) => match action {
+                invite_card::InviteAction::Join(code) => chat.invites.join(client, &code),
+                invite_card::InviteAction::Open(server) => {
+                    app.nav.navigate(&format!("/s/{server}"));
+                }
+            },
             ListAction::Row(action) => {
                 let pane_state = chat.panes.entry(channel).or_default();
                 let composer_state = chat.composers.entry(channel).or_default();
@@ -1083,6 +1147,24 @@ fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversation) {
         .and_then(|(id, draft)| edit_error(client, conv, *id, draft, &pane.edit_ui.picked));
 }
 
+/// A link in a message: a page of this instance opens in the app
+/// (GEL-310), any other address in the system's browser.
+fn open_message_link(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
+    match crate::links::in_app(app.client.http().base(), href) {
+        Some(path) => app.nav.navigate(&path),
+        None => crate::platform::open_link(ctx, href),
+    }
+}
+
+/// The address of a message: its conversation's with `?m=`.
+fn message_path(conv: &Conversation, message: Uuid) -> String {
+    let route = match conv.server {
+        Some(server) => crate::route::Route::Channel(server, conv.channel),
+        None => crate::route::Route::Dm(conv.channel),
+    };
+    format!("{}?m={message}", route.path())
+}
+
 /// `jumpTo`: the search closes; a loaded message is scrolled to, one that
 /// is not opens in its context.
 fn jump_to(chat: &mut ChatState, client: &Client, channel: Uuid, id: Uuid) {
@@ -1148,10 +1230,10 @@ fn row_action(
                 pane.confirm_delete = Some(id);
             }
         }
-        // Taken by `jump_to` before the rows' actions get here.
-        RowAction::JumpTo(_) => {}
+        // Taken before the rows' actions get here.
+        RowAction::JumpTo(_) | RowAction::Invite(_) => {}
         RowAction::Content(id, content) => match content {
-            ContentAction::OpenLink(href) => crate::platform::open_link(ui.ctx(), &href),
+            ContentAction::OpenLink(href) => open_message_link(ui.ctx(), app, &href),
             ContentAction::RevealSpoiler(n) => {
                 pane.revealed.entry(id).or_default().insert(n);
             }
@@ -1498,8 +1580,12 @@ fn overlays(ui: &mut Ui, app: &mut AppCtx, conv: &Conversation, chat: &mut ChatS
                 }
                 MenuChoice::Entry(MenuEntry::OpenLink) => {
                     if let Some(link) = &target.link {
-                        crate::platform::open_link(&ctx, link);
+                        open_message_link(&ctx, app, link);
                     }
+                }
+                MenuChoice::Entry(MenuEntry::CopyMessageLink) => {
+                    let link = client.http().url(&message_path(conv, id));
+                    clipboard::copy_place_link(&ctx, &link, app.toasts);
                 }
                 MenuChoice::Entry(MenuEntry::Reply) => {
                     let composer = chat.composers.entry(channel).or_default();
@@ -1791,6 +1877,8 @@ enum MenuEntry {
     Reply,
     Edit,
     CopyText,
+    /// The message's own address (GEL-310).
+    CopyMessageLink,
     Delete,
 }
 
@@ -1809,6 +1897,7 @@ impl MenuEntry {
             Self::Reply => (Icon::Reply, texts::row_reply()),
             Self::Edit => (Icon::Pencil, texts::row_edit()),
             Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
+            Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
             Self::Delete => (Icon::Trash, common::delete()),
         }
     }
@@ -1829,6 +1918,7 @@ fn menu_entries(
         (can_reply, MenuEntry::Reply),
         (can_edit, MenuEntry::Edit),
         (has_text, MenuEntry::CopyText),
+        (true, MenuEntry::CopyMessageLink),
         (can_delete, MenuEntry::Delete),
     ]
     .into_iter()
@@ -1870,6 +1960,9 @@ fn menu_row(ui: &mut Ui, icon: crate::icons::Icon, label: &str, danger: bool) ->
     }
     response.clicked()
 }
+
+#[cfg(test)]
+mod tests_links;
 
 #[cfg(test)]
 mod tests {
@@ -2670,16 +2763,17 @@ mod page_tests {
                 Reply,
                 Edit,
                 CopyText,
+                CopyMessageLink,
                 Delete
             ]
         );
         assert_eq!(
             menu_entries(&on(None, None), true, false, true, false),
-            [Reply, CopyText]
+            [Reply, CopyText, CopyMessageLink]
         );
         assert_eq!(
             menu_entries(&on(None, Some("Plan")), false, false, true, false),
-            [CopySelection, CopyText]
+            [CopySelection, CopyText, CopyMessageLink]
         );
     }
 
@@ -2715,19 +2809,19 @@ mod page_tests {
         harness
             .get_by_role_and_label(egui::accesskit::Role::Link, "https://example.org/plan")
             .click_secondary();
-        wait_for_label(&mut harness, "Link kopieren");
+        wait_for_label(&mut harness, "Linkadresse kopieren");
         assert!(harness.query_by_label("Kopieren").is_none());
         let top = |label: &str| harness.get_by_label(label).rect().top();
-        assert!(top("Link kopieren") < top("Link öffnen"));
+        assert!(top("Linkadresse kopieren") < top("Link öffnen"));
         assert!(top("Link öffnen") < top("Text kopieren"));
-        click(&mut harness, "Link kopieren");
+        click(&mut harness, "Linkadresse kopieren");
         wait_for_label(&mut harness, "Text kopiert.");
         assert_eq!(
             copied(&harness.ctx).as_deref(),
             Some("https://example.org/plan")
         );
         wait_for(&mut harness, "the menu to close", |h| {
-            h.query_by_label("Link kopieren").is_none()
+            h.query_by_label("Linkadresse kopieren").is_none()
         });
     }
 

@@ -154,6 +154,8 @@ enum Act {
     Settings,
     /// A voice channel's "Beitreten".
     Join,
+    /// A channel's address (GEL-310).
+    CopyLink,
     EditChannel,
     DeleteChannel,
     AddChannel,
@@ -420,11 +422,17 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }
         None => Vec::new(),
     };
+    if let Owner::Channel(..) = owner {
+        out.push(Entry::Leaf(Leaf::Separator));
+        out.push(item(
+            gelabber_i18n::chat::place_link_copy(),
+            Icon::Link,
+            Act::CopyLink,
+        ));
+    }
     match owner {
         Owner::Channel(..) if manage => {
-            if !out.is_empty() {
-                out.push(Entry::Leaf(Leaf::Separator));
-            }
+            out.push(Entry::Leaf(Leaf::Separator));
             out.push(item(
                 shell::row_menu_edit_channel(),
                 Icon::Pencil,
@@ -855,6 +863,11 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
             // The menu gave the focus back to what opened it.
             super::channel_sidebar::focus_link_from_actions(ctx, ch.id);
             crate::screens::voice::session::join_and_open(app, *server, ch.id);
+        }
+        (Owner::Channel(server, ch), Act::CopyLink) => {
+            let path = crate::route::Route::Channel(*server, ch.id).path();
+            let link = app.client.http().url(&path);
+            crate::screens::chat::clipboard::copy_place_link(ctx, &link, app.toasts);
         }
         (Owner::Channel(server, ch), Act::EditChannel) => {
             super::dialogs::open_channel(ctx, *server, Some(ch), ch.category_id)

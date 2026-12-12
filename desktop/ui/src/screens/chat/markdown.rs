@@ -547,6 +547,31 @@ pub fn safe_href(raw: &str) -> Option<String> {
     }
 }
 
+/// The links of a message's text, in order: what its paragraphs and quotes
+/// link to, not what a code block or code span shows.
+pub fn links(src: &str) -> Vec<String> {
+    fn inline(nodes: &[Inline], out: &mut Vec<String>) {
+        for node in nodes {
+            match node {
+                Inline::Link { href, .. } => out.push(href.clone()),
+                Inline::Strong(c)
+                | Inline::Em(c)
+                | Inline::Underline(c)
+                | Inline::Strike(c)
+                | Inline::Spoiler(c) => inline(c, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for block in parse_message(src) {
+        if let Block::Paragraph(nodes) | Block::Quote(nodes) = block {
+            inline(&nodes, &mut out);
+        }
+    }
+    out
+}
+
 /// `plainText`: the message as one line for a reply line, a preview or a
 /// notification. The formatting marks go, a spoiler stays hidden as `▒▒▒`
 /// and mentions stay tokens for `readable_mentions`.
