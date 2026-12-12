@@ -439,12 +439,13 @@ try {
           path: `${output}/06c-row-submenu-keyboard.png`,
         });
         // Esc closes the submenu first, back on its entry; Ende and ↓ wrap.
+        // A member's channel menu ends with "Link kopieren" (GEL-310).
         await page.keyboard.press("Escape");
         await entry("15 Minuten").waitFor({ state: "hidden" });
         assert.ok(await focused(mute), "Esc lost the submenu's entry");
         await page.keyboard.press("End");
         assert.ok(
-          await focused(entry("Benachrichtigungseinstellungen…")),
+          await focused(entry("Link kopieren")),
           "Ende did not reach the last entry",
         );
         await page.keyboard.press("ArrowDown");

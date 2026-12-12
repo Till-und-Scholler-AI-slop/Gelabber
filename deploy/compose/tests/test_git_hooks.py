@@ -113,6 +113,12 @@ class Changed(unittest.TestCase):
         head = commit(self.repo, 'web/a.ts')
         self.assertEqual(hook.changed(self.repo, 'origin/v1', [(head, earlier)]), {'web/a.ts'})
 
+    def test_a_non_ascii_path_still_selects_its_package(self):
+        head = commit(self.repo, 'web/Grüße aus Köln.ts')
+        paths = hook.changed(self.repo, 'origin/v1', [(head, ZERO)])
+        self.assertEqual(paths, {'web/Grüße aus Köln.ts'})
+        self.assertIn('web', {name for name, _, _ in hook.steps(CONFIG, paths)[0]})
+
     def test_a_rewritten_branch_is_checked_against_the_base(self):
         git(self.repo, 'checkout', '-q', '-b', 'feature')
         gone = commit(self.repo, 'desktop/y.rs')

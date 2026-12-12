@@ -57,7 +57,10 @@ describe("quick switcher", () => {
     expect(html).toContain("Spieleabend");
   });
 
-  afterEach(() => setLocale("de", { persist: false }));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setLocale("de", { persist: false });
+  });
 
   it("says how many match, in the interface's language", () => {
     expect(picker([option("termine"), option("memes")])).toMatch(
@@ -115,7 +118,24 @@ describe("quick switcher", () => {
     );
   });
 
+  it("shows command and option on a Mac", () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    const html = renderToStaticMarkup(
+      <ShortcutSheet open onClose={() => {}} />,
+    );
+    expect(html).toContain(
+      "<dt><kbd>⌘</kbd><kbd>K</kbd></dt><dd>Server, Kanal oder Unterhaltung öffnen</dd>",
+    );
+    expect(html).toContain(
+      "<dt><kbd>⌥</kbd><kbd>⇧</kbd><kbd>↑ / ↓</kbd></dt>",
+    );
+    expect(html).toContain(
+      "<dt><kbd>⌘</kbd><kbd>⇧</kbd><kbd>M</kbd></dt><dd>Stummschaltung ein oder aus</dd>",
+    );
+  });
+
   it("lists every shortcut with its keys", () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const html = renderToStaticMarkup(
       <ShortcutSheet open onClose={() => {}} />,
     );

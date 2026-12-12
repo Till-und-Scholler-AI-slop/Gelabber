@@ -48,7 +48,68 @@ def due_markers(root, current):
     return due
 
 
+# A server version gate is compatibility code by definition, so each call
+# names the version that removes it (GEL-571). The definitions and the
+# gates' own tests (desktop/client/src/version.rs, web test files) are exempt.
+GATE_CALLS = r'serverAtLeast\(|(^|[^A-Za-z0-9_])at_least\('
+GATE_HOMES = (':(exclude)desktop/client/src/version.rs',
+              ':(exclude)web/src/*.test.ts', ':(exclude)web/src/*.test.tsx')
+GATE_WINDOW = 6
+
+
+def unmarked_gates(root):
+    """`path:line: text` of every version gate call without `remove in vX.Y`
+    on its line or in the GATE_WINDOW lines before it."""
+    found = subprocess.run(
+        ['git', 'grep', '--untracked', '-I', '-n', '-E', GATE_CALLS,
+         '--', 'web/src', 'desktop', *GATE_HOMES],
+        cwd=root, capture_output=True, text=True, check=False,
+    )
+    if found.returncode not in (0, 1):
+        raise RuntimeError(found.stderr)
+    unmarked = []
+    for line in found.stdout.splitlines():
+        path, number, text = line.split(':', 2)
+        if 'function serverAtLeast(' in text:
+            continue
+        lines = (root / path).read_text().splitlines()
+        end = int(number)
+        if not any(MARKER.search(l) for l in lines[max(0, end - 1 - GATE_WINDOW):end]):
+            unmarked.append(f'{path}:{number}: {text.strip()}')
+    return unmarked
+
+
 class CompatMarkers(unittest.TestCase):
+    def test_every_version_gate_names_its_removal(self):
+        unmarked = unmarked_gates(ROOT)
+        self.assertEqual(
+            unmarked, [],
+            'a server version gate is compatibility code: say which servers it '
+            f'serves and `remove in vX.Y` on its line or in the {GATE_WINDOW} '
+            'lines before it (AGENTS.md, "Judgment"):\n' + '\n'.join(unmarked))
+
+    def test_a_gate_without_a_marker_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
+            (root / 'web/src').mkdir(parents=True)
+            (root / 'desktop/client/src').mkdir(parents=True)
+            (root / 'web/src/serverVersion.ts').write_text('export function serverAtLeast(a, b) {}\n')
+            (root / 'web/src/gate.test.ts').write_text('serverAtLeast(0, 1);\n')
+            (root / 'web/src/send.ts').write_text(
+                '// Servers before v0.18 do not (remove in v0.19).\n'
+                'export const dedupes = () => serverAtLeast(0, 18);\n'
+                + '\n' * GATE_WINDOW
+                + 'export const later = () => serverAtLeast(0, 19);\n')
+            (root / 'desktop/client/src/version.rs').write_text('pub fn at_least() {}\nat_least("0.1", 0, 1);\n')
+            (root / 'desktop/client/src/outbox.rs').write_text(
+                'let a = crate::version::at_least(&v, 0, 18);\n'
+                'let b = not_at_least(&v);\n')
+            self.assertEqual(unmarked_gates(root), [
+                'desktop/client/src/outbox.rs:1: let a = crate::version::at_least(&v, 0, 18);',
+                f'web/src/send.ts:{3 + GATE_WINDOW}: export const later = () => serverAtLeast(0, 19);',
+            ])
+
     def test_no_compatibility_code_is_due(self):
         current = workspace_minor(ROOT)
         due = due_markers(ROOT, current)

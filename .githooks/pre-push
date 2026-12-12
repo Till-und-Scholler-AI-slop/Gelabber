@@ -77,7 +77,9 @@ def changed(root, base, updates):
         known = remote != ZERO and subprocess.run(
             ['git', 'merge-base', '--is-ancestor', remote, local], cwd=root, capture_output=True).returncode == 0
         since = remote if known else git(root, 'merge-base', base, local).strip()
-        paths.update(git(root, 'diff', '--name-only', since, local).split())
+        # NUL framing keeps spaces and UTF-8 paths unquoted, including the package prefix.
+        changed_paths = git(root, 'diff', '--name-only', '-z', since, local)
+        paths.update(filter(None, changed_paths.split('\0')))
     return paths
 
 

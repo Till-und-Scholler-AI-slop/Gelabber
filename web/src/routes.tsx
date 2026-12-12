@@ -167,8 +167,7 @@ export function signedInTarget(search: AuthSearch): string {
   if (!search.oidc_error) return target;
   // Also from the Konto löschen dialog, which comes back with `?delete=1`.
   const [path, query] = target.split("?", 2);
-  // `/settings/konto`: a flow a v0.16 tab started. Remove in v0.18.
-  if (path !== SECURITY_PATH && path !== "/settings/konto") return target;
+  if (path !== SECURITY_PATH) return target;
   const params = new URLSearchParams(query);
   params.set("oidc_error", search.oidc_error);
   return `${SECURITY_PATH}?${params}`;

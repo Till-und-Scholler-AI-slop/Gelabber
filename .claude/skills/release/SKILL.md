@@ -15,8 +15,9 @@ line by a pull request that keeps the hotfix commits.
 
 1. **Scope.** The Linear milestone vX.Y.Z has no open issue that should
    ship; move the rest to the next milestone. CI on the development line's head is
-   green, and so is the last Extended E2E push run on it (its issue "Extended
-   E2E fails on vX.Y" is closed). Compatibility code due in vX.Y fails
+   green. Verify a green full Extended E2E run for that exact head. Dispatch
+   it on vX.Y with quick disabled if the nightly run tested an older commit.
+   The short push checks cover only Chromium core and the native client. Compatibility code due in vX.Y fails
    `deploy/compose/tests/test_compat_markers.py` once the version is
    bumped; remove it with its tests in a pull request of its own to the
    development line first.

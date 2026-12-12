@@ -177,8 +177,6 @@ Each voice channel has a chat of its own: the message pane of a text channel (ui
 
 **Unread, level and mute** are the channel's own, as for a text channel: the row in the channel list (§7) and the row menu's notification entries.
 
-**Servers of v0.16** send a desktop app the chats' rows, files and events only when it asks: the native app sends `voice=1` on `GET /api/messages/unread` and `GET /api/servers/{id}/attachments`, and `vc` in the gateway's `caps`; remove in v0.18.
-
 ---
 
 ## 3. VoiceRoom (`voice/VoiceRoom.tsx`, CSS `voice/room.css`)

@@ -42,15 +42,15 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 
 | Item | Value | Ref |
 |---|---|---|
-| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The web client opens `/ws?caps=limit`, the app `/ws?caps=vc,limit` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
-| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1, the app with v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. A v0.16 server sends a socket of a desktop app (`User-Agent: Gelabber-Desktop/…`) opened without it neither the message events (`e` with `c`) nor the typing (`y`) of a voice channel's topic; from v0.17 the server does not read it and every socket gets them. The desktop app keeps sending it for v0.16 servers (remove in v0.18). `limit` (v0.17, GEL-541): the client knows close code `4429` (§1.5), so an upgrade over the socket limit is accepted and closed instead of refused with HTTP 429 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
+| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The web client and the app open `/ws?caps=limit` | `web/src/ws/client.ts:53-59`, `desktop/client/src/gateway.rs` |
+| `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1, the app with v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. From v0.17 the server does not read it and every socket gets the message events (`e` with `c`) and the typing (`y`) of a voice channel's topic; the app stopped sending it with v0.18. `limit` (v0.17, GEL-541): the client knows close code `4429` (§1.5), so a v0.17 server accepts an upgrade over the socket limit and closes it instead of refusing it with HTTP 429. From v0.18 the server does not read `caps`: every upgrade over the limit is accepted and closed with `4429`. The clients keep sending `limit` for v0.17 servers | `backend/api/src/gateway/mod.rs` (`upgrade`) |
 | Method | HTTP GET upgrade | `backend/api/src/gateway/mod.rs:44-46` |
 | Auth | Cookie `gelabber_session=<raw token>` (the raw token from the login/register `Set-Cookie`) | `backend/api/src/cookies.rs:8`, `backend/api/src/auth/session.rs:282` |
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
 | `Origin` header | Optional. If **absent** the upgrade passes (non-browser clients: "future native apps"). If present it must equal `Host` (scheme default ports ignored); `null` or non-ASCII is refused. Behind TLS (`API_COOKIE_SECURE=true`) an `http://` origin is refused unless loopback. **Native client: send no `Origin`.** | `backend/api/src/gateway/mod.rs:75-117` |
 | Failure: no/expired session | HTTP 401 (`CurrentSession` extractor), no upgrade | `backend/api/src/gateway/mod.rs:48-53` |
 | Failure: desktop app too old | HTTP 426 `update_required` (v0.15, GEL-419) before anything else, for a `User-Agent: Gelabber-Desktop/{version}` older than the server's previous minor version, as on REST. The app sends its `User-Agent` on the upgrade from v0.15; older apps send none, so only their REST requests are refused | `backend/api/src/client_version.rs` |
-| Failure: socket limit | An account holds at most 16 sockets per API process (`MAX_SOCKETS_PER_ACCOUNT`). With `limit` among the `caps` the next upgrade succeeds and closes at once with `4429` (§1.5); without it HTTP 429 `rate_limited`, `Retry-After: 5`, until v0.18 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
+| Failure: socket limit | An account holds at most 16 sockets per API process (`MAX_SOCKETS_PER_ACCOUNT`). The next upgrade succeeds and closes at once with `4429` (§1.5). A v0.17 server does so only with `limit` among the `caps` and answers the others HTTP 429 `rate_limited`, `Retry-After: 5` | `backend/api/src/gateway/mod.rs` (`upgrade`) |
 | Failure: origin mismatch | HTTP 403, body error `"Cross-origin WebSocket is not allowed."` | `backend/api/src/gateway/mod.rs:54-71` |
 | Max inbound text frame | 16 KiB (16384 bytes); larger → `{"op":"err","e":"bad_request"}`, socket stays | `backend/api/src/gateway/conn.rs:22,114-117` |
 
@@ -191,8 +191,9 @@ any frame; it never attaches and holds no place. The client sees `open`, then
 the close, so it counts the connection as open only at the first server frame.
 After a `4429` it waits 30 s (jittered to 50–100 %) instead of the §1.4
 backoff, or tries at once when its window comes to the front, and says that
-too many windows are open. Only clients that send `limit` get it; the others
-get HTTP 429 on the upgrade until v0.18.
+too many windows are open. From v0.18 every client gets it; a v0.17 server
+sends it only to clients that send `limit` and answers the others HTTP 429 on
+the upgrade.
 
 ---
 

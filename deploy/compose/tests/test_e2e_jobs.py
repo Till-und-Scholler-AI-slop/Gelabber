@@ -134,7 +134,7 @@ class Outcome(unittest.TestCase):
 
     def test_the_issue_job_reads_the_outcome(self):
         jobs = workflow_data.load('e2e-extended.yml')['jobs']
-        self.assertEqual(set(jobs['outcome']['needs']), {'plan', 'faults', 'desktop-live'})
+        self.assertEqual(set(jobs['outcome']['needs']), {'plan', 'quick', 'faults', 'desktop-live'})
         # It only reads, so every run shows it; only the issue is for pushes.
         self.assertEqual(jobs['outcome']['if'], '${{ !cancelled() }}')
         self.assertEqual(jobs['report']['needs'], 'outcome')
@@ -171,7 +171,7 @@ class Report(unittest.TestCase):
     """`report <outcome>` with a stand-in gh: what it does to the branch's
     issue, without writing a real one."""
 
-    def report(self, outcome, *issues):
+    def report(self, outcome, *issues, **job):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (tmp / 'gh').write_text(FAKE_GH)
         (tmp / 'gh').chmod(0o755)
@@ -183,6 +183,7 @@ class Report(unittest.TestCase):
         env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', CALLS=str(calls),
                    ISSUES=json.dumps(issues), GITHUB_REPOSITORY='owner/repo',
                    GITHUB_REF_NAME='v0.14', GITHUB_SHA='abc123', RUN_URL='https://example.test/run/1')
+        env.update(job)
         done = subprocess.run([sys.executable, str(SCRIPT), 'report', outcome], env=env,
                               capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -190,6 +191,15 @@ class Report(unittest.TestCase):
 
     OPEN = (7, 'Extended E2E fails on v0.14')
     RED = "Run https://example.test/run/1 failed at abc123. Its reports are the run's artifacts."
+
+    def test_a_quick_run_cannot_close_a_full_failure(self):
+        self.assertEqual(self.report('success', self.OPEN, SUITE='quick'), [])
+        self.assertIn('Quick E2E fails on v0.14', self.report('failure', self.OPEN, SUITE='quick')[0])
+
+    def test_the_nightly_issue_names_the_tested_commit_and_branch(self):
+        calls = self.report('failure', TEST_BRANCH='v0.20', TEST_SHA='123abc')
+        self.assertIn('Extended E2E fails on v0.20', calls[0])
+        self.assertIn('123abc', calls[0][calls[0].index('--body') + 1])
 
     def test_a_red_push_run_opens_the_branchs_issue(self):
         self.assertEqual(self.report('failure'), [
@@ -265,6 +275,68 @@ class Libwebrtc(unittest.TestCase):
         native, live = key('desktop-native.yml'), key('e2e-extended.yml')
         self.assertEqual(len(live), 1)
         self.assertIn(live[0], native)
+
+
+class QuickChecks(unittest.TestCase):
+    def test_only_complete_runs_of_the_selected_suite_clear_its_issue(self):
+        env = dict(PLAN='success', QUICK='true', BOTH='true', SMOKE='success',
+                   FAULTS='skipped', DESKTOP='skipped')
+        for change, expected in [
+                ({}, 'success'), (dict(BOTH='false'), 'other'), (dict(SMOKE='failure'), 'failure'),
+                (dict(SMOKE='cancelled'), 'failure'), (dict(PLAN='failure'), 'failure'),
+                (dict(QUICK='false'), 'other'),
+                (dict(QUICK='false', FAULTS='success', DESKTOP='success', SMOKE='skipped'), 'success'),
+                (dict(QUICK='false', FAULTS='failure', DESKTOP='success'), 'failure')]:
+            with self.subTest(change=change):
+                self.assertEqual(e2e_jobs.outcome(env | change), expected)
+
+    def test_nightly_pins_the_highest_version_once(self):
+        refs = '\n'.join(f"{sha * 40}\trefs/heads/{name}" for sha, name in
+                         [('a', 'v0.10'), ('b', 'v0.9'), ('c', 'v0.11-work')])
+        self.assertEqual(e2e_jobs.nightly(refs), ('v0.10', 'a' * 40))
+
+    def test_pushes_and_opt_in_dispatches_take_the_short_path(self):
+        workflow = workflow_data.load('e2e-extended.yml')
+        self.assertFalse(workflow['on']['workflow_dispatch']['inputs']['quick']['default'])
+        self.assertTrue(workflow['on']['schedule'])
+        jobs = workflow['jobs']
+        self.assertEqual(jobs['plan']['outputs']['quick'],
+                         "${{ github.event_name == 'push' || inputs.quick == true }}")
+        for job in ['faults', 'desktop-live']:
+            self.assertIn("needs.plan.outputs.quick != 'true'", jobs[job]['if'])
+            self.assertEqual(jobs[job]['steps'][0]['with']['ref'], '${{ needs.plan.outputs.sha }}')
+        self.assertIn("needs.plan.outputs.quick == 'true'", jobs['quick']['if'])
+        steps = jobs['quick']['steps']
+        browser = next(s for s in steps if 'fault-run.mjs' in s.get('run', ''))
+        self.assertEqual(browser['env']['GELABBER_E2E_PROFILE'], 'core')
+        self.assertIn("needs.plan.outputs.faults == 'true'", browser['if'])
+        native = next(s for s in steps if '--client-only' in s.get('run', ''))
+        self.assertIn("needs.plan.outputs.desktop == 'true'", native['if'])
+
+    def test_client_only_still_fails_on_an_empty_or_failed_binary(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cargo = tmp / 'cargo'
+        cargo.write_text("""#!/bin/sh
+echo "$*" >> "$CALLS"
+echo "running $COUNT tests"
+echo "test result: ok. $COUNT passed, 0 filtered out"
+exit "$STATUS"
+""")
+        cargo.chmod(0o755)
+        calls = tmp / 'calls'
+        script = workflow_data.ROOT / 'desktop/live-tests.sh'
+        for flags, count, status, expected in [
+                (['--client-only'], 5, 0, 0), (['--client-only'], 0, 0, 1),
+                (['--client-only'], 5, 1, 1), ([], 5, 0, 0)]:
+            with self.subTest(flags=flags, count=count, status=status):
+                calls.write_text('')
+                env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', CALLS=str(calls),
+                           COUNT=str(count), STATUS=str(status), GELABBER_TEST_SERVER='http://localhost')
+                run = subprocess.run([script, *flags], env=env, capture_output=True, text=True)
+                self.assertEqual(run.returncode, expected, run.stderr)
+                packages = [line.split(' -p ')[1].split()[0] for line in calls.read_text().splitlines()]
+                self.assertEqual(packages, ['gelabber-client'] if flags else
+                                 ['gelabber-client', 'gelabber-ui', 'gelabber-ui', 'gelabber-call'])
 
 
 if __name__ == '__main__':

@@ -572,7 +572,7 @@ fn session_ended(reason: EndReason) -> CloseFrame {
 
 /// The close code of an upgrade over the account's socket limit (GEL-541),
 /// with the reason `too_many_connections`. Sent right after the upgrade,
-/// before any frame, to a client that announced `limit` among its `caps`.
+/// before any frame.
 /// Documented in `docs/native/protocol-gateway.md` §1.5.
 pub(super) const TOO_MANY_CONNECTIONS: u16 = 4429;
 
