@@ -131,6 +131,9 @@ pub struct Prefs {
     /// The newest version this device has shown "Neu in Gelabber" for, or
     /// started first (GEL-286); `None` before the first start that keeps it.
     pub whats_new_seen: Option<String>,
+    /// The operator's notice closed last (GEL-308): hidden while it is
+    /// the one up; a new notice has a new id and shows.
+    pub notice_dismissed: Option<uuid::Uuid>,
 }
 
 impl Default for Prefs {
@@ -183,6 +186,7 @@ impl Default for Prefs {
             theme: None,
             locale: None,
             whats_new_seen: None,
+            notice_dismissed: None,
         }
     }
 }
@@ -274,6 +278,10 @@ impl Prefs {
                 .get("whatsNewSeen")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            notice_dismissed: v
+                .get("noticeDismissed")
+                .and_then(Value::as_str)
+                .and_then(|id| id.parse().ok()),
         }
     }
 
@@ -332,6 +340,9 @@ impl Prefs {
         }
         if let Some(seen) = &self.whats_new_seen {
             put("whatsNewSeen", json!(seen));
+        }
+        if let Some(id) = self.notice_dismissed {
+            put("noticeDismissed", json!(id.to_string()));
         }
         Value::Object(m)
     }
@@ -486,9 +497,18 @@ mod tests {
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
+            notice_dismissed: Some(uuid::Uuid::from_u128(7)),
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
+        assert_eq!(
+            p.to_json()["noticeDismissed"],
+            "00000000-0000-0000-0000-000000000007"
+        );
+        assert_eq!(
+            Prefs::from_json(&json!({"noticeDismissed": "x"})).notice_dismissed,
+            None
+        );
         assert_eq!(p.to_json()["locale"], "en");
         assert_eq!(p.to_json()["whatsNewSeen"], "0.17.0");
         assert_eq!(Prefs::from_json(&json!({})).whats_new_seen, None);

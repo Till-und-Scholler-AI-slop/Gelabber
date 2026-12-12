@@ -998,4 +998,26 @@ mod tests {
             assert_eq!(author.avatar_url.as_deref(), Some("/a/lena.png"));
         });
     }
+
+    /// `nt` (GEL-308): the notice changed, so `/notice` is read again and
+    /// its answer is the notice shown.
+    #[test]
+    fn a_notice_frame_reads_the_notice_again() {
+        let (url, seen) = recording_server(
+            r#"{"notice":{"id":"00000000-0000-0000-0000-000000000007","kind":"maintenance","text_de":"Wartung heute Abend","text_en":"Maintenance tonight","starts_at":"2026-12-12T21:00:00Z","ends_at":null,"published_at":"2026-12-12T10:00:00Z"}}"#,
+        );
+        let client = Client::new(&url).unwrap();
+        assert_eq!(client.with_state(|s| s.notice.clone()), None);
+        let frame: ServerFrame = serde_json::from_str(r#"{"op":"nt"}"#).unwrap();
+        client.on_gateway(GatewayEvent::Frame(frame));
+        settle(&client);
+        assert_eq!(*seen.lock(), ["GET /api/notice HTTP/1.1"]);
+        let notice = client.with_state(|s| s.notice.clone()).unwrap();
+        assert_eq!(notice.id, uuid::Uuid::from_u128(7));
+        assert_eq!(notice.kind, NoticeKind::Maintenance);
+        assert_eq!(
+            notice.text(gelabber_i18n::Locale::En),
+            "Maintenance tonight"
+        );
+    }
 }
