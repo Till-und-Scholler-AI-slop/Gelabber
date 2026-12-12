@@ -115,7 +115,20 @@ without notifications; the settings page then shows the browser texts.
   Wayland: winit 0.30 can neither hide the window there nor raise it again,
   so closing ends the app (the tray still shows the dot and "Beenden").
 - One instance: a Unix socket in `$XDG_RUNTIME_DIR` (0600), a loopback port
-  with a secret on Windows. A second start shows the first window and ends.
+  with a secret on Windows. A second start shows the first window and ends;
+  one started with a `gelabber://` link hands the link over first.
+- Links (GEL-312): the packages register the scheme `gelabber`
+  (`gelabber.desktop`: `MimeType=x-scheme-handler/gelabber`; the installer:
+  `HKCU\Software\Classes\gelabber`, removed by the uninstaller), and the web's
+  invite page links `gelabber://<host>/invite/<code>` on Windows and Linux.
+  `gelabber://<host>[:port]/<path>` opens the path when the app knows it (the
+  pages of `links::IN_APP` that `Route::parse` reads, as for links in
+  messages): on the current instance at once; for another host the app
+  asks "Zu <host> wechseln?" and then checks `https://<host>` like an address
+  entered in the setup ("Instanz wechseln …"), with the way back. Other links
+  change nothing and say "Diesen Link kann Gelabber nicht öffnen." A link
+  only opens a page: an invite still waits for "Beitreten". A start by a link
+  reads no `--server`, since the link is someone else's text.
 - Window: title "Gelabber", app id `gelabber`, icon `icon-192.png`, 1280×800,
   at least 480×360 (as the Tauri window), dark title bar through the window
   theme, size and position restored.

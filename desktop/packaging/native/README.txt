@@ -26,6 +26,12 @@ system's GStreamer (gst-plugins-bad with NVIDIA's nvcodec, gst-plugin-va for
 Intel and AMD, gst-libav for decoding on the CPU); without them calls use
 VP8.
 
+Links: the package lets gelabber:// links (the web's "In der Desktop-App
+öffnen" on an invite) open in the app. From the tarball, copy
+gelabber.desktop to ~/.local/share/applications/, set its Exec= to the
+binary's full path, then:
+  xdg-mime default gelabber.desktop x-scheme-handler/gelabber
+
 Settings: ~/.config/io.github.till-und-scholler-ai-slop.gelabber/, the
 Tauri app's directory (desktop.json with the server is shared).
 
