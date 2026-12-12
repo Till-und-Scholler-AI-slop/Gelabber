@@ -1,7 +1,15 @@
 #!/bin/sh
 # Cargo's PR gate uses the same verified native tools as the product image.
 # The optional Ubuntu fault diagnostic uses its own default target directory.
+#   run-native-ci.sh CARGO_ARGS...   cargo in the image, in backend/
+#   run-native-ci.sh -- COMMAND...   any other command there, such as the
+#                                    rustc -vV of Swatinem/rust-cache's key
 set -eu
+if [ "${1-}" = -- ]; then
+  shift
+else
+  set -- cargo "$@"
+fi
 
 workspace=${GITHUB_WORKSPACE:-$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)}
 workspace=$(CDPATH= cd -- "$workspace" && pwd -P)
@@ -39,8 +47,8 @@ exec docker run --rm --init --network host \
   --env CARGO_HOME=/cargo \
   --env RUSTUP_HOME=/usr/local/rustup \
   --env CARGO_TARGET_DIR="$workspace/backend/target/native-debian" \
-  --env CARGO_TERM_COLOR --env CARGO_PROFILE_DEV_DEBUG \
+  --env CARGO_TERM_COLOR --env CARGO_PROFILE_DEV_DEBUG --env CARGO_INCREMENTAL \
   --env DATABASE_URL --env REDIS_URL \
   --env MINIO_ENDPOINT --env MINIO_ROOT_USER --env MINIO_ROOT_PASSWORD \
   --env UPGRADE_FROM --env UPGRADE_FROM_MIGRATION \
-  "$image" cargo "$@"
+  "$image" "$@"

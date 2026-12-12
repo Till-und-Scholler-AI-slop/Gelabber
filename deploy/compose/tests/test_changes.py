@@ -274,7 +274,8 @@ class Outputs(unittest.TestCase):
 
 def copied(dockerfile, context, text=None):
     """What a Dockerfile's COPY and ADD lines and RUN bind mounts take from
-    the build context, as repository paths; a folder ends in '/'."""
+    the build context, as repository paths; a folder ends in '/'. An ADD of
+    a URL takes nothing from it."""
     text = re.sub(r'\\\n', ' ', text if text is not None else (ROOT / dockerfile).read_text())
     found = set()
 
@@ -298,7 +299,8 @@ def copied(dockerfile, context, text=None):
         if any(arg.startswith('--from=') for arg in args):
             continue
         for source in [arg for arg in args if not arg.startswith('--')][:-1]:
-            add(source)
+            if '://' not in source:
+                add(source)
     return found
 
 
@@ -334,6 +336,11 @@ class Images(unittest.TestCase):
                 self.assertEqual(set(image['inputs']),
                                  outermost(sources | {image['file'], ignore, changes.CI}
                                            | checks.get(image['name'], set())))
+
+    def test_a_downloaded_file_is_no_input(self):
+        # backend/media/Dockerfile's cargo-nextest (GEL-585).
+        self.assertEqual(copied('backend/media/Dockerfile', '.', 'ADD https://example.org/a.tar.gz /a.tar.gz\n'
+                                'COPY backend/build/rust-build-ca.sh /b\n'), {'backend/build/rust-build-ca.sh'})
 
     def test_a_bind_mount_is_an_input(self):
         found = copied('backend/api/Dockerfile', '.', 'RUN --mount=type=bind,source=backend/build,target=/b \\\n'
