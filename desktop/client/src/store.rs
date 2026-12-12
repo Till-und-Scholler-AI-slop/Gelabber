@@ -139,7 +139,8 @@ impl PendingMessage {
             {
                 SendStatus::Failed(SendError::FilesLost(stored.files))
             }
-            // The app ended while the bind was on its way.
+            // The app ended while the bind was on its way, and a server
+            // before v0.18 could save it twice (remove in v0.19).
             SendStatus::Sending if stored.stage == SendStage::Bind && !dedupe => {
                 SendStatus::Uncertain(ApiError::network(
                     crate::NetworkFault::Interrupted,
@@ -200,6 +201,8 @@ impl SendStatus {
             }
         );
         let unclear = stage == SendStage::Bind && left;
+        // `!dedupe`: a server before v0.18 could save it twice (remove in
+        // v0.19).
         if connection_lost(&error) {
             return if unclear && !dedupe {
                 Self::Uncertain(error)

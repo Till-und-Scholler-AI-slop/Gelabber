@@ -66,7 +66,7 @@ export function serverAtLeast(major: number, minor: number): boolean {
 
 /** From v0.18 the server answers a send whose nonce it saved already with
  *  that message instead of saving it twice (GEL-306): a send whose answer
- *  got lost may go again. */
+ *  got lost may go again. Servers before v0.18 do not (remove in v0.19). */
 export function serverDedupesSends(): boolean {
   return serverAtLeast(0, 18);
 }

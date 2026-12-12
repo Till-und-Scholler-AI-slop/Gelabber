@@ -358,6 +358,7 @@ function restoredState(
     };
   }
   const unclear = send.status === "sending" && send.stage === "bind";
+  // A server before v0.18 could save it twice (remove in v0.19).
   if (unclear && !serverDedupes)
     return {
       status: "uncertain",

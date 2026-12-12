@@ -141,6 +141,7 @@ export function sendOutcome(
     stage === "bind" &&
     !answered &&
     (lost || !(error instanceof ApiError) || error.status >= 500);
+  // A server before v0.18 could save it twice (remove in v0.19).
   if (unclear && !serverDedupes) return "uncertain";
   return lost ? "queued" : "failed";
 }

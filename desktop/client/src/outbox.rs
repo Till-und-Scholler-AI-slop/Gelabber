@@ -42,6 +42,7 @@ pub(crate) struct Outbox {
 impl Client {
     /// Whether the server drops a repeated nonce (v0.18 on), so a send
     /// whose answer was lost can go again without showing up twice.
+    /// Servers before v0.18 do not (remove in v0.19).
     pub(crate) fn server_dedupes(&self) -> bool {
         self.http()
             .server_version()
