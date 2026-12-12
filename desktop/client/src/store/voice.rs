@@ -1,0 +1,277 @@
+use super::{
+    RAIL_CALL_NAMES_MAX, RAIL_CALLS_MAX, RailCall, RailCallLine, State, VoiceOccupant,
+    collation_key,
+};
+use crate::models::{SigFrame, SigKind, TrackKind, VoiceEntry};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+impl State {
+    /// A `sig` frame into the server-wide roster (`voice/roster.ts`).
+    pub fn apply_sig(&mut self, sig: &SigFrame) {
+        let server = sig.s;
+        if sig.t == SigKind::R {
+            let snap = sig.snap.as_deref().unwrap_or_default();
+            let roster = snap
+                .iter()
+                .map(|e| {
+                    (
+                        e.u,
+                        VoiceOccupant {
+                            channel_id: e.c,
+                            muted: e.m,
+                            deafened: e.d,
+                        },
+                    )
+                })
+                .collect();
+            self.voice.insert(server, roster);
+            // Lives by when they began, ties by user id; not in the
+            // snapshot's order.
+            let mut lives: Vec<&VoiceEntry> = snap.iter().filter(|e| e.s).collect();
+            lives.sort_by_key(|e| (e.ls, e.u));
+            let mut live: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+            for entry in lives {
+                live.entry(entry.c).or_default().push(entry.u);
+            }
+            self.live.insert(server, live);
+            // The snapshot carries no watches: keep those of people still
+            // in a call.
+            if let Some(watches) = self.watches.get_mut(&server) {
+                let roster = &self.voice[&server];
+                for people in watches.values_mut() {
+                    people.retain(|u, _| roster.contains_key(u));
+                }
+                watches.retain(|_, people| !people.is_empty());
+            }
+            return;
+        }
+        let (Some(channel), Some(user)) = (sig.c, sig.u) else {
+            return;
+        };
+        let roster = self.voice.entry(server).or_default();
+        match sig.t {
+            SigKind::J => {
+                let previous = roster.get(&user).copied();
+                roster.insert(
+                    user,
+                    VoiceOccupant {
+                        channel_id: channel,
+                        muted: sig.m.or(previous.map(|p| p.muted)).unwrap_or(false),
+                        deafened: sig.d.or(previous.map(|p| p.deafened)).unwrap_or(false),
+                    },
+                );
+            }
+            SigKind::L => {
+                // Nobody watches from a channel they left; the watches of a
+                // seat in another channel stay, set by that room's `w`.
+                if let Some(watches) = self.watches.get_mut(&server)
+                    && let Some(people) = watches.get_mut(&channel)
+                {
+                    people.remove(&user);
+                    if people.is_empty() {
+                        watches.remove(&channel);
+                    }
+                }
+                let shown = roster.get(&user).map(|o| o.channel_id);
+                let live = self.live.entry(server).or_default();
+                if let Some(users) = live.get_mut(&channel) {
+                    users.retain(|u| *u != user);
+                }
+                if shown.is_some_and(|c| c != channel) {
+                    return;
+                }
+                roster.remove(&user);
+                if let Some(old) = shown
+                    && let Some(users) = live.get_mut(&old)
+                {
+                    users.retain(|u| *u != user);
+                }
+            }
+            SigKind::M => {
+                if let Some(o) = roster.get_mut(&user) {
+                    o.muted = sig.on == Some(true);
+                }
+            }
+            SigKind::D => {
+                if let Some(o) = roster.get_mut(&user) {
+                    o.deafened = sig.on == Some(true);
+                    if o.deafened {
+                        o.muted = true;
+                    }
+                }
+            }
+            SigKind::P if sig.k == Some(TrackKind::S) => {
+                let users = self
+                    .live
+                    .entry(server)
+                    .or_default()
+                    .entry(channel)
+                    .or_default();
+                if !users.contains(&user) {
+                    users.push(user);
+                }
+            }
+            SigKind::U if sig.k == Some(TrackKind::S) => {
+                if let Some(users) = self.live.get_mut(&server).and_then(|l| l.get_mut(&channel)) {
+                    users.retain(|u| *u != user);
+                }
+            }
+            SigKind::W => {
+                // The full set of the room: it replaces what was there.
+                self.watches
+                    .entry(server)
+                    .or_default()
+                    .entry(channel)
+                    .or_default()
+                    .insert(user, sig.w.clone().unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+
+    /// The people in `channel` other than `owner` who watch `owner`'s Live,
+    /// and the others there, each sorted by name (web `watchersOf`). Only
+    /// the gateway's sets: the own watch is the call's to add.
+    pub fn watchers_of(&self, server: Uuid, channel: Uuid, owner: Uuid) -> (Vec<Uuid>, Vec<Uuid>) {
+        let watches = self.watches.get(&server).and_then(|w| w.get(&channel));
+        let mut watching = Vec::new();
+        let mut not_watching = Vec::new();
+        for (user, _) in self.voice_occupants(server, channel) {
+            if user == owner {
+                continue;
+            }
+            let watches_owner = watches
+                .and_then(|w| w.get(&user))
+                .is_some_and(|owners| owners.contains(&owner));
+            if watches_owner {
+                watching.push(user);
+            } else {
+                not_watching.push(user);
+            }
+        }
+        (watching, not_watching)
+    }
+
+    /// Who sits in a voice channel, sorted by name like the sidebar.
+    pub fn voice_occupants(&self, server: Uuid, channel: Uuid) -> Vec<(Uuid, VoiceOccupant)> {
+        let mut out: Vec<(Uuid, VoiceOccupant)> = self
+            .voice
+            .get(&server)
+            .map(|r| {
+                r.iter()
+                    .filter(|(_, o)| o.channel_id == channel)
+                    .map(|(u, o)| (*u, *o))
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort_by_cached_key(|(u, _)| {
+            let name = self
+                .server_details
+                .get(&server)
+                .and_then(|d| d.members.iter().find(|m| m.user_id == *u))
+                .map(|m| collation_key(&m.name))
+                .unwrap_or_default();
+            (name, *u)
+        });
+        out
+    }
+
+    /// Where the account sits in a voice channel on another device
+    /// (GEL-304, the web's `seatElsewhere`): its own seat in the roster of
+    /// any server, in a channel other than `here`, the one this device's
+    /// call is in (`None` outside a call). The first by server and channel
+    /// when there are several.
+    pub fn seat_elsewhere(&self, here: Option<(Uuid, Uuid)>) -> Option<(Uuid, Uuid)> {
+        let me = self.me()?.id;
+        self.voice
+            .iter()
+            .filter_map(|(server, seats)| Some((*server, seats.get(&me)?.channel_id)))
+            .filter(|seat| Some(*seat) != here)
+            .min()
+    }
+
+    /// A server's occupied voice channels as its rail tile tells of them
+    /// (`railCalls`): those with a Live first, then the fuller ones, so
+    /// the tooltip's few lines name what matters most.
+    pub fn rail_calls(&self, server: Uuid) -> Vec<RailCall> {
+        let mut by_channel: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        for (user, seat) in self.voice.get(&server).into_iter().flatten() {
+            by_channel.entry(seat.channel_id).or_default().push(*user);
+        }
+        let mut calls: Vec<RailCall> = by_channel
+            .into_iter()
+            .map(|(channel, mut users)| {
+                users.sort();
+                let live_users: Vec<Uuid> = users
+                    .iter()
+                    .copied()
+                    .filter(|u| self.is_live(server, channel, *u))
+                    .collect();
+                RailCall {
+                    channel,
+                    users,
+                    live: !live_users.is_empty(),
+                    live_users,
+                }
+            })
+            .collect();
+        calls.sort_by_key(|c| (!c.live, std::cmp::Reverse(c.users.len()), c.channel));
+        calls
+    }
+
+    /// The tooltip's lines for `calls` (`railCallLines`) and how many more
+    /// channels there are, named from the server's detail: none until it
+    /// is loaded. A channel the detail does not list (one the user may not
+    /// see) has no line; a person it does not list is only counted. Who is
+    /// live is named first; the signed-in user among them only as
+    /// `you_live`.
+    pub fn rail_call_lines(&self, server: Uuid, calls: &[RailCall]) -> (Vec<RailCallLine>, usize) {
+        let Some(detail) = self.server_details.get(&server) else {
+            return (Vec::new(), 0);
+        };
+        let me = self.me().map(|m| m.id);
+        let known = |users: &mut dyn Iterator<Item = &Uuid>| {
+            let mut names: Vec<&str> = users
+                .filter_map(|u| detail.members.iter().find(|m| m.user_id == *u))
+                .map(|m| m.name.as_str())
+                .collect();
+            names.sort_by_cached_key(|name| collation_key(name));
+            names
+        };
+        let mut lines: Vec<RailCallLine> = calls
+            .iter()
+            .filter_map(|call| {
+                let channel = detail.channels.iter().find(|c| c.id == call.channel)?;
+                let you_live = me.is_some_and(|me| call.live_users.contains(&me));
+                let mut room = RAIL_CALL_NAMES_MAX - usize::from(you_live);
+                let mut live_names = known(&mut call.live_users.iter().filter(|u| Some(**u) != me));
+                live_names.truncate(room);
+                room -= live_names.len();
+                let mut names =
+                    known(&mut call.users.iter().filter(|u| !call.live_users.contains(u)));
+                names.truncate(room);
+                Some(RailCallLine {
+                    channel: channel.name.clone(),
+                    more: call.users.len() - usize::from(you_live) - live_names.len() - names.len(),
+                    live_names: live_names.into_iter().map(str::to_owned).collect(),
+                    you_live,
+                    names: names.into_iter().map(str::to_owned).collect(),
+                    live: call.live,
+                })
+            })
+            .collect();
+        let more = lines.len().saturating_sub(RAIL_CALLS_MAX);
+        lines.truncate(RAIL_CALLS_MAX);
+        (lines, more)
+    }
+
+    pub fn is_live(&self, server: Uuid, channel: Uuid, user: Uuid) -> bool {
+        self.live
+            .get(&server)
+            .and_then(|l| l.get(&channel))
+            .is_some_and(|users| users.contains(&user))
+    }
+
+    // ------------------------------------------------------------- topics
+}

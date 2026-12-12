@@ -1,0 +1,386 @@
+use super::{SettingTarget, record_locale};
+use crate::Client;
+use crate::http::ApiError;
+use crate::models::{
+    AccountDeletion, DeleteConfirmation, EXPORT_DOWNLOAD_PATH, ModeDuration, ModeState,
+    NotificationLevel, NotificationSettingBody, PresenceMode, ProfilePatch, ThemeDocument,
+};
+use crate::store::{OpState, Session};
+use std::sync::atomic::Ordering;
+use uuid::Uuid;
+
+impl Client {
+    /// Op key `profile`; the session user is replaced by the answer.
+    pub fn update_profile(&self, patch: ProfilePatch) {
+        let http = self.http().clone();
+        self.run(
+            "profile",
+            async move { http.update_me(&patch).await },
+            |s, user| s.session = Session::Authenticated(Box::new(user)),
+        );
+    }
+
+    /// Op key `avatar`.
+    pub fn upload_avatar(&self, content_type: &str, data: Vec<u8>) {
+        let http = self.http().clone();
+        let content_type = content_type.to_owned();
+        self.run(
+            "avatar",
+            async move { http.upload_avatar(&content_type, data).await },
+            |s, user| s.session = Session::Authenticated(Box::new(user)),
+        );
+    }
+
+    /// Op key `banner`.
+    pub fn upload_banner(&self, content_type: &str, data: Vec<u8>) {
+        let http = self.http().clone();
+        let content_type = content_type.to_owned();
+        self.run(
+            "banner",
+            async move { http.upload_banner(&content_type, data).await },
+            |s, user| s.session = Session::Authenticated(Box::new(user)),
+        );
+    }
+
+    /// Op key `themes`; `theme_conflict` when another device saved first.
+    pub fn save_themes(&self, doc: ThemeDocument) {
+        let http = self.http().clone();
+        self.run(
+            "themes",
+            async move { http.put_themes(&doc).await },
+            |s, doc| s.themes = Some(doc),
+        );
+    }
+
+    /// Op key `notifications`; settings and unread levels are refetched.
+    /// The dialog shows a failure itself.
+    pub fn set_notifications(&self, target: SettingTarget, body: NotificationSettingBody) {
+        self.save_notifications("notifications", target, body);
+    }
+
+    /// Like `set_notifications`, from a row menu that is gone by the time
+    /// the answer comes: op key `notify_menu`, whose failure is a toast.
+    pub fn set_notifications_from_menu(
+        &self,
+        target: SettingTarget,
+        body: NotificationSettingBody,
+    ) {
+        self.save_notifications("notify_menu", target, body);
+    }
+
+    fn save_notifications(
+        &self,
+        op: &'static str,
+        target: SettingTarget,
+        body: NotificationSettingBody,
+    ) {
+        let this = self.clone();
+        self.spawn(async move {
+            let http = this.http().clone();
+            let work = async move {
+                // Would overwrite a newer server's level with a guess.
+                if body.level == Some(NotificationLevel::Unknown) {
+                    return Err(ApiError::Api {
+                        status: 0,
+                        code: "unknown_level".into(),
+                        message: gelabber_i18n::shell::notify_unknown_level().into(),
+                        fields: serde_json::Value::Null,
+                        retry_after: None,
+                        request_id: None,
+                        scope: None,
+                    });
+                }
+                match target {
+                    SettingTarget::Server(id) => http.set_server_notifications(id, &body).await,
+                    SettingTarget::Channel(id) => http.set_channel_notifications(id, &body).await,
+                }
+            };
+            if this.op(op, work).await.is_some() {
+                this.reload_notification_settings().await;
+            }
+        });
+    }
+
+    pub(super) async fn reload_notification_settings(&self) {
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        let (settings, unread) = tokio::join!(http.notification_settings(), http.unread());
+        self.write_in(epoch, |s| {
+            if let Ok(list) = settings {
+                s.notification_settings = list;
+            }
+            if let Ok(rows) = unread {
+                s.replace_read_states(rows);
+            }
+        });
+    }
+
+    /// Sets the account's manual presence (#590): shown at once, the
+    /// server's answer kept; on failure the earlier mode comes back and op
+    /// `presence_mode` says so.
+    pub fn set_presence_mode(&self, mode: PresenceMode, duration: ModeDuration) {
+        let before = self.write(|s| {
+            let before = s.presence_mode;
+            s.presence_mode = ModeState {
+                mode,
+                until: match mode {
+                    PresenceMode::Auto => None,
+                    _ => duration.until(chrono::Utc::now()),
+                },
+            };
+            before
+        });
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        let this = self.clone();
+        self.write(|s| s.ops.insert("presence_mode".into(), OpState::Pending));
+        self.spawn(async move {
+            match http.set_presence_mode(mode, duration).await {
+                Ok(saved) => {
+                    this.write_in(epoch, |s| {
+                        s.ops.insert("presence_mode".into(), OpState::Done);
+                        // A newer choice made meanwhile keeps its own.
+                        if s.presence_mode.mode == mode {
+                            s.presence_mode = saved;
+                        }
+                    });
+                }
+                Err(error) => {
+                    this.write_in(epoch, |s| {
+                        if s.presence_mode.mode == mode {
+                            s.presence_mode = before;
+                        }
+                    });
+                    if this.epoch() == epoch {
+                        this.fail_op("presence_mode", error);
+                    }
+                }
+            }
+        });
+    }
+
+    /// The mode again after a reconnect: a `pm` may have gone by.
+    pub(super) async fn reload_presence_mode(&self) {
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        if let Ok(mode) = http.presence_mode().await {
+            self.write_in(epoch, |s| s.presence_mode = mode);
+        }
+    }
+
+    pub fn set_notification_privacy(&self, hide_content: bool) {
+        let http = self.http().clone();
+        self.run(
+            "privacy",
+            async move { http.set_notification_privacy(hide_content).await },
+            |s, p| s.notification_privacy = Some(p),
+        );
+    }
+
+    pub fn load_gif_status(&self) {
+        let http = self.http().clone();
+        self.run("gifs", async move { http.gif_status().await }, |s, g| {
+            s.gifs = Some(g)
+        });
+    }
+
+    /// Op key `locale`: saves the account's language, `de` or `en`, which
+    /// the interface shows already. Only the newest change speaks for the
+    /// account: an older answer that arrives late is not taken, and when
+    /// the newest fails the session user keeps what the server confirmed
+    /// last, an older change's or the one before.
+    pub fn set_locale(&self, locale: &str) {
+        let this = self.clone();
+        let locale = locale.to_owned();
+        let change = self.inner.locale_change.fetch_add(1, Ordering::Relaxed) + 1;
+        let epoch = self.epoch();
+        // At once, so the page never reads the last change's answer as this one's.
+        self.write(|s| s.ops.insert("locale".into(), OpState::Pending));
+        self.spawn(async move {
+            let result = this.http().set_locale(&locale).await;
+            let newest = this.inner.locale_change.load(Ordering::Relaxed) == change;
+            match result {
+                Ok(saved) if newest => {
+                    *this.inner.locale_meanwhile.lock() = None;
+                    this.write_in(epoch, |s| {
+                        record_locale(s, saved.locale);
+                        s.ops.insert("locale".into(), OpState::Done)
+                    });
+                }
+                Ok(saved) => *this.inner.locale_meanwhile.lock() = Some((epoch, saved.locale)),
+                Err(error) if newest => {
+                    let meanwhile = this.inner.locale_meanwhile.lock().take();
+                    this.write_in(epoch, |s| {
+                        if let Some((at, locale)) = meanwhile
+                            && at == epoch
+                        {
+                            record_locale(s, locale);
+                        }
+                        s.ops.insert("locale".into(), OpState::Failed(error))
+                    });
+                }
+                Err(_) => {}
+            }
+        });
+    }
+
+    /// The account's signed-in devices into `State::devices`. Op key
+    /// `devices`.
+    pub fn load_devices(&self) {
+        let http = self.http().clone();
+        self.run(
+            "devices",
+            async move { http.sessions().await },
+            |s, list| s.devices = Some(list),
+        );
+    }
+
+    /// "Abmelden" on another device's row, once the password dialog was
+    /// confirmed (`signOutDevices`): ended through the API, then the list is
+    /// read again; one that is gone already only refreshes the list. This
+    /// device's row signs out as the user panel does ([`Self::logout`]).
+    /// Op key `revoke_device:<id>`, done once the list is read again.
+    pub fn revoke_device(&self, id: Uuid, current_password: String) {
+        let http = self.http().clone();
+        self.run(
+            format!("revoke_device:{id}"),
+            async move {
+                match http.revoke_session(id, &current_password).await {
+                    Err(e) if e.code() != "not_found" => return Err(e),
+                    _ => {}
+                }
+                http.sessions().await
+            },
+            |s, list| s.devices = Some(list),
+        );
+    }
+
+    /// "Alle anderen Geräte abmelden" once the password dialog was confirmed
+    /// (GEL-139): every device but this one, then the list is read again.
+    /// Op key `revoke_others`, done once the list is read again.
+    pub fn revoke_other_devices(&self, current_password: String) {
+        let http = self.http().clone();
+        self.run(
+            "revoke_others",
+            async move {
+                http.revoke_other_sessions(&current_password).await?;
+                http.sessions().await
+            },
+            |s, list| s.devices = Some(list),
+        );
+    }
+
+    /// The data export into `State::export`. While it is being built the
+    /// page calls this every [`EXPORT_POLL`] while it is shown. Op key
+    /// `export`.
+    pub fn load_export(&self) {
+        let http = self.http().clone();
+        self.run(
+            "export",
+            async move { http.export_status().await },
+            |s, e| s.export = Some(e),
+        );
+    }
+
+    /// Today's uploads against the daily limit (GEL-227). Op key
+    /// `upload_quota`.
+    pub fn load_upload_quota(&self) {
+        let http = self.http().clone();
+        self.run(
+            "upload_quota",
+            async move { http.upload_quota().await },
+            |s, q| s.upload_quota = Some(q),
+        );
+    }
+
+    /// "Export anfordern" / "Erneut anfordern". `export_pending` (409) and
+    /// `rate_limited` (429, with `retry_after`) fail the op. Op key
+    /// `request_export`.
+    pub fn request_export(&self) {
+        let http = self.http().clone();
+        self.run(
+            "request_export",
+            async move { http.request_export().await },
+            |s, e| s.export = Some(e),
+        );
+    }
+
+    /// "Herunterladen": streams the ready archive into `target`
+    /// ([`Http::download_to`](crate::Http::download_to)) and hands the
+    /// outcome to `done`, which says so wherever the person is by then.
+    /// Op key `export_download`, pending while it runs and gone after.
+    pub fn download_export(
+        &self,
+        target: std::path::PathBuf,
+        done: impl FnOnce(Result<(), crate::DownloadError>) + Send + 'static,
+    ) {
+        let http = self.http().clone();
+        self.write(|s| s.ops.insert("export_download".into(), OpState::Pending));
+        let this = self.clone();
+        self.spawn(async move {
+            let result = http.download_to(EXPORT_DOWNLOAD_PATH, &target).await;
+            this.write(|s| s.ops.remove("export_download"));
+            done(result.map(drop));
+        });
+    }
+
+    /// Deletes the account (`deleteAndLeave`). On `202` this client signs
+    /// out as [`Self::logout`] does, without a request of its own, and
+    /// `State::account_deleted` asks the login page for its notice; the
+    /// interface leaves the call. `409 owns_servers` puts the servers in
+    /// the way into `State::owned_servers` and fails the op with that code.
+    /// Op key `delete_account`.
+    pub fn delete_account(&self, confirmation: DeleteConfirmation) {
+        // Pending at once: a 401 from the closing socket meanwhile is this
+        // deletion, not an expired session.
+        self.write(|s| {
+            s.owned_servers = None;
+            s.ops.insert("delete_account".into(), OpState::Pending)
+        });
+        let this = self.clone();
+        self.spawn(async move {
+            let epoch = this.epoch();
+            let http = this.http().clone();
+            match http.delete_account(&confirmation).await {
+                Ok(AccountDeletion::Deleted) => {
+                    this.stop_typing();
+                    this.stop_gateway();
+                    this.write(|s| {
+                        s.reset_account();
+                        s.session = Session::Anonymous;
+                        s.account_deleted = true;
+                        s.ops.insert("delete_account".into(), OpState::Done);
+                    });
+                }
+                Ok(AccountDeletion::OwnsServers(servers)) => {
+                    this.write_in(epoch, |s| s.owned_servers = Some(servers));
+                    if this.epoch() == epoch {
+                        this.fail_op("delete_account", owns_servers());
+                    }
+                }
+                Err(error) => {
+                    let ended = error.is_unauthenticated();
+                    if this.epoch() == epoch {
+                        this.fail_op("delete_account", error);
+                        if ended {
+                            this.signed_out_by_server();
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// The op failure of a deletion that `409 owns_servers` refused.
+fn owns_servers() -> ApiError {
+    ApiError::Api {
+        status: 409,
+        code: "owns_servers".into(),
+        message: crate::http::error_message("owns_servers").into(),
+        fields: serde_json::Value::Null,
+        retry_after: None,
+        request_id: None,
+        scope: None,
+    }
+}
