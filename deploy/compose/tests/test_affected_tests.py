@@ -140,17 +140,24 @@ class Backend(unittest.TestCase):
 
 
 class Workflows(unittest.TestCase):
-    def test_the_rust_job_runs_what_the_selection_names(self):
-        ci = (ROOT / '.github/workflows/ci.yml').read_text()
-        job = ci.split('\n  rust:\n', 1)[1].split('\n  deploy:\n', 1)[0]
-        self.assertIn('fetch-depth: 2', job)
-        self.assertIn('rust_tests.py --event "$EVENT" --base "$BASE_REF"', job)
-        self.assertIn('BASE_REF: ${{ github.base_ref }}', job)
-        self.assertIn('SELECTED: ${{ steps.select.outputs.filter }}', job)
-        self.assertIn('-E "($SELECTED) and not test(typing_broadcasts_fast_and_clears_on_stop)"', job)
-        typing = job.split('- name: Test typing latency in isolation\n', 1)[1].split('\n', 1)[0]
-        self.assertIn("steps.select.outputs.all == 'true'", typing)
-        self.assertIn("contains(fromJSON(steps.select.outputs.packages), 'gelabber-api')", typing)
+    def test_the_rust_jobs_run_what_the_selection_names(self):
+        # rust-build selects, rust-test runs (GEL-585).
+        jobs = workflow_data.load('ci.yml')['jobs']
+        build, test = jobs['rust-build'], jobs['rust-test']
+        self.assertEqual(build['steps'][0]['with']['fetch-depth'], 2)
+        select = next(step for step in build['steps'] if step.get('id') == 'select')
+        self.assertIn('rust_tests.py --event "$EVENT" --base "$BASE_REF"', select['run'])
+        self.assertEqual(select['env']['BASE_REF'], '${{ github.base_ref }}')
+        for name in ('all', 'filter', 'packages'):
+            self.assertEqual(build['outputs'][name], f'${{{{ steps.select.outputs.{name} }}}}')
+        run = next(step for step in test['steps'] if step['name'] == 'Test workspace')
+        self.assertEqual(run['env']['SELECTED'], '${{ needs.rust-build.outputs.filter }}')
+        self.assertIn('-E "($SELECTED) and not test(typing_broadcasts_fast_and_clears_on_stop)"', run['run'])
+        typing = next(step for step in test['steps'] if step['name'] == 'Test typing latency in isolation')
+        self.assertIn("needs.rust-build.outputs.all == 'true'", typing['if'])
+        self.assertIn("contains(fromJSON(needs.rust-build.outputs.packages), 'gelabber-api')", typing['if'])
+        self.assertIn('binary_id(gelabber-api::integration) and test(=gateway::typing_broadcasts_fast_and_clears_on_stop)',
+                      typing['run'])
 
     def nextest_filters(self, core_tests):
         """desktop-native.yml's Linux test step, run with a fake cargo:

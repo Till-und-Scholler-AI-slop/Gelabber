@@ -160,6 +160,10 @@ jobs:
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    env:
+      # Clippy compiles only build scripts and proc macros; as in the test
+      # build, they need no debug info, and the cache is smaller.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,6 +172,13 @@ jobs:
 
       - name: Rust toolchain
         run: .github/workflows/scripts/rust-toolchain.sh rustfmt clippy
+
+      # Clippy's dependencies (GEL-585). Pushes save, pull requests only read.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+          workspaces: backend -> target
 
       - name: Format
         run: cargo fmt --manifest-path backend/Cargo.toml --all -- --check
@@ -184,52 +195,30 @@ jobs:
         working-directory: deploy/compose/tests
         run: python3 -m unittest -v test_compat_markers test_doc_references test_shared_redis test_skip_markers
 
-  # Two runners take half of the tests each, which halves their time.
-  rust:
-    name: Rust tests (${{ matrix.part }}/2)
+  # Builds the tests once, in the media image's base stage, and hands them
+  # to rust-test as a nextest archive (GEL-585). Only this job saves the
+  # Rust cache.
+  rust-build:
+    name: Rust test build
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
-    services:
-      postgres:
-        image: postgres:19.0-alpine3.24
-        env:
-          POSTGRES_USER: gelabber
-          POSTGRES_PASSWORD: gelabber
-          POSTGRES_DB: gelabber
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U gelabber -d gelabber"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-      redis:
-        image: redis:8.10.3-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
+    outputs:
+      all: ${{ steps.select.outputs.all }}
+      filter: ${{ steps.select.outputs.filter }}
+      packages: ${{ steps.select.outputs.packages }}
+      upgrade-from: ${{ steps.upgrade.outputs.upgrade-from }}
+      upgrade-from-migration: ${{ steps.upgrade.outputs.upgrade-from-migration }}
     env:
-      DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
-      REDIS_URL: redis://127.0.0.1:6379
       # No debug info: a panic still names its file and line, and nothing here
       # reads a backtrace; line tables doubled the test binaries (GEL-477).
       CARGO_PROFILE_DEV_DEBUG: "0"
-      MINIO_ENDPOINT: http://127.0.0.1:9000
-      MINIO_ROOT_USER: gelabber-ci
-      MINIO_ROOT_PASSWORD: gelabber-ci-test-password
+      # Incremental builds only grow the target directory in CI.
+      CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -258,42 +247,26 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: .github/workflows/scripts/upgrade-from.sh
 
-      - name: Login to GHCR for pinned test MinIO
+      - name: Upgrade boundary for the test jobs
+        id: upgrade
+        run: |
+          set -euo pipefail
+          echo "upgrade-from=$UPGRADE_FROM" | tee -a "$GITHUB_OUTPUT"
+          echo "upgrade-from-migration=$UPGRADE_FROM_MIGRATION" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR for the media image's layer cache
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Start real pinned MinIO for storage regressions
-        env:
-          MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
-        run: |
-          set -euo pipefail
-          repo="${GITHUB_REPOSITORY,,}"
-          pin="ghcr.io/${repo}/minio:${MINIO_RELEASE}"
-          grep -F "MINIO_RELEASE: ${MINIO_RELEASE}" deploy/compose/compose.yaml
-          grep -F "ghcr.io/${repo}/minio:${MINIO_RELEASE}" deploy/compose/compose.yaml
-          docker pull "$pin"
-          docker run -d --name gelabber-rust-minio -p 127.0.0.1:9000:9000 \
-            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD -e MINIO_API_CORS_ALLOW_ORIGIN='*' "$pin" server /data
-          deadline=$((SECONDS + 120))
-          until curl -fsS "$MINIO_ENDPOINT/minio/health/ready" >/dev/null; do
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "Required MinIO did not become ready within 120s"
-              exit 1
-            fi
-            sleep 2
-          done
-
-      - name: Rust toolchain
-        run: .github/workflows/scripts/rust-toolchain.sh
-
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # The media image's base stage; its layers come from the media image cache
-      # that main writes, so most runs skip the apt and wheel downloads.
+      # The media image's base stage, with cargo-nextest; its layers come from
+      # the media image cache that main writes, so most runs skip the apt and
+      # wheel downloads.
       - name: Build verified Debian native CI toolchain
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -305,7 +278,7 @@ jobs:
           tags: gelabber-native-ci-toolchain:local
           cache-from: type=registry,ref=ghcr.io/till-und-scholler-ai-slop/gelabber/media:buildcache
 
-      # zizmor's cache-poisoning: the image above is only loaded for the tests, never published.
+      # zizmor's cache-poisoning: the image above is only loaded for the build, never published.
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
         with:
@@ -315,32 +288,131 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
           # Off, the key had no Cargo.lock hash: a push never saved a newer
           # cache, and the tests rebuilt every updated crate. The Rust in the
-          # key is the pinned toolchain above, the image's by the shared-key.
+          # key is the image's: rust-cache runs rustc, rustup and cargo
+          # metadata in it, so the runner needs no toolchain (GEL-585).
           add-rust-environment-hash-key: true
           shared-key: native-debian-${{ hashFiles('backend/media/Dockerfile', 'backend/build/mediasoup-*', 'backend/build/install-mediasoup-debian-build-tools.sh') }}
           workspaces: backend -> target/native-debian
+          cmd-format: sh ${{ github.workspace }}/backend/build/run-native-ci.sh -- {0}
 
-      # Runs the test binaries side by side instead of one after another.
+      # Every test binary of the workspace; rust-test picks the selected tests.
+      - name: Build the tests
+        run: |
+          sh backend/build/run-native-ci.sh nextest archive --locked --workspace --all-targets \
+            --archive-file "$GITHUB_WORKSPACE/rust-tests.tar.zst"
+
+      - name: Upload the tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-tests
+          path: rust-tests.tar.zst
+          if-no-files-found: error
+          # The archive is zstd already.
+          compression-level: 0
+          retention-days: 1
+
+  # Four runners take a quarter of the tests each: count gives each runner
+  # every fourth test of each binary, which evens their times out (hash did
+  # not, by up to 70 s, GEL-585). They run on the runner from rust-build's
+  # archive, without its image or a Rust toolchain.
+  rust-test:
+    name: Rust tests (${{ matrix.part }}/4)
+    needs: rust-build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      flaky: ${{ steps.flaky.outputs.flaky }}
+    env:
+      DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
+      REDIS_URL: redis://127.0.0.1:6379
+      MINIO_ENDPOINT: http://127.0.0.1:9000
+      MINIO_ROOT_USER: gelabber-ci
+      MINIO_ROOT_PASSWORD: gelabber-ci-test-password
+      UPGRADE_FROM: ${{ needs.rust-build.outputs.upgrade-from }}
+      UPGRADE_FROM_MIGRATION: ${{ needs.rust-build.outputs.upgrade-from-migration }}
+    steps:
+      # The tests read files of the checkout, at the path they were built at.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Install cargo-nextest
         run: .github/workflows/scripts/install-nextest.sh
 
-      - name: Test workspace
+      - name: Download the tests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-tests
+
+      - name: Login to GHCR for pinned test MinIO
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Postgres keeps its data in memory and never syncs it: the tests'
+      # databases need no durability (GEL-585).
+      - name: Start Postgres, Redis and real pinned MinIO
         env:
-          SELECTED: ${{ steps.select.outputs.filter }}
+          POSTGRES_IMAGE: postgres:19.0-alpine3.24
+          REDIS_IMAGE: redis:8.10.3-alpine
+          MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
         run: |
           set -euo pipefail
-          test -n "$MINIO_ENDPOINT"
-          test -n "$MINIO_ROOT_USER"
-          test -n "$MINIO_ROOT_PASSWORD"
-          curl -fsS "$MINIO_ENDPOINT/minio/health/ready" >/dev/null
+          repo="${GITHUB_REPOSITORY,,}"
+          minio="ghcr.io/${repo}/minio:${MINIO_RELEASE}"
+          grep -F "MINIO_RELEASE: ${MINIO_RELEASE}" deploy/compose/compose.yaml
+          grep -F "ghcr.io/${repo}/minio:${MINIO_RELEASE}" deploy/compose/compose.yaml
+          pids=()
+          for image in "$POSTGRES_IMAGE" "$REDIS_IMAGE" "$minio"; do
+            docker pull --quiet "$image" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do
+            wait "$pid"
+          done
+          docker run -d --name gelabber-rust-postgres -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql \
+            -e POSTGRES_USER=gelabber -e POSTGRES_PASSWORD=gelabber -e POSTGRES_DB=gelabber \
+            "$POSTGRES_IMAGE" -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+          docker run -d --name gelabber-rust-redis -p 127.0.0.1:6379:6379 "$REDIS_IMAGE"
+          docker run -d --name gelabber-rust-minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD -e MINIO_API_CORS_ALLOW_ORIGIN='*' "$minio" server /data
+          # Over TCP: the entrypoint's setup server listens only on its socket.
+          deadline=$((SECONDS + 120))
+          until docker exec gelabber-rust-postgres pg_isready -q -h 127.0.0.1 -U gelabber -d gelabber \
+              && docker exec gelabber-rust-redis redis-cli ping >/dev/null \
+              && curl -fsS "$MINIO_ENDPOINT/minio/health/ready" >/dev/null; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "Postgres, Redis and MinIO were not all ready within 120s"
+              exit 1
+            fi
+            sleep 1
+          done
+
+      - name: Test workspace
+        env:
+          PART: ${{ matrix.part }}
+          SELECTED: ${{ needs.rust-build.outputs.filter }}
+        run: |
+          set -euo pipefail
           # The 100 ms typing assertion runs alone in the next step.
           # Profile ci retries a failed test once, ends a hung one and writes JUnit (backend/.config/nextest.toml).
-          sh backend/build/run-native-ci.sh nextest run --profile ci --locked --workspace --all-targets --no-fail-fast \
-            --partition hash:${{ matrix.part }}/2 \
+          # A quarter of a pull request's few tests can be none.
+          cargo-nextest nextest run --profile ci --archive-file rust-tests.tar.zst --workspace-remap backend \
+            --no-fail-fast --no-tests=warn --partition "count:$PART/4" \
             -E "($SELECTED) and not test(typing_broadcasts_fast_and_clears_on_stop)"
 
       - name: Test typing latency in isolation
-        if: matrix.part == 1 && (steps.select.outputs.all == 'true' || contains(fromJSON(steps.select.outputs.packages), 'gelabber-api'))
+        if: matrix.part == 4 && (needs.rust-build.outputs.all == 'true' || contains(fromJSON(needs.rust-build.outputs.packages), 'gelabber-api'))
         env:
           VERIFY_TYPING_STABILITY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_typing_stability }}
         run: |
@@ -351,15 +423,17 @@ jobs:
           fi
           for ((iteration=1; iteration<=repetitions; iteration++)); do
             echo "Isolated typing latency check ${iteration}/${repetitions}"
-            # Same flags as above, so the built tests are reused.
-            sh backend/build/run-native-ci.sh test --locked --workspace --all-targets gateway::typing_broadcasts_fast_and_clears_on_stop -- --exact --test-threads=1
+            # The default profile: no retry, and the step above's report stays.
+            cargo-nextest nextest run --archive-file rust-tests.tar.zst --workspace-remap backend --test-threads 1 \
+              -E 'binary_id(gelabber-api::integration) and test(=gateway::typing_broadcasts_fast_and_clears_on_stop)'
           done
 
       # A test that passed only on retry passes the run, but never silently.
       - name: Flaky tests
+        id: flaky
         if: ${{ !cancelled() }}
         env:
-          JOB_LABEL: Rust tests (${{ matrix.part }}/2)
+          JOB_LABEL: Rust tests (${{ matrix.part }}/4)
         run: python3 .github/workflows/scripts/flaky_tests.py summary backend/target/nextest/ci/junit.xml
 
       - name: Upload the test report
@@ -371,16 +445,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Dump test MinIO logs
+      - name: Dump test service logs
         if: failure()
-        run: docker logs gelabber-rust-minio
+        run: |
+          for service in postgres redis minio; do
+            echo "::group::$service"
+            docker logs "gelabber-rust-$service" || true
+            echo "::endgroup::"
+          done
 
-      - name: Stop owned test MinIO
+      - name: Stop owned test services
         if: always()
         run: |
-          if docker container inspect gelabber-rust-minio >/dev/null 2>&1; then
-            docker rm -f gelabber-rust-minio
-          fi
+          for service in postgres redis minio; do
+            if docker container inspect "gelabber-rust-$service" >/dev/null 2>&1; then
+              docker rm -f "gelabber-rust-$service"
+            fi
+          done
 
   deploy:
     name: Deploy config
@@ -652,13 +733,15 @@ jobs:
       windows-key: ${{ needs.desktop.outputs.libwebrtc-windows-store }}
 
   # After a push, every flaky test goes to its issue (flaky_tests.py), from
-  # a job of its own: the tests' jobs keep read-only tokens.
+  # a job of its own: the tests' jobs keep read-only tokens. The backend's
+  # reports only when one of them names a flake (GEL-585); desktop's jobs
+  # say no such thing.
   flaky-tests:
     name: Record flaky tests
-    needs: [rust, desktop]
+    needs: [rust-test, desktop]
     if: >-
       !cancelled() && github.event_name == 'push' &&
-      (needs.rust.result != 'skipped' || needs.desktop.result != 'skipped')
+      (needs.rust-test.outputs.flaky == 'true' || needs.desktop.result != 'skipped')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -706,7 +789,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, pr-rules, lint, rust, web, deploy, images, minio, desktop, flaky-tests, libwebrtc-store]
+    needs: [changes, pr-rules, lint, rust-build, rust-test, web, deploy, images, minio, desktop, flaky-tests, libwebrtc-store]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
