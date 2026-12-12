@@ -534,7 +534,10 @@ owners in that user's set until their next `w` or leave.
 
 Seats are 5 s leases renewed by the socket's 1 s security tick (`conn.rs:275-320`).
 If the gateway socket dies the seat expires ≤ 5 s later and others see `l`
-(or flag deltas). After reconnect the client must send `j` again (§7.4).
+(or flag deltas). A socket that closes drops its seats at once; while the
+user keeps another seat in that channel, its `u` for `s` and `sa` waits one
+lease and is not sent if one of the user's seats publishes the kind again by
+then (GEL-493). After reconnect the client must send `j` again (§7.4).
 
 ### 5.3 Client-side roster (server-wide occupancy)
 
