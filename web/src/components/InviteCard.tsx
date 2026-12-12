@@ -1,0 +1,114 @@
+// An invite to this instance in a message: a card under its text, where
+// link previews go, to join or open the server from the chat (GEL-310).
+
+import { useNavigate } from "@tanstack/react-router";
+import { useMemo, type CSSProperties } from "react";
+
+import { ApiError } from "../api/client.ts";
+import { useT } from "../i18n/catalog.ts";
+import { auth } from "../i18n/catalogs/auth.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
+import { inviteCodesIn, ownOrigin } from "../messages/appLinks.ts";
+import { useInvitePreview, useJoinInvite } from "../servers/queries.ts";
+import { initials, tileTone } from "./initials.ts";
+import { ServerIconFace } from "./ServerIcon.tsx";
+import { notifyError } from "./toasts.ts";
+import { Button } from "./ui/Button.tsx";
+
+/** The cards of a message's invites, at most three. */
+export function InviteCards({ content }: { content: string }) {
+  const codes = useMemo(() => {
+    const origin = ownOrigin();
+    return origin ? inviteCodesIn(content, origin) : [];
+  }, [content]);
+  if (codes.length === 0) return null;
+  return (
+    <div className="lr-invite-cards">
+      {codes.map((code) => (
+        <InviteCard key={code} code={code} />
+      ))}
+    </div>
+  );
+}
+
+/** Why the link itself is no good, from its preview or a join; null for
+ * anything else. */
+function deadInvite(error: unknown): "banned" | "invalid" | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.code === "banned") return "banned";
+  return error.code === "not_found" ||
+    error.code === "invite_invalid" ||
+    error.code === "server_blocked"
+    ? "invalid"
+    : null;
+}
+
+function InviteCard({ code }: { code: string }) {
+  const t = useT(chat);
+  const ta = useT(auth);
+  const navigate = useNavigate();
+  const preview = useInvitePreview(code);
+  const join = useJoinInvite();
+  const open = (serverId: string) =>
+    void navigate({ to: "/s/$serverId", params: { serverId } });
+
+  if (preview.isPending)
+    return <div className="lr-invite-card is-loading" aria-hidden="true" />;
+  const dead = deadInvite(join.error) ?? deadInvite(preview.error);
+  if (dead || !preview.data)
+    return (
+      <p className="lr-invite-card is-quiet">
+        {dead === "banned"
+          ? ta("invite.bannedTitle")
+          : dead === "invalid"
+            ? t("inviteCard.invalid")
+            : t("inviteCard.loadFailed")}
+      </p>
+    );
+
+  const { server, member } = preview.data;
+  return (
+    <div className="lr-invite-card">
+      <span
+        aria-hidden="true"
+        className="lr-invite-card-tile"
+        style={
+          {
+            "--lr-tile": `var(--lr-tile-${tileTone(server.id)})`,
+          } as CSSProperties
+        }
+      >
+        <ServerIconFace
+          url={server.icon_url}
+          fallback={initials(server.name)}
+        />
+      </span>
+      <span className="lr-invite-card-text">
+        <strong>{server.name}</strong>
+        <span>{ta("invite.members", { count: server.member_count })}</span>
+      </span>
+      {member ? (
+        <Button size="sm" variant="secondary" onClick={() => open(server.id)}>
+          {t("inviteCard.open")}
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="primary"
+          pending={join.isPending}
+          pendingLabel={ta("invite.joining")}
+          onClick={() =>
+            join.mutate(code, {
+              onSuccess: (joined) => open(joined.id),
+              onError: (error) => {
+                if (!deadInvite(error)) notifyError(error);
+              },
+            })
+          }
+        >
+          {ta("invite.join")}
+        </Button>
+      )}
+    </div>
+  );
+}

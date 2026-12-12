@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 import { loadEmojiTitles, resetEmojiTitlesForTests } from "./emojiTitles.ts";
@@ -15,6 +15,26 @@ describe("message content", () => {
     expect(html("see https://example.com/x")).toContain(
       '<a href="https://example.com/x" target="_blank" rel="noopener noreferrer nofollow" class="lr-md-link">https://example.com/x</a>',
     );
+  });
+
+  it("opens links to this app's pages in place, and other sites in a tab", () => {
+    vi.stubGlobal("location", new URL("https://chat.example/d/friends"));
+    try {
+      const own = "https://chat.example/s/abc/c/def?m=ghi";
+      expect(html(`see ${own}`)).toContain(
+        `<a href="${own}" class="lr-md-link">${own}</a>`,
+      );
+      // Another instance, and what the app does not answer itself.
+      for (const other of [
+        "https://other.example/s/abc/c/def",
+        "https://chat.example/api/servers",
+      ])
+        expect(html(`see ${other}`)).toContain(
+          `<a href="${other}" target="_blank" rel="noopener noreferrer nofollow" class="lr-md-link">`,
+        );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("opens mail links in place, not in an empty tab", () => {

@@ -8,6 +8,7 @@ use std::time::Duration;
 use egui::Ui;
 use gelabber_client::{ApiError, Client};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::images::Images;
 use crate::route::Route;
@@ -191,17 +192,43 @@ pub struct Nav {
     /// replaced in place: maybe another account's.
     before_sign_in: usize,
     changed: bool,
+    /// The message a link asked for (`?m=`, GEL-310) and its conversation,
+    /// until the frame hands it to the chat.
+    jump: Option<(Uuid, Uuid)>,
 }
 
 impl Nav {
     pub fn new(href: &str) -> Self {
-        Self {
-            current: Location::parse(href),
+        let mut nav = Self {
+            current: Location::parse("/"),
             back: Vec::new(),
             forward: Vec::new(),
             before_sign_in: 0,
             changed: true,
+            jump: None,
+        };
+        nav.current = nav.arrive(href);
+        nav
+    }
+
+    /// `href`'s location. A message link's `?m=` is taken off and kept as
+    /// the request to open that message (`requestMessageJump`), so the
+    /// address, the way back and the "last place" stay the conversation's.
+    fn arrive(&mut self, href: &str) -> Location {
+        let mut next = Location::parse(href);
+        if let Some(message) = crate::route::message_in(href)
+            && let Some(conversation) = next.route.conversation()
+        {
+            next.query.retain(|(key, _)| key != "m");
+            self.jump = Some((conversation, message));
         }
+        next
+    }
+
+    /// The message a link asked for since the last call, with its
+    /// conversation.
+    pub fn take_jump(&mut self) -> Option<(Uuid, Uuid)> {
+        self.jump.take()
     }
 
     pub fn location(&self) -> &Location {
@@ -214,7 +241,7 @@ impl Nav {
 
     /// Goes to `href` (`/s/…`, `/login?redirect=…`), keeping a way back.
     pub fn navigate(&mut self, href: &str) {
-        let next = Location::parse(href);
+        let next = self.arrive(href);
         if next != self.current {
             self.back.push(std::mem::replace(&mut self.current, next));
             self.forward.clear();
@@ -228,7 +255,7 @@ impl Nav {
 
     /// Goes to `href` in place of the current entry (`replace: true`).
     pub fn replace(&mut self, href: &str) {
-        let next = Location::parse(href);
+        let next = self.arrive(href);
         if next != self.current {
             if !is_workspace(&self.current.route) {
                 self.before_sign_in = self.back.len();
@@ -790,7 +817,9 @@ impl GelabberApp {
         if !is_workspace(app.nav.route()) {
             content_anchor(ui, screen.min);
         }
+        hand_over_jump(&ctx, app.nav);
         screens::show(ui, &mut app, &mut self.screen);
+        hand_over_jump(&ctx, &mut self.nav);
         skip.paint(ui);
         if signed_in {
             let (status, refused) = self
@@ -841,6 +870,16 @@ impl GelabberApp {
             Some(crate::toasts::Acted::LeaveCall) => self.call.leave(),
             None => {}
         }
+    }
+}
+
+/// A message link's message (GEL-310), from where the app arrived or from
+/// a link clicked in this pass: the conversation's pane opens it when it
+/// shows, also one that already does.
+fn hand_over_jump(ctx: &egui::Context, nav: &mut Nav) {
+    if let Some((conversation, message)) = nav.take_jump() {
+        screens::chat::open_at(ctx, conversation, message);
+        ctx.request_repaint();
     }
 }
 
@@ -1163,6 +1202,32 @@ mod tests {
 
     const PLACE: &str = "00000000-0000-0000-0000-0000000000a1";
     const ROOM: &str = "00000000-0000-0000-0000-0000000000b1";
+
+    /// A message link opens its conversation and asks for the message
+    /// once; the address and the way back keep the conversation alone.
+    #[test]
+    fn a_message_link_asks_for_its_message_once() {
+        let message = "00000000-0000-0000-0000-0000000000e1";
+        let channel = format!("/s/{PLACE}/c/{ROOM}");
+        let mut nav = Nav::new("/d");
+        nav.navigate(&format!("{channel}?m={message}"));
+        assert_eq!(nav.location().href(), channel);
+        let room = Uuid::parse_str(ROOM).expect("id");
+        let id = Uuid::parse_str(message).expect("id");
+        assert_eq!(nav.take_jump(), Some((room, id)));
+        assert_eq!(nav.take_jump(), None);
+        // Again from the same conversation: no second entry to go back to.
+        nav.navigate(&format!("{channel}?m={message}"));
+        assert_eq!(nav.take_jump(), Some((room, id)));
+        assert!(nav.back());
+        assert_eq!(nav.location().href(), "/d");
+        // On arrival and in place too; elsewhere `m` is no message.
+        let mut nav = Nav::new(&format!("/d/{ROOM}?m={message}"));
+        assert_eq!(nav.take_jump(), Some((room, id)));
+        nav.replace(&format!("/s/{PLACE}?m={message}"));
+        assert_eq!(nav.take_jump(), None);
+        assert_eq!(nav.location().query("m"), Some(message));
+    }
 
     #[test]
     fn settings_return_to_the_place_they_were_opened_from() {

@@ -5,6 +5,7 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import {
   CopyIcon,
+  LinkIcon,
   PencilIcon,
   PlusIcon,
   ReplyIcon,
@@ -23,6 +24,8 @@ export type MessageActions = {
   reply?: () => void;
   edit?: () => void;
   copy?: () => void;
+  /** The message's address, to send someone. */
+  copyLink?: () => void;
   /** `skipConfirm` with Shift held, as on desktop. */
   remove?: (skipConfirm: boolean) => void;
 };
@@ -51,9 +54,10 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 }
 
 /**
- * The entries: a row of quick reactions, then reply, edit, copy, and
- * delete last. `mine` marks the reactions the viewer already gave; picking
- * one of those takes it back. Every entry closes the menu through `onDone`.
+ * The entries: a row of quick reactions, then reply, edit, copy the text
+ * and the link, and delete last. `mine` marks the reactions the viewer
+ * already gave; picking one of those takes it back. Every entry closes the
+ * menu through `onDone`.
  */
 export function MessageActionItems({
   actions,
@@ -126,6 +130,7 @@ export function MessageActionItems({
       {row(t("row.reply"), <ReplyIcon size={18} />, actions.reply)}
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
+      {row(t("link.copy"), <LinkIcon size={18} />, actions.copyLink)}
       {actions.remove ? (
         <>
           <hr className="lr-message-menu-divider" />

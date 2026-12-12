@@ -174,6 +174,8 @@ pub struct RowCx<'a> {
     pub shift: bool,
     /// The row's inline padding: [`PAD_X`], or [`PAD_X_COLUMN`].
     pub pad_x: f32,
+    /// The cards of the invite links of this instance in the text.
+    pub invites: Vec<super::invite_card::Card>,
 }
 
 impl RowCx<'_> {
@@ -216,6 +218,8 @@ pub enum RowAction {
     Delete(Uuid, bool),
     /// The emoji picker for the edit of this message.
     EditEmoji(Uuid),
+    /// An invite card's button.
+    Invite(super::invite_card::InviteAction),
 }
 
 struct Head {
@@ -247,6 +251,7 @@ pub struct RowLayout {
     gif: Option<(f32, Vec2)>,
     media: Option<(f32, Media)>,
     previews: Option<(f32, Previews)>,
+    invites: Option<f32>,
     reactions: Option<(f32, Chips)>,
     status_line: Option<(f32, Block)>,
     failure: Option<(f32, Failure)>,
@@ -325,6 +330,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         gif: None,
         media: None,
         previews: None,
+        invites: None,
         reactions: None,
         status_line: None,
         failure: None,
@@ -507,6 +513,10 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
     if let Some(previews) = attachments::layout_previews(ui, &msg.previews, column) {
         let top = stack.add(6.0, previews.height, 0.0);
         out.previews = Some((top, previews));
+    }
+    if !cx.invites.is_empty() {
+        let top = stack.add(6.0, super::invite_card::height(&cx.invites), 0.0);
+        out.invites = Some(top);
     }
     if !cx.pending() && !cx.reactions.is_empty() {
         let chips = reactions::layout(ui, &cx.reactions, column);
@@ -1055,6 +1065,12 @@ pub fn paint(
     {
         actions.push(RowAction::Media(a));
     }
+    if let Some(y) = layout.invites
+        && let Some(a) =
+            super::invite_card::paint(ui, cx.images, &cx.invites, pos2(x, top + y), column, id)
+    {
+        actions.push(RowAction::Invite(a));
+    }
     if let Some((y, chips)) = &layout.reactions {
         let name_of = |u: Uuid| cx.name_of(u);
         if let Some((emoji, add)) = reactions::paint(
@@ -1505,6 +1521,7 @@ mod tests {
             quick: &quick,
             shift: false,
             pad_x: PAD_X,
+            invites: Vec::new(),
         };
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
@@ -1580,6 +1597,7 @@ mod tests {
                 quick: &self.quick,
                 shift: false,
                 pad_x: PAD_X,
+                invites: Vec::new(),
             }
         }
     }
@@ -1793,6 +1811,7 @@ mod tests {
                     quick: &[],
                     shift: false,
                     pad_x: PAD_X,
+                    invites: Vec::new(),
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -1880,6 +1899,7 @@ mod tests {
                         quick: &[],
                         shift: false,
                         pad_x: PAD_X,
+                        invites: Vec::new(),
                         highlight: 0.0,
                         gif_url: None,
                         uploads: None,
@@ -2083,6 +2103,7 @@ mod tests {
                     quick: &[],
                     shift: false,
                     pad_x: PAD_X,
+                    invites: Vec::new(),
                     highlight: 0.0,
                     gif_url: None,
                     uploads: None,
@@ -2385,6 +2406,7 @@ mod tests {
                         quick,
                         shift: false,
                         pad_x: PAD_X,
+                        invites: Vec::new(),
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));

@@ -6,7 +6,9 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
+import { useGonePlace } from "../components/gonePlace.ts";
 import { MessagePane } from "../components/MessagePane.tsx";
+import { NoAccess } from "../components/NoAccess.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
@@ -25,6 +27,7 @@ import { ClosedBar } from "../blocks/ClosedBar.tsx";
 import { RequestBar } from "../friends/RequestsPage.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
+import { conversationPath } from "../messages/appLinks.ts";
 
 export function DmChannelPage() {
   const t = useT(dmsCatalog);
@@ -35,18 +38,24 @@ export function DmChannelPage() {
   const { data: dm, error, isFetching, refetch } = useDm(channelId);
   // The list already knows the peer: the conversation opens before its own
   // detail arrives.
-  const { data: dms } = useDms();
+  const { data: dms, isError: listFailed } = useDms();
   const shown = dm ?? dms?.find((row) => row.id === channelId);
   const remember = useLastDm((s) => s.remember);
   const forgetLast = useLastDm((s) => s.forget);
-  const gone = isGoneError(error);
+  const goneError = isGoneError(error);
+  const gone = useGonePlace(
+    channelId,
+    goneError,
+    shown !== undefined,
+    dms !== undefined || listFailed,
+  );
 
   useEffect(() => {
     if (dm && userId) remember(userId, dm.id);
   }, [dm, remember, userId]);
 
   useEffect(() => {
-    if (!gone) return;
+    if (gone !== "lost") return;
     // Same as a vanished server: drop the list row + last-DM, leave, then
     // drop the detail so this still-mounted query does not refetch.
     if (!userId) return;
@@ -59,7 +68,9 @@ export function DmChannelPage() {
     );
   }, [gone, client, channelId, forgetLast, navigate, userId]);
 
-  if (gone) return null;
+  // A link to a conversation the viewer is not part of.
+  if (gone === "noAccess") return <NoAccess />;
+  if (goneError) return null;
   // A failed background refetch keeps the conversation that is shown.
   if (error && !shown) {
     return (
@@ -123,6 +134,7 @@ function DmChat({ dm }: { dm: DirectMessage }) {
               }
               channelId={dm.id}
               channelName={dm.peer.name}
+              path={conversationPath({ dmId: dm.id })}
               canSend={!dm.request?.incoming && !dm.blocked}
               canSendFiles={!dm.request}
               composer={

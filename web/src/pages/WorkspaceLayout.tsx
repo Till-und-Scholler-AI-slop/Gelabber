@@ -19,7 +19,9 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { ChannelSidebar } from "../components/ChannelSidebar.tsx";
 import { DmSidebar } from "../components/DmSidebar.tsx";
+import { useGonePlace } from "../components/gonePlace.ts";
 import { MenuIcon } from "../components/Icons.tsx";
+import { NoAccess } from "../components/NoAccess.tsx";
 import { preloadPartsWhenIdle } from "../components/lazyPart.tsx";
 import { QuickSwitcher, ShortcutSheet } from "../components/QuickSwitcher.tsx";
 import { RequireUser } from "../components/RequireUser.tsx";
@@ -302,11 +304,17 @@ function SelectedServer({
   const navigate = useNavigate();
   const userId = useUserId();
   const { data: server, error, isFetching, refetch } = useServer(serverId);
-  const { data: servers } = useServers();
+  const { data: servers, isError: listFailed } = useServers();
   const listed = servers?.find((row) => row.id === serverId);
-  const gone =
+  const goneError =
     error instanceof ApiError &&
     (error.code === "not_found" || error.code === "forbidden");
+  const gone = useGonePlace(
+    serverId,
+    goneError,
+    server !== undefined || listed !== undefined,
+    servers !== undefined || listFailed,
+  );
   // Blocked by an operator: the list says so, or a read just met it.
   const blockedRead =
     error instanceof ApiError && error.code === "server_blocked";
@@ -318,7 +326,7 @@ function SelectedServer({
   }, [lifted, refetch]);
 
   useEffect(() => {
-    if (!gone || !userId) return;
+    if (gone !== "lost" || !userId) return;
     notify(translate(shell, "serverGone"));
     forgetServer(client, userId, serverId, { keepDetail: true });
     void navigate({ to: "/", replace: true }).then(() =>
@@ -326,7 +334,21 @@ function SelectedServer({
     );
   }, [gone, client, navigate, serverId, userId]);
 
-  if (gone) return null;
+  // A link to a server the viewer is not in: no rail entry, no name.
+  if (gone === "noAccess")
+    return (
+      <WorkspaceFrame
+        place="Gelabber"
+        sidebar={
+          <aside className="channel-sidebar" aria-label={t("sidebar.label")}>
+            <div className="sidebar-brand">Gelabber{/* i18n-ok */}</div>
+            <UserPanel />
+          </aside>
+        }
+        main={<NoAccess />}
+      />
+    );
+  if (goneError) return null;
   if (blocked)
     return (
       <WorkspaceFrame

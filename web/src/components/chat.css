@@ -696,6 +696,58 @@ span.lr-md-codeblock {
     -webkit-line-clamp: 2;
   }
 }
+/* Invites to this instance in a message (components/InviteCard.tsx). */
+.lr-invite-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.lr-invite-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 432px;
+  min-height: 60px;
+  padding: 10px 12px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-small);
+  background: var(--lr-panel);
+}
+.lr-invite-card.is-quiet {
+  min-height: 0;
+  font-size: 13px;
+  color: var(--lr-muted);
+}
+.lr-invite-card-tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: var(--lr-radius-lg);
+  background: var(--lr-tile, var(--lr-surface));
+  color: var(--lr-text);
+  font: 600 15px / 1 var(--lr-font);
+}
+.lr-invite-card-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+.lr-invite-card-text strong {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-invite-card-text span {
+  font-size: 12px;
+  color: var(--lr-muted);
+}
 .lr-preview-video {
   position: relative;
   display: block;

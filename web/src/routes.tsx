@@ -55,6 +55,8 @@ import { DiscoverPage } from "./pages/DiscoverPage.tsx";
 import { ensureDirectoryStatus } from "./discover/queries.ts";
 import { ensureFeedbackStatus } from "./feedback/queries.ts";
 import { validateDiscoverSearch } from "./discover/search.ts";
+import { validateConversationSearch } from "./messages/appLinks.ts";
+import { requestMessageJump } from "./messages/messageJump.ts";
 import { queryClient } from "./queryClient.ts";
 import { placeFromPath, useLastPlace } from "./servers/lastPlace.ts";
 import { translate } from "./i18n/catalog.ts";
@@ -289,9 +291,24 @@ const serverRoute = createRoute({
   component: ServerPage,
 });
 
+// `?m=` opens a conversation at a message (GEL-310). It is taken on arrival:
+// the pane is asked to show the message, and the address drops it, so a
+// reload, the last place and the feedback page see the conversation alone.
 const channelRoute = createRoute({
   getParentRoute: () => workspaceLayout,
   path: "/s/$serverId/c/$channelId",
+  validateSearch: validateConversationSearch,
+  beforeLoad: ({ params, search, location }) => {
+    if (!search.m) return;
+    requestMessageJump({ channelId: params.channelId, messageId: search.m });
+    throw redirect({
+      to: "/s/$serverId/c/$channelId",
+      params,
+      search: {},
+      hash: location.hash,
+      replace: true,
+    });
+  },
   component: ChannelPage,
 });
 
@@ -351,6 +368,18 @@ const dmIndexRoute = createRoute({
 const dmRoute = createRoute({
   getParentRoute: () => workspaceLayout,
   path: "/d/$channelId",
+  validateSearch: validateConversationSearch,
+  beforeLoad: ({ params, search, location }) => {
+    if (!search.m) return;
+    requestMessageJump({ channelId: params.channelId, messageId: search.m });
+    throw redirect({
+      to: "/d/$channelId",
+      params,
+      search: {},
+      hash: location.hash,
+      replace: true,
+    });
+  },
   component: DmChannelPage,
 });
 

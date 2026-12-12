@@ -15,7 +15,11 @@ import {
 import { blockedRuns, type BlockedRuns } from "../blocks/runs.ts";
 import { MessageSearch } from "../messages/MessageSearch.tsx";
 import { MessageContextView } from "../messages/MessageContext.tsx";
-import { clearMessageJump, peekMessageJump } from "../messages/messageJump.ts";
+import {
+  clearMessageJump,
+  peekMessageJump,
+  useMessageJump,
+} from "../messages/messageJump.ts";
 import {
   readBoundary,
   useMarkManyRead,
@@ -76,6 +80,7 @@ import { MessageRow } from "./MessageRow.tsx";
 import { clearEditDrafts, editLast, saveEdit } from "./editDrafts.ts";
 import {
   AttemptActionsContext,
+  ConversationPath,
   JumpTo,
   type AttemptActions,
   type ComposerHandle,
@@ -99,6 +104,7 @@ export function MessagePane({
   actions,
   channelId,
   channelName,
+  path,
   canSend,
   canSendFiles = false,
   canModerate = false,
@@ -122,6 +128,8 @@ export function MessagePane({
   actions?: ReactNode;
   channelId: string;
   channelName: string;
+  /** The conversation's address (`appLinks.conversationPath`). */
+  path: string;
   canSend: boolean;
   canSendFiles?: boolean;
   canModerate?: boolean;
@@ -199,8 +207,8 @@ export function MessagePane({
     id: string;
     n: number;
   } | null>(null);
-  // A message asked for from outside (the overview's "Geteilt") opens in
-  // its context, as a search hit does.
+  // A message asked for from outside (the overview's "Geteilt", a link)
+  // opens in its context, as a search hit does.
   const [contextTarget, setContextTarget] = useState<{
     scope: string;
     id: string;
@@ -343,6 +351,15 @@ export function MessagePane({
     },
     [items, searchScope, setSearchText],
   );
+  // Asked for while the pane is open too: a link to a message of this
+  // conversation.
+  const takeJump = useEffectEvent(() => {
+    const id = peekMessageJump(channelId);
+    if (!id) return;
+    clearMessageJump(channelId);
+    jumpTo(id);
+  });
+  useEffect(() => useMessageJump.subscribe(() => takeJump()), []);
   // ↑ in the empty composer.
   const editLastOwn = () => {
     const id = canSend ? editLast(channelId, items, user?.id, members) : null;
@@ -483,176 +500,178 @@ export function MessagePane({
           </p>
         ) : null}
         <OpenImage.Provider value={openImage}>
-          <JumpTo.Provider value={jumpTo}>
-            <AttemptActionsContext.Provider value={attemptActions}>
-              <div
-                ref={panesRef}
-                className="relative flex min-h-0 flex-1 flex-col"
-              >
-                {unreadCount !== null && openedAtUnread && !overlay ? (
-                  <section
-                    className="lr-unread-bar"
-                    aria-label={t("unread.messages")}
-                  >
-                    <p>
-                      <strong>
-                        {t("pane.newMessages", {
-                          count: unreadCount,
-                          // The server counts up to 100.
-                          n: unreadCount > 99 ? "99+" : String(unreadCount),
-                        })}
-                      </strong>
-                      {firstUnread
-                        ? ` ${t("pane.unreadSince", { when: formatWhen(firstUnread.created_at) })}`
-                        : null}
-                    </p>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setUnreadJump((value) => value + 1)}
-                    >
-                      {t("pane.jump")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-keyshortcuts="Escape"
-                      onClick={() => {
-                        markReadNow();
-                        // The bar goes with the unread messages: stay in the
-                        // list rather than on <body>.
-                        focusList();
-                      }}
-                    >
-                      {t("pane.markRead")}
-                      <kbd aria-hidden="true">Esc{/* i18n-ok */}</kbd>
-                    </Button>
-                  </section>
-                ) : null}
+          <ConversationPath.Provider value={path}>
+            <JumpTo.Provider value={jumpTo}>
+              <AttemptActionsContext.Provider value={attemptActions}>
                 <div
-                  className={`flex min-h-0 flex-1 flex-col ${overlay ? "invisible" : ""}`}
-                  inert={overlay}
-                  aria-hidden={overlay || undefined}
+                  ref={panesRef}
+                  className="relative flex min-h-0 flex-1 flex-col"
                 >
-                  <MessageList
-                    key={searchScope}
-                    active={!overlay}
-                    focusRequest={focusRequest}
-                    channelId={channelId}
-                    items={items}
-                    onAtLatest={setAtLatest}
-                    latestRequest={latestRequest}
-                    meId={user?.id}
-                    newAfter={newAfter}
-                    unreadJump={unreadJump}
-                    onOpened={setOpenedAtUnread}
-                    attempts={attemptsById}
-                    fold={!peer}
-                    historyStart={
-                      <HistoryStart
-                        mention={mention}
-                        voice={voice}
-                        channelName={channelName}
-                        peer={peer}
-                      />
-                    }
-                    canModerate={canModerate}
-                    canSend={canSend}
-                    hasOlder={Boolean(hasNextPage)}
-                    loadingOlder={isFetchingNextPage}
-                    reading={reading}
-                    onLoadOlder={onLoadOlder}
-                    ready={!query.isPending}
-                    loadError={
-                      query.error
-                        ? query.isFetchNextPageError
-                          ? "paging"
-                          : "history"
-                        : null
-                    }
-                    onRetry={() => {
-                      if (query.isFetchNextPageError) void fetchNextPage();
-                      else void query.refetch();
-                    }}
-                  />
-                </div>
-                {searching ? (
-                  <div className="lr-search-pane absolute inset-0 flex min-h-0 flex-col">
-                    <MessageSearch
-                      key={searchScope}
-                      channelId={channelId}
-                      q={searchQuery}
-                      onClose={closeSearch}
-                      renderMessage={(message) => (
-                        <MessageRow
-                          message={message}
-                          continued={false}
-                          canSend={canSend}
-                          mine={message.author.id === user?.id}
-                          canDelete={
-                            message.author.id === user?.id || canModerate
-                          }
-                          onEdit={saveEdit(contextEdit, message.id)}
-                          onDelete={async (skipConfirm) => {
-                            if (
-                              skipConfirm ||
-                              (await confirmDelete(message, user?.id))
-                            )
-                              contextRemove.mutate(message.id);
-                          }}
-                        />
-                      )}
-                    />
-                  </div>
-                ) : null}
-                {showingContext && !searching ? (
-                  <div className="lr-search-overlay absolute inset-0 flex min-h-0 flex-col">
-                    <MessageContextView
-                      key={contextTarget.id}
-                      channelId={channelId}
-                      messageId={contextTarget.id}
-                      closeLabel={t("pane.backToChat")}
-                      onClose={() => setContextTarget(null)}
-                      renderMessage={(message) => (
-                        <MessageRow
-                          message={message}
-                          continued={false}
-                          canSend={canSend}
-                          mine={message.author.id === user?.id}
-                          canDelete={
-                            message.author.id === user?.id || canModerate
-                          }
-                          onEdit={saveEdit(contextEdit, message.id)}
-                          onDelete={async (skipConfirm) => {
-                            if (
-                              skipConfirm ||
-                              (await confirmDelete(message, user?.id))
-                            )
-                              contextRemove.mutate(message.id);
-                          }}
-                        />
-                      )}
-                    />
-                  </div>
-                ) : null}
-                {!overlay && !atLatest && items.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={toLatest}
-                    className={`lr-jump-latest${arrived > 0 ? " has-news" : ""}`}
+                  {unreadCount !== null && openedAtUnread && !overlay ? (
+                    <section
+                      className="lr-unread-bar"
+                      aria-label={t("unread.messages")}
+                    >
+                      <p>
+                        <strong>
+                          {t("pane.newMessages", {
+                            count: unreadCount,
+                            // The server counts up to 100.
+                            n: unreadCount > 99 ? "99+" : String(unreadCount),
+                          })}
+                        </strong>
+                        {firstUnread
+                          ? ` ${t("pane.unreadSince", { when: formatWhen(firstUnread.created_at) })}`
+                          : null}
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setUnreadJump((value) => value + 1)}
+                      >
+                        {t("pane.jump")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-keyshortcuts="Escape"
+                        onClick={() => {
+                          markReadNow();
+                          // The bar goes with the unread messages: stay in the
+                          // list rather than on <body>.
+                          focusList();
+                        }}
+                      >
+                        {t("pane.markRead")}
+                        <kbd aria-hidden="true">Esc{/* i18n-ok */}</kbd>
+                      </Button>
+                    </section>
+                  ) : null}
+                  <div
+                    className={`flex min-h-0 flex-1 flex-col ${overlay ? "invisible" : ""}`}
+                    inert={overlay}
+                    aria-hidden={overlay || undefined}
                   >
-                    <ArrowDownIcon size={15} />
-                    {arrived === 0
-                      ? t("pane.toLatest")
-                      : t("pane.newMessages", {
-                          count: arrived,
-                          n: String(arrived),
-                        })}
-                  </button>
-                ) : null}
-              </div>
-            </AttemptActionsContext.Provider>
-          </JumpTo.Provider>
+                    <MessageList
+                      key={searchScope}
+                      active={!overlay}
+                      focusRequest={focusRequest}
+                      channelId={channelId}
+                      items={items}
+                      onAtLatest={setAtLatest}
+                      latestRequest={latestRequest}
+                      meId={user?.id}
+                      newAfter={newAfter}
+                      unreadJump={unreadJump}
+                      onOpened={setOpenedAtUnread}
+                      attempts={attemptsById}
+                      fold={!peer}
+                      historyStart={
+                        <HistoryStart
+                          mention={mention}
+                          voice={voice}
+                          channelName={channelName}
+                          peer={peer}
+                        />
+                      }
+                      canModerate={canModerate}
+                      canSend={canSend}
+                      hasOlder={Boolean(hasNextPage)}
+                      loadingOlder={isFetchingNextPage}
+                      reading={reading}
+                      onLoadOlder={onLoadOlder}
+                      ready={!query.isPending}
+                      loadError={
+                        query.error
+                          ? query.isFetchNextPageError
+                            ? "paging"
+                            : "history"
+                          : null
+                      }
+                      onRetry={() => {
+                        if (query.isFetchNextPageError) void fetchNextPage();
+                        else void query.refetch();
+                      }}
+                    />
+                  </div>
+                  {searching ? (
+                    <div className="lr-search-pane absolute inset-0 flex min-h-0 flex-col">
+                      <MessageSearch
+                        key={searchScope}
+                        channelId={channelId}
+                        q={searchQuery}
+                        onClose={closeSearch}
+                        renderMessage={(message) => (
+                          <MessageRow
+                            message={message}
+                            continued={false}
+                            canSend={canSend}
+                            mine={message.author.id === user?.id}
+                            canDelete={
+                              message.author.id === user?.id || canModerate
+                            }
+                            onEdit={saveEdit(contextEdit, message.id)}
+                            onDelete={async (skipConfirm) => {
+                              if (
+                                skipConfirm ||
+                                (await confirmDelete(message, user?.id))
+                              )
+                                contextRemove.mutate(message.id);
+                            }}
+                          />
+                        )}
+                      />
+                    </div>
+                  ) : null}
+                  {showingContext && !searching ? (
+                    <div className="lr-search-overlay absolute inset-0 flex min-h-0 flex-col">
+                      <MessageContextView
+                        key={contextTarget.id}
+                        channelId={channelId}
+                        messageId={contextTarget.id}
+                        closeLabel={t("pane.backToChat")}
+                        onClose={() => setContextTarget(null)}
+                        renderMessage={(message) => (
+                          <MessageRow
+                            message={message}
+                            continued={false}
+                            canSend={canSend}
+                            mine={message.author.id === user?.id}
+                            canDelete={
+                              message.author.id === user?.id || canModerate
+                            }
+                            onEdit={saveEdit(contextEdit, message.id)}
+                            onDelete={async (skipConfirm) => {
+                              if (
+                                skipConfirm ||
+                                (await confirmDelete(message, user?.id))
+                              )
+                                contextRemove.mutate(message.id);
+                            }}
+                          />
+                        )}
+                      />
+                    </div>
+                  ) : null}
+                  {!overlay && !atLatest && items.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={toLatest}
+                      className={`lr-jump-latest${arrived > 0 ? " has-news" : ""}`}
+                    >
+                      <ArrowDownIcon size={15} />
+                      {arrived === 0
+                        ? t("pane.toLatest")
+                        : t("pane.newMessages", {
+                            count: arrived,
+                            n: String(arrived),
+                          })}
+                    </button>
+                  ) : null}
+                </div>
+              </AttemptActionsContext.Provider>
+            </JumpTo.Provider>
+          </ConversationPath.Provider>
         </OpenImage.Provider>
         {lightbox?.scope === searchScope ? (
           <ImageLightbox

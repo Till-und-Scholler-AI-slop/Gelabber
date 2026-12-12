@@ -90,7 +90,7 @@ pub fn stage_min(app: &AppCtx, server: Uuid, channel: Uuid) -> f32 {
 /// the result for the header's button and the toasts. `fold` is the
 /// page's width without the member list where folding the list lets the
 /// chat open beside the stage. A chat that was asked for (a toast, a
-/// notification) opens.
+/// notification, a message link) opens.
 pub fn plan(
     ctx: &egui::Context,
     app: &AppCtx,
@@ -104,7 +104,10 @@ pub fn plan(
     let stage = stage_min(app, server, channel);
     let chat_layout = layout::chat_layout(page_width, chosen, stage);
     let opening = fold.map_or(chat_layout, |w| layout::chat_layout(w, chosen, stage));
-    let asked = ctx.data(|d| d.get_temp::<Uuid>(ask_id())) == Some(channel);
+    // So does the chat a message link points into (GEL-310), as the web's
+    // `VoiceChatFrame wanted`.
+    let asked = ctx.data(|d| d.get_temp::<Uuid>(ask_id())) == Some(channel)
+        || crate::screens::chat::jump_pending(ctx, channel);
     if asked {
         ctx.data_mut(|d| d.remove::<Uuid>(ask_id()));
         layout::reset_members_over_chat(ctx);

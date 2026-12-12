@@ -172,6 +172,9 @@ pub struct ListInput<'a> {
     pub now: DateTime<Utc>,
     pub images: &'a Images,
     pub http: &'a gelabber_client::Http,
+    /// For the invite cards' requests.
+    pub client: &'a gelabber_client::Client,
+    pub invites: &'a super::invite_card::Invites,
     /// Fold runs of messages by people the user blocks (server channels,
     /// #565).
     pub fold: bool,
@@ -467,6 +470,12 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         quick: input.quick,
         shift: input.shift,
         pad_x: input.pad_x,
+        // Not for a message still on its way.
+        invites: if item.send.is_none() {
+            input.invites.cards(input.client, &m.content)
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -487,6 +496,7 @@ fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
     }
     cx.msg.attachments.len().hash(&mut h);
     cx.msg.previews.len().hash(&mut h);
+    cx.invites.len().hash(&mut h);
     format!("{:?}", cx.send).hash(&mut h);
     // The editor wraps: its height follows the whole draft.
     cx.edit.hash(&mut h);

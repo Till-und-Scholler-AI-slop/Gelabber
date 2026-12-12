@@ -73,7 +73,13 @@ import {
   toWire,
 } from "../messages/mentions.ts";
 import { plainText } from "../messages/markdown.ts";
-import { AttemptActionsContext, JumpTo } from "./messagePaneContext.ts";
+import {
+  AttemptActionsContext,
+  ConversationPath,
+  JumpTo,
+} from "./messagePaneContext.ts";
+import { copyLink } from "./copyLink.ts";
+import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -329,6 +335,7 @@ function MessageRowContent({
     null,
   );
 
+  const conversation = useContext(ConversationPath);
   const copy = async () => {
     if (await copyText(fromWire(message.content, members)))
       notify(translate(chat, "row.copied"));
@@ -345,6 +352,9 @@ function MessageRowContent({
             : undefined,
           edit: showEdit ? startEdit : undefined,
           copy: message.content ? () => void copy() : undefined,
+          copyLink: conversation
+            ? () => void copyLink(conversation, message.id)
+            : undefined,
           remove: showDelete ? onDelete : undefined,
         };
   const hasMenu =
@@ -354,6 +364,7 @@ function MessageRowContent({
       canReply ||
       showEdit ||
       showDelete ||
+      conversation !== null ||
       Boolean(message.content));
   const myReactions = message.reactions
     .filter((entry) => entry.user_ids.includes(reaction.userId))
@@ -568,6 +579,7 @@ function MessageRowContent({
             previews={message.previews}
             canRemove={canDelete && !pending}
           />
+          {pending ? null : <InviteCards content={message.content} />}
           <ReactionBar
             message={message}
             canSend={canSend}
@@ -713,6 +725,9 @@ function MessageRowContent({
             previews={message.previews}
             canRemove={canDelete && !pending}
           />
+        ) : null}
+        {!editing && !pending ? (
+          <InviteCards content={message.content} />
         ) : null}
         {!editing && (
           <ReactionBar

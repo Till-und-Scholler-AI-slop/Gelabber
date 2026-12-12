@@ -43,7 +43,10 @@ import {
 } from "../messages/pending.ts";
 import { resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
-import { AttemptActionsContext } from "./messagePaneContext.ts";
+import {
+  AttemptActionsContext,
+  ConversationPath,
+} from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
 
 const message: Message = {
@@ -213,6 +216,50 @@ describe("message menu", () => {
       "Treffen wir uns um acht?",
     );
     expect(useReplyTargets.getState().byChannel.c1).toBeUndefined();
+  });
+
+  it("copies a link to the message from „Link kopieren“, also where nothing else is offered", async () => {
+    // Someone else's message without text, for a reader who cannot write.
+    const screen = await render(
+      <ConversationPath.Provider value="/s/s1/c/c1">
+        {rowElement(
+          {
+            ...message,
+            author: { id: "u2", name: "Bea", avatar_url: null },
+            content: "",
+            attachments: [
+              {
+                id: "a1",
+                filename: "plan.pdf",
+                content_type: "application/pdf",
+                size: 1000,
+              },
+            ],
+          },
+          () => {},
+          { mine: false, canSend: false, canDelete: false },
+        )}
+      </ConversationPath.Provider>,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    const menu = page.getByRole("menu", { name: "Nachricht von Bea" });
+    await userEvent.click(
+      menu.getByRole("menuitem", { name: "Link kopieren" }),
+    );
+    expect(clipboard.copyText).toHaveBeenCalledExactlyOnceWith(
+      `${location.origin}/s/s1/c/c1?m=m1`,
+    );
+  });
+
+  it("offers no link outside a conversation's pane", async () => {
+    const { more, menu } = await renderRow();
+    await userEvent.click(more);
+    await expect.element(menu).toBeVisible();
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Link kopieren" }))
+      .not.toBeInTheDocument();
   });
 
   it("deletes with the confirmation left on without Shift", async () => {
