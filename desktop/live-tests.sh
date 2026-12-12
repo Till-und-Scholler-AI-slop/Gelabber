@@ -2,7 +2,7 @@
 # The desktop tests against a seeded stack (web/scripts/parity/seed.mjs,
 # desktop/README.md "Tests"): the client's, the session keeper's, and a call
 # with Chromium people (web/scripts/parity/call.mjs). GELABBER_TEST_SERVER
-# names the stack's web origin. e2e-extended.yml runs this after merges.
+# names the stack's web origin. Pushes run the client only. Full runs include media.
 set -uo pipefail
 : "${GELABBER_TEST_SERVER:?the web origin of the seeded stack, e.g. http://127.0.0.1:5180}"
 manifest="$(dirname "$0")/Cargo.toml"
@@ -29,6 +29,9 @@ live() {
 
 # One at a time: they share the seeded people.
 live whole -p gelabber-client --test live -- --ignored --test-threads=1
+if [ "${1:-}" = --client-only ]; then
+  exit "$status"
+fi
 live part -p gelabber-ui --features media --lib platform::session::tests::signed_in_after_a_restart -- --ignored --exact
 live part -p gelabber-ui --features media --lib screens::voice::tests::live -- --ignored --test-threads=1
 live whole -p gelabber-call --features media --test live -- --ignored --nocapture
