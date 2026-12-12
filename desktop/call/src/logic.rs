@@ -1147,8 +1147,24 @@ pub fn stream_volume(volume: f64, muted: bool, deafened: bool) -> f64 {
 
 // ------------------------------------------------------------ recovery
 
-/// Seat rebuild attempts before giving up (`MediaRetry`).
+/// Seat rebuild attempts before giving up on a seat that never connected in
+/// this join (`MediaRetry`): a blocked path, not a lost connection.
 pub const SEAT_RETRIES: u32 = 7;
+/// How long a lost seat that had connected in this join is rebuilt,
+/// counted from the first failure of the current run (GEL-290).
+pub const SEAT_RECONNECT_WINDOW: Duration = Duration::from_secs(180);
+
+/// Whether rebuild `attempt` (0-based, of the current run of failures)
+/// still runs: until [`SEAT_RECONNECT_WINDOW`] has passed since the run's
+/// first failure (`failing_for`) when a transport connected in this join
+/// (`connected`), else [`SEAT_RETRIES`] times.
+pub fn seat_retry(attempt: u32, connected: bool, failing_for: Duration) -> bool {
+    if connected {
+        failing_for < SEAT_RECONNECT_WINDOW
+    } else {
+        attempt < SEAT_RETRIES
+    }
+}
 
 /// Wait before rebuild `attempt` (0-based): 250 ms doubling up to 4 s,
 /// times `jitter` in 0.8..1.2.
@@ -2408,6 +2424,26 @@ mod tests {
             .collect();
         assert_eq!(waits, vec![250, 500, 1000, 2000, 4000, 4000, 4000]);
         assert_eq!(seat_backoff(0, 0.5).as_millis(), 200);
+    }
+
+    /// A seat that never connected in this join has a blocked path: seven
+    /// rebuilds, however quick.
+    #[test]
+    fn a_seat_that_never_connected_is_rebuilt_seven_times() {
+        let quick = Duration::from_secs(1);
+        assert!(seat_retry(0, false, quick));
+        assert!(seat_retry(SEAT_RETRIES - 1, false, quick));
+        assert!(!seat_retry(SEAT_RETRIES, false, quick));
+    }
+
+    /// GEL-290: a seat that had connected is rebuilt for three minutes from
+    /// the first failure of the run, however many attempts that takes.
+    #[test]
+    fn a_lost_seat_that_had_connected_is_rebuilt_for_three_minutes() {
+        assert!(seat_retry(SEAT_RETRIES, true, Duration::from_secs(20)));
+        assert!(seat_retry(50, true, Duration::from_secs(179)));
+        assert!(!seat_retry(50, true, Duration::from_secs(180)));
+        assert!(!seat_retry(0, true, Duration::from_secs(181)));
     }
 
     #[test]
