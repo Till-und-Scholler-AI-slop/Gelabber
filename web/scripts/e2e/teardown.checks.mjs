@@ -5,9 +5,10 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { attemptAll, closeOwnedApi, TeardownFailure } from "./teardown.mjs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,6 +20,36 @@ import {
   removeLeftover,
 } from "./owned-process.mjs";
 import { failureSite, safeError, safeTarget } from "./harness.mjs";
+
+// The ownership checks below require Linux process identity (/proc). Run
+// the same suite in its own PID namespace on a Mac, including direct runs.
+// The container takes any surviving test children with it on exit.
+if (process.platform === "darwin") {
+  const web = new URL("../../", import.meta.url);
+  const dockerfile = await readFile(new URL("Dockerfile", web), "utf8");
+  const image = /^FROM (node:[^ ]+) AS build$/m.exec(dockerfile)?.[1];
+  assert.ok(image, "web/Dockerfile must name the Node build image");
+  const result = spawnSync(
+    "docker",
+    [
+      "run",
+      "--rm",
+      "--init",
+      "--network=none",
+      "--mount",
+      "type=bind,src=" + fileURLToPath(web) + ",dst=/web,readonly",
+      "-w",
+      "/web",
+      image,
+      "node",
+      "--experimental-vm-modules",
+      "scripts/e2e/teardown.checks.mjs",
+    ],
+    { stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
 
 const secret = "PRIVATE-cookie-signed-URL-password";
 async function executeSource(filename, mocks, globals = {}) {

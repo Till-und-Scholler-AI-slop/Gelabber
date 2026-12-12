@@ -15,17 +15,21 @@ line by a pull request that keeps the hotfix commits.
 
 1. **Scope.** The Linear milestone vX.Y.Z has no open issue that should
    ship; move the rest to the next milestone. CI on the development line's head is
-   green, and so is the last Extended E2E push run on it (its issue "Extended
-   E2E fails on vX.Y" is closed). Compatibility code due in vX.Y fails
+   green. Verify a green full Extended E2E run for that exact head. Dispatch
+   it on vX.Y with quick disabled if the nightly run tested an older commit.
+   The short push checks cover only Chromium core and the native client. Compatibility code due in vX.Y fails
    `deploy/compose/tests/test_compat_markers.py` once the version is
    bumped; remove it with its tests in a pull request of its own to the
    development line first.
 2. **Branch.** `release/vX.Y.Z` from the development line, then
    `git merge origin/main`, so hotfixes on `main` stay in.
-3. **Version.** Bump the same files as the last release commit:
-   `git show --stat "$(git log origin/main --grep '^release: v' -1 --format=%h)"`
-   (workspace manifests and lock files, `web/src/version.ts`, the image tags
-   in `deploy/compose/compose.yaml`, `deploy/README.md`). Then
+3. **Version.** `.claude/skills/release/bump_version.py X.Y.Z --dry-run`
+   shows the diff, then `.claude/skills/release/bump_version.py X.Y.Z` sets
+   it in every file that carries it (workspace manifests and lock files,
+   `web/src/version.ts`, the image tags in `deploy/compose/compose.yaml`,
+   `deploy/README.md`). It writes nothing if a file is not where it
+   expects; fix that file or the script's `SITES`, not the files by hand.
+   Then
    `PYTHONPATH=~/.cache/gelabber-pyyaml python3 -m unittest discover -s deploy/compose/tests`
    with the PyYAML that `deploy/compose/tests/requirements.txt` pins (it
    checks that the versions agree).

@@ -15,7 +15,8 @@ cancelled), `success` when every needed job ran green, otherwise `other`:
 a run that skipped a job says nothing about it, so it neither opens nor
 closes the issue.
 
-`report <outcome>`: the push run's issue "Extended E2E fails on <branch>"
+`nightly` pins the development branch and SHA. `outcome` evaluates the
+selected suite. `report <outcome>` manages distinct Quick and Extended issues
 through `gh` (GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, GITHUB_SHA and
 RUN_URL from the environment): `failure` comments on the open one or opens
 it, `success` comments on it and closes it, `other` leaves it as it is.
@@ -29,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from changes import touches  # noqa: E402
+from mutation_web import newest_version_branch  # noqa: E402
 
 WORKFLOW = ('.github/workflows/e2e-extended.yml', '.github/workflows/scripts/e2e_jobs.py',
             '.github/workflows/scripts/changes.py', '.github/workflows/scripts/apt-install.sh',
@@ -80,6 +82,20 @@ def result(*results):
     return 'success' if all(r == 'success' for r in results) else 'other'
 
 
+def nightly(refs):
+    """Select the branch and its exact commit from the same origin snapshot."""
+    branch = newest_version_branch(refs)
+    sha = next(line.split()[0] for line in refs.splitlines() if line.endswith(f'\trefs/heads/{branch}'))
+    return branch, sha
+
+
+def outcome(env):
+    """Only a run that exercised both areas may close the suite's issue."""
+    if env['QUICK'] == 'true':
+        return result(env['PLAN'], env['SMOKE'], 'success' if env['BOTH'] == 'true' else 'skipped')
+    return result(env['PLAN'], env['FAULTS'], env['DESKTOP'])
+
+
 def gh(repo, *args):
     """`gh <args> --repo <repo>`'s output; its errors reach the log."""
     return subprocess.run(['gh', *args, '--repo', repo], check=True, stdout=subprocess.PIPE,
@@ -89,7 +105,10 @@ def gh(repo, *args):
 def report(outcome, env=os.environ):
     """Opens, comments on or closes the branch's issue for the push run's outcome."""
     repo, run_url, sha = env['GITHUB_REPOSITORY'], env['RUN_URL'], env['GITHUB_SHA']
-    title = f"Extended E2E fails on {env['GITHUB_REF_NAME']}"
+    sha = env.get('TEST_SHA') or sha
+    branch = env.get('TEST_BRANCH') or env['GITHUB_REF_NAME']
+    suite = 'Quick' if env.get('SUITE') == 'quick' else 'Extended'
+    title = f"{suite} E2E fails on {branch}"
     # The search also finds other branches' titles that contain this one.
     found = json.loads(gh(repo, 'issue', 'list', '--state', 'open', '--search', f'in:title "{title}"',
                           '--json', 'number,title'))
@@ -108,6 +127,14 @@ def report(outcome, env=os.environ):
 
 
 def main(argv):
+    if argv[:1] == ['nightly']:
+        refs = subprocess.check_output(['git', 'ls-remote', '--heads', 'origin', 'v*'], text=True)
+        branch, sha = nightly(refs)
+        print(f'branch={branch}\nsha={sha}')
+        return
+    if argv[:1] == ['outcome']:
+        print(outcome(os.environ))
+        return
     if argv[:1] == ['result']:
         print(result(*argv[1:]))
         return

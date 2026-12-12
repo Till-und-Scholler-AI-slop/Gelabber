@@ -1,0 +1,1530 @@
+use super::*;
+use crate::gateway::{GatewayEvent, GatewayStatus};
+use crate::store::{SessionEnd, View};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Answers every request with a body nothing decodes from.
+fn broken_server() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                log.lock()
+                    .push(head.lines().next().unwrap_or("").to_owned());
+                let _ = stream.write_all(
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            });
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+fn signed_in(client: &Client, dm: Uuid) {
+    client.write(|s| {
+        s.session = Session::Authenticated(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "id": Uuid::from_u128(1), "email": "ich@example.test", "name": "Ich",
+                "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+            }))
+            .unwrap(),
+        ));
+        s.view = View {
+            server: None,
+            channel: Some(dm),
+        };
+        let h = s.channel_mut(dm);
+        h.loaded = true;
+    });
+}
+
+/// GEL-510: the page's voice channel with its chat closed is no
+/// conversation in front, so the server pushes a mention there; open,
+/// it is the one in front, as on the web (`useViewedConversation`).
+#[test]
+fn a_voice_channel_with_its_chat_closed_is_not_claimed_as_in_front() {
+    let client = Client::new("http://127.0.0.1:9").unwrap();
+    let voice = Uuid::from_u128(7);
+    client.write(|s| {
+        s.view = View {
+            server: Some(Uuid::from_u128(6)),
+            channel: Some(voice),
+        }
+    });
+    let claimed = || client.inner.local.lock().claimed.and_then(|c| c.channel);
+    client.set_focused(true);
+    assert_eq!(claimed(), Some(voice));
+    client.set_closed_voice_chat(Some(voice));
+    assert_eq!(claimed(), None);
+    // Another channel's closed chat says nothing about this one.
+    client.set_closed_voice_chat(Some(Uuid::from_u128(8)));
+    assert_eq!(claimed(), Some(voice));
+    client.set_closed_voice_chat(None);
+    assert_eq!(claimed(), Some(voice));
+}
+
+/// The visible conversation's refetch failed: it is stale, so opening
+/// it fetches again instead of keeping the hole.
+#[test]
+fn a_failed_recovery_leaves_the_visible_history_stale() {
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    let dm = Uuid::from_u128(5);
+    signed_in(&client, dm);
+    let ok = client.block_on(client.recover());
+    assert!(!ok);
+    assert!(client.with_state(|s| s.channels[&dm].stale));
+}
+
+/// Leaving again after a failed leave is pending from the call on: the
+/// old failure is not read as the new request's end.
+#[test]
+fn a_second_leave_is_pending_at_once() {
+    let (url, _seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    let id = Uuid::from_u128(5);
+    let key = format!("leave:{id}");
+    client.leave_server(id);
+    let start = std::time::Instant::now();
+    while !client.with_state(|s| matches!(s.op(&key), Some(OpState::Failed(_)))) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    client.leave_server(id);
+    assert!(client.with_state(|s| matches!(s.op(&key), Some(OpState::Pending))));
+}
+
+/// A level this client does not know is never written back: muting a
+/// conversation that has one fails instead of saving "all".
+#[test]
+fn an_unknown_level_is_not_saved_back() {
+    let (url, seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    client.set_notifications(
+        SettingTarget::Channel(Uuid::from_u128(5)),
+        NotificationSettingBody {
+            level: Some(NotificationLevel::Unknown),
+            muted: true,
+            mute_minutes: None,
+            voice: None,
+        },
+    );
+    let start = std::time::Instant::now();
+    while !client.with_state(|s| matches!(s.op("notifications"), Some(OpState::Failed(_)))) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        seen.lock().iter().all(|l| !l.starts_with("PUT")),
+        "{:?}",
+        seen.lock()
+    );
+}
+
+/// Waiting to retry a failed round is not `busy` (the sidebar's retry
+/// button would read "Wird geladen…") and does not keep the client alive.
+#[test]
+fn a_recovery_retry_waits_idle_and_lets_the_client_go() {
+    let (url, seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.ensure_gateway();
+    client.schedule_recovery(false);
+    let start = std::time::Instant::now();
+    while seen.lock().is_empty() || client.busy() {
+        assert!(start.elapsed() < Duration::from_secs(2), "still busy");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(client.inner.recovery.lock().retry > 1, "no retry waiting");
+    let weak = client.weak();
+    drop(client);
+    // The finished round's task lets go a moment after `busy` drops;
+    // the retry waits a whole second.
+    let start = std::time::Instant::now();
+    while weak.upgrade().is_some() {
+        assert!(start.elapsed() < Duration::from_millis(500), "still alive");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// `err server_blocked` (`applyServerBlocked`): the server stays listed,
+/// marked, its view goes, and a toast says why; a repeat says nothing.
+#[test]
+fn a_blocked_server_is_marked_with_one_notice() {
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    let server = Uuid::from_u128(7);
+    signed_in(&client, Uuid::from_u128(5));
+    client.write(|s| {
+        s.servers = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": server, "name": "Wohnzimmer", "owner_id": Uuid::from_u128(9),
+                "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+                "permissions": [], "blocked": false, "member_permissions": [],
+            }))
+            .unwrap(),
+        ];
+        s.view = View {
+            server: Some(server),
+            channel: None,
+        };
+    });
+    let blocked = || {
+        client.on_gateway(GatewayEvent::Frame(ServerFrame::Err {
+            e: "server_blocked".into(),
+            s: Some(server),
+            c: None,
+        }))
+    };
+    blocked();
+    assert!(client.with_state(|s| s.server(server).is_some_and(|v| v.blocked)));
+    assert_eq!(client.with_state(|s| s.view), View::default());
+    let notices = client.take_notices();
+    assert_eq!(
+        notices,
+        [Notice::Blocked {
+            server,
+            text: "Dieser Server wurde vom Betreiber gesperrt.".into(),
+        }]
+    );
+    blocked();
+    assert!(client.take_notices().is_empty());
+    assert_eq!(client.with_state(|s| s.servers.len()), 1);
+}
+
+/// `err kicked` / `err banned` (GEL-539): the toast names the server as
+/// listed before it went; one the list never held keeps the general
+/// sentence.
+#[test]
+fn a_removal_notice_names_the_server() {
+    let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let listed = |id: u128, name: &str| -> crate::models::Server {
+        serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(id), "name": name, "owner_id": Uuid::from_u128(9),
+            "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": [], "blocked": false, "member_permissions": [],
+        }))
+        .unwrap()
+    };
+    client.write(|s| s.servers = vec![listed(7, "Lounge"), listed(8, "Filmclub")]);
+    let removed = |e: &str, server: u128| {
+        client.on_gateway(GatewayEvent::Frame(ServerFrame::Err {
+            e: e.into(),
+            s: Some(Uuid::from_u128(server)),
+            c: None,
+        }))
+    };
+    removed("kicked", 7);
+    removed("banned", 8);
+    removed("kicked", 6);
+    assert!(client.with_state(|s| s.servers.is_empty()));
+    assert_eq!(
+        client.take_notices(),
+        [
+            Notice::Kicked {
+                server: Uuid::from_u128(7),
+                text: "Du wurdest aus Lounge entfernt.".into(),
+            },
+            Notice::Banned {
+                server: Uuid::from_u128(8),
+                text: "Du wurdest in Filmclub gesperrt.".into(),
+            },
+            Notice::Kicked {
+                server: Uuid::from_u128(6),
+                text: "Du wurdest vom Server entfernt.".into(),
+            },
+        ]
+    );
+    drop(german);
+    let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    client.write(|s| s.servers = vec![listed(7, "Lounge"), listed(8, "Filmclub")]);
+    removed("kicked", 7);
+    removed("banned", 8);
+    assert_eq!(
+        client.take_notices(),
+        [
+            Notice::Kicked {
+                server: Uuid::from_u128(7),
+                text: "You were removed from Lounge.".into(),
+            },
+            Notice::Banned {
+                server: Uuid::from_u128(8),
+                text: "You were banned from Filmclub.".into(),
+            },
+        ]
+    );
+}
+
+/// A failed round is tried again while the socket is wanted.
+#[test]
+fn a_failed_recovery_round_is_retried() {
+    let (url, seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.ensure_gateway();
+    client.schedule_recovery(false);
+    std::thread::sleep(Duration::from_millis(2_500));
+    client.stop_gateway();
+    let rounds = seen
+        .lock()
+        .iter()
+        .filter(|l| l.starts_with("GET /api/servers "))
+        .count();
+    assert!(rounds >= 2, "{rounds} rounds");
+}
+/// Answers `GET /api/servers` with `list`, everything else with 500.
+fn server_list(list: serde_json::Value) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let body = list.to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let body = body.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let answer = if head.starts_with("GET /api/servers ") {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                };
+                let _ = stream.write_all(answer.as_bytes());
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+/// A send the user's own block refuses (#619): the row goes without a
+/// word and the DMs are read again, so the "blocked" bar shows.
+#[test]
+fn a_send_refused_by_the_users_block_leaves_no_failed_row() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let line = head.lines().next().unwrap_or("").to_owned();
+                log.lock().push(line.clone());
+                let json = |status: &str, body: &str| {
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let answer = if line.starts_with("GET /api/auth/session ") {
+                    json("200 OK", r#"{"user":null,"csrf_token":"t"}"#)
+                } else if line.starts_with("POST /api/channels/") {
+                    json(
+                        "403 Forbidden",
+                        r#"{"error":"blocked","message":"blocked"}"#,
+                    )
+                } else {
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                };
+                let _ = stream.write_all(answer.as_bytes());
+            });
+        }
+    });
+    let client = Client::new(&format!("http://{addr}")).unwrap();
+    let dm = Uuid::from_u128(5);
+    signed_in(&client, dm);
+    client.send_message(dm, "Hallo", None);
+    let start = std::time::Instant::now();
+    while !seen.lock().iter().any(|l| l.starts_with("GET /api/dms ")) {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            seen.lock()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(client.with_state(|s| s.channels[&dm].pending.is_empty()));
+}
+
+fn listed(id: Uuid, name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "name": name, "owner_id": Uuid::from_u128(9),
+        "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "permissions": [], "blocked": false, "member_permissions": [],
+    })
+}
+
+/// `jn` (`applyDirectoryFrame`): the list is read again and a toast
+/// names the new server.
+#[test]
+fn an_accepted_request_reads_the_list_and_names_the_server() {
+    let keller = Uuid::from_u128(7);
+    let url = server_list(serde_json::json!([
+        listed(Uuid::from_u128(6), "Wohnzimmer"),
+        listed(keller, "Modellbau-Keller"),
+    ]));
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.on_gateway(GatewayEvent::Frame(ServerFrame::Joined { s: keller }));
+    let start = std::time::Instant::now();
+    let notices = loop {
+        let notices = client.take_notices();
+        if !notices.is_empty() {
+            break notices;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "no notice");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(
+        notices,
+        [Notice::Joined {
+            server: keller,
+            text: "Du bist jetzt Mitglied von Modellbau-Keller.".into(),
+        }]
+    );
+    assert!(client.with_state(|s| s.server(keller).is_some()));
+}
+
+/// A list without the server (or a failed read) says nothing.
+#[test]
+fn a_join_the_list_does_not_hold_says_nothing() {
+    let url = server_list(serde_json::json!([listed(
+        Uuid::from_u128(6),
+        "Wohnzimmer"
+    )]));
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.on_gateway(GatewayEvent::Frame(ServerFrame::Joined {
+        s: Uuid::from_u128(7),
+    }));
+    let start = std::time::Instant::now();
+    while !client.with_state(|s| s.servers_loaded) {
+        assert!(start.elapsed() < Duration::from_secs(5), "list not read");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(client.take_notices().is_empty());
+}
+
+/// `jq`: the count is set and every frame counts as a change; no toast.
+#[test]
+fn a_queue_frame_sets_the_count() {
+    let (url, seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let (home, other) = (Uuid::from_u128(7), Uuid::from_u128(8));
+    let queue = |n| {
+        client.on_gateway(GatewayEvent::Frame(ServerFrame::JoinRequests {
+            s: home,
+            n,
+        }));
+    };
+    queue(3);
+    queue(3);
+    let count = client.with_state(|s| s.join_requests.get(&home).copied());
+    assert_eq!(
+        count,
+        Some(crate::store::JoinRequestCount {
+            pending: 3,
+            changes: 2
+        })
+    );
+    assert!(client.with_state(|s| !s.join_requests.contains_key(&other)));
+    assert!(client.take_notices().is_empty());
+    assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+    // A server that goes takes its count along.
+    client.write(|s| s.forget_server(home));
+    assert!(client.with_state(|s| s.join_requests.is_empty()));
+}
+
+/// A fake API: the session route hands out a CSRF token, `answer`
+/// gives status and body for the rest by request line, which is kept.
+fn routes(
+    answer: fn(&str) -> (&'static str, String),
+) -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let line = head.lines().next().unwrap_or("").to_owned();
+                let (status, body) = if line.starts_with("GET /api/auth/session ") {
+                    ("200 OK", r#"{"user":null,"csrf_token":"t"}"#.to_owned())
+                } else {
+                    log.lock().push(line.clone());
+                    answer(&line)
+                };
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            });
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+fn wait(what: &str, done: impl Fn() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(5), "{what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A message from someone blocked raises no notice; anyone else's does.
+#[test]
+fn a_blocked_author_raises_no_notice() {
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let (home, channel) = (Uuid::from_u128(7), Uuid::from_u128(8));
+    let blocked = Uuid::from_u128(2);
+    client.write(|s| {
+        s.blocks = Some(vec![BlockedUser {
+            id: blocked,
+            name: "Bob".into(),
+            avatar_url: None,
+            created_at: "2026-11-01T00:00:00Z".parse().unwrap(),
+        }]);
+    });
+    let created = |n: u64, author: Uuid| EventFrame {
+        t: EventKind::C,
+        s: home,
+        c: Some(channel),
+        n,
+        ep: None,
+        i: Some(Uuid::from_u128(100 + n as u128)),
+        d: Some(serde_json::json!({
+            "id": Uuid::from_u128(100 + n as u128), "channel_id": channel,
+            "author": {"id": author, "name": "Wer"},
+            "content": "@everyone", "created_at": "2026-11-01T00:00:00Z",
+            "mention_everyone": true, "revision": 1, "created_order": n,
+        })),
+        r: None,
+    };
+    client.on_gateway(GatewayEvent::Event(created(1, blocked)));
+    assert!(client.take_notices().is_empty());
+    client.on_gateway(GatewayEvent::Event(created(2, Uuid::from_u128(3))));
+    let notices = client.take_notices();
+    assert!(
+        matches!(notices.as_slice(), [Notice::Message { .. }]),
+        "{notices:?}"
+    );
+}
+
+/// `k: "o"` (`isOwnerChange`): the list and that server's detail are
+/// read again, since the caller's role may have moved too.
+#[test]
+fn an_ownership_move_reads_the_server_again() {
+    let (url, seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let home = Uuid::from_u128(7);
+    let event = |k: &str| EventFrame {
+        t: EventKind::E,
+        s: home,
+        c: None,
+        n: 1,
+        ep: None,
+        i: None,
+        d: Some(serde_json::json!({"k": k, "owner_id": Uuid::from_u128(1)})),
+        r: None,
+    };
+    client.on_gateway(GatewayEvent::Event(event("o")));
+    let detail = format!("GET /api/servers/{home} HTTP/1.1");
+    wait("no refetch", || {
+        let seen = seen.lock();
+        seen.iter().any(|l| l == "GET /api/servers HTTP/1.1") && seen.contains(&detail)
+    });
+    // Another server-level edit reads nothing here.
+    seen.lock().clear();
+    client.on_gateway(GatewayEvent::Event(EventFrame { n: 2, ..event("z") }));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !seen
+            .lock()
+            .iter()
+            .any(|l| l.starts_with("GET /api/servers")),
+        "{:?}",
+        seen.lock()
+    );
+}
+
+/// An "Alle Mitglieder" refusal raises its notice in the client, with
+/// no page to say it: unless a newer write of the server was taken,
+/// which holds its change; a write whose outcome is unknown says so
+/// even then (GEL-452).
+#[test]
+fn a_member_permissions_refusal_is_said_unless_a_newer_write_was_taken() {
+    let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+    let client = Client::new("http://127.0.0.1:9").unwrap();
+    let server = Uuid::from_u128(1);
+    let refused = || ApiError::Api {
+        status: 403,
+        code: "forbidden".into(),
+        message: "x".into(),
+        fields: serde_json::Value::Null,
+        retry_after: None,
+        request_id: None,
+        scope: None,
+    };
+    let said = |client: &Client| {
+        client
+            .take_notices()
+            .into_iter()
+            .filter(|n| matches!(n, Notice::Failed { failed, .. } if *failed == "Server nicht gespeichert."))
+            .count()
+    };
+    client.member_permissions_answered(server, 1, Err(refused()));
+    assert_eq!(said(&client), 1, "a refusal alone");
+    client.member_permissions_answered(server, 3, Ok(()));
+    client.member_permissions_answered(server, 2, Err(refused()));
+    assert_eq!(said(&client), 0, "older than one taken");
+    client.member_permissions_answered(server, 2, Err(ApiError::timeout("10 s")));
+    assert_eq!(said(&client), 1, "of unknown outcome");
+    client.member_permissions_answered(server, 4, Err(refused()));
+    assert_eq!(said(&client), 1, "newer than the one taken");
+    assert!(client.with_state(|s| matches!(
+        s.op(&format!("member_permissions:{server}:2")),
+        Some(OpState::Failed(_))
+    )));
+}
+
+/// A role write reuses its op key (`delete_role:<id>`): it is pending
+/// before its task runs, so a failure left from an earlier write is
+/// never read as its answer (GEL-452). All of the client's workers are
+/// held meanwhile, so the task cannot run before the check.
+#[test]
+fn a_role_write_is_pending_before_its_task_runs() {
+    let client = Client::new("http://127.0.0.1:9").unwrap();
+    let (server, role) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let key = format!("delete_role:{role}");
+    client.fail_op(
+        &key,
+        ApiError::network(crate::NetworkFault::Interrupted, "earlier"),
+    );
+    // Lets the workers go however the test ends, so a failure fails
+    // instead of waiting for them.
+    struct Release(Arc<std::sync::Barrier>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.wait();
+        }
+    }
+    let workers = client.runtime().metrics().num_workers();
+    let (started, held) = std::sync::mpsc::channel();
+    let release = Arc::new(std::sync::Barrier::new(workers + 1));
+    for _ in 0..workers {
+        let (started, release) = (started.clone(), release.clone());
+        client.runtime().spawn(async move {
+            started.send(()).unwrap();
+            release.wait();
+        });
+    }
+    for _ in 0..workers {
+        held.recv().unwrap();
+    }
+    let release = Release(release);
+    client.delete_role(server, role);
+    let state = client.with_state(|s| s.op(&key).cloned());
+    drop(release);
+    assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
+}
+
+/// Request lines with the Cookie header the stand-in got for each.
+type Seen = Arc<parking_lot::Mutex<Vec<(String, String)>>>;
+
+/// A stand-in API for the late-401 tests: the session and sign-out
+/// answer, the request whose line starts with `held` waits for the
+/// returned sender, and every other request answers 401. It keeps each
+/// request line with the Cookie header the server got.
+fn held_stub(held: &'static str) -> (std::net::SocketAddr, Seen, std::sync::mpsc::Sender<()>) {
+    use std::io::{Read, Write};
+    use std::sync::mpsc;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    // Cookie header per request line, as the server got it.
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<(String, String)>::new()));
+    let log = seen.clone();
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Arc::new(parking_lot::Mutex::new(gate));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let (log, gate) = (log.clone(), gate.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let line = head.lines().next().unwrap_or("").to_owned();
+                let cookie = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("cookie: "))
+                    .unwrap_or("")
+                    .to_owned();
+                log.lock().push((line.clone(), cookie));
+                let (status, body) = if line.starts_with("GET /api/auth/session ") {
+                    ("200 OK", r#"{"user":null,"csrf_token":"t"}"#)
+                } else if line.starts_with("POST /api/auth/logout ") {
+                    ("200 OK", r#"{"csrf_token":"n"}"#)
+                } else {
+                    if line.starts_with(held) {
+                        let _ = gate.lock().recv();
+                    }
+                    (
+                        "401 Unauthorized",
+                        r#"{"error":"unauthenticated","message":"x"}"#,
+                    )
+                };
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            });
+        }
+    });
+    (addr, seen, release)
+}
+
+/// GEL-422: a request of a signed-out account whose 401 comes back
+/// after the next account signed in leaves that account signed in; a
+/// 401 to the next account's own request still ends its session.
+#[test]
+fn a_late_401_of_a_signed_out_account_spares_the_next_one() {
+    let (addr, seen, release) = held_stub("GET /api/slow ");
+    let client = Client::new(&format!("http://{addr}")).unwrap();
+    // The client's own hook, counting the 401s the HTTP layer reports;
+    // it reports before the request's answer is handed back.
+    let reported = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (count, weak) = (reported.clone(), Arc::downgrade(&client.inner));
+    client.http().set_unauthenticated_hook(Arc::new(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(inner) = weak.upgrade() {
+            Client { inner }.signed_out_by_server();
+        }
+    }));
+    let reports = || reported.load(std::sync::atomic::Ordering::SeqCst);
+    let cookie_of = |path: &str| {
+        seen.lock()
+            .iter()
+            .find(|(line, _)| line.starts_with(path))
+            .map(|(_, cookie)| cookie.clone())
+    };
+    // Account A sends a request; its answer waits.
+    client.http().restore_session_cookie("a");
+    signed_in(&client, Uuid::from_u128(5));
+    let http = client.http().clone();
+    let late = client
+        .runtime()
+        .spawn(async move { http.get::<serde_json::Value>("/slow").await });
+    wait("slow request not sent", || {
+        cookie_of("GET /api/slow ").is_some()
+    });
+    assert_eq!(
+        cookie_of("GET /api/slow ").as_deref(),
+        Some("gelabber_session=a")
+    );
+    // A signs out, B signs in.
+    client.logout();
+    wait("not signed out", || {
+        client.with_state(|s| matches!(s.op("logout"), Some(OpState::Done)))
+    });
+    client.http().restore_session_cookie("b");
+    signed_in(&client, Uuid::from_u128(6));
+    // Now A's request answers 401.
+    release.send(()).unwrap();
+    let answer = client.runtime().block_on(late).unwrap();
+    assert!(answer.unwrap_err().is_unauthenticated());
+    assert_eq!(reports(), 0, "the late 401 was reported for B");
+    client.with_state(|s| {
+        assert!(s.me().is_some(), "B was signed out");
+        assert_eq!(s.session_ended, None);
+    });
+    // A 401 to B's own request is B's session ending.
+    let http = client.http().clone();
+    let own = client
+        .runtime()
+        .block_on(async move { http.get::<serde_json::Value>("/me").await });
+    assert!(own.unwrap_err().is_unauthenticated());
+    assert_eq!(reports(), 1);
+    assert_eq!(
+        cookie_of("GET /api/me ").as_deref(),
+        Some("gelabber_session=b")
+    );
+    wait("B not signed out", || {
+        client.with_state(|s| s.session_ended == Some(SessionEnd::Expired))
+    });
+    assert!(client.with_state(|s| s.me().is_none()));
+}
+
+/// GEL-422: account A asks for its deletion, signs out and B signs in
+/// before the deletion's 401 comes back: that 401 was A's, and B stays
+/// signed in.
+#[test]
+fn a_late_401_of_a_deletion_spares_the_next_account() {
+    let (addr, seen, release) = held_stub("DELETE /api/me ");
+    let client = Client::new(&format!("http://{addr}")).unwrap();
+    client.http().restore_session_cookie("a");
+    signed_in(&client, Uuid::from_u128(5));
+    client.delete_account(DeleteConfirmation::Password("pw".into()));
+    wait("deletion not sent", || {
+        seen.lock()
+            .iter()
+            .any(|(line, _)| line.starts_with("DELETE /api/me "))
+    });
+    client.logout();
+    wait("not signed out", || {
+        client.with_state(|s| matches!(s.op("logout"), Some(OpState::Done)))
+    });
+    client.http().restore_session_cookie("b");
+    signed_in(&client, Uuid::from_u128(6));
+    release.send(()).unwrap();
+    // The deletion's task and whatever it starts are done.
+    wait("the deletion's answer", || !client.busy());
+    client.with_state(|s| {
+        assert!(s.me().is_some(), "B was signed out");
+        assert_eq!(s.session_ended, None);
+    });
+}
+
+/// A deletion that went through signs this client out and asks the
+/// login page for its notice; a 401 meanwhile is no expired session.
+#[test]
+fn a_deleted_account_signs_out_with_its_notice() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("DELETE /api/me ") {
+            ("202 Accepted", r#"{"csrf_token":"n"}"#.to_owned())
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.write(|s| s.ops.insert("delete_account".into(), OpState::Pending));
+    client.signed_out_by_server();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(client.with_state(|s| s.me().is_some() && s.session_ended.is_none()));
+    client.delete_account(DeleteConfirmation::Password("pw".into()));
+    wait("not deleted", || client.with_state(|s| s.account_deleted));
+    client.with_state(|s| {
+        assert!(matches!(s.session, Session::Anonymous));
+        assert!(s.session_ended.is_none());
+        assert!(matches!(s.op("delete_account"), Some(OpState::Done)));
+    });
+    assert!(seen.lock().contains(&"DELETE /api/me HTTP/1.1".to_owned()));
+}
+
+/// The 401 that ends the session takes the reason the gateway's close
+/// frame gave (GEL-83); a socket that opened again since forgets it,
+/// and without one the session expired.
+#[test]
+fn a_session_end_keeps_the_reason_the_gateway_gave() {
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.on_gateway(GatewayEvent::SessionEnded("password_changed".into()));
+    client.signed_out_by_server();
+    wait("signed out", || {
+        client.with_state(|s| matches!(s.session, Session::Anonymous))
+    });
+    assert_eq!(
+        client.with_state(|s| s.session_ended),
+        Some(SessionEnd::PasswordChanged)
+    );
+
+    signed_in(&client, Uuid::from_u128(5));
+    client.on_gateway(GatewayEvent::SessionEnded("signed_out".into()));
+    // Another sign-in replaced the cookie: the socket opened again.
+    client.on_gateway(GatewayEvent::Ready);
+    client.signed_out_by_server();
+    wait("signed out", || {
+        client.with_state(|s| matches!(s.session, Session::Anonymous))
+    });
+    assert_eq!(
+        client.with_state(|s| s.session_ended),
+        Some(SessionEnd::Expired)
+    );
+}
+
+/// `409 owns_servers` keeps the session and names the servers.
+#[test]
+fn a_deletion_refused_for_owned_servers_names_them() {
+    let (url, _) = routes(|_| {
+        (
+            "409 Conflict",
+            r#"{"error":"owns_servers","message":"x","servers":[{"id":"00000000-0000-0000-0000-000000000007","name":"Wohnzimmer","member_count":5}]}"#
+                .to_owned(),
+        )
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.delete_account(DeleteConfirmation::Password("pw".into()));
+    wait("not refused", || {
+        client.with_state(|s| matches!(s.op("delete_account"), Some(OpState::Failed(_))))
+    });
+    client.with_state(|s| {
+        let Some(OpState::Failed(error)) = s.op("delete_account") else {
+            unreachable!()
+        };
+        assert_eq!(error.code(), "owns_servers");
+        let owned = s.owned_servers.as_ref().unwrap();
+        assert_eq!(owned[0].name, "Wohnzimmer");
+        assert_eq!(owned[0].member_count, Some(5));
+        assert!(s.me().is_some() && !s.account_deleted);
+    });
+}
+
+/// "Abmelden" on another device: a row that is gone already only
+/// refreshes the list. The export lands in the state.
+#[test]
+fn devices_and_the_export_land_in_the_state() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("DELETE /api/auth/sessions/") {
+            (
+                "404 Not Found",
+                r#"{"error":"not_found","message":"x"}"#.to_owned(),
+            )
+        } else if line.starts_with("GET /api/auth/sessions ") {
+            (
+                "200 OK",
+                r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"linux","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true}]}"#
+                    .to_owned(),
+            )
+        } else if line.starts_with("POST /api/me/export ") {
+            (
+                "202 Accepted",
+                r#"{"export":{"state":"pending","requested_at":"2026-11-11T10:00:00Z","finished_at":null,"expires_at":null,"size_bytes":null},"mail":false}"#
+                    .to_owned(),
+            )
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let other = Uuid::from_u128(2);
+    client.revoke_device(other, "pw".into());
+    let key = format!("revoke_device:{other}");
+    wait("not revoked", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
+    });
+    client.with_state(|s| assert_eq!(s.devices.as_ref().unwrap().len(), 1));
+    client.request_export();
+    wait("no export", || client.with_state(|s| s.export.is_some()));
+    assert!(client.with_state(|s| s.export.as_ref().unwrap().building()));
+    assert_eq!(
+        seen.lock().clone(),
+        [
+            format!("DELETE /api/auth/sessions/{other} HTTP/1.1"),
+            "GET /api/auth/sessions HTTP/1.1".to_owned(),
+            "POST /api/me/export HTTP/1.1".to_owned(),
+        ]
+    );
+}
+
+/// "Beitreten" (`useJoinListing`): the server is in the list once the
+/// op is done, and the list is read again after it.
+#[test]
+fn a_directory_join_puts_the_server_in_the_list() {
+    use std::io::{Read, Write};
+    let filmclub = Uuid::from_u128(7);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen: Arc<parking_lot::Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let line = head.lines().next().unwrap_or("").to_owned();
+                log.lock().push(line.clone());
+                let body = if line.starts_with("POST /api/directory/listings/") {
+                    listed(filmclub, "Filmclub").to_string()
+                } else if line.starts_with("GET /api/servers ") {
+                    serde_json::json!([listed(filmclub, "Filmclub")]).to_string()
+                } else {
+                    "[]".to_owned()
+                };
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            });
+        }
+    });
+    let client = Client::new(&format!("http://{addr}")).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.join_listing(filmclub);
+    let key = format!("join_listing:{filmclub}");
+    let start = std::time::Instant::now();
+    while !client.with_state(|s| matches!(s.op(&key), Some(OpState::Done))) {
+        assert!(start.elapsed() < Duration::from_secs(5), "not joined");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(client.with_state(|s| s.server(filmclub).is_some()));
+    while !seen
+        .lock()
+        .iter()
+        .any(|l| l.starts_with("GET /api/servers "))
+    {
+        assert!(start.elapsed() < Duration::from_secs(5), "list not read");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        seen.lock()
+            .iter()
+            .any(|l| l == &format!("POST /api/directory/listings/{filmclub}/join HTTP/1.1"))
+    );
+}
+
+/// GEL-114: a call that starts deafened over an open microphone opens
+/// it again on undeafen, whatever an earlier call left muted.
+#[test]
+fn a_join_takes_the_mute_choice_under_deafen_along() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, on, .. } = frame {
+            tap.lock().push((*t, *on));
+        }
+    })));
+    let wait_for = |count: usize| {
+        let start = std::time::Instant::now();
+        while sent.lock().len() < count {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                sent.lock()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    client.voice_join_flags(server, channel, Some((true, false)), false);
+    client.voice_leave();
+    wait_for(3);
+    sent.lock().clear();
+    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.set_voice_deafened(false);
+    // The leave goes through the same queue: once it is sent, nothing
+    // the join or the undeafen asked for is still on its way.
+    client.voice_leave();
+    wait_for(6);
+    assert_eq!(
+        *sent.lock(),
+        [
+            (SigKind::J, None),
+            (SigKind::M, Some(true)),
+            (SigKind::D, Some(true)),
+            (SigKind::M, Some(false)),
+            (SigKind::D, Some(false)),
+            (SigKind::L, None),
+        ]
+    );
+    let me = client.with_state(|s| s.voice_self);
+    assert!(!me.muted && !me.deafened);
+}
+
+/// GEL-304: "Hierher holen" says `x` on its own join frame only, not on
+/// the join a new socket sends again. A `vm` lets the seat go without
+/// a leave and says where the call is; outside a call it says nothing.
+#[test]
+fn only_the_asked_join_takes_the_call_over_and_a_move_sends_no_leave() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, c, x, .. } = frame {
+            tap.lock().push((*t, *c, *x));
+        }
+    })));
+    let wait_for = |count: usize| {
+        let start = std::time::Instant::now();
+        while sent.lock().len() < count {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                sent.lock()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (server, sofa, kino) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+    let moved = GatewayEvent::Frame(ServerFrame::VoiceMoved { s: server, c: kino });
+
+    // Outside a call: noted, no notice.
+    client.on_gateway(moved.clone());
+    let start = std::time::Instant::now();
+    while !client.with_state(|s| s.voice_moved) {
+        assert!(start.elapsed() < Duration::from_secs(5), "the move noted");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(client.take_notices().is_empty());
+
+    client.voice_join_flags(server, sofa, None, true);
+    wait_for(1);
+    client.on_gateway(GatewayEvent::Ready);
+    wait_for(2);
+    client.on_gateway(moved);
+    // The next join runs after the move: a seat still held would be
+    // left first.
+    client.voice_join(server, kino);
+    wait_for(3);
+    assert_eq!(
+        *sent.lock(),
+        [
+            (SigKind::J, sofa, true),
+            (SigKind::J, sofa, false),
+            (SigKind::J, kino, false),
+        ]
+    );
+    assert_eq!(
+        client.take_notices(),
+        [Notice::Info(gelabber_i18n::voice::call_moved_away().into())]
+    );
+}
+
+/// A watch between a dropped socket and the next one's join is not sent:
+/// the gateway would refuse it as a failed join. The call resends its
+/// watches once the join is confirmed.
+#[test]
+fn a_watch_waits_for_the_new_sockets_join() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, o, .. } = frame {
+            tap.lock().push((*t, *o));
+        }
+    })));
+    let wait_for = |count: usize| {
+        let start = std::time::Instant::now();
+        while sent.lock().len() < count {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                sent.lock()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let (early, late) = (Uuid::from_u128(3), Uuid::from_u128(4));
+    client.voice_join(server, channel);
+    wait_for(1);
+    client.on_gateway(GatewayEvent::Status(GatewayStatus::Reconnecting));
+    client.voice_watch(early, true);
+    client.on_gateway(GatewayEvent::Status(GatewayStatus::Open));
+    client.voice_watch(early, false);
+    // The queue has run both before the new socket's join.
+    std::thread::sleep(Duration::from_millis(100));
+    client.on_gateway(GatewayEvent::Ready);
+    client.voice_watch(late, true);
+    wait_for(3);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        *sent.lock(),
+        [
+            (SigKind::J, None),
+            (SigKind::J, None),
+            (SigKind::W, Some(late))
+        ]
+    );
+}
+
+/// A conversation opened just before a sign-out leaves nothing in the
+/// next account's state: its history is not fetched for it, and no
+/// answer of the first account lands there (GEL-376). The server's
+/// detail is held until the sign-out; the history would come after it.
+#[test]
+fn a_conversation_still_opening_at_sign_out_stays_out_of_the_next_account() {
+    use std::io::{Read, Write};
+    let server = Uuid::from_u128(7);
+    let channel = Uuid::from_u128(8);
+    let detail = format!("GET /api/servers/{server} ");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = Arc::new(parking_lot::Mutex::new(release_rx));
+    {
+        let seen = seen.clone();
+        let detail = detail.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let (seen, detail) = (seen.clone(), detail.clone());
+                let (held_tx, release_rx) = (held_tx.clone(), release_rx.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let line = String::from_utf8_lossy(&buf[..n])
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .to_owned();
+                    seen.lock().push(line.clone());
+                    if line.starts_with(&detail) {
+                        let _ = held_tx.send(());
+                        let _ = release_rx.lock().recv();
+                    }
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                });
+            }
+        });
+    }
+    let client = Client::new(&format!("http://{addr}")).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.open_server_channel(server, channel);
+    held_rx.recv().unwrap();
+    client.write(|s| {
+        s.reset_account();
+        s.session = Session::Anonymous;
+    });
+    release_tx.send(()).unwrap();
+    // The opening ends with the conversation's task.
+    while !client.inner.opening.lock().is_empty() {
+        std::thread::yield_now();
+    }
+    let history = format!("GET /api/channels/{channel}/messages");
+    assert!(
+        !seen.lock().iter().any(|line| line.starts_with(&history)),
+        "history fetched for the next account: {:?}",
+        seen.lock()
+    );
+    client.with_state(|s| {
+        assert!(s.messages(channel).is_none(), "{:?}", s.messages(channel));
+        assert_eq!(s.view, View::default());
+    });
+}
+
+/// A view opened for an account that signed out before the view's task
+/// ran stays out of the next account's state (GEL-376).
+#[test]
+fn a_view_queued_before_sign_out_is_not_shown_to_the_next_account() {
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let epoch = client.epoch();
+    client.write(|s| {
+        s.reset_account();
+        s.session = Session::Anonymous;
+    });
+    let view = View {
+        server: Some(Uuid::from_u128(7)),
+        channel: Some(Uuid::from_u128(8)),
+    };
+    let shown = client.change_view(view, epoch);
+    client.with_state(|s| {
+        assert_eq!(s.view, View::default());
+        assert!(s.last_server.is_none());
+    });
+    assert!(!shown);
+}
+
+/// A server's detail asked for by an account that signed out meanwhile
+/// is neither requested nor recorded for the next one (GEL-376).
+#[test]
+fn an_op_of_a_signed_out_account_neither_runs_nor_records() {
+    let (url, seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    let epoch = client.epoch();
+    client.write(|s| s.reset_account());
+    let id = Uuid::from_u128(7);
+    let key = format!("server:{id}");
+    let answer = client.block_on(client.op_in(epoch, &key, client.reload_server(id)));
+    assert!(answer.is_none());
+    assert!(client.with_state(|s| s.op(&key).is_none()));
+    assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+}
+
+/// Answers every write with the refusal for a role deleted in the
+/// meantime (`422`, `role_ids: invalid`), the session with its CSRF
+/// token and every other read with 500; keeps the request lines.
+fn refusing_deleted_roles() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let line = head.lines().next().unwrap_or("").to_owned();
+                log.lock().push(line.clone());
+                let answer = if line.starts_with("GET /api/auth/session ") {
+                    let body = r#"{"user":null,"csrf_token":"t"}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else if line.starts_with("GET ") {
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                } else {
+                    let body = r#"{"error":"validation_failed","message":"role_ids invalid","fields":{"role_ids":"invalid"}}"#;
+                    format!(
+                        "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let _ = stream.write_all(answer.as_bytes());
+            });
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+/// A channel's access or a member's roles naming a role another admin
+/// deleted in the meantime: the server is read again, so its roles no
+/// longer offer the deleted one (GEL-135).
+#[test]
+fn a_refusal_for_a_deleted_role_reads_the_server_again() {
+    let server = Uuid::from_u128(3);
+    let gone = Uuid::from_u128(4);
+    let channel = Uuid::from_u128(6);
+    let user = Uuid::from_u128(7);
+    type Send = Box<dyn Fn(&Client)>;
+    let writes: [(&str, Send); 3] = [
+        (
+            "PATCH /api/channels/",
+            Box::new(move |c: &Client| {
+                c.update_channel(
+                    server,
+                    channel,
+                    ChannelPatch {
+                        role_ids: Some(vec![gone]),
+                        ..ChannelPatch::default()
+                    },
+                )
+            }),
+        ),
+        (
+            "POST /api/servers/",
+            Box::new(move |c: &Client| {
+                c.create_channel(server, "neu", ChannelKind::Text, None, Some(vec![gone]))
+            }),
+        ),
+        (
+            "PUT /api/servers/",
+            Box::new(move |c: &Client| c.set_member_roles(server, user, vec![gone], 1)),
+        ),
+    ];
+    for (write, send) in writes {
+        let (url, seen) = refusing_deleted_roles();
+        let client = Client::new(&url).unwrap();
+        signed_in(&client, Uuid::from_u128(5));
+        send(&client);
+        let reload = format!("GET /api/servers/{server} ");
+        let start = std::time::Instant::now();
+        while !seen.lock().iter().any(|l| l.starts_with(&reload)) {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{write}: {:?}",
+                seen.lock()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            seen.lock().iter().any(|l| l.starts_with(write)),
+            "{:?}",
+            seen.lock()
+        );
+    }
+}
+
+/// Holds the first read of `server` until `release` sends, after saying
+/// on `held` that it arrived, and answers it with `stale`; every later
+/// read gets `fresh`. Deletes answer `204`, the session its CSRF token.
+fn holding_first_read(
+    server: Uuid,
+    stale: String,
+    fresh: String,
+) -> (
+    String,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (held_tx, held) = std::sync::mpsc::channel();
+    let (release, release_rx) = std::sync::mpsc::channel::<()>();
+    let first = Arc::new(parking_lot::Mutex::new(Some((held_tx, release_rx))));
+    let read = format!("GET /api/servers/{server} ");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let (first, read) = (first.clone(), read.clone());
+            let (stale, fresh) = (stale.clone(), fresh.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let line = head.lines().next().unwrap_or("").to_owned();
+                let ok = |body: &str| {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let answer = if line.starts_with("GET /api/auth/session ") {
+                    ok(r#"{"user":null,"csrf_token":"t"}"#)
+                } else if line.starts_with(&read) {
+                    let held = first.lock().take();
+                    if let Some((held_tx, release_rx)) = held {
+                        held_tx.send(()).unwrap();
+                        release_rx.recv().unwrap();
+                        ok(&stale)
+                    } else {
+                        ok(&fresh)
+                    }
+                } else if line.starts_with("DELETE ") {
+                    "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
+                } else {
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                };
+                let _ = stream.write_all(answer.as_bytes());
+            });
+        }
+    });
+    (format!("http://{addr}"), held, release)
+}
+
+/// A read of the server that reached the database before a delete was
+/// saved (the gateway reads every loaded server after it connects) and
+/// answers after the delete's own read does not bring the deleted
+/// channel back (GEL-469).
+#[test]
+fn a_read_that_left_before_a_delete_does_not_bring_the_channel_back() {
+    let raw = include_str!("../../tests/fixtures/server_detail.json");
+    let with: ServerDetail = serde_json::from_str(raw).unwrap();
+    let server = with.server.id;
+    let channel = with.channels[0].id;
+    let mut without: serde_json::Value = serde_json::from_str(raw).unwrap();
+    without["channels"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|ch| ch["id"] != channel.to_string());
+    let (url, held, release) = holding_first_read(server, raw.to_owned(), without.to_string());
+    let client = Client::new(&url).unwrap();
+    client.write(|s| {
+        s.server_details.insert(server, with);
+    });
+    let shows = |c: &Client| {
+        c.with_state(|s| {
+            s.server_details[&server]
+                .channels
+                .iter()
+                .any(|ch| ch.id == channel)
+        })
+    };
+
+    let reader = client.clone();
+    let stale = std::thread::spawn(move || {
+        let _ = reader.block_on(reader.reload_server(server));
+    });
+    held.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    client.delete_channel(server, channel);
+    let start = Instant::now();
+    while shows(&client) {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the delete's own read never answered"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    release.send(()).unwrap();
+    stale.join().unwrap();
+    assert!(!shows(&client), "the deleted channel came back");
+}
+
+/// A server left, lost or banned from while a read of it was on its way
+/// does not come back when that read answers.
+#[test]
+fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
+    let raw = include_str!("../../tests/fixtures/server_detail.json");
+    let detail: ServerDetail = serde_json::from_str(raw).unwrap();
+    let server = detail.server.id;
+    let (url, held, release) = holding_first_read(server, raw.to_owned(), raw.to_owned());
+    let client = Client::new(&url).unwrap();
+    client.write(|s| {
+        s.servers.push(detail.server.clone());
+        s.server_details.insert(server, detail);
+    });
+
+    let reader = client.clone();
+    let stale = std::thread::spawn(move || {
+        let _ = reader.block_on(reader.reload_server(server));
+    });
+    held.recv_timeout(Duration::from_secs(5)).unwrap();
+    client.write(|s| s.forget_server(server));
+
+    release.send(()).unwrap();
+    stale.join().unwrap();
+    client.with_state(|s| {
+        assert!(
+            !s.server_details.contains_key(&server),
+            "its detail came back"
+        );
+        assert!(
+            !s.servers.iter().any(|v| v.id == server),
+            "it is listed again"
+        );
+    });
+}

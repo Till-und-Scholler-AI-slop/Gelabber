@@ -1,0 +1,239 @@
+use crate::Client;
+use crate::api::HistoryQuery;
+use crate::store::{PAGE_SIZE, View};
+use uuid::Uuid;
+
+impl Client {
+    /// Fetches the newest page of a conversation again (retry after an
+    /// error, or a jump back to the present).
+    pub fn reload_channel(&self, channel: Uuid) {
+        let this = self.clone();
+        let epoch = self.epoch();
+        self.spawn(async move { this.load_latest(channel, epoch).await });
+    }
+
+    /// Opens a text channel or DM: history (first page) once. Marking it
+    /// read is the pane's (at the newest row, focused). The server is looked up; for a route with both
+    /// ids use [`Self::open_server_channel`]. Cheap to call every frame.
+    pub fn open_channel(&self, channel: Uuid) {
+        let server = self.with_state(|s| {
+            s.channel(channel)
+                .and_then(|c| c.server_id)
+                .map(Some)
+                .or_else(|| s.dm(channel).map(|_| None))
+        });
+        match server {
+            Some(server) => self.open_conversation(server, channel),
+            // Unknown yet: a DM not in the list, or a server not loaded.
+            None => self.load_dm(channel),
+        }
+    }
+
+    /// The DM page's own fetch of its conversation (`useDm`), also for one
+    /// the list has: op key `dm_load:<id>`, whose failure the page shows.
+    /// A gone DM leaves the list.
+    pub fn load_dm(&self, channel: Uuid) {
+        let this = self.clone();
+        self.spawn(async move {
+            let epoch = this.epoch();
+            let http = this.http().clone();
+            let key = format!("dm_load:{channel}");
+            match this.op(&key, http.dm(channel)).await {
+                Some(dm) if dm.request.is_some_and(|r| r.incoming) => {
+                    // Someone's message request: kept with the requests.
+                    this.write_in(epoch, |s| {
+                        let list = s.dm_requests.get_or_insert_with(Vec::new);
+                        match list.iter_mut().find(|d| d.id == dm.id) {
+                            Some(known) => *known = dm,
+                            None => list.insert(0, dm),
+                        }
+                    });
+                    this.open_conversation(None, channel);
+                }
+                Some(dm) => {
+                    let added =
+                        this.write_in(epoch, |s| match s.dms.iter_mut().find(|d| d.id == dm.id) {
+                            Some(known) => {
+                                *known = dm;
+                                false
+                            }
+                            None => {
+                                s.dms.insert(0, dm);
+                                true
+                            }
+                        });
+                    if added == Some(true) {
+                        this.open_conversation(None, channel);
+                    }
+                }
+                None => {
+                    let gone = this.with_state(|s| {
+                        matches!(s.op(&key), Some(crate::store::OpState::Failed(e)) if e.is_gone())
+                    });
+                    if gone {
+                        this.write_in(epoch, |s| s.dms.retain(|d| d.id != channel));
+                    }
+                }
+            }
+        });
+    }
+
+    /// `/s/{server}/c/{channel}`.
+    pub fn open_server_channel(&self, server: Uuid, channel: Uuid) {
+        self.open_conversation(Some(server), channel);
+    }
+
+    /// `/d/{id}`.
+    pub fn open_dm(&self, dm: Uuid) {
+        self.open_conversation(None, dm);
+    }
+
+    pub(super) fn open_conversation(&self, server: Option<Uuid>, channel: Uuid) {
+        if server.is_some() {
+            self.refresh_if_stale(server);
+        }
+        let view = View {
+            server,
+            channel: Some(channel),
+        };
+        // Errors are not retried every frame; `reload_channel` does.
+        let needed = self.with_state(|s| {
+            let history = s.channels.get(&channel);
+            let history_ok =
+                history.is_some_and(|h| (h.loaded && !h.stale) || h.loading || h.error.is_some());
+            let detail_ok = server.is_none_or(|id| {
+                s.server_details.contains_key(&id) || s.op(&format!("server:{id}")).is_some()
+            });
+            s.view != view || !history_ok || !detail_ok
+        });
+        if !needed || !self.inner.opening.lock().insert(view) {
+            return;
+        }
+        // The account the view is opened for: a sign-out meanwhile drops it.
+        let epoch = self.epoch();
+        let this = self.clone();
+        self.spawn(async move {
+            if !this.change_view(view, epoch) {
+                this.inner.opening.lock().remove(&view);
+                return;
+            }
+            if let Some(id) = server
+                && !this.with_state(|s| {
+                    s.server_details.contains_key(&id) || s.op(&format!("server:{id}")).is_some()
+                })
+            {
+                let key = format!("server:{id}");
+                let work = this.reload_server(id);
+                this.op_in(epoch, &key, work).await;
+            }
+            let fetch = this.with_state(|s| {
+                s.channels
+                    .get(&channel)
+                    .is_none_or(|h| !h.loading && h.error.is_none() && (!h.loaded || h.stale))
+            });
+            if fetch {
+                this.load_latest(channel, epoch).await;
+            }
+            this.inner.opening.lock().remove(&view);
+        });
+    }
+
+    /// False when the account of `epoch` signed out meanwhile.
+    pub(super) fn change_view(&self, view: View, epoch: u64) -> bool {
+        let previous = self.with_state(|s| (s.epoch == epoch).then_some(s.view));
+        let Some(previous) = previous else {
+            return false;
+        };
+        if previous == view {
+            return true;
+        }
+        if previous.channel != view.channel {
+            self.stop_typing();
+        }
+        let changed = self.write_in(epoch, |s| {
+            s.view = view;
+            if view.server.is_some() {
+                s.last_server = view.server;
+            }
+        });
+        if changed.is_some() {
+            self.sync_topics();
+        }
+        changed.is_some()
+    }
+
+    /// Leaves every view (the DM list, settings without a server).
+    pub fn close_view(&self) {
+        let this = self.clone();
+        let epoch = self.epoch();
+        self.spawn(async move {
+            this.change_view(View::default(), epoch);
+        });
+    }
+
+    /// The newest page, for the account of `epoch`: nothing once it
+    /// signed out, also when that happened before this started.
+    pub(super) async fn load_latest(&self, channel: Uuid, epoch: u64) {
+        let started = self.write_in(epoch, |s| {
+            let h = s.channel_mut(channel);
+            h.loading = true;
+            h.error = None;
+        });
+        if started.is_none() {
+            return;
+        }
+        let result = self
+            .http()
+            .messages(channel, &HistoryQuery::latest(PAGE_SIZE))
+            .await;
+        self.write_in(epoch, |s| {
+            let h = s.channel_mut(channel);
+            match result {
+                // A stale history keeps its older pages and live rows.
+                Ok(page) if h.loaded => {
+                    h.merge_latest(page);
+                    h.loading = false;
+                }
+                Ok(page) => h.replace(page),
+                Err(error) => {
+                    h.loading = false;
+                    h.error = Some(error);
+                }
+            }
+        });
+    }
+
+    /// The next older page, while `has_more`.
+    pub fn load_older(&self, channel: Uuid) {
+        let cursor = self.with_state(|s| {
+            s.channels
+                .get(&channel)
+                .filter(|h| h.loaded && h.has_more && !h.loading_older)
+                .and_then(|h| h.oldest_cursor())
+        });
+        let Some(cursor) = cursor else {
+            return;
+        };
+        let this = self.clone();
+        self.spawn(async move {
+            let epoch = this.epoch();
+            this.write(|s| s.channel_mut(channel).loading_older = true);
+            let result = this
+                .http()
+                .messages(channel, &HistoryQuery::before(cursor, PAGE_SIZE))
+                .await;
+            this.write_in(epoch, |s| {
+                let h = s.channel_mut(channel);
+                match result {
+                    Ok(page) => h.prepend(page),
+                    Err(error) => {
+                        h.loading_older = false;
+                        h.error = Some(error);
+                    }
+                }
+            });
+        });
+    }
+
+    // ------------------------------------------------------------ sending
+}

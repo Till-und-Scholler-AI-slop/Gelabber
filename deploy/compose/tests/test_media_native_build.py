@@ -1,4 +1,4 @@
-"""Native bootstrap integrity and image-smoke failure contracts; no Docker starts."""
+"""Native bootstrap integrity and image-smoke failure contracts; the affinity check uses Linux in Docker on macOS."""
 import copy
 import hashlib
 import importlib.util
@@ -48,6 +48,7 @@ class NativeBootstrap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported"):
             build.debian_packages("armv7l")
 
+    @patch.object(build.platform, "machine", lambda: "aarch64")
     def test_checksum_mismatch_cannot_create_or_run_an_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "new"
@@ -61,6 +62,7 @@ class NativeBootstrap(unittest.TestCase):
                 self.assertFalse((destination / "verified.json").exists())
                 self.assertEqual(list((destination / "wheelhouse").iterdir()), [])
 
+    @patch.object(build.platform, "machine", lambda: "aarch64")
     def test_existing_environment_is_never_rewritten(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "marker"
@@ -81,6 +83,17 @@ class NativeBootstrap(unittest.TestCase):
             build.selected_wheels(lock, "armv7l")
 
     def test_native_python_restricts_inherited_affinity_and_refuses_more_than_two_jobs(self):
+        if sys.platform == "darwin":
+            # Exercise the actual kernel affinity API in the same Linux image
+            # as the web teardown checks. The host has no sched_getaffinity.
+            image = next(line.split()[1] for line in (ROOT / "web/Dockerfile").read_text().splitlines()
+                         if line.startswith("FROM node:") and line.endswith(" AS build"))
+            subprocess.run(["docker", "run", "--rm", "--network=none",
+                            "--mount", f"type=bind,src={ROOT},dst=/repo,readonly",
+                            "-w", "/repo/deploy/compose/tests", image, "python3", "-m", "unittest",
+                            f"test_media_native_build.NativeBootstrap.{self._testMethodName}"],
+                           check=True, timeout=120)
+            return
         with tempfile.TemporaryDirectory() as directory:
             launcher = Path(directory) / "native-python"
             launcher.write_text(build.native_launcher_source(sys.executable))
@@ -155,7 +168,7 @@ class NativeCiBoundary(unittest.TestCase):
     """Execute the wrapper with a recording Docker boundary, never a daemon."""
     def run_wrapper(self, *, image="sha256:" + "a" * 64, exit_code=0):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             workspace = root / "checkout with spaces"
             (workspace / "backend").mkdir(parents=True)
             (workspace / "backend/Cargo.toml").write_text("[workspace]\n")

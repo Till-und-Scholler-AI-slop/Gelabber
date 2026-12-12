@@ -1,0 +1,1833 @@
+use super::*;
+
+fn id(n: u128) -> Uuid {
+    Uuid::from_u128(n)
+}
+
+fn message(n: u128, secs: i64, revision: i64) -> Message {
+    Message {
+        id: id(n),
+        channel_id: id(100),
+        author: Author {
+            id: id(1),
+            name: "Jonas".into(),
+            avatar_url: None,
+        },
+        content: format!("m{n}"),
+        created_at: chrono::DateTime::from_timestamp(secs, 0).unwrap(),
+        edited_at: None,
+        revision,
+        created_order: n as i64,
+        attachments: vec![],
+        reactions: vec![],
+        gif: None,
+        mentions: vec![],
+        mention_everyone: false,
+        reply: None,
+        previews: vec![],
+        nonce: None,
+    }
+}
+
+#[test]
+fn upsert_keeps_order_and_newest_revision() {
+    let mut c = ChannelMessages::default();
+    c.upsert(message(2, 20, 2));
+    c.upsert(message(1, 10, 1));
+    c.upsert(message(3, 30, 3));
+    assert_eq!(
+        c.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+        vec![id(1), id(2), id(3)]
+    );
+    let mut edited = message(2, 20, 5);
+    edited.content = "neu".into();
+    c.upsert(edited);
+    let stale = message(2, 20, 4);
+    c.upsert(stale);
+    assert_eq!(c.get(id(2)).unwrap().content, "neu");
+}
+
+#[test]
+fn nonce_confirms_pending_and_delete_marks_replies() {
+    let mut c = ChannelMessages::default();
+    let nonce = id(77);
+    c.pending.push(PendingMessage {
+        nonce,
+        ..PendingMessage::new(id(100), "x".into(), chrono::Utc::now())
+    });
+    let mut original = message(1, 10, 1);
+    original.nonce = Some(nonce);
+    c.upsert(original);
+    assert!(c.pending.is_empty());
+    let mut reply = message(2, 20, 2);
+    reply.reply = Some(Reply {
+        id: id(1),
+        deleted: false,
+        author: Some(ReplyAuthor {
+            id: id(1),
+            name: "Jonas".into(),
+        }),
+        excerpt: Some("m1".into()),
+        has_attachment: false,
+        has_gif: false,
+    });
+    c.upsert(reply);
+    let mut edit = message(1, 10, 3);
+    edit.content = "geändert ||geheim||".into();
+    c.upsert(edit);
+    assert_eq!(
+        c.get(id(2))
+            .unwrap()
+            .reply
+            .as_ref()
+            .unwrap()
+            .excerpt
+            .as_deref(),
+        Some("geändert ▒▒▒")
+    );
+    assert!(c.remove(id(1)));
+    let quoted = c.get(id(2)).unwrap().reply.clone().unwrap();
+    assert!(quoted.deleted && quoted.author.is_none());
+}
+
+fn page(messages: Vec<Message>) -> MessagePage {
+    serde_json::from_value(serde_json::json!({
+        "messages": messages,
+        "has_more": false,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn live_rows_survive_a_racing_page() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).loading = true;
+    // Created live while the first page was requested.
+    s.apply_message(message(3, 30, 3));
+    s.channel_mut(id(100))
+        .replace(page(vec![message(1, 10, 1), message(2, 20, 2)]));
+    let ids = |s: &State| {
+        s.channels[&id(100)]
+            .messages
+            .iter()
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&s), vec![id(1), id(2), id(3)]);
+    // A stale refetch read before 4 arrived: 2 was deleted meanwhile.
+    s.apply_message(message(4, 40, 4));
+    s.channel_mut(id(100))
+        .merge_latest(page(vec![message(1, 10, 1), message(3, 30, 3)]));
+    assert_eq!(ids(&s), vec![id(1), id(3), id(4)]);
+    // Without overlap the page replaces everything but newer live rows.
+    s.channel_mut(id(100))
+        .merge_latest(page(vec![message(5, 50, 5)]));
+    assert_eq!(ids(&s), vec![id(5)]);
+}
+
+/// An older page whose messages a newer server shaped beyond reading
+/// stops paging with the error row instead of asking for it forever.
+#[test]
+fn an_unreadable_older_page_stops_paging() {
+    let mut c = ChannelMessages {
+        loaded: true,
+        has_more: true,
+        loading_older: true,
+        ..Default::default()
+    };
+    c.upsert(message(5, 50, 5));
+    c.prepend(MessagePage {
+        messages: vec![],
+        has_more: true,
+    });
+    assert!(!c.loading_older);
+    assert!(c.error.is_some());
+    // A readable page goes on as before.
+    c.error = None;
+    c.prepend(page(vec![message(1, 10, 1)]));
+    assert_eq!(c.oldest_cursor(), Some(message(1, 10, 1).cursor()));
+    assert!(c.error.is_none() && !c.has_more);
+}
+
+/// An edit of a message older than the loaded window stays out while
+/// older pages exist: paging would skip what lies between.
+#[test]
+fn an_edit_older_than_the_window_stays_out() {
+    let mut s = State::default();
+    let more = |messages| MessagePage {
+        messages,
+        has_more: true,
+    };
+    s.channel_mut(id(100)).loading = true;
+    // Arrives while the first page is on its way.
+    s.apply_message(message(1, 10, 2));
+    s.channel_mut(id(100))
+        .replace(more(vec![message(5, 50, 5), message(6, 60, 6)]));
+    s.apply_message(message(2, 20, 3));
+    let ids: Vec<Uuid> = s.channels[&id(100)].messages.iter().map(|m| m.id).collect();
+    assert_eq!(ids, vec![id(5), id(6)]);
+    assert_eq!(
+        s.channels[&id(100)].oldest_cursor(),
+        Some(message(5, 50, 5).cursor())
+    );
+    // Without older pages it is simply part of the history.
+    s.channel_mut(id(100)).has_more = false;
+    s.apply_message(message(2, 20, 3));
+    assert_eq!(s.channels[&id(100)].messages.len(), 3);
+}
+
+/// A delete that came before the page holding the message (first page
+/// or an older one in flight) keeps it away.
+#[test]
+fn a_deleted_message_does_not_come_back_with_a_page() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).loading = true;
+    s.apply_delete(id(100), id(2));
+    let ids = |s: &State| {
+        s.channels[&id(100)]
+            .messages
+            .iter()
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    };
+    s.channel_mut(id(100))
+        .replace(page(vec![message(2, 20, 2), message(3, 30, 3)]));
+    assert_eq!(ids(&s), vec![id(3)]);
+    s.apply_delete(id(100), id(1));
+    s.channel_mut(id(100))
+        .prepend(page(vec![message(1, 10, 1)]));
+    s.apply_message(message(2, 20, 4));
+    assert_eq!(ids(&s), vec![id(3)]);
+}
+
+/// A server with voice channels Lounge (10), Kino (11) and Werkstatt
+/// (12) and the members Ada … Eve (1 … 5), for the rail's calls.
+fn calls_state() -> State {
+    let mut s = State::default();
+    let member = |n: u128, name: &str| {
+        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+            "joined_at": "2026-10-01T00:00:00Z", "role": "member", "role_ids": []})
+    };
+    let voice = |n: u128, name: &str| {
+        serde_json::json!({"id": id(n), "server_id": id(1), "limited": false,
+            "role_ids": [], "category_id": null, "name": name, "kind": "voice",
+            "created_at": "2026-10-01T00:00:00Z"})
+    };
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "permissions": [], "blocked": false, "member_permissions": [],
+        "roles": [], "categories": [],
+        "channels": [voice(10, "Lounge"), voice(11, "Kino"), voice(12, "Werkstatt")],
+        "members": [member(1, "Ada"), member(2, "Bo"), member(3, "Cy"),
+            member(4, "Dee"), member(5, "Eve")],
+    }))
+    .unwrap();
+    s.servers.push(detail.server.clone());
+    s.server_details.insert(id(1), detail);
+    s
+}
+
+fn seat(s: &mut State, user: u128, channel: u128) {
+    s.voice.entry(id(1)).or_default().insert(
+        id(user),
+        VoiceOccupant {
+            channel_id: id(channel),
+            muted: false,
+            deafened: false,
+        },
+    );
+}
+
+/// `railCalls`: one per occupied channel, a Live first, then the fuller.
+#[test]
+fn a_servers_calls_put_a_live_first_and_then_the_fuller_channel() {
+    let mut s = calls_state();
+    assert!(s.rail_calls(id(1)).is_empty());
+    for user in 1..=3 {
+        seat(&mut s, user, 10);
+    }
+    seat(&mut s, 4, 11);
+    seat(&mut s, 5, 12);
+    s.live.entry(id(1)).or_default().insert(id(12), vec![id(5)]);
+    let calls = s.rail_calls(id(1));
+    let channels: Vec<Uuid> = calls.iter().map(|c| c.channel).collect();
+    assert_eq!(channels, [id(12), id(10), id(11)]);
+    let live: Vec<bool> = calls.iter().map(|c| c.live).collect();
+    assert_eq!(live, [true, false, false]);
+    assert_eq!(calls[1].users, [id(1), id(2), id(3)]);
+    // A Live left over from someone no longer seated marks nothing.
+    s.live.entry(id(1)).or_default().insert(id(11), vec![id(1)]);
+    assert!(!s.rail_calls(id(1))[2].live);
+    // Another server's seats are not this one's.
+    assert!(s.rail_calls(id(2)).is_empty());
+}
+
+/// `railCallLines`: the channel, up to three names sorted like the
+/// sidebar, and the others counted.
+#[test]
+fn a_calls_line_names_three_people_and_counts_the_others() {
+    let mut s = calls_state();
+    for user in [5, 4, 3, 2, 1] {
+        seat(&mut s, user, 10);
+    }
+    let calls = s.rail_calls(id(1));
+    let (lines, more) = s.rail_call_lines(id(1), &calls);
+    assert_eq!(
+        lines,
+        [RailCallLine {
+            channel: "Lounge".into(),
+            live_names: vec![],
+            you_live: false,
+            names: vec!["Ada".into(), "Bo".into(), "Cy".into()],
+            more: 2,
+            live: false,
+        }]
+    );
+    assert_eq!(more, 0);
+}
+
+/// Who is live is named first, before the others (GEL-173); the
+/// viewer only as `you_live`, which takes one of the three names.
+#[test]
+fn a_calls_line_names_who_is_live_first() {
+    let mut s = calls_state();
+    for user in [1, 2, 4, 5] {
+        seat(&mut s, user, 10);
+    }
+    s.live.entry(id(1)).or_default().insert(id(10), vec![id(5)]);
+    let calls = s.rail_calls(id(1));
+    assert_eq!(calls[0].live_users, [id(5)]);
+    let (lines, _) = s.rail_call_lines(id(1), &calls);
+    assert_eq!(
+        lines,
+        [RailCallLine {
+            channel: "Lounge".into(),
+            live_names: vec!["Eve".into()],
+            you_live: false,
+            names: vec!["Ada".into(), "Bo".into()],
+            more: 1,
+            live: true,
+        }]
+    );
+
+    // Bo is the one signed in, and live too.
+    s.session = Session::Authenticated(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "id": id(2), "email": "bo@example.test", "name": "Bo",
+            "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
+            "locale": "de",
+        }))
+        .unwrap(),
+    ));
+    s.live
+        .entry(id(1))
+        .or_default()
+        .insert(id(10), vec![id(2), id(5)]);
+    let calls = s.rail_calls(id(1));
+    let (lines, _) = s.rail_call_lines(id(1), &calls);
+    assert_eq!(
+        (
+            &lines[0].live_names,
+            lines[0].you_live,
+            &lines[0].names,
+            lines[0].more
+        ),
+        (&vec!["Eve".to_owned()], true, &vec!["Ada".to_owned()], 1)
+    );
+}
+
+#[test]
+fn a_tooltip_lists_two_calls_and_counts_the_others() {
+    let mut s = calls_state();
+    seat(&mut s, 1, 10);
+    seat(&mut s, 2, 11);
+    seat(&mut s, 3, 12);
+    s.live.entry(id(1)).or_default().insert(id(11), vec![id(2)]);
+    let calls = s.rail_calls(id(1));
+    let (lines, more) = s.rail_call_lines(id(1), &calls);
+    let shown: Vec<(&str, bool)> = lines.iter().map(|l| (l.channel.as_str(), l.live)).collect();
+    assert_eq!(shown, [("Kino", true), ("Lounge", false)]);
+    assert_eq!(more, 1);
+}
+
+/// Without the server's detail there is nothing to name; a channel it
+/// does not list has no line, a person it does not list is counted.
+#[test]
+fn a_calls_line_waits_for_the_detail_and_skips_what_it_does_not_list() {
+    let mut s = calls_state();
+    seat(&mut s, 1, 10);
+    seat(&mut s, 77, 10);
+    seat(&mut s, 2, 99);
+    let calls = s.rail_calls(id(1));
+    assert_eq!(calls.len(), 2);
+    let (lines, more) = s.rail_call_lines(id(1), &calls);
+    assert_eq!(
+        lines,
+        [RailCallLine {
+            channel: "Lounge".into(),
+            live_names: vec![],
+            you_live: false,
+            names: vec!["Ada".into()],
+            more: 1,
+            live: false,
+        }]
+    );
+    assert_eq!(more, 0);
+    s.server_details.clear();
+    assert_eq!(s.rail_call_lines(id(1), &calls), (Vec::new(), 0));
+}
+
+/// GEL-173: the gateway sends a server's voice roster only to sockets
+/// subscribed to it, so every listed server is, also one never opened.
+#[test]
+fn every_listed_server_is_subscribed_for_its_calls() {
+    let mut s = calls_state();
+    let mut other = s.servers[0].clone();
+    other.id = id(2);
+    s.servers.push(other);
+    let keys: Vec<String> = s.desired_topics().iter().map(Topic::key).collect();
+    assert!(keys.contains(&Topic::server(id(1)).key()));
+    assert!(keys.contains(&Topic::server(id(2)).key()));
+    // Its server topic only: channels are subscribed where it is open.
+    assert_eq!(keys.len(), 2);
+}
+
+#[test]
+fn last_server_stays_subscribed_and_reset_bumps_the_epoch() {
+    let mut s = State::default();
+    let (server, dm) = (id(1), id(2));
+    s.last_server = Some(server);
+    s.view = View {
+        server: None,
+        channel: Some(dm),
+    };
+    let keys: Vec<String> = s.desired_topics().iter().map(Topic::key).collect();
+    assert!(keys.contains(&Topic::server(server).key()));
+    assert!(keys.contains(&Topic::dm(dm).key()));
+    s.forget_server(server);
+    assert_eq!(s.last_server, None);
+    let epoch = s.epoch;
+    s.reset_account();
+    assert_eq!(s.epoch, epoch + 1);
+}
+
+/// A voice channel has a chat (GEL-211): its events come like a text
+/// channel's, whether or not the user sits in the room.
+#[test]
+fn every_channel_of_the_server_is_subscribed() {
+    let mut s = State::default();
+    let channel = |n: u128, kind: &str| {
+        serde_json::json!({"id": id(n), "server_id": id(1), "limited": false,
+            "role_ids": [], "category_id": null, "name": "kanal", "kind": kind,
+            "created_at": "2026-10-01T00:00:00Z"})
+    };
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "permissions": [], "blocked": false, "member_permissions": [],
+        "roles": [], "categories": [], "members": [],
+        "channels": [channel(100, "text"), channel(200, "voice")],
+    }))
+    .unwrap();
+    s.server_details.insert(id(1), detail);
+    s.view = View {
+        server: Some(id(1)),
+        channel: None,
+    };
+    let keys: Vec<String> = s.desired_topics().iter().map(Topic::key).collect();
+    assert!(keys.contains(&Topic::channel(id(1), id(100)).key()));
+    assert!(keys.contains(&Topic::channel(id(1), id(200)).key()));
+}
+
+/// A blocked server stays listed, marked, without anything else of it;
+/// a second block is no news.
+#[test]
+fn a_blocked_server_stays_listed_and_marked() {
+    let mut s = State::default();
+    let server = |n: u128, name: &str| -> Server {
+        serde_json::from_value(serde_json::json!({
+            "id": id(n), "name": name, "owner_id": id(9), "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": [], "blocked": false, "member_permissions": [],
+        }))
+        .unwrap()
+    };
+    s.servers = vec![server(1, "Wohnzimmer"), server(2, "Spieleabend")];
+    let blocked = id(1);
+    s.view = View {
+        server: Some(blocked),
+        channel: None,
+    };
+    s.last_server = Some(blocked);
+    s.voice_self.server = Some(blocked);
+    s.voice.insert(blocked, HashMap::new());
+    assert!(s.mark_server_blocked(blocked));
+    let names: Vec<&str> = s.servers.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["Wohnzimmer", "Spieleabend"]);
+    assert!(s.servers[0].blocked && !s.servers[1].blocked);
+    assert_eq!(s.view, View::default());
+    assert_eq!(s.last_server, None);
+    assert_eq!(s.voice_self, VoiceSelf::default());
+    assert!(!s.voice.contains_key(&blocked));
+    assert!(
+        !s.desired_topics()
+            .iter()
+            .any(|t| t.key() == Topic::server(blocked).key())
+    );
+    assert!(!s.mark_server_blocked(blocked));
+    // Not listed (yet): still news.
+    assert!(s.mark_server_blocked(id(3)));
+    assert_eq!(s.servers.len(), 2);
+}
+
+fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
+    ApiError::Api {
+        status,
+        code: code.into(),
+        message: String::new(),
+        fields,
+        retry_after: None,
+        request_id: None,
+        scope: None,
+    }
+}
+
+/// GEL-306: a send the missing connection stopped waits for it, an
+/// answer is final, and a bind whose answer was lost waits only where
+/// the server drops a repeated nonce; elsewhere it stays uncertain.
+#[test]
+fn a_send_without_connection_waits_and_an_answer_is_final() {
+    let at = chrono::Utc::now();
+    let none = serde_json::Value::Null;
+    let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
+    let refused = ApiError::network(crate::NetworkFault::Unreachable, "connection refused");
+    for dedupe in [true, false] {
+        // Before the bind nothing can be saved.
+        assert_eq!(
+            SendStatus::after(SendStage::Upload, lost.clone(), dedupe, at),
+            SendStatus::Queued
+        );
+        assert_eq!(
+            SendStatus::after(
+                SendStage::Presign,
+                api(503, "internal", none.clone()),
+                dedupe,
+                at
+            ),
+            SendStatus::Queued
+        );
+        // No connection came about: the bind never left.
+        assert_eq!(
+            SendStatus::after(SendStage::Bind, refused.clone(), dedupe, at),
+            SendStatus::Queued
+        );
+        for (status, code) in [
+            (403, "forbidden"),
+            (422, "validation_failed"),
+            (429, "rate_limited"),
+            (502, "upstream_unavailable"),
+        ] {
+            let after =
+                SendStatus::after(SendStage::Bind, api(status, code, none.clone()), dedupe, at);
+            assert!(
+                matches!(after, SendStatus::Failed(SendError::Request { .. })),
+                "{status} {code}: {after:?}"
+            );
+        }
+    }
+    for error in [
+        lost.clone(),
+        api(408, "internal", none.clone()),
+        api(502, "internal", none.clone()),
+        api(503, "internal", none.clone()),
+        api(504, "internal", none.clone()),
+    ] {
+        assert_eq!(
+            SendStatus::after(SendStage::Bind, error.clone(), true, at),
+            SendStatus::Queued,
+            "{error:?}"
+        );
+        assert_eq!(
+            SendStatus::after(SendStage::Bind, error.clone(), false, at),
+            SendStatus::Uncertain(error)
+        );
+    }
+    // A server fault at the bind: sending it again is safe only where
+    // the server recognises the nonce.
+    let fault = api(500, "internal", none);
+    assert_eq!(
+        SendStatus::after(SendStage::Bind, fault.clone(), false, at),
+        SendStatus::Uncertain(fault.clone())
+    );
+    assert_eq!(
+        SendStatus::after(SendStage::Bind, fault.clone(), true, at),
+        SendStatus::Failed(SendError::Request { error: fault, at })
+    );
+}
+
+/// GEL-306: what the app keeps across a restart comes back queued (a
+/// bind on its way only where the server recognises the nonce), failed
+/// and uncertain ones as they were, and one with files failed, naming
+/// them, with its text.
+#[test]
+fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
+    let at = chrono::Utc::now();
+    let row = |n: u128, status: SendStatus| PendingMessage {
+        nonce: id(n),
+        status,
+        reply_to: Some(id(50)),
+        ..PendingMessage::new(id(100), format!("Nachricht {n}"), at)
+    };
+    let forbidden = api(403, "forbidden", serde_json::Value::Null);
+    let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
+    let mut with_files = row(3, SendStatus::Queued);
+    with_files.stage = SendStage::Upload;
+    with_files.files = ["a.png", "b.pdf"]
+        .map(|name| OutgoingFile {
+            filename: name.into(),
+            content_type: "application/octet-stream".into(),
+            data: std::sync::Arc::new(vec![1, 2, 3]),
+            description: None,
+        })
+        .to_vec();
+    let rows = [
+        row(1, SendStatus::Queued),
+        row(2, SendStatus::Sending),
+        with_files,
+        row(
+            4,
+            SendStatus::Failed(SendError::Request {
+                error: forbidden.clone(),
+                at,
+            }),
+        ),
+        row(5, SendStatus::Uncertain(lost.clone())),
+    ];
+    let kept: Vec<StoredSend> = rows.iter().map(PendingMessage::stored).collect();
+    let json = serde_json::to_string(&kept).unwrap();
+    let back: Vec<StoredSend> = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, kept);
+    let restored = |dedupe| -> Vec<PendingMessage> {
+        back.iter()
+            .cloned()
+            .map(|s| PendingMessage::restored(s, dedupe))
+            .collect()
+    };
+    let statuses = |rows: Vec<PendingMessage>| -> Vec<SendStatus> {
+        rows.into_iter().map(|p| p.status).collect()
+    };
+    let files_lost = SendStatus::Failed(SendError::FilesLost(vec!["a.png".into(), "b.pdf".into()]));
+    let refused = SendStatus::Failed(SendError::Request {
+        error: forbidden,
+        at,
+    });
+    assert_eq!(
+        statuses(restored(true)),
+        [
+            SendStatus::Queued,
+            SendStatus::Queued,
+            files_lost.clone(),
+            refused.clone(),
+            SendStatus::Uncertain(lost.clone()),
+        ]
+    );
+    let old = restored(false);
+    assert!(matches!(old[1].status, SendStatus::Uncertain(_)));
+    assert_eq!(old[0].status, SendStatus::Queued);
+    assert_eq!(old[2].status, files_lost);
+    let again = restored(true);
+    assert_eq!(again[2].content, "Nachricht 3");
+    assert!(again[2].files.is_empty());
+    assert_eq!(
+        (again[0].nonce, again[0].reply_to, again[0].channel_id),
+        (id(1), Some(id(50)), id(100))
+    );
+}
+
+/// The live echo of my own message settles the queued send it names.
+#[test]
+fn a_live_echo_settles_a_queued_send() {
+    let mut c = ChannelMessages::default();
+    c.pending.push(PendingMessage {
+        nonce: id(77),
+        status: SendStatus::Queued,
+        ..PendingMessage::new(id(100), "x".into(), chrono::Utc::now())
+    });
+    let mut echo = message(1, 10, 1);
+    echo.nonce = Some(id(77));
+    c.upsert(echo);
+    assert!(c.pending.is_empty());
+}
+
+#[test]
+fn a_lost_bind_answer_leaves_the_send_uncertain() {
+    let none = serde_json::Value::Null;
+    let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
+    assert!(send_uncertain(SendStage::Bind, &lost));
+    assert!(send_uncertain(
+        SendStage::Bind,
+        &api(502, "internal", none.clone())
+    ));
+    assert!(send_uncertain(
+        SendStage::Bind,
+        &api(408, "internal", none.clone())
+    ));
+    // A refusal is an answer: the message was not saved.
+    assert!(!send_uncertain(
+        SendStage::Bind,
+        &api(403, "forbidden", none.clone())
+    ));
+    // The API asks the GIF service before it saves anything.
+    assert!(!send_uncertain(
+        SendStage::Bind,
+        &api(502, "upstream_unavailable", none.clone())
+    ));
+    assert!(!send_uncertain(
+        SendStage::Bind,
+        &api(503, "upstream_quota", none.clone())
+    ));
+    // Before the bind nothing can be saved yet.
+    assert!(!send_uncertain(SendStage::Upload, &lost));
+    assert!(!send_uncertain(SendStage::Presign, &lost));
+    assert_eq!(
+        SendStage::Bind.failed(),
+        "Nachricht speichern fehlgeschlagen."
+    );
+
+    let mut p = PendingMessage::new(id(100), "x".into(), chrono::Utc::now());
+    p.files = vec![
+        OutgoingFile {
+            filename: "a.txt".into(),
+            content_type: "text/plain".into(),
+            data: Default::default(),
+            description: None,
+        };
+        3
+    ];
+    p.stage = SendStage::Upload;
+    p.uploaded = vec![id(1)];
+    assert_eq!(p.upload_state(0), UploadState::Done);
+    assert_eq!(p.upload_state(1), UploadState::Uploading);
+    assert_eq!(p.upload_state(2), UploadState::Waiting);
+    // Failed on the second file: it stays going up, the third waits.
+    p.status = SendStatus::Failed(SendError::Request {
+        error: api(500, "internal", none.clone()),
+        at: chrono::Utc::now(),
+    });
+    assert_eq!(p.upload_state(1), UploadState::Uploading);
+    assert_eq!(p.upload_state(2), UploadState::Waiting);
+    // A retry that uploads again keeps those that arrived before done.
+    p.status = SendStatus::Sending;
+    p.arrived = 2;
+    p.uploaded.clear();
+    p.stage = SendStage::Presign;
+    assert_eq!(p.upload_state(0), UploadState::Uploading);
+    assert_eq!(p.upload_state(1), UploadState::Done);
+    assert_eq!(p.upload_state(2), UploadState::Waiting);
+
+    let rejected = api(
+        422,
+        "validation_failed",
+        serde_json::json!({"attachment_ids.1": "mismatch"}),
+    );
+    assert_eq!(
+        rejected_uploads(&rejected),
+        Some(vec![(
+            Some(1),
+            "attachment_ids.1".into(),
+            "mismatch".into()
+        )])
+    );
+    let content = api(
+        422,
+        "validation_failed",
+        serde_json::json!({"content": "too_long"}),
+    );
+    assert_eq!(rejected_uploads(&content), None);
+    // The presign's complaint about the file is not a lost upload.
+    let too_large = api(
+        422,
+        "validation_failed",
+        serde_json::json!({"size": "too_long"}),
+    );
+    assert_eq!(rejected_uploads(&too_large), None);
+    let wrong_size = api(
+        422,
+        "validation_failed",
+        serde_json::json!({"size": "invalid"}),
+    );
+    assert_eq!(
+        rejected_uploads(&wrong_size),
+        Some(vec![(None, "size".into(), "invalid".into())])
+    );
+}
+
+const MINUTE: i64 = 60_000;
+
+fn live(u: Uuid, c: Uuid) -> VoiceEntry {
+    VoiceEntry {
+        u,
+        c,
+        m: false,
+        d: false,
+        s: true,
+        ls: None,
+    }
+}
+
+// liveNotices.test.ts "which starts are new".
+#[test]
+fn a_start_is_new_and_the_same_live_again_is_not() {
+    let (srv, lounge, ada) = (id(1), id(2), id(3));
+    let mut starts = LiveStarts::default();
+    assert!(starts.start(srv, lounge, ada, 0));
+    assert!(!starts.start(srv, lounge, ada, 20 * MINUTE));
+}
+
+#[test]
+fn a_live_from_a_roster_is_no_start_unless_its_event_follows_at_once() {
+    let (srv, lounge, ada, bob) = (id(1), id(2), id(3), id(4));
+    let mut starts = LiveStarts::default();
+    starts.roster(srv, &[live(ada, lounge)], 0);
+    // Opened while Ada was live: a start frame for it later is no news.
+    assert!(!starts.start(srv, lounge, ada, LIVE_ROSTER_GRACE_MS));
+    // The server can send the roster a moment before the start event.
+    starts.roster(srv, &[live(bob, lounge)], MINUTE);
+    assert!(starts.start(srv, lounge, bob, MINUTE + 300));
+}
+
+#[test]
+fn a_restart_within_the_cooldown_after_the_end_is_not_new() {
+    let (srv, lounge, ada) = (id(1), id(2), id(3));
+    let mut starts = LiveStarts::default();
+    assert!(starts.start(srv, lounge, ada, 0));
+    // Live for half an hour: the cooldown runs from the end.
+    starts.end(srv, lounge, ada, 30 * MINUTE);
+    assert!(!starts.start(srv, lounge, ada, 39 * MINUTE));
+    starts.end(srv, lounge, ada, 39 * MINUTE + 1);
+    assert!(starts.start(srv, lounge, ada, 49 * MINUTE + 1));
+}
+
+#[test]
+fn the_cooldown_holds_when_the_roster_shows_the_restart_first() {
+    let (srv, lounge, ada) = (id(1), id(2), id(3));
+    let mut starts = LiveStarts::default();
+    starts.start(srv, lounge, ada, 0);
+    starts.end(srv, lounge, ada, MINUTE);
+    starts.roster(srv, &[live(ada, lounge)], 2 * MINUTE);
+    assert!(!starts.start(srv, lounge, ada, 2 * MINUTE + 100));
+}
+
+#[test]
+fn a_live_a_roster_found_gone_starts_no_cooldown_but_keeps_an_earlier_one() {
+    let (srv, lounge, ada) = (id(1), id(2), id(3));
+    let mut starts = LiveStarts::default();
+    starts.start(srv, lounge, ada, 0);
+    // Ended while this device was offline: when is not known.
+    starts.roster(srv, &[], 3 * 60 * MINUTE);
+    assert!(starts.start(srv, lounge, ada, 3 * 60 * MINUTE + 1));
+    starts.end(srv, lounge, ada, 4 * 60 * MINUTE);
+    starts.roster(srv, &[live(ada, lounge)], 4 * 60 * MINUTE);
+    starts.roster(srv, &[], 4 * 60 * MINUTE + 1);
+    assert!(!starts.start(srv, lounge, ada, 4 * 60 * MINUTE + 2));
+}
+
+#[test]
+fn starts_count_per_server_voice_channel_and_person() {
+    let (srv, other, lounge, bar, ada, bob) = (id(1), id(9), id(2), id(5), id(3), id(4));
+    let mut starts = LiveStarts::default();
+    assert!(starts.start(srv, lounge, ada, 0));
+    assert!(starts.start(srv, bar, ada, 0));
+    assert!(starts.start(srv, lounge, bob, 0));
+    assert!(starts.start(other, lounge, ada, 0));
+}
+
+// "live notices from voice frames": what reaches the queue.
+#[test]
+fn frames_queue_only_new_lives_of_others() {
+    let (srv, lounge, bar, ada) = (id(1), id(2), id(5), id(3));
+    let mut s = State::default();
+    let me = Author {
+        id: id(7),
+        name: "Ich".into(),
+        avatar_url: None,
+    };
+    s.session = Session::Authenticated(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "id": me.id, "email": "ich@example.test", "name": "Ich",
+            "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
+            "locale": "de",
+        }))
+        .unwrap(),
+    ));
+    // The open server: its Lives are announced.
+    s.view.server = Some(srv);
+    let frame = |t, u: Uuid, c: Uuid, replay| SigFrame {
+        t,
+        s: srv,
+        c: Some(c),
+        u: Some(u),
+        k: Some(TrackKind::S),
+        on: None,
+        m: None,
+        d: None,
+        snap: None,
+        replay,
+        w: None,
+    };
+    let at = chrono::Utc::now();
+    let roster = SigFrame {
+        c: None,
+        u: None,
+        k: None,
+        snap: Some(vec![live(ada, lounge)]),
+        ..frame(SigKind::R, ada, lounge, false)
+    };
+    s.live_event(&roster, 0, at);
+    s.live_event(&frame(SigKind::P, id(8), bar, true), 0, at);
+    s.live_event(
+        &frame(SigKind::P, ada, lounge, false),
+        LIVE_ROSTER_GRACE_MS,
+        at,
+    );
+    // My own Live is no news either.
+    s.live_event(&frame(SigKind::P, me.id, bar, false), MINUTE, at);
+    assert!(s.live_started.is_empty());
+    s.live_event(&frame(SigKind::P, ada, bar, false), MINUTE, at);
+    assert_eq!(s.live_started.len(), 1);
+    assert_eq!((s.live_started[0].seq, s.live_started[0].channel), (1, bar));
+    // A reconnect's stop and start announce nothing more.
+    s.live_event(&frame(SigKind::U, ada, bar, false), 2 * MINUTE, at);
+    s.live_event(&frame(SigKind::P, ada, bar, false), 2 * MINUTE + 2_000, at);
+    assert_eq!(s.live_started.len(), 1);
+    s.live_event(&frame(SigKind::U, ada, bar, false), 3 * MINUTE, at);
+    s.live_event(
+        &frame(SigKind::P, ada, bar, false),
+        3 * MINUTE + LIVE_NOTICE_COOLDOWN_MS,
+        at,
+    );
+    assert_eq!(s.live_started.len(), 2);
+    assert_eq!(s.live_started[1].seq, 2);
+}
+
+/// The app hears the Lives of every listed server, for the rail's
+/// markers (GEL-173). Only those of the open or last server and of the
+/// call's server reach the queue the toast, the system notification and
+/// the cue are made from.
+#[test]
+fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
+    let (open, last, call, other) = (id(1), id(11), id(12), id(13));
+    let (lounge, ada) = (id(2), id(3));
+    let start = |s: Uuid| SigFrame {
+        t: SigKind::P,
+        s,
+        c: Some(lounge),
+        u: Some(ada),
+        k: Some(TrackKind::S),
+        on: None,
+        m: None,
+        d: None,
+        snap: None,
+        replay: false,
+        w: None,
+    };
+    let stop = |s: Uuid| SigFrame {
+        t: SigKind::U,
+        ..start(s)
+    };
+    let at = chrono::Utc::now();
+    let queued = |s: &State| s.live_started.iter().map(|l| l.server).collect::<Vec<_>>();
+    let mut s = State::default();
+    s.view.server = Some(open);
+    s.last_server = Some(last);
+
+    s.live_event(&start(other), 0, at);
+    // The server last open is not the one that counts while one is open.
+    s.live_event(&start(last), 0, at);
+    assert!(s.live_started.is_empty());
+    s.live_event(&start(open), 0, at);
+    assert_eq!(queued(&s), [open]);
+
+    // In settings no server is open: the last one's Lives are announced.
+    s.view.server = None;
+    s.live_event(&start(other), 0, at);
+    assert_eq!(queued(&s), [open]);
+    s.live_event(&stop(last), MINUTE, at);
+    s.live_event(&start(last), MINUTE + LIVE_NOTICE_COOLDOWN_MS, at);
+    assert_eq!(queued(&s), [open, last]);
+
+    // And those of the server whose call I am in.
+    s.live_event(&start(call), 0, at);
+    assert_eq!(queued(&s), [open, last]);
+    s.voice_self.server = Some(call);
+    s.voice_self.channel = Some(id(5));
+    s.live_event(&stop(call), MINUTE, at);
+    s.live_event(&start(call), MINUTE + LIVE_NOTICE_COOLDOWN_MS, at);
+    assert_eq!(queued(&s), [open, last, call]);
+
+    // A Live heard while its server was quiet is no news once I open
+    // that server: it is known, as one a roster showed.
+    s.view.server = Some(other);
+    s.live_event(&start(other), 2 * MINUTE, at);
+    assert_eq!(queued(&s), [open, last, call]);
+}
+
+#[test]
+fn failed_writes_name_what_did_not_happen() {
+    assert_eq!(failure_text("delete:1"), Some("Nachricht nicht gelöscht."));
+    assert_eq!(
+        failure_text("delete_channel:1"),
+        Some("Kanal nicht gelöscht.")
+    );
+    assert_eq!(failure_text("dm"), Some("Unterhaltung nicht geöffnet."));
+    assert_eq!(failure_text("notify_menu"), Some("Nicht gespeichert."));
+    assert_eq!(failure_text("read:1"), Some("Nicht als gelesen markiert."));
+    assert_eq!(failure_text("notifications"), None);
+    // Loads and form-only writes have their own error places.
+    assert_eq!(failure_text("server:1"), None);
+    assert_eq!(failure_text("login"), None);
+    assert_eq!(
+        gone_text("react:1"),
+        Some("Die Nachricht gibt es nicht mehr.")
+    );
+    assert_eq!(gone_text("delete:1"), None);
+}
+
+#[test]
+fn excerpt_matches_the_server() {
+    let long = "a ".repeat(80);
+    let e = excerpt(&long);
+    assert_eq!(e.chars().count(), 101);
+    assert!(e.ends_with('…'));
+    assert_eq!(excerpt("x\n\ny  z"), "x y z");
+    assert_eq!(excerpt("a || b"), "a || b");
+}
+
+#[test]
+fn typing_text_is_german() {
+    let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(typing_text(&n(&[])), "");
+    assert_eq!(typing_text(&n(&["Lena"])), "Lena tippt…");
+    assert_eq!(typing_text(&n(&["A", "B"])), "A und B tippen…");
+    assert_eq!(
+        typing_text(&n(&["A", "B", "C", "D"])),
+        "A, B und 2 weitere tippen…"
+    );
+    let mut s = State::default();
+    let now = Instant::now();
+    s.apply_typing(id(5), id(6), true, now);
+    assert_eq!(s.typing_text(id(5), now), "Jemand tippt…");
+    assert!(s.prune_typing(now + TYPING_TTL));
+    assert_eq!(s.typing_text(id(5), now), "");
+}
+
+#[test]
+fn typing_text_in_english() {
+    let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(typing_text(&n(&["Lena"])), "Lena is typing…");
+    assert_eq!(typing_text(&n(&["A", "B"])), "A and B are typing…");
+    assert_eq!(
+        typing_text(&n(&["A", "B", "C"])),
+        "A, B and 1 other are typing…"
+    );
+    assert_eq!(
+        typing_text(&n(&["A", "B", "C", "D"])),
+        "A, B and 2 others are typing…"
+    );
+    assert_eq!(failure_text("kick:1"), Some("Member not removed."));
+    assert_eq!(SendStage::Upload.failed(), "File upload failed.");
+}
+
+#[test]
+fn presence_snapshot_and_updates() {
+    let mut s = State::default();
+    let snap = [
+        PresenceEntry {
+            u: id(1),
+            st: PresenceStatus::Online,
+        },
+        PresenceEntry {
+            u: id(2),
+            st: PresenceStatus::Offline,
+        },
+    ];
+    s.apply_presence(id(9), None, None, Some(&snap));
+    assert_eq!(s.presence_of(id(9), id(1)), PresenceStatus::Online);
+    assert_eq!(s.presence[&id(9)].len(), 1);
+    s.apply_presence(id(9), Some(id(1)), Some(PresenceStatus::Idle), None);
+    assert_eq!(s.presence_of(id(9), id(1)), PresenceStatus::Idle);
+    s.apply_presence(id(9), Some(id(1)), Some(PresenceStatus::Offline), None);
+    assert_eq!(s.presence_of(id(9), id(1)), PresenceStatus::Offline);
+}
+
+/// GEL-304: the account's own seat in a roster is a call on another
+/// device, unless it is the channel this device's call is in; others'
+/// seats are not, and signed out there is none.
+#[test]
+fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
+    let (home, club, sofa, kino, bar, me, ada) = (id(1), id(2), id(3), id(4), id(5), id(7), id(8));
+    let seat = |channel_id| VoiceOccupant {
+        channel_id,
+        muted: false,
+        deafened: false,
+    };
+    let mut s = State::default();
+    s.voice.insert(home, [(me, seat(sofa))].into());
+    assert_eq!(s.seat_elsewhere(None), None, "signed out");
+    s.session = Session::Authenticated(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "id": me, "email": "ich@example.test", "name": "Ich",
+            "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
+            "locale": "de",
+        }))
+        .unwrap(),
+    ));
+    // Not in a call here: any own seat is elsewhere.
+    assert_eq!(s.seat_elsewhere(None), Some((home, sofa)));
+    // In that very channel here: the seat is this device's.
+    assert_eq!(s.seat_elsewhere(Some((home, sofa))), None);
+    // Here in another channel, or on another server: elsewhere.
+    assert_eq!(s.seat_elsewhere(Some((home, kino))), Some((home, sofa)));
+    assert_eq!(s.seat_elsewhere(Some((club, sofa))), Some((home, sofa)));
+    // This device's seat on one server, the other device's on another.
+    s.voice
+        .insert(club, [(me, seat(bar)), (ada, seat(kino))].into());
+    assert_eq!(s.seat_elsewhere(Some((home, sofa))), Some((club, bar)));
+    // Someone else's seat is no call of mine.
+    s.voice.insert(club, [(ada, seat(bar))].into());
+    assert_eq!(s.seat_elsewhere(Some((home, sofa))), None);
+    s.voice.clear();
+    assert_eq!(s.seat_elsewhere(None), None);
+}
+
+#[test]
+fn voice_roster_follows_sig() {
+    let mut s = State::default();
+    let (srv, a, b, u) = (id(1), id(2), id(3), id(4));
+    let sig = |t, c: Option<Uuid>| SigFrame {
+        t,
+        s: srv,
+        c,
+        u: Some(u),
+        k: None,
+        on: None,
+        m: None,
+        d: None,
+        snap: None,
+        replay: false,
+        w: None,
+    };
+    s.apply_sig(&SigFrame {
+        snap: Some(vec![VoiceEntry {
+            u,
+            c: a,
+            m: true,
+            d: false,
+            s: true,
+            ls: None,
+        }]),
+        u: None,
+        ..sig(SigKind::R, None)
+    });
+    assert!(s.voice_occupants(srv, a)[0].1.muted);
+    assert!(s.is_live(srv, a, u));
+    s.apply_sig(&sig(SigKind::J, Some(b)));
+    assert!(s.voice_occupants(srv, a).is_empty());
+    assert!(s.voice_occupants(srv, b)[0].1.muted);
+    s.apply_sig(&SigFrame {
+        on: Some(true),
+        ..sig(SigKind::D, Some(b))
+    });
+    let o = s.voice_occupants(srv, b)[0].1;
+    assert!(o.deafened && o.muted);
+    // A leave of the old room only drops the Live there.
+    s.apply_sig(&sig(SigKind::L, Some(a)));
+    assert!(!s.is_live(srv, a, u));
+    assert_eq!(s.voice_occupants(srv, b).len(), 1);
+    s.apply_sig(&sig(SigKind::L, Some(b)));
+    assert!(s.voice_occupants(srv, b).is_empty());
+}
+
+/// GEL-109: a snapshot (a reconnect, a subscribe) keeps the order people
+/// went live in, not its own order by user id.
+#[test]
+fn a_snapshot_keeps_the_order_lives_began_in() {
+    let mut s = State::default();
+    let (srv, room) = (id(1), id(2));
+    let entry = |u, ls| VoiceEntry {
+        u,
+        c: room,
+        m: false,
+        d: false,
+        s: true,
+        ls,
+    };
+    let snap = |entries| SigFrame {
+        t: SigKind::R,
+        s: srv,
+        c: None,
+        u: None,
+        k: None,
+        on: None,
+        m: None,
+        d: None,
+        snap: Some(entries),
+        replay: false,
+        w: None,
+    };
+    // id(9) went live first, id(5) after.
+    s.apply_sig(&snap(vec![
+        entry(id(5), Some(2_000)),
+        VoiceEntry {
+            s: false,
+            ..entry(id(7), None)
+        },
+        entry(id(9), Some(1_000)),
+    ]));
+    assert_eq!(s.live[&srv][&room], vec![id(9), id(5)]);
+    // A Live that starts now goes behind them, and the next snapshot
+    // keeps it there.
+    s.apply_sig(&SigFrame {
+        t: SigKind::P,
+        c: Some(room),
+        u: Some(id(4)),
+        k: Some(TrackKind::S),
+        snap: None,
+        ..snap(vec![])
+    });
+    assert_eq!(s.live[&srv][&room], vec![id(9), id(5), id(4)]);
+    s.apply_sig(&snap(vec![
+        entry(id(4), Some(3_000)),
+        entry(id(5), Some(2_000)),
+        entry(id(9), Some(1_000)),
+    ]));
+    assert_eq!(s.live[&srv][&room], vec![id(9), id(5), id(4)]);
+}
+
+#[test]
+fn watches_follow_sig_and_split_the_room() {
+    let mut s = State::default();
+    let (srv, room, other) = (id(1), id(2), id(3));
+    let (owner, ada, bea, cid) = (id(10), id(11), id(12), id(13));
+    let sig = |t, u: Uuid, c: Uuid| SigFrame {
+        t,
+        s: srv,
+        c: Some(c),
+        u: Some(u),
+        k: None,
+        on: None,
+        m: None,
+        d: None,
+        snap: None,
+        replay: false,
+        w: None,
+    };
+    let watch = |u: Uuid, c: Uuid, owners: Vec<Uuid>| SigFrame {
+        w: Some(owners),
+        ..sig(SigKind::W, u, c)
+    };
+    for u in [owner, ada, bea, cid] {
+        s.apply_sig(&sig(SigKind::J, u, room));
+    }
+    assert_eq!(
+        s.watchers_of(srv, room, owner),
+        (vec![], vec![ada, bea, cid])
+    );
+    s.apply_sig(&watch(ada, room, vec![owner]));
+    s.apply_sig(&watch(bea, room, vec![cid, owner]));
+    assert_eq!(s.watchers_of(srv, room, owner), (vec![ada, bea], vec![cid]));
+    // The owner is never in either list.
+    assert_eq!(s.watchers_of(srv, room, cid), (vec![bea], vec![owner, ada]));
+    // Each frame is the full set.
+    s.apply_sig(&watch(bea, room, vec![]));
+    assert_eq!(s.watchers_of(srv, room, owner).0, vec![ada]);
+    // A frame without the set reads as watching nothing.
+    s.apply_sig(&sig(SigKind::W, ada, room));
+    assert!(s.watchers_of(srv, room, owner).0.is_empty());
+    s.apply_sig(&watch(ada, room, vec![owner]));
+    s.apply_sig(&watch(bea, room, vec![owner]));
+    // A leave of another room keeps the watches here.
+    s.apply_sig(&sig(SigKind::L, ada, other));
+    assert_eq!(s.watchers_of(srv, room, owner).0, vec![ada, bea]);
+    s.apply_sig(&sig(SigKind::L, ada, room));
+    assert_eq!(s.watchers_of(srv, room, owner), (vec![bea], vec![cid]));
+    assert!(!s.watches[&srv][&room].contains_key(&ada));
+    // A snapshot keeps the watches of those still in a call.
+    let entry = |u| VoiceEntry {
+        u,
+        c: room,
+        m: false,
+        d: false,
+        s: u == owner,
+        ls: None,
+    };
+    s.apply_sig(&watch(cid, room, vec![owner]));
+    s.apply_sig(&SigFrame {
+        snap: Some(vec![entry(owner), entry(bea)]),
+        c: None,
+        u: None,
+        ..sig(SigKind::R, owner, room)
+    });
+    assert_eq!(s.watchers_of(srv, room, owner), (vec![bea], vec![]));
+    assert!(!s.watches[&srv][&room].contains_key(&cid));
+    s.forget_server(srv);
+    assert!(s.watches.is_empty());
+}
+
+#[test]
+fn badges_follow_the_web_rules() {
+    let now = chrono::Utc::now();
+    let row = |channel: u128, server: Option<Uuid>, unread, mentions| ReadState {
+        channel_id: id(channel),
+        server_id: server,
+        read_message_id: None,
+        read_at: None,
+        read_order: None,
+        membership_at: now,
+        latest_order: None,
+        unread_count: unread,
+        mention_count: mentions,
+        level: NotificationLevel::All,
+        muted: false,
+        muted_until: None,
+    };
+    let mut s = State::default();
+    s.apply_read_states(vec![
+        row(1, Some(id(50)), 3, 0),
+        row(2, Some(id(50)), 1, 1),
+        row(3, None, 2, 0),
+    ]);
+    assert_eq!(
+        s.channel_badge(id(1), now),
+        Badge {
+            count: 0,
+            dot: true
+        }
+    );
+    assert_eq!(
+        s.server_badge(id(50), now),
+        Badge {
+            count: 1,
+            dot: true
+        }
+    );
+    assert_eq!(
+        s.dms_badge(now, &[]),
+        Badge {
+            count: 2,
+            dot: true
+        }
+    );
+    assert_eq!(s.dms_badge(now, &[id(3)]), Badge::default());
+    s.view.channel = Some(id(3));
+    assert_eq!(s.dms_badge(now, &[]), Badge::default());
+}
+
+#[test]
+fn only_mentions_stays_out_of_the_tray_without_a_mention() {
+    let now = chrono::Utc::now();
+    let row = |channel: u128, server: Option<Uuid>, mentions| ReadState {
+        channel_id: id(channel),
+        server_id: server,
+        read_message_id: None,
+        read_at: None,
+        read_order: None,
+        membership_at: now,
+        latest_order: None,
+        unread_count: 3,
+        mention_count: mentions,
+        level: NotificationLevel::Mentions,
+        muted: false,
+        muted_until: None,
+    };
+    let mut s = State::default();
+    s.apply_read_states(vec![row(1, Some(id(50)), 0)]);
+    // Bold in the list, nothing outside.
+    assert_eq!(
+        s.channel_badge(id(1), now),
+        Badge {
+            count: 0,
+            dot: true
+        }
+    );
+    assert_eq!(s.outside_badge(None, now), Badge::default());
+    s.apply_read_states(vec![row(2, Some(id(50)), 1)]);
+    assert_eq!(
+        s.outside_badge(None, now),
+        Badge {
+            count: 1,
+            dot: false
+        }
+    );
+    // A DM on only mentions still counts every message.
+    s.apply_read_states(vec![row(3, None, 0)]);
+    assert_eq!(
+        s.outside_badge(None, now),
+        Badge {
+            count: 4,
+            dot: false
+        }
+    );
+}
+
+#[test]
+fn a_muted_dm_counts_its_mentions() {
+    let now = chrono::Utc::now();
+    let row = |mentions, level| ReadState {
+        channel_id: id(3),
+        server_id: None,
+        read_message_id: None,
+        read_at: None,
+        read_order: None,
+        membership_at: now,
+        latest_order: None,
+        unread_count: 4,
+        mention_count: mentions,
+        level,
+        muted: true,
+        muted_until: None,
+    };
+    let mut s = State::default();
+    s.apply_read_states(vec![row(1, NotificationLevel::All)]);
+    assert_eq!(
+        s.channel_badge(id(3), now),
+        Badge {
+            count: 1,
+            dot: false
+        }
+    );
+    s.read.clear();
+    s.apply_read_states(vec![row(0, NotificationLevel::All)]);
+    assert_eq!(s.channel_badge(id(3), now), Badge::default());
+    s.read.clear();
+    s.apply_read_states(vec![row(1, NotificationLevel::None)]);
+    assert_eq!(s.channel_badge(id(3), now), Badge::default());
+}
+
+#[test]
+fn the_rail_shows_unread_dms_newest_first() {
+    let now = chrono::Utc::now();
+    let row = |channel: u128, unread, latest: Option<i64>| ReadState {
+        channel_id: id(channel),
+        server_id: None,
+        read_message_id: None,
+        read_at: None,
+        read_order: None,
+        membership_at: now,
+        latest_order: latest,
+        unread_count: unread,
+        mention_count: 0,
+        level: NotificationLevel::All,
+        muted: false,
+        muted_until: None,
+    };
+    let dm = |channel: u128| DirectMessage {
+        id: id(channel),
+        kind: ChannelKind::Dm,
+        created_at: now,
+        peer: Peer {
+            id: id(channel + 100),
+            name: format!("peer {channel}"),
+            avatar_url: None,
+        },
+        request: None,
+        blocked: false,
+    };
+    let mut s = State {
+        dms: (1..=7).map(dm).collect(),
+        ..State::default()
+    };
+    let mut muted = row(5, 4, Some(50));
+    muted.muted = true;
+    let mut nothing = row(6, 4, Some(60));
+    nothing.level = NotificationLevel::None;
+    s.apply_read_states(vec![
+        row(1, 2, Some(10)),
+        row(2, 0, Some(40)),
+        row(3, 1, Some(30)),
+        row(4, 3, None),
+        muted,
+        nothing,
+        row(7, 1, None),
+        // A message request: not listed, not on the rail.
+        row(8, 9, Some(90)),
+    ]);
+    let ids = |s: &State, max| {
+        s.rail_dms(now, max)
+            .into_iter()
+            .map(|(dm, count)| (dm.id, count))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(&s, 5),
+        vec![(id(3), 1), (id(1), 2), (id(4), 3), (id(7), 1)]
+    );
+    assert_eq!(ids(&s, 2), vec![(id(3), 1), (id(1), 2)]);
+    // The one being read leaves the rail.
+    s.view.channel = Some(id(3));
+    assert_eq!(ids(&s, 2), vec![(id(1), 2), (id(4), 3)]);
+}
+
+#[test]
+fn read_rows_apply_by_position_not_arrival() {
+    let now = chrono::Utc::now();
+    let row = |channel: u128, read: i64, latest: i64, unread| ReadState {
+        channel_id: id(channel),
+        server_id: None,
+        read_message_id: None,
+        read_at: None,
+        read_order: Some(read),
+        membership_at: now,
+        latest_order: Some(latest),
+        unread_count: unread,
+        mention_count: 0,
+        level: NotificationLevel::All,
+        muted: false,
+        muted_until: None,
+    };
+    let mut s = State::default();
+    s.replace_read_states(vec![row(1, 3, 10, 7), row(2, 1, 1, 0)]);
+    // Marked read up to 10, then a list asked for before that answers.
+    s.apply_read_states(vec![row(1, 10, 10, 0)]);
+    s.replace_read_states(vec![row(1, 3, 10, 7)]);
+    assert_eq!(s.read[&id(1)].unread_count, 0);
+    // A newer message is taken; a conversation the list lacks is gone.
+    s.replace_read_states(vec![row(1, 10, 11, 1)]);
+    assert_eq!(s.read[&id(1)].unread_count, 1);
+    assert!(!s.read.contains_key(&id(2)));
+}
+
+#[test]
+fn collation_ignores_case_and_umlauts() {
+    let mut names = vec!["Zoe", "ärger", "Anna", "bob"];
+    names.sort_by_cached_key(|n| collation_key(n));
+    assert_eq!(names, vec!["Anna", "ärger", "bob", "Zoe"]);
+}
+
+/// A state with Lena signed in (id 5) and one loaded server (id 1,
+/// owner id 9) with a text channel (100), Jonas (id 1) and Kai (id 3)
+/// as members, and a history of both.
+fn workspace() -> State {
+    let mut s = State::default();
+    let mut me: User = serde_json::from_str(include_str!("../../tests/fixtures/me.json")).unwrap();
+    me.id = id(5);
+    s.session = Session::Authenticated(Box::new(me));
+    let member = |n: u128, name: &str| {
+        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+            "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
+            "accent_color": null, "avatar_decoration": null, "role": "member"})
+    };
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "permissions": [], "blocked": false, "member_permissions": [],
+        "roles": [], "categories": [],
+        "channels": [{"id": id(100), "server_id": id(1), "limited": false, "role_ids": [], "category_id": null,
+            "name": "allgemein", "kind": "text", "created_at": "2026-10-01T00:00:00Z"}],
+        "members": [member(1, "Jonas"), member(3, "Kai"), member(5, "Lena")],
+    }))
+    .unwrap();
+    s.servers.push(detail.server.clone());
+    s.server_details.insert(id(1), detail);
+    let history = s.channel_mut(id(100));
+    history.loaded = true;
+    history.upsert(message(1, 10, 1));
+    let mut kai = message(2, 20, 1);
+    kai.author.id = id(3);
+    history.upsert(kai);
+    let mut reply = message(3, 30, 1);
+    reply.reply = Some(Reply {
+        id: id(1),
+        deleted: false,
+        author: None,
+        excerpt: Some("m1".into()),
+        has_attachment: false,
+        has_gif: false,
+    });
+    reply.author.id = id(3);
+    history.upsert(reply);
+    s
+}
+
+fn server_event(t: EventKind, user: Option<Uuid>, d: serde_json::Value) -> EventFrame {
+    EventFrame {
+        t,
+        s: id(1),
+        c: None,
+        n: 1,
+        ep: None,
+        i: user,
+        d: Some(d),
+        r: None,
+    }
+}
+
+/// `k: "x"` (`applyAccountDeleted`): the member leaves the list and
+/// their messages leave the histories; replies to them read as deleted.
+#[test]
+fn a_deleted_account_takes_its_messages_along() {
+    let mut s = workspace();
+    s.apply_presence(id(1), Some(id(1)), Some(PresenceStatus::Online), None);
+    let gone = s.apply_event(&server_event(
+        EventKind::D,
+        Some(id(1)),
+        serde_json::json!({"k": "x"}),
+    ));
+    assert_eq!(gone, None);
+    let members: Vec<Uuid> = s.server_details[&id(1)]
+        .members
+        .iter()
+        .map(|m| m.user_id)
+        .collect();
+    assert_eq!(members, [id(3), id(5)]);
+    assert!(!s.presence[&id(1)].contains_key(&id(1)));
+    let history = &s.channels[&id(100)];
+    let ids: Vec<Uuid> = history.messages.iter().map(|m| m.id).collect();
+    assert_eq!(ids, [id(2), id(3)]);
+    assert!(history.get(id(3)).unwrap().reply.as_ref().unwrap().deleted);
+    // A kick leaves the messages.
+    s.apply_event(&server_event(
+        EventKind::D,
+        Some(id(3)),
+        serde_json::json!({"k": "k"}),
+    ));
+    assert_eq!(s.channels[&id(100)].messages.len(), 2);
+}
+
+/// The own deletion is no removal: the session ends anyway.
+#[test]
+fn the_own_deleted_account_leaves_nothing() {
+    let mut s = workspace();
+    let me = server_event(EventKind::D, Some(id(5)), serde_json::json!({"k": "x"}));
+    assert_eq!(s.apply_event(&me), None);
+    assert_eq!(s.server_details[&id(1)].members.len(), 3);
+    // A ban of the own account still is one.
+    let banned = server_event(EventKind::D, Some(id(5)), serde_json::json!({"k": "b"}));
+    assert_eq!(s.apply_event(&banned), Some((id(1), true)));
+}
+
+/// `k: "o"`: the list entry and the detail name the new owner.
+#[test]
+fn an_ownership_move_names_the_new_owner() {
+    let mut s = workspace();
+    let moved = server_event(
+        EventKind::E,
+        None,
+        serde_json::json!({"k": "o", "owner_id": id(5)}),
+    );
+    assert_eq!(moved.kind(), Some("o"));
+    assert_eq!(s.apply_event(&moved), None);
+    assert_eq!(s.servers[0].owner_id, id(5));
+    assert_eq!(s.server_details[&id(1)].server.owner_id, id(5));
+    // Without a readable owner nothing changes.
+    s.apply_event(&server_event(
+        EventKind::E,
+        None,
+        serde_json::json!({"k": "o"}),
+    ));
+    assert_eq!(s.servers[0].owner_id, id(5));
+}
+
+/// `t: "c"`, `k: "j"` (#621): a new member enters the list once, not
+/// the own account, and not from a row that is not the event's.
+#[test]
+fn a_join_adds_the_member_once() {
+    let mut s = workspace();
+    let row = |n: u128, name: &str| {
+        serde_json::json!({"k": "j", "member": {"user_id": id(n), "name": name,
+            "avatar_url": null, "joined_at": "2026-11-17T10:00:00Z",
+            "status_text": "neu hier", "accent_color": null,
+            "avatar_decoration": null, "role": "member", "role_ids": []}})
+    };
+    let names = |s: &State| -> Vec<String> {
+        s.server_details[&id(1)]
+            .members
+            .iter()
+            .map(|m| m.name.clone())
+            .collect()
+    };
+    assert_eq!(
+        s.apply_event(&server_event(EventKind::C, Some(id(7)), row(7, "Tom"))),
+        None
+    );
+    assert_eq!(names(&s), ["Jonas", "Kai", "Lena", "Tom"]);
+    assert_eq!(
+        s.server_details[&id(1)].members[3].status_text.as_deref(),
+        Some("neu hier")
+    );
+    // A replay updates the row.
+    s.apply_event(&server_event(EventKind::C, Some(id(7)), row(7, "Thomas")));
+    assert_eq!(names(&s), ["Jonas", "Kai", "Lena", "Thomas"]);
+    // The own account, a row that is not the event's, a broken row.
+    s.apply_event(&server_event(EventKind::C, Some(id(5)), row(5, "Lena 2")));
+    s.apply_event(&server_event(EventKind::C, Some(id(8)), row(9, "Eve")));
+    s.apply_event(&server_event(
+        EventKind::C,
+        Some(id(8)),
+        serde_json::json!({"k": "j", "member": {"user_id": id(8)}}),
+    ));
+    assert_eq!(names(&s), ["Jonas", "Kai", "Lena", "Thomas"]);
+}
+
+/// `t: "c"`, `k: "l"` (GEL-22): someone who left drops out of the list
+/// and the presence map; the own leave is no removal and changes
+/// nothing.
+#[test]
+fn a_leave_drops_the_member_and_is_no_removal() {
+    let mut s = workspace();
+    let left = || serde_json::json!({"k": "l"});
+    let names = |s: &State| -> Vec<String> {
+        s.server_details[&id(1)]
+            .members
+            .iter()
+            .map(|m| m.name.clone())
+            .collect()
+    };
+    let kai = id(3);
+    s.presence
+        .entry(id(1))
+        .or_default()
+        .insert(kai, PresenceStatus::Idle);
+    assert_eq!(
+        s.apply_event(&server_event(EventKind::C, Some(kai), left())),
+        None
+    );
+    assert_eq!(names(&s), ["Jonas", "Lena"]);
+    assert!(!s.presence[&id(1)].contains_key(&kai));
+    // A replay changes nothing.
+    s.apply_event(&server_event(EventKind::C, Some(kai), left()));
+    assert_eq!(names(&s), ["Jonas", "Lena"]);
+    // The own account: no removal, the server stays.
+    let me = s.me().unwrap().id;
+    assert_eq!(
+        s.apply_event(&server_event(EventKind::C, Some(me), left())),
+        None
+    );
+    assert_eq!(names(&s), ["Jonas", "Lena"]);
+    assert!(s.server_details.contains_key(&id(1)));
+}
+
+/// `k: "m"` (GEL-278): a member's new profile reaches their member row
+/// (role, roles and join date kept), their messages and the replies
+/// quoting them, the DM with them, and their full card is read again.
+/// Nobody else changes, a second copy of the update changes nothing,
+/// and one that does not read as a profile is left alone.
+#[test]
+fn a_changed_profile_reaches_every_copy_of_the_person() {
+    let mut s = workspace();
+    let jonas = id(1);
+    let kai = id(3);
+    let detail = s.server_details.get_mut(&id(1)).unwrap();
+    detail.members[0].role_ids = vec![id(50)];
+    detail.members[0].role = Role::Owner;
+    let history = s.channels.get_mut(&id(100)).unwrap();
+    history.messages[2].reply.as_mut().unwrap().author = Some(ReplyAuthor {
+        id: jonas,
+        name: "Jonas".into(),
+    });
+    let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
+        serde_json::from_value(serde_json::json!({
+            "id": id(n), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+            "peer": {"id": peer, "name": name, "avatar_url": null},
+        }))
+        .unwrap()
+    };
+    s.dms = vec![dm(200, jonas, "Jonas"), dm(201, kai, "Kai")];
+    s.dm_requests = Some(vec![dm(202, jonas, "Jonas")]);
+    let card = |user: Uuid, name: &str| -> PublicProfile {
+        serde_json::from_value(serde_json::json!({
+            "id": user, "name": name, "avatar_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "bio": "alt", "pronouns": null,
+            "status_text": null, "accent_color": null, "banner_color": null,
+            "banner_url": null, "avatar_decoration": null,
+        }))
+        .unwrap()
+    };
+    s.profiles.insert(jonas, card(jonas, "Jonas"));
+    s.profiles.insert(kai, card(kai, "Kai"));
+    let changed = server_event(
+        EventKind::E,
+        Some(jonas),
+        serde_json::json!({"k": "m", "profile": {
+            "user_id": jonas, "name": "Jonas B.", "avatar_url": "/a/jonas.png",
+            "status_text": "unterwegs", "accent_color": "#336699",
+            "avatar_decoration": "sterne"}}),
+    );
+    assert_eq!(s.apply_event(&changed), None);
+
+    let members = &s.server_details[&id(1)].members;
+    let row = &members[0];
+    assert_eq!(row.name, "Jonas B.");
+    assert_eq!(row.avatar_url.as_deref(), Some("/a/jonas.png"));
+    assert_eq!(row.status_text.as_deref(), Some("unterwegs"));
+    assert_eq!(row.accent_color.as_deref(), Some("#336699"));
+    assert_eq!(row.avatar_decoration.as_deref(), Some("sterne"));
+    assert_eq!(row.role, Role::Owner);
+    assert_eq!(row.role_ids, [id(50)]);
+    assert_eq!(row.joined_at.to_rfc3339(), "2026-10-01T00:00:00+00:00");
+    assert_eq!(members[1].name, "Kai");
+    let messages = &s.channels[&id(100)].messages;
+    assert_eq!(messages[0].author.name, "Jonas B.");
+    assert_eq!(
+        messages[0].author.avatar_url.as_deref(),
+        Some("/a/jonas.png")
+    );
+    assert_eq!(messages[1].author.name, "Jonas");
+    assert_eq!(messages[1].author.id, kai);
+    let quoted = messages[2].reply.as_ref().unwrap().author.as_ref().unwrap();
+    assert_eq!(quoted.name, "Jonas B.");
+    assert_eq!(s.dms[0].peer.name, "Jonas B.");
+    assert_eq!(s.dms[0].peer.avatar_url.as_deref(), Some("/a/jonas.png"));
+    assert_eq!(s.dms[1].peer.name, "Kai");
+    assert_eq!(s.dm(id(202)).unwrap().peer.name, "Jonas B.");
+    assert!(!s.profiles.contains_key(&jonas));
+    assert!(s.profiles.contains_key(&kai));
+
+    // The same update from another server or from `pf`.
+    let before = (
+        s.server_details[&id(1)].members.clone(),
+        s.channels[&id(100)].messages.clone(),
+        s.dms.clone(),
+    );
+    s.apply_event(&changed);
+    let after = (
+        s.server_details[&id(1)].members.clone(),
+        s.channels[&id(100)].messages.clone(),
+        s.dms.clone(),
+    );
+    assert_eq!(before, after);
+
+    // A profile that does not read changes nobody.
+    s.apply_event(&server_event(
+        EventKind::E,
+        Some(kai),
+        serde_json::json!({"k": "m", "profile": {"user_id": kai, "avatar_url": "/x.png"}}),
+    ));
+    assert_eq!(s.server_details[&id(1)].members[1].name, "Kai");
+    assert_eq!(s.server_details[&id(1)].members[1].avatar_url, None);
+}
+
+/// `k: "a"` with `channel_deleted` (GEL-278): the channel leaves the
+/// server's detail at once; without it the detail waits for the
+/// refetch.
+#[test]
+fn a_deleted_channel_leaves_the_detail_at_once() {
+    let mut s = workspace();
+    let channels = |s: &State| s.server_details[&id(1)].channels.len();
+    s.apply_event(&server_event(
+        EventKind::E,
+        None,
+        serde_json::json!({"k": "a"}),
+    ));
+    assert_eq!(channels(&s), 1);
+    let deleted = server_event(
+        EventKind::E,
+        None,
+        serde_json::json!({"k": "a", "channel_deleted": id(100)}),
+    );
+    assert_eq!(deleted.deleted_channel(), Some(id(100)));
+    assert_eq!(s.apply_event(&deleted), None);
+    assert_eq!(channels(&s), 0);
+}

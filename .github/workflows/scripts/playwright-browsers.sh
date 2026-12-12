@@ -22,7 +22,7 @@ for round in 1 2 3; do
     printf '%s\n' "$listing" >&2
     exit "$status"
   fi
-  mapfile -t deps < <(printf '%s\n' "$listing" | sed -n 's/^  \([^ ]\+\)$/\1/p')
+  mapfile -t deps < <(printf '%s\n' "$listing" | sed -En 's/^  ([^ ]+)$/\1/p')
   if [ "$round" -eq 3 ] || [ "${#deps[@]}" -eq 0 ]; then
     printf '%s\n' "$listing"
     exit "$status"

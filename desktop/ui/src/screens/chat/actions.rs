@@ -1,0 +1,330 @@
+use super::composer::ComposerState;
+use super::content::ContentAction;
+use super::pane::PaneState;
+use super::row::RowAction;
+use super::{
+    ChatState, Conversation, alt_text, attachments, clipboard, composer, context, emoji_usage,
+    mentions, place, row,
+};
+use crate::app::AppCtx;
+use egui::Ui;
+use gelabber_client::Client;
+use std::collections::HashMap;
+use uuid::Uuid;
+
+/// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
+/// emptied text is fine while the message keeps files.
+fn edit_error(
+    client: &Client,
+    conv: &Conversation,
+    id: Uuid,
+    draft: &str,
+    picked: &HashMap<String, Uuid>,
+) -> Option<String> {
+    let files = client.with_state(|s| {
+        s.find_message(id)
+            .is_some_and(|m| !m.attachments.is_empty())
+    });
+    if draft.is_empty() && files {
+        return None;
+    }
+    let wire = mentions::to_wire(draft, &conv.members, picked);
+    composer::validate_content(&wire).map(|code| crate::rules::field_message("content", code))
+}
+
+/// The editor's error for this frame, and an edit on its way: saved, it is
+/// forgotten; turned down, the editor opens again with what was typed.
+pub(super) fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversation) {
+    if let Some((id, typed, wire, failures)) = pane.saving.clone() {
+        let (failed, saved) = client.with_state(|s| {
+            (
+                s.failures(&format!("edit:{id}")) != failures,
+                s.find_message(id).is_none_or(|m| m.content == wire),
+            )
+        });
+        if failed {
+            pane.saving = None;
+            if pane.editing.is_none() {
+                pane.start_edit(id, typed);
+                pane.edit_ui.picked = std::mem::take(&mut pane.saving_picked);
+            }
+        } else if saved {
+            pane.saving = None;
+        }
+    }
+    pane.edit_error = pane
+        .editing
+        .as_ref()
+        .and_then(|(id, draft)| edit_error(client, conv, *id, draft, &pane.edit_ui.picked));
+}
+
+/// A link in a message: a page of this instance opens in the app
+/// (GEL-310), any other address in the system's browser.
+pub(super) fn open_message_link(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
+    match crate::links::in_app(app.client.http().base(), href) {
+        Some(path) => app.nav.navigate(&path),
+        None => crate::platform::open_link(ctx, href),
+    }
+}
+
+/// The address of a message: its conversation's with `?m=`.
+pub(super) fn message_path(conv: &Conversation, message: Uuid) -> String {
+    let route = match conv.server {
+        Some(server) => crate::route::Route::Channel(server, conv.channel),
+        None => crate::route::Route::Dm(conv.channel),
+    };
+    format!("{}?m={message}", route.path())
+}
+
+/// Where the reader is in the conversation: in the context shown, or in
+/// the list.
+pub(super) fn here(chat: &mut ChatState, channel: Uuid, now: f64) -> place::Place {
+    let searching = chat
+        .searches
+        .get_mut(&channel)
+        .is_some_and(|s| s.active(now));
+    match chat.contexts.get(&channel) {
+        Some(view) if view.query.is_some() == searching => view.place(),
+        _ => chat
+            .panes
+            .get(&channel)
+            .map_or(place::Place::Latest, PaneState::place),
+    }
+}
+
+/// `jumpTo`: the search closes; a loaded message is scrolled to, one that
+/// is not opens in its context. `from`, where the reader was, is where
+/// "Zurück zur vorherigen Stelle" goes back to.
+pub(super) fn jump_to(
+    chat: &mut ChatState,
+    client: &Client,
+    channel: Uuid,
+    id: Uuid,
+    from: Option<place::Place>,
+) {
+    if let Some(from) = from {
+        chat.panes.entry(channel).or_default().back.push(from);
+    }
+    if let Some(s) = chat.searches.get_mut(&channel) {
+        s.text.clear();
+    }
+    let loaded = client.with_state(|s| s.messages(channel).is_some_and(|h| h.get(id).is_some()));
+    if loaded {
+        chat.contexts.remove(&channel);
+        chat.panes.entry(channel).or_default().focus = Some(id);
+    } else {
+        chat.contexts
+            .insert(channel, context::ContextState::new(id, None));
+    }
+}
+
+/// "Zurück zur vorherigen Stelle": the place before the last jump, in the
+/// list when it holds the row, otherwise in a context around it.
+pub(super) fn go_back(chat: &mut ChatState, client: &Client, channel: Uuid) {
+    let pane = chat.panes.entry(channel).or_default();
+    let Some(place) = pane.back.pop() else {
+        return;
+    };
+    let loaded =
+        |id| client.with_state(|s| s.messages(channel).is_some_and(|h| h.get(id).is_some()));
+    match place::restore(place, loaded) {
+        place::Restore::Latest => {
+            chat.contexts.remove(&channel);
+            pane.to_latest = true;
+        }
+        place::Restore::List { id, offset } => {
+            chat.contexts.remove(&channel);
+            pane.place_at = Some((id, offset));
+        }
+        place::Restore::Context { target, id, offset } => {
+            chat.contexts
+                .insert(channel, context::ContextState::at(target, id, offset));
+        }
+    }
+}
+
+pub(super) fn row_action(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    conv: &Conversation,
+    pane: &mut PaneState,
+    composer: &mut ComposerState,
+    action: RowAction,
+    now_t: f64,
+) {
+    let client = app.client;
+    match action {
+        RowAction::React(id, emoji, add) => {
+            let me = client
+                .with_state(|s| s.me().map(|u| u.id))
+                .unwrap_or_default();
+            react(ui.ctx(), client, pane, me, id, &emoji, add, now_t);
+        }
+        RowAction::Picker(id) => pane.picker = Some(id),
+        RowAction::Reply(id) => {
+            let author = client.with_state(|s| s.find_message(id).map(|m| m.author.name.clone()));
+            if let Some(author) = author {
+                composer.reply = Some((id, author));
+                composer.focus = true;
+            }
+        }
+        RowAction::StartEdit(id) => {
+            let content = client.with_state(|s| s.find_message(id).map(|m| m.content.clone()));
+            if let Some(content) = content {
+                pane.start_edit(id, mentions::from_wire(&content, &conv.members));
+                // Back to the edit button afterwards (GEL-401).
+                pane.keys.edit_opened(ui.ctx(), id);
+            }
+        }
+        RowAction::Menu(id, anchor, target) => {
+            pane.menu = if pane.menu.is_some_and(|(m, _)| m == id) {
+                None
+            } else {
+                Some((id, anchor))
+            };
+            pane.menu_target = target;
+        }
+        // The bar's "Löschen" (Shift on my own message), as the menu's.
+        RowAction::Delete(id, skip) => {
+            if skip {
+                client.delete_message(id);
+            } else {
+                pane.confirm_delete = Some(id);
+            }
+        }
+        // Taken before the rows' actions get here.
+        RowAction::JumpTo(_) | RowAction::Invite(_) => {}
+        RowAction::Content(id, content) => match content {
+            ContentAction::OpenLink(href) => open_message_link(ui.ctx(), app, &href),
+            ContentAction::RevealSpoiler(n) => {
+                pane.revealed.entry(id).or_default().insert(n);
+            }
+            ContentAction::CopyCode(n, text) => {
+                let copied = clipboard::copy(ui.ctx(), &text);
+                pane.copied = Some((id, n, copied, now_t));
+            }
+        },
+        RowAction::Media(media) => match media {
+            attachments::MediaAction::Open(url, name) => {
+                pane.lightbox = Some(attachments::Lightbox::single(url, name));
+            }
+            attachments::MediaAction::Gallery(items, index) => {
+                pane.lightbox = Some(attachments::Lightbox::new(items, index));
+            }
+            attachments::MediaAction::EditAlt {
+                message,
+                attachment,
+                name,
+                text,
+            } => {
+                pane.alt = Some(alt_text::AltDialog::new(
+                    alt_text::AltTarget::Sent {
+                        message,
+                        attachment,
+                    },
+                    &name,
+                    text.as_deref(),
+                ));
+            }
+            attachments::MediaAction::External(url) => {
+                let full = if url.starts_with('/') {
+                    client.http().url(&url)
+                } else {
+                    url
+                };
+                crate::platform::open_link(ui.ctx(), &full);
+            }
+            attachments::MediaAction::Download { url, name } => {
+                attachments::download(ui.ctx(), client, &url, &name);
+            }
+        },
+        RowAction::Retry(nonce) => client.retry_send(conv.channel, nonce),
+        RowAction::Discard(nonce) => client.discard_pending(conv.channel, nonce),
+        RowAction::Cancel(nonce) => client.cancel_queued(conv.channel, nonce),
+        RowAction::TakeBack(nonce) => {
+            let content = client.with_state(|s| {
+                s.messages(conv.channel).and_then(|h| {
+                    h.pending
+                        .iter()
+                        .find(|p| p.nonce == nonce)
+                        .map(|p| (p.content.clone(), p.files.clone()))
+                })
+            });
+            if let Some((text, files)) = content {
+                let text = mentions::from_wire(&text, &conv.members);
+                composer.draft = if composer.draft.trim().is_empty() {
+                    text
+                } else {
+                    format!("{}\n{text}", composer.draft)
+                };
+                composer.files.extend(files);
+                composer.focus = true;
+                client.discard_pending(conv.channel, nonce);
+            }
+        }
+        RowAction::SaveEdit(id) => {
+            let valid = pane.editing.as_ref().is_some_and(|(_, draft)| {
+                edit_error(client, conv, id, draft, &pane.edit_ui.picked).is_none()
+            });
+            if valid && let Some((_, draft)) = pane.editing.take() {
+                pane.keys.edit_closed(id);
+                let wire = mentions::to_wire(&draft, &conv.members, &pane.edit_ui.picked);
+                let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
+                // Kept until the server has it: turned down, the editor
+                // opens again with what was typed.
+                pane.saving = Some((id, draft, wire.clone(), failures));
+                pane.saving_picked = std::mem::take(&mut pane.edit_ui.picked);
+                client.edit_message(id, &wire);
+            }
+        }
+        RowAction::EditEmoji(id) => {
+            pane.edit_ui.emoji_open = pane.editing.as_ref().is_some_and(|(e, _)| *e == id);
+        }
+        RowAction::CancelEdit => {
+            if let Some((id, _)) = pane.editing.take() {
+                pane.keys.edit_closed(id);
+            }
+        }
+    }
+}
+
+/// A reaction this account gives counts as a use for the picker's "Häufig
+/// verwendet" (useReaction.ts); one taken back does not.
+pub(super) fn note_reaction(ctx: &egui::Context, me: Uuid, emoji: &str, add: bool) {
+    if add {
+        emoji_usage::record(ctx, me, emoji, emoji_usage::Use::Reaction);
+    }
+}
+
+/// The bar's three quick reactions for this pane: the most used reactions
+/// when the conversation opened, filled up from 👍 ❤️ 😂 (GEL-177).
+pub(super) fn pane_quick(ctx: &egui::Context, me: Uuid, pane: &mut PaneState) -> Vec<String> {
+    pane.quick
+        .get_or_insert_with(|| {
+            row::quick_reactions(emoji_usage::ranked(
+                ctx,
+                me,
+                Some(emoji_usage::Use::Reaction),
+                3,
+            ))
+        })
+        .clone()
+}
+
+/// The one way the chat sets a reaction (chip, menu, picker): the
+/// optimistic intent, the request, the count.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn react(
+    ctx: &egui::Context,
+    client: &Client,
+    pane: &mut PaneState,
+    me: Uuid,
+    id: Uuid,
+    emoji: &str,
+    add: bool,
+    now_t: f64,
+) {
+    pane.intents.insert((id, emoji.to_owned()), (add, now_t));
+    client.set_reaction(id, emoji, add);
+    note_reaction(ctx, me, emoji, add);
+}
