@@ -105,6 +105,9 @@ pub(super) struct VoiceSeat {
     /// When this seat began publishing its screen (ms since the epoch):
     /// Lives stand in this order (GEL-109).
     pub(super) live_since: Option<u64>,
+    /// The stamp of the take-over that seated this socket (GEL-304): a
+    /// notice stamped no later leaves this seat alone. Only on this process.
+    pub(super) taken: Option<u64>,
 }
 
 pub(super) struct Socket {
@@ -1204,7 +1207,21 @@ impl Gateway {
         channel_id: Uuid,
     ) -> Result<super::leases::VoiceJoin, ApiError> {
         self.voice
-            .join_voice(id, user_id, server_id, channel_id)
+            .join_voice(id, user_id, server_id, channel_id, false)
+            .await
+    }
+
+    /// [`Self::join_voice`] that moves the call here (GEL-304): every other
+    /// socket of the account, on any API process, loses its seat.
+    pub async fn take_over_voice(
+        &self,
+        id: ConnId,
+        user_id: Uuid,
+        server_id: Uuid,
+        channel_id: Uuid,
+    ) -> Result<super::leases::VoiceJoin, ApiError> {
+        self.voice
+            .join_voice(id, user_id, server_id, channel_id, true)
             .await
     }
 
@@ -1295,7 +1312,7 @@ pub(super) fn redis_err(err: redis::RedisError) -> ApiError {
 
 /// Frames for every socket of one account, whatever it subscribed to: its
 /// read positions and notification settings (`gb:u:{user}`).
-const USER_PREFIX: &str = "gb:u:";
+pub(super) const USER_PREFIX: &str = "gb:u:";
 
 /// Revocation notices between API processes, see [`Recheck`].
 const RECHECK_CHANNEL: &str = "gb:rv";

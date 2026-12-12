@@ -8,17 +8,23 @@ export type ConfirmRequest = {
   message?: string;
   confirmLabel: string;
   tone?: "danger" | "neutral";
+  /** A second way to go on, beside the confirm button. */
+  alternateLabel?: string;
 };
+
+/** The confirm button (`true`), the alternate one, or neither (`false`):
+ * cancel, Escape, or a newer question. */
+export type ConfirmAnswer = boolean | "alternate";
 
 type Pending = ConfirmRequest & {
   id: number;
-  resolve: (ok: boolean) => void;
+  resolve: (answer: ConfirmAnswer) => void;
 };
 
 type ConfirmState = {
   pending: Pending | null;
-  ask: (request: ConfirmRequest) => Promise<boolean>;
-  answer: (id: number, ok: boolean) => void;
+  ask: (request: ConfirmRequest) => Promise<ConfirmAnswer>;
+  answer: (id: number, answer: ConfirmAnswer) => void;
 };
 
 let nextId = 1;
@@ -26,20 +32,30 @@ let nextId = 1;
 export const useConfirm = create<ConfirmState>((set, get) => ({
   pending: null,
   ask: (request) =>
-    new Promise<boolean>((resolve) => {
+    new Promise<ConfirmAnswer>((resolve) => {
       // One question at a time: a new one cancels the one still open.
       get().pending?.resolve(false);
       set({ pending: { ...request, id: nextId++, resolve } });
     }),
-  answer: (id, ok) => {
+  answer: (id, answer) => {
     const pending = get().pending;
     if (!pending || pending.id !== id) return;
     set({ pending: null });
-    pending.resolve(ok);
+    pending.resolve(answer);
   },
 }));
 
 /** Resolves `true` once the user confirms, `false` on cancel or Escape. */
-export function confirmAction(request: ConfirmRequest): Promise<boolean> {
+export async function confirmAction(
+  request: Omit<ConfirmRequest, "alternateLabel">,
+): Promise<boolean> {
+  return (await useConfirm.getState().ask(request)) === true;
+}
+
+/** A question with two ways to go on: resolves `true` for the confirm
+ * button, `"alternate"` for the other, `false` on cancel or Escape. */
+export function chooseAction(
+  request: ConfirmRequest & { alternateLabel: string },
+): Promise<ConfirmAnswer> {
   return useConfirm.getState().ask(request);
 }

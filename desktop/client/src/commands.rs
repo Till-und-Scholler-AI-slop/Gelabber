@@ -1618,13 +1618,21 @@ impl Client {
     /// Takes a seat in a voice channel on the gateway (presence only; the
     /// media connection is separate). Leaves another seat first.
     pub fn voice_join(&self, server: Uuid, channel: Uuid) {
-        self.voice_join_flags(server, channel, None);
+        self.voice_join_flags(server, channel, None, false);
     }
 
     /// [`Self::voice_join`] with the flags to take into the channel: the
     /// mute choice (which undeafening returns to) and deafen; `None` keeps
-    /// the current ones.
-    pub fn voice_join_flags(&self, server: Uuid, channel: Uuid, flags: Option<(bool, bool)>) {
+    /// the current ones. `take_over` ("Hierher holen", GEL-304) has the
+    /// gateway drop the seats of the account's other devices; only this
+    /// join frame says so, not the ones a new socket sends again.
+    pub fn voice_join_flags(
+        &self,
+        server: Uuid,
+        channel: Uuid,
+        flags: Option<(bool, bool)>,
+        take_over: bool,
+    ) {
         self.voice_queue(move |this| {
             let mut current = this.with_state(|s| s.voice_self);
             if let Some((muted, deafened)) = flags {
@@ -1642,6 +1650,7 @@ impl Client {
                     k: None,
                     on: None,
                     o: None,
+                    x: false,
                 });
             }
             let me = this.with_state(|s| s.me().map(|u| u.id));
@@ -1668,12 +1677,35 @@ impl Client {
                 }
             });
             this.sync_topics();
-            this.send_join_frames();
+            this.send_join_frames(take_over);
+        });
+    }
+
+    /// The account took its call to another device (`vm`, GEL-304): the
+    /// gateway dropped this socket's seat already, so it goes here without
+    /// a leave, and a notice says why. The roster follows
+    /// the gateway's frames: the account may still sit in that channel.
+    fn voice_moved(&self) {
+        self.voice_queue(move |this| {
+            let seated = this.write(|s| {
+                s.voice_moved = true;
+                let seated = s.voice_self.channel.is_some();
+                s.voice_self = VoiceSelf {
+                    muted: s.voice_self.muted,
+                    deafened: s.voice_self.deafened,
+                    ..VoiceSelf::default()
+                };
+                seated
+            });
+            if seated {
+                this.sync_topics();
+                this.notify(Notice::Info(gelabber_i18n::voice::call_moved_away().into()));
+            }
         });
     }
 
     /// The join frame has no mute fields: `m`/`d` follow when set.
-    fn send_join_frames(&self) {
+    fn send_join_frames(&self, take_over: bool) {
         let me = self.with_state(|s| s.voice_self);
         let (Some(s), Some(c)) = (me.server, me.channel) else {
             return;
@@ -1685,6 +1717,7 @@ impl Client {
             k: None,
             on,
             o: None,
+            x: take_over && t == SigKind::J,
         };
         self.send_frame(sig(SigKind::J, None));
         if me.muted {
@@ -1708,6 +1741,7 @@ impl Client {
                 k: None,
                 on: None,
                 o: None,
+                x: false,
             });
             let me = this.with_state(|st| st.me().map(|u| u.id));
             this.write(|st| {
@@ -1754,6 +1788,7 @@ impl Client {
                         k: None,
                         on: Some(muted),
                         o: None,
+                        x: false,
                     });
                 }
                 if current.deafened != deafened {
@@ -1764,6 +1799,7 @@ impl Client {
                         k: None,
                         on: Some(deafened),
                         o: None,
+                        x: false,
                     });
                 }
             }
@@ -1799,6 +1835,7 @@ impl Client {
                         k: None,
                         on: Some(muted),
                         o: None,
+                        x: false,
                     });
                 }
                 this.send_frame(ClientFrame::Sig {
@@ -1808,6 +1845,7 @@ impl Client {
                     k: None,
                     on: Some(deafened),
                     o: None,
+                    x: false,
                 });
             }
         });
@@ -1827,6 +1865,7 @@ impl Client {
                 k: Some(kind),
                 on: None,
                 o: None,
+                x: false,
             });
         });
     }
@@ -1851,6 +1890,7 @@ impl Client {
                 k: Some(TrackKind::S),
                 on: Some(on),
                 o: Some(owner),
+                x: false,
             });
         });
     }
@@ -2691,7 +2731,7 @@ impl Client {
                 if self.with_state(|s| s.voice_self.channel.is_some()) {
                     self.voice_hook(&GatewayEvent::Ready);
                     let mut unseated = self.inner.voice_unseated.lock();
-                    self.send_join_frames();
+                    self.send_join_frames(false);
                     *unseated = false;
                 } else {
                     *self.inner.voice_unseated.lock() = false;
@@ -2761,7 +2801,10 @@ impl Client {
                 self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
             }
             GatewayEvent::Frame(frame) => {
-                let voice = matches!(frame, ServerFrame::Sig(_) | ServerFrame::Err { .. });
+                let voice = matches!(
+                    frame,
+                    ServerFrame::Sig(_) | ServerFrame::Err { .. } | ServerFrame::VoiceMoved { .. }
+                );
                 let event = voice.then(|| GatewayEvent::Frame(frame.clone()));
                 self.on_frame(frame);
                 if let Some(event) = event {
@@ -2833,6 +2876,7 @@ impl Client {
             }
             ServerFrame::Profile { p } => self.write(|s| s.apply_profile(&p)),
             ServerFrame::OperatorNotice => self.load_notice(),
+            ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             _ => {}
         }
     }
@@ -4195,11 +4239,11 @@ mod tests {
             }
         };
         let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
-        client.voice_join_flags(server, channel, Some((true, false)));
+        client.voice_join_flags(server, channel, Some((true, false)), false);
         client.voice_leave();
         wait_for(3);
         sent.lock().clear();
-        client.voice_join_flags(server, channel, Some((false, true)));
+        client.voice_join_flags(server, channel, Some((false, true)), false);
         client.set_voice_deafened(false);
         // The leave goes through the same queue: once it is sent, nothing
         // the join or the undeafen asked for is still on its way.
@@ -4218,6 +4262,65 @@ mod tests {
         );
         let me = client.with_state(|s| s.voice_self);
         assert!(!me.muted && !me.deafened);
+    }
+
+    /// GEL-304: "Hierher holen" says `x` on its own join frame only, not on
+    /// the join a new socket sends again. A `vm` lets the seat go without
+    /// a leave and says where the call is; outside a call it says nothing.
+    #[test]
+    fn only_the_asked_join_takes_the_call_over_and_a_move_sends_no_leave() {
+        let client = Client::new("http://127.0.0.1:1").unwrap();
+        let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let tap = sent.clone();
+        client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+            if let ClientFrame::Sig { t, c, x, .. } = frame {
+                tap.lock().push((*t, *c, *x));
+            }
+        })));
+        let wait_for = |count: usize| {
+            let start = std::time::Instant::now();
+            while sent.lock().len() < count {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "{:?}",
+                    sent.lock()
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let (server, sofa, kino) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let moved = GatewayEvent::Frame(ServerFrame::VoiceMoved { s: server, c: kino });
+
+        // Outside a call: noted, no notice.
+        client.on_gateway(moved.clone());
+        let start = std::time::Instant::now();
+        while !client.with_state(|s| s.voice_moved) {
+            assert!(start.elapsed() < Duration::from_secs(5), "the move noted");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(client.take_notices().is_empty());
+
+        client.voice_join_flags(server, sofa, None, true);
+        wait_for(1);
+        client.on_gateway(GatewayEvent::Ready);
+        wait_for(2);
+        client.on_gateway(moved);
+        // The next join runs after the move: a seat still held would be
+        // left first.
+        client.voice_join(server, kino);
+        wait_for(3);
+        assert_eq!(
+            *sent.lock(),
+            [
+                (SigKind::J, sofa, true),
+                (SigKind::J, sofa, false),
+                (SigKind::J, kino, false),
+            ]
+        );
+        assert_eq!(
+            client.take_notices(),
+            [Notice::Info(gelabber_i18n::voice::call_moved_away().into())]
+        );
     }
 
     /// A watch between a dropped socket and the next one's join is not sent:

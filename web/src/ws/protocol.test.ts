@@ -179,6 +179,8 @@ describe("ws protocol", () => {
       },
       // The operator's notice changed (GEL-308).
       { op: "nt" },
+      // The call moved to another device of the account (GEL-304).
+      { op: "vm", s: "srv", c: "voice" },
     ])
       expect(decode(JSON.stringify(frame)), frame.op).toEqual(frame);
   });

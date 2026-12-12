@@ -397,6 +397,7 @@ fn watch_frames() {
         k: Some(TrackKind::S),
         on: Some(true),
         o: Some(owner.parse().unwrap()),
+        x: false,
     };
     let json = serde_json::json!(
         {"op": "sig", "t": "w", "s": s, "c": c, "k": "s", "on": true, "o": owner}
@@ -414,6 +415,7 @@ fn watch_frames() {
         k: None,
         on: None,
         o: None,
+        x: false,
     };
     assert!(!serde_json::to_string(&request).unwrap().contains(r#""o""#));
 }

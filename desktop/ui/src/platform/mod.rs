@@ -557,14 +557,19 @@ impl Platform {
         };
         let now = state::now_ms();
         if let Some(intent) = self.resume.clone() {
-            let (ready, in_call) = app.as_deref().map_or((false, false), |app| {
-                (
-                    app.client()
-                        .with_state(|s| s.gateway == GatewayStatus::Open),
-                    app.call().with_state(|s| s.channel.is_some()),
-                )
+            let (ready, in_call, moved) = app.as_deref().map_or((false, false, false), |app| {
+                let (ready, moved) = app
+                    .client()
+                    .with_state(|s| (s.gateway == GatewayStatus::Open, s.voice_moved));
+                (ready, app.call().with_state(|s| s.channel.is_some()), moved)
             });
-            match call_logic::resume(&intent, user, now, ready, in_call) {
+            // The account took its call to another device meanwhile (GEL-304).
+            let resume = if moved {
+                Resume::Drop
+            } else {
+                call_logic::resume(&intent, user, now, ready, in_call)
+            };
+            match resume {
                 Resume::Wait => return,
                 Resume::Join => {
                     if let Some(app) = app.as_deref_mut() {
@@ -917,6 +922,109 @@ mod tests {
         // Joined once only.
         pass(&mut platform, &mut app);
         assert_eq!(app.call().join_attempts(), 1);
+    }
+
+    /// GEL-304: a start's call that has not been joined yet stays left once
+    /// the account took its call to another device; a running call ends
+    /// with no leave sent, its intent goes, and a notice says why.
+    #[test]
+    fn a_call_moved_to_another_device_is_not_joined_again() {
+        use crate::app::testkit::{FakeApi, HOME, LENA, eventually, workspace};
+        use gelabber_call::{CallState, CallStatus};
+        use serde_json::json;
+        const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
+        const KINO: &str = "00000000-0000-4000-8000-0000000000c9";
+        let _config = paths::testing::TempConfig::new("platform-moved");
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let (home, sofa, lena): (Uuid, Uuid, Uuid) = (
+            HOME.parse().unwrap(),
+            SOFA.parse().unwrap(),
+            LENA.parse().unwrap(),
+        );
+        let left = CallIntent {
+            server_id: home,
+            channel_id: sofa,
+            channel_name: "Wohnzimmer".into(),
+            muted: false,
+            deafened: false,
+            user_id: lena,
+            at: state::now_ms() - 60_000,
+        };
+        let mut stored = state::Stored::default();
+        stored.accounts.entry(lena).or_default().call = Some(left);
+        state::save(&stored);
+        assert!(paths::flush(Duration::from_secs(3)));
+
+        let ctx = Context::default();
+        let pass = |platform: &mut Platform, app: &mut GelabberApp| {
+            platform.next_tick = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(app));
+            });
+            out.textures_delta.clear();
+        };
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let client = Client::new(&api.origin).unwrap();
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        app.call().count_joins_only();
+        client.restore_session();
+        let mut platform = Platform::new(None);
+        eventually("the gateway", || !api.gateway.sent_by_app().is_empty());
+        let moved = json!({"op": "vm", "s": HOME, "c": KINO});
+
+        // Not in a call: the call the start would join stays left.
+        api.gateway.push(moved.clone());
+        eventually("the move", || client.with_state(|s| s.voice_moved));
+        pass(&mut platform, &mut app);
+        assert_eq!(platform.restored_for, Some(lena));
+        assert_eq!(app.call().join_attempts(), 0);
+        assert_eq!(platform.stored.accounts[&lena].call, None);
+        assert!(client.take_notices().is_empty(), "no call ended here");
+
+        // In a call: it ends without a leave, and its intent goes.
+        client.voice_join(home, sofa);
+        eventually("the seat", || {
+            api.gateway
+                .sent_by_app()
+                .iter()
+                .any(|f| f["op"] == "sig" && f["t"] == "j")
+        });
+        app.call().set_state(CallState {
+            status: CallStatus::Connected,
+            server: Some(home),
+            channel: Some(sofa),
+            ..CallState::default()
+        });
+        pass(&mut platform, &mut app);
+        assert!(platform.stored.accounts[&lena].call.is_some());
+        api.gateway.push(moved);
+        eventually("the seat to go", || {
+            client.with_state(|s| s.voice_self.channel.is_none())
+        });
+        pass(&mut platform, &mut app);
+        assert_eq!(app.call().state().channel, None);
+        assert_eq!(platform.stored.accounts[&lena].call, None);
+        assert_eq!(
+            client.take_notices(),
+            [gelabber_client::Notice::Info(
+                "Der Anruf läuft jetzt auf einem anderen Gerät.".into()
+            )]
+        );
+        // A join queued after the move finds no seat to leave first.
+        client.voice_join(home, KINO.parse().unwrap());
+        eventually("the next join", || {
+            api.gateway
+                .sent_by_app()
+                .iter()
+                .any(|f| f["op"] == "sig" && f["t"] == "j" && f["c"] == KINO)
+        });
+        let left: Vec<_> = api
+            .gateway
+            .sent_by_app()
+            .into_iter()
+            .filter(|f| f["op"] == "sig" && f["t"] == "l")
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     /// GEL-290: the intent goes with the call, also when the app goes for

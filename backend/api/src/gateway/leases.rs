@@ -167,6 +167,17 @@ end
 return pending
 "#;
 
+// A take-over's stamp (Redis `TIME`, µs) and its notice in one Redis turn:
+// the notices go out in the order of their stamps, so the later take-over
+// wins on every API process. Digits by hand: Lua prints a large number in
+// exponent form.
+const TAKE_OVER: &str = r#"
+local now=redis.call('TIME')
+local n=now[1]..string.format('%06d',tonumber(now[2]))
+redis.call('PUBLISH',KEYS[1],'{"op":"vm","s":"'..ARGV[1]..'","c":"'..ARGV[2]..'","n":'..n..'}')
+return n
+"#;
+
 /// The earlier of two start times that may be missing.
 fn earliest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     match (a, b) {
@@ -322,6 +333,7 @@ impl VoiceRoster {
         u: Uuid,
         s: Uuid,
         c: Uuid,
+        take_over: bool,
     ) -> Result<VoiceJoin, ApiError> {
         let _guard = self.connections.inner.voice_ops.lock().await;
         let old = {
@@ -356,6 +368,7 @@ impl VoiceRoster {
                     deafened: false,
                     watches: HashSet::new(),
                     live_since: None,
+                    taken: None,
                 })
                 .clone();
             (seat, fresh)
@@ -411,6 +424,23 @@ impl VoiceRoster {
             }
             self.aggregate_signal(u, s, c, "j", &HashSet::new(), None)
                 .await?;
+            // Stamped before `voice_ops` is free: this process's handling of
+            // the notice ([`super::hub::ConnTable::voice_moved`]) waits for
+            // it and finds this seat the taker.
+            if take_over {
+                let n = self.take_over(u, s, c).await?;
+                if let Some(seat) = self
+                    .connections
+                    .inner
+                    .sockets
+                    .write()
+                    .await
+                    .get_mut(&id)
+                    .and_then(|socket| socket.rooms.get_mut(&c))
+                {
+                    seat.taken = Some(n);
+                }
+            }
             Ok(VoiceJoin {
                 snapshot: events,
                 opened,
@@ -424,6 +454,21 @@ impl VoiceRoster {
             let _ = self.drop_seat(u, c, seat, SeatExit::Leave).await;
         }
         result
+    }
+    /// Publishes the take-over notice to every socket of `u`; returns its
+    /// stamp.
+    async fn take_over(&self, u: Uuid, s: Uuid, c: Uuid) -> Result<u64, ApiError> {
+        self.connections
+            .with_conn(|mut conn| async move {
+                redis::Script::new(TAKE_OVER)
+                    .key(format!("{}{u}", super::hub::USER_PREFIX))
+                    .arg(s.to_string())
+                    .arg(c.to_string())
+                    .invoke_async::<u64>(&mut conn)
+                    .await
+            })
+            .await
+            .map_err(redis_err)
     }
     pub async fn leave_voice(
         &self,

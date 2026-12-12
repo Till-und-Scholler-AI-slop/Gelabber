@@ -146,6 +146,11 @@ impl Gateway {
         });
     }
 
+    /// The frames the app sent, oldest first.
+    pub fn sent_by_app(&self) -> Vec<Value> {
+        self.received.lock().clone()
+    }
+
     /// Whether the app subscribed to server `s` (and channel `c`).
     pub fn subscribed(&self, s: &str, c: Option<&str>) -> bool {
         self.received

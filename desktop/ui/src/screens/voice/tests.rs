@@ -215,6 +215,10 @@ fn who_watches_each_live() {
 #[path = "tests_drawn.rs"]
 mod drawn;
 
+// "Hierher holen" before a join (GEL-304).
+#[path = "tests_move.rs"]
+mod moving;
+
 // The floating view off the call's page (GEL-147).
 #[path = "tests_floating.rs"]
 mod floating;

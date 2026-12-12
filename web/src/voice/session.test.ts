@@ -2,7 +2,12 @@ import * as callSounds from "./callSounds.ts";
 import { retryNoiseFilter, useAudioProcessing } from "./audioProcessing.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ClientFrame, ErrFrame, SigEvent } from "../ws/protocol.ts";
+import type {
+  AccountFrame,
+  ClientFrame,
+  ErrFrame,
+  SigEvent,
+} from "../ws/protocol.ts";
 import {
   MediaError,
   type IceServer,
@@ -49,6 +54,7 @@ import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { QUIET_MS } from "./testTiming.ts";
 import { LOST_SEAT_BUDGET_MS, MEDIA_REQUEST_DEADLINE_MS } from "./mediaPeer.ts";
 import { REJOIN_WINDOW_MS } from "./callIntent.ts";
+import { IDLE_VOICE } from "./voiceStore.ts";
 import { useToasts } from "../components/toasts.ts";
 import { resetVoiceRoster, useVoiceRoster, voiceOf } from "./roster.ts";
 import {
@@ -435,6 +441,7 @@ function install(opts?: {
   let onSig: ((event: SigEvent) => void) | undefined;
   let onErr: ((err: ErrFrame) => void) | undefined;
   let onReady: (() => void) | undefined;
+  let onAccount: ((frame: AccountFrame) => void) | undefined;
   let onMedia: ((frame: MediaServerFrame) => void) | undefined;
   let lingering: ((frame: MediaServerFrame) => void) | undefined;
   const mediaSockets: MediaSocket[] = [];
@@ -469,6 +476,12 @@ function install(opts?: {
         onReady = listener;
         return () => {
           onReady = undefined;
+        };
+      },
+      onAccount: (listener) => {
+        onAccount = listener;
+        return () => {
+          onAccount = undefined;
         };
       },
     },
@@ -634,6 +647,7 @@ function install(opts?: {
     emitSig: (event: SigEvent & { lc?: string }) => onSig?.(event),
     emitErr: (err: ErrFrame) => onErr?.(err),
     emitReady: () => onReady?.(),
+    emitAccount: (frame: AccountFrame) => onAccount?.(frame),
     emitMedia: (frame: MediaServerFrame) => (onMedia ?? lingering)?.(frame),
     closeMedia: () => mediaSockets.at(-1)?.close(),
     getUserMediaCalls: () => getUserMediaCalls,
@@ -5469,38 +5483,42 @@ describe("voice session reset", () => {
   });
 });
 
+const LOUNGE = { serverId: "srv", channelId: "voice", channelName: "Lounge" };
+
+function joins(sent: ClientFrame[]) {
+  return sent.filter((frame) => frame.op === "sig" && frame.t === "j");
+}
+
+/** A page with its own sessionStorage; `reload` keeps the storage and
+ * starts the voice module afresh, as a reload does. */
+function page() {
+  const store = new Map<string, string>();
+  const sessionStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  };
+  const target = Object.assign(new EventTarget(), { sessionStorage });
+  vi.stubGlobal("window", target);
+  return {
+    store,
+    /** Whether leaving the page now would make the browser ask. */
+    asksBeforeLeaving: () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
+    reload: () => {
+      target.dispatchEvent(new Event("pagehide"));
+      const kept = new Map(store);
+      resetVoiceForTests();
+      store.clear();
+      for (const [key, value] of kept) store.set(key, value);
+    },
+  };
+}
+
 describe("GEL-290: a call is an intention that outlives interruptions", () => {
-  /** A page with its own sessionStorage; `reload` keeps the storage and
-   * starts the voice module afresh, as a reload does. */
-  function page() {
-    const store = new Map<string, string>();
-    const sessionStorage = {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => void store.set(key, value),
-      removeItem: (key: string) => void store.delete(key),
-    };
-    const target = Object.assign(new EventTarget(), { sessionStorage });
-    vi.stubGlobal("window", target);
-    return {
-      store,
-      /** Whether leaving the page now would make the browser ask. */
-      asksBeforeLeaving: () => {
-        const event = new Event("beforeunload", { cancelable: true });
-        target.dispatchEvent(event);
-        return event.defaultPrevented;
-      },
-      reload: () => {
-        target.dispatchEvent(new Event("pagehide"));
-        const kept = new Map(store);
-        resetVoiceForTests();
-        store.clear();
-        for (const [key, value] of kept) store.set(key, value);
-      },
-    };
-  }
-
-  const LOUNGE = { serverId: "srv", channelId: "voice", channelName: "Lounge" };
-
   afterEach(() => {
     resetVoiceForTests();
     resetVoiceRoster();
@@ -5509,10 +5527,6 @@ describe("GEL-290: a call is an intention that outlives interruptions", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
-
-  function joins(sent: ClientFrame[]) {
-    return sent.filter((frame) => frame.op === "sig" && frame.t === "j");
-  }
 
   it("rejoins the same channel after a reload, muted and deafened as before, and says so", async () => {
     const tab = page();
@@ -5645,5 +5659,96 @@ describe("GEL-290: a call is an intention that outlives interruptions", () => {
     expect(f.ticketCalls()).toBe(tries + 1);
     await until(() => expect(f.peers[1]?.audio).toBeTruthy());
     expect(useVoice.getState().status).toBe("joined");
+  });
+});
+
+describe("GEL-304: a call moved to another device of the account", () => {
+  const MOVED: AccountFrame = { op: "vm", s: "srv", c: "elsewhere" };
+
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    useToasts.setState({ toasts: [] });
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("ends the call here without a leave, forgets it and says so, joining or joined", async () => {
+    for (const joined of [false, true]) {
+      const tab = page();
+      const f = install();
+      joinVoice(LOUNGE);
+      if (joined) {
+        f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
+        await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+      }
+      const before = f.sent.length;
+
+      f.emitAccount(MOVED);
+
+      expect(useVoice.getState().status, `joined: ${joined}`).toBe("idle");
+      expect(f.sent.slice(before)).toEqual([]);
+      expect(f.peers.every((peer) => peer.closed)).toBe(true);
+      // The seat now belongs to the other device; the gateway moves it.
+      expect(
+        voiceOf(useVoiceRoster.getState().byServer, "srv", "u-self"),
+      ).not.toBeNull();
+      expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual(
+        ["Der Anruf läuft jetzt auf einem anderen Gerät."],
+      );
+      expect(tab.asksBeforeLeaving()).toBe(false);
+      tab.reload();
+      const after = install();
+      resumeCall("u-self");
+      expect(joins(after.sent)).toEqual([]);
+      resetVoiceForTests();
+      resetVoiceRoster();
+      useToasts.setState({ toasts: [] });
+    }
+  });
+
+  it("drops the rejoin a reload still holds", () => {
+    const tab = page();
+    install();
+    joinVoice(LOUNGE);
+    tab.reload();
+    const f = install();
+
+    f.emitAccount(MOVED);
+    resumeCall("u-self");
+
+    expect(useVoice.getState().status).toBe("idle");
+    expect(joins(f.sent)).toEqual([]);
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("changes nothing outside a call", () => {
+    page();
+    const f = install();
+
+    f.emitAccount(MOVED);
+
+    expect(useVoice.getState()).toEqual(IDLE_VOICE);
+    expect(f.sent).toEqual([]);
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("asks the other devices to leave on the take-over join only, not when it is sent again", () => {
+    const f = install();
+    joinVoice({ ...LOUNGE, takeOver: true });
+    f.emitReady();
+    expect(joins(f.sent)).toStrictEqual([
+      { op: "sig", t: "j", s: "srv", c: "voice", x: true },
+      { op: "sig", t: "j", s: "srv", c: "voice" },
+    ]);
+  });
+
+  it("joins without asking the other devices to leave otherwise", () => {
+    const f = install();
+    joinVoice(LOUNGE);
+    expect(joins(f.sent)).toStrictEqual([
+      { op: "sig", t: "j", s: "srv", c: "voice" },
+    ]);
   });
 });

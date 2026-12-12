@@ -226,16 +226,23 @@ pub(crate) fn watch_label(
 /// Into the voice channel of a Live, as `joinToWatch` (watchLive.ts):
 /// outside a call it joins muted (GEL-114) and watches `people` from the
 /// start; in that call the microphone stays as it is.
-pub fn join_to_watch(app: &mut AppCtx, server: Uuid, channel: Uuid, people: &[Uuid]) {
+pub fn join_to_watch(
+    ctx: &egui::Context,
+    app: &mut AppCtx,
+    server: Uuid,
+    channel: Uuid,
+    people: &[Uuid],
+) {
     app.nav.navigate(&format!("/s/{server}/c/{channel}"));
     match app.call.with_state(session::joined) {
-        None => {
-            app.call.join_muted(server, channel);
-            app.toasts.notify(texts::watch_joined_muted());
-            for user in people {
-                app.call.watch(*user, true);
-            }
-        }
+        None => session::ask(
+            ctx,
+            app,
+            session::Join {
+                watch: Some(people.to_vec()),
+                ..session::Join::new(server, channel)
+            },
+        ),
         Some(here) if here == (server, channel) => {
             for user in people {
                 app.call.watch(*user, true);
@@ -267,7 +274,7 @@ fn come_button(
         r,
         mid,
     ) {
-        join_to_watch(app, server, channel, people);
+        join_to_watch(ui.ctx(), app, server, channel, people);
     }
 }
 

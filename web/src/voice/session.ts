@@ -25,7 +25,12 @@ import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { getGateway } from "../ws/client.ts";
-import type { ErrFrame, SigEvent, TrackKind } from "../ws/protocol.ts";
+import type {
+  AccountFrame,
+  ErrFrame,
+  SigEvent,
+  TrackKind,
+} from "../ws/protocol.ts";
 import { applyVoiceJoin, applyVoiceLeave } from "./roster.ts";
 import {
   createStream,
@@ -223,6 +228,7 @@ function ensureBound(): void {
   gateway.onSig(onSig);
   gateway.onErr(onErr);
   gateway.onReady(onReady);
+  gateway.onAccount(onAccount);
   onMediaSettingsChange(handleSettingsChange);
   voice.unsubscribeFilterRetry?.();
   // "Erneut versuchen": the chosen filter again, also after it failed in
@@ -282,6 +288,20 @@ function syncCallIntent(state: VoiceState): void {
         }
       : null,
   );
+}
+
+/**
+ * GEL-304: the account took the call over on another device. The gateway
+ * dropped this device's seat already, so the call ends here without a
+ * leave, and neither a reload nor a rejoin still waiting brings it back.
+ */
+function onAccount(frame: AccountFrame): void {
+  if (frame.op !== "vm") return;
+  if (useVoice.getState().status === "joined") {
+    endCall(false);
+    notify(translate(texts, "call.movedAway"));
+  }
+  keepCallIntent(null);
 }
 
 /** How long the notice of a resumed call stays: long enough to leave. */
@@ -1362,6 +1382,9 @@ export function joinVoice(input: {
   channelName: string;
   watch?: string[];
   muted?: boolean;
+  /** "Hierher holen" (GEL-304): every other device of the account leaves
+   * the call. Only this join frame says so, not one sent again later. */
+  takeOver?: boolean;
 }): void {
   installDiagnosticsLogoutReset();
   ensureBound();
@@ -1439,6 +1462,7 @@ export function joinVoice(input: {
     t: "j",
     s: input.serverId,
     c: input.channelId,
+    ...(input.takeOver ? { x: true as const } : {}),
   });
   // The join frame has no mute fields. Sync flags in socket order before media work.
   if (muted) sendFlag("m", input.serverId, input.channelId, true);
@@ -1448,6 +1472,13 @@ export function joinVoice(input: {
 }
 
 export function leaveVoice(): void {
+  endCall(true);
+}
+
+/** Ends the call here. `announce`: the gateway and the roster hear of it
+ * from this device; a call taken over by another device lost its seat
+ * already, and the gateway tells the roster. */
+function endCall(announce: boolean): void {
   const state = useVoice.getState();
   const hadJoined = !voice.awaitingJoin && state.status === "joined";
   voice.soundOnJoin = false;
@@ -1461,13 +1492,13 @@ export function leaveVoice(): void {
   voice.peers.clear();
   voice.watchedAway.clear();
   stopPeer();
-  vacateSelf(serverId, channelId);
+  if (announce) vacateSelf(serverId, channelId);
   useVoice.setState({
     ...IDLE_VOICE,
     playbackBlocked: voice.receivedAudio.playbackBlocked,
   });
   voice.receivedAudio.applyPlayback();
-  if (serverId && channelId) {
+  if (announce && serverId && channelId) {
     voice.deps?.gateway.send({
       op: "sig",
       t: "l",

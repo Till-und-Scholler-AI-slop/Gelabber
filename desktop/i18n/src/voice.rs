@@ -128,6 +128,16 @@ crate::strings! {
         | "Connection lost";
     call_leave = "Verlassen"
         | "Leave";
+    /// The account sits in a call on another device (GEL-304): join here
+    /// and the other device leaves.
+    call_move_here = "Hierher holen"
+        | "Move here";
+    /// The same, and the other device stays in the call too.
+    call_join_as_well = "Zusätzlich beitreten"
+        | "Join as well";
+    /// On the device the call was taken from (GEL-304).
+    call_moved_away = "Der Anruf läuft jetzt auf einem anderen Gerät."
+        | "The call is now on another device.";
     quality_measuring = "Verbindung: wird gemessen …"
         | "Connection: measuring…";
     quality_popover_label = "Verbindung"
@@ -414,6 +424,16 @@ pub fn call_resumed(channel: &str) -> String {
     match get() {
         Locale::De => format!("Anruf in {channel} fortgesetzt."),
         Locale::En => format!("Call in {channel} resumed."),
+    }
+}
+
+/// The question before a join while the account sits in `channel` on
+/// another device (GEL-304), with "Hierher holen" and "Zusätzlich
+/// beitreten".
+pub fn call_elsewhere(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Du bist auf einem anderen Gerät im Sprachkanal {channel}."),
+        Locale::En => format!("You are in the voice channel {channel} on another device."),
     }
 }
 

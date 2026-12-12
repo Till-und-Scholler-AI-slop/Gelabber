@@ -533,6 +533,10 @@ pub enum ClientFrame {
         /// Watch (`t: "w"`): the owner of the Live.
         #[serde(default)]
         o: Option<Uuid>,
+        /// Join (`t: "j"`) that moves the call here (GEL-304): the account's
+        /// other sockets lose their seats.
+        #[serde(default)]
+        x: bool,
     },
     /// The page is in front (focused and visible) or not (#243): while one
     /// is, no Web Push goes to the account. `c` is the conversation it
@@ -716,6 +720,11 @@ pub enum ServerFrame {
     /// To every socket of every account.
     #[serde(rename = "nt")]
     Notice,
+    /// Another socket of the account took the call over to channel `c` of
+    /// server `s` (GEL-304): this one lost its voice seat and leaves the call
+    /// without signaling. Only to that account's own sockets.
+    #[serde(rename = "vm")]
+    VoiceMoved { s: Uuid, c: Uuid },
 }
 
 /// A conversation's new read position and what is still unread after it.
@@ -972,6 +981,11 @@ pub enum UserFrame {
     Notifiers { front: Vec<Uuid>, native: bool },
     #[serde(rename = "pf")]
     Profile { p: ProfileSummary },
+    /// A take-over's notice. `n` is its stamp (Redis `TIME`, µs): a socket
+    /// whose seat took the call over at `n` or later keeps it. It stays
+    /// between API processes; sockets get [`ServerFrame::VoiceMoved`].
+    #[serde(rename = "vm")]
+    VoiceMoved { s: Uuid, c: Uuid, n: u64 },
 }
 
 impl From<UserFrame> for ServerFrame {
@@ -988,6 +1002,7 @@ impl From<UserFrame> for ServerFrame {
             UserFrame::Blocks => Self::Blocks,
             UserFrame::Notifiers { front, native } => Self::Notifiers { front, native },
             UserFrame::Profile { p } => Self::Profile { p },
+            UserFrame::VoiceMoved { s, c, .. } => Self::VoiceMoved { s, c },
         }
     }
 }
@@ -1612,5 +1627,48 @@ mod tests {
             frame
         );
         assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
+    }
+
+    /// A take-over's notice crosses Redis with its stamp and reaches the
+    /// socket as `vm` without it.
+    #[test]
+    fn voice_moved_frame_wire_format() {
+        let (s, c) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let frame = super::UserFrame::VoiceMoved {
+            s,
+            c,
+            n: 1_765_000_000_123_456,
+        };
+        let raw = serde_json::to_string(&frame).unwrap();
+        assert_eq!(
+            raw,
+            r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002","n":1765000000123456}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
+            frame
+        );
+        assert_eq!(
+            super::ServerFrame::from(frame).to_json().unwrap(),
+            r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"}"#
+        );
+    }
+
+    /// Only the join that moves the call here carries `x`; older clients'
+    /// joins and every other one are plain.
+    #[test]
+    fn take_over_flag_defaults_to_a_plain_join() {
+        let join = |extra: &str| {
+            let raw = format!(
+                r#"{{"op":"sig","t":"j","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"{extra}}}"#
+            );
+            match serde_json::from_str::<super::ClientFrame>(&raw).unwrap() {
+                super::ClientFrame::Sig { x, .. } => x,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(!join(""));
+        assert!(!join(r#","x":false"#));
+        assert!(join(r#","x":true"#));
     }
 }

@@ -10,12 +10,12 @@ import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
 import {
   dismissLostCall,
-  joinVoice,
   leaveVoice,
   retryPlayback,
   useVoice,
   type VoiceState,
 } from "../voice/session.ts";
+import { joinCall } from "../voice/joinChannel.ts";
 import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { HoldToTalk, VoiceControls } from "./VoiceControls.tsx";
 import {
@@ -173,7 +173,7 @@ export function VoiceSessionControls() {
             {lostCallDiagnosable(lost.cause) ? <LostCallDetails /> : null}
             <Button
               onClick={() =>
-                joinVoice({
+                joinCall({
                   serverId: lost.serverId,
                   channelId: lost.channelId,
                   channelName: lost.channelName,
@@ -348,7 +348,7 @@ function CallStatus({
       {voice.connection === "failed" ? (
         <Button
           onClick={() =>
-            joinVoice({
+            joinCall({
               serverId: joined.serverId,
               channelId: joined.channelId,
               channelName: channel,

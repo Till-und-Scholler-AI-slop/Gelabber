@@ -1,16 +1,20 @@
-//! The voice dialog "Mikrofon testen" (voice/MicrophoneTest.tsx, the
-//! desktop branch of voice/native/microphoneTest.ts: meters, no
-//! recordings), opened from the room and the settings, drawn once per frame
-//! by the shell. The call's settings are a page: Settings → Audio and Video
-//! (#570, [`crate::screens::settings::open_media`]).
+//! The voice dialogs, drawn once per frame by the shell: "Mikrofon testen"
+//! (voice/MicrophoneTest.tsx, the desktop branch of
+//! voice/native/microphoneTest.ts: meters, no recordings), opened from the
+//! room and the settings, and the question before a join while the account
+//! sits in a call on another device (GEL-304, voice/joinChannel.ts). The
+//! call's settings are a page: Settings → Audio and Video (#570,
+//! [`crate::screens::settings::open_media`]).
 
 use egui::{Color32, Id, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use gelabber_call::{MicTest, MicTestPhase};
-use gelabber_i18n::{common, voice_settings as texts};
+use gelabber_i18n::{common, voice, voice_settings as texts};
 
+use super::session::{self, Join};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::{controls, media, prefs};
+use crate::screens::shell::overlays::confirm::{self, Answer};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, Modal};
@@ -23,6 +27,8 @@ struct Open {
     /// The frame Settings → Audio last drew a running level check in: the
     /// input sensitivity's meter uses the microphone test's capture.
     level_check: Option<u64>,
+    /// A join waiting for its answer to "Hierher holen", with the question.
+    move_call: Option<(Join, String)>,
 }
 
 fn id() -> Id {
@@ -39,6 +45,12 @@ pub fn open_mic_test(ctx: &egui::Context) {
         o.mic_test = true;
         o.stopped = false;
     });
+}
+
+/// Asks before `join` whether to move the account's call from another
+/// device here ([`session::ask`]); a new question replaces an open one.
+pub(super) fn ask_move(ctx: &egui::Context, join: Join, question: String) {
+    with(ctx, |o| o.move_call = Some((join, question)));
 }
 
 /// Settings → Audio shows a level check this frame: the test keeps running
@@ -59,7 +71,7 @@ fn level_check(ctx: &egui::Context) -> bool {
 
 /// A voice dialog is open (the room's keys keep off then).
 pub fn open(ctx: &egui::Context) -> bool {
-    with(ctx, |o| o.mic_test)
+    with(ctx, |o| o.mic_test || o.move_call.is_some())
 }
 
 /// The open dialog, and a way to the call's settings asked for this frame.
@@ -67,11 +79,35 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let ctx = ui.ctx().clone();
     super::window::show(&ctx, app.call);
     crate::screens::settings::follow_media_link(&ctx, app);
+    move_call(&ctx, app);
     if with(&ctx, |o| o.mic_test) {
         mic_test_dialog(ui, app);
     } else if app.call.mic_test().phase != MicTestPhase::Idle && !level_check(&ctx) {
         // A test runs only while its dialog or the level check is open.
         app.call.stop_mic_test();
+    }
+}
+
+/// "Du bist auf einem anderen Gerät im Sprachkanal …": "Hierher holen"
+/// joins and the other devices leave, "Zusätzlich beitreten" joins beside
+/// them, "Abbrechen" joins nowhere.
+fn move_call(ctx: &egui::Context, app: &mut AppCtx) {
+    let Some((join, question)) = with(ctx, |o| o.move_call.clone()) else {
+        return;
+    };
+    let answer = confirm::choose(
+        ctx,
+        &question,
+        voice::call_move_here(),
+        voice::call_join_as_well(),
+        false,
+    );
+    let Some(answer) = answer else { return };
+    with(ctx, |o| o.move_call = None);
+    match answer {
+        Answer::Confirm => session::start(app, &join, true),
+        Answer::Alternate => session::start(app, &join, false),
+        Answer::Cancel => {}
     }
 }
 
