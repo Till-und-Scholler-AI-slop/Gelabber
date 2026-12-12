@@ -5,6 +5,11 @@ the document named in the table describes. Run all of them from `web/`.
 
 ## Checks
 
+On macOS, start Docker before running `npm run test:checks` or pushing a
+web change. The teardown tests use Linux process IDs and executable paths
+from `/proc`. They run in the Node build image from `web/Dockerfile`, with
+the web folder mounted read-only and the network disabled.
+
 | What                                                                                                                                                                                                                  | Where it runs                                                                                    | Needs                                                                |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
 | `npm run test:checks` (`checks.mjs`): the E2E harness checks, the RNNoise benchmark (`audio/benchmark-rnnoise.mjs`) and the smokes `smoke-chat-scroll`, `smoke-phone-layout`, `smoke-lazy-parts`, `smoke-member-list` | every pull request and push that touches `web/` (`ci.yml`, job `Frontend`)                       | Chromium (`npx playwright install chromium-headless-shell`)          |
