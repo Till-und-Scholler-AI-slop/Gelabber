@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::EventKind;
-use gelabber_api::gateway::{Topic, delivery};
+use gelabber_api::gateway::{Event, Topic, delivery};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -192,6 +192,35 @@ async fn content_is_validated(pool: PgPool) {
     assert_eq!(too_long.body["fields"]["content"], "too_long");
 }
 
+/// The channel's events, once its outbox is delivered.
+async fn delivered_events(pool: &PgPool, server: &Value, channel_id: &str) -> Vec<Event> {
+    let server_id: Uuid = server["id"].as_str().unwrap().parse().unwrap();
+    let channel: Uuid = channel_id.parse().unwrap();
+    let state = common::state(pool.clone());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            delivery::deliver_pending(&state, 32).await.unwrap();
+            let queued: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
+                    .bind(channel)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if queued == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("outbox delivered");
+    state
+        .gateway
+        .load_log(Topic::of(server_id, Some(channel)))
+        .await
+        .unwrap()
+}
+
 /// #355: the sender's attempt id comes back on the response and the live
 /// event, so the client swaps its pending row whichever arrives first.
 /// History and later events do not carry it.
@@ -215,31 +244,8 @@ async fn send_echoes_its_nonce_on_response_and_event(pool: PgPool) {
     assert!(plain.get("nonce").is_none(), "{plain}");
 
     let id: Uuid = sent.body["id"].as_str().unwrap().parse().unwrap();
-    let server_id: Uuid = server["id"].as_str().unwrap().parse().unwrap();
-    let channel: Uuid = channel_id.parse().unwrap();
-    let state = common::state(pool.clone());
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            delivery::deliver_pending(&state, 32).await.unwrap();
-            let queued: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
-                    .bind(channel)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-            if queued == 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("outbox delivered");
-    let created = state
-        .gateway
-        .load_log(Topic::of(server_id, Some(channel)))
+    let created = delivered_events(&pool, &server, &channel_id)
         .await
-        .unwrap()
         .into_iter()
         .find(|event| event.t == EventKind::C && event.i == Some(id))
         .expect("create event");
@@ -262,6 +268,139 @@ async fn send_echoes_its_nonce_on_response_and_event(pool: PgPool) {
         "{}",
         history.body
     );
+}
+
+async fn send_with_nonce(client: &mut Client, channel_id: &str, nonce: &str) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/messages"),
+            Some(json!({ "content": "hallo", "nonce": nonce })),
+        )
+        .await
+}
+
+async fn history_len(client: &mut Client, channel_id: &str) -> usize {
+    let page = client
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    page.body["messages"].as_array().unwrap().len()
+}
+
+/// GEL-306: a client that could not tell whether its send arrived sends it
+/// again with the same nonce; the message is written once, and the repeat
+/// answers with it as the first send did, without a second event.
+#[sqlx::test]
+async fn a_repeated_send_answers_with_the_first_message(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Team").await;
+    let channel_id = text_channel_id(&server);
+    let nonce = Uuid::new_v4().to_string();
+
+    let first = send_with_nonce(&mut owner, &channel_id, &nonce).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let again = send_with_nonce(&mut owner, &channel_id, &nonce).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body, first.body);
+    assert_eq!(history_len(&mut owner, &channel_id).await, 1);
+    let creates = delivered_events(&pool, &server, &channel_id)
+        .await
+        .into_iter()
+        .filter(|event| event.t == EventKind::C)
+        .count();
+    assert_eq!(creates, 1);
+}
+
+/// GEL-306: a nonce is one author's; another's send with it is their own.
+#[sqlx::test]
+async fn the_same_nonce_from_two_authors_is_two_messages(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+    let nonce = Uuid::new_v4().to_string();
+
+    let mine = send_with_nonce(&mut owner, &channel_id, &nonce).await;
+    assert_eq!(mine.status, StatusCode::CREATED, "{}", mine.body);
+    let theirs = send_with_nonce(&mut member, &channel_id, &nonce).await;
+    assert_eq!(theirs.status, StatusCode::CREATED, "{}", theirs.body);
+    assert_ne!(theirs.body["id"], mine.body["id"]);
+    assert_eq!(history_len(&mut owner, &channel_id).await, 2);
+}
+
+/// GEL-306: a send attempt goes to one channel; the same nonce in another
+/// is refused for good, and nothing is written there.
+#[sqlx::test]
+async fn a_nonce_sent_again_in_another_channel_is_taken(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let first = text_channel_id(&create_server(&mut owner, "Team").await);
+    let other = text_channel_id(&create_server(&mut owner, "Zweit").await);
+    let nonce = Uuid::new_v4().to_string();
+
+    let sent = send_with_nonce(&mut owner, &first, &nonce).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let elsewhere = send_with_nonce(&mut owner, &other, &nonce).await;
+    assert_eq!(
+        elsewhere.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        elsewhere.body
+    );
+    assert_eq!(elsewhere.body["error"], "validation_failed");
+    assert_eq!(elsewhere.body["fields"]["nonce"], "taken");
+    assert_eq!(history_len(&mut owner, &other).await, 0);
+}
+
+/// GEL-306: two sends of one attempt that both found no message yet meet
+/// at the insert; the second answers with the first one's message.
+#[sqlx::test]
+async fn racing_repeats_of_a_send_write_one_message(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Team").await;
+    let server_id: Uuid = server["id"].as_str().unwrap().parse().unwrap();
+    let channel_id = text_channel_id(&server);
+    let mut device = Client::new(pool.clone());
+    device.bootstrap().await;
+    let res = device.login("owner@example.com", "password123").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let nonce = Uuid::new_v4().to_string();
+
+    // Both pass the lookup, then wait for the server row before the insert.
+    let held = hold_server_row(&pool, server_id).await;
+    let sends = [owner, device].map(|mut client| {
+        let (channel_id, nonce) = (channel_id.clone(), nonce.clone());
+        tokio::spawn(async move { send_with_nonce(&mut client, &channel_id, &nonce).await })
+    });
+    common::lock_waiters(&pool, 2, || sends.iter().any(|send| send.is_finished())).await;
+    held.rollback().await.unwrap();
+    let mut answers = Vec::new();
+    for send in sends {
+        let answer = tokio::time::timeout(Duration::from_secs(5), send)
+            .await
+            .unwrap()
+            .unwrap();
+        answers.push(answer);
+    }
+    answers.sort_by_key(|answer| answer.status);
+    assert_eq!(answers[0].status, StatusCode::OK, "{}", answers[0].body);
+    assert_eq!(
+        answers[1].status,
+        StatusCode::CREATED,
+        "{}",
+        answers[1].body
+    );
+    assert_eq!(answers[0].body["id"], answers[1].body["id"]);
+    assert_eq!(answers[0].body["nonce"], nonce);
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM messages WHERE channel_id = $1")
+        .bind(channel_id.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 1);
 }
 
 #[sqlx::test]
