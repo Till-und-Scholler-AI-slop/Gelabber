@@ -35,10 +35,6 @@ SUITE = {
         class Failing(unittest.TestCase):
             def test_fails(self):
                 self.assertEqual(1, 2)
-
-            @unittest.skip('later')
-            def test_later(self):
-                pass
         ''',
     'test_broken.py': 'import no_such_module\n',
 }
@@ -84,7 +80,7 @@ class RunParallel(unittest.TestCase):
         serial, _ = run(SUITE, '-m', 'unittest', 'discover')
         parallel, printed = run(SUITE, str(RUNNER))
         self.assertEqual(parallel, serial)
-        self.assertEqual(parallel, (1, 5, 'FAILED (failures=1, errors=1, skipped=2)'))
+        self.assertEqual(parallel, (1, 4, 'FAILED (failures=1, errors=1, skipped=1)'))
         self.assertIn('AssertionError: 1 != 2', printed)
         self.assertIn("No module named 'no_such_module'", printed)
 
