@@ -294,6 +294,16 @@ impl Platform {
         ctx.send_viewport_cmd(ViewportCommand::Focus);
     }
 
+    /// The `gelabber://` links to open since the last call (GEL-312): the
+    /// one this start was given, then those later starts handed over. The
+    /// window is shown for them like for any second start.
+    pub fn take_links(&mut self) -> Vec<String> {
+        self.instance
+            .as_ref()
+            .map(instance::Instance::take_links)
+            .unwrap_or_default()
+    }
+
     /// Every pass, also while the window is hidden in the tray.
     pub fn logic(&mut self, ctx: &Context, app: Option<&mut GelabberApp>) {
         if !self.started {

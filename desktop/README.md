@@ -284,7 +284,14 @@ has changed, the script stops and says what it needs (`--webrtc-src`,
 See "Native app" for the server choice and the setup screen, and
 docs/native/platform.md for what the app does around its window: the
 files in the config directory, notifications, tray and close-to-tray, one
-instance per user, global push-to-talk and the update check.
+instance per user, `gelabber://` links, global push-to-talk and the update
+check.
+
+`gelabber://<host>/<path>` links (GEL-312) open in the app. The Arch package
+and the Windows setup register the scheme; for the tarball see
+`packaging/native/README.txt` (`xdg-mime default gelabber.desktop
+x-scheme-handler/gelabber`). By hand: `gelabber gelabber://<host>/invite/<code>`
+opens the invite in the running app, or starts it.
 
 ## Updates
 

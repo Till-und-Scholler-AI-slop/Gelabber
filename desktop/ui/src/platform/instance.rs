@@ -1,5 +1,6 @@
 //! One app per user: a second start tells the running one to show its
-//! window (it may sit hidden in the tray) and ends before it opens one, as
+//! window (it may sit hidden in the tray), or hands it the `gelabber://`
+//! link it was started with (GEL-312), and ends before it opens one, as
 //! tauri-plugin-single-instance does for the Tauri app. A Unix socket in the
 //! runtime directory on Unix, a loopback port with a secret on Windows
 //! (where a named mutex tells that an app runs).
@@ -11,18 +12,88 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-const SHOW: &str = "show";
 const ANSWER: &str = "ok";
 const WAIT: Duration = Duration::from_secs(2);
-/// Longer than any line of ours (`show` and a 32-digit secret).
-const MAX_LINE: usize = 64;
+/// The longest link a second start hands over; the app's own links (an
+/// invite, a message in a channel) take a few hundred bytes.
+const MAX_LINK: usize = 2048;
+/// Longer than any line of ours: `open`, a 32-digit secret and a link.
+const MAX_LINE: usize = MAX_LINK + 64;
 
-type Wake = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+/// What a second start asks of the running app, one line: `show` or
+/// `open <link>`, on Windows with the secret after the word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Ask {
+    Show,
+    /// Show the window and open the link. Empty for a link too long to
+    /// hand over, which the app then refuses like any other it cannot open.
+    Open(String),
+}
+
+impl Ask {
+    fn new(link: Option<&str>) -> Self {
+        match link {
+            None => Self::Show,
+            Some(link) if link.len() > MAX_LINK || link.contains(['\n', '\r']) => {
+                Self::Open(String::new())
+            }
+            Some(link) => Self::Open(link.to_owned()),
+        }
+    }
+
+    fn line(&self, secret: Option<&str>) -> String {
+        let (word, link) = match self {
+            Self::Show => ("show", None),
+            Self::Open(link) => ("open", Some(link.as_str())),
+        };
+        [Some(word), secret, link]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The ask in `line`, when it carries `secret`.
+    fn read(line: &str, secret: Option<&str>) -> Option<Self> {
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let rest = match secret {
+            Some(secret) => {
+                let (given, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+                (given == secret).then_some(rest)?
+            }
+            None => rest,
+        };
+        match (word, rest) {
+            ("show", "") => Some(Self::Show),
+            ("open", link) => Some(Self::Open(link.to_owned())),
+            _ => None,
+        }
+    }
+}
+
+/// What second starts asked for, shared with the threads that serve them.
+#[derive(Default)]
+struct Inbox {
+    show: AtomicBool,
+    links: Mutex<Vec<String>>,
+    wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+impl Inbox {
+    fn take(&self, ask: Ask) {
+        if let Ask::Open(link) = ask {
+            self.links.lock().push(link);
+        }
+        self.show.store(true, Ordering::Release);
+        if let Some(wake) = self.wake.lock().clone() {
+            wake();
+        }
+    }
+}
 
 /// The running app's side.
 pub struct Instance {
-    show: Arc<AtomicBool>,
-    wake: Wake,
+    inbox: Arc<Inbox>,
     #[cfg(unix)]
     path: std::path::PathBuf,
 }
@@ -30,34 +101,33 @@ pub struct Instance {
 pub enum Claim {
     /// This is the only app; keep the instance for its lifetime.
     First(Instance),
-    /// Another one runs and was told to show itself.
+    /// Another one runs and was told to show itself or open the link.
     Running,
 }
 
 impl Instance {
     /// Called when a second start asks; from then on wakes the UI.
     pub fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
-        *self.wake.lock() = Some(wake);
+        *self.inbox.wake.lock() = Some(wake);
     }
 
     /// True once after a second start asked to be shown.
     pub fn take_show(&self) -> bool {
-        self.show.swap(false, Ordering::AcqRel)
+        self.inbox.show.swap(false, Ordering::AcqRel)
     }
 
-    fn new() -> (Self, Arc<AtomicBool>, Wake) {
-        let show = Arc::new(AtomicBool::new(false));
-        let wake: Wake = Arc::default();
-        (
-            Self {
-                show: show.clone(),
-                wake: wake.clone(),
-                #[cfg(unix)]
-                path: Default::default(),
-            },
-            show,
-            wake,
-        )
+    /// The links to open since the last call, oldest first: this start's
+    /// own, then those second starts handed over.
+    pub fn take_links(&self) -> Vec<String> {
+        std::mem::take(&mut *self.inbox.links.lock())
+    }
+
+    fn new() -> Self {
+        Self {
+            inbox: Arc::default(),
+            #[cfg(unix)]
+            path: Default::default(),
+        }
     }
 }
 
@@ -120,31 +190,27 @@ fn read_line<S: Timed>(stream: &mut S, deadline: Instant) -> Option<String> {
     }
 }
 
-/// A line from a second start; answers and wakes on `expect`.
-fn serve<S: Timed>(mut stream: S, expect: &str, show: &AtomicBool, wake: &Wake) {
+/// A line from a second start; answers and wakes when it carries `secret`.
+fn serve<S: Timed>(mut stream: S, secret: Option<&str>, inbox: &Inbox) {
     let line = read_line(&mut stream, Instant::now() + WAIT);
-    if line.as_deref().map(str::trim_end) == Some(expect) {
-        show.store(true, Ordering::Release);
+    if let Some(ask) = line.and_then(|l| Ask::read(l.trim_end(), secret)) {
         let _ = writeln!(stream, "{ANSWER}");
-        if let Some(wake) = wake.lock().clone() {
-            wake();
-        }
+        inbox.take(ask);
     }
 }
 
 /// Each connection on a thread of its own: a slow one keeps no other out.
 fn serve_all<S: Timed + Send + 'static>(
     incoming: impl Iterator<Item = std::io::Result<S>>,
-    expect: String,
-    show: Arc<AtomicBool>,
-    wake: Wake,
+    secret: Option<String>,
+    inbox: Arc<Inbox>,
 ) {
-    let expect: Arc<str> = expect.into();
+    let secret: Option<Arc<str>> = secret.map(Into::into);
     for stream in incoming.flatten() {
-        let (expect, show, wake) = (expect.clone(), show.clone(), wake.clone());
+        let (secret, inbox) = (secret.clone(), inbox.clone());
         let spawned = std::thread::Builder::new()
             .name("gelabber-instance-ask".into())
-            .spawn(move || serve(stream, &expect, &show, &wake));
+            .spawn(move || serve(stream, secret.as_deref(), &inbox));
         if let Err(e) = spawned {
             tracing::warn!("single instance: {e}");
         }
@@ -152,7 +218,7 @@ fn serve_all<S: Timed + Send + 'static>(
 }
 
 /// Sends the request; true when a running app answered.
-fn ask<S: Timed>(mut stream: S, line: &str) -> bool {
+fn send<S: Timed>(mut stream: S, line: &str) -> bool {
     let deadline = Instant::now() + WAIT;
     if stream.set_timeout(Some(WAIT)).is_err() || writeln!(stream, "{line}").is_err() {
         return false;
@@ -172,10 +238,21 @@ fn name() -> String {
     format!("gelabber-{:016x}", hasher.finish())
 }
 
+/// Claims the app for this start. `link`: the `gelabber://` link it was
+/// started with, for the running app, else for this one's [`Instance`].
+pub fn claim(link: Option<&str>) -> Claim {
+    let ask = Ask::new(link);
+    let claim = claim_for(&ask);
+    if let (Claim::First(instance), Ask::Open(link)) = (&claim, ask) {
+        instance.inbox.links.lock().push(link);
+    }
+    claim
+}
+
 /// In the runtime directory, else the config directory: both the user's
 /// own, unlike a fixed name in /tmp that another user could take first.
 #[cfg(unix)]
-pub fn claim() -> Claim {
+fn claim_for(ask: &Ask) -> Claim {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(std::path::PathBuf::from)
         .filter(|d| d.is_absolute() && d.is_dir())
@@ -186,11 +263,11 @@ pub fn claim() -> Claim {
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return unguarded(e);
     }
-    claim_at(&dir.join(format!("{}.sock", name())))
+    claim_at(&dir.join(format!("{}.sock", name())), ask)
 }
 
 #[cfg(unix)]
-fn claim_at(path: &std::path::Path) -> Claim {
+fn claim_at(path: &std::path::Path, ask: &Ask) -> Claim {
     use std::os::unix::net::{UnixListener, UnixStream};
     let listen = |path: &std::path::Path| UnixListener::bind(path);
     let listener = match listen(path) {
@@ -198,7 +275,7 @@ fn claim_at(path: &std::path::Path) -> Claim {
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             match UnixStream::connect(path) {
                 Ok(stream) => {
-                    if ask(stream, SHOW) {
+                    if send(stream, &ask.line(None)) {
                         return Claim::Running;
                     }
                     // An app listens but does not answer: its socket stays.
@@ -222,11 +299,12 @@ fn claim_at(path: &std::path::Path) -> Claim {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
-    let (mut instance, show, wake) = Instance::new();
+    let mut instance = Instance::new();
     instance.path = path.to_owned();
+    let inbox = instance.inbox.clone();
     let spawned = std::thread::Builder::new()
         .name("gelabber-instance".into())
-        .spawn(move || serve_all(listener.incoming(), SHOW.into(), show, wake));
+        .spawn(move || serve_all(listener.incoming(), None, inbox));
     if let Err(e) = spawned {
         tracing::warn!("single instance: {e}");
     }
@@ -235,23 +313,23 @@ fn claim_at(path: &std::path::Path) -> Claim {
 
 /// The secret a second start sends: kept in the config directory.
 #[cfg(any(windows, test))]
-fn claim_tcp(file: &std::path::Path) -> Claim {
-    if ask_tcp(file) {
+fn claim_tcp(file: &std::path::Path, ask: &Ask) -> Claim {
+    if ask_tcp(file, ask) {
         return Claim::Running;
     }
     listen_tcp(file)
 }
 
-/// Asks the app whose port and secret `file` holds to show itself.
+/// Asks the app whose port and secret `file` holds.
 #[cfg(any(windows, test))]
-fn ask_tcp(file: &std::path::Path) -> bool {
+fn ask_tcp(file: &std::path::Path, ask: &Ask) -> bool {
     use std::net::{Ipv4Addr, TcpStream};
     if let Ok(text) = std::fs::read_to_string(file)
         && let Some((port, secret)) = text.trim().split_once(' ')
         && let Ok(port) = port.parse::<u16>()
         && let Ok(stream) = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), WAIT)
     {
-        return ask(stream, &format!("{SHOW} {secret}"));
+        return send(stream, &ask.line(Some(secret)));
     }
     false
 }
@@ -270,11 +348,11 @@ fn listen_tcp(file: &std::path::Path) -> Claim {
     if let Err(e) = super::paths::write_atomic(file, format!("{port} {secret}").as_bytes(), true) {
         return unguarded(e);
     }
-    let (instance, show, wake) = Instance::new();
-    let expect = format!("{SHOW} {secret}");
+    let instance = Instance::new();
+    let inbox = instance.inbox.clone();
     let spawned = std::thread::Builder::new()
         .name("gelabber-instance".into())
-        .spawn(move || serve_all(listener.incoming(), expect, show, wake));
+        .spawn(move || serve_all(listener.incoming(), Some(secret), inbox));
     if let Err(e) = spawned {
         tracing::warn!("single instance: {e}");
     }
@@ -322,10 +400,10 @@ fn wait_for_running(
 }
 
 /// The named mutex decides whether an app runs, the port only carries
-/// "show": an app that is slow to answer does not get a second one beside
+/// the ask: an app that is slow to answer does not get a second one beside
 /// it. One that never answers is named in a message box, not passed over silently.
 #[cfg(windows)]
-pub fn claim() -> Claim {
+fn claim_for(ask: &Ask) -> Claim {
     let Some(file) = super::paths::file(&format!("{}.instance", name())) else {
         return unguarded(std::io::Error::other("no config directory")); // i18n-ok
     };
@@ -333,7 +411,7 @@ pub fn claim() -> Claim {
         Ok(true) => listen_tcp(&file),
         Ok(false) => {
             let waited = wait_for_running(
-                || ask_tcp(&file),
+                || ask_tcp(&file, ask),
                 || first_by_mutex(&name()).unwrap_or(false),
                 Instant::now() + WAIT_FOR_RUNNING,
                 Duration::from_millis(500),
@@ -350,7 +428,7 @@ pub fn claim() -> Claim {
         }
         Err(e) => {
             tracing::warn!("single instance: {e}");
-            claim_tcp(&file)
+            claim_tcp(&file, ask)
         }
     }
 }
@@ -403,14 +481,14 @@ fn first_by_mutex(name: &str) -> std::io::Result<bool> {
 }
 
 #[cfg(not(any(unix, windows)))]
-pub fn claim() -> Claim {
+fn claim_for(_: &Ask) -> Claim {
     unguarded(std::io::Error::other("unsupported"))
 }
 
 /// Without the guard the app still starts; a second one may then run too.
 fn unguarded(e: std::io::Error) -> Claim {
     tracing::warn!("single instance: {e}");
-    Claim::First(Instance::new().0)
+    Claim::First(Instance::new())
 }
 
 #[cfg(test)]
@@ -421,9 +499,9 @@ mod tests {
     /// The wake-ups of `instance`, as the UI gets them.
     fn wake_ups(instance: &Instance) -> mpsc::Receiver<bool> {
         let (woke, wake_ups) = mpsc::channel();
-        let show = instance.show.clone();
+        let inbox = instance.inbox.clone();
         instance.set_wake(Arc::new(move || {
-            let _ = woke.send(show.load(Ordering::Acquire));
+            let _ = woke.send(inbox.show.load(Ordering::Acquire));
         }));
         wake_ups
     }
@@ -459,11 +537,11 @@ mod tests {
             "gelabber-test-{}.sock",
             uuid::Uuid::new_v4().simple()
         ));
-        let Claim::First(first) = claim_at(&path) else {
+        let Claim::First(first) = claim_at(&path, &Ask::Show) else {
             panic!("nothing runs yet");
         };
         let wake_ups = wake_ups(&first);
-        assert!(matches!(claim_at(&path), Claim::Running));
+        assert!(matches!(claim_at(&path, &Ask::Show), Claim::Running));
         shown(&first, &wake_ups);
         drop(first);
         // A socket file left behind does not block the next start.
@@ -471,7 +549,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let stale = std::os::unix::net::UnixListener::bind(&path).unwrap();
         drop(stale);
-        assert!(matches!(claim_at(&path), Claim::First(_)));
+        assert!(matches!(claim_at(&path, &Ask::Show), Claim::First(_)));
         let _ = std::fs::remove_file(&path);
     }
 
@@ -481,21 +559,104 @@ mod tests {
             "gelabber-test-{}.instance",
             uuid::Uuid::new_v4().simple()
         ));
-        let Claim::First(first) = claim_tcp(&file) else {
+        let Claim::First(first) = claim_tcp(&file, &Ask::Show) else {
             panic!("nothing runs yet");
         };
         let wake_ups = wake_ups(&first);
-        assert!(matches!(claim_tcp(&file), Claim::Running));
+        assert!(matches!(claim_tcp(&file, &Ask::Show), Claim::Running));
         shown(&first, &wake_ups);
         // A wrong secret is not obeyed.
         let text = std::fs::read_to_string(&file).unwrap();
         let port: u16 = text.split(' ').next().unwrap().parse().unwrap();
         let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         // It ends once the app closed the connection, past its decision.
-        assert!(!ask(stream, "show nope"));
+        assert!(!send(stream, "show nope"));
         assert!(!first.take_show());
         assert!(wake_ups.try_recv().is_err(), "a wrong secret woke the UI");
         let _ = std::fs::remove_file(&file);
+    }
+
+    const LINK: &str = "gelabber://chat.example.org/invite/Ab3x";
+
+    /// A second start with a link shows the first and hands it the link,
+    /// before the wake-up that has the UI open it.
+    #[cfg(unix)]
+    #[test]
+    fn a_second_start_hands_its_link_over_the_socket() {
+        let path = std::env::temp_dir().join(format!(
+            "gelabber-test-{}.sock",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let Claim::First(first) = claim_at(&path, &Ask::Show) else {
+            panic!("nothing runs yet");
+        };
+        let wake_ups = wake_ups(&first);
+        let open = Ask::Open(LINK.into());
+        assert!(matches!(claim_at(&path, &open), Claim::Running));
+        shown(&first, &wake_ups);
+        assert_eq!(first.take_links(), [LINK]);
+        assert!(first.take_links().is_empty());
+        drop(first);
+    }
+
+    /// Over loopback the link needs the secret like "show".
+    #[test]
+    fn a_second_start_hands_its_link_over_loopback_with_the_secret() {
+        let file = std::env::temp_dir().join(format!(
+            "gelabber-test-{}.instance",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let Claim::First(first) = claim_tcp(&file, &Ask::Show) else {
+            panic!("nothing runs yet");
+        };
+        let wake_ups = wake_ups(&first);
+        let open = Ask::Open(LINK.into());
+        assert!(matches!(claim_tcp(&file, &open), Claim::Running));
+        shown(&first, &wake_ups);
+        assert_eq!(first.take_links(), [LINK]);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let port: u16 = text.split(' ').next().unwrap().parse().unwrap();
+        for line in [format!("open {LINK}"), format!("open nope {LINK}")] {
+            let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            assert!(!send(stream, &line), "{line}");
+        }
+        assert!(first.take_links().is_empty(), "a link without the secret");
+        assert!(!first.take_show());
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// The lines both sides write and read; a link too long for a line, or
+    /// one that would end it, is handed over empty, so the running app
+    /// refuses it with its notice instead of a second app starting.
+    #[test]
+    fn asks_survive_their_line() {
+        for (ask, secret) in [
+            (Ask::Show, None),
+            (Ask::Show, Some("s3cret")),
+            (Ask::Open(LINK.into()), None),
+            (Ask::Open(LINK.into()), Some("s3cret")),
+            (Ask::Open(String::new()), Some("s3cret")),
+        ] {
+            let line = ask.line(secret);
+            assert!(line.len() <= MAX_LINE, "{line}");
+            assert_eq!(
+                Ask::read(line.trim_end(), secret),
+                Some(ask.clone()),
+                "{line}"
+            );
+        }
+        assert_eq!(Ask::read("show", Some("s3cret")), None);
+        assert_eq!(Ask::read("show other", Some("s3cret")), None);
+        assert_eq!(Ask::read("show extra", None), None);
+        assert_eq!(Ask::read("hide", None), None);
+        let long = format!("{LINK}?{}", "x".repeat(MAX_LINK));
+        assert_eq!(Ask::new(Some(&long)), Ask::Open(String::new()));
+        assert_eq!(
+            Ask::new(Some("gelabber://a/invite/x\nshow")),
+            Ask::Open(String::new())
+        );
+        let longest = Ask::new(Some(&"x".repeat(MAX_LINK)));
+        assert!(longest.line(Some(&"0".repeat(32))).len() < MAX_LINE);
     }
 
     /// Anyone on the machine reaches the loopback port: a client that sends
@@ -506,7 +667,7 @@ mod tests {
             "gelabber-test-{}.instance",
             uuid::Uuid::new_v4().simple()
         ));
-        let Claim::First(first) = claim_tcp(&file) else {
+        let Claim::First(first) = claim_tcp(&file, &Ask::Show) else {
             panic!("nothing runs yet");
         };
         let wake_ups = wake_ups(&first);
@@ -515,7 +676,7 @@ mod tests {
         // Connected first (accepted in order), part of a line, then silent.
         let mut held = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         held.write_all(b"x").unwrap();
-        assert!(matches!(claim_tcp(&file), Claim::Running));
+        assert!(matches!(claim_tcp(&file, &Ask::Show), Claim::Running));
         shown(&first, &wake_ups);
         // Answered while the held client is still connected: an app that
         // served one client at a time would first have given up on it and
@@ -532,7 +693,7 @@ mod tests {
 
     /// A client that sends a byte every 25 ms would hold a reader whose
     /// timeout covered each read until the line limit ([`MAX_LINE`] bytes,
-    /// over 1.6 s); the deadline ends it long before.
+    /// close to a minute); the deadline ends it long before.
     #[test]
     fn a_line_is_read_whole_before_the_deadline_or_not_at_all() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -622,7 +783,7 @@ mod tests {
             uuid::Uuid::new_v4().simple()
         ));
         let busy = std::os::unix::net::UnixListener::bind(&path).unwrap();
-        let Claim::First(second) = claim_at(&path) else {
+        let Claim::First(second) = claim_at(&path, &Ask::Show) else {
             panic!("nobody answered");
         };
         assert!(second.path.as_os_str().is_empty(), "no socket of its own");

@@ -3,10 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api/client.ts";
+import type { DesktopPlatform } from "../pwa/desktopApp.ts";
 
 const fixture = vi.hoisted(() => ({
   preview: {} as Record<string, unknown>,
   join: { error: null as unknown, isPending: false, mutate: () => {} },
+  desktop: null as DesktopPlatform | null,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -15,6 +17,10 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to }: { children: ReactNode; to: string }) => (
     <a href={to}>{children}</a>
   ),
+}));
+vi.mock("../pwa/install.ts", () => ({
+  useInstallation: (select: (state: { desktop: unknown }) => unknown) =>
+    select({ desktop: fixture.desktop }),
 }));
 vi.mock("../servers/queries.ts", () => ({
   useInvitePreview: () => fixture.preview,
@@ -49,6 +55,7 @@ const failed = (code: ConstructorParameters<typeof ApiError>[0]) => ({
 
 beforeEach(() => {
   fixture.join = { error: null, isPending: false, mutate: () => {} };
+  fixture.desktop = null;
 });
 
 describe("invite page", () => {
@@ -61,6 +68,27 @@ describe("invite page", () => {
     expect(html).toContain("<p>3 Mitglieder</p>");
     expect(html).toMatch(/ui-button--primary[^>]*>Beitreten<\/button>/);
     expect(html).toContain('<a href="/">Abbrechen</a>');
+  });
+
+  it("offers the desktop app only where it runs", () => {
+    vi.stubGlobal("location", { host: "chat.example.org:8443" });
+    try {
+      for (const member of [false, true]) {
+        fixture.preview = loaded({ member });
+        fixture.desktop = null;
+        expect(renderToStaticMarkup(<InvitePage />)).not.toContain(
+          "Desktop-App",
+        );
+        for (const desktop of ["windows", "linux"] as const) {
+          fixture.desktop = desktop;
+          expect(renderToStaticMarkup(<InvitePage />)).toContain(
+            '<a href="gelabber://chat.example.org:8443/invite/k7xm2pqrstuv" class="ui-button ui-button--secondary ui-button--lg">In der Desktop-App öffnen</a>',
+          );
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps a loaded invite when a refetch fails", () => {

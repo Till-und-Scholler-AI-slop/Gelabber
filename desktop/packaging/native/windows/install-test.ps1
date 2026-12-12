@@ -12,6 +12,8 @@ $install = Join-Path $env:LOCALAPPDATA 'Gelabber'
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Gelabber.lnk'
 $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Gelabber.lnk'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Gelabber'
+# gelabber:// links (GEL-312).
+$schemeKey = 'HKCU:\Software\Classes\gelabber'
 # desktop/packaging/native/version.sh
 $version = $env:DESKTOP_VERSION
 if (-not $version) { throw 'DESKTOP_VERSION is not set (desktop/packaging/native/version.sh)' }
@@ -48,6 +50,11 @@ function Installed($shortcuts) {
   if (-not $entry) { throw 'no entry among the installed apps (uninstall key of the account)' }
   if ($entry.DisplayVersion -ne $version) { throw "the installed apps list version $($entry.DisplayVersion), not $version" }
   "installed: $($entry.DisplayName) $($entry.DisplayVersion) in $install"
+  $scheme = Get-ItemProperty -LiteralPath $schemeKey -ErrorAction SilentlyContinue
+  if (-not $scheme -or $null -eq $scheme.'URL Protocol') { throw 'gelabber:// links are not registered' }
+  $command = (Get-ItemProperty -LiteralPath "$schemeKey\shell\open\command").'(default)'
+  $expected = '"{0}" "%1"' -f (Join-Path $install 'gelabber.exe')
+  if ($command -ne $expected) { throw "gelabber:// links start $command, not $expected" }
   foreach ($shortcut in $shortcuts) {
     if (-not (Test-Path $shortcut)) { throw "no shortcut $shortcut" }
     $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
@@ -61,7 +68,7 @@ function Removed {
   $started = (Get-Date).ToUniversalTime()
   Start-Process -FilePath (Join-Path $install 'uninstall.exe') -ArgumentList '/S'
   $left = {
-    @($install, $lnk, $desktop, $uninstallKey, "HKCU:\Software\Classes\AppUserModelId\$id") |
+    @($install, $lnk, $desktop, $uninstallKey, "HKCU:\Software\Classes\AppUserModelId\$id", $schemeKey) |
       Where-Object { Test-Path -LiteralPath $_ }
   }
   $deadline = (Get-Date).AddMinutes(3)

@@ -127,6 +127,9 @@ impl Desktop {
 impl eframe::App for Desktop {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.platform.logic(ctx, self.launcher.app());
+        for link in self.platform.take_links() {
+            self.launcher.open_link(ctx, &link);
+        }
         self.smoke(ctx);
     }
 
@@ -159,21 +162,21 @@ fn main() -> eframe::Result {
     if let Err(e) = aumid::set_for_process() {
         note(&format!("gelabber: {e}"));
     }
-    // A second start shows the running app and ends before it opens a window.
-    let instance = match instance::claim() {
+    // args() would panic on an argument that is no Unicode.
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    // A second start shows the running app, or hands it its link, and ends
+    // before it opens a window.
+    let instance = match instance::claim(settings::link_argument(&args)) {
         instance::Claim::First(instance) => instance,
         instance::Claim::Running => return Ok(()),
     };
     // The language before any window: this device's, the system's or English.
     gelabber_ui::setup::start_locale();
     let smoke = smoke::Smoke::from_env(std::env::var("GELABBER_SMOKE").ok().as_deref());
-    // args() would panic on an argument that is no Unicode.
-    let server = settings::configured_server(
-        std::env::args_os()
-            .skip(1)
-            .map(|a| a.to_string_lossy().into_owned()),
-        std::env::var("GELABBER_SERVER").ok(),
-    );
+    let server = settings::configured_server(&args, std::env::var("GELABBER_SERVER").ok());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Gelabber")
         .with_app_id(platform::APP_ID)

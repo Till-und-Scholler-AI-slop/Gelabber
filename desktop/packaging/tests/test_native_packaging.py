@@ -47,6 +47,10 @@ class DesktopEntry(unittest.TestCase):
         self.assertIn(f'\nIcon={app_id}\n', entry)
         self.assertIn(f'\nStartupWMClass={app_id}\n', entry)
         self.assertIn('\nExec=gelabber %U\n', entry)
+        # gelabber:// links (GEL-312): the scheme the app reads its links in.
+        links = (DESKTOP / 'ui/src/links.rs').read_text()
+        scheme = re.search(r'pub const SCHEME: &str = "([^"]+)";', links).group(1)
+        self.assertIn(f'\nMimeType=x-scheme-handler/{scheme};\n', entry)
 
 
 class Installer(unittest.TestCase):
@@ -74,6 +78,17 @@ class Installer(unittest.TestCase):
         # The toasts' entry the app writes at every start goes with the app.
         self.assertEqual(self.defined['AUMIDKEY'], 'Software\\Classes\\AppUserModelId\\${BUNDLEID}')
         self.assertIn('DeleteRegKey HKCU "${AUMIDKEY}"', self.text)
+
+    def test_it_registers_the_link_scheme_and_removes_it(self):
+        # GEL-312: gelabber:// links start the app with the link as its one
+        # argument, for this account only; the uninstaller takes it away.
+        links = (DESKTOP / 'ui/src/links.rs').read_text()
+        scheme = re.search(r'pub const SCHEME: &str = "([^"]+)";', links).group(1)
+        self.assertEqual(self.defined['SCHEMEKEY'], f'Software\\Classes\\{scheme}')
+        self.assertIn('WriteRegStr HKCU "${SCHEMEKEY}" "URL Protocol" ""', self.text)
+        self.assertIn('WriteRegStr HKCU "${SCHEMEKEY}\\shell\\open\\command" "" '
+                      '"$\\"$INSTDIR\\${MAINBINARY}$\\" $\\"%1$\\""', self.text)
+        self.assertIn('DeleteRegKey HKCU "${SCHEMEKEY}"', self.text)
 
     def test_it_accepts_the_tauri_updaters_arguments(self):
         # tauri-plugin-updater runs an NSIS setup with /P /UPDATE /R /ARGS.

@@ -7,7 +7,9 @@
 //! instance, after asking while a call runs; a stored instance that does
 //! not answer at start shows a page that retries by itself (GEL-129).
 //! Where the app installs updates itself, it can install one from here too
-//! (desktop/parity/reference/setup is the parity reference).
+//! (desktop/parity/reference/setup is the parity reference). A
+//! `gelabber://` link (GEL-312) opens its page, after asking to switch
+//! when it names another instance.
 
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -19,6 +21,7 @@ use gelabber_i18n::app as texts;
 use parking_lot::Mutex;
 
 use crate::app::GelabberApp;
+use crate::links::SchemeLink;
 use crate::platform::update::{self, SetupAsk, SetupView};
 use crate::screens::auth::{layout, submit};
 use crate::text::{self, Block};
@@ -189,6 +192,10 @@ pub struct Launcher {
     toasts: crate::toasts::Toasts,
     /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
     ctx: egui::Context,
+    /// A link for another instance: asked whether to switch to it.
+    link_switch: Option<SchemeLink>,
+    /// A link whose page opens once the app runs on its instance.
+    link_page: Option<SchemeLink>,
 }
 
 impl Launcher {
@@ -216,6 +223,8 @@ impl Launcher {
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
             toasts: Default::default(),
             ctx: cc.egui_ctx.clone(),
+            link_switch: None,
+            link_page: None,
         };
         if let Some(server) = server {
             match server_origin(&server) {
@@ -257,6 +266,8 @@ impl Launcher {
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
             toasts: Default::default(),
             ctx: cc.egui_ctx.clone(),
+            link_switch: None,
+            link_page: None,
         }
     }
 
@@ -275,6 +286,8 @@ impl Launcher {
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
             toasts: Default::default(),
             ctx: cc.egui_ctx.clone(),
+            link_switch: None,
+            link_page: None,
         }
     }
 
@@ -334,8 +347,10 @@ impl Launcher {
                 if let Some(prepare) = &self.prepare {
                     prepare(&client);
                 }
+                let page = self.link_page.take().filter(|l| l.is_on(origin));
+                let route = page.map(|l| l.path().to_owned());
                 self.stage = Stage::App {
-                    app: Box::new(GelabberApp::with_context(ctx, client, None)),
+                    app: Box::new(GelabberApp::with_context(ctx, client, route)),
                     origin: origin.to_owned(),
                     probe: None,
                     asking: false,
@@ -356,6 +371,88 @@ impl Launcher {
     /// filled in.
     fn show_setup(&mut self, current: String) {
         self.stage = Stage::Setup(Setup::new(Some(current), None));
+    }
+
+    /// A `gelabber://` link the system started the app with (GEL-312). A
+    /// page of the current instance opens; for another instance the app
+    /// first asks whether to switch; anything else is refused with a
+    /// notice.
+    pub fn open_link(&mut self, ctx: &egui::Context, href: &str) {
+        let Some(link) = SchemeLink::parse(href) else {
+            crate::platform::files::notice(ctx, texts::link_refused().to_owned(), false);
+            return;
+        };
+        match self.current() {
+            Some(current) if !link.is_on(current) => self.link_switch = Some(link),
+            _ => self.follow(ctx, link),
+        }
+        ctx.request_repaint();
+    }
+
+    /// The instance the app is on, tries again, or the setup goes back to.
+    fn current(&self) -> Option<&str> {
+        match &self.stage {
+            Stage::App { origin, .. } => Some(origin),
+            Stage::Retry(retry) => Some(&retry.origin),
+            Stage::Setup(setup) => setup.current.as_deref(),
+        }
+    }
+
+    /// Opens the link's page: at once on its instance, once that answers
+    /// when the app tries it again, else through the setup's check of the
+    /// link's instance, as if its address had been entered there.
+    fn follow(&mut self, ctx: &egui::Context, link: SchemeLink) {
+        match &mut self.stage {
+            Stage::App { app, origin, .. } if link.is_on(origin) => {
+                app.navigate(link.path());
+                return;
+            }
+            Stage::Retry(retry) if link.is_on(&retry.origin) => {
+                self.link_page = Some(link);
+                return;
+            }
+            Stage::App { app, .. } => {
+                // As "Instanz wechseln" leaves it.
+                app.call().leave();
+                crate::screens::voice::window::forget(ctx);
+            }
+            Stage::Retry(_) | Stage::Setup(_) => {}
+        }
+        let current = self.current().map(str::to_owned);
+        self.stage = Stage::Setup(Setup::new(current, None));
+        self.check(ctx, &link.origin());
+        self.link_page = Some(link);
+    }
+
+    /// The question before switching to a link's instance, over any page.
+    fn ask_link(&mut self, ctx: &egui::Context, escape: bool) {
+        let Some(link) = &self.link_switch else {
+            return;
+        };
+        let call = matches!(&self.stage, Stage::App { app, .. } if in_call(app));
+        let message = if call {
+            texts::link_switch_in_call()
+        } else {
+            texts::link_switch_message()
+        };
+        let title = texts::link_switch_title(&link.host());
+        match crate::screens::shell::overlays::confirm::dialog(
+            ctx,
+            &title,
+            Some(message),
+            texts::setup_switch_in_call_confirm(),
+            false,
+            escape,
+        ) {
+            Some(true) => {
+                if let Some(link) = self.link_switch.take() {
+                    self.follow(ctx, link);
+                }
+                ctx.request_repaint();
+            }
+            Some(false) => self.link_switch = None,
+            None => ctx.request_repaint(),
+        }
     }
 }
 
@@ -593,6 +690,9 @@ impl eframe::App for Launcher {
         // Ctrl+Shift+S: the setup screen, from every page (Tauri's SHORTCUTS).
         let shortcut =
             ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S));
+        // The link's question on top takes Esc from every page under it.
+        let link_escape = self.link_switch.is_some()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let now = Instant::now();
         match &mut self.stage {
             Stage::App {
@@ -716,6 +816,7 @@ impl eframe::App for Launcher {
                 }
             }
         }
+        self.ask_link(&ctx, link_escape);
         if !matches!(self.stage, Stage::App { .. }) {
             self.toasts.take_queued(&ctx);
             // Its toasts carry no action to follow.
@@ -989,7 +1090,9 @@ mod tests {
         Failure, Launcher, RETRY_WAITS, Retry, check_gelabber, classify, host_of, redirect_allowed,
         request_failure, server_origin,
     };
-    use crate::app::testkit::{FakeApi, Reply, click_role, launcher, wait_for, wait_for_label};
+    use crate::app::testkit::{
+        FakeApi, Reply, click_role, launcher, wait_for, wait_for_label, wait_for_path,
+    };
     use crate::platform::paths::testing::TempConfig;
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, Queryable};
@@ -1196,6 +1299,85 @@ mod tests {
         assert!(!harness.state().in_setup());
         crate::app::testkit::click_last(&mut harness, Role::Button, "Instanz wechseln");
         wait_for(&mut harness, "the setup", |h| h.state().in_setup());
+    }
+
+    /// A `gelabber://` link to this instance opens its page; one to a page
+    /// the app does not know changes nothing and says so (GEL-312).
+    #[test]
+    fn a_link_to_this_instance_opens_its_page() {
+        let _config = TempConfig::new("setup-link-here");
+        let api = FakeApi::start(true, |_, _, _| None);
+        let mut harness = launcher(&api, "/");
+        wait_for_label(&mut harness, "Einstellungen");
+        let ctx = harness.ctx.clone();
+        let link = format!("gelabber://{}/settings/appearance", host(&api));
+        harness.state_mut().open_link(&ctx, &link);
+        wait_for_path(&mut harness, "/settings/appearance");
+
+        harness
+            .state_mut()
+            .open_link(&ctx, &format!("gelabber://{}/operator", host(&api)));
+        wait_for_label(&mut harness, texts::link_refused());
+        assert!(!harness.state().in_setup());
+        let app = harness.state_mut().app().unwrap();
+        assert_eq!(app.nav().route().path(), "/settings/appearance");
+    }
+
+    /// A link to another instance asks first: "Abbrechen" stays, "Instanz
+    /// wechseln" checks the link's instance in the setup, with the way back.
+    #[test]
+    fn a_link_to_another_instance_asks_before_switching() {
+        let _config = TempConfig::new("setup-link-other");
+        let api = FakeApi::start(true, |_, _, _| None);
+        let mut harness = launcher(&api, "/");
+        wait_for_label(&mut harness, "Einstellungen");
+        let ctx = harness.ctx.clone();
+        let port = free_port();
+        let link = format!("gelabber://127.0.0.1:{port}/settings/appearance");
+        let question = format!("Zu 127.0.0.1:{port} wechseln?");
+        harness.state_mut().open_link(&ctx, &link);
+        wait_for_label(&mut harness, &question);
+        assert!(
+            !harness.state().in_setup(),
+            "nothing happens before the answer"
+        );
+        click_role(&mut harness, Role::Button, "Abbrechen");
+        wait_for(&mut harness, "the question to go", |h| {
+            h.query_by_label(&question).is_none()
+        });
+        assert!(!harness.state().in_setup());
+
+        harness.state_mut().open_link(&ctx, &link);
+        wait_for_label(&mut harness, &question);
+        crate::app::testkit::click_last(&mut harness, Role::Button, "Instanz wechseln");
+        wait_for(&mut harness, "the setup", |h| h.state().in_setup());
+        wait_for_label(&mut harness, &format!("Zurück zu {}", host(&api)));
+        let field = harness.get_by_label("Adresse der Instanz");
+        let tried = format!("https://127.0.0.1:{port}");
+        assert_eq!(field.value().as_deref(), Some(tried.as_str()));
+    }
+
+    /// A link to the stored instance while the app tries it again: its page
+    /// opens once the instance answers.
+    #[test]
+    fn a_link_waits_for_its_instance_to_answer() {
+        let _config = TempConfig::new("setup-link-retry");
+        let port = free_port();
+        let mut harness = start_with(format!("http://127.0.0.1:{port}"));
+        wait_for(&mut harness, "the retry page", |h| h.state().in_retry());
+        let ctx = harness.ctx.clone();
+        harness.state_mut().open_link(
+            &ctx,
+            &format!("gelabber://127.0.0.1:{port}/settings/appearance"),
+        );
+        assert!(harness.state().in_retry());
+        let _listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        click_role(&mut harness, Role::Button, "Jetzt erneut versuchen");
+        wait_for(&mut harness, "the app", |h| {
+            !h.state().in_retry() && !h.state().in_setup()
+        });
+        let app = harness.state_mut().app().unwrap();
+        assert_eq!(app.nav().route().path(), "/settings/appearance");
     }
 
     /// A redirect to another address offers it as a button, which fills the

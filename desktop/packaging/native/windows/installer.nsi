@@ -46,6 +46,8 @@ RequestExecutionLevel user
 ; Where Tauri's installer notes the folder it installed to.
 !define MANUPRODUCTKEY "Software\${MANUFACTURER}\${PRODUCTNAME}"
 !define AUMIDKEY "Software\Classes\AppUserModelId\${BUNDLEID}"
+; gelabber:// links open in the app (GEL-312, ui/src/links.rs SCHEME).
+!define SCHEMEKEY "Software\Classes\gelabber"
 
 Name "${PRODUCTNAME}"
 OutFile "${OUTFILE}"
@@ -300,6 +302,12 @@ Section "Install"
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
 
+  ; The link reaches the app as one argument; it reads no other one then.
+  WriteRegStr HKCU "${SCHEMEKEY}" "" "URL:Gelabber"
+  WriteRegStr HKCU "${SCHEMEKEY}" "URL Protocol" ""
+  WriteRegStr HKCU "${SCHEMEKEY}\DefaultIcon" "" "$\"$INSTDIR\icon.ico$\""
+  WriteRegStr HKCU "${SCHEMEKEY}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARY}$\" $\"%1$\""
+
   ; An update keeps the shortcuts the user has, pointed at the new binary
   ; (the Tauri app's led to gelabber-desktop.exe).
   ${If} $UpdateMode = 1
@@ -364,6 +372,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNINSTKEY}"
   ; Written by the app at every start; gone with the app, as Tauri's hook did.
   DeleteRegKey HKCU "${AUMIDKEY}"
+  DeleteRegKey HKCU "${SCHEMEKEY}"
 
   ; Settings and sign-in stay unless the user asks, never in a silent run.
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(deleteData)" /SD IDNO IDNO keep
