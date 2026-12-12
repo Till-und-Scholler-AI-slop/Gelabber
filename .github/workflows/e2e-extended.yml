@@ -2,6 +2,7 @@
 # against a real API. The full browser, media and desktop compatibility
 # suites run nightly on the development line, for releases/hotfixes and by hand.
 name: Extended E2E
+run-name: ${{ (github.event_name == 'push' || inputs.quick == true) && 'Quick E2E' || 'Extended E2E' }} · ${{ github.event_name == 'schedule' && 'development line' || github.ref_name }}
 
 on:
   schedule:
@@ -82,7 +83,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT" == schedule ]]; then
-            python3 .github/workflows/scripts/e2e_jobs.py nightly | tee -a "$GITHUB_OUTPUT"
+            python3 .github/workflows/scripts/e2e_jobs.py nightly | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           fi
           python3 .github/workflows/scripts/e2e_jobs.py plan "$EVENT" "$BEFORE" | tee -a "$GITHUB_OUTPUT"
 
@@ -580,9 +581,8 @@ jobs:
           echo "result=$(python3 .github/workflows/scripts/e2e_jobs.py outcome)" \
             | tee -a "$GITHUB_OUTPUT"
 
-  # One issue per branch and suite, which the Linear
-  # sync brings to the team; a green run of that suite closes it. Pull requests
-  # show their result themselves, runs by hand serve debug branches.
+  # One issue per branch and suite. Only a green run covering both areas
+  # of the same suite closes it. Manual and PR runs never touch issues.
   report:
     name: Issue for the run's result
     needs: outcome

@@ -277,10 +277,6 @@ class Libwebrtc(unittest.TestCase):
         self.assertIn(live[0], native)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class QuickChecks(unittest.TestCase):
     def test_only_complete_runs_of_the_selected_suite_clear_its_issue(self):
         env = dict(PLAN='success', QUICK='true', BOTH='true', SMOKE='success',
@@ -316,3 +312,32 @@ class QuickChecks(unittest.TestCase):
         self.assertIn("needs.plan.outputs.faults == 'true'", browser['if'])
         native = next(s for s in steps if '--client-only' in s.get('run', ''))
         self.assertIn("needs.plan.outputs.desktop == 'true'", native['if'])
+
+    def test_client_only_still_fails_on_an_empty_or_failed_binary(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cargo = tmp / 'cargo'
+        cargo.write_text("""#!/bin/sh
+echo "$*" >> "$CALLS"
+echo "running $COUNT tests"
+echo "test result: ok. $COUNT passed, 0 filtered out"
+exit "$STATUS"
+""")
+        cargo.chmod(0o755)
+        calls = tmp / 'calls'
+        script = workflow_data.ROOT / 'desktop/live-tests.sh'
+        for flags, count, status, expected in [
+                (['--client-only'], 5, 0, 0), (['--client-only'], 0, 0, 1),
+                (['--client-only'], 5, 1, 1), ([], 5, 0, 0)]:
+            with self.subTest(flags=flags, count=count, status=status):
+                calls.write_text('')
+                env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', CALLS=str(calls),
+                           COUNT=str(count), STATUS=str(status), GELABBER_TEST_SERVER='http://localhost')
+                run = subprocess.run([script, *flags], env=env, capture_output=True, text=True)
+                self.assertEqual(run.returncode, expected, run.stderr)
+                packages = [line.split(' -p ')[1].split()[0] for line in calls.read_text().splitlines()]
+                self.assertEqual(packages, ['gelabber-client'] if flags else
+                                 ['gelabber-client', 'gelabber-ui', 'gelabber-ui', 'gelabber-call'])
+
+
+if __name__ == '__main__':
+    unittest.main()

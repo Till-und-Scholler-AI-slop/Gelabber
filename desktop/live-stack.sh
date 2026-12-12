@@ -14,7 +14,7 @@
 # settings come from the environment (API_ADDR, MEDIA_ADDR, ...);
 # GELABBER_TEST_SERVER is Vite's origin. Logs land in <logs>.
 set -euo pipefail
-logs=${1:?usage: live-stack.sh <logs> [<tag> <web>]}
+logs=${1:?usage: live-stack.sh <logs> [--client-only | <tag> <web>]}
 tag=${2:-}
 client_only=
 if [ "$tag" = --client-only ]; then

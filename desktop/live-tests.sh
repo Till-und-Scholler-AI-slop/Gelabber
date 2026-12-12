@@ -2,7 +2,7 @@
 # The desktop tests against a seeded stack (web/scripts/parity/seed.mjs,
 # desktop/README.md "Tests"): the client's, the session keeper's, and a call
 # with Chromium people (web/scripts/parity/call.mjs). GELABBER_TEST_SERVER
-# names the stack's web origin. e2e-extended.yml runs this after merges.
+# names the stack's web origin. Pushes run the client only. Full runs include media.
 set -uo pipefail
 : "${GELABBER_TEST_SERVER:?the web origin of the seeded stack, e.g. http://127.0.0.1:5180}"
 manifest="$(dirname "$0")/Cargo.toml"
