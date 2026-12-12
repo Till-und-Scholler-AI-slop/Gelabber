@@ -13,9 +13,25 @@ import type { MediaConnection } from "./mediasoupConnection.ts";
 const OUTBOUND_CAP = 64;
 export const MEDIA_REQUEST_DEADLINE_MS = 10_000;
 
+/** Rebuilds of a seat that never connected in this join: about 16 s. */
+const NEW_SEAT_ATTEMPTS = 7;
+/** How long a seat that connected in this join keeps being rebuilt after it
+ * failed (GEL-290): a call outlasts a router restart or a train tunnel. */
+export const LOST_SEAT_BUDGET_MS = 180_000;
+
+export type RetryOptions = {
+  /** The seat connected in this join: keep trying for `LOST_SEAT_BUDGET_MS`
+   * instead of `NEW_SEAT_ATTEMPTS` times. */
+  patient?: boolean;
+  /** Try now instead of after the backoff: the way back just opened. */
+  now?: boolean;
+};
+
 export class MediaRetry {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
+  /** When this run of failures began. */
+  private since = 0;
 
   /** `random` spreads the delays, in [0, 1). */
   constructor(private readonly random: () => number = Math.random) {}
@@ -30,14 +46,26 @@ export class MediaRetry {
     if (reset) this.attempts = 0;
   }
 
-  schedule(retry: () => void, exhausted: () => void): void {
-    if (this.timer !== null) return;
-    if (this.attempts >= 7) {
+  schedule(
+    retry: () => void,
+    exhausted: () => void,
+    { patient = false, now = false }: RetryOptions = {},
+  ): void {
+    if (this.timer !== null) {
+      if (!now) return;
+      this.cancel(false);
+    }
+    if (this.attempts === 0) this.since = Date.now();
+    if (
+      patient
+        ? Date.now() - this.since >= LOST_SEAT_BUDGET_MS
+        : this.attempts >= NEW_SEAT_ATTEMPTS
+    ) {
       exhausted();
       return;
     }
     const base = Math.min(250 * 2 ** this.attempts++, 4000);
-    const delay = base * (0.8 + this.random() * 0.4);
+    const delay = now ? 0 : base * (0.8 + this.random() * 0.4);
     this.timer = setTimeout(() => {
       this.timer = null;
       retry();

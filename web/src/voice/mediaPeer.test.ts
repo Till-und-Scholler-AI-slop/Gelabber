@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MediaRetry } from "./mediaPeer.ts";
+import { LOST_SEAT_BUDGET_MS, MediaRetry } from "./mediaPeer.ts";
 import { QUIET_MS } from "./testTiming.ts";
 
 /** The largest value the random source gives, just under 1. */
@@ -65,5 +65,55 @@ describe("the reconnect backoff", () => {
     retry.cancel();
     expect(retry.active).toBe(false);
     expect(delays(0.5, retry)).toEqual(first);
+  });
+
+  it("keeps trying a seat that connected until its budget is spent (GEL-290)", () => {
+    const retry = new MediaRetry(() => 0.5);
+    const start = Date.now();
+    let tries = 0;
+    let gaveUpAt: number | null = null;
+    const next = () =>
+      retry.schedule(
+        () => {
+          tries += 1;
+          next();
+        },
+        () => {
+          gaveUpAt = Date.now();
+        },
+        { patient: true },
+      );
+    next();
+    vi.runAllTimers();
+    expect(tries).toBeGreaterThan(7);
+    expect(gaveUpAt! - start).toBeGreaterThanOrEqual(LOST_SEAT_BUDGET_MS);
+    expect(gaveUpAt! - start).toBeLessThan(LOST_SEAT_BUDGET_MS + 5_000);
+  });
+
+  it("tries at once when told the way back opened", () => {
+    const retry = new MediaRetry(() => 0.5);
+    const seen: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      retry.schedule(
+        () => seen.push("backoff"),
+        () => seen.push("gave up"),
+      );
+      vi.runOnlyPendingTimers();
+    }
+    retry.schedule(
+      () => seen.push("backoff"),
+      () => seen.push("gave up"),
+    );
+    retry.schedule(
+      () => seen.push("now"),
+      () => seen.push("gave up"),
+      {
+        now: true,
+      },
+    );
+    vi.advanceTimersByTime(0);
+    expect(seen.at(-1)).toBe("now");
+    vi.runAllTimers();
+    expect(seen.at(-1)).toBe("now");
   });
 });

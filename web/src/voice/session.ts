@@ -21,7 +21,7 @@ import {
 } from "./callSounds.ts";
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
 import { errorMessage } from "../auth/rules.ts";
-import { notifyError } from "../components/toasts.ts";
+import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { getGateway } from "../ws/client.ts";
@@ -137,6 +137,7 @@ import {
   type VoiceSession,
 } from "./sessionState.ts";
 
+import { keepCallIntent, takeCallIntent } from "./callIntent.ts";
 export { retryMicrophone } from "./callMicrophone.ts";
 export type { RtpSender, VoiceDeps, VoiceGateway } from "./sessionState.ts";
 export {
@@ -247,6 +248,13 @@ function ensureBound(): void {
       next.deafened !== prev.deafened
     )
       syncMicrophoneActive(next);
+    if (
+      next.status !== prev.status ||
+      next.channelId !== prev.channelId ||
+      next.muted !== prev.muted ||
+      next.deafened !== prev.deafened
+    )
+      syncCallIntent(next);
   });
   syncPushToTalk();
   // Re-adding the same listener after a rebind is a no-op.
@@ -255,6 +263,52 @@ function ensureBound(): void {
   if (typeof navigator !== "undefined")
     navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
   voice.bound = true;
+}
+
+/** The tab keeps the call it is in for a reload (GEL-290). Every way a
+ * call ends goes through the idle state, so each one forgets it: leaving,
+ * a kick or ban, lost access, a connection lost for good. */
+function syncCallIntent(state: VoiceState): void {
+  const userId = currentUserId();
+  keepCallIntent(
+    state.status === "joined" && userId && state.serverId && state.channelId
+      ? {
+          userId,
+          serverId: state.serverId,
+          channelId: state.channelId,
+          channelName: state.channelName ?? "",
+          muted: voice.preDeafenMuted,
+          deafened: state.deafened,
+        }
+      : null,
+  );
+}
+
+/** How long the notice of a resumed call stays: long enough to leave. */
+const RESUMED_NOTICE_MS = 10_000;
+
+/**
+ * GEL-290: after a reload, join the call this tab was in, with the
+ * microphone and headset as they were, and say so with a way to leave.
+ * Looks once per page: a later sign-in in this tab finds nothing.
+ */
+export function resumeCall(userId: string): void {
+  if (voice.resumeChecked) return;
+  voice.resumeChecked = true;
+  const intent = takeCallIntent(userId);
+  if (!intent || useVoice.getState().status === "joined") return;
+  rememberJoinFlags(intent.muted, intent.deafened);
+  const channelName =
+    intent.channelName || translate(texts, "call.voiceChannel");
+  joinVoice({
+    serverId: intent.serverId,
+    channelId: intent.channelId,
+    channelName,
+  });
+  notify(translate(texts, "call.resumed", { channel: channelName }), {
+    action: { label: translate(texts, "call.leave"), onClick: leaveVoice },
+    duration: RESUMED_NOTICE_MS,
+  });
 }
 
 type CallMediaSession = MediaSession & {
@@ -603,7 +657,7 @@ function onReady(): void {
   if (keepMedia) return;
   if (voice.seatStarting !== 0 && voice.seatStarting === voice.seat.generation)
     return;
-  scheduleSeatRebuild();
+  scheduleSeatRebuild(true);
 }
 
 function diagnosticVideoSources(): Record<string, VideoSource> {
@@ -1750,7 +1804,9 @@ function rebuildSeat(): void {
   scheduleSeatRebuild();
 }
 
-function scheduleSeatRebuild(): void {
+/** `now`: the way back just opened (the gateway is back), so a rebuild
+ * waiting out its backoff starts at once. */
+function scheduleSeatRebuild(now = false): void {
   const state = useVoice.getState();
   if (state.status !== "joined" || !state.serverId || !state.channelId) return;
   setConnection("reconnecting");
@@ -1771,6 +1827,9 @@ function scheduleSeatRebuild(): void {
       const cause = lostCause(voice.mediaPath);
       rollbackSeat(new Error(lostCallMessage(cause)), cause);
     },
+    // A call that connected once is an intention: it outlasts a longer
+    // loss (GEL-290). One that never connected says so soon.
+    { patient: voice.mediaPath.connected, now },
   );
 }
 

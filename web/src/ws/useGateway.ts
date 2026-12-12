@@ -18,7 +18,7 @@ import type { DirectMessage } from "../dms/types.ts";
 import { useServer, useServers } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { setLiveNoticeServers } from "../voice/liveNoticeServers.ts";
-import { useVoice } from "../voice/session.ts";
+import { resumeCall, useVoice } from "../voice/session.ts";
 import { getGateway } from "./client.ts";
 import { topicKey, type Topic } from "./protocol.ts";
 import { useLiveBridge } from "./useLive.ts";
@@ -39,6 +39,9 @@ export function useGatewaySession(userId: string | null): void {
       });
       const offReady = gateway.onReady(forgetSessionEnd);
       gateway.start();
+      // After a reload, the call this tab was in (GEL-290). The join waits
+      // for the gateway as any join does.
+      resumeCall(userId);
       return () => {
         offRefused();
         offEnded();
