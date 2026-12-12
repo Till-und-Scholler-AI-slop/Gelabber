@@ -140,8 +140,10 @@ class ReleaseCaches(unittest.TestCase):
     """A release pull request (release/v* into main) reads the caches of
     main, not those of the development line, and GitHub drops a cache unused
     for 7 days. The push to main that merges it reuses the pull request's run
-    (tested_tree.py), so without more nothing would write them, and every
-    release would build the desktop apps from nothing (GEL-586)."""
+    (tested_tree.py), so desktop-caches.yml builds the desktop apps once more
+    for main's caches; without it every release would build them from nothing
+    (GEL-586). The release waits for CI on main (publish-images.yml), so that
+    build is no part of CI."""
 
     def areas(self, **env):
         """The outputs of ci.yml's step Areas, run with `env`."""
@@ -156,16 +158,16 @@ class ReleaseCaches(unittest.TestCase):
                            capture_output=True, stdin=subprocess.DEVNULL)
             return dict(line.split('=', 1) for line in output.read_text().splitlines())
 
-    def runs_desktop(self, outputs):
-        ci = workflow_data.load('ci.yml')
-        self.assertIn('release-caches', ci['jobs']['changes']['outputs'])
-        values = {f'needs.changes.outputs.{name}': value for name, value in outputs.items()}
-        return condition(ci['jobs']['desktop']['if'], lambda path: values.get(path, ''))
-
     def test_the_merge_of_a_release_builds_the_desktop_apps_for_mains_caches(self):
-        outputs = self.areas(REUSED_RUN='46000000000')
-        self.assertEqual(outputs['desktop'], 'false')
-        self.assertTrue(self.runs_desktop(outputs))
+        workflow = workflow_data.load('desktop-caches.yml')
+        self.assertEqual(workflow['on'], {'push': {'branches': ['main']}})
+        find = next(step for _, step in workflow_data.steps(workflow) if step.get('id') == 'find')
+        self.assertIn('tested_tree.py find --candidate', find['run'])
+        desktop = workflow['jobs']['desktop']
+        self.assertEqual(workflow_data.local_call(desktop), 'desktop-native.yml')
+        for run, builds in (('46000000000', True), ('', False)):
+            with self.subTest(run=run):
+                self.assertIs(condition(desktop['if'], {'needs.candidate.outputs.run': run}.__getitem__), builds)
         # A push writes the Rust caches, the release's pull request reads them.
         for job in ('core-linux', 'core-windows'):
             with self.subTest(job=job):
@@ -173,10 +175,14 @@ class ReleaseCaches(unittest.TestCase):
                              if step.get('uses', '').startswith('Swatinem/rust-cache@'))
                 self.assertTrue(evaluate(cache['with']['save-if'], {'github.event_name': 'push'}.__getitem__))
 
-    def test_a_push_that_reuses_no_run_builds_them_only_for_its_changes(self):
-        outputs = self.areas()
-        self.assertNotIn('release-caches', outputs)
-        self.assertFalse(self.runs_desktop({**outputs, 'desktop': 'false'}))
+    def test_the_release_waits_for_no_desktop_build(self):
+        self.assertEqual(workflow_data.load('publish-images.yml')['on']['workflow_run']['workflows'], ['CI'])
+        self.assertNotEqual(workflow_data.load('desktop-caches.yml')['name'], 'CI')
+        # CI on the merge of a release checks nothing again, the desktop apps included.
+        outputs = self.areas(REUSED_RUN='46000000000')
+        values = {f'needs.changes.outputs.{name}': value for name, value in outputs.items()}
+        desktop = workflow_data.load('ci.yml')['jobs']['desktop']
+        self.assertFalse(condition(desktop['if'], lambda path: values.get(path, '')))
 
 
 class NpmCache(unittest.TestCase):

@@ -1,0 +1,59 @@
+# Keeps main's desktop caches for the next release (GEL-586). A release or
+# hotfix pull request to main reads the caches of main, not those of the
+# development line, and GitHub drops a cache unused for 7 days. The push to
+# main that merges it reuses the pull request's CI run (tested_tree.py), so
+# nothing else writes them: this builds the desktop apps once more as that
+# candidate did. A workflow of its own, because publish-images.yml and with
+# it the release wait for CI on main, and must not wait for this.
+name: Desktop caches
+
+on:
+  push:
+    branches: [main]
+
+# Only the newest push's caches count.
+concurrency:
+  group: desktop-caches-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # As in ci.yml's step "Run that passed this tree", for a release candidate's run only.
+  candidate:
+    name: Release candidate this push merged
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # read: the pull request run whose tree this push has.
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the candidate
+        id: find
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/workflows/scripts/tested_tree.py find --candidate >> "$GITHUB_OUTPUT"
+
+  desktop:
+    name: Desktop
+    needs: candidate
+    if: needs.candidate.outputs.run != ''
+    # read: desktop-native.yml's prebuilt job asks for it; GitHub checks the grant even where it is skipped.
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/desktop-native.yml
+    # The candidate's inputs (ci.yml), so its build writes the caches the next candidate reads.
+    with:
+      package: true
+      candidate: true
+      core_tests: true

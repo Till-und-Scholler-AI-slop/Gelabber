@@ -1,6 +1,7 @@
 """Which jobs and steps of desktop-native.yml run in each of its modes.
 
-The callers (ci.yml's `desktop` job, desktop-release.yml's `build` job) set
+The callers (the `desktop` jobs of ci.yml and desktop-caches.yml,
+desktop-release.yml's `build` job) set
 its inputs from the event; desktop-native.yml's `if:` conditions read them.
 This evaluates both from the parsed workflows for a run where every step
 that runs succeeds, and holds the result as a table, so an edit to either
@@ -35,9 +36,8 @@ MODES = {
                      {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'true'}),
     # The merge of a release pull request whose run main reuses: the
     # candidate's build again, for main's caches (GEL-586).
-    'release merged to main': ('ci.yml', 'desktop', {'github.event_name': 'push', 'github.ref': 'refs/heads/main'},
-                               {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'false',
-                                'needs.changes.outputs.release-caches': 'true'}),
+    'release merged to main': ('desktop-caches.yml', 'desktop',
+                               {'github.event_name': 'push', 'github.ref': 'refs/heads/main'}, {}),
     'manual run': ('ci.yml', 'desktop', {'github.event_name': 'workflow_dispatch',
                                         'github.ref': 'refs/heads/ci/gel-395-x'},
                    {'needs.changes.outputs.candidate': '', 'needs.changes.outputs.desktop-core': 'true'}),
@@ -46,11 +46,9 @@ MODES = {
     'release from prebuilt': ('desktop-release.yml', 'build', DISPATCH_TAG,
                               {'needs.candidate.outputs.run': '46000000000'}),
 }
-for _caller, _job, _event, _outputs in MODES.values():
-    if _caller == 'ci.yml':
-        _outputs.setdefault('needs.changes.outputs.release-caches', '')
 ALL = frozenset(MODES)
-CI = frozenset(mode for mode, (caller, *_) in MODES.items() if caller == 'ci.yml')
+# The runs that check: every one but a release's.
+CI = frozenset(mode for mode, (caller, *_) in MODES.items() if caller != 'desktop-release.yml')
 # Packaged as the release ships them, unsigned: never the release itself.
 CANDIDATES = {'release candidate', 'release merged to main'}
 BUILT = ALL - {'release from prebuilt'}

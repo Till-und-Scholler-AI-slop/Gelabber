@@ -57,6 +57,7 @@ class Areas(unittest.TestCase):
                 ('.github/workflows/ci.yml', set(changes.AREAS)),
                 ('.github/workflows/desktop-native.yml', {'desktop', 'desktop-core', 'deploy'}),
                 ('.github/workflows/desktop-release.yml', {'desktop', 'deploy'}),
+                ('.github/workflows/desktop-caches.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/desktop-arch-repo.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/libwebrtc-store.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/scripts/apt-install.sh', {'desktop', 'desktop-core', 'deploy'}),
