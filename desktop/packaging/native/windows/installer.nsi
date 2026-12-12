@@ -11,6 +11,8 @@
 ; With /DUNINSTFINALIZE=<command> makensis runs the command on the uninstaller
 ; it made (%1) before it packs it: one that copies it out to be signed, or one
 ; that copies the signed file over it. A command that fails stops makensis.
+; /DEXPORT_UNINSTALLER leaves the app's files out, for a build that only
+; hands out its uninstaller (build-installer.ps1 -ExportUninstaller).
 ; Arguments of the setup: /S silent, /P progress only, /UPDATE keeps the
 ; shortcuts as they are, /R starts the app afterwards with what follows
 ; /ARGS, /D=<folder> (last) installs elsewhere.
@@ -276,6 +278,9 @@ Section "Install"
   SetShellVarContext current
   Call CloseApps
   SetOutPath "$INSTDIR"
+  ; A build that only hands out its uninstaller packs none of the app: the
+  ; uninstaller is the same, and 95 MB less to compress (GEL-586).
+  !ifndef EXPORT_UNINSTALLER
   File "${SOURCE}\${MAINBINARY}"
   File "${SOURCE}\gelabber_media.dll"
   ; icon.png names the toasts (ui/src/platform/notify/toast.rs).
@@ -283,6 +288,7 @@ Section "Install"
   File "${SOURCE}\icon.ico"
   File "${SOURCE}\README.txt"
   File "${SOURCE}\THIRD-PARTY-NOTICES.txt"
+  !endif
   ; The Tauri app this one replaces.
   Delete "$INSTDIR\${TAURIBINARY}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
