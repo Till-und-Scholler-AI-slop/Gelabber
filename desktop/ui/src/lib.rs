@@ -18,6 +18,7 @@ pub mod task;
 pub mod text;
 pub mod theme;
 pub mod toasts;
+pub mod whats_new;
 pub mod widgets;
 
 pub use app::{AppCtx, GelabberApp, Location, Nav};

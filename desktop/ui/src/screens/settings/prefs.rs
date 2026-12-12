@@ -128,6 +128,9 @@ pub struct Prefs {
     /// The language the app showed last, for the next start and while
     /// signed out (the web's `localStorage["gelabber.locale"]`).
     pub locale: Option<gelabber_i18n::Locale>,
+    /// The newest version this device has shown "Neu in Gelabber" for, or
+    /// started first (GEL-286); `None` before the first start that keeps it.
+    pub whats_new_seen: Option<String>,
 }
 
 impl Default for Prefs {
@@ -179,6 +182,7 @@ impl Default for Prefs {
             live_float: true,
             theme: None,
             locale: None,
+            whats_new_seen: None,
         }
     }
 }
@@ -266,6 +270,10 @@ impl Prefs {
                 .get("locale")
                 .and_then(Value::as_str)
                 .and_then(gelabber_i18n::Locale::parse),
+            whats_new_seen: v
+                .get("whatsNewSeen")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         }
     }
 
@@ -321,6 +329,9 @@ impl Prefs {
         }
         if let Some(locale) = self.locale {
             put("locale", json!(locale.as_str()));
+        }
+        if let Some(seen) = &self.whats_new_seen {
+            put("whatsNewSeen", json!(seen));
         }
         Value::Object(m)
     }
@@ -393,6 +404,21 @@ pub fn stored_locale() -> Option<gelabber_i18n::Locale> {
     load().locale
 }
 
+/// The notice after an update ([`crate::whats_new::take`]): the newest
+/// entry this device has not shown up to this build, and from now on this
+/// build counts as seen. Nothing on the first start that keeps it.
+pub fn take_whats_new(ctx: &Context) -> Option<&'static crate::whats_new::Entry> {
+    let mut newest = None;
+    update(ctx, |p| {
+        newest = crate::whats_new::take(
+            &mut p.whats_new_seen,
+            crate::whats_new::entries(),
+            env!("CARGO_PKG_VERSION"),
+        );
+    });
+    newest
+}
+
 /// Shows the interface in `locale` from the next frame on, and keeps it for
 /// the next start.
 pub fn show_locale(ctx: &Context, locale: gelabber_i18n::Locale) {
@@ -459,10 +485,13 @@ mod tests {
             live_float: false,
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
+            whats_new_seen: Some("0.17.0".into()),
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
         assert_eq!(p.to_json()["locale"], "en");
+        assert_eq!(p.to_json()["whatsNewSeen"], "0.17.0");
+        assert_eq!(Prefs::from_json(&json!({})).whats_new_seen, None);
         assert_eq!(p.to_json()["liveFloatCorner"], "top-left");
         assert_eq!(p.to_json()["liveFloatSize"], "large");
         assert_eq!(p.to_json()["liveFloat"], false);

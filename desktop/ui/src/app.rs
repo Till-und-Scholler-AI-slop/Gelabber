@@ -446,6 +446,8 @@ pub struct GelabberApp {
     background: std::cell::Cell<egui::Color32>,
     /// The signed-in account and the language it was last seen with.
     account_locale: Option<(String, String)>,
+    /// This run asked for the notice after an update ([`Self::show_whats_new`]).
+    whats_new_asked: bool,
     /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
     ctx: egui::Context,
 }
@@ -492,6 +494,7 @@ impl GelabberApp {
             video_ready: false,
             background: std::cell::Cell::new(Theme::dark().c.bg),
             account_locale: None,
+            whats_new_asked: false,
             ctx: ctx.clone(),
         }
     }
@@ -736,6 +739,8 @@ impl GelabberApp {
         });
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
         screens::voice::sync::sync(&ctx, &self.call, &mut self.toasts, signed_in);
+        let in_call = crate::platform::update::call_busy(&self.call);
+        self.show_whats_new(&ctx, signed_in && !in_call);
         self.guard();
         if self.nav.take_changed() {
             self.screen = ScreenState::for_location(self.nav.location());
@@ -771,6 +776,24 @@ impl GelabberApp {
         crate::platform::files::show_in_app(&ctx);
         self.show_toasts(ui);
         crate::widgets::opener::restore(&ctx);
+    }
+
+    /// After an update, once per run: "Neu in Gelabber 0.18.0" with
+    /// "Ansehen", which opens Über (GEL-286). It waits until `ready`
+    /// (signed in, as Über is, and no call or microphone test holds the
+    /// app, as for the update notice); until then the version stays unseen.
+    fn show_whats_new(&mut self, ctx: &egui::Context, ready: bool) {
+        if self.whats_new_asked || !ready {
+            return;
+        }
+        self.whats_new_asked = true;
+        if let Some(entry) = screens::settings::prefs::take_whats_new(ctx) {
+            self.toasts.notify_action(
+                gelabber_i18n::app::whats_new_notice(&entry.version.to_string()),
+                gelabber_i18n::app::whats_new_view(),
+                "/settings/about",
+            );
+        }
     }
 
     /// The toasts, with the notices queued on the context since the last
@@ -997,6 +1020,65 @@ pub(crate) mod testkit;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app on a server that does not answer.
+    fn app_on(ctx: &egui::Context) -> GelabberApp {
+        let client = Client::new("http://127.0.0.1:9").expect("client");
+        GelabberApp::with_context(ctx, client, None)
+    }
+
+    fn seen(ctx: &egui::Context) -> Option<String> {
+        screens::settings::prefs::get(ctx).whats_new_seen
+    }
+
+    /// GEL-286: after an update the notice waits while a call holds the app
+    /// (the version stays unseen), then comes once, in the interface's
+    /// language, with the newest version that has notes.
+    #[test]
+    fn the_notice_after_an_update_waits_out_a_call_and_comes_once() {
+        let config = crate::platform::paths::testing::TempConfig::new("whats-new-update");
+        std::fs::write(
+            config.dir.join("settings.json"),
+            r#"{"whatsNewSeen": "0.0.1"}"#,
+        )
+        .unwrap();
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let ctx = egui::Context::default();
+        let mut app = app_on(&ctx);
+        app.show_whats_new(&ctx, false);
+        assert_eq!(app.toasts.texts(), Vec::<&str>::new());
+        assert_eq!(seen(&ctx).as_deref(), Some("0.0.1"));
+
+        app.show_whats_new(&ctx, true);
+        let current = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        let newest = crate::whats_new::entries()
+            .iter()
+            .map(|e| &e.version)
+            .filter(|v| **v <= current)
+            .max()
+            .expect("notes up to this version");
+        assert_eq!(app.toasts.texts(), [format!("Neu in Gelabber {newest}")]);
+        assert_eq!(seen(&ctx).as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        app.show_whats_new(&ctx, true);
+        assert_eq!(app.toasts.texts().len(), 1);
+
+        // The next start of this version: seen.
+        let mut next = app_on(&ctx);
+        next.show_whats_new(&ctx, true);
+        assert_eq!(next.toasts.texts(), Vec::<&str>::new());
+    }
+
+    /// GEL-286: a device that never kept a version (a fresh install) shows
+    /// nothing and keeps this one, so the next update has a baseline.
+    #[test]
+    fn a_fresh_install_shows_no_notice_and_keeps_its_version() {
+        let _config = crate::platform::paths::testing::TempConfig::new("whats-new-fresh");
+        let ctx = egui::Context::default();
+        let mut app = app_on(&ctx);
+        app.show_whats_new(&ctx, true);
+        assert_eq!(app.toasts.texts(), Vec::<&str>::new());
+        assert_eq!(seen(&ctx).as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    }
 
     #[test]
     fn locations() {
