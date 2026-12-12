@@ -5,7 +5,7 @@ The real script runs from a copy of .github/workflows/scripts with a
 stand-in apt-install.sh beside it and a stand-in npx on PATH. Like
 Playwright's, the stand-in's `install-deps --dry-run` lists the missing
 packages and exits 1, or says all are installed and exits 0; after the
-install, it lists what is still missing (STILL_MISSING).
+first install, it lists STILL_MISSING, after the second THEN_MISSING.
 """
 import os
 from pathlib import Path
@@ -26,8 +26,8 @@ args = sys.argv[1:]
 with open(os.environ['CALLS'], 'a') as calls:
     calls.write('npx ' + ' '.join(args) + '\n')
 if args[:3] == ['playwright', 'install-deps', '--dry-run']:
-    installed = any(line.startswith('apt-install.sh') for line in open(os.environ['CALLS']))
-    missing = os.environ['STILL_MISSING' if installed else 'MISSING'].split()
+    installs = sum(line.startswith('apt-install.sh') for line in open(os.environ['CALLS']))
+    missing = os.environ[('MISSING', 'STILL_MISSING', 'THEN_MISSING')[min(installs, 2)]].split()
     if os.environ.get('BROKEN'):
         print('Error: apt-get install -s exited with code 100', file=sys.stderr)
         sys.exit(1)
@@ -45,7 +45,7 @@ FAKE_APT_INSTALL = '#!/bin/sh\necho "apt-install.sh $*" >> "$CALLS"\n'
 
 
 class PlaywrightBrowsers(unittest.TestCase):
-    def run_script(self, *browsers, missing=(), still_missing=(), broken=False):
+    def run_script(self, *browsers, missing=(), still_missing=(), then_missing=None, broken=False):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         scripts = tmp / '.github/workflows/scripts'
         scripts.mkdir(parents=True)
@@ -61,6 +61,7 @@ class PlaywrightBrowsers(unittest.TestCase):
         calls.touch()
         env = dict(os.environ, PATH=f'{bin_dir}:{os.environ["PATH"]}', CALLS=str(calls),
                    MISSING=' '.join(missing), STILL_MISSING=' '.join(still_missing),
+                   THEN_MISSING=' '.join(still_missing if then_missing is None else then_missing),
                    BROKEN='1' if broken else '')
         result = subprocess.run(['bash', str(scripts / 'playwright-browsers.sh'), *browsers],
                                 env=env, capture_output=True, text=True, timeout=60)
@@ -74,6 +75,20 @@ class PlaywrightBrowsers(unittest.TestCase):
                                  'npx playwright install-deps --dry-run chromium firefox',
                                  'npx playwright install chromium firefox'])
 
+    def test_packages_the_updated_lists_add_are_installed_too(self):
+        """The runner image's package lists are older than the archive until
+        apt-install.sh updates them; then installed packages that have a
+        newer version are listed too (GEL-580: dbus, libasound2t64, ...)."""
+        result, calls = self.run_script('chromium-headless-shell', missing=['fonts-unifont'],
+                                        still_missing=['dbus', 'libgbm1'], then_missing=[])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ['npx playwright install-deps --dry-run chromium-headless-shell',
+                                 'apt-install.sh fonts-unifont',
+                                 'npx playwright install-deps --dry-run chromium-headless-shell',
+                                 'apt-install.sh dbus libgbm1',
+                                 'npx playwright install-deps --dry-run chromium-headless-shell',
+                                 'npx playwright install chromium-headless-shell'])
+
     def test_a_package_still_missing_after_the_install_fails(self):
         result, calls = self.run_script('chromium', missing=['libnss3', 'fonts-unifont'],
                                         still_missing=['libnss3'])
@@ -85,7 +100,6 @@ class PlaywrightBrowsers(unittest.TestCase):
         result, calls = self.run_script('chromium')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(calls, ['npx playwright install-deps --dry-run chromium',
-                                 'npx playwright install-deps --dry-run chromium',
                                  'npx playwright install chromium'])
 
     def test_a_failing_dry_run_stops_before_any_install(self):
