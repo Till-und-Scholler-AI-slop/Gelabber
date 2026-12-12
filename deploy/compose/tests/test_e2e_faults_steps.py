@@ -8,6 +8,7 @@ repository root, with stand-ins on PATH for the programs it starts; they
 record their calls in CALLS. `sleep` is one of them, so a wait loop
 retries at once, and READY_SECONDS=0 stands for a deadline that passed.
 """
+from contextlib import closing
 import os
 from pathlib import Path
 import shutil
@@ -81,7 +82,7 @@ class Scratch:
     """A scratch root with the script, its stand-ins and their record."""
 
     def __init__(self, case, script, stand_ins):
-        self.root = Path(case.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(case.enterContext(tempfile.TemporaryDirectory())).resolve()
         scripts = self.root / '.github/workflows/scripts'
         scripts.mkdir(parents=True)
         shutil.copy(SCRIPTS / script, scripts)
@@ -240,6 +241,16 @@ class ServerChecks(unittest.TestCase):
 
 def exits(pid, within):
     """Whether the process has ended or ends within `within` seconds."""
+    if hasattr(select, 'kqueue'):
+        # macOS has no pidfd. Registering after the process exited gives ESRCH.
+        with closing(select.kqueue()) as queue:
+            event = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD,
+                                  fflags=select.KQ_NOTE_EXIT)
+            try:
+                events = queue.control([event], 1, within)
+            except ProcessLookupError:
+                return True
+            return any(e.fflags & select.KQ_NOTE_EXIT for e in events)
     try:
         fd = os.pidfd_open(pid)
     except ProcessLookupError:

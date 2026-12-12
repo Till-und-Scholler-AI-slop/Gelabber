@@ -9,6 +9,15 @@
 set -eu
 here=$(dirname "$0")
 
+# BSD sed requires an explicit empty backup suffix. GNU sed takes none.
+replace_in_place() {
+  if [ "$(uname -s)" = Darwin ]; then
+    sed -E -i '' "$@"
+  else
+    sed -E -i "$@"
+  fi
+}
+
 # ci.yml (job deploy, "Install Caddy") downloads the version that
 # deploy/compose/compose.yaml pins and checks its SHA-256, GitHub's digest of
 # the release asset (test_ci_caddy_uses_compose_pin_...).
@@ -22,7 +31,7 @@ caddy() {
     --jq ".assets[] | select(.name == \"caddy_${v}_linux_amd64.tar.gz\") | .digest")
   expr "x$digest" : 'xsha256:[0-9a-f]\{64\}$' > /dev/null \
     || { echo "renew: no SHA-256 digest for Caddy $v: '$digest'" >&2; exit 1; }
-  sed -i -E "s/^( *CADDY_VERSION: ).*/\1$v/; s/^( *CADDY_SHA256: ).*/\1${digest#sha256:}/" .github/workflows/ci.yml
+  replace_in_place "s/^( *CADDY_VERSION: ).*/\1$v/; s/^( *CADDY_SHA256: ).*/\1${digest#sha256:}/" .github/workflows/ci.yml
   grep -q "^ *CADDY_SHA256: ${digest#sha256:}\$" .github/workflows/ci.yml \
     || { echo "renew: no CADDY_SHA256 in .github/workflows/ci.yml" >&2; exit 1; }
 }
@@ -31,7 +40,7 @@ caddy() {
 node() {
   n=$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-.*/\1/p' web/Dockerfile | head -1)
   [ -n "$n" ] || { echo "renew: no Node version in web/Dockerfile" >&2; exit 1; }
-  sed -i -E "s/^( *node-version: )[0-9.]+\$/\1$n/" .github/workflows/ci.yml .github/workflows/e2e-extended.yml
+  replace_in_place "s/^( *node-version: )[0-9.]+\$/\1$n/" .github/workflows/ci.yml .github/workflows/e2e-extended.yml
 }
 
 # The desktop app's third-party notices, from desktop/Cargo.lock (CI job
