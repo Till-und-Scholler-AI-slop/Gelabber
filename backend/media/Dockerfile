@@ -67,10 +67,20 @@ RUN sh /tmp/rust-deps-recipe.sh /input /recipe
 
 FROM base AS dependencies
 WORKDIR /src
-# The recipe contents stay identical across source-only and version-only changes.
+# The recipe contents stay identical across source-only, version-only and
+# test-only changes. Not --locked: the recipe has no dev-dependencies, so
+# cargo drops them from its copy of the lock file; the build stage builds
+# with --locked against the real one.
 COPY --from=recipe /recipe/ ./
-RUN cargo build --locked --release -p gelabber-media \
-    && cargo clean --locked --release -p gelabber-api -p gelabber-media -p gelabber-shared
+# The cache mount keeps this builder's last compiled dependencies, so a
+# dependency change on a long-lived builder compiles only what it changes.
+# The layer keeps its own copy for the build stage: CI's builders start empty.
+RUN --mount=type=cache,id=gelabber-media-target,target=/cache/target,sharing=locked \
+    cp -a /cache/target/. target/ \
+    && cargo build --release -p gelabber-media \
+    && cargo clean --release -p gelabber-api -p gelabber-media -p gelabber-shared \
+    && find /cache/target -mindepth 1 -delete \
+    && cp -a target/. /cache/target/
 
 FROM dependencies AS build
 # Restore all original manifests/versions; no placeholder artifact may survive.

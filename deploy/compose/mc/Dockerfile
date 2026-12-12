@@ -13,7 +13,10 @@ WORKDIR /src
 ARG MC_RELEASE
 RUN git clone --depth 1 --branch "${MC_RELEASE}" https://github.com/minio/mc.git .
 ENV CGO_ENABLED=0
-RUN VERSION="${MC_RELEASE#RELEASE.}" \
+# Go's module and build caches stay on the builder, out of the layer.
+RUN --mount=type=cache,id=gelabber-go-mod,target=/go/pkg/mod \
+    --mount=type=cache,id=gelabber-go-build,target=/root/.cache/go-build \
+    VERSION="${MC_RELEASE#RELEASE.}" \
     && LDFLAGS="$(MC_RELEASE=RELEASE go run buildscripts/gen-ldflags.go "${VERSION}")" \
     && go build -tags kqueue -trimpath -ldflags "$LDFLAGS" -o /out/mc .
 

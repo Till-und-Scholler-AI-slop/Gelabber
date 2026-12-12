@@ -84,8 +84,12 @@ jobs:
             OCI_SOURCE=https://github.com/${{ github.repository }}
           # The layer cache is the image's own buildcache tag: the registry
           # keeps it, where the Actions cache evicted it under its quota.
-          # Only main writes it; pull requests read it.
-          cache-from: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache
+          # Only main writes it; pull requests read it. buildcache-dev is the
+          # development line's (ci.yml's image-cache job), which a release
+          # builds the same tree as.
+          cache-from: |
+            type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache-dev
+            type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache
           cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache,mode=max
       - name: Record digest
         env:
@@ -114,7 +118,7 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # `docker buildx imagetools` needs no builder: the runner's plugin does it.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io

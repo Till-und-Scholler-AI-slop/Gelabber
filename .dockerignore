@@ -11,3 +11,10 @@ web
 deploy
 *.md
 .cursor
+# Read by no image: the desktop app, the docs, the agents' settings and the
+# crates' integration tests (a release build only needs the source).
+desktop
+docs
+.claude
+.agents
+backend/*/tests

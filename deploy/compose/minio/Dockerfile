@@ -14,7 +14,10 @@ RUN git clone --depth 1 --branch "${MINIO_RELEASE}" https://github.com/minio/min
 ENV CGO_ENABLED=0
 # ARG still holds the pin here. ENV MINIO_RELEASE=RELEASE would hide it and
 # make gen-ldflags stamp time.Now() as RELEASE.<build time>.
-RUN VERSION="${MINIO_RELEASE#RELEASE.}" \
+# Go's module and build caches stay on the builder, out of the layer.
+RUN --mount=type=cache,id=gelabber-go-mod,target=/go/pkg/mod \
+    --mount=type=cache,id=gelabber-go-build,target=/root/.cache/go-build \
+    VERSION="${MINIO_RELEASE#RELEASE.}" \
     && LDFLAGS="$(MINIO_RELEASE=RELEASE go run buildscripts/gen-ldflags.go "${VERSION}")" \
     && go build -tags kqueue -trimpath -ldflags "$LDFLAGS" -o /out/minio . \
     && cp dockerscripts/docker-entrypoint.sh /out/docker-entrypoint.sh

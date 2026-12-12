@@ -131,7 +131,7 @@ def publish(actions, compose):
             raise RuntimeError(f'{ref} does not carry this commit\'s sources after the push')
 
 
-def wait_for(ref, sources, bound=15 * 60, every=30, clock=time.monotonic, sleep=time.sleep):
+def wait_for(ref, sources, bound=15 * 60, every=5, clock=time.monotonic, sleep=time.sleep):
     """The digest of `ref` once it is built from `sources`; publish-minio.yml
     may still be building it. Registry errors are retried; raises after
     `bound` seconds."""
@@ -163,7 +163,6 @@ def main(argv):
         planned = plan(compose)
         for name, act in planned.items():
             print(f'{name}={act}')
-        print(f'build={"true" if any(act != "keep" for act in planned.values()) else "false"}')
     elif argv[:1] == ['publish'] and len(argv) == 3:
         publish(dict(zip(FOLDERS, argv[1:])), compose)
     else:

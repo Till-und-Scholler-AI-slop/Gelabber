@@ -141,12 +141,12 @@ class Plan(unittest.TestCase):
 
     def test_a_missing_tag_is_pushed(self):
         code, plan = self.repo.plan()
-        self.assertEqual((code, plan['minio'], plan['mc'], plan['build']), (0, 'push', 'push', 'true'))
+        self.assertEqual((code, plan), (0, {'minio': 'push', 'mc': 'push'}))
 
     def test_a_tag_built_from_this_commit_is_kept(self):
         self.repo.publish_registry(**{MINIO: built(self.repo.tree('minio')), MC: built(self.repo.tree('mc'))})
         code, plan = self.repo.plan()
-        self.assertEqual((code, plan['minio'], plan['mc'], plan['build']), (0, 'keep', 'keep', 'false'))
+        self.assertEqual((code, plan), (0, {'minio': 'keep', 'mc': 'keep'}))
 
     def test_a_changed_folder_or_a_missing_label_is_replaced(self):
         old_minio = self.repo.tree('minio')
@@ -154,7 +154,7 @@ class Plan(unittest.TestCase):
         self.repo.commit()
         self.repo.publish_registry(**{MINIO: built(old_minio), MC: built('')})
         code, plan = self.repo.plan()
-        self.assertEqual((code, plan['minio'], plan['mc'], plan['build']), (0, 'replace', 'replace', 'true'))
+        self.assertEqual((code, plan), (0, {'minio': 'replace', 'mc': 'replace'}))
 
     def test_a_changed_build_workflow_rebuilds_both(self):
         self.repo.publish_registry(**{MINIO: built(self.repo.tree('minio')), MC: built(self.repo.tree('mc'))})

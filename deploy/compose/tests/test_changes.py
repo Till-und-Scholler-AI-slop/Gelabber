@@ -249,19 +249,21 @@ class Outputs(unittest.TestCase):
         self.assertEqual(self.run_script(stdin='docs/x.md\n')['images'], '[]')
 
     def test_minio_is_built_only_when_its_dockerfiles_change(self):
-        # GEL-392: otherwise the minio job checks the published pinned images.
-        for path, area, build in (('deploy/compose/minio/Dockerfile', 'true', 'true'),
-                                  ('deploy/compose/mc/Dockerfile', 'true', 'true'),
-                                  ('.github/workflows/minio-images.yml', 'true', 'true'),
-                                  ('deploy/compose/compose.yaml', 'true', 'false'),
-                                  ('deploy/compose/minio-init.sh', 'true', 'false'),
-                                  ('backend/Cargo.toml', 'false', 'false')):
+        # GEL-392: otherwise the minio job checks the published pinned images;
+        # GEL-587: each image only for its own folder.
+        for path, area, minio, mc in (('deploy/compose/minio/Dockerfile', 'true', 'true', 'false'),
+                                      ('deploy/compose/mc/Dockerfile', 'true', 'false', 'true'),
+                                      ('.github/workflows/minio-images.yml', 'true', 'true', 'true'),
+                                      ('deploy/compose/compose.yaml', 'true', 'false', 'false'),
+                                      ('deploy/compose/minio-init.sh', 'true', 'false', 'false'),
+                                      ('backend/Cargo.toml', 'false', 'false', 'false')):
             with self.subTest(path=path):
                 out = self.run_script(stdin=path + '\n')
-                self.assertEqual((out['minio'], out['minio-build']), (area, build))
+                self.assertEqual((out['minio'], out['minio-build'], out['mc-build']), (area, minio, mc))
         # GEL-578: a release candidate (--all) checks the published images
         # unless its own diff changes their sources (236 s of Go before).
         self.assertEqual(self.run_script('--all')['minio-build'], 'false')
+        self.assertEqual(self.run_script('--all')['mc-build'], 'false')
         self.assertEqual(self.run_script('--all', stdin='deploy/compose/minio/Dockerfile\n')['minio-build'], 'true')
         self.assertEqual(self.run_script('--all', stdin='web/src/main.tsx\n')['web'], 'true')
 

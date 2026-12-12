@@ -9,6 +9,19 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 MEMBERS = ('api', 'media', 'shared')
+TEST_ONLY = ('dev-dependencies', 'test', 'bench', 'example')
+
+
+def release_manifest(text):
+    """A member manifest as a release build reads it: without its test-only parts."""
+    manifest = tomllib.loads(text)
+    for key in TEST_ONLY:
+        manifest.pop(key, None)
+    for target in manifest.get('target', {}).values():
+        target.pop('dev-dependencies', None)
+    for key in ('autotests', 'autobenches', 'autoexamples'):
+        manifest['package'].pop(key, None)
+    return manifest
 
 
 class DependencyRecipe(unittest.TestCase):
@@ -50,8 +63,12 @@ class DependencyRecipe(unittest.TestCase):
                 package['version'] = '0.0.0'
         self.assertEqual(lock, tomllib.loads((output / 'Cargo.lock').read_text()))
         for member in MEMBERS:
-            self.assertEqual(before[f'{member}/Cargo.toml'],
-                             (output / member / 'Cargo.toml').read_bytes())
+            self.assertEqual(release_manifest(before[f'{member}/Cargo.toml'].decode()),
+                             tomllib.loads((output / member / 'Cargo.toml').read_text()))
+        api = tomllib.loads((output / 'api/Cargo.toml').read_text())
+        self.assertIn('test-fast-password-hashing', api['features'])
+        self.assertNotIn('dev-dependencies', api)
+        self.assertNotIn('test', api)
 
     def test_source_and_release_version_changes_keep_recipe_identical(self):
         output, _ = self.recipe()
@@ -66,6 +83,19 @@ class DependencyRecipe(unittest.TestCase):
             (self.input / member / 'src').mkdir()
             (self.input / member / 'src/lib.rs').write_text('compile_error!("real source is not a recipe input");')
         lock.write_text(text)
+        changed, _ = self.recipe('changed')
+        self.assertEqual(self.contents(output), self.contents(changed))
+
+    def test_test_only_manifest_changes_keep_recipe_identical(self):
+        # GEL-566 and GEL-579 added test targets; neither may rebuild every dependency.
+        output, _ = self.recipe()
+        for member in ('api', 'media'):
+            path = self.input / member / 'Cargo.toml'
+            text = path.read_text().replace('[package]\n', '[package]\n# Tests are one binary.\nautobenches = false\n', 1)
+            text = text.replace('[dev-dependencies]\n', '[dev-dependencies]\nproptest = "1.7.0"\n', 1)
+            path.write_text(text + '\n# A benchmark.\n[[bench]]\nname = "load"\nharness = false\n\n'
+                            '[target.\'cfg(unix)\'.dev-dependencies]\nnix = "0.31.0"\n\n'
+                            '[[test]]\nname = "other"\npath = "tests/other.rs"\n')
         changed, _ = self.recipe('changed')
         self.assertEqual(self.contents(output), self.contents(changed))
 
