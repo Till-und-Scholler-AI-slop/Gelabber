@@ -125,6 +125,92 @@ async fn mute_deafen_and_leave_deltas_match_all_active_seats() {
 }
 
 #[tokio::test]
+async fn a_disconnected_live_ends_only_if_it_does_not_return() {
+    let old_api = short_lived_gateway();
+    let api = gateway();
+    let (u, s, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (tx, _rx) = mpsc::channel(128);
+    let (other, _) = api.attach_session(u, "a".repeat(64), tx).await;
+    api.join_voice(other, u, s, c).await.unwrap();
+    let (tx, _rx) = mpsc::channel(128);
+    let (old, _) = old_api.attach_session(u, "b".repeat(64), tx).await;
+    old_api.join_voice(old, u, s, c).await.unwrap();
+    for kind in [TrackKind::S, TrackKind::Sa] {
+        old_api
+            .set_voice_pub(old, u, s, c, kind, true)
+            .await
+            .unwrap();
+    }
+
+    // GEL-493: a viewer ends its watch on the first screen unpublish,
+    // even if the same Live is announced again on the very next frame.
+    let mut sub = subscriber(c).await;
+    old_api.detach(old).await;
+    left(&mut sub, false, false).await;
+    let (tx, _rx) = mpsc::channel(128);
+    let (new, _) = api.attach_session(u, "b".repeat(64), tx).await;
+    api.join_voice(new, u, s, c).await.unwrap();
+    assert_eq!(next(&mut sub).await.t, SigKind::J);
+    api.set_voice_pub(new, u, s, c, TrackKind::S, true)
+        .await
+        .unwrap();
+    let published = next(&mut sub).await;
+    assert_eq!((published.t, published.k), (SigKind::P, Some(TrackKind::S)));
+
+    // Only the sound did not return. Its unpublish marks the end of
+    // the reconnect grace, so the screen must still be there afterwards.
+    let ended = next(&mut sub).await;
+    assert_eq!((ended.t, ended.k), (SigKind::U, Some(TrackKind::Sa)));
+    quiet(&mut sub, c).await;
+
+    // This time the lost socket never comes back. Keep the other seat's
+    // existing lease, but shorten the wait for the missing screen.
+    let api = api.with_voice_lease(Duration::from_millis(300));
+    api.detach(new).await;
+    left(&mut sub, false, false).await;
+    let ended = next(&mut sub).await;
+    assert_eq!((ended.t, ended.k), (SigKind::U, Some(TrackKind::S)));
+    api.detach(other).await;
+}
+
+#[tokio::test]
+async fn stopping_a_live_or_leaving_with_another_seat_ends_watches_immediately() {
+    let api = gateway();
+    let (u, s, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (tx, _rx) = mpsc::channel(128);
+    let (other, _) = api.attach_session(u, "a".repeat(64), tx).await;
+    api.join_voice(other, u, s, c).await.unwrap();
+    let (tx, _rx) = mpsc::channel(128);
+    let (owner, _) = api.attach_session(u, "b".repeat(64), tx).await;
+    api.join_voice(owner, u, s, c).await.unwrap();
+    let mut sub = subscriber(c).await;
+    for leave in [false, true] {
+        api.set_voice_pub(owner, u, s, c, TrackKind::S, true)
+            .await
+            .unwrap();
+        assert_eq!(next(&mut sub).await.t, SigKind::P);
+        if leave {
+            api.leave_voice(owner, u, s, c).await.unwrap();
+            flags(&mut sub, false, false).await;
+        } else {
+            api.set_voice_pub(owner, u, s, c, TrackKind::S, false)
+                .await
+                .unwrap();
+        }
+        // A later mute must never overtake the end of the Live.
+        api.set_voice_mute(other, u, s, c, false).await.unwrap();
+        let ended = next(&mut sub).await;
+        assert_eq!((ended.t, ended.k), (SigKind::U, Some(TrackKind::S)));
+        if leave {
+            assert_eq!(next(&mut sub).await.t, SigKind::W);
+        }
+        assert_eq!(next(&mut sub).await.t, SigKind::M);
+    }
+    api.detach(other).await;
+    api.detach(owner).await;
+}
+
+#[tokio::test]
 async fn stale_refresh_and_leave_do_not_unpublish_same_user_replacement_screen() {
     let old_api = short_lived_gateway();
     let new_api = gateway();

@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, RwLock, mpsc};
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+use super::leases::SeatExit;
 use super::protocol::{
     CatchUp, Event, EventDraft, LiveTopic, REDIS_PREFIX, ServerFrame, SigEvent, Topic, TrackKind,
     VoiceEntry, plan_catch_up,
@@ -475,7 +476,7 @@ impl Gateway {
         for (channel_id, seat) in socket.rooms {
             if let Err(err) = self
                 .voice
-                .drop_seat(id, socket.user_id, channel_id, seat)
+                .drop_seat(socket.user_id, channel_id, seat, SeatExit::Disconnect)
                 .await
             {
                 warn!(error = err.code(), "voice leave on detach failed");
