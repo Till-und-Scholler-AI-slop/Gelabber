@@ -634,6 +634,8 @@ test("a chat fault scenario that fails records both pages' requests and screens,
       off: (event, listener) => {
         if (listeners.get(event) === listener) listeners.delete(event);
       },
+      // Not in a call: no call bar to leave before the page loads.
+      locator: () => ({ first: () => ({ count: async () => 0 }) }),
       // The owner's first page: the server is read, then it runs out.
       goto: async () => {
         const read = {

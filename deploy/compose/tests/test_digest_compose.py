@@ -37,7 +37,6 @@ class DigestCompose(unittest.TestCase):
                        '--env-file', str(env), '-f', str(ROOT / 'compose.yaml')]
                 if homelab:
                     cmd += ['-f', str(ROOT / 'compose.homelab.yaml')]
-                subprocess.run(cmd + ['config', '-q'], check=True)
                 config = json.loads(subprocess.check_output(cmd + ['config', '--format', 'json'], text=True))
                 for service in ('api', 'web', 'media', 'minio'):
                     self.assertEqual(config['services'][service]['image'],

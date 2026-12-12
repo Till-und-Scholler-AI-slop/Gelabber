@@ -6,11 +6,17 @@ fail-on-cache-miss. So the save must run for every event the core jobs run
 for, pull requests included, or a pull request that changes the key can
 never pass.
 """
+import os
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 import yaml
+
+import workflow_data
+from workflow_expressions import condition, evaluate
 
 ROOT = Path(__file__).resolve().parents[3]
 # Inside a called workflow, github.event_name is the caller's event.
@@ -128,6 +134,87 @@ class SharedRustCache(unittest.TestCase):
         self.assertTrue(tested, 'app-tests-windows runs no tests')
         built = builds('core-windows', 'cargo test', only_saving=True)
         self.assertLessEqual(tested, built, 'core-windows saves the cache without the build app-tests-windows tests')
+
+
+class ReleaseCaches(unittest.TestCase):
+    """A release pull request (release/v* into main) reads the caches of
+    main, not those of the development line, and GitHub drops a cache unused
+    for 7 days. The push to main that merges it reuses the pull request's run
+    (tested_tree.py), so desktop-caches.yml builds the desktop apps once more
+    for main's caches; without it every release would build them from nothing
+    (GEL-586). The release waits for CI on main (publish-images.yml), so that
+    build is no part of CI."""
+
+    def areas(self, **env):
+        """The outputs of ci.yml's step Areas, run with `env`."""
+        step = next(step for _, step in workflow_data.steps(workflow_data.load('ci.yml'))
+                    if step.get('id') == 'areas')
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'output'
+            environment = {**os.environ, 'EVENT': 'push', 'NEVER_MERGED': 'false', 'CANDIDATE': '',
+                           'REUSED_RUN': '', 'BEFORE': '', 'GITHUB_REF': 'refs/heads/main',
+                           'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(Path(tmp) / 'summary'), **env}
+            subprocess.run(['bash', '-c', step['run']], cwd=ROOT, env=environment, check=True,
+                           capture_output=True, stdin=subprocess.DEVNULL)
+            return dict(line.split('=', 1) for line in output.read_text().splitlines())
+
+    def test_the_merge_of_a_release_builds_the_desktop_apps_for_mains_caches(self):
+        workflow = workflow_data.load('desktop-caches.yml')
+        self.assertEqual(workflow['on'], {'push': {'branches': ['main']}})
+        find = next(step for _, step in workflow_data.steps(workflow) if step.get('id') == 'find')
+        self.assertIn('tested_tree.py find --candidate', find['run'])
+        desktop = workflow['jobs']['desktop']
+        self.assertEqual(workflow_data.local_call(desktop), 'desktop-native.yml')
+        for run, builds in (('46000000000', True), ('', False)):
+            with self.subTest(run=run):
+                self.assertIs(condition(desktop['if'], {'needs.candidate.outputs.run': run}.__getitem__), builds)
+        # A push writes the Rust caches, the release's pull request reads them.
+        for job in ('core-linux', 'core-windows'):
+            with self.subTest(job=job):
+                cache = next(step for step in workflow_data.load('desktop-native.yml')['jobs'][job]['steps']
+                             if step.get('uses', '').startswith('Swatinem/rust-cache@'))
+                self.assertTrue(evaluate(cache['with']['save-if'], {'github.event_name': 'push'}.__getitem__))
+
+    def test_the_release_waits_for_no_desktop_build(self):
+        self.assertEqual(workflow_data.load('publish-images.yml')['on']['workflow_run']['workflows'], ['CI'])
+        self.assertNotEqual(workflow_data.load('desktop-caches.yml')['name'], 'CI')
+        # CI on the merge of a release checks nothing again, the desktop apps included.
+        outputs = self.areas(REUSED_RUN='46000000000')
+        values = {f'needs.changes.outputs.{name}': value for name, value in outputs.items()}
+        desktop = workflow_data.load('ci.yml')['jobs']['desktop']
+        self.assertFalse(condition(desktop['if'], lambda path: values.get(path, '')))
+
+
+class NpmCache(unittest.TestCase):
+    """One npm cache, which the web job saves on pushes; every other job
+    only restores it. setup-node's own cache saved a copy for every branch
+    and pull request it ran for, which caches.py then had to find (GEL-578)."""
+
+    def test_setup_node_saves_no_cache(self):
+        found = [f'{name}: {job_id}: {step.get("name")}' for name in workflow_data.names()
+                 for job_id, step in workflow_data.steps(workflow_data.load(name))
+                 if step.get('uses', '').startswith('actions/setup-node@')
+                 and {'cache', 'cache-dependency-path'} & set(step.get('with') or {})]
+        self.assertEqual(found, [], 'Restore ~/.npm with actions/cache/restore and the key ci.yml\'s web job saves.')
+
+    def test_only_pushes_save_it(self):
+        saves = [(name, job_id, step) for name in workflow_data.names()
+                 for job_id, step in workflow_data.steps(workflow_data.load(name))
+                 if re.match(r'actions/cache(?:/save)?@', step.get('uses', ''))
+                 and str((step.get('with') or {}).get('path', '')).strip() == '~/.npm']
+        self.assertEqual([(name, job_id) for name, job_id, _ in saves], [('ci.yml', 'web')])
+        self.assertIn("github.event_name == 'push'", saves[0][2]['if'])
+
+    def test_the_extended_e2e_jobs_restore_the_web_jobs_key(self):
+        web = next(step for job_id, step in workflow_data.steps(workflow_data.load('ci.yml'))
+                   if job_id == 'web' and step.get('id') == 'npm-cache')
+        for job in ('faults', 'desktop-live'):
+            with self.subTest(job=job):
+                steps = workflow_data.load('e2e-extended.yml')['jobs'][job]['steps']
+                restore = [step for step in steps if step.get('uses', '').startswith('actions/cache/restore@')
+                           and step['with']['path'] == '~/.npm']
+                self.assertEqual([step['with'] for step in restore], [web['with']])
+                self.assertEqual(restore[0]['uses'], web['uses'])
 
 
 if __name__ == '__main__':

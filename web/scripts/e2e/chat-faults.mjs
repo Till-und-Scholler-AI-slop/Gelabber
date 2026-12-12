@@ -28,6 +28,9 @@ const row = (a, text) =>
 // A send that did not go through stays on its row, with what to do next.
 const failedRow = (a, text) =>
   log(a).locator(".lr-message-row.is-failed").filter({ hasText: text });
+// A send that waits for the connection, with "Abbrechen".
+const queuedRow = (a, text) =>
+  log(a).locator(".lr-message-row.is-sending").filter({ hasText: text });
 async function send(a, text) {
   await a.page.locator("form textarea").last().fill(text);
   await click(a, "Senden");
@@ -684,24 +687,37 @@ export async function chatFaultScenarios(harness, f) {
           buffer: bytes,
         });
         await send(f.owner, "E2E aborted upload text");
-        const failed = failedRow(f.owner, "E2E aborted upload text");
-        await failed
-          .getByRole("button", { name: "Erneut senden", exact: true })
+        // An upload that got no answer waits for the connection and goes
+        // again by itself (GEL-306), where it once waited for "Erneut
+        // senden".
+        const queued = queuedRow(f.owner, "E2E aborted upload text");
+        await queued
+          .getByText("Wird gesendet, sobald die Verbindung steht", {
+            exact: true,
+          })
           .waitFor();
         // Pictures show as tiles named by their alt text (#574), other
         // files by their name.
-        const kept = failed
+        const kept = queued
           .getByText("abort.png", { exact: true })
-          .or(failed.getByAltText("abort.png", { exact: true }));
+          .or(queued.getByAltText("abort.png", { exact: true }));
         check(
-          puts === 1 && binds === 0 && (await kept.count()) >= 1,
+          (await kept.count()) >= 1,
           "upload-abort-lost-draft-or-bound-before-put",
           { puts, binds },
         );
+        // The queue tries the upload again, and binds nothing while the
+        // upload fails.
+        await until(
+          () => ({ puts, binds }),
+          (s) => s.puts >= 2,
+          "upload-abort-not-retried",
+        );
+        check(binds === 0, "upload-abort-lost-draft-or-bound-before-put", {
+          puts,
+          binds,
+        });
         await f.owner.page.unroute(endpoint);
-        await failed
-          .getByRole("button", { name: "Erneut senden", exact: true })
-          .click();
         await present(f.member, "E2E aborted upload text");
         const rest = await messages(f.member, c.id);
         check(

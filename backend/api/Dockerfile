@@ -12,7 +12,12 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     CARGO_HTTP_CAINFO=/etc/ssl/certs/ca-certificates.crt \
     CARGO_NET_RETRY=3 \
-    CARGO_BUILD_JOBS=2
+    RUSTFLAGS="-C link-arg=-fuse-ld=lld"
+# Rust 1.100 links x86_64 with its own LLD, aarch64 with GNU ld. Both link
+# with the toolchain's LLD here, without another Debian package.
+RUN ln -s "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/rust-lld" \
+        /usr/local/bin/ld.lld \
+    && ld.lld --version
 FROM base AS recipe
 WORKDIR /input
 COPY rust-toolchain.toml backend/Cargo.toml backend/Cargo.lock ./
@@ -24,10 +29,20 @@ RUN sh /tmp/rust-deps-recipe.sh /input /recipe
 
 FROM base AS dependencies
 WORKDIR /src
-# The recipe contents stay identical across source-only and version-only changes.
+# The recipe contents stay identical across source-only, version-only and
+# test-only changes. Not --locked: the recipe has no dev-dependencies, so
+# cargo drops them from its copy of the lock file; the build stage builds
+# with --locked against the real one.
 COPY --from=recipe /recipe/ ./
-RUN cargo build --locked --release -p gelabber-api \
-    && cargo clean --locked --release -p gelabber-api -p gelabber-media -p gelabber-shared
+# The cache mount keeps this builder's last compiled dependencies, so a
+# dependency change on a long-lived builder compiles only what it changes.
+# The layer keeps its own copy for the build stage: CI's builders start empty.
+RUN --mount=type=cache,id=gelabber-api-target,target=/cache/target,sharing=locked \
+    cp -a /cache/target/. target/ \
+    && cargo build --release -p gelabber-api \
+    && cargo clean --release -p gelabber-api -p gelabber-media -p gelabber-shared \
+    && find /cache/target -mindepth 1 -delete \
+    && cp -a target/. /cache/target/
 
 FROM dependencies AS build
 # Restore all original manifests/versions; no placeholder artifact may survive.

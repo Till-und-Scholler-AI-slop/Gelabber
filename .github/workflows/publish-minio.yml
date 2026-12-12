@@ -27,7 +27,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
-      build: ${{ steps.plan.outputs.build }}
       minio: ${{ steps.plan.outputs.minio }}
       mc: ${{ steps.plan.outputs.mc }}
     steps:
@@ -36,9 +35,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
+      # minio_source.py's `docker buildx imagetools` needs no builder: the
+      # runner's own buildx plugin does it.
       - name: Plan
         id: plan
         run: |
@@ -49,15 +47,18 @@ jobs:
     name: MinIO images
     needs: plan
     uses: ./.github/workflows/minio-images.yml
+    # Each image builds only when it is not kept (GEL-587).
     with:
-      build: ${{ needs.plan.outputs.build == 'true' }}
-      keep: ${{ github.ref == 'refs/heads/main' }}
+      build_minio: ${{ needs.plan.outputs.minio != 'keep' }}
+      build_mc: ${{ needs.plan.outputs.mc != 'keep' }}
 
   # Its own job: only this one holds the packages token, the build above ran
   # fetched Go modules. Push only from main (includes workflow_dispatch on main).
   publish:
     needs: [plan, images]
-    if: github.ref == 'refs/heads/main' && needs.images.outputs.built == 'true'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (needs.images.outputs.minio-built == 'true' || needs.images.outputs.mc-built == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -74,20 +75,19 @@ jobs:
         with:
           persist-credentials: false
 
+      # The images the plan does not keep, each built by minio-images.yml.
       - name: Download the images
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: minio-images
+          pattern: minio-image-*
+          merge-multiple: true
 
       - name: Load the images
         run: |
           set -euo pipefail
-          docker load -i minio-images.tar
-          docker image inspect "gelabber/minio:${MINIO_RELEASE}" "gelabber/mc:${MC_RELEASE}" > /dev/null
-
-      # For `docker buildx imagetools inspect` in minio_source.py.
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+          for tar in minio-image-*.tar; do docker load -i "$tar"; done
+          if [ "$MINIO_ACTION" != keep ]; then docker image inspect "gelabber/minio:${MINIO_RELEASE}" > /dev/null; fi
+          if [ "$MC_ACTION" != keep ]; then docker image inspect "gelabber/mc:${MC_RELEASE}" > /dev/null; fi
 
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

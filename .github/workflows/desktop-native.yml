@@ -304,23 +304,27 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Prepare package directory
-        run: sudo mkdir -p /mnt/libwebrtc-package && sudo chown -R "$USER" /mnt/libwebrtc-package
-
-      - name: Restore libwebrtc package
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /mnt/libwebrtc-package
-          key: ${{ needs.libwebrtc-linux.outputs.key }}
-          fail-on-cache-miss: true
-
-      # Xvfb and lavapipe for the app's smoke test, gdb for the voice test's
-      # backtrace. apt-install.sh leaves a slow Ubuntu mirror for another one.
-      - name: Build tools
+      # Xvfb and lavapipe for the app's smoke test. With the core's tests also
+      # GStreamer and the test desktop (PipeWire, pipewire-pulse,
+      # xdg-desktop-portal), and gdb for the voice test's backtrace. x264enc
+      # and avdec_h264 (av1enc and av1dec for AV1) stand in for
+      # VA-API/NVENC/NVDEC, which runners lack, to test the GStreamer encoder
+      # and decoder paths themselves. The core loads GStreamer and PipeWire
+      # at run time, so nothing builds against them. apt-install.sh leaves a
+      # slow Ubuntu mirror for another one.
+      - name: Build and test tools
         timeout-minutes: 15
+        env:
+          CORE_TESTS: ${{ inputs.core_tests }}
         run: |
-          .github/workflows/scripts/apt-install.sh ninja-build python3-venv \
-            xvfb xauth mesa-vulkan-drivers gdb
+          set -euo pipefail
+          packages=(ninja-build python3-venv xvfb xauth mesa-vulkan-drivers)
+          if [ "$CORE_TESTS" = true ]; then
+            packages+=(gdb pipewire wireplumber pipewire-pulse pulseaudio-utils xdg-desktop-portal
+              libpipewire-0.3-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-bad
+              gstreamer1.0-plugins-ugly gstreamer1.0-libav python3-gi)
+          fi
+          .github/workflows/scripts/apt-install.sh "${packages[@]}"
 
       - name: Rust toolchain
         run: .github/workflows/scripts/rust-toolchain.sh rustfmt clippy
@@ -335,6 +339,92 @@ jobs:
           workspaces: desktop
           save-if: ${{ github.event_name == 'push' }}
 
+      # As on Windows (GEL-560): checks reuse the core of an earlier run while
+      # what its build reads is unchanged: libwebrtc (with the compiler and
+      # sysroot the build takes from it), the sources and build scripts, the
+      # crates that run CMake, and the runner's CMake and Ninja (GEL-586).
+      # A release and its candidate build it.
+      - name: Native core cache key
+        id: core-key
+        if: inputs.release_tag == '' && !inputs.candidate
+        env:
+          LIBWEBRTC: ${{ needs.libwebrtc-linux.outputs.key }}
+          SOURCES: ${{ hashFiles('desktop/core/build.rs', 'desktop/native/CMakeLists.txt', 'desktop/native/libwebrtc.env', 'desktop/native/gelabber_media.map', 'desktop/native/include/**', 'desktop/native/src/**', 'desktop/native/cmake/**', 'desktop/native/patches/libmediasoupclient/**') }}
+        run: |
+          set -euo pipefail
+          inputs="$RUNNER_TEMP/core-inputs"
+          {
+            echo "libwebrtc: $LIBWEBRTC"
+            echo "sources: $SOURCES"
+            grep -A1 -E '^name = "(cmake|cc)"$' desktop/Cargo.lock
+            cmake --version | head -n 1
+            ninja --version
+          } | tee "$inputs"
+          echo "key=media-core-linux-x64-$(sha256sum < "$inputs" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          echo "dir=$HOME/gelabber-media-core" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the native core
+        id: core-cache
+        if: steps.core-key.outcome == 'success'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.core-key.outputs.dir }}
+          key: ${{ steps.core-key.outputs.key }}
+
+      # Only a core built here reads libwebrtc.
+      - name: Prepare package directory
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        run: sudo mkdir -p /mnt/libwebrtc-package && sudo chown -R "$USER" /mnt/libwebrtc-package
+
+      - name: Restore libwebrtc package
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /mnt/libwebrtc-package
+          key: ${{ needs.libwebrtc-linux.outputs.key }}
+          fail-on-cache-miss: true
+
+      # The C++ core alone first, as on Windows. With a cache key the steps
+      # after this one take the core from the cache's directory, restored or
+      # filled here: build.rs through GELABBER_MEDIA_LIB_DIR, the tests through
+      # LD_LIBRARY_PATH, as cargo puts only a core in the target directory on it.
+      - name: Native core (libgelabber_media.so)
+        id: core
+        env:
+          CORE_DIR: ${{ steps.core-key.outputs.dir }}
+          CORE_RESTORED: ${{ steps.core-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [ "$CORE_RESTORED" != true ]; then
+            # The core's OUT_DIR, from cargo's report on its build script.
+            out="$(cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core \
+              --message-format=json-render-diagnostics |
+              jq -r 'select(.reason == "build-script-executed" and (.package_id | contains("gelabber-media-core"))) | .out_dir')"
+            if [ "$(printf '%s\n' "$out" | grep -c .)" -ne 1 ]; then
+              echo "cargo reported $(printf '%s\n' "$out" | grep -c .) runs of the core's build script, not 1"; exit 1
+            fi
+            lib="$out/build/libgelabber_media.so"
+            if [ -n "$CORE_DIR" ]; then
+              mkdir -p "$CORE_DIR"
+              cp "$lib" "$CORE_DIR/"
+            fi
+          fi
+          if [ -n "$CORE_DIR" ]; then
+            lib="$CORE_DIR/libgelabber_media.so"
+            echo "GELABBER_MEDIA_LIB_DIR=$CORE_DIR" >> "$GITHUB_ENV"
+            echo "LD_LIBRARY_PATH=$CORE_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          fi
+          ls -l "$lib"
+          echo "lib=$lib" >> "$GITHUB_OUTPUT"
+
+      # Pull requests only read, as with the Rust cache.
+      - name: Save the native core
+        if: github.event_name == 'push' && steps.core-cache.outcome == 'success' && steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.core-key.outputs.dir }}
+          key: ${{ steps.core-key.outputs.key }}
+
       # A release is built from a commit CI has tested on main, so its build
       # runs the code checks no more: a flaky one would hold the release back.
       # One loopback call stays, the only check that runs the release's core.
@@ -346,18 +436,6 @@ jobs:
         if: inputs.release_tag == ''
         run: cargo clippy --locked --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
 
-      # GStreamer and the test desktop (PipeWire, pipewire-pulse,
-      # xdg-desktop-portal). x264enc and avdec_h264 (av1enc and av1dec for
-      # AV1) stand in for VA-API/NVENC/NVDEC, which runners lack, to test the
-      # GStreamer encoder and decoder paths themselves.
-      - name: Test packages
-        timeout-minutes: 15
-        run: |
-          .github/workflows/scripts/apt-install.sh pipewire wireplumber pipewire-pulse \
-            pulseaudio-utils xdg-desktop-portal \
-            libpipewire-0.3-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-bad \
-            gstreamer1.0-plugins-ugly gstreamer1.0-libav python3-gi
-
       - name: Install cargo-nextest
         if: inputs.release_tag == ''
         run: .github/workflows/scripts/install-nextest.sh
@@ -365,21 +443,24 @@ jobs:
       # Every test of the workspace. This core is built with H264, so the
       # loopback call must use it. Profile ci retries a failed test once and
       # writes JUnit (desktop/.config/nextest.toml); nextest skips doctests.
-      # The media tests run one at a time, the others side by side (GEL-393).
-      # Without core_tests, ci-media runs the call crate's tests alone (GEL-559).
+      # The media tests run one at a time, the others side by side (GEL-393):
+      # the core's, and those of the call crate that start its engine
+      # (`media::`); its other tests run side by side (GEL-586). Without
+      # core_tests, ci-media runs the call crate's engine tests alone (GEL-559).
       - name: Loopback call against mediasoup 0.33
         if: inputs.release_tag == ''
         env:
           GELABBER_EXPECT_H264: "1"
-          MEDIA_TESTS: package(gelabber-media-core) | package(gelabber-call)
+          CALL_ENGINE_TESTS: package(gelabber-call) & test(/^media::/)
           CORE_TESTS: ${{ inputs.core_tests }}
         run: |
           set -uo pipefail
           status=0
-          media="$MEDIA_TESTS"
-          if [ "$CORE_TESTS" != true ]; then media='package(gelabber-call)'; fi
+          media="package(gelabber-media-core) | ($CALL_ENGINE_TESTS)"
+          others="not ($media)"
+          if [ "$CORE_TESTS" != true ]; then media="$CALL_ENGINE_TESTS"; fi
           cargo nextest run --profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$media" || status=1
-          cargo nextest run --profile ci --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "not ($MEDIA_TESTS)" || status=1
+          cargo nextest run --profile ci --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$others" || status=1
           cargo test --locked --manifest-path desktop/Cargo.toml --doc || status=1
           exit "$status"
 
@@ -497,19 +578,28 @@ jobs:
           GELABBER_EXPECT_H264: "1"
         run: cargo test --locked --manifest-path desktop/Cargo.toml --test mediasoup_loopback -- --nocapture --test-threads=1
 
-      - name: Native app smoke test
-        timeout-minutes: 10
-        run: |
-          cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber
-          desktop/packaging/native/smoke.sh desktop/target/debug/gelabber 10
-
       # The script also checks both files (C++ runtime, exports, rpath).
       - name: Package the native app
         if: inputs.package
+        env:
+          CORE_LIB: ${{ steps.core.outputs.lib }}
+        run: desktop/packaging/native/tarball.sh "$CORE_LIB"
+
+      # A packaging run starts the release build it packed; the others build
+      # the app in debug, as their tests did (GEL-586: not both).
+      - name: Native app smoke test
+        timeout-minutes: 10
+        env:
+          PACKAGED: ${{ inputs.package }}
         run: |
           set -euo pipefail
-          lib="$(realpath "$(find desktop/target -name libgelabber_media.so -path '*/out/build/*' | head -n1)")"
-          desktop/packaging/native/tarball.sh "$lib"
+          if [ "$PACKAGED" = true ]; then
+            binary=desktop/target/release/gelabber
+          else
+            cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber
+            binary=desktop/target/debug/gelabber
+          fi
+          desktop/packaging/native/smoke.sh "$binary" 10
 
       - name: Upload the native app
         if: inputs.package
@@ -520,11 +610,9 @@ jobs:
           retention-days: 14
 
       - name: Check and measure the core library
-        run: |
-          set -euo pipefail
-          # Absolute: cargo runs rustc from the workspace, not from here.
-          lib="$(realpath "$(find desktop/target -name libgelabber_media.so -path '*/out/build/*' | head -n1)")"
-          desktop/packaging/native/check-core.sh --summary "$GITHUB_STEP_SUMMARY" "$lib"
+        env:
+          CORE_LIB: ${{ steps.core.outputs.lib }}
+        run: desktop/packaging/native/check-core.sh --summary "$GITHUB_STEP_SUMMARY" "$CORE_LIB"
 
   # The app's THIRD-PARTY-NOTICES.txt must match desktop/Cargo.lock and the
   # build configuration (desktop/packaging/third-party-notices.py writes
@@ -540,17 +628,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # The native installer is built after merge only; its script compiles
+      # here. apt installs NSIS while the steps up to the tests run (GEL-581).
+      - name: Start installing NSIS for the installer test
+        run: |
+          ( status=0
+            .github/workflows/scripts/apt-install.sh nsis || status=$?
+            echo "$status" > "$RUNNER_TEMP/nsis.part" && mv "$RUNNER_TEMP/nsis.part" "$RUNNER_TEMP/nsis.status"
+          ) > "$RUNNER_TEMP/nsis.log" 2>&1 < /dev/null &
+
       - name: Rust toolchain
         run: .github/workflows/scripts/rust-toolchain.sh
 
       - name: Notices are current
         run: python3 desktop/packaging/third-party-notices.py --check
-
-      # The native installer is built after merge only; its script compiles here.
-      - name: NSIS for the installer test
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: .github/workflows/scripts/apt-install.sh nsis
 
       # test_release_wiring.py reads the workflows with the deployment tests' pinned PyYAML.
       - name: PyYAML for the tests
@@ -559,6 +650,19 @@ jobs:
           python3 -m pip install --quiet --require-hashes --only-binary=:all: \
             --target "$RUNNER_TEMP/python" -r deploy/compose/tests/requirements.txt
 
+      # shellcheck and PSScriptAnalyzer at the versions lint.sh pins (SHA-256), not the runner image's.
+      - name: Lint the packaging scripts
+        if: ${{ !cancelled() }}
+        run: desktop/packaging/lint.sh --install "$RUNNER_TEMP/lint-tools"
+
+      - name: NSIS for the installer test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          until [ -e "$RUNNER_TEMP/nsis.status" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/nsis.log"
+          exit "$(cat "$RUNNER_TEMP/nsis.status")"
+
       # After the check, which fetched the lock file's crates: one test runs the
       # script again offline and, in CI, fails where it cannot.
       - name: Tests of the packaging scripts
@@ -566,11 +670,6 @@ jobs:
         env:
           PYTHONPATH: ${{ runner.temp }}/python
         run: python3 -m unittest discover -s desktop/packaging/tests -v
-
-      # shellcheck and PSScriptAnalyzer at the versions lint.sh pins (SHA-256), not the runner image's.
-      - name: Lint the packaging scripts
-        if: ${{ !cancelled() }}
-        run: desktop/packaging/lint.sh --install "$RUNNER_TEMP/lint-tools"
 
   # Windows in the release profile (the DLL that ships): core, app and checks;
   # after merge also the installer, installed, updated and removed.
@@ -606,27 +705,6 @@ jobs:
           echo "DESKTOP_VERSION=$version" | tee -a "$GITHUB_ENV"
           tr -d '\r' < desktop/native/windows-build.env | grep -Ev '^(#|$)' | tee -a "$GITHUB_ENV"
 
-      - name: Restore libwebrtc package
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: C:\libwebrtc-package
-          key: ${{ needs.libwebrtc-windows.outputs.key }}
-          fail-on-cache-miss: true
-
-      # For the mediasoup worker's build (Meson).
-      - name: Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      # mediasoup-sys's PYTHONPATH loses its drive letter (cargo registry on C:,
-      # target on D:), so invoke is installed here.
-      - name: Python packages for the mediasoup worker
-        run: |
-          $requirements = Join-Path $env:RUNNER_TEMP invoke-requirements.txt
-          'invoke==3.0.3 --hash=sha256:f11327165e5cbb89b2ad1d88d3292b5113332c43b8553b494da435d6ec6f5053' | Set-Content $requirements
-          python -m pip install --require-hashes --only-binary=:all: -r $requirements
-
       - name: Rust toolchain
         id: toolchain
         shell: bash
@@ -654,6 +732,7 @@ jobs:
       # Pull requests only read. app-tests-windows reads it under the same key,
       # the one `key: "1"` and this job's id made before (GEL-558).
       - name: Rust cache
+        id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop -> ../../../t
@@ -661,9 +740,28 @@ jobs:
           env-vars: MESON_ARGS
           save-if: ${{ github.event_name == 'push' }}
 
-      # Release runs use desktop/packaging/updater.pub; every other run makes
-      # its own key, so its installer is signed and checked the same way.
+      # For the mediasoup worker's build (Meson): the core's tests, and any
+      # build without the cache's worker (Clippy builds it too).
+      - name: Python
+        if: inputs.core_tests || steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # mediasoup-sys's PYTHONPATH loses its drive letter (cargo registry on C:,
+      # target on D:), so invoke is installed here.
+      - name: Python packages for the mediasoup worker
+        if: inputs.core_tests || steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          $requirements = Join-Path $env:RUNNER_TEMP invoke-requirements.txt
+          'invoke==3.0.3 --hash=sha256:f11327165e5cbb89b2ad1d88d3292b5113332c43b8553b494da435d6ec6f5053' | Set-Content $requirements
+          python -m pip install --require-hashes --only-binary=:all: -r $requirements
+
+      # Release runs use desktop/packaging/updater.pub; every other packaging
+      # run makes its own key, so its installer is signed and checked the
+      # same way. Nothing else reads it.
       - name: Updater key
+        if: inputs.package
         run: ./desktop/packaging/native/windows/updater-key.ps1
 
       # Checks reuse the core of an earlier run while what its build reads is
@@ -705,6 +803,15 @@ jobs:
         with:
           path: ${{ steps.core-key.outputs.dir }}
           key: ${{ steps.core-key.outputs.key }}
+
+      # Only a core built here reads libwebrtc (GEL-586).
+      - name: Restore libwebrtc package
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\libwebrtc-package
+          key: ${{ needs.libwebrtc-windows.outputs.key }}
+          fail-on-cache-miss: true
 
       # The C++ core alone first: its compile and link errors come up before
       # the long Rust builds. With a cache key the steps after this one take
@@ -903,9 +1010,10 @@ jobs:
       # app-tests-windows only reads this job's cache, so the pushes that
       # write it build what those tests need: their dev-dependencies and the
       # dependencies without `media` are compiled by nothing else here, and a
-      # new lock file would leave them out of the cache (GEL-558).
+      # new lock file would leave them out of the cache (GEL-558). An exact
+      # hit is not written again, so then it would build for nothing (GEL-586).
       - name: Platform tests of the app (build, for the cache)
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true' && steps.toolchain.outcome == 'success' }}
         timeout-minutes: 30
         run: cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-run
 
@@ -964,6 +1072,7 @@ jobs:
 
       # core-windows' cache, read only: same inputs, same hashed environment.
       - name: Rust cache
+        id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop -> ../../../t
@@ -977,11 +1086,16 @@ jobs:
 
       # No GPU, no core. Without `media`, the call crate's test of a call
       # without the core compiles here, and nowhere else. Profile ci ends a
-      # hung test and retries a failed one (GEL-497).
+      # hung test and retries a failed one (GEL-497). The workspace's crates
+      # unoptimised: gelabber-ui alone took 194 s to compile in release for
+      # 15 s of tests. The dependencies keep the release profile of
+      # core-windows' cache (GEL-586).
       - name: Platform tests of the app
         timeout-minutes: 30
         run: |
-          cargo nextest run --profile ci --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-fail-fast --test-threads 1 platform:: tests::without_the_core_a_call_says_why
+          $unoptimised = 'gelabber-ui', 'gelabber-call', 'gelabber-client', 'gelabber-i18n', 'gelabber-testing' |
+            ForEach-Object { '--config', "profile.release.package.$_.opt-level=0" }
+          cargo nextest run --profile ci --release @unoptimised --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-fail-fast --test-threads 1 platform:: tests::without_the_core_a_call_says_why
 
       - name: Flaky tests
         if: ${{ !cancelled() }}

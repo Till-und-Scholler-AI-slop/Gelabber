@@ -3,10 +3,12 @@
 name: Cache cleanup
 
 on:
-  # Pushes save caches; the cleanup follows them.
+  # Pushes save caches; the cleanup follows them. The branches of ci.yml's
+  # pushes: a pull request's run would only start a skipped one (GEL-578).
   workflow_run:
     workflows: [CI]
     types: [completed]
+    branches: [main, "v[0-9]*"]
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:

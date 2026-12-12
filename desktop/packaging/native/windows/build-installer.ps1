@@ -25,8 +25,9 @@ $uninstaller = Join-Path $stage 'uninstall.exe'
 $finalize = @()
 if ($ExportUninstaller) {
   # The same build: makensis makes the uninstaller the installer will hold.
+  # Without the app in it (EXPORT_UNINSTALLER), as nothing else of it is kept.
   $setup = Join-Path $env:RUNNER_TEMP 'uninstaller-export.exe'
-  $finalize = @("/DUNINSTFINALIZE=copy /b /y `"%1`" `"$uninstaller`"")
+  $finalize = @("/DUNINSTFINALIZE=copy /b /y `"%1`" `"$uninstaller`"", '/DEXPORT_UNINSTALLER')
 } elseif ($env:GELABBER_AUTHENTICODE -and -not (Test-Path $uninstaller)) {
   # Without it makensis would pack the uninstaller it makes, unsigned.
   throw "a build that signs needs the signed $uninstaller (stage-installer.ps1, authenticode.ps1 sign)"

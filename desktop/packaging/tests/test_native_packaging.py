@@ -150,6 +150,20 @@ class Installer(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(exported.read_bytes()[:2], b'MZ')
 
+    def test_the_uninstaller_handed_out_without_the_app_is_the_one_the_setup_holds(self):
+        # stage-installer.ps1 exports it with EXPORT_UNINSTALLER, which packs
+        # no app (GEL-586); build-installer.ps1 then puts the signed copy of
+        # that file in place of the one the full build makes.
+        with tempfile.TemporaryDirectory() as tmp:
+            full, exported = Path(tmp) / 'full.exe', Path(tmp) / 'exported.exe'
+            result, stage = self.compile(f'-DUNINSTFINALIZE=cp "%1" "{full.as_posix()}"')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with_app = (stage / self.SETUP).stat().st_size
+            result, stage = self.compile(f'-DUNINSTFINALIZE=cp "%1" "{exported.as_posix()}"', '-DEXPORT_UNINSTALLER')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(exported.read_bytes(), full.read_bytes())
+            self.assertLess((stage / self.SETUP).stat().st_size, with_app)
+
     def test_it_takes_the_signed_uninstaller_back(self):
         # That the setup installs this file unchanged is install-test.ps1's.
         with tempfile.TemporaryDirectory() as tmp:

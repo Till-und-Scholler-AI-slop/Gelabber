@@ -21,27 +21,11 @@ def run(before, after):
     """The script's annotations as (kind, path, line, text), and the job
     summary, for a change from the files `before` to `after`."""
     with tempfile.TemporaryDirectory() as tmp:
-        def git(*args):
-            subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
-                           cwd=tmp, env=ENV, check=True, capture_output=True)
-
-        def write(files):
-            for path, text in files.items():
-                target = Path(tmp) / path
-                if text is None:
-                    target.unlink()
-                elif isinstance(text, bytes):
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(text)
-                else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(textwrap.dedent(text))
-            git('add', '-A')
-            git('commit', '-q', '--allow-empty', '-m', 'x')
-
-        git('init', '-q')
-        write(before)
-        write(after)
+        subprocess.run(['git', 'init', '-q', '-b', 'main'], cwd=tmp, env=ENV, check=True, capture_output=True)
+        # Both commits from one git fast-import, where add and commit took four calls (GEL-581).
+        stream = commit(before) + commit(after)
+        subprocess.run(['git', 'fast-import', '--quiet'], cwd=tmp, env=ENV, input=stream, check=True,
+                       capture_output=True)
         summary = Path(tmp) / 'summary.md'
         result = subprocess.run([sys.executable, str(SCRIPT), 'HEAD^1', 'HEAD'], cwd=tmp,
                                 env={**ENV, 'GITHUB_STEP_SUMMARY': str(summary)},
@@ -51,6 +35,19 @@ def run(before, after):
         run.stdout = result.stdout
         return [(unescape(kind), unescape(path), int(line), unescape(text))
                 for path, line, kind, text in found], summary.read_text()
+
+
+def commit(files):
+    """A fast-import commit on main that writes `files` (path: text, bytes as
+    they are, None deletes) on top of main's last commit."""
+    lines = [b'commit refs/heads/main', b'committer t <t@t> 1700000000 +0000', b'data 1', b'x']
+    for path, text in files.items():
+        if text is None:
+            lines.append(b'D ' + path.encode())
+        else:
+            data = text if isinstance(text, bytes) else textwrap.dedent(text).encode()
+            lines += [b'M 100644 inline ' + path.encode(), b'data %d' % len(data), data]
+    return b'\n'.join(lines) + b'\n'
 
 
 def unescape(value):

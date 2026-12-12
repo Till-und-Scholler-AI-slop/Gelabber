@@ -31,6 +31,8 @@ concurrency:
 jobs:
   mutate:
     name: Mutate the changed web lines
+    # Not Dependabot's pull requests to main: they are never merged (GEL-578).
+    if: github.event.pull_request.user.login != 'dependabot[bot]' || github.base_ref != 'main'
     runs-on: ubuntu-26.04
     # The plan caps the changed lines (mutation_web.py MAX_LINES).
     timeout-minutes: 60

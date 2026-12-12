@@ -1,16 +1,17 @@
 """Which Actions caches are superseded, and their deletion (cache-cleanup.yml).
 
-The repository's caches share a 10 GB quota. rust-cache, the npm cache (the
-web job's, setup-node's in e2e-extended.yml), the libwebrtc jobs and the
-Windows core (desktop-native.yml) save a new entry whenever their key changes
-and never delete the old one; GitHub then evicts by least recent use,
-whatever that hits.
+The repository's caches share a 10 GB quota. rust-cache, the web job's npm
+cache, the libwebrtc jobs and the Windows core (desktop-native.yml) save a
+new entry whenever their key changes and never delete the old one; GitHub
+then evicts by least recent use, whatever that hits.
 This script keeps, on `main` and each version branch in use, the newest entry
 of each kind, and deletes the older generations and every entry of pull
 requests. The development line (the newest `v*` branch) is always in use; an
 older version branch is while one of its caches was saved or read within
-IN_USE, so a patch release on it keeps its caches (GEL-478). If the kept
-caches exceed BUDGET, the older branches' least recently used go first.
+IN_USE, so a patch release on it keeps its caches (GEL-478). Any other
+branch (a run by hand) keeps a cache while it was used within IN_USE
+(GEL-578). If the kept caches exceed BUDGET, those of the other branches and
+older version branches go first, least recently used first.
 
 A kind is a key without its hash parts: the generations of one cache differ
 only in those. Keys of other families are left alone: nothing here tells
@@ -60,6 +61,8 @@ def superseded(caches, development, now):
     doomed = []
     newest = {}
     last_use = {}
+    # The kept caches that give way first over BUDGET.
+    older = []
     for cache in caches:
         ref, family = cache['ref'], kind(cache['key'])
         if family is None:
@@ -69,8 +72,13 @@ def superseded(caches, development, now):
         elif ref in always or VERSION_BRANCH.match(ref):
             newest.setdefault((ref, family), []).append(cache)
             last_use[ref] = max(last_use.get(ref, used(cache)), used(cache))
+        elif ref.startswith('refs/heads/'):
+            if now - used(cache) > IN_USE:
+                doomed.append((cache, f'{ref} is no version branch, and the cache is unused '
+                                      f'since {used(cache):%Y-%m-%d}'))
+            else:
+                older.append(cache)
     idle = {ref for ref, last in last_use.items() if ref not in always and now - last > IN_USE}
-    older = []
     for (ref, family), generations in newest.items():
         if ref in idle:
             doomed.extend((cache, f'{ref} is older than the development line and unused '
@@ -86,7 +94,7 @@ def superseded(caches, development, now):
     for cache in sorted(older, key=used):
         if total <= BUDGET:
             break
-        doomed.append((cache, f'{cache["ref"]} is older than the development line, and the '
+        doomed.append((cache, f'{cache["ref"]} is neither main nor the development line, and the '
                               f'kept caches exceed {BUDGET / 1e9:.0f} GB'))
         total -= cache['size_in_bytes']
     return [(cache['id'], cache['key'], cache['ref'], cache['size_in_bytes'], reason)
