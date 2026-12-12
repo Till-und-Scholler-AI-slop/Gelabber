@@ -635,10 +635,10 @@ async fn shutdown_closes_sockets_with_service_restart_and_cleans_up(pool: PgPool
     assert!(err.to_string().contains("503"), "{err}");
 }
 
-/// One account holds a bounded number of sockets on a process. A client that
-/// announces `limit` gets the socket beyond it closed at once with 4429
-/// `too_many_connections` before any frame (GEL-541); an older one gets HTTP
-/// 429. Neither holds a place, and a closed socket frees its place.
+/// One account holds a bounded number of sockets on a process. The socket
+/// beyond it is closed at once with 4429 `too_many_connections` before any
+/// frame (GEL-541), whether or not the client announces `limit`. It holds no
+/// place, and a closed socket frees its place.
 #[sqlx::test]
 async fn sockets_per_account_are_capped(pool: PgPool) {
     let (owner, member) = two_users(pool.clone()).await;
@@ -648,27 +648,20 @@ async fn sockets_per_account_are_capped(pool: PgPool) {
     for _ in 0..gelabber_api::gateway::MAX_SOCKETS_PER_ACCOUNT {
         open.push(connect(addr, &cookie, None).await);
     }
-    let mut over = ws::connect_to(addr, "/ws?caps=vc,limit", Some(&cookie), None).await;
-    let first = tokio::time::timeout(ws::WAIT, over.next())
-        .await
-        .expect("a message within the wait");
-    let Some(Ok(Message::Close(Some(close)))) = first else {
-        panic!("expected a close frame first, got {first:?}");
-    };
-    assert_eq!(u16::from(close.code), 4429);
-    assert_eq!(close.reason.as_str(), "too_many_connections");
-    tokio::time::timeout(ws::WAIT, async { while over.next().await.is_some() {} })
-        .await
-        .expect("the refused socket ends");
-
-    let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
-    request
-        .headers_mut()
-        .insert(COOKIE, format!("{SESSION}={cookie}").parse().unwrap());
-    let err = tokio_tungstenite::connect_async(request)
-        .await
-        .expect_err("one socket over the cap without `limit`");
-    assert!(err.to_string().contains("429"), "{err}");
+    for path in ["/ws?caps=limit", "/ws"] {
+        let mut over = ws::connect_to(addr, path, Some(&cookie), None).await;
+        let first = tokio::time::timeout(ws::WAIT, over.next())
+            .await
+            .expect("a message within the wait");
+        let Some(Ok(Message::Close(Some(close)))) = first else {
+            panic!("{path}: expected a close frame first, got {first:?}");
+        };
+        assert_eq!(u16::from(close.code), 4429, "{path}");
+        assert_eq!(close.reason.as_str(), "too_many_connections", "{path}");
+        tokio::time::timeout(ws::WAIT, async { while over.next().await.is_some() {} })
+            .await
+            .expect("the refused socket ends");
+    }
     // Another account is not affected.
     let _other = connect(addr, &session_cookie(&member), None).await;
 

@@ -821,9 +821,7 @@ fn a_refused_provider_sign_in_says_why() {
     let _config = TempConfig::new("auth-oidc-refused");
     let api = FakeApi::start(false, |method, at, body| match (method, at) {
         ("POST", "/auth/oidc/google/start") => Some(back_to_the_app(body, &"d".repeat(64))),
-        ("POST", "/auth/oidc/desktop/exchange") => {
-            Some(Reply::error(409, "oidc_account_unverified"))
-        }
+        ("POST", "/auth/oidc/desktop/exchange") => Some(Reply::error(409, "oidc_email_unverified")),
         _ => google(method, at),
     });
     let mut harness = launcher(&api, "/login");
@@ -832,14 +830,7 @@ fn a_refused_provider_sign_in_says_why() {
     click(&mut harness, "Über Google anmelden");
     wait_for_text(
         &mut harness,
-        "Zu dieser E-Mail-Adresse gibt es schon ein Konto, dessen Adresse nie bestätigt wurde.",
-    );
-    // With account mail, the way to confirm it (GEL-40); a server before
-    // v0.17 names no address, so the page stays and the field stays empty
-    // (remove in v0.18).
-    wait_for_text(
-        &mut harness,
-        "Wir schicken dir einen Bestätigungslink an die Adresse oben.",
+        "Dein Konto beim Anbieter hat keine bestätigte E-Mail-Adresse, damit kann Gelabber dich nicht anmelden.",
     );
     // The button is back for another try.
     harness.get_by_label("Über Google anmelden");
@@ -1725,18 +1716,6 @@ fn a_reset_that_removed_a_provider_sign_in_says_so() {
     );
 }
 
-/// The registration's card while the address waits for its confirmation:
-/// each `POST /auth/login` body it sends, and whether the address is
-/// confirmed by now.
-fn inbox_api(
-    confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> (
-    FakeApi,
-    std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
-) {
-    inbox_api_of("0.17.0", confirmed)
-}
-
 /// The session answer of a server of `version`, nobody signed in.
 fn signed_out_session(version: &str) -> Reply {
     Reply::json(serde_json::json!({
@@ -1744,9 +1723,10 @@ fn signed_out_session(version: &str) -> Reply {
     }))
 }
 
-/// [`inbox_api`] of a server that names `version`.
-fn inbox_api_of(
-    version: &'static str,
+/// The registration's card while the address waits for its confirmation:
+/// each `POST /auth/login` body it sends, and whether the address is
+/// confirmed by now.
+fn inbox_api(
     confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> (
     FakeApi,
@@ -1771,7 +1751,7 @@ fn inbox_api_of(
         ("GET", "/auth/session") if confirmed.load(Ordering::SeqCst) => Some(Reply::json(
             serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
         )),
-        ("GET", "/auth/session") => Some(signed_out_session(version)),
+        ("GET", "/auth/session") => Some(signed_out_session("0.17.0")),
         ("GET", "/me") if confirmed.load(Ordering::SeqCst) => {
             Some(Reply::json(crate::app::testkit::lena()))
         }
@@ -1846,39 +1826,6 @@ fn the_inbox_card_signs_in_once_the_window_is_back() {
     });
     assert_eq!(logins.lock().len(), 2);
     assert_eq!(logins.lock()[1]["resend_confirmation"], false);
-    assert_eq!(href(&mut harness), "/");
-}
-
-/// A v0.16 server ignores `resend_confirmation` and would mail a new link,
-/// voiding the last one, on every check: there the card neither checks on
-/// focus nor offers "Ich habe bestätigt", and the resend still signs in
-/// (remove in v0.18).
-#[test]
-fn the_inbox_card_of_a_v0_16_server_only_resends() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let _config = TempConfig::new("auth-inbox-old-server");
-    let confirmed = std::sync::Arc::new(AtomicBool::new(false));
-    let (api, logins) = inbox_api_of("0.16.0", confirmed.clone());
-    let mut harness = launcher(&api, "/register");
-    fill_account(&mut harness);
-    click_role(&mut harness, Role::Button, "Registrieren");
-    wait_for_label(&mut harness, "Andere Adresse verwenden");
-    assert!(harness.query_by_label("Ich habe bestätigt").is_none());
-
-    harness.input_mut().time = Some(100_000.0);
-    window_focus(&mut harness, false);
-    window_focus(&mut harness, true);
-    crate::app::testkit::wait_until_idle(&mut harness);
-    assert!(logins.lock().is_empty(), "no check on focus");
-
-    confirmed.store(true, Ordering::SeqCst);
-    wait_for_label(&mut harness, "Link erneut senden");
-    click_role(&mut harness, Role::Button, "Link erneut senden");
-    wait_for(&mut harness, "signed in", |h| {
-        h.query_by_label("Andere Adresse verwenden").is_none()
-    });
-    assert_eq!(logins.lock().len(), 1);
-    assert_eq!(logins.lock()[0]["resend_confirmation"], true);
     assert_eq!(href(&mut harness), "/");
 }
 

@@ -251,13 +251,6 @@ describe("where a signed-in visitor of the login page goes", () => {
         oidc_error: "failed",
       }),
     ).toBe("/settings/security?delete=1&oidc_error=failed");
-    // A flow a tab of the previous version started names the old area.
-    expect(
-      signedInTarget({
-        redirect: "/settings/konto?delete=1",
-        oidc_error: "failed",
-      }),
-    ).toBe("/settings/security?delete=1&oidc_error=failed");
     expect(signedInTarget({ redirect: "/d", oidc_error: "failed" })).toBe("/d");
   });
 });
