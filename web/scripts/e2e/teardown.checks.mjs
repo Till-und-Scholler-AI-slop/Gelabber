@@ -121,7 +121,7 @@ async function runnerProbe({
   const calls = [],
     records = [],
     messages = [];
-  let routedMedia;
+  let routedMedia, viteCache;
   const action = async (name) => {
     calls.push(name);
     if (fail.includes(name)) throw new Error(secret);
@@ -163,6 +163,7 @@ async function runnerProbe({
       vite: {
         createServer: async (options) => {
           routedMedia = options.server.proxy["/media"].target;
+          viteCache = options.cacheDir;
           return {
             listen: async () => {
               if (startup) throw new Error(secret);
@@ -210,8 +211,6 @@ async function runnerProbe({
             ? "changed-private-fixture"
             : "private-fixture";
         },
-        mkdtemp: async () => "/tmp/fixture-cache",
-        rm: () => action("cache.remove"),
         mkdir: async () => {},
         writeFile: async (path, body) => {
           records.push({ path, body: JSON.parse(body) });
@@ -227,15 +226,23 @@ async function runnerProbe({
     records,
     messages,
     routedMedia,
+    viteCache,
     exitCode: fakeProcess.exitCode,
   };
 }
 
-test("exact runner attempts API/cache cleanup after web.close rejects and records only redacted FAIL", async () => {
+test("the runner keeps Vite's optimized dependencies in the web client for the next profile", async () => {
+  // Each profile is a process of its own; an empty cache had every one
+  // optimize node_modules again (GEL-584). Nothing removes it.
+  const result = await runnerProbe();
+  assert.equal(result.viteCache, "/tmp/fixture-web/node_modules/.vite-e2e");
+  assert.equal(result.exitCode, 0);
+});
+
+test("exact runner attempts API cleanup after web.close rejects and records only redacted FAIL", async () => {
   const result = await runnerProbe({ fail: ["web.close"] });
   assert.ok(
     result.calls.includes("runtime.close") &&
-      result.calls.includes("cache.remove") &&
       result.calls.includes("runtime.clear"),
   );
   assert.equal(result.exitCode, 1);
@@ -298,7 +305,7 @@ test("unexpected acquired SFU origin cannot reach Vite/run; all acquired resourc
 });
 test("exact runner attempts every restore/close even with multiple failures and failed artifact writes", async () => {
   const result = await runnerProbe({
-    fail: ["redis.restore", "web.close", "runtime.close", "cache.remove"],
+    fail: ["redis.restore", "web.close", "runtime.close"],
     reportFailure: true,
   });
   for (const name of [
@@ -307,7 +314,6 @@ test("exact runner attempts every restore/close even with multiple failures and 
     "web.close",
     "runtime.close",
     "runtime.clear",
-    "cache.remove",
   ])
     assert.ok(result.calls.includes(name));
   assert.equal(result.exitCode, 1);
@@ -318,10 +324,7 @@ test("exact runner startup failure retains nonzero and still attempts every acqu
   const result = await runnerProbe({ startup: true, fail: ["web.close"] });
   assert.equal(result.exitCode, 1);
   assert.equal(result.records[0].body.status, "BLOCKED");
-  assert.ok(
-    result.calls.includes("runtime.close") &&
-      result.calls.includes("cache.remove"),
-  );
+  assert.ok(result.calls.includes("runtime.close"));
 });
 
 class FakeChild extends EventEmitter {
@@ -592,7 +595,7 @@ test("successful actions leave gate unchanged and preserve sequential teardown o
   assert.deepEqual(calls, [1, 2]);
 });
 
-test("media close and API resume failures cannot skip remaining owned runtime/cache cleanup", async () => {
+test("media close and API resume failures cannot skip remaining owned runtime cleanup", async () => {
   const result = await runnerProbe({
     media: true,
     fail: ["api.resume", "media.close"],
@@ -604,7 +607,6 @@ test("media close and API resume failures cannot skip remaining owned runtime/ca
     "media.close",
     "runtime.close",
     "runtime.clear",
-    "cache.remove",
   ])
     assert.ok(result.calls.includes(name));
   assert.deepEqual(result.records.at(-1).body.failedSteps, [
@@ -646,7 +648,6 @@ test("exact adapter runner records equal baseline hashes and makes changed basel
     assert.equal(result.exitCode, hashChange ? 1 : 0);
     assert.equal(result.records.at(-1).body.baselineUnchanged, !hashChange);
     assert.ok(result.calls.includes("runtime.close"));
-    assert.ok(result.calls.includes("cache.remove"));
     assert.ok(!JSON.stringify(result).includes(secret));
   }
   assert.equal(
@@ -669,7 +670,7 @@ test("a stray rejection during start-up fails by name and the runner still tears
       m.startsWith("FAIL stray-rejection during start-up"),
     ),
   );
-  for (const name of ["web.close", "runtime.close", "cache.remove"])
+  for (const name of ["web.close", "runtime.close"])
     assert.ok(result.calls.includes(name), name);
   assert.ok(!JSON.stringify(result).includes(secret));
   // Once the harness listens, its own row records a stray, not this one.

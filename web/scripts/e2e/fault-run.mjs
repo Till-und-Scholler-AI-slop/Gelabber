@@ -1,9 +1,8 @@
 // Own-process runner. Never changes shared services or uses their API database.
 /* global process, console */
 import { createServer } from "vite";
-import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -47,7 +46,7 @@ process.on("unhandledRejection", (error) => {
   });
   console.error(`FAIL stray-rejection during start-up (${reason})`);
 });
-let runtime, mediaRuntime, web, cache, adapterProof;
+let runtime, mediaRuntime, web, adapterProof;
 const digest = async (path) =>
   createHash("sha256")
     .update(await readFile(path))
@@ -115,11 +114,13 @@ try {
     runtime.media = mediaRuntime;
     process.env.GELABBER_E2E_MEDIA_SHA = mediaRuntime.manifest.sourceSha;
   }
-  cache = await mkdtemp(join(tmpdir(), "gelabber-e2e-vite-"));
   web = await createServer({
     root,
     configLoader: "runner",
-    cacheDir: cache,
+    // Kept between runs: each profile is a process of its own, and an empty
+    // cache had every one optimize node_modules again (GEL-584). Vite
+    // optimizes again when the lockfile or its config changes.
+    cacheDir: join(root, "node_modules/.vite-e2e"),
     server: {
       host: "127.0.0.1",
       port: 15186,
@@ -161,10 +162,6 @@ try {
     ["media-runtime-close", () => mediaRuntime?.close()],
     ["runtime-close", () => runtime?.close()],
     ["runtime-clear", () => useFaultRuntime(null)],
-    [
-      "cache-remove",
-      () => cache && rm(cache, { recursive: true, force: true }),
-    ],
   ]);
   if (adapterProof) {
     try {
