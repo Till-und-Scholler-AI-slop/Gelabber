@@ -542,17 +542,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # The native installer is built after merge only; its script compiles
+      # here. apt installs NSIS while the steps up to the tests run (GEL-581).
+      - name: Start installing NSIS for the installer test
+        run: |
+          ( status=0
+            .github/workflows/scripts/apt-install.sh nsis || status=$?
+            echo "$status" > "$RUNNER_TEMP/nsis.part" && mv "$RUNNER_TEMP/nsis.part" "$RUNNER_TEMP/nsis.status"
+          ) > "$RUNNER_TEMP/nsis.log" 2>&1 < /dev/null &
+
       - name: Rust toolchain
         run: .github/workflows/scripts/rust-toolchain.sh
 
       - name: Notices are current
         run: python3 desktop/packaging/third-party-notices.py --check
-
-      # The native installer is built after merge only; its script compiles here.
-      - name: NSIS for the installer test
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: .github/workflows/scripts/apt-install.sh nsis
 
       # test_release_wiring.py reads the workflows with the deployment tests' pinned PyYAML.
       - name: PyYAML for the tests
@@ -561,6 +564,19 @@ jobs:
           python3 -m pip install --quiet --require-hashes --only-binary=:all: \
             --target "$RUNNER_TEMP/python" -r deploy/compose/tests/requirements.txt
 
+      # shellcheck and PSScriptAnalyzer at the versions lint.sh pins (SHA-256), not the runner image's.
+      - name: Lint the packaging scripts
+        if: ${{ !cancelled() }}
+        run: desktop/packaging/lint.sh --install "$RUNNER_TEMP/lint-tools"
+
+      - name: NSIS for the installer test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          until [ -e "$RUNNER_TEMP/nsis.status" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/nsis.log"
+          exit "$(cat "$RUNNER_TEMP/nsis.status")"
+
       # After the check, which fetched the lock file's crates: one test runs the
       # script again offline and, in CI, fails where it cannot.
       - name: Tests of the packaging scripts
@@ -568,11 +584,6 @@ jobs:
         env:
           PYTHONPATH: ${{ runner.temp }}/python
         run: python3 -m unittest discover -s desktop/packaging/tests -v
-
-      # shellcheck and PSScriptAnalyzer at the versions lint.sh pins (SHA-256), not the runner image's.
-      - name: Lint the packaging scripts
-        if: ${{ !cancelled() }}
-        run: desktop/packaging/lint.sh --install "$RUNNER_TEMP/lint-tools"
 
   # Windows in the release profile (the DLL that ships): core, app and checks;
   # after merge also the installer, installed, updated and removed.

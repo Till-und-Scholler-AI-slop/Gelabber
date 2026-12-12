@@ -424,7 +424,9 @@ class Workflow(unittest.TestCase):
         folders = {suite.parent.relative_to(ROOT).as_posix() for suite in (ROOT / 'deploy').glob('**/tests/test_*.py')}
         for folder in sorted(folders):
             with self.subTest(folder=folder):
-                self.assertTrue([s for s in scripts if f'python3 -m unittest discover -s {folder} ' in s])
+                runner = re.compile(r'python3 (?:-m unittest discover|deploy/compose/tests/run_parallel\.py)'
+                                    rf' -s {re.escape(folder)} ')
+                self.assertTrue([s for s in scripts if runner.search(s)])
 
     def test_a_push_to_main_that_reuses_no_run_checks_every_area(self):
         """Release merges ran every area only because of their release notes;

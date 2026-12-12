@@ -33,7 +33,9 @@ to fix a failure.
   which `.claude/skills/test-services/own-postgres.sh` starts:
   `.claude/skills/test-services/own-postgres.sh sh -c 'cd backend && cargo nextest run --locked --workspace'`.
 - Deploy and CI scripts: `python3 -m unittest discover -s deploy/compose/tests`
-  with the PyYAML that `deploy/compose/tests/requirements.txt` pins.
+  with the PyYAML that `deploy/compose/tests/requirements.txt` pins;
+  `python3 deploy/compose/tests/run_parallel.py` runs the same tests on all
+  cores, as CI does.
 - Desktop: `desktop/README.md`.
 - Git hooks (`git config core.hooksPath .githooks`): the fast checks on
   commit, and on push the checks `.agents/toolkit.json` lists for each
