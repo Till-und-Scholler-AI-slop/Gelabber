@@ -1112,25 +1112,12 @@ function refreshSideReplies(
   original: Message | null,
 ): void {
   const prefix = ["user", userId, generation];
-  client.setQueriesData<InfiniteData<MessagePage>>(
-    { queryKey: [...prefix, "message-search", channelId] },
-    (data) =>
-      data && { ...data, pages: refreshReplies(data.pages, id, original) },
-  );
-  client.setQueriesData<{ messages: Message[] }>(
-    { queryKey: [...prefix, "message-context", channelId] },
-    (data) => {
-      if (!data) return data;
-      const [page] = refreshReplies(
-        [{ messages: data.messages, has_more: false }],
-        id,
-        original,
-      );
-      return page!.messages === data.messages
-        ? data
-        : { ...data, messages: page!.messages };
-    },
-  );
+  for (const kind of ["message-search", "message-context"])
+    client.setQueriesData<InfiniteData<{ messages: Message[] }>>(
+      { queryKey: [...prefix, kind, channelId] },
+      (data) =>
+        data && { ...data, pages: refreshReplies(data.pages, id, original) },
+    );
 }
 
 /** WS edit: replace the row in place. */
