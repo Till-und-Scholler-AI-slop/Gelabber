@@ -36,6 +36,11 @@ pub(super) const MAX_CLIENT_BYTES: usize = 16 * 1024;
 /// Seat holders are the few sockets in a call, so that poll stays cheap.
 const SECURITY_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// A socket with a voice seat from which nothing arrived for this long, its
+/// Pongs included, is gone: its seat leaves the call within seconds instead
+/// of after `API_WS_DEAD_MS` (GEL-290). Never longer than that.
+const SEAT_SILENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
 enum FrameEffect {
     /// Heartbeat: keep the socket and Redis TTL, do not reset idle.
     Liveness,
@@ -105,8 +110,9 @@ impl Held {
 
 enum Read {
     Frame(Inbound),
-    /// A typing frame over its budget: liveness only.
-    Dropped,
+    /// Liveness only: a Pong, or a typing frame over its budget. Neither
+    /// takes the session lock.
+    Alive,
     /// Close, a read error or the end of the stream.
     End,
 }
@@ -129,6 +135,8 @@ async fn next_inbound(
                     Some(Ok(Message::Text(text))) => {
                         Inbound::Text(serde_json::from_str(&text).ok())
                     }
+                    // Answers to the seat's pings: free of the budget.
+                    Some(Ok(Message::Pong(_))) => return Read::Alive,
                     Some(Ok(other)) => Inbound::Other(other),
                 };
                 Held {
@@ -141,7 +149,7 @@ async fn next_inbound(
             Admit::Handle => return Read::Frame(frame.inbound),
             Admit::Drop => {
                 metrics.rate_limited(budget::TYPING_BUCKET);
-                return Read::Dropped;
+                return Read::Alive;
             }
             Admit::Wait { wait, bucket } => {
                 if !frame.counted {
@@ -179,6 +187,11 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     announce_everywhere(&state, conn, user.id).await;
 
     let mut last_client = Instant::now();
+    let mut last_seat_ping = Instant::now();
+    let seat_silence = SEAT_SILENCE.min(state.ws_dead);
+    // Pinged a few times within that (GEL-290). Every client's WebSocket
+    // answers a Ping on its own, so this needs nothing from the app.
+    let seat_ping = seat_silence * 2 / 5;
     let mut last_activity = Instant::now();
     let mut idle = false;
     let mut focused = false;
@@ -271,13 +284,27 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     expires_at = at;
                     expired.as_mut().reset(until(at));
                 }
+                // A client that died in a call leaves it within seconds
+                // (GEL-290), not at the next heartbeat's silent death.
+                if state.gateway.holds_seat(conn).await {
+                    if last_client.elapsed() >= seat_silence && held.is_none() {
+                        debug!(user_id = %user.id, "ws silent death in a call");
+                        break;
+                    }
+                    if last_seat_ping.elapsed() >= seat_ping {
+                        last_seat_ping = Instant::now();
+                        if !matches!(tokio::time::timeout(std::time::Duration::from_secs(1), sink.send(Message::Ping(Default::default()))).await, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
+                }
             }
             // The budget comes before the session lock: a frame over it
             // costs no database or Redis work.
             read = next_inbound(&mut stream, &mut held, &mut budget, &state.metrics) => {
                 let incoming = match read {
                     Read::Frame(incoming) => incoming,
-                    Read::Dropped => {
+                    Read::Alive => {
                         last_client = Instant::now();
                         continue;
                     }
