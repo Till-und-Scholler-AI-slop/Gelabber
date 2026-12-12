@@ -49,6 +49,8 @@ crate::strings! {
     row_sending = "Wird gesendet…" | "Sending…";
     row_not_sent = "Nicht gesendet" | "Not sent";
     row_unclear = "Status unklar – Verlauf prüfen" | "Status unclear – check the history";
+    /// A send that waits for the connection; it goes by itself (GEL-306).
+    row_queued = "Wird gesendet, sobald die Verbindung steht" | "Will be sent once connected";
     row_uncertain_hint = "Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest."
         | "The message may already be saved. Check the history before you send it again.";
     row_resend = "Erneut senden" | "Send again";
@@ -299,6 +301,15 @@ pub fn send_upload_rate_limited_wait(time: &str) -> String {
     match get() {
         Locale::De => format!("Upload-Limit erreicht. Versuch es um {time} noch mal."),
         Locale::En => format!("Upload limit reached. Try again at {time}."),
+    }
+}
+
+/// A send kept across a restart without its files, whose bytes the app
+/// does not keep: their names, joined (GEL-306).
+pub fn send_files_lost(names: &str) -> String {
+    match get() {
+        Locale::De => format!("Die Anhänge gingen beim Neustart verloren: {names}."),
+        Locale::En => format!("The attachments were lost when the app restarted: {names}."),
     }
 }
 

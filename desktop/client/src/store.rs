@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gelabber_i18n::{chat, dms, friends, servers, shell};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::gateway::GatewayStatus;
@@ -62,14 +63,9 @@ pub struct PendingMessage {
     pub gif: Option<GifPick>,
     pub files: Vec<OutgoingFile>,
     pub created_at: Timestamp,
-    pub failed: Option<ApiError>,
-    /// When `failed` came back: a limit's wait counts from then.
-    pub failed_at: Timestamp,
+    pub status: SendStatus,
     /// Where the send is, or where it stopped.
     pub stage: SendStage,
-    /// The bind's answer did not come back (`status: "uncertain"`): the
-    /// message may be saved, so it is not sent again.
-    pub uncertain: bool,
     /// Uploads that arrived, in file order; a retry binds them again.
     pub uploaded: Vec<Uuid>,
     /// How many files ever arrived: a retry that uploads them again keeps
@@ -87,10 +83,8 @@ impl PendingMessage {
             gif: None,
             files: Vec::new(),
             created_at,
-            failed: None,
-            failed_at: created_at,
+            status: SendStatus::Sending,
             stage: SendStage::Bind,
-            uncertain: false,
             uploaded: Vec::new(),
             arrived: 0,
         }
@@ -108,10 +102,168 @@ impl PendingMessage {
             UploadState::Waiting
         }
     }
+
+    /// It stopped and waits for the user: failed or uncertain, not on its
+    /// way and not waiting for the connection ("N nicht gesendet").
+    pub fn stopped(&self) -> bool {
+        matches!(
+            self.status,
+            SendStatus::Failed(_) | SendStatus::Uncertain(_)
+        )
+    }
+
+    /// What the app keeps of it across a restart.
+    pub fn stored(&self) -> StoredSend {
+        StoredSend {
+            nonce: self.nonce,
+            channel_id: self.channel_id,
+            content: self.content.clone(),
+            reply_to: self.reply_to,
+            gif: self.gif.clone(),
+            created_at: self.created_at,
+            stage: self.stage,
+            status: self.status.clone(),
+            files: self.files.iter().map(|f| f.filename.clone()).collect(),
+        }
+    }
+
+    /// The row a stored send comes back as after a restart. `dedupe`: the
+    /// server drops a repeated nonce (v0.18 on), so a bind that may have
+    /// left can go again.
+    pub fn restored(stored: StoredSend, dedupe: bool) -> Self {
+        let status = match stored.status {
+            // The files' bytes are gone: it never goes by itself, and
+            // sending it again would leave them out.
+            SendStatus::Sending | SendStatus::Queued | SendStatus::Failed(_)
+                if !stored.files.is_empty() =>
+            {
+                SendStatus::Failed(SendError::FilesLost(stored.files))
+            }
+            // The app ended while the bind was on its way.
+            SendStatus::Sending if stored.stage == SendStage::Bind && !dedupe => {
+                SendStatus::Uncertain(ApiError::network(
+                    crate::NetworkFault::Interrupted,
+                    "restart",
+                ))
+            }
+            SendStatus::Sending | SendStatus::Queued => SendStatus::Queued,
+            kept => kept,
+        };
+        Self {
+            nonce: stored.nonce,
+            channel_id: stored.channel_id,
+            content: stored.content,
+            reply_to: stored.reply_to,
+            gif: stored.gif,
+            files: Vec::new(),
+            created_at: stored.created_at,
+            status,
+            stage: stored.stage,
+            uploaded: Vec::new(),
+            arrived: 0,
+        }
+    }
+}
+
+/// Where a send stands (`SendAttempt.status`). One value, so a row is
+/// never failed and on its way at once.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendStatus {
+    /// A request is on its way.
+    Sending,
+    /// Not sent only because the connection is missing: it goes by itself,
+    /// with the same nonce, once the connection is back ("Wird gesendet,
+    /// sobald die Verbindung steht"); "Abbrechen" takes it back.
+    Queued,
+    /// Refused by the server or otherwise final: "Bearbeiten",
+    /// "Verwerfen", and "Erneut senden" where sending the same can help.
+    Failed(SendError),
+    /// The bind's answer was lost and the server does not drop a repeated
+    /// nonce (before v0.18): the message may be saved, so it is not sent
+    /// again.
+    Uncertain(ApiError),
+}
+
+impl SendStatus {
+    /// Where a send that stopped at `stage` with `error` stands, at `at`.
+    /// `dedupe`: the server drops a repeated nonce (v0.18 on), so a bind
+    /// whose answer was lost waits for the connection like any other.
+    pub fn after(stage: SendStage, error: ApiError, dedupe: bool, at: Timestamp) -> Self {
+        // The request may have reached the server: it did not fail before
+        // a connection came about.
+        let left = !matches!(
+            error,
+            ApiError::Transport {
+                fault: crate::NetworkFault::Unreachable | crate::NetworkFault::Tls,
+                ..
+            }
+        );
+        let unclear = stage == SendStage::Bind && left;
+        if connection_lost(&error) {
+            return if unclear && !dedupe {
+                Self::Uncertain(error)
+            } else {
+                Self::Queued
+            };
+        }
+        if !dedupe && send_uncertain(stage, &error) {
+            return Self::Uncertain(error);
+        }
+        Self::Failed(SendError::Request { error, at })
+    }
+}
+
+/// Why a send failed for good.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendError {
+    /// The request's error; `at` is when it came back: a limit's wait
+    /// counts from then.
+    Request { error: ApiError, at: Timestamp },
+    /// Back after a restart without its files, whose bytes are not kept:
+    /// their names.
+    FilesLost(Vec<String>),
+}
+
+/// What the app keeps of an unsent message across a restart, per account:
+/// everything but its files' bytes, of which only the names stay.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StoredSend {
+    pub nonce: Uuid,
+    pub channel_id: Uuid,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gif: Option<GifPick>,
+    pub created_at: Timestamp,
+    #[serde(default)]
+    pub stage: SendStage,
+    pub status: SendStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+}
+
+/// The send got no answer because the connection is missing: no answer at
+/// all, or a timeout or gateway in front of the API answered for it (408,
+/// 502, 503, 504). The API's own answer about the GIF service is final.
+pub fn connection_lost(error: &ApiError) -> bool {
+    match error {
+        ApiError::Transport { .. } => true,
+        ApiError::Api { code, .. }
+            if matches!(code.as_str(), "upstream_unavailable" | "upstream_quota") =>
+        {
+            false
+        }
+        ApiError::Api { status, .. } => matches!(status, 0 | 408 | 502 | 503 | 504),
+        ApiError::Decode(_) => false,
+    }
 }
 
 /// `SendAttempt.stage` (messages/queries.ts).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SendStage {
     Presign,
     Upload,
@@ -139,7 +291,8 @@ pub enum UploadState {
 }
 
 /// Whether a failed send may be saved anyway: only a bind whose answer
-/// was lost (network, timeout, 408, 5xx) is in doubt. The API's own answer
+/// was lost (network, timeout, 408, 5xx) is in doubt. A server that drops
+/// a repeated nonce takes it again without a doubt ([`SendStatus::after`]). The API's own answer
 /// about the GIF service comes before it saves anything (`resolve_gif`).
 pub fn send_uncertain(stage: SendStage, error: &ApiError) -> bool {
     stage == SendStage::Bind
@@ -699,6 +852,9 @@ pub struct State {
     pub(crate) server_read_written: HashMap<Uuid, u64>,
     /// Bumped by every account reset; answers started before are dropped.
     pub(crate) epoch: u64,
+    /// The queued send the outbox's flush has on its way: a new send in its
+    /// conversation goes behind it.
+    pub(crate) flushing: Option<Uuid>,
     /// `/public-pages.json`: what the instance published (the legal links
     /// under the sign-in card); `None` until it answered. Fixed per
     /// instance, so it outlives a change of account.
@@ -706,6 +862,51 @@ pub struct State {
 }
 
 impl State {
+    /// Whether sends wait for the connection in `channel`: a new one there
+    /// goes behind them, never ahead.
+    pub(crate) fn queue_ahead(&self, channel: Uuid) -> bool {
+        self.channels.get(&channel).is_some_and(|h| {
+            h.pending
+                .iter()
+                .any(|p| p.status == SendStatus::Queued || self.flushing == Some(p.nonce))
+        })
+    }
+
+    pub(crate) fn has_queued(&self) -> bool {
+        self.channels
+            .values()
+            .any(|h| h.pending.iter().any(|p| p.status == SendStatus::Queued))
+    }
+
+    /// The next queued send, marked as on its way for the flush: the first
+    /// in its conversation's order, of the conversation that waits longest.
+    pub(crate) fn take_queued(&mut self) -> Option<PendingMessage> {
+        let next = self
+            .channels
+            .values_mut()
+            .filter_map(|h| {
+                h.pending
+                    .iter_mut()
+                    .find(|p| p.status == SendStatus::Queued)
+            })
+            .min_by_key(|p| (p.created_at, p.nonce))?;
+        next.status = SendStatus::Sending;
+        let next = next.clone();
+        self.flushing = Some(next.nonce);
+        Some(next)
+    }
+
+    /// Every unsent message as the app keeps it across a restart, each
+    /// conversation's in their order.
+    pub fn outbox(&self) -> Vec<StoredSend> {
+        let mut channels: Vec<(&Uuid, &ChannelMessages)> = self.channels.iter().collect();
+        channels.sort_by_key(|(id, _)| **id);
+        channels
+            .into_iter()
+            .flat_map(|(_, h)| h.pending.iter().map(PendingMessage::stored))
+            .collect()
+    }
+
     pub fn me(&self) -> Option<&User> {
         match &self.session {
             Session::Authenticated(user) => Some(user.as_ref()),
@@ -2258,6 +2459,174 @@ mod tests {
         }
     }
 
+    /// GEL-306: a send the missing connection stopped waits for it, an
+    /// answer is final, and a bind whose answer was lost waits only where
+    /// the server drops a repeated nonce; elsewhere it stays uncertain.
+    #[test]
+    fn a_send_without_connection_waits_and_an_answer_is_final() {
+        let at = chrono::Utc::now();
+        let none = serde_json::Value::Null;
+        let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
+        let refused = ApiError::network(crate::NetworkFault::Unreachable, "connection refused");
+        for dedupe in [true, false] {
+            // Before the bind nothing can be saved.
+            assert_eq!(
+                SendStatus::after(SendStage::Upload, lost.clone(), dedupe, at),
+                SendStatus::Queued
+            );
+            assert_eq!(
+                SendStatus::after(
+                    SendStage::Presign,
+                    api(503, "internal", none.clone()),
+                    dedupe,
+                    at
+                ),
+                SendStatus::Queued
+            );
+            // No connection came about: the bind never left.
+            assert_eq!(
+                SendStatus::after(SendStage::Bind, refused.clone(), dedupe, at),
+                SendStatus::Queued
+            );
+            for (status, code) in [
+                (403, "forbidden"),
+                (422, "validation_failed"),
+                (429, "rate_limited"),
+                (502, "upstream_unavailable"),
+            ] {
+                let after =
+                    SendStatus::after(SendStage::Bind, api(status, code, none.clone()), dedupe, at);
+                assert!(
+                    matches!(after, SendStatus::Failed(SendError::Request { .. })),
+                    "{status} {code}: {after:?}"
+                );
+            }
+        }
+        for error in [
+            lost.clone(),
+            api(408, "internal", none.clone()),
+            api(502, "internal", none.clone()),
+            api(503, "internal", none.clone()),
+            api(504, "internal", none.clone()),
+        ] {
+            assert_eq!(
+                SendStatus::after(SendStage::Bind, error.clone(), true, at),
+                SendStatus::Queued,
+                "{error:?}"
+            );
+            assert_eq!(
+                SendStatus::after(SendStage::Bind, error.clone(), false, at),
+                SendStatus::Uncertain(error)
+            );
+        }
+        // A server fault at the bind: sending it again is safe only where
+        // the server recognises the nonce.
+        let fault = api(500, "internal", none);
+        assert_eq!(
+            SendStatus::after(SendStage::Bind, fault.clone(), false, at),
+            SendStatus::Uncertain(fault.clone())
+        );
+        assert_eq!(
+            SendStatus::after(SendStage::Bind, fault.clone(), true, at),
+            SendStatus::Failed(SendError::Request { error: fault, at })
+        );
+    }
+
+    /// GEL-306: what the app keeps across a restart comes back queued (a
+    /// bind on its way only where the server recognises the nonce), failed
+    /// and uncertain ones as they were, and one with files failed, naming
+    /// them, with its text.
+    #[test]
+    fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
+        let at = chrono::Utc::now();
+        let row = |n: u128, status: SendStatus| PendingMessage {
+            nonce: id(n),
+            status,
+            reply_to: Some(id(50)),
+            ..PendingMessage::new(id(100), format!("Nachricht {n}"), at)
+        };
+        let forbidden = api(403, "forbidden", serde_json::Value::Null);
+        let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
+        let mut with_files = row(3, SendStatus::Queued);
+        with_files.stage = SendStage::Upload;
+        with_files.files = ["a.png", "b.pdf"]
+            .map(|name| OutgoingFile {
+                filename: name.into(),
+                content_type: "application/octet-stream".into(),
+                data: std::sync::Arc::new(vec![1, 2, 3]),
+                description: None,
+            })
+            .to_vec();
+        let rows = [
+            row(1, SendStatus::Queued),
+            row(2, SendStatus::Sending),
+            with_files,
+            row(
+                4,
+                SendStatus::Failed(SendError::Request {
+                    error: forbidden.clone(),
+                    at,
+                }),
+            ),
+            row(5, SendStatus::Uncertain(lost.clone())),
+        ];
+        let kept: Vec<StoredSend> = rows.iter().map(PendingMessage::stored).collect();
+        let json = serde_json::to_string(&kept).unwrap();
+        let back: Vec<StoredSend> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, kept);
+        let restored = |dedupe| -> Vec<PendingMessage> {
+            back.iter()
+                .cloned()
+                .map(|s| PendingMessage::restored(s, dedupe))
+                .collect()
+        };
+        let statuses = |rows: Vec<PendingMessage>| -> Vec<SendStatus> {
+            rows.into_iter().map(|p| p.status).collect()
+        };
+        let files_lost =
+            SendStatus::Failed(SendError::FilesLost(vec!["a.png".into(), "b.pdf".into()]));
+        let refused = SendStatus::Failed(SendError::Request {
+            error: forbidden,
+            at,
+        });
+        assert_eq!(
+            statuses(restored(true)),
+            [
+                SendStatus::Queued,
+                SendStatus::Queued,
+                files_lost.clone(),
+                refused.clone(),
+                SendStatus::Uncertain(lost.clone()),
+            ]
+        );
+        let old = restored(false);
+        assert!(matches!(old[1].status, SendStatus::Uncertain(_)));
+        assert_eq!(old[0].status, SendStatus::Queued);
+        assert_eq!(old[2].status, files_lost);
+        let again = restored(true);
+        assert_eq!(again[2].content, "Nachricht 3");
+        assert!(again[2].files.is_empty());
+        assert_eq!(
+            (again[0].nonce, again[0].reply_to, again[0].channel_id),
+            (id(1), Some(id(50)), id(100))
+        );
+    }
+
+    /// The live echo of my own message settles the queued send it names.
+    #[test]
+    fn a_live_echo_settles_a_queued_send() {
+        let mut c = ChannelMessages::default();
+        c.pending.push(PendingMessage {
+            nonce: id(77),
+            status: SendStatus::Queued,
+            ..PendingMessage::new(id(100), "x".into(), chrono::Utc::now())
+        });
+        let mut echo = message(1, 10, 1);
+        echo.nonce = Some(id(77));
+        c.upsert(echo);
+        assert!(c.pending.is_empty());
+    }
+
     #[test]
     fn a_lost_bind_answer_leaves_the_send_uncertain() {
         let none = serde_json::Value::Null;
@@ -2309,11 +2678,14 @@ mod tests {
         assert_eq!(p.upload_state(1), UploadState::Uploading);
         assert_eq!(p.upload_state(2), UploadState::Waiting);
         // Failed on the second file: it stays going up, the third waits.
-        p.failed = Some(api(500, "internal", none.clone()));
+        p.status = SendStatus::Failed(SendError::Request {
+            error: api(500, "internal", none.clone()),
+            at: chrono::Utc::now(),
+        });
         assert_eq!(p.upload_state(1), UploadState::Uploading);
         assert_eq!(p.upload_state(2), UploadState::Waiting);
         // A retry that uploads again keeps those that arrived before done.
-        p.failed = None;
+        p.status = SendStatus::Sending;
         p.arrived = 2;
         p.uploaded.clear();
         p.stage = SendStage::Presign;

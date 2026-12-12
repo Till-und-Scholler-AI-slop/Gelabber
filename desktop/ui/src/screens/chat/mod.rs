@@ -543,9 +543,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let gifs =
         composer::Gifs::from_enabled(client.with_state(|s| s.gifs.as_ref().map(|g| g.enabled)));
     let unsent = client.with_state(|s| {
-        s.messages(channel).map_or(0, |h| {
-            h.pending.iter().filter(|p| p.failed.is_some()).count()
-        })
+        s.messages(channel)
+            .map_or(0, |h| h.pending.iter().filter(|p| p.stopped()).count())
     });
 
     // Header.
@@ -953,12 +952,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
             ComposerAction::ShowUnsent => {
                 let first = client.with_state(|s| {
-                    s.messages(channel).and_then(|h| {
-                        h.pending
-                            .iter()
-                            .find(|p| p.failed.is_some())
-                            .map(|p| p.nonce)
-                    })
+                    s.messages(channel)
+                        .and_then(|h| h.pending.iter().find(|p| p.stopped()).map(|p| p.nonce))
                 });
                 if let Some(id) = first {
                     pane_state.focus = Some(id);
@@ -1193,6 +1188,7 @@ fn row_action(
         },
         RowAction::Retry(nonce) => client.retry_send(conv.channel, nonce),
         RowAction::Discard(nonce) => client.discard_pending(conv.channel, nonce),
+        RowAction::Cancel(nonce) => client.cancel_queued(conv.channel, nonce),
         RowAction::TakeBack(nonce) => {
             let content = client.with_state(|s| {
                 s.messages(conv.channel).and_then(|h| {

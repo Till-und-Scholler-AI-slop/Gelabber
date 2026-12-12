@@ -51,14 +51,14 @@ const EDIT_ERROR: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 pub enum SendState {
     /// Still on its way; the status shows after 400ms.
     Sending { visible: bool },
-    /// Not sent; `uncertain`: the answer to the bind was lost, so the
-    /// message may be saved and is not offered again (`"uncertain"`);
-    /// `retry`: sending the same again can help (`attempt.retry`).
-    Failed {
-        error: String,
-        uncertain: bool,
-        retry: bool,
-    },
+    /// Waits for the connection and goes by itself; "Abbrechen" takes it
+    /// back (GEL-306).
+    Queued,
+    /// Not sent; `retry`: sending the same again can help (`attempt.retry`).
+    Failed { error: String, retry: bool },
+    /// The answer to the bind was lost, so the message may be saved and is
+    /// not offered again (`"uncertain"`).
+    Uncertain { error: String },
 }
 
 impl SendState {
@@ -66,41 +66,54 @@ impl SendState {
     pub fn status(&self) -> &'static str {
         match self {
             Self::Sending { .. } => texts::row_sending(),
-            Self::Failed {
-                uncertain: false, ..
-            } => texts::row_not_sent(),
-            Self::Failed {
-                uncertain: true, ..
-            } => texts::row_unclear(),
+            Self::Queued => texts::row_queued(),
+            Self::Failed { .. } => texts::row_not_sent(),
+            Self::Uncertain { .. } => texts::row_unclear(),
         }
     }
 
     /// `SendFailure`: why it was not sent; for a lost answer, what to check.
     pub fn failure(&self) -> Option<String> {
         match self {
-            Self::Sending { .. } => None,
-            Self::Failed {
-                error, uncertain, ..
-            } => Some(if *uncertain {
-                format!("{error} {}", texts::row_uncertain_hint())
-            } else {
-                error.clone()
-            }),
+            Self::Sending { .. } | Self::Queued => None,
+            Self::Failed { error, .. } => Some(error.clone()),
+            Self::Uncertain { error } => Some(format!("{error} {}", texts::row_uncertain_hint())),
         }
+    }
+
+    /// It stopped and waits for the user: drawn as a failure.
+    fn stopped(&self) -> bool {
+        matches!(self, Self::Failed { .. } | Self::Uncertain { .. })
     }
 }
 
 /// `attempt.error` and `attempt.retry`: the server's reason
 /// (`sendFailure`), or "{stage} fehlgeschlagen." and the uploads the server
 /// turned down, by file name; a lost answer gets the stage's text
-/// (`uncertainFailure`).
+/// (`uncertainFailure`), files lost in a restart their names.
 pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::SendFailure {
+    use gelabber_client::{SendError, SendStatus};
     let mut line = pending.stage.failed().to_owned();
-    let Some(error) = &pending.failed else {
-        return crate::rules::SendFailure {
-            text: line,
-            retry: true,
-        };
+    let (error, at) = match &pending.status {
+        SendStatus::Failed(SendError::Request { error, at }) => (error, *at),
+        SendStatus::Failed(SendError::FilesLost(names)) => {
+            return crate::rules::SendFailure {
+                text: texts::send_files_lost(&names.join(", ")),
+                retry: false,
+            };
+        }
+        SendStatus::Uncertain(error) => {
+            return crate::rules::SendFailure {
+                text: crate::rules::uncertain_failure(pending.stage, error),
+                retry: false,
+            };
+        }
+        SendStatus::Sending | SendStatus::Queued => {
+            return crate::rules::SendFailure {
+                text: line,
+                retry: true,
+            };
+        }
     };
     let retry = match gelabber_client::store::rejected_uploads(error) {
         // A rejection naming its files says why itself.
@@ -117,17 +130,8 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::
             }
             crate::rules::upload_retry_helps(error)
         }
-        None if gelabber_client::store::send_uncertain(pending.stage, error) => {
-            line = crate::rules::uncertain_failure(pending.stage, error);
-            false
-        }
         None => {
-            return crate::rules::send_failure(
-                pending.stage,
-                error,
-                pending.gif.is_some(),
-                pending.failed_at,
-            );
+            return crate::rules::send_failure(pending.stage, error, pending.gif.is_some(), at);
         }
     };
     crate::rules::SendFailure { text: line, retry }
@@ -204,6 +208,8 @@ pub enum RowAction {
     Retry(Uuid),
     Discard(Uuid),
     TakeBack(Uuid),
+    /// "Abbrechen" on a send that waits for the connection.
+    Cancel(Uuid),
     SaveEdit(Uuid),
     CancelEdit,
     /// The message, and whether the confirmation is skipped (Shift).
@@ -244,6 +250,8 @@ pub struct RowLayout {
     reactions: Option<(f32, Chips)>,
     status_line: Option<(f32, Block)>,
     failure: Option<(f32, Failure)>,
+    /// The top of the line with "Abbrechen", for a send that waits.
+    cancel: Option<f32>,
     edit: Option<(f32, f32)>,
 }
 
@@ -320,6 +328,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         reactions: None,
         status_line: None,
         failure: None,
+        cancel: None,
         edit: None,
     };
     let when = time::format_when(msg.created_at, cx.now);
@@ -378,12 +387,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         if reply.is_some() {
             stack.add(0.0, 20.0, 2.0);
         }
-        let status = cx.send.as_ref().map(|s| match s {
-            SendState::Sending { .. } => Block::single(ui, s.status(), STATUS, c.muted),
-            SendState::Failed { .. } => {
-                Block::single(ui, s.status(), STATUS.weight(600.0), c.danger)
-            }
-        });
+        let status = cx.send.as_ref().map(|s| status_block(ui, s, c));
         out.head = Some(Head {
             name: Block::single(ui, &msg.author.name, NAME, c.text),
             time: Block::single(ui, &when, TIME, c.muted),
@@ -440,28 +444,14 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         add_extras(ui, cx, &mut out, &mut stack, column);
     }
     if !head && let Some(send) = &cx.send {
-        let block = match send {
-            SendState::Failed { .. } => {
-                Block::single(ui, send.status(), STATUS.weight(600.0), c.danger)
-            }
-            SendState::Sending { .. } => Block::single(ui, send.status(), STATUS, c.muted),
-        };
+        let block = status_block(ui, send, c);
         let top = stack.add(2.0, block.height(), 0.0);
         out.status_line = Some((top, block));
     }
-    if let Some(
-        send @ SendState::Failed {
-            uncertain, retry, ..
-        },
-    ) = &cx.send
+    if let Some(send) = &cx.send
+        && let Some(failure) = send.failure()
     {
-        let text = Block::wrapped(
-            ui,
-            &send.failure().unwrap_or_default(),
-            FAILURE,
-            c.muted,
-            column,
-        );
+        let text = Block::wrapped(ui, &failure, FAILURE, c.muted, column);
         // Text, then the buttons (32) 6px below.
         let h = text.height() + 6.0 + 32.0;
         let top = stack.add(6.0, h, 0.0);
@@ -470,10 +460,13 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             Failure {
                 text,
                 // Sending again could save it twice, or fail the same.
-                retry: !uncertain && *retry,
+                retry: matches!(send, SendState::Failed { retry: true, .. }),
                 edit: msg.gif.is_none(),
             },
         ));
+    }
+    if cx.send == Some(SendState::Queued) {
+        out.cancel = Some(stack.add(6.0, 32.0, 0.0));
     }
     let column_h = stack.end();
     out.height = if head {
@@ -482,6 +475,15 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         1.0 + column_h.max(18.0 + 4.0) + 1.0
     };
     out
+}
+
+/// The words in place of the time: a stopped send's in the danger colour.
+fn status_block(ui: &Ui, send: &SendState, c: crate::theme::Colors) -> Block {
+    if send.stopped() {
+        Block::single(ui, send.status(), STATUS.weight(600.0), c.danger)
+    } else {
+        Block::single(ui, send.status(), STATUS, c.muted)
+    }
 }
 
 fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, column: f32) {
@@ -561,7 +563,7 @@ pub fn paint_avatar(
 /// The row background for its state.
 fn background(theme: &Theme, cx: &RowCx, hovered: bool) -> Option<Color32> {
     let c = theme.c;
-    let failed = matches!(cx.send, Some(SendState::Failed { .. }));
+    let failed = cx.send.as_ref().is_some_and(SendState::stopped);
     let base = if failed {
         Some(if hovered {
             mix(c.bg, c.danger_bg, 0.12)
@@ -903,7 +905,7 @@ pub fn paint(
     if let Some(fill) = background(&theme, cx, hovered) {
         ui.painter().rect_filled(rect, 0.0, fill);
     }
-    let failed = matches!(cx.send, Some(SendState::Failed { .. }));
+    let failed = cx.send.as_ref().is_some_and(SendState::stopped);
     if failed {
         ui.painter().rect_filled(
             Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
@@ -919,7 +921,8 @@ pub fn paint(
     }
     let x = rect.left() + column_x(cx.pad_x);
     let column = rect.width() - column_x(cx.pad_x) - cx.pad_x;
-    let sending = matches!(cx.send, Some(SendState::Sending { .. }));
+    // Not sent yet: the text and files show faded.
+    let sending = matches!(cx.send, Some(SendState::Sending { .. } | SendState::Queued));
     let top = if layout.head.is_some() {
         rect.top() + 6.0
     } else {
@@ -977,7 +980,10 @@ pub fn paint(
                     status.paint(ui.painter(), pos2(tx + 15.0, y + 3.0));
                 }
             }
-            (Some(status), Some(SendState::Failed { .. })) => {
+            (Some(status), Some(SendState::Queued)) => {
+                status.paint(ui.painter(), pos2(tx, y + 3.0));
+            }
+            (Some(status), Some(send)) if send.stopped() => {
                 icons::paint(
                     ui.painter(),
                     Icon::Warning,
@@ -1069,7 +1075,7 @@ pub fn paint(
     }
     if let Some((y, block)) = &layout.status_line {
         let p = pos2(x, top + y);
-        if matches!(cx.send, Some(SendState::Failed { .. })) {
+        if cx.send.as_ref().is_some_and(SendState::stopped) {
             icons::paint(
                 ui.painter(),
                 Icon::Warning,
@@ -1081,6 +1087,8 @@ pub fn paint(
         } else if matches!(cx.send, Some(SendState::Sending { visible: true })) {
             paint_spinner(ui, pos2(p.x, p.y + 3.8), c.muted);
             block.paint(ui.painter(), pos2(p.x + 15.0, p.y));
+        } else if cx.send == Some(SendState::Queued) {
+            block.paint(ui.painter(), p);
         }
     }
     if let Some((y, failure)) = &layout.failure {
@@ -1116,6 +1124,23 @@ pub fn paint(
             .clicked()
         {
             actions.push(RowAction::Discard(msg.id));
+        }
+    }
+    if let Some(y) = layout.cancel {
+        let mut ui2 = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(pos2(x, top + y), vec2(column, 32.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        if ui2
+            .add(
+                Button::new(common::cancel())
+                    .small()
+                    .variant(ButtonVariant::Ghost),
+            )
+            .clicked()
+        {
+            actions.push(RowAction::Cancel(msg.id));
         }
     }
     if let (Some((y, editor_h)), Some(edit)) = (layout.edit, edit) {
@@ -2083,7 +2108,7 @@ mod tests {
             slug: "hello-hi-662--kgmD1VZja".into(),
             query: "hallo".into(),
         });
-        p.failed = Some(gelabber_client::ApiError::Api {
+        p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
             code: "validation_failed".into(),
             message: String::new(),
@@ -2096,7 +2121,6 @@ mod tests {
         assert!(!failure.retry, "the same GIF is refused again");
         let state = SendState::Failed {
             error: failure.text,
-            uncertain: false,
             retry: failure.retry,
         };
         assert_eq!(state.status(), "Nicht gesendet");
@@ -2114,16 +2138,18 @@ mod tests {
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
         p.stage = SendStage::Presign;
-        p.failed = Some(gelabber_client::ApiError::Api {
-            status: 429,
-            code: "rate_limited".into(),
-            message: String::new(),
-            fields: serde_json::Value::Null,
-            retry_after: Some(1800.0),
-            request_id: None,
-            scope: Some(gelabber_client::LimitScope::Uploads),
+        p.status = gelabber_client::SendStatus::Failed(gelabber_client::SendError::Request {
+            error: gelabber_client::ApiError::Api {
+                status: 429,
+                code: "rate_limited".into(),
+                message: String::new(),
+                fields: serde_json::Value::Null,
+                retry_after: Some(1800.0),
+                request_id: None,
+                scope: Some(gelabber_client::LimitScope::Uploads),
+            },
+            at: "2026-12-10T08:00:00Z".parse().unwrap(),
         });
-        p.failed_at = "2026-12-10T08:00:00Z".parse().unwrap();
         let failure = failure_line(&p);
         let time =
             crate::screens::chat::time::format_clock("2026-12-10T08:30:00Z".parse().unwrap());
@@ -2139,17 +2165,14 @@ mod tests {
         use gelabber_client::store::SendStage;
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), "Hallo".into(), chrono::Utc::now());
-        p.failed = Some(gelabber_client::ApiError::network(
+        p.status = gelabber_client::SendStatus::Uncertain(gelabber_client::ApiError::network(
             gelabber_client::NetworkFault::Interrupted,
             "reset",
         ));
-        p.uncertain = true;
         let failure = failure_line(&p);
         assert!(!failure.retry, "a lost answer is not sent again");
-        let state = SendState::Failed {
+        let state = SendState::Uncertain {
             error: failure.text,
-            uncertain: p.uncertain,
-            retry: failure.retry,
         };
         assert_eq!(state.status(), "Status unklar – Verlauf prüfen");
         assert_eq!(
@@ -2159,7 +2182,6 @@ mod tests {
             )
         );
         // A refused upload names the file.
-        p.uncertain = false;
         p.stage = SendStage::Bind;
         p.files = vec![gelabber_client::OutgoingFile {
             filename: "liste.txt".into(),
@@ -2167,7 +2189,7 @@ mod tests {
             data: Default::default(),
             description: None,
         }];
-        p.failed = Some(gelabber_client::ApiError::Api {
+        p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
             code: "validation_failed".into(),
             message: String::new(),
@@ -2180,7 +2202,6 @@ mod tests {
         assert!(!failure.retry, "the same file is refused again");
         let state = SendState::Failed {
             error: failure.text,
-            uncertain: false,
             retry: failure.retry,
         };
         assert_eq!(state.status(), "Nicht gesendet");
@@ -2191,13 +2212,32 @@ mod tests {
             )
         );
         p.stage = SendStage::Upload;
-        p.failed = Some(gelabber_client::ApiError::network(
+        p.status = failed(gelabber_client::ApiError::network(
             gelabber_client::NetworkFault::Interrupted,
             "timeout",
         ));
         let failure = failure_line(&p);
         assert_eq!(failure.text, "Dateiübertragung fehlgeschlagen.");
         assert!(failure.retry);
+        // Files a restart lost are named; sending without them cannot help.
+        p.status =
+            gelabber_client::SendStatus::Failed(gelabber_client::SendError::FilesLost(vec![
+                "liste.txt".into(),
+                "foto.png".into(),
+            ]));
+        let failure = failure_line(&p);
+        assert_eq!(
+            failure.text,
+            "Die Anhänge gingen beim Neustart verloren: liste.txt, foto.png."
+        );
+        assert!(!failure.retry);
+    }
+
+    fn failed(error: gelabber_client::ApiError) -> gelabber_client::SendStatus {
+        gelabber_client::SendStatus::Failed(gelabber_client::SendError::Request {
+            error,
+            at: chrono::Utc::now(),
+        })
     }
 
     #[test]
@@ -2242,47 +2282,9 @@ mod tests {
         for retry in [true, false] {
             let send = SendState::Failed {
                 error: "Du darfst hier keine Nachrichten senden.".into(),
-                uncertain: false,
                 retry,
             };
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(vec2(700.0, 300.0))
-                .build_ui(|ui| {
-                    crate::fonts::install(ui.ctx());
-                    let cx = RowCx {
-                        msg: &msg,
-                        continued: false,
-                        mine: true,
-                        mentioned: false,
-                        send: Some(send.clone()),
-                        can_send: true,
-                        can_delete: true,
-                        me,
-                        names: &names,
-                        now: chrono::Utc::now(),
-                        revealed: &revealed,
-                        copied: None,
-                        images: &images,
-                        reactions: Vec::new(),
-                        edit: None,
-                        edit_error: None,
-                        edit_suggestions: &[],
-                        highlight: 0.0,
-                        gif_url: None,
-                        uploads: None,
-                        actions: true,
-                        quick: &quick,
-                        shift: false,
-                        pad_x: PAD_X,
-                    };
-                    let laid = layout(ui, &cx, 600.0);
-                    let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));
-                    let look = Look {
-                        hovered: false,
-                        menu_open: false,
-                    };
-                    paint(ui, &cx, &laid, rect, look, None);
-                });
+            let mut harness = drawn(&msg, me, send, &names, &revealed, &images, &quick);
             harness.run_steps(2);
             assert_eq!(
                 harness.query_all_by_label("Erneut senden").count(),
@@ -2292,5 +2294,107 @@ mod tests {
             assert_eq!(harness.query_all_by_label("Bearbeiten").count(), 1);
             assert_eq!(harness.query_all_by_label("Verwerfen").count(), 1);
         }
+    }
+
+    /// GEL-306: a send that waits for the connection says so and offers
+    /// "Abbrechen" alone, which takes it back.
+    #[test]
+    fn a_queued_row_says_it_waits_and_offers_only_cancel() {
+        use egui_kittest::kittest::Queryable as _;
+        let me = Uuid::from_u128(1);
+        let msg: Message = serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(2),
+            "channel_id": Uuid::nil(),
+            "author": {"id": me, "name": "Lena", "avatar_url": null},
+            "content": "Hallo",
+            "created_at": "2026-11-05T16:21:00Z",
+            "edited_at": null,
+            "revision": 0,
+            "created_order": 1,
+        }))
+        .expect("message");
+        let names = HashMap::new();
+        let revealed = HashSet::new();
+        let images =
+            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let quick = quick_reactions(Vec::new());
+        let mut harness = drawn(
+            &msg,
+            me,
+            SendState::Queued,
+            &names,
+            &revealed,
+            &images,
+            &quick,
+        );
+        harness.run_steps(2);
+        assert_eq!(
+            SendState::Queued.status(),
+            "Wird gesendet, sobald die Verbindung steht"
+        );
+        assert_eq!(SendState::Queued.failure(), None);
+        for gone in ["Erneut senden", "Bearbeiten", "Verwerfen"] {
+            assert_eq!(harness.query_all_by_label(gone).count(), 0, "{gone}");
+        }
+        harness.get_by_label("Abbrechen").click();
+        harness.run_steps(2);
+        assert!(
+            matches!(harness.state().as_slice(), [RowAction::Cancel(id)] if *id == msg.id),
+            "the click asks to take it back"
+        );
+    }
+
+    /// My row `msg` in the send state `send`, drawn by itself; the harness
+    /// keeps the actions of its last pass.
+    fn drawn<'a>(
+        msg: &'a Message,
+        me: Uuid,
+        send: SendState,
+        names: &'a HashMap<String, String>,
+        revealed: &'a HashSet<usize>,
+        images: &'a Images,
+        quick: &'a [String],
+    ) -> egui_kittest::Harness<'a, Vec<RowAction>> {
+        egui_kittest::Harness::builder()
+            .with_size(vec2(700.0, 300.0))
+            .build_ui_state(
+                move |ui, actions: &mut Vec<RowAction>| {
+                    crate::fonts::install(ui.ctx());
+                    let cx = RowCx {
+                        msg,
+                        continued: false,
+                        mine: true,
+                        mentioned: false,
+                        send: Some(send.clone()),
+                        can_send: true,
+                        can_delete: true,
+                        me,
+                        names,
+                        now: chrono::Utc::now(),
+                        revealed,
+                        copied: None,
+                        images,
+                        reactions: Vec::new(),
+                        edit: None,
+                        edit_error: None,
+                        edit_suggestions: &[],
+                        highlight: 0.0,
+                        gif_url: None,
+                        uploads: None,
+                        actions: true,
+                        quick,
+                        shift: false,
+                        pad_x: PAD_X,
+                    };
+                    let laid = layout(ui, &cx, 600.0);
+                    let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));
+                    let look = Look {
+                        hovered: false,
+                        menu_open: false,
+                    };
+                    actions.extend(paint(ui, &cx, &laid, rect, look, None).actions);
+                },
+                Vec::new(),
+            )
     }
 }

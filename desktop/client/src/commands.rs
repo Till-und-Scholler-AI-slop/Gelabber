@@ -15,10 +15,11 @@ use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::http::ApiError;
 use crate::models::*;
+use crate::outbox::Delivery;
 use crate::presence;
 use crate::store::{
-    Notice, OpState, OutgoingFile, PAGE_SIZE, PendingMessage, SendStage, Session, SessionEnd,
-    State, View, VoiceSelf,
+    Notice, OpState, OutgoingFile, PAGE_SIZE, PendingMessage, SendError, SendStage, SendStatus,
+    Session, SessionEnd, State, View, VoiceSelf,
 };
 
 /// Session check retries while the server is unreachable (`session.ts`).
@@ -943,8 +944,21 @@ impl Client {
         self.stop_typing();
         let this = self.clone();
         self.spawn(async move {
-            this.write(|s| s.channel_mut(channel).pending.push(pending.clone()));
-            this.deliver(pending).await;
+            // Behind the sends waiting for the connection here, never ahead.
+            let behind = this.write(|s| {
+                let behind = s.queue_ahead(channel);
+                let mut row = pending.clone();
+                if behind {
+                    row.status = SendStatus::Queued;
+                }
+                s.channel_mut(channel).pending.push(row);
+                behind
+            });
+            if behind {
+                this.flush_outbox();
+            } else {
+                this.deliver(pending).await;
+            }
         });
     }
 
@@ -971,8 +985,9 @@ impl Client {
 
     /// Uploads the files one after another (a retry continues after those
     /// that arrived), then binds them: each stage is kept on the row, so a
-    /// failure names where it stopped (`sendMessageAttempt`).
-    async fn deliver(&self, pending: PendingMessage) {
+    /// failure names where it stopped (`sendMessageAttempt`). A send the
+    /// missing connection stopped is queued and goes again by itself.
+    pub(crate) async fn deliver(&self, pending: PendingMessage) -> Delivery {
         let epoch = self.epoch();
         let http = self.http().clone();
         let (channel, nonce) = (pending.channel_id, pending.nonce);
@@ -1034,6 +1049,8 @@ impl Client {
                     reply_to: pending.reply_to,
                     nonce: Some(nonce),
                 };
+                // A repeated nonce answers 200 with the message saved
+                // before (v0.18 on): the same as a 201 here.
                 http.create_message(channel, &body)
                     .await
                     .map_err(|e| (SendStage::Bind, e))
@@ -1041,6 +1058,7 @@ impl Client {
         };
         match result {
             Ok(message) => {
+                self.outbox_sent();
                 let request = self
                     .write_in(epoch, |s| {
                         s.apply_message(message);
@@ -1052,6 +1070,7 @@ impl Client {
                 if request {
                     self.load_dm(channel);
                 }
+                Delivery::Sent
             }
             // The user blocked the peer elsewhere meanwhile (#619): no
             // failed row; the DM reloads to its "blocked" bar.
@@ -1062,19 +1081,23 @@ impl Client {
                 if dropped.is_some() {
                     self.blocks_changed();
                 }
+                Delivery::Stopped
             }
             Err((stage, error)) => {
-                let uncertain = crate::store::send_uncertain(stage, &error);
+                // These ids may be taken (a lost bind the server does not
+                // recognise again) or were turned down: a retry uploads the
+                // files again.
+                let rejected = crate::store::rejected_uploads(&error).is_some();
+                let status =
+                    SendStatus::after(stage, error, self.server_dedupes(), chrono::Utc::now());
+                let uncertain = matches!(status, SendStatus::Uncertain(_));
+                let queued = status == SendStatus::Queued;
                 self.update_pending(epoch, channel, nonce, |row| {
                     row.stage = stage;
-                    row.uncertain = uncertain;
-                    // These ids may be taken (a lost bind) or were turned
-                    // down: a retry uploads the files again.
-                    if row.uncertain || crate::store::rejected_uploads(&error).is_some() {
+                    if uncertain || rejected {
                         row.uploaded.clear();
                     }
-                    row.failed = Some(error);
-                    row.failed_at = chrono::Utc::now();
+                    row.status = status;
                 });
                 // The server may have taken it and counted it against a
                 // message request (#563): the DM's fetch says.
@@ -1085,26 +1108,41 @@ impl Client {
                 if request {
                     self.load_dm(channel);
                 }
+                if queued {
+                    self.schedule_outbox_retry();
+                    Delivery::Queued
+                } else {
+                    Delivery::Stopped
+                }
             }
         }
     }
 
     /// Sends a failed pending row again with the same nonce; never one
-    /// whose bind may have been saved.
+    /// whose bind may have been saved, nor one that lost its files. Behind
+    /// the sends waiting for the connection in its conversation.
     pub fn retry_send(&self, channel: Uuid, nonce: Uuid) {
         let this = self.clone();
         self.spawn(async move {
-            let pending = this.write(|s| {
-                let row = s
-                    .channel_mut(channel)
-                    .pending
-                    .iter_mut()
-                    .find(|p| p.nonce == nonce && p.failed.is_some() && !p.uncertain)?;
-                row.failed = None;
-                Some(row.clone())
+            let retry = this.write(|s| {
+                let behind = s.queue_ahead(channel);
+                let row = s.channel_mut(channel).pending.iter_mut().find(|p| {
+                    p.nonce == nonce
+                        && matches!(p.status, SendStatus::Failed(SendError::Request { .. }))
+                })?;
+                row.status = if behind {
+                    SendStatus::Queued
+                } else {
+                    SendStatus::Sending
+                };
+                Some((behind, row.clone()))
             });
-            if let Some(pending) = pending {
-                this.deliver(pending).await;
+            match retry {
+                Some((true, _)) => this.flush_outbox(),
+                Some((false, pending)) => {
+                    this.deliver(pending).await;
+                }
+                None => {}
             }
         });
     }
@@ -2601,6 +2639,8 @@ impl Client {
                     *self.inner.voice_unseated.lock() = false;
                 }
                 self.schedule_recovery(true);
+                // Connected again: what waited for it goes now.
+                self.flush_outbox();
             }
             GatewayEvent::Event(event) => {
                 let (removed, created) = self.write(|s| {
