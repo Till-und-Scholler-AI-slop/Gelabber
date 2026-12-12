@@ -1040,3 +1040,90 @@ async fn watching_in_a_hidden_room_is_not_found_and_does_not_leak(pool: PgPool) 
         "hidden watch leaked: {before:?}"
     );
 }
+
+/// Every change to a category or channel reaches a member's socket as one
+/// `{"k": "a"}` on the server topic (GEL-278), also when it changes no
+/// access; a deleted channel names itself. A request that changes nothing
+/// sends nothing.
+#[sqlx::test]
+async fn category_and_channel_changes_reach_members_once(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let Team {
+        mut ada, bob, sid, ..
+    } = team(&state).await;
+    let mut ws = connect(addr, &bob).await;
+    send(&mut ws, json!({"op": "s", "s": sid})).await;
+    until(&mut ws, |f| f["op"] == "ok").await;
+    let changed = || vec![json!({"k": "a"})];
+
+    let cat = category(&mut ada, sid, "Spiele").await;
+    assert_eq!(ws::server_deltas(&state, &mut ws, sid).await, changed());
+
+    let rename = |name: &str| json!({"name": name});
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/categories/{cat}"),
+            Some(rename("Brettspiele")),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(ws::server_deltas(&state, &mut ws, sid).await, changed());
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/categories/{cat}"),
+            Some(rename("Brettspiele")),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        ws::server_deltas(&state, &mut ws, sid).await,
+        Vec::<Value>::new()
+    );
+
+    let res = create_channel(&mut ada, sid, json!({"name": "schach", "kind": "text"})).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let chess = id(&res.body["id"]);
+    assert_eq!(ws::server_deltas(&state, &mut ws, sid).await, changed());
+
+    for body in [
+        json!({"name": "dame"}),
+        json!({"category_id": cat}),
+        // Access and name together: still one event.
+        json!({"name": "muehle", "role_ids": []}),
+    ] {
+        let res = ada
+            .send(Method::PATCH, &format!("/api/channels/{chess}"), Some(body))
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(ws::server_deltas(&state, &mut ws, sid).await, changed());
+    }
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{chess}"),
+            Some(json!({"name": "muehle"})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        ws::server_deltas(&state, &mut ws, sid).await,
+        Vec::<Value>::new()
+    );
+
+    let res = ada
+        .send(Method::DELETE, &format!("/api/categories/{cat}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(ws::server_deltas(&state, &mut ws, sid).await, changed());
+
+    let res = ada
+        .send(Method::DELETE, &format!("/api/channels/{chess}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(
+        ws::server_deltas(&state, &mut ws, sid).await,
+        vec![json!({"k": "a", "channel_deleted": chess})]
+    );
+}

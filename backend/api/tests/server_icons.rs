@@ -181,3 +181,33 @@ async fn deleting_the_server_deletes_its_icon(pool: PgPool) {
         .unwrap();
     assert_eq!(left, 0, "nothing left for the worker");
 }
+
+/// Setting and removing the icon each reach a member's socket as one
+/// `{"k": "a"}` (GEL-278).
+#[sqlx::test(migrations = "./migrations")]
+async fn icon_changes_reach_members(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_in(&state, "bob@example.com", "Bob").await;
+    let server = create_server(&mut ada).await;
+    join(&mut ada, &mut bob, &server).await;
+    let sid = server.parse().unwrap();
+    let mut ws = common::ws::connect(addr, &bob).await;
+    common::ws::send(&mut ws, json!({ "op": "s", "s": server })).await;
+    common::ws::until(&mut ws, |f| f["op"] == "ok").await;
+
+    let (status, body) = put_icon(&mut ada, &server, PNG).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        common::ws::server_deltas(&state, &mut ws, sid).await,
+        vec![json!({ "k": "a" })]
+    );
+    let res = ada
+        .send(Method::DELETE, &format!("/api/servers/{server}/icon"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        common::ws::server_deltas(&state, &mut ws, sid).await,
+        vec![json!({ "k": "a" })]
+    );
+}

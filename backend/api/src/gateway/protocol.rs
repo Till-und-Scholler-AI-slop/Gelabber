@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::auth::user::ProfileSummary;
 use crate::i18n::Locale;
 
 /// Redis Pub/Sub channel / replay-key prefix. Keep it short.
@@ -706,6 +707,11 @@ pub enum ServerFrame {
     /// socket that connects while either is set.
     #[serde(rename = "nf")]
     Notifiers { front: Vec<Uuid>, native: bool },
+    /// A DM peer's profile changed (GEL-278): clients patch the DM list,
+    /// message authors and member rows of that user. Only to the sockets of
+    /// accounts that share a DM with them.
+    #[serde(rename = "pf")]
+    Profile { p: ProfileSummary },
 }
 
 /// A conversation's new read position and what is still unread after it.
@@ -960,6 +966,8 @@ pub enum UserFrame {
     Blocks,
     #[serde(rename = "nf")]
     Notifiers { front: Vec<Uuid>, native: bool },
+    #[serde(rename = "pf")]
+    Profile { p: ProfileSummary },
 }
 
 impl From<UserFrame> for ServerFrame {
@@ -975,6 +983,7 @@ impl From<UserFrame> for ServerFrame {
             UserFrame::MessageRequests => Self::MessageRequests,
             UserFrame::Blocks => Self::Blocks,
             UserFrame::Notifiers { front, native } => Self::Notifiers { front, native },
+            UserFrame::Profile { p } => Self::Profile { p },
         }
     }
 }
@@ -1545,5 +1554,28 @@ mod tests {
             );
             assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
         }
+    }
+
+    /// A DM peer's profile survives Redis and reaches the socket as `pf`,
+    /// with every field present (`null` when unset).
+    #[test]
+    fn profile_frame_wire_format() {
+        let p = crate::auth::user::ProfileSummary {
+            user_id: Uuid::from_u128(1),
+            name: "Ada".into(),
+            avatar_url: None,
+            status_text: Some("Im Urlaub".into()),
+            accent_color: Some("#3366ff".into()),
+            avatar_decoration: None,
+        };
+        let frame = super::UserFrame::Profile { p };
+        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","avatar_url":null,"status_text":"Im Urlaub","accent_color":"#3366ff","avatar_decoration":null}}"##;
+        let raw = serde_json::to_string(&frame).unwrap();
+        assert_eq!(raw, wire);
+        assert_eq!(
+            serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
+            frame
+        );
+        assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
     }
 }

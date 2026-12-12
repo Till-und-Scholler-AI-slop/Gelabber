@@ -1,7 +1,7 @@
 //! `users` table access and the public `User` shape.
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -39,6 +39,32 @@ pub struct ProfileCard {
     pub banner_url: Option<String>,
     /// One of `validate::AVATAR_DECORATIONS`.
     pub avatar_decoration: Option<String>,
+}
+
+/// The part of a profile that member lists, message authors and the DM
+/// list show. Sent live when the profile changes: the server event
+/// `{"k": "m", "profile": …}` and the user frame `pf`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProfileSummary {
+    pub user_id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub status_text: Option<String>,
+    pub accent_color: Option<String>,
+    pub avatar_decoration: Option<String>,
+}
+
+impl From<&User> for ProfileSummary {
+    fn from(user: &User) -> Self {
+        Self {
+            user_id: user.id,
+            name: user.name.clone(),
+            avatar_url: user.avatar_url.clone(),
+            status_text: user.card.status_text.clone(),
+            accent_color: user.card.accent_color.clone(),
+            avatar_decoration: user.card.avatar_decoration.clone(),
+        }
+    }
 }
 
 /// What another member may see about an account: the profile card without

@@ -6,12 +6,14 @@ use axum::extract::State;
 use axum::response::Json;
 use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
-use crate::auth::user::{self, ProfilePatch, PublicProfile, User};
+use crate::auth::user::{self, ProfilePatch, ProfileSummary, PublicProfile, User};
 use crate::auth::validate;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
+use crate::gateway::{EventKind, publish_server};
 use crate::i18n::Locale;
 use crate::json::Body;
 use crate::path::Id;
@@ -172,4 +174,60 @@ async fn put_locale(
         tracing::debug!(error = error.code(), "locale not announced");
     }
     Ok(Json(LocaleResponse { locale: saved }))
+}
+
+/// After a committed profile change (GEL-278): the server event
+/// `{"k": "m", "profile": …}` once in every server the person is a member
+/// of, and the user frame `pf` to everyone who shares a DM with them. Best
+/// effort: a client that misses it catches up with its next refetch.
+pub(crate) async fn publish_changed(state: &AppState, user: &User) {
+    let profile = ProfileSummary::from(user);
+    let servers: Vec<Uuid> =
+        match sqlx::query_scalar("SELECT server_id FROM server_members WHERE user_id = $1")
+            .bind(user.id)
+            .fetch_all(&state.db)
+            .await
+        {
+            Ok(servers) => servers,
+            Err(err) => {
+                tracing::warn!(error = %err, "profile change: servers not read");
+                Vec::new()
+            }
+        };
+    let delta = serde_json::json!({ "k": "m", "profile": profile });
+    for server_id in servers {
+        if let Err(err) = publish_server(
+            state,
+            server_id,
+            EventKind::E,
+            Some(user.id),
+            Some(delta.clone()),
+        )
+        .await
+        {
+            tracing::warn!(error = err.code(), %server_id, "profile change event not published");
+        }
+    }
+    let peers: Vec<Uuid> = match sqlx::query_scalar(
+        "SELECT DISTINCT peer.user_id FROM channel_members me \
+         JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
+         JOIN channel_members peer ON peer.channel_id = me.channel_id AND peer.user_id <> me.user_id \
+         WHERE me.user_id = $1",
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(peers) => peers,
+        Err(err) => {
+            tracing::warn!(error = %err, "profile change: DM peers not read");
+            Vec::new()
+        }
+    };
+    let frame = UserFrame::Profile { p: profile };
+    for peer in peers {
+        if let Err(err) = state.gateway.publish_user(peer, &frame).await {
+            tracing::warn!(error = err.code(), "profile change frame not published");
+        }
+    }
 }

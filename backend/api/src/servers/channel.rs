@@ -277,6 +277,7 @@ async fn create_category(
 
     let category = insert_category(&state.db, server_id, &name.expect("validated")).await?;
     info!(server_id = %server_id, category_id = %category.id, "category created");
+    access::publish_changed(&state, server_id).await;
     Ok((StatusCode::CREATED, Json(category)).into_response())
 }
 
@@ -305,6 +306,9 @@ async fn update_category(
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound)?;
+    if updated.name != current.name {
+        access::publish_changed(&state, updated.server_id).await;
+    }
     Ok(Json(updated))
 }
 
@@ -322,6 +326,7 @@ async fn delete_category(
         .execute(&state.db)
         .await?;
     info!(server_id = %member.server.id, category_id = %category_id, "category deleted");
+    access::publish_changed(&state, member.server.id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -348,6 +353,7 @@ async fn create_channel(
     let Some(role_ids) = role_ids else {
         let channel = insert_channel(&state.db, server_id, category_id, &name, kind).await?;
         info!(server_id = %server_id, channel_id = %channel.id, kind = kind.name(), "channel created");
+        access::publish_changed(&state, server_id).await;
         return Ok((StatusCode::CREATED, Json(channel)).into_response());
     };
 
@@ -438,6 +444,8 @@ async fn update_channel(
     if before.is_some() {
         info!(server_id = %server_id, channel_id = %channel_id, limited = updated.limited, roles = updated.role_ids.len(), "channel access changed");
         access::announce(&state, server_id).await;
+    } else if updated.name != current.name || updated.category_id != current.category_id {
+        access::publish_changed(&state, server_id).await;
     }
     Ok(Json(updated))
 }
@@ -500,6 +508,7 @@ async fn delete_channel(
         .announce_recheck(Recheck::Channel(channel_id))
         .await;
     info!(server_id = %member.server.id, channel_id = %channel_id, "channel deleted");
+    access::publish_channel_deleted(&state, server_id, channel_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
