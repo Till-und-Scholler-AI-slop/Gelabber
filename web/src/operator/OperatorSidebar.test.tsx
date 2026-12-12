@@ -60,6 +60,7 @@ describe("operator sidebar", () => {
       ["/operator/reports", "Meldungen"],
       ["/operator/feedback", "Feedback"],
       ["/operator/usage", "Auslastung"],
+      ["/operator/notice", "Hinweis"],
     ]);
     // The user panel stays at the bottom, as in every sidebar.
     expect(html).toMatch(/<footer data-user-panel=""><\/footer><\/aside>$/);
@@ -109,6 +110,7 @@ describe("operator sidebar", () => {
       "Reports",
       "Feedback",
       "Usage",
+      "Notice",
     ]);
     expect(html).toContain('<span class="sr-only">1 open report</span>');
   });

@@ -410,7 +410,11 @@ describe("operator routes", () => {
 
   it("gives every page of Betrieb its own address inside the workspace", async () => {
     signIn(true);
-    expect(OPERATOR_PAGES).toEqual(OLD_PAGES.map(([, now]) => now));
+    // Hinweis (GEL-308) came after the move and has no old address.
+    expect(OPERATOR_PAGES).toEqual([
+      ...OLD_PAGES.map(([, now]) => now),
+      "notice",
+    ]);
     for (const page of OPERATOR_PAGES) {
       const matches = router.matchRoutes(`/operator/${page}`, {});
       expect(matches.map((match) => match.routeId)).toEqual([

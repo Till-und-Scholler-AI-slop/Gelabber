@@ -8,6 +8,7 @@ export const OPERATOR_PAGES = [
   "reports",
   "feedback",
   "usage",
+  "notice",
 ] as const;
 
 export type OperatorPage = (typeof OPERATOR_PAGES)[number];

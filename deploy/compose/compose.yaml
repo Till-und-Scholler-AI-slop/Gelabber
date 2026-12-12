@@ -50,6 +50,8 @@ services:
       GELABBER_INVITE_REQUEST: ${GELABBER_INVITE_REQUEST:-}
       GELABBER_SOURCE_URL: ${GELABBER_SOURCE_URL:-}
       GELABBER_OPERATOR_GUIDE_URL: ${GELABBER_OPERATOR_GUIDE_URL:-}
+      # The status page the app links while the server does not answer.
+      GELABBER_STATUS_URL: ${GELABBER_STATUS_URL:-}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
       # Whether the API sends account mail and names operators: the public
       # feedback form needs both (deploy/README.md, "Feedback").

@@ -1,6 +1,7 @@
 // The app's frame: the shared controls in components/ui, the sidebars,
 // server rail, user panel, quick switcher, shortcuts, toasts, row menus,
-// connection notices and the workspace pages. Direct messages have `dms`.
+// connection notices, the operators' notice and the workspace pages. Direct
+// messages have `dms`.
 import { defineCatalog } from "../catalog.ts";
 
 export const shell = defineCatalog(
@@ -73,6 +74,13 @@ export const shell = defineCatalog(
     "connection.limited":
       "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden.",
     "connection.restored": "Verbindung wiederhergestellt",
+    "notice.kind.maintenance": "Wartung",
+    "notice.kind.outage": "Störung",
+    "notice.scheduledSameDay":
+      "Geplante Wartung am {date} von {start} bis {end}",
+    "notice.scheduledFrom": "Geplante Wartung am {date} ab {start}",
+    "notice.scheduledSpan": "Geplante Wartung vom {start} bis {end}",
+    "notice.close": "Hinweis schließen",
     "userPanel.settings": "Einstellungen",
     "userPanel.menuLabel": "Benutzermenü",
     "userPanel.accountLabel": "Benutzerkonto",
@@ -250,6 +258,7 @@ export const shell = defineCatalog(
     "recovery.retryNow": "Jetzt erneut versuchen",
     "recovery.signingOut": "Wird abgemeldet…",
     "recovery.signOutAgain": "Erneut abmelden",
+    "recovery.status": "Status ansehen",
     "typing.one": "{name} tippt…",
     "typing.two": "{first} und {second} tippen…",
     "typing.more": {
@@ -353,6 +362,13 @@ export const shell = defineCatalog(
     "connection.limited":
       "Too many Gelabber windows are open for this account. Close one to connect.",
     "connection.restored": "Connection restored",
+    "notice.kind.maintenance": "Maintenance",
+    "notice.kind.outage": "Outage",
+    "notice.scheduledSameDay":
+      "Scheduled maintenance on {date} from {start} to {end}",
+    "notice.scheduledFrom": "Scheduled maintenance on {date} from {start}",
+    "notice.scheduledSpan": "Scheduled maintenance from {start} to {end}",
+    "notice.close": "Close notice",
     "userPanel.settings": "Settings",
     "userPanel.menuLabel": "User menu",
     "userPanel.accountLabel": "User account",
@@ -526,6 +542,7 @@ export const shell = defineCatalog(
     "recovery.retryNow": "Try again now",
     "recovery.signingOut": "Signing out…",
     "recovery.signOutAgain": "Sign out again",
+    "recovery.status": "View status",
     "typing.one": "{name} is typing…",
     "typing.two": "{first} and {second} are typing…",
     "typing.more": {

@@ -9,7 +9,9 @@ import {
 } from "../auth/session.ts";
 import { useCooldown } from "../auth/useCooldown.ts";
 import { AuthFrame } from "../pages/AuthLayout.tsx";
+import { usePublicPages } from "../public/pages.ts";
 import { Button } from "./ui/Button.tsx";
+import { buttonClass } from "./ui/buttonClass.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 
@@ -53,6 +55,8 @@ function SessionCheckFailed() {
   const t = useT(shell);
   const online = useOnline();
   const checking = useSessionProblems((state) => state.checking);
+  // The instance's status page, when it names one (GEL-308).
+  const { statusUrl } = usePublicPages();
   const [firstWait] = useState(() =>
     secondsUntil(useSessionProblems.getState().retryAt),
   );
@@ -104,6 +108,16 @@ function SessionCheckFailed() {
           >
             {t("recovery.retryNow")}
           </Button>
+          {online && statusUrl ? (
+            <a
+              href={statusUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClass({ size: "lg" })}
+            >
+              {t("recovery.status")}
+            </a>
+          ) : null}
         </div>
       </section>
     </AuthFrame>

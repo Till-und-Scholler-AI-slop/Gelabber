@@ -2,6 +2,7 @@
 // owns that. Everyone but an operator gets `404 not_found` from these.
 
 import { api } from "../api/client.ts";
+import type { Notice } from "../notice/notice.ts";
 import type {
   Account,
   AccountPage,
@@ -11,6 +12,7 @@ import type {
   Invitation,
   InvitationPage,
   InvitationQuery,
+  NoticeInput,
   OperatorFeedback,
   OperatorFeedbackMessage,
   OperatorFeedbackPage,
@@ -130,3 +132,11 @@ export const reopenFeedback = (id: string) =>
 
 export const deleteFeedback = (id: string) =>
   api<null>(`/operator/feedback/${id}`, { method: "DELETE" });
+
+/** Replaces the active notice with a new one (new id); 422 names the field. */
+export const publishNotice = (input: NoticeInput) =>
+  api<Notice>("/operator/notice", { method: "PUT", body: input });
+
+/** Removes the active notice; `204` also when there was none. */
+export const removeNotice = () =>
+  api<null>("/operator/notice", { method: "DELETE" });
