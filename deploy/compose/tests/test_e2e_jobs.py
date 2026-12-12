@@ -343,17 +343,24 @@ class Outcome(unittest.TestCase):
             with self.subTest(results=(plan, faults, desktop)):
                 self.assertEqual(e2e_jobs.result(plan, faults, desktop), expected)
 
-    def test_the_issue_job_reads_the_outcome(self):
+    def test_the_closing_job_takes_every_job_into_account(self):
         jobs = workflow_data.load('e2e-extended.yml')['jobs']
-        self.assertEqual(set(jobs['outcome']['needs']),
-                         {'plan', 'quick', 'build-backend', 'build-desktop-tests', 'faults', 'desktop-live'})
-        # It only reads, so every planned run shows it; only the issue is
-        # for pushes. A pull request that plans nothing (Dependabot's) starts
-        # no runner for it (GEL-578).
-        self.assertEqual(jobs['outcome']['if'], "${{ !cancelled() && needs.plan.result != 'skipped' }}")
-        self.assertEqual(jobs['report']['needs'], 'outcome')
-        step = next(step for step in jobs['report']['steps'] if 'run' in step)
-        self.assertEqual(step['env']['RESULT'], '${{ needs.outcome.outputs.result }}')
+        tests = set(jobs) - {'outcome', 'report'}
+        for closing in ('outcome', 'report'):
+            with self.subTest(job=closing):
+                # Every job of the run, each shard's matrix included (GEL-584).
+                self.assertEqual(set(jobs[closing]['needs']), tests)
+                result = next(step for step in jobs[closing]['steps'] if step.get('id') == 'result')
+                self.assertEqual({value for value in result['env'].values() if value.endswith('.result }}')},
+                                 {f'${{{{ needs.{job}.result }}}}' for job in tests})
+                self.assertIn('e2e_jobs.py outcome', result['run'])
+        # `outcome` only reads, so pull requests and runs by hand show it;
+        # the issue is for pushes and the nightly run (test_workflow_rules.py
+        # starts each event's jobs).
+        self.assertNotIn('permissions', jobs['outcome'])
+        self.assertEqual(jobs['report']['permissions'], {'contents': 'read', 'issues': 'write'})
+        step = jobs['report']['steps'][-1]
+        self.assertEqual(step['env']['RESULT'], '${{ steps.result.outputs.result }}')
         self.assertEqual(step['run'], 'python3 .github/workflows/scripts/e2e_jobs.py report "$RESULT"')
 
 
@@ -494,14 +501,19 @@ class Libwebrtc(unittest.TestCase):
 class QuickChecks(unittest.TestCase):
     def test_only_complete_runs_of_the_selected_suite_clear_its_issue(self):
         env = dict(PLAN='success', QUICK='true', BOTH='true', SMOKE='success', BACKEND_BUILD='skipped',
-                   DESKTOP_BUILD='skipped', FAULTS='skipped', DESKTOP='skipped')
-        full = dict(QUICK='false', SMOKE='skipped', BACKEND_BUILD='success', DESKTOP_BUILD='success')
+                   DESKTOP_BUILD='skipped', FAULTS='skipped', SERVER_CHECKS='skipped', PWA_SMOKE='skipped',
+                   DESKTOP='skipped')
+        full = dict(QUICK='false', SMOKE='skipped', BACKEND_BUILD='success', DESKTOP_BUILD='success',
+                    SERVER_CHECKS='success', PWA_SMOKE='success')
         for change, expected in [
                 ({}, 'success'), (dict(BOTH='false'), 'other'), (dict(SMOKE='failure'), 'failure'),
                 (dict(SMOKE='cancelled'), 'failure'), (dict(PLAN='failure'), 'failure'),
                 (dict(QUICK='false'), 'other'),
                 (full | dict(FAULTS='success', DESKTOP='success'), 'success'),
                 (full | dict(FAULTS='failure', DESKTOP='success'), 'failure'),
+                (full | dict(FAULTS='success', SERVER_CHECKS='failure', DESKTOP='success'), 'failure'),
+                (full | dict(FAULTS='success', PWA_SMOKE='cancelled', DESKTOP='success'), 'failure'),
+                (full | dict(FAULTS='success', PWA_SMOKE='skipped', DESKTOP='success'), 'other'),
                 # A failed build skips the tests it feeds; the run fails.
                 (full | dict(BACKEND_BUILD='failure'), 'failure'),
                 (full | dict(DESKTOP_BUILD='failure', FAULTS='success'), 'failure')]:
@@ -520,7 +532,7 @@ class QuickChecks(unittest.TestCase):
         jobs = workflow['jobs']
         self.assertEqual(jobs['plan']['outputs']['quick'],
                          "${{ github.event_name == 'push' || inputs.quick == true }}")
-        for job in ['faults', 'desktop-live']:
+        for job in ['faults', 'server-checks', 'pwa-smoke', 'desktop-live']:
             self.assertIn("needs.plan.outputs.quick != 'true'", jobs[job]['if'])
             self.assertEqual(jobs[job]['steps'][0]['with']['ref'], '${{ needs.plan.outputs.sha }}')
         self.assertIn("needs.plan.outputs.quick == 'true'", jobs['quick']['if'])
@@ -544,7 +556,7 @@ class BuildOnce(unittest.TestCase):
         return '\n'.join(str(step.get('run', '')) for step in self.jobs[job]['steps'])
 
     def test_the_test_jobs_compile_nothing(self):
-        for job in ('faults', 'desktop-live'):
+        for job in ('faults', 'server-checks', 'pwa-smoke', 'desktop-live'):
             with self.subTest(job=job):
                 for tool in ('cargo ', 'rust-toolchain.sh', 'mediasoup-build-tools.py', 'rust-cache'):
                     self.assertNotIn(tool, self.runs(job) + str(self.jobs[job]['steps']))
@@ -570,7 +582,7 @@ class BuildOnce(unittest.TestCase):
     def test_the_test_jobs_run_what_the_build_jobs_upload(self):
         uploaded = {step['with']['name']: job for job in ('build-backend', 'build-desktop-tests')
                     for step in self.jobs[job]['steps'] if step.get('uses', '').startswith('actions/upload-artifact@')}
-        for job in ('faults', 'desktop-live'):
+        for job in ('faults', 'server-checks', 'desktop-live'):
             with self.subTest(job=job):
                 needs = set(self.jobs[job]['needs'])
                 for step in self.jobs[job]['steps']:
@@ -598,7 +610,7 @@ class BuildOnce(unittest.TestCase):
         self.assertEqual([step['if'] for step in backend], ["matrix.server == 'this tree'"])
 
     def test_postgres_runs_in_memory_without_fsync(self):
-        for job in ('quick', 'faults', 'desktop-live'):
+        for job in ('quick', 'faults', 'server-checks', 'desktop-live'):
             with self.subTest(job=job):
                 postgres = self.jobs[job]['services']['postgres']
                 self.assertIn('--tmpfs /var/lib/postgresql', postgres['options'])

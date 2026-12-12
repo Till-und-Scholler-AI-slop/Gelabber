@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# The browser checks of e2e-extended.yml's `faults` job against a running
-# app (web/scripts/e2e/server-checks.mjs, `npm run test:e2e-server`): starts
-# the built API and SFU and the web client's Vite, waits until all three
-# answer, runs the checks and stops the three again.
+# The browser checks of e2e-extended.yml's `server-checks` jobs against a
+# running app (web/scripts/e2e/server-checks.mjs, `npm run test:e2e-server`):
+# starts the built API and SFU and the web client's Vite, waits until all
+# three answer, runs the checks and stops the three again.
 #
-#   e2e-server-checks.sh    after `cargo build -p gelabber-api -p gelabber-media`
+#   e2e-server-checks.sh [<check>...]
+#                           after `cargo build -p gelabber-api -p gelabber-media`
 #                           and `npm ci` in web/
+#
+# Without arguments it runs every check; else the checks named as
+# server-checks.mjs lists them (e2e/chat-workflows.mjs, smoke-reactions.mjs).
 #
 # The API reads its environment (API_ADDR=127.0.0.1:8080, DATABASE_URL, …)
 # from the caller; GELABBER_SMOKE_URL is Vite on 127.0.0.1:5174. The
@@ -44,4 +48,7 @@ until curl -fsS http://127.0.0.1:8080/ready >/dev/null \
   fi
   sleep 2
 done
-npm run --prefix web test:e2e-server
+if [ "$#" -gt 0 ]; then
+  set -- -- "$@"
+fi
+npm run --prefix web test:e2e-server "$@"

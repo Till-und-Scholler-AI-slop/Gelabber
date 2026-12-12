@@ -389,12 +389,30 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # The faults in both browsers and the scenarios without faults in Chromium
+  # (scripts/e2e-faults.sh), one shard per job: about four minutes each
+  # instead of 18 in a row (GEL-584). Each installs only its browser.
+  # test_e2e_faults_steps.py checks that the shards run every case once.
   faults:
-    name: Fault acceptance (Chromium, Firefox)
+    name: Faults (${{ matrix.browser }} / ${{ matrix.profiles }})
     needs: [plan, build-backend]
     if: needs.plan.outputs.quick != 'true' && needs.plan.outputs.faults == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chromium
+            profiles: core-faults
+          - browser: chromium
+            profiles: media
+          - browser: chromium
+            profiles: core access media-faults
+          - browser: firefox
+            profiles: core-faults
+          - browser: firefox
+            profiles: media-faults
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: read
@@ -404,82 +422,150 @@ jobs:
       - *checkout
       - *login
       - *minio
-      - name: The API and the media server of build-backend
+      - &backend-binaries
+        name: The API and the media server of build-backend
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: backend-binaries
           path: backend/target/debug
 
       # An artifact keeps no file modes.
-      - name: Make the servers executable
+      - &executable
+        name: Make the servers executable
         run: chmod +x backend/target/debug/gelabber-api backend/target/debug/gelabber-media
 
       - *node
       - *npm-cache
 
       # PulseAudio: Firefox runs an AudioContext only with an audio output (GEL-417).
-      - name: Install real browsers, SQL fixture client and sound server
+      - name: Install the shard's browser, SQL fixture client and sound server
+        env:
+          BROWSER: ${{ matrix.browser }}
         run: |
           set -euo pipefail
           .github/workflows/scripts/apt-install.sh postgresql-client pulseaudio pulseaudio-utils
           npm ci --prefix web
-          .github/workflows/scripts/playwright-browsers.sh chromium firefox
+          .github/workflows/scripts/playwright-browsers.sh "$BROWSER"
 
       - name: Prepare dedicated fault database, bucket and immutable API/SFU copies
         env:
           GELABBER_E2E_PREPARE_MEDIA: "true"
         run: node web/scripts/e2e/ci-fault-prepare.mjs
 
-      # The faults in both browsers, the scenarios without faults in Chromium.
-      - name: Real app scenarios and faults in both browsers
-        run: .github/workflows/scripts/e2e-faults.sh
+      # PROFILES unquoted: one argument each.
+      - name: The shard's app scenarios and faults
+        env:
+          BROWSER: ${{ matrix.browser }}
+          PROFILES: ${{ matrix.profiles }}
+        run: .github/workflows/scripts/e2e-faults.sh "$BROWSER" $PROFILES
 
       - name: Upload redacted owned fault results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: app-acceptance-core-faults
+          name: app-acceptance-${{ matrix.browser }}-${{ strategy.job-index }}
           path: /tmp/gelabber-e2e/*.json
           if-no-files-found: warn
 
-      # web/scripts/e2e/server-checks.mjs lists the checks; they run even when a
-      # fault run failed.
+      - &minio-logs
+        name: Dump test MinIO logs
+        if: failure()
+        run: docker logs gelabber-rust-minio
+
+      - &stop-minio
+        name: Stop owned test MinIO
+        if: always()
+        run: docker rm -f gelabber-rust-minio || true
+
+  # The browser checks against the API, gateway and SFU
+  # (web/scripts/e2e/server-checks.mjs lists them), in two jobs of about two
+  # minutes (GEL-584); only the second needs Firefox.
+  server-checks:
+    name: Server checks (${{ matrix.browsers }})
+    needs: [plan, build-backend]
+    if: needs.plan.outputs.quick != 'true' && needs.plan.outputs.faults == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browsers: chromium
+            checks: e2e/chat-workflows.mjs e2e/search-context.mjs e2e/webapp-accessibility.mjs smoke-source-audio.mjs
+          - browsers: chromium firefox
+            checks: smoke-reactions.mjs smoke-call-sounds.mjs smoke-audio-processing.mjs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    services: *services
+    env: *storage
+    steps:
+      - *checkout
+      - *login
+      - *minio
+      - *backend-binaries
+      - *executable
+      - *node
+      - *npm-cache
+
+      # e2e-server-checks.sh starts PulseAudio for Firefox (GEL-417).
+      # BROWSERS unquoted: one argument each.
+      - name: Install the job's browsers and sound server
+        env:
+          BROWSERS: ${{ matrix.browsers }}
+        run: |
+          set -euo pipefail
+          .github/workflows/scripts/apt-install.sh pulseaudio pulseaudio-utils
+          npm ci --prefix web
+          .github/workflows/scripts/playwright-browsers.sh $BROWSERS
+
       - name: Browser checks against the API, gateway and SFU
-        if: ${{ !cancelled() }}
         env:
           API_ADDR: 127.0.0.1:8080
           MINIO_PUBLIC_ENDPOINT: http://127.0.0.1:9000
           MINIO_BUCKET: gelabber-server-checks
           GELABBER_SMOKE_URL: http://127.0.0.1:5174
           GELABBER_SERVER_CHECKS_REPORT: /tmp/gelabber-server-checks
-        run: .github/workflows/scripts/e2e-server-checks.sh
+          CHECKS: ${{ matrix.checks }}
+        run: .github/workflows/scripts/e2e-server-checks.sh $CHECKS
 
       - name: Upload the browser checks' screenshots and reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: server-checks
+          name: server-checks-${{ strategy.job-index }}
           path: /tmp/gelabber-server-checks/
           if-no-files-found: warn
 
-      # The service worker, manifest and install flow against the production
-      # nginx with the built client, as docs/v0.6-pwa.md describes.
-      - name: PWA smoke against the production nginx (Chromium)
-        if: ${{ !cancelled() }}
+      - *minio-logs
+      - *stop-minio
+
+  # The service worker, manifest and install flow against the production
+  # nginx with the built client, as docs/v0.6-pwa.md describes. It needs no
+  # server, so it starts with the plan (GEL-584).
+  pwa-smoke:
+    name: PWA smoke against the production nginx (Chromium)
+    needs: plan
+    if: needs.plan.outputs.quick != 'true' && needs.plan.outputs.faults == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - *npm-cache
+
+      - name: Install Chromium
+        run: |
+          set -euo pipefail
+          npm ci --prefix web
+          .github/workflows/scripts/playwright-browsers.sh chromium
+
+      - name: PWA smoke
         run: .github/workflows/scripts/e2e-pwa-smoke.sh
 
-      - name: Dump test MinIO logs
-        if: failure()
-        run: docker logs gelabber-rust-minio
-
-      - name: Stop owned test MinIO
+      - name: Stop the nginx
         if: always()
-        run: |
-          for name in gelabber-rust-minio gelabber-pwa-test; do
-            if docker container inspect "$name" >/dev/null 2>&1; then
-              docker rm -f "$name"
-            fi
-          done
+        run: docker rm -f gelabber-pwa-test || true
 
   # The desktop app's tests against the same kind of stack, seeded like the
   # parity scenes (desktop/live-tests.sh, GEL-376). Beside the faults, so it adds no wall time.
@@ -621,25 +707,27 @@ jobs:
         run: docker rm -f gelabber-desktop-minio || true
 
   # The run's outcome from its jobs (scripts/e2e_jobs.py): a timed-out job
-  # fails it, a skipped one leaves it open. Read-only, so every planned run
-  # shows it; a pull request that plans nothing starts no runner (GEL-578).
+  # fails it, a skipped one leaves it open. Pull requests and runs by hand
+  # only show it, read-only; a pull request that plans nothing starts no
+  # runner (GEL-578). Pushes and the nightly run report it in `report`
+  # instead, so every run has one closing job (GEL-584).
   outcome:
     name: The run's outcome
-    needs: [plan, quick, build-backend, build-desktop-tests, faults, desktop-live]
-    if: ${{ !cancelled() && needs.plan.result != 'skipped' }}
+    needs: &tests [plan, quick, build-backend, build-desktop-tests, faults, server-checks, pwa-smoke, desktop-live]
+    if: >-
+      !cancelled() && needs.plan.result != 'skipped' &&
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    outputs:
-      result: ${{ steps.result.outputs.result }}
-      branch: ${{ needs.plan.outputs.branch }}
-      sha: ${{ needs.plan.outputs.sha }}
     steps:
-      - name: Checkout
+      - &trusted-checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Result
+      - &result
+        name: Result
         id: result
         env:
           PLAN: ${{ needs.plan.result }}
@@ -649,18 +737,23 @@ jobs:
           BACKEND_BUILD: ${{ needs.build-backend.result }}
           DESKTOP_BUILD: ${{ needs.build-desktop-tests.result }}
           FAULTS: ${{ needs.faults.result }}
+          SERVER_CHECKS: ${{ needs.server-checks.result }}
+          PWA_SMOKE: ${{ needs.pwa-smoke.result }}
           DESKTOP: ${{ needs.desktop-live.result }}
         run: |
           set -euo pipefail
           echo "result=$(python3 .github/workflows/scripts/e2e_jobs.py outcome)" \
             | tee -a "$GITHUB_OUTPUT"
 
-  # One issue per branch and suite. Only a green run covering both areas
-  # of the same suite closes it. Manual and PR runs never touch issues.
+  # The outcome as `outcome` takes it, and the issue for it: one per branch
+  # and suite. Only a green run covering both areas of the same suite closes
+  # it. Manual and PR runs never touch issues.
   report:
-    name: Issue for the run's result
-    needs: outcome
-    if: ${{ !cancelled() && needs.outcome.result == 'success' && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' }}
+    name: The run's outcome and its issue
+    needs: *tests
+    if: >-
+      !cancelled() && needs.plan.result != 'skipped' &&
+      github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -668,17 +761,15 @@ jobs:
       issues: write
     steps:
       # The trusted workflow ref handles reporting, including on schedules.
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *trusted-checkout
+      - *result
 
       - name: Open, update or close the issue
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ needs.outcome.outputs.result }}
+          RESULT: ${{ steps.result.outputs.result }}
           SUITE: ${{ github.event_name == 'push' && 'quick' || 'full' }}
-          TEST_BRANCH: ${{ needs.outcome.outputs.branch }}
-          TEST_SHA: ${{ needs.outcome.outputs.sha }}
+          TEST_BRANCH: ${{ needs.plan.outputs.branch }}
+          TEST_SHA: ${{ needs.plan.outputs.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 .github/workflows/scripts/e2e_jobs.py report "$RESULT"

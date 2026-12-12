@@ -166,7 +166,8 @@ def outcome(env):
     failed build of the full suite fails it, though its tests then skip."""
     if env['QUICK'] == 'true':
         return result(env['PLAN'], env['SMOKE'], 'success' if env['BOTH'] == 'true' else 'skipped')
-    return result(env['PLAN'], env['BACKEND_BUILD'], env['DESKTOP_BUILD'], env['FAULTS'], env['DESKTOP'])
+    return result(env['PLAN'], env['BACKEND_BUILD'], env['DESKTOP_BUILD'], env['FAULTS'],
+                  env['SERVER_CHECKS'], env['PWA_SMOKE'], env['DESKTOP'])
 
 
 def gh(repo, *args):

@@ -196,7 +196,8 @@ class NeverMerged(unittest.TestCase):
         release = pull_request('rafiistcool', 'release/v0.18.0', 'main')
         plan = {'plan': {'faults': 'true', 'desktop': 'true'}}
         self.assertEqual(started('e2e-extended.yml', release, plan),
-                         {'plan', 'build-backend', 'build-desktop-tests', 'faults', 'desktop-live', 'outcome'})
+                         {'plan', 'build-backend', 'build-desktop-tests', 'faults', 'server-checks', 'pwa-smoke',
+                          'desktop-live', 'outcome'})
 
 
 class ExtendedE2EPaths(unittest.TestCase):
@@ -214,16 +215,24 @@ class ExtendedE2EPaths(unittest.TestCase):
     def test_a_push_runs_the_quick_checks(self):
         for paths in (['desktop/ui/src/app.rs'], ['web/src/account/uploadQuota.test.tsx'], ['backend/api/src/main.rs']):
             with self.subTest(paths=paths):
-                self.assertEqual(self.run_for('push', paths, 'true'), {'plan', 'quick', 'outcome', 'report'})
+                self.assertEqual(self.run_for('push', paths, 'true'), {'plan', 'quick', 'report'})
 
     def test_a_push_that_concerns_neither_job_runs_none(self):
-        self.assertEqual(self.run_for('push', ['AGENTS.md'], 'true'), {'plan', 'outcome', 'report'})
+        self.assertEqual(self.run_for('push', ['AGENTS.md'], 'true'), {'plan', 'report'})
 
     def test_the_nightly_run_runs_the_full_matrix(self):
         # The build jobs belong to it alone; a push builds in its quick job (GEL-583).
         self.assertEqual(self.run_for('schedule', None, 'false'),
-                         {'plan', 'build-backend', 'build-desktop-tests', 'faults', 'desktop-live', 'outcome',
-                          'report'})
+                         {'plan', 'build-backend', 'build-desktop-tests', 'faults', 'server-checks', 'pwa-smoke',
+                          'desktop-live', 'report'})
+
+    def test_runs_by_hand_show_the_outcome_and_touch_no_issue(self):
+        # One closing job per run; only `report` may write issues (GEL-584).
+        for quick, expected in (('false', {'plan', 'build-backend', 'build-desktop-tests', 'faults',
+                                           'server-checks', 'pwa-smoke', 'desktop-live', 'outcome'}),
+                                ('true', {'plan', 'quick', 'outcome'})):
+            with self.subTest(quick=quick):
+                self.assertEqual(self.run_for('workflow_dispatch', None, quick), expected)
 
 
 class CacheCleanup(unittest.TestCase):
