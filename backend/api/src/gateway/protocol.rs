@@ -712,6 +712,10 @@ pub enum ServerFrame {
     /// accounts that share a DM with them.
     #[serde(rename = "pf")]
     Profile { p: ProfileSummary },
+    /// The operators' notice changed (GEL-308): fetch `/api/notice` again.
+    /// To every socket of every account.
+    #[serde(rename = "nt")]
+    Notice,
 }
 
 /// A conversation's new read position and what is still unread after it.
@@ -984,6 +988,22 @@ impl From<UserFrame> for ServerFrame {
             UserFrame::Blocks => Self::Blocks,
             UserFrame::Notifiers { front, native } => Self::Notifiers { front, native },
             UserFrame::Profile { p } => Self::Profile { p },
+        }
+    }
+}
+
+/// What goes to every socket on every API process (`Gateway::broadcast`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op")]
+pub enum BroadcastFrame {
+    #[serde(rename = "nt")]
+    Notice,
+}
+
+impl From<BroadcastFrame> for ServerFrame {
+    fn from(frame: BroadcastFrame) -> Self {
+        match frame {
+            BroadcastFrame::Notice => Self::Notice,
         }
     }
 }
@@ -1574,6 +1594,21 @@ mod tests {
         assert_eq!(raw, wire);
         assert_eq!(
             serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
+            frame
+        );
+        assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
+    }
+
+    /// A changed notice survives Redis and reaches every socket as `nt`,
+    /// with nothing else in it.
+    #[test]
+    fn notice_frame_wire_format() {
+        let frame = super::BroadcastFrame::Notice;
+        let wire = r#"{"op":"nt"}"#;
+        let raw = serde_json::to_string(&frame).unwrap();
+        assert_eq!(raw, wire);
+        assert_eq!(
+            serde_json::from_str::<super::BroadcastFrame>(&raw).unwrap(),
             frame
         );
         assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);

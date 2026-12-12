@@ -725,6 +725,7 @@ export class Gateway {
       case "bl":
       case "nf":
       case "pf":
+      case "nt":
         for (const listener of this.accountListeners) {
           if (!alive()) return;
           listener(frame);

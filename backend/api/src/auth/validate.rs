@@ -182,6 +182,20 @@ fn optional_text(
     Some(Some(value.to_owned()))
 }
 
+/// Required free text: [`optional_text`], with empty `required`.
+pub fn required_text(
+    field: &'static str,
+    raw: &str,
+    max: usize,
+    multiline: bool,
+    errors: &mut FieldErrors,
+) -> Option<String> {
+    optional_text(field, raw, max, multiline, errors)?.or_else(|| {
+        errors.insert(field, "required");
+        None
+    })
+}
+
 /// Explicit bidi embeddings, overrides and isolates (U+202A-U+202E,
 /// U+2066-U+2069). Shown inline next to names in the member list, an
 /// unterminated override could reorder the text after it. Marks (LRM, RLM,

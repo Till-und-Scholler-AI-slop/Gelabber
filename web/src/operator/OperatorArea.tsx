@@ -5,6 +5,7 @@ import type { OperatorPage } from "./areas.ts";
 import { AccountsPage } from "./pages/AccountsPage.tsx";
 import { FeedbackPage } from "./pages/FeedbackPage.tsx";
 import { InvitationsPage } from "./pages/InvitationsPage.tsx";
+import { NoticePage } from "./pages/NoticePage.tsx";
 import { ReportsPage } from "./pages/ReportsPage.tsx";
 import { ServersPage } from "./pages/ServersPage.tsx";
 import { UsagePage } from "./pages/UsagePage.tsx";
@@ -34,5 +35,7 @@ export function OperatorArea({
       return <FeedbackPage entry={entry} />;
     case "usage":
       return <UsagePage />;
+    case "notice":
+      return <NoticePage />;
   }
 }

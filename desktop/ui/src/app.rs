@@ -797,6 +797,9 @@ impl GelabberApp {
                 .client
                 .with_state(|s| (s.gateway, s.gateway_refused.clone()));
             screens::shell::connection::show(ui, status, refused.as_deref());
+            // The operator's word to everyone (GEL-308).
+            let notice = self.client.with_state(|s| s.notice.clone());
+            screens::shell::operator_notice::show(&ctx, notice.as_ref());
         } else {
             screens::shell::connection::show(ui, gelabber_client::GatewayStatus::Idle, None);
         }
@@ -1816,6 +1819,96 @@ mod tests {
             harness.run_steps(4);
             assert!(harness.query_by_label("Später").is_none(), "{version:?}");
         }
+    }
+
+    /// "Server antwortet nicht" links to the status page the instance
+    /// names (`status_url` of `/public-pages.json`, GEL-308), in the
+    /// browser; without one there is no link.
+    #[test]
+    fn the_unanswered_session_check_links_to_the_status_page() {
+        use egui_kittest::kittest::Queryable;
+        use testkit::{FakeApi, Reply, launcher, wait_for_label};
+        for (status_url, config) in [
+            (
+                Some("https://status.example.org/gelabber"),
+                "app-status-link",
+            ),
+            (None, "app-status-none"),
+        ] {
+            let _config = crate::platform::paths::testing::TempConfig::new(config);
+            let api = FakeApi::start(false, move |method, path, _| match (method, path) {
+                ("GET", "/auth/session") => Some(Reply::error(503, "upstream_unavailable")),
+                ("GET", "/public-pages.json") => Some(Reply::json(
+                    serde_json::json!({"version": 1, "status_url": status_url}),
+                )),
+                _ => None,
+            });
+            let mut harness = launcher(&api, "/");
+            wait_for_label(&mut harness, "Jetzt erneut versuchen");
+            testkit::eventually("the public pages", || {
+                harness
+                    .state_mut()
+                    .app()
+                    .expect("app")
+                    .client()
+                    .with_state(|s| s.public_pages.is_some())
+            });
+            harness.run_steps(2);
+            let Some(status_url) = status_url else {
+                assert!(harness.query_by_label("Status ansehen").is_none());
+                continue;
+            };
+            let recording = crate::platform::open_testing::Recording::start();
+            harness.get_by_label("Status ansehen").click();
+            harness.run_steps(2);
+            assert_eq!(recording.opened(), vec![status_url.to_owned()]);
+        }
+    }
+
+    /// The operator's notice (GEL-308) shows once signed in, and `nt`
+    /// brings its removal and the next one at once.
+    #[test]
+    fn the_operator_notice_follows_the_gateway() {
+        use egui_kittest::kittest::Queryable;
+        use testkit::{FakeApi, Reply, launcher, wait_for};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("app-operator-notice");
+        let notice = |n: u128, kind: &str, text: &str| {
+            serde_json::json!({
+                "id": uuid::Uuid::from_u128(n), "kind": kind,
+                "text_de": text, "text_en": "English",
+                "starts_at": null, "ends_at": null,
+                "published_at": "2026-12-12T10:00:00Z",
+            })
+        };
+        let up = std::sync::Arc::new(parking_lot::Mutex::new(notice(
+            1,
+            "maintenance",
+            "Heute Abend Wartung.",
+        )));
+        let answer = up.clone();
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            (method == "GET" && path == "/notice")
+                .then(|| Reply::json(serde_json::json!({"notice": *answer.lock()})))
+        });
+        let mut harness = launcher(&api, "/");
+        wait_for(&mut harness, "the notice up at the start", |h| {
+            h.query_by_label("Heute Abend Wartung.").is_some()
+        });
+        assert!(harness.query_by_label("Wartung").is_some());
+
+        *up.lock() = serde_json::Value::Null;
+        api.gateway.push(serde_json::json!({"op": "nt"}));
+        wait_for(&mut harness, "the notice removed", |h| {
+            h.query_by_label("Heute Abend Wartung.").is_none()
+        });
+
+        *up.lock() = notice(2, "outage", "Anrufe brechen ab.");
+        api.gateway.push(serde_json::json!({"op": "nt"}));
+        wait_for(&mut harness, "the next notice", |h| {
+            h.query_by_label("Anrufe brechen ab.").is_some()
+        });
+        assert!(harness.query_by_label("Störung").is_some());
     }
 
     /// A server that no longer supports this version (`426

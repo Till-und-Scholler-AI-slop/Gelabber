@@ -170,6 +170,11 @@ export type AccountFrame =
        * (GEL-278); `p` is checked where it is applied. */
       op: "pf";
       p: unknown;
+    }
+  | {
+      /** An operator published or removed the instance's notice (GEL-308):
+       * fetch `/api/notice` again. Every socket of every account gets it. */
+      op: "nt";
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */
@@ -246,7 +251,8 @@ export function decode(raw: string): ServerFrame | null {
     op === "mr" ||
     op === "bl" ||
     op === "nf" ||
-    op === "pf"
+    op === "pf" ||
+    op === "nt"
   ) {
     if (op === "p") return presenceFrame(value as PresenceFrame);
     return value as ServerFrame;

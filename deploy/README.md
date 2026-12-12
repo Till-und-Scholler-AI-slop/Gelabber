@@ -442,9 +442,10 @@ Values, all empty by default (commented in `.env.example`):
 | `GELABBER_INVITE_REQUEST` | target of "Request an invite": an `https://` URL, or an email address (opened as a mail) | `GELABBER_CONTACT_EMAIL`; with neither, both buttons are left out |
 | `GELABBER_SOURCE_URL` | "Source code" links | the Gelabber repository on GitHub |
 | `GELABBER_OPERATOR_GUIDE_URL` | "Read the operator guide" | this file on GitHub |
+| `GELABBER_STATUS_URL` | a status page you run elsewhere; the app's card "Server antwortet nicht" links it as "Status ansehen" ("View status") in a new tab, and the desktop app opens it in the browser | the card has no such link |
 | `APP_PUBLIC_URL` | the same value as for account mail; absolute canonical and language links, and the sitemap | those links and the sitemap are left out |
 
-An email value that is not a plain address (`name@host`, nothing after it), or a URL value that does not start with `http://` or `https://`, is treated as empty, and the log warns.
+An email value that is not a plain address (`name@host`, nothing after it), or a URL value that does not start with `http://` or `https://`, is treated as empty, and the log warns. `GELABBER_STATUS_URL` must also be printable ASCII without spaces, `"` or `\` (write an international domain in its `xn--` form), because it is written into `/public-pages.json` as it is. Host the status page outside this instance, or it is down whenever the app is.
 
 Text files in `deploy/compose/legal/`, mounted read-only into `web` (details in `legal/README.md`; `.gitignore` keeps them out of commits):
 
@@ -458,7 +459,7 @@ What is left out when something is missing: a page that is not published has no 
 
 - **Who sees the landing page:** `/` serves it only to visitors without a session cookie and without a query string, in German when the browser's first language is German, otherwise in English. Signed-in people get the app as before.
 - **Search engines:** `/robots.txt` allows only `/`, `/de/`, `/en/` and the published legal pages while the landing page is on, and points to `/sitemap.xml` when `APP_PUBLIC_URL` is set. It disallows `/de/feedback` and `/en/feedback`, which the sitemap does not list either. With the landing page off it answers `Disallow: /`.
-- **`/public-pages.json`** says which pages are published; the sign-in pages and the desktop app read it for their links.
+- **`/public-pages.json`** says which pages are published, and holds `status_url` when `GELABBER_STATUS_URL` is set; the sign-in pages and the desktop app read it for their links.
 - **Proxies:** the bundled Caddy and `Caddyfile.homelab` already hand these paths to `web`; a proxy of your own needs no change either, as long as it sends everything that is not `/api`, `/ws` or `/media` to `web`.
 
 **The feedback form** (`/de/feedback`, `/en/feedback`) lets visitors without an account send feedback to the operators (see "Feedback"). It is static HTML without script like the other pages, and it is published only when all three hold:
@@ -477,7 +478,7 @@ Apply a changed value with `docker compose up -d web`. The pages are built only 
 
 ## Betrieb
 
-"Betrieb" is the operator area of the web app (`/operator`; the old address `/betrieb` forwards there): beta invitations, accounts, servers, reports, feedback and usage of this instance. Only operators see it; other accounts get `404` from `/api/operator/*`, as if it did not exist. The native app has no operator pages; its user menu opens them in the browser.
+"Betrieb" is the operator area of the web app (`/operator`; the old address `/betrieb` forwards there): beta invitations, accounts, servers, reports, feedback, usage and the notice of this instance. Only operators see it; other accounts get `404` from `/api/operator/*`, as if it did not exist. The native app has no operator pages; its user menu opens them in the browser.
 
 **Operators** are named in `.env`, never in the app:
 
@@ -504,6 +505,8 @@ The page shows the mode but cannot change it; change `.env` and recreate the API
 
 **Feedback** from people and visitors is read and answered under "Feedback"; see the section "Feedback".
 
+**Notice** (Hinweis) tells everyone signed in about maintenance or an outage. An operator picks Wartung (maintenance) or Störung (outage), writes the text in German and in English (plain text, at most 500 characters each; markup and links show as typed) and may give a start and an end. Within seconds every open web and desktop client shows it as a card under the top bar, in the viewer's language; a maintenance with a start is titled with its date and time in the viewer's time zone. Clients that were offline fetch it when they reconnect. Each person can close it; it stays closed in that browser or app until an operator publishes again, because every publish, a changed text included, makes a new notice. After its end the notice hides by itself. "Entfernen" takes it down for everyone. One notice is active at a time; there is no history page. Clients older than this version, and this version against an older server, simply show no notice.
+
 **Reports** come from members of a server and, while the directory is on, from anyone who can see its listing (`POST /api/servers/{id}/reports`, at most 10 per account and hour; see "Verzeichnis"). Owners never see them; operators close them under "Meldungen".
 
 **Audit:** every operator request that succeeds writes a row to `operator_audit`, reads included (`*.list` with the search in `detail`). Opening the area writes none, nor does loading a feedback image, nor disabling an account that is disabled already. Any other request that changes nothing, such as blocking a server twice, writes a row with `"changed": false` in `detail`. Rows are never purged, and there is no page for them. Read them with SQL (with your `POSTGRES_USER` and `POSTGRES_DB`):
@@ -515,11 +518,11 @@ docker compose exec postgres psql -U gelabber gelabber -c "
   FROM operator_audit ORDER BY created_at DESC LIMIT 50"
 ```
 
-The actions are `invitations.list|create|revoke`, `accounts.list|disable|enable|resend|confirm` (a confirm records `changed`), `servers.list|delist|relist|block|unblock`, `reports.list|resolve`, `feedback.list|read|reply|done|reopen|delete` and `usage.read`. The targets carry no foreign keys, so a row outlives the account, server, report or feedback it names. Each row is also logged by the API.
+The actions are `invitations.list|create|revoke`, `accounts.list|disable|enable|resend|confirm` (a confirm records `changed`), `servers.list|delist|relist|block|unblock`, `reports.list|resolve`, `feedback.list|read|reply|done|reopen|delete`, `notice.publish|remove` (`detail` names the notice and, on publish, its kind; reading the notice is not audited, since everyone signed in reads it) and `usage.read`. The targets carry no foreign keys, so a row outlives the account, server, report or feedback it names. Each row is also logged by the API.
 
 **Usage** (Auslastung) shows numbers from the database, from Redis (who is in voice and live) and from this one API process (open sockets). Media-server numbers (rooms, peers, forwarded bytes) are not there: they stay in Grafana, on the dashboard under "Metrics" (SFU rooms, SFU peers, Forwarded RTP).
 
-Migration 0032 adds the columns and tables for this. As with every migration, an older API binary does not start against the migrated database.
+Migration 0032 adds the columns and tables for this. Migration 0053 adds `operator_notices` for the notice operators publish under Betrieb (GEL-308). As with every migration, an older API binary does not start against the migrated database.
 
 ## Feedback
 

@@ -1,5 +1,7 @@
 //! `SessionCheckFailed` (components/SessionRecoveryNotice.tsx): the
 //! session check failed; retries count down, and one button retries now.
+//! Where the instance names a status page (`status_url`, GEL-308), a link
+//! under it opens that in the browser.
 
 use egui::Ui;
 use gelabber_i18n::app;
@@ -8,7 +10,7 @@ use super::layout;
 use crate::app::AppCtx;
 use crate::text::{self, Block};
 use crate::theme::{Theme, space};
-use crate::widgets::Button;
+use crate::widgets::{Button, Link};
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let now = ui.input(|i| i.time);
@@ -46,6 +48,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         );
         if retry.clicked() {
             app.session.check(app.client);
+        }
+        let status = app.public_pages.as_ref().and_then(|p| p.status_url.clone());
+        if let Some(status) = status {
+            ui.add_space(space::S4);
+            if ui
+                .add(Link::new(app::recovery_status()).external())
+                .clicked()
+            {
+                crate::platform::open_link(ui.ctx(), &status);
+            }
         }
     });
 }

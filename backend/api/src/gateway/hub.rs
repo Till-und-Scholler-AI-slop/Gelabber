@@ -1300,6 +1300,9 @@ const USER_PREFIX: &str = "gb:u:";
 /// Revocation notices between API processes, see [`Recheck`].
 const RECHECK_CHANNEL: &str = "gb:rv";
 
+/// Frames for every socket on every API process, see [`Gateway::broadcast`].
+const BROADCAST_CHANNEL: &str = "gb:all";
+
 /// Which sockets a committed revocation may concern: an account (kick, ban,
 /// leave), every socket bound to a server (server delete, lost voice
 /// permissions), a channel (delete) or one session (logout, password
@@ -1342,6 +1345,40 @@ impl Gateway {
             })
             .await
             .map_err(redis_err)
+    }
+
+    /// Sends `frame` to every socket on every API process. Call it after
+    /// the change is committed. Best effort: a lost frame is logged, and a
+    /// client also refetches after it reconnects.
+    pub async fn broadcast(&self, frame: super::protocol::BroadcastFrame) {
+        let raw = match serde_json::to_string(&frame) {
+            Ok(raw) => raw,
+            Err(err) => {
+                warn!(error = %err, "broadcast frame not serialized");
+                return;
+            }
+        };
+        // Bounded like `announce_recheck`: a slow Redis must not hold the
+        // response to a change that is committed already.
+        let published = tokio::time::timeout(
+            Duration::from_millis(500),
+            self.connections.with_conn(|mut conn| {
+                let raw = raw.clone();
+                async move {
+                    redis::cmd("PUBLISH")
+                        .arg(BROADCAST_CHANNEL)
+                        .arg(raw)
+                        .query_async::<()>(&mut conn)
+                        .await
+                }
+            }),
+        )
+        .await;
+        match published {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => warn!(error = %err, ?frame, "broadcast frame not published"),
+            Err(_) => warn!(?frame, "broadcast frame timed out"),
+        }
     }
 }
 

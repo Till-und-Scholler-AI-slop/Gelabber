@@ -14,6 +14,8 @@ import { useAccountLocaleBridge } from "../i18n/account.ts";
 import { useDirectoryBridge } from "../discover/queries.ts";
 import { useBlocksBridge } from "../blocks/queries.ts";
 import { useFriendsBridge } from "../friends/queries.ts";
+import { NoticeBanner } from "../notice/NoticeBanner.tsx";
+import { useNoticeBridge } from "../notice/queries.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
 import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
@@ -58,6 +60,7 @@ function AuthenticatedRealtime() {
   useDirectoryBridge();
   useFriendsBridge();
   useBlocksBridge();
+  useNoticeBridge();
   return null;
 }
 
@@ -128,6 +131,7 @@ export function AppShell() {
       <div className="gel-top-notices">
         {user ? <ConnectionNotice /> : null}
         <VersionNotice />
+        {user ? <NoticeBanner key={user.id} /> : null}
         {offerAtBottom ? null : offer}
       </div>
       <div id="app-content" tabIndex={workspace ? undefined : -1}>

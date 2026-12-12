@@ -1,0 +1,66 @@
+/* The operators' notice (GEL-308): a card in the notices under the top bar
+   (topNotices.css), over the page, as the offer to turn notifications on.
+   A maintenance is calm, an outage carries the warning colour. */
+.gel-notice {
+  display: flex;
+  max-width: min(100%, 480px);
+  align-items: flex-start;
+  gap: var(--lr-space-2);
+  margin-top: var(--lr-space-2);
+  padding: 10px 8px 12px 14px;
+  border: 1px solid var(--lr-border);
+  border-inline-start: 4px solid var(--lr-accent);
+  border-radius: var(--lr-radius-lg);
+  background: var(--lr-elevated);
+  color: var(--lr-text);
+  box-shadow: var(--lr-shadow-2);
+  font: var(--lr-type-ui);
+  pointer-events: auto;
+  transition:
+    opacity var(--lr-dur) var(--lr-ease-enter),
+    translate var(--lr-dur) var(--lr-ease-enter);
+}
+.gel-notice--outage {
+  border-inline-start-color: var(--lr-warning);
+  background: color-mix(in srgb, var(--lr-warning) 8%, var(--lr-elevated));
+}
+.gel-notice__body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--lr-space-1);
+  padding-top: 2px;
+}
+.gel-notice__title {
+  margin: 0;
+  font: var(--lr-type-ui);
+  font-weight: 600;
+}
+/* The operator's text is prose, kept as typed: line breaks stay. */
+.gel-notice__text {
+  margin: 0;
+  font: var(--lr-type-body);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+@starting-style {
+  .gel-notice {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gel-notice {
+    transition: none;
+  }
+}
+/* Says the title once to a screen reader, without the button. */
+.gel-notice__announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

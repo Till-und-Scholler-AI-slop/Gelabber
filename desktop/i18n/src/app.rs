@@ -16,6 +16,8 @@ crate::strings! {
     recovery_retry_now = "Jetzt erneut versuchen" | "Try again now";
     recovery_signing_out = "Wird abgemeldet…" | "Signing out…";
     recovery_sign_out_again = "Erneut abmelden" | "Sign out again";
+    /// The instance's status page, in the browser (GEL-308).
+    recovery_status = "Status ansehen" | "View status";
 
     // The instance setup (native only). "Instanz": the Gelabber
     // installation the app connects to; "Server" is a community there.

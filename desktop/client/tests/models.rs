@@ -619,6 +619,90 @@ fn public_pages_parse_like_the_web() {
     }
 }
 
+/// `status_url` of `/public-pages.json` (GEL-308): the address the
+/// "Server antwortet nicht" card links to, only an http or https one.
+#[test]
+fn public_pages_name_a_status_page_only_on_the_web() {
+    use serde_json::json;
+    let status = |value: Value| PublicPages::parse(&json!({"version": 1, "status_url": value}));
+    assert_eq!(
+        status(json!("https://status.example.org/gelabber")).status_url,
+        Some("https://status.example.org/gelabber".into())
+    );
+    assert_eq!(
+        status(json!("http://status.example.org/")).status_url,
+        Some("http://status.example.org/".into())
+    );
+    for refused in [
+        json!("javascript:alert(1)"),
+        json!("mailto:ops@example.org"),
+        json!("/status"),
+        json!("status.example.org"),
+        json!(""),
+        json!(42),
+        json!(null),
+    ] {
+        assert_eq!(status(refused.clone()).status_url, None, "{refused}");
+    }
+    // Without it, or in a file of another version, there is none.
+    assert_eq!(PublicPages::parse(&json!({"version": 1})).status_url, None);
+    let other =
+        PublicPages::parse(&json!({"version": 2, "status_url": "https://status.example.org/"}));
+    assert_eq!(other.status_url, None);
+}
+
+/// The operator's notice (GEL-308) as `GET /api/notice` sends it, and the
+/// gateway frame `nt` that says it changed.
+#[test]
+fn the_operator_notice_and_its_frame() {
+    use serde_json::json;
+    let scheduled = json!({"notice": {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "kind": "maintenance",
+        "text_de": "Wir spielen ein Update ein.\nDanach ist alles wieder da.",
+        "text_en": "We are installing an update.\nEverything is back afterwards.",
+        "starts_at": "2026-12-12T21:00:00Z",
+        "ends_at": "2026-12-12T23:00:00Z",
+        "published_at": "2026-12-12T10:00:00.123456Z",
+    }});
+    let answer: NoticeAnswer = serde_json::from_value(scheduled.clone()).unwrap();
+    let notice = answer.notice.clone().unwrap();
+    assert_eq!(notice.kind, NoticeKind::Maintenance);
+    assert_eq!(
+        notice.text(gelabber_i18n::Locale::De),
+        "Wir spielen ein Update ein.\nDanach ist alles wieder da."
+    );
+    assert_eq!(
+        notice.text(gelabber_i18n::Locale::En),
+        "We are installing an update.\nEverything is back afterwards."
+    );
+    let end = notice.ends_at.unwrap();
+    assert!(!notice.ended(end - chrono::Duration::seconds(1)));
+    assert!(notice.ended(end));
+    assert_eq!(serde_json::to_value(&answer).unwrap(), scheduled);
+
+    let outage: NoticeAnswer = serde_json::from_value(json!({"notice": {
+        "id": "00000000-0000-0000-0000-000000000002",
+        "kind": "outage",
+        "text_de": "Sprachkanäle sind gestört.",
+        "text_en": "Voice channels are down.",
+        "starts_at": null,
+        "ends_at": null,
+        "published_at": "2026-12-12T10:00:00Z",
+    }}))
+    .unwrap();
+    let outage = outage.notice.unwrap();
+    assert_eq!(outage.kind, NoticeKind::Outage);
+    assert!(!outage.ended("2100-01-01T00:00:00Z".parse().unwrap()));
+
+    let none: NoticeAnswer = serde_json::from_value(json!({"notice": null})).unwrap();
+    assert_eq!(none.notice, None);
+
+    let frame: ServerFrame = serde_json::from_str(r#"{"op":"nt"}"#).unwrap();
+    assert_eq!(frame, ServerFrame::OperatorNotice);
+    assert_eq!(serde_json::to_value(&frame).unwrap(), json!({"op": "nt"}));
+}
+
 /// The sign-in-through-a-provider shapes (#518), as
 /// backend/api/src/auth/oidc/routes.rs writes them and
 /// backend/api/tests/oidc.rs checks them.

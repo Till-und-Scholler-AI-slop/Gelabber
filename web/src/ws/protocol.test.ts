@@ -177,6 +177,8 @@ describe("ws protocol", () => {
           avatar_decoration: null,
         },
       },
+      // The operator's notice changed (GEL-308).
+      { op: "nt" },
     ])
       expect(decode(JSON.stringify(frame)), frame.op).toEqual(frame);
   });

@@ -435,10 +435,36 @@ impl Client {
             self.load_friends();
             self.load_dm_requests();
             self.load_blocks();
+            // Before the socket: an outage may keep it from opening.
+            self.load_notice();
             self.ensure_gateway();
             self.activity();
             self.sync_topics();
         }
+    }
+
+    /// `GET /api/notice` (GEL-308) into `State::notice`: at the start,
+    /// in every recovery after a (re)connect, and on `nt`. A failed read
+    /// keeps what was there; an answer older than one already written is
+    /// dropped.
+    pub(crate) fn load_notice(&self) {
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        let read = self.write(|s| {
+            s.notice_reads_sent += 1;
+            s.notice_reads_sent
+        });
+        let this = self.clone();
+        self.spawn(async move {
+            if let Ok(notice) = http.notice().await {
+                this.write_in(epoch, |s| {
+                    if read > s.notice_read_written {
+                        s.notice_read_written = read;
+                        s.notice = notice;
+                    }
+                });
+            }
+        });
     }
 
     /// Refetches the server list (after join/leave elsewhere).
@@ -2806,6 +2832,7 @@ impl Client {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
             ServerFrame::Profile { p } => self.write(|s| s.apply_profile(&p)),
+            ServerFrame::OperatorNotice => self.load_notice(),
             _ => {}
         }
     }
@@ -2967,6 +2994,9 @@ impl Client {
         if self.with_state(|s| s.me().is_none()) {
             return true;
         }
+        // A notice published or removed while the socket was down sent
+        // its `nt` to nobody here.
+        self.load_notice();
         let http = self.http().clone();
         let epoch = self.epoch();
         let (servers, dms, unread) = tokio::join!(http.servers(), http.dms(), http.unread());

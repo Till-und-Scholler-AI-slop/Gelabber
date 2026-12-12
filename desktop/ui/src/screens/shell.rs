@@ -18,6 +18,7 @@ pub mod friends;
 mod home;
 mod members;
 pub(crate) mod operator;
+pub mod operator_notice;
 pub mod overlays;
 pub(crate) mod overview;
 mod rail;

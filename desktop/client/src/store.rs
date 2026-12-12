@@ -862,6 +862,14 @@ pub struct State {
     /// under the sign-in card); `None` until it answered. Fixed per
     /// instance, so it outlives a change of account.
     pub public_pages: Option<PublicPages>,
+    /// The operator's notice for everyone (GEL-308), as `/notice` last
+    /// answered; `None` while none is up or before the first answer.
+    pub notice: Option<OperatorNotice>,
+    /// Reads of `/notice` are numbered when sent; the number of the one
+    /// whose answer was written last. An earlier read's answer is older
+    /// and dropped.
+    pub(crate) notice_reads_sent: u64,
+    pub(crate) notice_read_written: u64,
 }
 
 impl State {

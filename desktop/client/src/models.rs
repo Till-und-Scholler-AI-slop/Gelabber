@@ -1850,6 +1850,52 @@ pub struct ImageStaged {
     pub image: Uuid,
 }
 
+// ----------------------------------------------------------- operator notice
+
+/// What an operator's notice announces (GEL-308).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind {
+    Maintenance,
+    Outage,
+}
+
+/// The notice an operator published for everyone signed in (GEL-308).
+/// Changing it publishes a new one with a new id, so a dismissal holds
+/// for one version of the text. The texts are plain text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OperatorNotice {
+    pub id: Uuid,
+    pub kind: NoticeKind,
+    pub text_de: String,
+    pub text_en: String,
+    pub starts_at: Option<Timestamp>,
+    pub ends_at: Option<Timestamp>,
+    pub published_at: Timestamp,
+}
+
+impl OperatorNotice {
+    /// The text in `locale`.
+    pub fn text(&self, locale: gelabber_i18n::Locale) -> &str {
+        match locale {
+            gelabber_i18n::Locale::De => &self.text_de,
+            gelabber_i18n::Locale::En => &self.text_en,
+        }
+    }
+
+    /// Whether its end has come by `now`; the server stops sending it
+    /// then, and a client that still holds it hides it.
+    pub fn ended(&self, now: Timestamp) -> bool {
+        self.ends_at.is_some_and(|end| end <= now)
+    }
+}
+
+/// `GET /api/notice`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoticeAnswer {
+    pub notice: Option<OperatorNotice>,
+}
+
 // ------------------------------------------------------------------ gateway
 
 /// Presence as the gateway spells it.
@@ -2161,6 +2207,10 @@ pub enum ServerFrame {
     /// (GEL-278); applied as the member event `k: "m"` is.
     #[serde(rename = "pf")]
     Profile { p: ProfileUpdate },
+    /// An operator published or removed the notice for everyone
+    /// (GEL-308): fetch `/notice` again.
+    #[serde(rename = "nt")]
+    OperatorNotice,
     #[serde(other)]
     Unknown,
 }
@@ -2381,6 +2431,10 @@ pub struct PublicPages {
     pub landing: bool,
     /// The published legal pages, in [`LegalPageKind::ALL`]'s order.
     pub legal: Vec<(LegalPageKind, LegalPage)>,
+    /// The instance's status page (`GELABBER_STATUS_URL`, GEL-308), which
+    /// the "Server antwortet nicht" card links to: an http or https
+    /// address only.
+    pub status_url: Option<String>,
 }
 
 impl PublicPages {
@@ -2408,9 +2462,16 @@ impl PublicPages {
                 (page.de.is_some() || page.en.is_some()).then_some((kind, page))
             })
             .collect();
+        let status_url = json
+            .get("status_url")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|address| url::Url::parse(address).ok())
+            .filter(|address| matches!(address.scheme(), "http" | "https"))
+            .map(String::from);
         Self {
             landing: json.get("landing") == Some(&serde_json::Value::Bool(true)),
             legal,
+            status_url,
         }
     }
 }
