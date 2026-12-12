@@ -53,6 +53,20 @@ class Plan(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(e2e_jobs.plan([path]), expected)
 
+    def test_web_unit_tests_leave_the_desktop_app_alone(self):
+        # GEL-578: the desktop job serves the client through Vite and runs
+        # none of its unit tests.
+        for path in ('web/src/account/uploadQuota.test.tsx', 'web/src/components/AppShell.browser.test.tsx',
+                     'web/src/voice/inputGate.test.mjs'):
+            with self.subTest(path=path):
+                self.assertTrue((workflow_data.ROOT / path).is_file())
+                self.assertEqual(e2e_jobs.plan([path]), {'faults'})
+        for path in ('web/src/voice/testTiming.ts', 'web/src/voice/MicrophoneTest.tsx', 'web/vitest.config.ts'):
+            with self.subTest(path=path):
+                self.assertEqual(e2e_jobs.plan([path]), {'faults', 'desktop'})
+        self.assertEqual(e2e_jobs.plan(['web/src/account/uploadQuota.test.tsx', 'web/src/main.tsx']),
+                         {'faults', 'desktop'})
+
     def test_a_desktop_only_push_leaves_the_browsers_alone(self):
         self.assertEqual(e2e_jobs.plan(['desktop/ui/src/app.rs', 'desktop/README.md']), {'desktop'})
 
@@ -135,8 +149,10 @@ class Outcome(unittest.TestCase):
     def test_the_issue_job_reads_the_outcome(self):
         jobs = workflow_data.load('e2e-extended.yml')['jobs']
         self.assertEqual(set(jobs['outcome']['needs']), {'plan', 'quick', 'faults', 'desktop-live'})
-        # It only reads, so every run shows it; only the issue is for pushes.
-        self.assertEqual(jobs['outcome']['if'], '${{ !cancelled() }}')
+        # It only reads, so every planned run shows it; only the issue is
+        # for pushes. A pull request that plans nothing (Dependabot's) starts
+        # no runner for it (GEL-578).
+        self.assertEqual(jobs['outcome']['if'], "${{ !cancelled() && needs.plan.result != 'skipped' }}")
         self.assertEqual(jobs['report']['needs'], 'outcome')
         step = next(step for step in jobs['report']['steps'] if 'run' in step)
         self.assertEqual(step['env']['RESULT'], '${{ needs.outcome.outputs.result }}')

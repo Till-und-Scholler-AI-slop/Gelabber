@@ -119,10 +119,31 @@ class SupersededTest(unittest.TestCase):
                    cache(5, WINDOWS, ref='refs/heads/v0.14', used='2026-11-29T09:00:00Z', size=2 * gb)]
         self.assertEqual(deleted(entries, development='v0.15'), [4])
 
-    def test_other_branches_and_families_stay(self):
+    def test_other_families_stay(self):
         entries = [cache(1, 'index-media-1-f921bd05#28'), cache(2, 'index-media-1-f921bd05#29'),
-                   cache(3, 'v0-rust-core-linux-Linux-x64-2d3e5bdd-947bdb6b', ref='refs/heads/release/v0.14.0')]
+                   cache(3, 'index-media-1-f921bd05#30', ref='refs/heads/ci/gel-552-diagnose',
+                         created='2026-11-01T00:00:00Z')]
         self.assertEqual(deleted(entries), [])
+
+    def test_other_branches_keep_a_cache_only_while_it_is_used(self):
+        # GEL-578: runs by hand on a branch (setup-node in e2e-extended.yml)
+        # left 55 MB npm caches that nothing deleted.
+        entries = [cache(1, 'node-cache-Linux-x64-npm-c4ec4d69', ref='refs/heads/ci/gel-552-diagnose',
+                         created='2026-11-20T00:00:00Z', used='2026-11-24T00:00:00Z'),
+                   cache(2, 'node-cache-Linux-x64-npm-e729d524', ref='refs/heads/ci/gel-576-short-push-e2e',
+                         created='2026-11-28T00:00:00Z'),
+                   cache(3, LINUX, ref='refs/heads/release/v0.14.0', created='2026-11-20T00:00:00Z'),
+                   cache(4, WINDOWS, ref='refs/heads/release/v0.14.0', created='2026-11-27T00:00:00Z')]
+        self.assertEqual(deleted(entries), [1, 3])
+
+    def test_over_budget_other_branches_give_way_with_the_older_lines(self):
+        gb = 10**9
+        entries = [cache(1, LINUX, ref='refs/heads/v0.15', size=4 * gb),
+                   cache(2, WINDOWS, ref='refs/heads/v0.15', size=3 * gb),
+                   cache(3, LINUX, ref='refs/heads/fix/gel-1-a', used='2026-11-28T08:00:00Z', size=2 * gb),
+                   cache(4, LINUX, ref='refs/heads/v0.14', used='2026-11-29T08:00:00Z', size=gb)]
+        # 10 GB; dropping the least recently used, the branch's cache, leaves 8.
+        self.assertEqual(deleted(entries, development='v0.15'), [3])
 
     def test_without_a_version_branch_main_still_keeps_its_newest(self):
         entries = [cache(1, 'libwebrtc-linux-x64-dfaec169', created='2026-11-12T00:00:00Z'),
