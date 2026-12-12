@@ -23,8 +23,15 @@ RUN sh /opt/gelabber-native-bootstrap/install-mediasoup-debian-build-tools.sh \
        /opt/gelabber-native-bootstrap/mediasoup-debian-build-tools.lock.tsv \
     && python3 /opt/gelabber-native-bootstrap/mediasoup-build-tools.py --destination /opt/gelabber-native-build \
     && rm -rf /var/lib/apt/lists/*
+# Rust 1.100 links x86_64 with its own LLD, aarch64 with GNU ld. Both link
+# with the toolchain's LLD here, without another Debian package.
+RUN ln -s "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/rust-lld" \
+        /usr/local/bin/ld.lld \
+    && ld.lld --version
+# Meson builds the mediasoup worker on two cores; rustc uses all of them.
 ENV PYTHON=/opt/gelabber-native-build/native-python \
-    CARGO_BUILD_JOBS=2 \
+    MEDIASOUP_BUILD_JOBS=2 \
+    RUSTFLAGS="-C link-arg=-fuse-ld=lld" \
     PIP_NO_INDEX=1 \
     PIP_FIND_LINKS=/opt/gelabber-native-build/wheelhouse \
     PIP_CONSTRAINT=/opt/gelabber-native-build/constraints.txt \

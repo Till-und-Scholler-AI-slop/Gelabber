@@ -94,19 +94,28 @@ class NativeBootstrap(unittest.TestCase):
                             f"test_media_native_build.NativeBootstrap.{self._testMethodName}"],
                            check=True, timeout=120)
             return
+        # Cargo's own job count is no longer the native build's: rustc may use every core.
+        cores = len(os.sched_getaffinity(0))
         with tempfile.TemporaryDirectory() as directory:
             launcher = Path(directory) / "native-python"
             launcher.write_text(build.native_launcher_source(sys.executable))
             launcher.chmod(0o755)
-            for jobs in ("1", "2"):
-                result = subprocess.run([str(launcher), "-c", "import os;print(len(os.sched_getaffinity(0)))"],
-                                        env={**os.environ, "CARGO_BUILD_JOBS": jobs}, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(int(result.stdout), min(int(jobs), len(os.sched_getaffinity(0))))
-            result = subprocess.run([str(launcher), "-c", "raise SystemExit('must not execute')"],
-                                    env={**os.environ, "CARGO_BUILD_JOBS": "3"}, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("one or two concurrent jobs", result.stderr)
+            environment = {key: value for key, value in os.environ.items() if key != "MEDIASOUP_BUILD_JOBS"}
+            for jobs, expected in ((None, 2), ("1", 1), ("2", 2)):
+                with self.subTest(jobs=jobs):
+                    result = subprocess.run([str(launcher), "-c", "import os;print(len(os.sched_getaffinity(0)))"],
+                                            env={**environment, "CARGO_BUILD_JOBS": "64",
+                                                 **({"MEDIASOUP_BUILD_JOBS": jobs} if jobs else {})},
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(int(result.stdout), min(expected, cores))
+            for jobs in ("0", "3"):
+                with self.subTest(jobs=jobs):
+                    result = subprocess.run([str(launcher), "-c", "raise SystemExit('must not execute')"],
+                                            env={**environment, "MEDIASOUP_BUILD_JOBS": jobs},
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("one or two concurrent jobs", result.stderr)
 
 
 class DebianArchiveIntegrity(unittest.TestCase):

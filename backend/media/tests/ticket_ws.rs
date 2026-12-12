@@ -1,5 +1,4 @@
-#[path = "support/authority.rs"]
-mod authority;
+use crate::support::authority;
 // Join the media WS only with an authorized short internal ticket.
 
 use std::time::Duration;
