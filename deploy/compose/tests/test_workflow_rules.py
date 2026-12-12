@@ -150,7 +150,8 @@ def started(name, context, outputs=None):
 
 
 def pull_request(author, head, base, repository='Till-und-Scholler-AI-slop/Gelabber'):
-    return {'github.event_name': 'pull_request', 'github.event.pull_request.user.login': author,
+    return {'github.event_name': 'pull_request', 'github.ref': 'refs/pull/1/merge',
+            'github.event.pull_request.user.login': author,
             'github.head_ref': head, 'github.base_ref': base, 'github.repository': repository,
             'github.event.pull_request.head.repo.full_name': repository}
 

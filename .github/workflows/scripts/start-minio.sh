@@ -28,5 +28,5 @@ until curl -fsS "$MINIO_ENDPOINT/minio/health/ready" >/dev/null; do
     docker logs "$name" >&2 || true
     exit 1
   fi
-  sleep 2
+  sleep 0.5
 done

@@ -65,9 +65,10 @@ AREAS = {
               'deploy/compose/compose.yaml',
               CI, '.github/workflows/minio-images.yml', '.github/workflows/publish-minio.yml'),
 }
-# What the minio job builds MinIO and mc from; otherwise it checks the
-# published pinned images (minio-images.yml).
-MINIO_BUILD = ('deploy/compose/minio/', 'deploy/compose/mc/', '.github/workflows/minio-images.yml')
+# What the minio job builds the MinIO server and mc from, each on its own;
+# otherwise it checks the published pinned image (minio-images.yml).
+MINIO_BUILD = {'minio': ('deploy/compose/minio/', '.github/workflows/minio-images.yml'),
+               'mc': ('deploy/compose/mc/', '.github/workflows/minio-images.yml')}
 # Read by no check: a change here alone starts nothing.
 NO_AREA = ('.github/ISSUE_TEMPLATE/', '.github/release-notes/')
 # The web client's unit tests: only vitest and tsc read them, in the web job.
@@ -122,10 +123,11 @@ def images(paths):
             if any(touches(path, image['inputs']) for path in paths)}
 
 
-def outputs(touched, built, minio_build=False):
-    """`name=value` lines for $GITHUB_OUTPUT; `images` is the build matrix."""
+def outputs(touched, built, minio_build=frozenset()):
+    """`name=value` lines for $GITHUB_OUTPUT; `images` is the build matrix,
+    `minio-build` and `mc-build` which MinIO images build from source."""
     lines = [f'{area}={"true" if area in touched else "false"}' for area in AREAS]
-    lines.append(f'minio-build={"true" if minio_build else "false"}')
+    lines += [f'{name}-build={"true" if name in minio_build else "false"}' for name in MINIO_BUILD]
     matrix = [{key: image[key] for key in ('name', 'context', 'file')}
               for image in IMAGES if image['name'] in built]
     lines.append('images=' + json.dumps(matrix, separators=(',', ':')))
@@ -142,7 +144,8 @@ def main(argv):
         touched, built = areas(paths), images(paths)
     # Unchanged sources: the minio job checks the published images, and
     # builds them only when they are missing (GEL-578; 4 minutes of Go).
-    minio_build = any(touches(path, MINIO_BUILD) for path in paths if path)
+    minio_build = {name for name, prefixes in MINIO_BUILD.items()
+                   if any(touches(path, prefixes) for path in paths if path)}
     print('\n'.join(outputs(touched, built, minio_build)))
     print('areas: ' + (', '.join(sorted(touched)) or 'none')
           + '; images: ' + (', '.join(sorted(built)) or 'none'), file=sys.stderr)

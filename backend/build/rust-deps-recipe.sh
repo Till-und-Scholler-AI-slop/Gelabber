@@ -30,9 +30,20 @@ awk '
   END { if (names != 3 || versions != 3) exit 1 }
 ' "$input/Cargo.lock" > "$output/Cargo.lock"
 
+# A release build reads no test-only part of a member manifest: no
+# dev-dependencies, no test, bench or example target, no switch that finds
+# them, no comment. Without them, a change to the tests keeps the dependency
+# layer. Cargo then drops the dev-dependencies from its copy of the lock file.
 for member in api media shared; do
   mkdir -p "$output/$member/src"
-  cp "$input/$member/Cargo.toml" "$output/$member/Cargo.toml"
+  awk '
+    /^\[/ {
+      header = $0; sub(/[[:space:]]*#.*/, "", header); gsub(/[[:space:]]/, "", header)
+      test_only = header ~ /^\[\[(test|bench|example)\]\]$/ || header ~ /(^\[|\.)dev[-_]dependencies(\]|\.)/
+    }
+    test_only || /^[[:space:]]*(#|$)/ || /^auto(tests|benches|examples)[[:space:]]*=/ { next }
+    { print }
+  ' "$input/$member/Cargo.toml" > "$output/$member/Cargo.toml"
   printf '%s\n' '// Dependency-cache placeholder. Never shipped.' > "$output/$member/src/lib.rs"
 done
 for member in api media; do

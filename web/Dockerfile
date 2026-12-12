@@ -4,7 +4,8 @@ WORKDIR /src
 # `.npmrc` has `legacy-peer-deps=true` (TS 7 vs typescript-eslint 8.70).
 # Copy it before `npm ci` — Node 26's npm otherwise fails the peer check.
 COPY package.json package-lock.json .npmrc ./
-RUN npm ci
+# npm's download cache stays on the builder, out of the layer.
+RUN --mount=type=cache,id=gelabber-npm,target=/root/.npm npm ci
 COPY . .
 RUN npm run build
 
