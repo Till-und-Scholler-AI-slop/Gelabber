@@ -131,6 +131,16 @@ class Issues(unittest.TestCase):
         [(action, target, _)] = flaky_tests.plan([flake], {}, {target: 42}, RUN)
         self.assertEqual((action, target), ('comment', 42))
 
+    def test_an_issue_opened_while_each_test_file_was_a_binary_still_collects_its_flakes(self):
+        flake = flaky_tests.Flake('gelabber-api::integration pictures::thumbnails_go', 2, '')
+        open_issues = {'Flaky test: gelabber-api::pictures thumbnails_go': 1515}
+        [(action, target, _)] = flaky_tests.plan([flake], {}, open_issues, RUN)
+        self.assertEqual((action, target), ('comment', 1515))
+        # A module path in another binary's test name is not a former binary.
+        flake = flaky_tests.Flake('gelabber-api gateway::conn::tests::x', 2, '')
+        [(action, _, _)] = flaky_tests.plan([flake], {}, {'Flaky test: gelabber-api::gateway conn::tests::x': 3}, RUN)
+        self.assertEqual(action, 'open')
+
     def test_a_run_opens_at_most_three_issues(self):
         found = [flaky_tests.Flake(f'ui test_{n}', 2, 'slow start') for n in range(5)]
         actions = flaky_tests.plan(found + [flaky_tests.Flake('api known', 2, '')], {'api known': 1058}, {}, RUN)
