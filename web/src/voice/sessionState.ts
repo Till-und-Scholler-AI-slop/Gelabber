@@ -39,7 +39,7 @@ export type RtpSender = MediaSender;
 
 export type VoiceGateway = Pick<
   Gateway,
-  "send" | "onSig" | "onErr" | "onReady"
+  "send" | "onSig" | "onErr" | "onReady" | "onAccount"
 >;
 
 export type VoiceDeps = {

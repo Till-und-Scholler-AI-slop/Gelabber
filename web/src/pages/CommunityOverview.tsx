@@ -83,7 +83,8 @@ import {
   EMPTY_OCCUPANCY,
   useVoiceRoster,
 } from "../voice/roster.ts";
-import { joinVoice, useVoice } from "../voice/session.ts";
+import { joinCall } from "../voice/joinChannel.ts";
+import { useVoice } from "../voice/session.ts";
 import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
 import { usePictureWakeLock } from "../voice/wakeLock.ts";
@@ -274,7 +275,7 @@ function CallRow({
   // As "Beitreten" on the voice page: the page opens and the call starts.
   const join = () => {
     open();
-    joinVoice({
+    joinCall({
       serverId: server.id,
       channelId,
       channelName: room.channel.name,

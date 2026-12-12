@@ -79,6 +79,11 @@ export const voice = defineCatalog(
     "call.lost": "Verbindung verloren",
     "call.leave": "Verlassen",
     "call.resumed": "Wieder im Anruf in {channel}",
+    "call.elsewhere":
+      "Du bist auf einem anderen Gerät im Sprachkanal {channel}.",
+    "call.moveHere": "Hierher holen",
+    "call.joinAsWell": "Zusätzlich beitreten",
+    "call.movedAway": "Der Anruf läuft jetzt auf einem anderen Gerät.",
     "quality.measuring": "Verbindung: wird gemessen …",
     "quality.showDetails": "{summary} – Details anzeigen",
     "quality.popoverLabel": "Verbindung",
@@ -367,6 +372,11 @@ export const voice = defineCatalog(
     "call.lost": "Connection lost",
     "call.leave": "Leave",
     "call.resumed": "Back in the call in {channel}",
+    "call.elsewhere":
+      "You are in the voice channel {channel} on another device.",
+    "call.moveHere": "Move here",
+    "call.joinAsWell": "Join as well",
+    "call.movedAway": "The call is now on another device.",
     "quality.measuring": "Connection: measuring…",
     "quality.showDetails": "{summary} – show details",
     "quality.popoverLabel": "Connection",

@@ -1,11 +1,23 @@
 // Joining a voice channel from wherever it is offered: "Beitreten" and the
-// free seats on its page, and its row in the channel list (double click,
-// the row's button, its menu).
+// free seats on its page, its row in the channel list (double click, the
+// row's button, its menu), the call bar, the community overview and
+// "Zuschauen". Each of them goes through `joinCall`.
+import { useSession } from "../auth/session.ts";
+import { chooseAction } from "../components/confirm.ts";
+import { translate } from "../i18n/catalog.ts";
+import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { queryClient } from "../queryClient.ts";
 import { can } from "../servers/permissions.ts";
+import { readServer } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
+import { useVoiceRoster } from "./roster.ts";
+import { seatElsewhere, type Seat } from "./seatElsewhere.ts";
 import { joinVoice } from "./session.ts";
+import { useVoice } from "./voiceStore.ts";
 
 type Membership = Pick<Server, "id" | "role" | "permissions">;
+
+type CallInput = Omit<Parameters<typeof joinVoice>[0], "takeOver">;
 
 /** Whether the signed-in user may join `server`'s voice channels. */
 export function canJoinVoice(server: Membership | undefined): boolean {
@@ -21,10 +33,53 @@ export function joinChannel(
   channel: { id: string; name: string },
 ): boolean {
   if (!canJoinVoice(server)) return false;
-  joinVoice({
+  joinCall({
     serverId: server.id,
     channelId: channel.id,
     channelName: channel.name,
   });
   return true;
+}
+
+/**
+ * A join the user asked for. When the account sits in a voice channel on
+ * another device (GEL-304), it asks first: move the call here, join as
+ * well, or not at all. `joined` runs once it joined. A rejoin nobody asked
+ * for (after a reload, a lost connection) calls `joinVoice` and never asks.
+ */
+export function joinCall(input: CallInput, joined?: () => void): void {
+  const self = useSession.getState().user?.id;
+  const state = useVoice.getState();
+  const here =
+    state.status === "joined" && state.serverId && state.channelId
+      ? { serverId: state.serverId, channelId: state.channelId }
+      : null;
+  const elsewhere = self
+    ? seatElsewhere(useVoiceRoster.getState().byServer, self, here)
+    : null;
+  if (!self || !elsewhere) {
+    joinVoice(input);
+    joined?.();
+    return;
+  }
+  void chooseAction({
+    title: translate(texts, "call.elsewhere", {
+      channel: channelName(self, elsewhere),
+    }),
+    confirmLabel: translate(texts, "call.moveHere"),
+    alternateLabel: translate(texts, "call.joinAsWell"),
+    tone: "neutral",
+  }).then((answer) => {
+    if (answer === false) return;
+    joinVoice({ ...input, takeOver: answer === true });
+    joined?.();
+  });
+}
+
+function channelName(self: string, seat: Seat): string {
+  return (
+    readServer(queryClient, self, seat.serverId)?.channels.find(
+      (channel) => channel.id === seat.channelId,
+    )?.name ?? translate(texts, "call.voiceChannel")
+  );
 }

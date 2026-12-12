@@ -171,7 +171,7 @@ describe("gateway client", () => {
     gateway.stop();
   });
 
-  it("hands the directory's frames to the account listeners", () => {
+  it("hands the directory's frames and a moved call to the account listeners", () => {
     const socket = new FakeSocket();
     const gateway = new Gateway({
       url: "ws://test/ws",
@@ -187,9 +187,11 @@ describe("gateway client", () => {
     socket.emit("open");
     socket.emit("message", '{"op":"jn","s":"srv"}');
     socket.emit("message", '{"op":"jq","s":"srv","n":2}');
+    socket.emit("message", '{"op":"vm","s":"srv","c":"voice"}');
     expect(frames).toEqual([
       { op: "jn", s: "srv" },
       { op: "jq", s: "srv", n: 2 },
+      { op: "vm", s: "srv", c: "voice" },
     ]);
     stop();
     gateway.stop();

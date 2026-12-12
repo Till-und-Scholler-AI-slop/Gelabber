@@ -8,7 +8,8 @@
 import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
-import { joinVoice, toggleSourceWatch, useVoice } from "./session.ts";
+import { joinCall } from "./joinChannel.ts";
+import { toggleSourceWatch, useVoice } from "./session.ts";
 
 /** The call I am in as `serverId/channelId`, or null: a `useVoice` selector. */
 export function currentCall(state: {
@@ -45,14 +46,16 @@ export function joinToWatch(live: {
   const state = useVoice.getState();
   const call = currentCall(state);
   if (call === null) {
-    joinVoice({
-      serverId: live.serverId,
-      channelId: live.channelId,
-      channelName: live.channelName ?? translate(voice, "call.voiceChannel"),
-      watch: live.people,
-      muted: true,
-    });
-    notify(translate(voice, "watch.joinedMuted"));
+    joinCall(
+      {
+        serverId: live.serverId,
+        channelId: live.channelId,
+        channelName: live.channelName ?? translate(voice, "call.voiceChannel"),
+        watch: live.people,
+        muted: true,
+      },
+      () => notify(translate(voice, "watch.joinedMuted")),
+    );
     return;
   }
   if (call !== `${live.serverId}/${live.channelId}`) return;

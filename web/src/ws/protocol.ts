@@ -36,6 +36,9 @@ export type SigClientFrame = {
   on?: boolean;
   /** `t: "w"`: the owner of the Live being watched. */
   o?: string;
+  /** `t: "j"`: take the call over (GEL-304): every other device of the
+   * account loses its seat. Only on the join the user chose it for. */
+  x?: true;
 };
 
 /** Online, away, do not disturb (#590), offline. */
@@ -175,6 +178,13 @@ export type AccountFrame =
       /** An operator published or removed the instance's notice (GEL-308):
        * fetch `/api/notice` again. Every socket of every account gets it. */
       op: "nt";
+    }
+  | {
+      /** The call moved to another device of the account (GEL-304), to
+       * channel `c` of server `s`: this socket lost its seat. */
+      op: "vm";
+      s: string;
+      c: string;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */
@@ -252,7 +262,8 @@ export function decode(raw: string): ServerFrame | null {
     op === "bl" ||
     op === "nf" ||
     op === "pf" ||
-    op === "nt"
+    op === "nt" ||
+    op === "vm"
   ) {
     if (op === "p") return presenceFrame(value as PresenceFrame);
     return value as ServerFrame;
