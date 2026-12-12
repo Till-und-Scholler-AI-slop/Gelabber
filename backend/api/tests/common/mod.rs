@@ -2,10 +2,6 @@
 //! cookie jar that replays `Set-Cookie` like a browser would, and the CSRF
 //! token from the last JSON body that carried one.
 
-// Each integration-test binary compiles this module on its own and uses a
-// different subset of it.
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
 
 use axum::Router;
