@@ -1,0 +1,249 @@
+# The GEL-589 measurement (docs/v0.18-ci-images-measurement.md): GHCR images
+# as job containers against the runtime install, three runners per side.
+# To rerun it, copy this file to .github/workflows/ on a branch of its own,
+# name that branch below and push; step_times.py reads the run's timings.
+# Round 1 used gzip layers (no outputs: line) and a postgres service in
+# container-pw to probe what the job container reaches.
+name: GEL-589 experiment
+on:
+  push:
+    branches: [ci-images-measurement]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - name: ci-playwright
+            dir: playwright
+            os: ubuntu-26.04
+          - name: ci-desktop-linux
+            dir: desktop-linux
+            os: ubuntu-24.04
+    outputs:
+      ci-playwright: ${{ steps.ref.outputs.ci-playwright }}
+      ci-desktop-linux: ${{ steps.ref.outputs.ci-desktop-linux }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: ref
+        env:
+          NAME: ${{ matrix.name }}
+          DIR: ${{ matrix.dir }}
+        run: |
+          tag="exp-zstd-$(sha256sum "docs/v0.18-ci-images/$DIR/Dockerfile" | cut -c1-16)"
+          ref="ghcr.io/${GITHUB_REPOSITORY,,}/$NAME:$tag"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "$NAME=$ref" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.ref.outputs.found != 'true'
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.ref.outputs.found != 'true'
+        with:
+          context: docs/v0.18-ci-images/${{ matrix.dir }}
+          provenance: false
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          outputs: type=image,name=${{ steps.ref.outputs.ref }},push=true,compression=zstd,compression-level=3,force-compression=true,oci-mediatypes=true
+      - env:
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          docker buildx imagetools inspect --raw "$REF" | jq '[.layers[] | {mediaType, size}]'
+
+  baseline-pw:
+    name: Baseline Playwright (${{ matrix.n }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        n: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - run: npm ci --prefix web
+      - name: Runtime install (apt + browsers)
+        run: |
+          .github/workflows/scripts/apt-install.sh postgresql-client pulseaudio pulseaudio-utils
+          .github/workflows/scripts/playwright-browsers.sh chromium firefox
+
+  unsafe-io-pw:
+    name: Unsafe-io Playwright (${{ matrix.n }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        n: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - run: npm ci --prefix web
+      - name: Runtime install, dpkg without fsync and man-db
+        run: |
+          echo 'force-unsafe-io' | sudo tee /etc/dpkg/dpkg.cfg.d/unsafe-io
+          sudo rm -f /var/lib/man-db/auto-update
+          .github/workflows/scripts/apt-install.sh postgresql-client pulseaudio pulseaudio-utils
+          .github/workflows/scripts/playwright-browsers.sh chromium firefox
+
+  # The image as a carrier only: its browsers copied out, the rest installed
+  # on the runner as before (round 1).
+  carrier-pw:
+    name: Carrier Playwright (${{ matrix.n }})
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        n: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - run: npm ci --prefix web
+      - name: Pull and copy browsers
+        env:
+          REF: ${{ needs.build.outputs.ci-playwright }}
+        run: |
+          start=$SECONDS
+          docker pull -q "$REF"
+          echo "pull: $((SECONDS - start)) s"
+          id=$(docker create "$REF")
+          mkdir -p ~/.cache
+          docker cp "$id:/ms-playwright" ~/.cache/ms-playwright
+          echo "pull+copy: $((SECONDS - start)) s"
+      - name: Runtime install of the rest
+        run: |
+          .github/workflows/scripts/apt-install.sh postgresql-client pulseaudio pulseaudio-utils
+          .github/workflows/scripts/playwright-browsers.sh chromium firefox
+
+  container-pw:
+    name: Container Playwright zstd (${{ matrix.n }})
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        n: [1, 2, 3]
+    container:
+      image: ${{ needs.build.outputs.ci-playwright }} # zizmor: ignore[unpinned-images] the image this run built
+    steps:
+      - run: node --version
+
+  # What a job container reaches: the service by its name, not on 127.0.0.1
+  # as the Extended E2E jobs address it (round 1).
+  container-services:
+    name: Container with a service
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    container:
+      image: ${{ needs.build.outputs.ci-playwright }} # zizmor: ignore[unpinned-images] the image this run built
+    services:
+      postgres:
+        image: postgres:19.0-alpine3.24
+        env:
+          POSTGRES_USER: gelabber
+          POSTGRES_PASSWORD: gelabber
+          POSTGRES_DB: gelabber
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U gelabber -d gelabber" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - run: |
+          set -x
+          pg_isready -h postgres -U gelabber || true
+          pg_isready -h 127.0.0.1 -U gelabber || true
+
+  baseline-desktop:
+    name: Baseline desktop (${{ matrix.n }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        n: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test tools
+        run: |
+          .github/workflows/scripts/apt-install.sh ninja-build python3-venv xvfb xauth mesa-vulkan-drivers \
+            gdb pipewire wireplumber pipewire-pulse pulseaudio-utils xdg-desktop-portal \
+            libpipewire-0.3-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav python3-gi
+
+  unsafe-io-desktop:
+    name: Unsafe-io desktop (${{ matrix.n }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        n: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test tools, dpkg without fsync and man-db
+        run: |
+          echo 'force-unsafe-io' | sudo tee /etc/dpkg/dpkg.cfg.d/unsafe-io
+          sudo rm -f /var/lib/man-db/auto-update
+          .github/workflows/scripts/apt-install.sh ninja-build python3-venv xvfb xauth mesa-vulkan-drivers \
+            gdb pipewire wireplumber pipewire-pulse pulseaudio-utils xdg-desktop-portal \
+            libpipewire-0.3-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav python3-gi
+
+  container-desktop:
+    name: Container desktop zstd (${{ matrix.n }})
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        n: [1, 2, 3]
+    container:
+      image: ${{ needs.build.outputs.ci-desktop-linux }} # zizmor: ignore[unpinned-images] the image this run built
+    steps:
+      - run: gst-inspect-1.0 x264enc | head -3
+
+  empty-ref:
+    name: Empty ref
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.e.outputs.image }}
+    steps:
+      - id: e
+        run: echo "image=" >> "$GITHUB_OUTPUT"
+
+  empty-container:
+    name: Empty container image runs on the host
+    needs: empty-ref
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    container:
+      image: ${{ needs.empty-ref.outputs.image }} # zizmor: ignore[unpinned-images] empty: the runner itself
+    steps:
+      - run: cat /etc/os-release | head -2; test -d /home/runner && echo host
