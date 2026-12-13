@@ -197,9 +197,14 @@ function topRow(scroller: HTMLElement, rows: string) {
 }
 const listTop = () => topRow(list(), "[data-index]");
 
-function scrollTo(scroller: HTMLElement, top: number) {
+async function scrollTo(scroller: HTMLElement, top: number) {
+  const before = scroller.scrollTop;
   scroller.scrollTop = top;
-  scroller.dispatchEvent(new Event("scroll"));
+  // Wait for the browser to deliver the move before sampling the virtual list.
+  if (scroller.scrollTop !== before)
+    await new Promise<void>((resolve) =>
+      scroller.addEventListener("scroll", () => resolve(), { once: true }),
+    );
 }
 
 const backPill = () =>
@@ -221,7 +226,7 @@ describe("jumping in a conversation", () => {
 
     // To the top: the page above comes in, and the row on top stays put.
     const scroller = contextList()!;
-    scrollTo(scroller, 0);
+    await scrollTo(scroller, 0);
     const before = topRow(scroller, "[data-message-id]")!;
     await expect
       .element(region.getByText("Nachricht 0", { exact: true }))
@@ -242,7 +247,7 @@ describe("jumping in a conversation", () => {
       .poll(
         () => {
           const element = contextList();
-          if (element) scrollTo(element, element.scrollHeight);
+          if (element) element.scrollTop = element.scrollHeight;
           return contextShown();
         },
         { timeout: 5000, interval: 100 },
@@ -266,7 +271,7 @@ describe("jumping in a conversation", () => {
     const log = list();
     // Into the history, where a reply to a message far up is in view.
     for (let round = 0; round < 2; round++) {
-      scrollTo(log, log.scrollTop - 260);
+      await scrollTo(log, log.scrollTop - 260);
       await expect.poll(() => listTop()).not.toBeNull();
       const left = listTop()!;
       // A reply in view whose original the list does not have.
