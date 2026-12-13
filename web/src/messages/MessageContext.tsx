@@ -170,7 +170,7 @@ export function MessageContextView({
   // that left the reader near it still.
   const readOn = () => {
     const element = list.current;
-    if (!element || !positioned.current) return;
+    if (failed || !element || !positioned.current) return;
     if (canOlder && element.scrollTop < PAGE_AHEAD) void fetchOlder();
     else if (
       canNewer &&
@@ -210,6 +210,18 @@ export function MessageContextView({
         onScroll={() => {
           const element = list.current;
           if (!element) return;
+          // When rows shrink after mount the browser clamps scrollTop to
+          // the new end. That scroll is not a request to join the live list.
+          const end = element.scrollHeight - element.clientHeight;
+          if (
+            setTop.current !== null &&
+            setTop.current > end &&
+            Math.abs(element.scrollTop - end) < 1
+          ) {
+            setTop.current = element.scrollTop;
+            remember();
+            return;
+          }
           const byReader =
             setTop.current === null ||
             Math.abs(element.scrollTop - setTop.current) >= 1;

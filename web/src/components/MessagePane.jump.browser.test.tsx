@@ -14,6 +14,7 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { MessageContextView } from "../messages/MessageContext.tsx";
 import type { Message } from "../messages/types.ts";
 import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
@@ -211,6 +212,39 @@ const backPill = () =>
   page.getByRole("button", { name: "Zurück zur vorherigen Stelle" });
 
 describe("jumping in a conversation", () => {
+  it("keeps the newest search hit open when its viewport grows", async () => {
+    const join = vi.fn();
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+          <MessageContextView
+            channelId="c1"
+            messageId="m199"
+            listed={() => true}
+            onJoin={join}
+            renderMessage={(row) => (
+              <div style={{ height: 40 }}>
+                {row.content}
+              </div>
+            )}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+    await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
+    const scroller = contextList()!;
+    const before = scroller.scrollTop;
+    const clamped = new Promise<void>((resolve) =>
+      scroller.addEventListener("scroll", () => resolve(), { once: true }),
+    );
+    scroller.parentElement!.parentElement!.style.height = "600px";
+    await clamped;
+    expect(scroller.scrollTop).toBeLessThan(before);
+    expect(join).not.toHaveBeenCalled();
+    scroller.scrollTop -= 100;
+    await expect.poll(() => join.mock.calls.length).toBe(1);
+  });
+
   it("reads on above and below a jumped-to message until it joins the list", async () => {
     const screen = await renderPane();
     await screen
