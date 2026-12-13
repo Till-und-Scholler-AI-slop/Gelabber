@@ -298,6 +298,9 @@ mod tests {
             ),
             (Role::Button, "Öffnen", notices_url(VERSION)),
         ] {
+            // Each release adds notes above the legal links and licences.
+            harness.get_by_role_and_label(role, label).scroll_to_me();
+            harness.step();
             click_role(&mut harness, role, label);
             harness.run_steps(2);
             assert_eq!(opened.opened().last(), Some(&url), "{label}");
