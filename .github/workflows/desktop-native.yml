@@ -318,7 +318,7 @@ jobs:
           CORE_TESTS: ${{ inputs.core_tests }}
         run: |
           set -euo pipefail
-          packages=(ninja-build python3-venv xvfb xauth mesa-vulkan-drivers)
+          packages=(ninja-build python3-venv xvfb xauth libxkbcommon-x11-0 mesa-vulkan-drivers)
           if [ "$CORE_TESTS" = true ]; then
             packages+=(gdb pipewire wireplumber pipewire-pulse pulseaudio-utils xdg-desktop-portal
               libpipewire-0.3-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-bad
