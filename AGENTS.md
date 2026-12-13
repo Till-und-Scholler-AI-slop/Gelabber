@@ -46,6 +46,9 @@ to fix a failure.
 - A test states behaviour someone relies on and fails when it breaks. A fix
   comes with a test that fails without it. A failing test is fixed in the
   code, never deleted, skipped or loosened. Tests wait for events, not time.
+- Use the smallest test that reproduces the failure. Reserve Quick E2E for
+  critical journeys across real components. Explain new coverage and measure
+  the impact on the ten-minute goal (see [test strategy](CONTRIBUTING.md#choosing-a-test)).
 - The server serves web and desktop clients of the current and the previous
   minor version; desktop app and server may be one minor version apart
   either way. Code kept for an older version says `remove in vX.Y`. Data
