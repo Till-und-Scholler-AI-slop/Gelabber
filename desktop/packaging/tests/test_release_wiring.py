@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -150,6 +151,18 @@ class NativeWiring(unittest.TestCase):
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(f'#!/bin/sh\necho "{name} $*" >> "$LOG"\n')
                 (root / path).chmod(0o755)
+            if package:
+                # Supply the archive from the preceding packaging step. Only
+                # its extracted binary can record this invocation.
+                name = 'gelabber-native-linux-x64'
+                binary = root / 'gelabber'
+                binary.write_text('#!/bin/sh\necho "packaged $*" >> "$LOG"\n')
+                binary.chmod(0o755)
+                with tarfile.open(root / f'{name}.tar.gz', 'w:gz') as archive:
+                    archive.add(binary, arcname=f'{name}/gelabber')
+                binary.unlink()
+                (root / 'desktop/packaging/native/smoke.sh').write_text(
+                    '#!/bin/sh\necho smoke.sh >> "$LOG"\nexec "$@"\n')
             env = {**os.environ, 'PATH': f'{root / "bin"}{os.pathsep}{os.environ["PATH"]}',
                    'LOG': str(root / 'log'), 'PACKAGED': 'true' if package else 'false'}
             subprocess.run(['bash', '-c', smoke['run']], cwd=root, env=env, check=True)
@@ -167,7 +180,7 @@ class NativeWiring(unittest.TestCase):
 
     def test_a_packaging_run_starts_the_release_build_it_packed(self):
         # Not a second build of the app in debug (GEL-586).
-        self.assertEqual(self.smoke_test(package=True), ['smoke.sh desktop/target/release/gelabber 10'])
+        self.assertEqual(self.smoke_test(package=True), ['smoke.sh', 'packaged 10'])
         names = [step['name'] for step in job(BUILD, 'core-linux')['steps']]
         self.assertLess(names.index('Package the native app'), names.index('Native app smoke test'))
         self.assertIn('cargo build --release', (ROOT / 'desktop/packaging/native/tarball.sh').read_text())
