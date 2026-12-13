@@ -55,8 +55,8 @@
     "backend": {
       "path": "backend",
       "commands": {
-        "lint": "(cd backend && cargo fmt --all -- --check && DOCS_RS=1 cargo clippy --locked --workspace --all-targets -- -D warnings)",
-        "test": ".claude/skills/test-services/own-postgres.sh sh backend/build/run-native-ci.sh test --locked --workspace --all-targets"
+        "lint": "(cd backend && cargo fmt --all -- --check && CARGO_PROFILE_DEV_DEBUG=0 DOCS_RS=1 cargo clippy --locked --workspace --all-targets -- -D warnings)",
+        "test": "CARGO_PROFILE_DEV_DEBUG=0 .claude/skills/test-services/own-postgres.sh sh backend/build/run-native-ci.sh nextest run --locked --workspace --all-targets"
       },
       "languageChecks": [
         "clippy",
@@ -70,7 +70,7 @@
         "typecheck": "(cd web && npx tsc --noEmit)",
         "testFast": "npm --prefix web test",
         "test": "npm --prefix web test && npm --prefix web run test:checks",
-        "build": "npm --prefix web run build"
+        "build": "npm --prefix web run build:vite"
       },
       "languageChecks": [
         "eslint",

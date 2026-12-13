@@ -92,6 +92,8 @@ class Backup(unittest.TestCase):
         self.compose = self.tmp / 'compose'
         self.compose.mkdir()
         tool(self.bin, 'docker', FAKE_DOCKER)
+        # The fake tar already returns the fixture archive on every host.
+        tool(self.bin, 'pigz', '#!/bin/sh\nexec cat\n')
         self.log = self.tmp / 'docker.log'
         self.violations = self.tmp / 'violations'
 
@@ -137,6 +139,11 @@ class Backup(unittest.TestCase):
         directory = self.backup_dir()
         self.assertFalse((directory / 'SHA256SUMS').exists())
         return directory
+
+    def test_compressor_failure_stops_the_backup(self):
+        tool(self.bin, 'pigz', '#!/bin/sh\ncat >/dev/null\nexit 1\n')
+        self.assert_failed_with_writers_stopped(self.run_backup())
+        self.assertTrue(any(' -cf - ' in line for line in self.calls()))
 
     def test_plain_backup(self):
         result = self.run_backup()

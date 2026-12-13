@@ -38,11 +38,13 @@ case "$digest" in *[!a-f0-9]*|'') echo 'native CI image ID invalid' >&2; exit 1 
 test "${#digest}" -eq 64
 
 # Preserve the checkout's absolute path and writable cache ownership. The image
-# supplies rustup and PATH; host Cargo binaries do not replace its Rust tools.
+# supplies rustup and PATH. Cargo prepends /cargo/bin for build scripts, so
+# mask host binaries (in particular macOS rustfmt) inside the container.
 exec docker run --rm --init --network host \
   --user "$(id -u):$(id -g)" \
   --volume "$workspace:$workspace" \
   --volume "$cargo_cache:/cargo" \
+  --tmpfs /cargo/bin \
   --workdir "$workspace/backend" \
   --env CARGO_HOME=/cargo \
   --env RUSTUP_HOME=/usr/local/rustup \

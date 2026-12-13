@@ -33,6 +33,8 @@ FAKE_GH = textwrap.dedent('''\
     if args[:2] == ['pr', 'view']:
         out(state['prs'][args[2]])
     if args[:2] == ['repo', 'view']:
+        # A batch shares the repository lookup. A second call fails.
+        open(os.environ['FAKE_GH'] + '.repo', 'x').close()
         out({'nameWithOwner': 'owner/repo'})
     if args[:1] == ['api'] and '/advisories' in args:
         query = dict(a.split('=', 1) for a in args if '=' in a)

@@ -16,6 +16,11 @@
 # missing.
 set -euo pipefail
 
+export CARGO_PROFILE_DEV_DEBUG=${CARGO_PROFILE_DEV_DEBUG:-0}
+if [ -z "${RUSTC_WRAPPER+x}" ] && command -v sccache >/dev/null; then
+  export RUSTC_WRAPPER=sccache
+fi
+
 step=${1:?usage: desktop/checks.sh lint|test|build}
 manifest=desktop/Cargo.toml
 links_core=(gelabber-media-core gelabber gelabber-parity)
