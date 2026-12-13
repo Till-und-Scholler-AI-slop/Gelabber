@@ -585,8 +585,8 @@ jobs:
           CORE_LIB: ${{ steps.core.outputs.lib }}
         run: desktop/packaging/native/tarball.sh "$CORE_LIB"
 
-      # A packaging run starts the release build it packed; the others build
-      # the app in debug, as their tests did (GEL-586: not both).
+      # Launch the shipped binary beside its media core, without the build
+      # library path. Other checks reuse the debug build (GEL-586).
       - name: Native app smoke test
         timeout-minutes: 10
         env:
@@ -594,7 +594,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$PACKAGED" = true ]; then
-            binary=desktop/target/release/gelabber
+            unpacked=$(mktemp -d)
+            trap 'rm -rf "$unpacked"' EXIT
+            tar -xzf gelabber-native-linux-x64.tar.gz -C "$unpacked"
+            unset LD_LIBRARY_PATH
+            binary="$unpacked/gelabber-native-linux-x64/gelabber"
           else
             cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber
             binary=desktop/target/debug/gelabber
