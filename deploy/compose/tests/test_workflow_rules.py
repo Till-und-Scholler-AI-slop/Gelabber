@@ -188,11 +188,13 @@ class NeverMerged(unittest.TestCase):
     def test_other_pull_requests_still_run_their_jobs(self):
         work = pull_request('rafiistcool', 'chore/gel-578-x', 'v0.18')
         ran = started('ci.yml', work, ci_outputs(work, self.DIFF))
-        self.assertLessEqual({'lint', 'rust-build', 'rust-test', 'web', 'desktop', 'deploy', 'images', 'ci-ok'}, ran)
+        self.assertLessEqual({'lint', 'rust-build', 'rust-test', 'web-lint-build', 'web-test', 'web-checks', 'desktop', 'deploy',
+                             'images', 'ci-ok'}, ran)
         self.assertEqual(started('mutation-web.yml', work), {'mutate'})
         # Dependabot's base is main; another base is someone's pull request.
         moved = pull_request('dependabot[bot]', 'dependabot/cargo/x', 'v0.18')
-        self.assertLessEqual({'lint', 'rust-build', 'rust-test', 'web'}, started('ci.yml', moved, ci_outputs(moved, self.DIFF)))
+        self.assertLessEqual({'lint', 'rust-build', 'rust-test', 'web-lint-build', 'web-test', 'web-checks'},
+                             started('ci.yml', moved, ci_outputs(moved, self.DIFF)))
         release = pull_request('rafiistcool', 'release/v0.18.0', 'main')
         plan = {'plan': {'faults': 'true', 'desktop': 'true'}}
         self.assertEqual(started('e2e-extended.yml', release, plan),

@@ -568,12 +568,15 @@ jobs:
           PYTHONPATH: ${{ runner.temp }}/python
         run: python3 deploy/compose/tests/run_parallel.py -s deploy/compose/tests -v
 
-  web:
-    name: Frontend
+  # Frontend: three jobs side by side (GEL-580). Lint, types and the build
+  # need no browser; the unit tests and the script checks each install
+  # Chromium, and the script checks build the app once for their smokes.
+  web-lint-build:
+    name: Frontend lint and build
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: web
@@ -590,6 +593,7 @@ jobs:
 
       # Pull requests only read the npm cache; pushes save it (setup-node's
       # cache saved per-PR copies, which cache-cleanup.yml then deleted).
+      # The other web jobs restore the same key and leave saving to this one.
       - name: Restore the npm cache
         id: npm-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -613,12 +617,84 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Types
+        run: npx tsc --noEmit
+
+      # npm run build without its tsc, which the step above ran.
+      - name: Build
+        run: npm run build:vite
+
+  web-test:
+    name: Frontend tests
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+
+      - name: Restore the npm cache
+        id: npm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: node-cache-Linux-x64-npm-${{ hashFiles('web/package-lock.json') }}
+
+      - name: Install
+        run: npm ci
+
       # npm test mounts components in it (*.browser.test.tsx, GEL-385).
+      # Only Ubuntu's apt sources, not --with-deps (GEL-404).
       - name: Chromium
-        run: npx playwright install --with-deps chromium-headless-shell
+        run: ../.github/workflows/scripts/playwright-browsers.sh chromium-headless-shell
 
       - name: Test
         run: npm test
+
+  web-checks:
+    name: Frontend checks
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+
+      - name: Restore the npm cache
+        id: npm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: node-cache-Linux-x64-npm-${{ hashFiles('web/package-lock.json') }}
+
+      - name: Install
+        run: npm ci
+
+      # Only Ubuntu's apt sources, not --with-deps (GEL-404).
+      - name: Chromium
+        run: ../.github/workflows/scripts/playwright-browsers.sh chromium-headless-shell
 
       # The E2E harness checks, then the smokes that need only Chromium (GEL-377).
       - name: Script checks and browser smokes
@@ -635,9 +711,6 @@ jobs:
           name: field-gallery
           path: web/field-gallery-out/
           if-no-files-found: ignore
-
-      - name: Build
-        run: npm run build
 
   # The app images a pull request touches, built without pushing;
   # publish-images.yml pushes them from main.
@@ -848,7 +921,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, pr-rules, lint, rust-build, rust-test, web, deploy, images, image-cache, minio, desktop, flaky-tests, libwebrtc-store]
+    needs: [changes, pr-rules, lint, rust-build, rust-test, web-lint-build, web-test, web-checks, deploy, images, image-cache, minio, desktop, flaky-tests, libwebrtc-store]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
