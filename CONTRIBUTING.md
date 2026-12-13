@@ -85,6 +85,34 @@ A few habits of this repository:
 - Say only what was measured about performance.
 - Shipped database migrations are never edited; add a new one.
 
+## Choosing a test
+
+Start with the smallest test that observes the failure. Use a unit test for
+a rule, a browser component test for focus, layout or scrolling, and a
+service integration test for database or API behaviour. Use end-to-end
+(E2E) tests for user journeys that need real clients and services together.
+
+- **Pull requests** run the affected checks. Merge once reviewed and
+  `ci-ok` is green.
+- **Quick E2E** runs on relevant pushes to a version branch. Keep it to
+  critical Chromium and native client journeys. The goal is under ten
+  minutes from push to result. For additions, explain the gap in existing
+  coverage and report measured time before and after, including queue time.
+- **Extended E2E** covers the broader browser, media and desktop matrix.
+  It runs on release and hotfix pull requests and can run manually.
+  Once the schedule is on the default branch, it also runs at 02:23 UTC
+  against the latest development line. Verify the tested commit in the
+  run summary before relying on a result for a release.
+
+To check the full suite on demand, substitute the branch to test in
+`gh workflow run e2e-extended.yml --ref v0.18 -f quick=false`.
+
+When a run fails, link the run and tested commit in one issue per cause.
+Check the first failure and its artifacts before investigating later
+timeouts. Reproduce it in isolation, record how often it fails, and add
+a regression test that fails before the fix. Wait for observable events.
+A green retry alone does not resolve a failure.
+
 ## License
 
 By contributing you agree that your contribution is licensed under the
