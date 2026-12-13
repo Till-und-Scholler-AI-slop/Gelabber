@@ -27,6 +27,7 @@ use crate::path::Id;
 use crate::state::AppState;
 use crate::storage::StoreError;
 
+use super::access;
 use super::membership::{self, Membership};
 use super::permissions::Permission;
 use super::{ServerRow, ServerView};
@@ -164,6 +165,7 @@ async fn save(
     if let Some(key) = replaced {
         avatars::discard(state, &key).await;
     }
+    access::publish_changed(state, server_id).await;
     Ok(member.into())
 }
 

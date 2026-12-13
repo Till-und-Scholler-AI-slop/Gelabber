@@ -57,13 +57,19 @@ impl Unread {
     }
 
     /// `titleWith` of unreadIndicators.ts: `(3) Gelabber`, `(99+) …` from
-    /// 100 on, `• Gelabber` for unread messages without a number.
-    pub fn title(self) -> String {
+    /// 100 on, `• Gelabber` for unread messages without a number. A
+    /// `place` goes before the app's name: `(3) #allgemein · Server –
+    /// Gelabber` (GEL-315).
+    pub fn title(self, place: Option<&str>) -> String {
+        let base = match place {
+            Some(place) => format!("{place} – Gelabber"),
+            None => "Gelabber".to_owned(),
+        };
         match self.count {
-            0 if self.any => "• Gelabber".to_owned(),
-            0 => "Gelabber".to_owned(),
-            n if n > 99 => "(99+) Gelabber".to_owned(),
-            n => format!("({n}) Gelabber"),
+            0 if self.any => format!("• {base}"),
+            0 => base,
+            n if n > 99 => format!("(99+) {base}"),
+            n => format!("({n}) {base}"),
         }
     }
 
@@ -227,9 +233,9 @@ mod tests {
         };
         let off = Unread::of(plain, false);
         assert_eq!(off, Unread::default());
-        assert_eq!(off.title(), "Gelabber");
+        assert_eq!(off.title(None), "Gelabber");
         assert_eq!(off.dot(), None);
-        assert_eq!(Unread::of(plain, true).title(), "• Gelabber");
+        assert_eq!(Unread::of(plain, true).title(None), "• Gelabber");
         for dot in [true, false] {
             let counted = Unread::of(
                 Badge {
@@ -272,20 +278,20 @@ mod tests {
             "Gelabber: 1 neue Nachricht"
         );
         // titleWith: the window title follows like the browser tab's.
-        assert_eq!(two.title(), "(2) Gelabber");
-        assert_eq!(quiet.title(), "• Gelabber");
-        assert_eq!(Unread::default().title(), "Gelabber");
+        assert_eq!(two.title(None), "(2) Gelabber");
+        assert_eq!(quiet.title(None), "• Gelabber");
+        assert_eq!(Unread::default().title(None), "Gelabber");
         let many = Unread {
             count: 100,
             any: true,
         };
-        assert_eq!(many.title(), "(99+) Gelabber");
+        assert_eq!(many.title(None), "(99+) Gelabber");
         assert_eq!(
             Unread {
                 count: 99,
                 any: true
             }
-            .title(),
+            .title(None),
             "(99) Gelabber"
         );
     }

@@ -46,6 +46,8 @@ try {
     build: {
       outDir: out,
       emptyOutDir: true,
+      // Not public/ (27 MB): the gallery asks nothing of it.
+      copyPublicDir: false,
       rollupOptions: { input: [join(web, PAGE)] },
     },
   });

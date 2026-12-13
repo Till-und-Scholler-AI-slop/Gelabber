@@ -196,6 +196,16 @@ checked GELABBER_OPERATOR_GUIDE_URL "${GELABBER_OPERATOR_GUIDE_URL:-}" \
 set_value GELABBER_OPERATOR_GUIDE_URL \
     "${checked:-https://github.com/Till-und-Scholler-AI-slop/Gelabber/blob/main/deploy/README.md}"
 
+# The status page that the app's card "Server antwortet nicht" links
+# (GEL-308). It goes into public-pages.json as it is, so it must be plain
+# ASCII without spaces, quotes or backslashes, which JSON would escape.
+is_status_url() {
+    is_http_url "$1" && ! printf '%s' "$1" | LC_ALL=C grep -Eq '[^!-~]|["\\]'
+}
+checked GELABBER_STATUS_URL "${GELABBER_STATUS_URL:-}" \
+    is_status_url "an http(s):// URL of printable ASCII without quotes or backslashes"
+status_url=$checked
+
 checked APP_PUBLIC_URL "${APP_PUBLIC_URL:-}" \
     is_http_url "an http(s):// URL"
 public_url=$checked
@@ -384,7 +394,9 @@ fi
         separator=,
     done
     [ -z "$published" ] || printf '\n  '
-    printf '}\n}\n'
+    printf '}'
+    [ -z "$status_url" ] || printf ',\n  "status_url": "%s"' "$status_url"
+    printf '\n}\n'
 } >"$OUT/public-pages.json" 2>/dev/null ||
     log "warning: cannot write $OUT/public-pages.json $SEE"
 
@@ -435,6 +447,7 @@ if [ "$landing" = true ]; then
         log "warning: cannot write $MAP; / stays the app $SEE"
     fi
 fi
+[ -z "$status_url" ] || log "the app links the status page $status_url"
 [ "$feedback" = false ] || published="$published feedback"
 log "published:${published:- no legal pages}"
 exit 0

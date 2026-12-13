@@ -2,7 +2,7 @@
 //! `/api/operator/feedback`, their audit rows, and the open count of the
 //! area bootstrap.
 
-mod common;
+use crate::common;
 
 use std::collections::HashSet;
 use std::sync::Arc;

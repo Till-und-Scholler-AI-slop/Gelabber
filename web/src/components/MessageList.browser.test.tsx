@@ -78,10 +78,15 @@ const messages: Message[] = Array.from({ length: 30 }, (_, i) =>
 );
 
 type FocusRequest = { id: string; n: number };
+type RestoreRequest = FocusRequest & { offset: number };
 /** Whether the list last said it stands at its newest row. */
 const atLatest = vi.fn<(value: boolean) => void>();
 
-function tree(items: Message[], focusRequest: FocusRequest | null = null) {
+function tree(
+  items: Message[],
+  focusRequest: FocusRequest | null = null,
+  restoreRequest: RestoreRequest | null = null,
+) {
   return (
     <QueryClientProvider client={queryClient}>
       <MentionContext.Provider
@@ -107,6 +112,7 @@ function tree(items: Message[], focusRequest: FocusRequest | null = null) {
             onAtLatest={atLatest}
             latestRequest={0}
             focusRequest={focusRequest}
+            restoreRequest={restoreRequest}
             unreadJump={0}
             onOpened={() => {}}
             attempts={new Map()}
@@ -139,8 +145,11 @@ async function renderList(items = messages) {
     log
       .getByRole("article")
       .filter({ hasText: new RegExp(`Nachricht ${n}(?!\\d)`) });
-  const rerender = (next: Message[], focusRequest?: FocusRequest) =>
-    screen.rerender(tree(next, focusRequest));
+  const rerender = (
+    next: Message[],
+    focusRequest?: FocusRequest | null,
+    restoreRequest?: RestoreRequest,
+  ) => screen.rerender(tree(next, focusRequest, restoreRequest));
   return { screen, before, after, log, message, rerender };
 }
 
@@ -475,5 +484,37 @@ describe("an edit opened from outside the list (GEL-188)", () => {
     openEdit("c1", "m2", "Nachricht 2");
     await expect.element(editor()).toHaveFocus();
     await expect.element(editor()).toHaveValue("Nachricht 2 neu");
+  });
+});
+
+// Back to where the reader was, or where a message's context handed over
+// to the list (GEL-314).
+describe("a place shown again", () => {
+  /** How far below the top of the list a message's row starts. */
+  const rowOffset = (log: Element, article: Element) =>
+    article.closest("[data-index]")!.getBoundingClientRect().top -
+    log.getBoundingClientRect().top;
+
+  it("shows the row as far from the top as it was", async () => {
+    const { log, message: row, rerender } = await renderList();
+    await rerender(messages, null, { id: "m10", offset: 40, n: 1 });
+    await expect.element(row(10)).toBeInTheDocument();
+    await expect
+      .poll(() => Math.round(rowOffset(log.element(), row(10).element())))
+      .toBe(40);
+    expect(atLatest.mock.lastCall).toEqual([false]);
+  });
+
+  it("is at the newest message when the list cannot scroll down that far", async () => {
+    const { log, rerender } = await renderList();
+    const list = log.element() as HTMLElement;
+    await expect.poll(() => atLatest.mock.lastCall).toEqual([true]);
+    list.scrollTop -= 300;
+    list.dispatchEvent(new Event("scroll"));
+    await expect.poll(() => atLatest.mock.lastCall).toEqual([false]);
+    // The newest row at the top: below it is less than a screen.
+    await rerender(messages, null, { id: "m29", offset: 0, n: 1 });
+    await expect.poll(() => atLatest.mock.lastCall).toEqual([true]);
+    expect(gap(list)).toBeLessThanOrEqual(1);
   });
 });

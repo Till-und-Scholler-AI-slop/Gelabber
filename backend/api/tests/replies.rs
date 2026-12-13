@@ -1,7 +1,7 @@
 //! Replies (issue #251): same-channel target, compact preview of the
 //! original in every payload, and a marker once the original is gone.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};

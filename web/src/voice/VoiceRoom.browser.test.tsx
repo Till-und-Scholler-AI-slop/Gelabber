@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -19,6 +19,13 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 
 import "../index.css";
 import "./room.css";
+import { scopeGeneration } from "../auth/scope.ts";
+import { useSession } from "../auth/session.ts";
+import { useConfirm } from "../components/confirm.ts";
+import { ConfirmHost } from "../components/ConfirmHost.tsx";
+import { queryClient, setQueryScope } from "../queryClient.ts";
+import { serverKeys } from "../servers/queries.ts";
+import { applyVoiceJoin, resetVoiceRoster } from "./roster.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 
 beforeEach(() => session.joinVoice.mockClear());
@@ -147,5 +154,80 @@ describe("the way into an empty voice channel", () => {
       ).size;
     await expect.poll(rows).toBe(2);
     expect(join.element().getBoundingClientRect().top).toBe(wide);
+  });
+});
+
+// GEL-304: the account already sits in a voice channel on another device.
+describe('"Beitreten" while the account is in a call on another device', () => {
+  beforeEach(() => {
+    useSession.setState({
+      status: "authenticated",
+      user: {
+        id: "u-self",
+        email: "self@example.com",
+        name: "Self",
+        avatar_url: null,
+        created_at: "2026-01-01T00:00:00.000Z",
+        locale: "de",
+      },
+    });
+    setQueryScope("u-self", scopeGeneration());
+    queryClient.setQueryData(
+      serverKeys.detail("u-self", scopeGeneration(), "s1"),
+      {
+        ...server(["join_voice"]),
+        channels: [{ id: "lounge", name: "Lounge" }],
+      },
+    );
+    applyVoiceJoin("s1", "u-self", "lounge");
+  });
+  afterEach(() => {
+    resetVoiceRoster();
+    queryClient.clear();
+    setQueryScope(null, 0);
+    useConfirm.setState({ pending: null });
+    useSession.setState({ status: "unknown", user: null });
+  });
+
+  const SOFA = { serverId: "s1", channelId: "sofa", channelName: "Sofa" };
+
+  it("asks, then moves the call here, joins as well, or does nothing", async () => {
+    for (const [choice, joins] of [
+      ["Hierher holen", [[{ ...SOFA, takeOver: true }]]],
+      ["Zusätzlich beitreten", [[{ ...SOFA, takeOver: false }]]],
+      ["Abbrechen", []],
+    ] as const) {
+      session.joinVoice.mockClear();
+      const screen = await render(
+        <QueryClientProvider client={new QueryClient()}>
+          <VoiceRoom
+            server={server(["join_voice"])}
+            channelId="sofa"
+            channelName="Sofa"
+          />
+          <ConfirmHost />
+        </QueryClientProvider>,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Beitreten", exact: true }),
+      );
+      const dialog = screen.getByRole("alertdialog", {
+        name: "Du bist auf einem anderen Gerät im Sprachkanal Lounge.",
+      });
+      await expect.element(dialog).toBeVisible();
+      for (const name of ["Hierher holen", "Zusätzlich beitreten", "Abbrechen"])
+        await expect
+          .element(dialog.getByRole("button", { name }))
+          .toBeVisible();
+      // Nothing joins while the question is open.
+      expect(session.joinVoice).not.toHaveBeenCalled();
+
+      await userEvent.click(dialog.getByRole("button", { name: choice }));
+      await vi.waitFor(() => expect(useConfirm.getState().pending).toBeNull());
+      await vi.waitFor(() =>
+        expect(session.joinVoice.mock.calls, choice).toEqual(joins),
+      );
+      await screen.unmount();
+    }
   });
 });

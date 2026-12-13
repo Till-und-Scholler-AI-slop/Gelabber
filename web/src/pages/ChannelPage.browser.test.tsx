@@ -1,0 +1,280 @@
+// A channel that goes away under the reader (GEL-278): the real channel
+// page and gateway bridge in a router, fed by a gateway on a fake socket.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+  useParams,
+} from "@tanstack/react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import type { SocketLike } from "../ws/client.ts";
+
+const wire = vi.hoisted(() => ({
+  gateway: null as unknown,
+  socket: null as unknown,
+}));
+vi.mock("../ws/client.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../ws/client.ts")>()),
+  getGateway: () => wire.gateway,
+}));
+vi.mock("../components/MessagePane.tsx", () => ({
+  MessagePane: ({ channelName }: { channelName: string }) => (
+    <p>Kanal {channelName}</p>
+  ),
+}));
+vi.mock("../components/MemberPanel.tsx", () => ({
+  MemberPanel: () => null,
+  MemberPanelToggle: () => null,
+}));
+vi.mock("../components/TypingBar.tsx", () => ({ TypingBar: () => null }));
+vi.mock("../voice/LiveHint.tsx", () => ({ LiveHint: () => null }));
+vi.mock("../ws/useLive.ts", () => ({ useTypingInput: () => ({}) }));
+
+import "../index.css";
+import { useSession } from "../auth/store.ts";
+import { scopeGeneration } from "../auth/scope.ts";
+import { Toasts } from "../components/Toasts.tsx";
+import { useToasts } from "../components/toasts.ts";
+import { serverKeys } from "../servers/queries.ts";
+import type { Channel, ServerDetail } from "../servers/types.ts";
+import { Gateway } from "../ws/client.ts";
+import { useRealtimeBridge } from "../ws/useRealtime.ts";
+import { ChannelPage } from "./ChannelPage.tsx";
+
+class Socket implements SocketLike {
+  private listeners = new Map<
+    string,
+    Set<(event: { data?: string }) => void>
+  >();
+  send() {}
+  close() {
+    this.emit("close");
+  }
+  addEventListener(type: string, handler: (event: { data?: string }) => void) {
+    const listeners = this.listeners.get(type) ?? new Set();
+    listeners.add(handler);
+    this.listeners.set(type, listeners);
+  }
+  removeEventListener(
+    type: string,
+    handler: (event: { data?: string }) => void,
+  ) {
+    this.listeners.get(type)?.delete(handler);
+  }
+  emit(type: string, data?: string) {
+    for (const handler of this.listeners.get(type) ?? []) handler({ data });
+  }
+  frame(data: unknown) {
+    this.emit("message", JSON.stringify(data));
+  }
+}
+
+const created_at = "2026-12-01T00:00:00Z";
+const channel = (id: string): Channel => ({
+  id,
+  server_id: "s1",
+  category_id: null,
+  name: id,
+  kind: "text",
+  created_at,
+  limited: false,
+  role_ids: [],
+});
+const server = (channels: string[]): ServerDetail => ({
+  id: "s1",
+  name: "Spieleabend",
+  owner_id: "jonas",
+  created_at,
+  role: "member",
+  permissions: ["send_messages"],
+  member_permissions: ["send_messages"],
+  blocked: false,
+  categories: [],
+  channels: channels.map(channel),
+  members: [],
+  roles: [],
+});
+
+let served: ServerDetail;
+let socket: Socket;
+
+beforeEach(() => {
+  useSession.setState({
+    status: "authenticated",
+    user: {
+      id: "lena",
+      email: "lena@example.com",
+      name: "Lena",
+      avatar_url: null,
+      created_at,
+      locale: "de",
+    },
+  });
+  socket = new Socket();
+  const gateway = new Gateway({ open: () => socket });
+  gateway.start();
+  socket.emit("open");
+  wire.gateway = gateway;
+  served = server(["allgemein", "zweiter", "weg"]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input), location.href).pathname;
+      const body = path === "/api/servers/s1" ? served : [];
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }),
+  );
+});
+
+afterEach(() => {
+  (wire.gateway as Gateway).stop();
+  useToasts.setState({ toasts: [] });
+  useSession.setState({ status: "unknown", user: null });
+  vi.unstubAllGlobals();
+});
+
+/** The workspace as the app mounts it: the bridge above the channel page. */
+async function mount(channelId: string) {
+  function Workspace() {
+    const { serverId, channelId } = useParams({ strict: false });
+    useRealtimeBridge(serverId, undefined, channelId);
+    return <Outlet />;
+  }
+  const root = createRootRoute();
+  const workspace = createRoute({
+    getParentRoute: () => root,
+    id: "workspace",
+    component: Workspace,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      workspace.addChildren([
+        createRoute({
+          getParentRoute: () => workspace,
+          path: "/s/$serverId",
+          component: () => <p>Übersicht</p>,
+        }),
+        createRoute({
+          getParentRoute: () => workspace,
+          path: "/s/$serverId/c/$channelId",
+          component: ChannelPage,
+        }),
+      ]),
+    ]),
+    history: createMemoryHistory({
+      initialEntries: [`/s/s1/c/${channelId}`],
+    }),
+  });
+  const client = new QueryClient();
+  client.setQueryData(serverKeys.detail("lena", scopeGeneration(), "s1"), {
+    ...served,
+  });
+  await router.load();
+  await render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+      <Toasts />
+    </QueryClientProvider>,
+  );
+  await expect.element(page.getByText(`Kanal ${channelId}`)).toBeVisible();
+  return { router, client };
+}
+
+describe("a channel that goes away while it is open", () => {
+  it("says it was deleted and opens the first channel", async () => {
+    const { router } = await mount("weg");
+
+    served = server(["allgemein", "zweiter"]);
+    socket.frame({
+      op: "e",
+      t: "e",
+      s: "s1",
+      n: 1,
+      d: { k: "a", channel_deleted: "weg" },
+    });
+
+    await expect.element(page.getByText("Kanal allgemein")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/s/s1/c/allgemein");
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("Dieser Kanal wurde gelöscht.");
+  });
+
+  it("opens the first channel without a word when only access was lost", async () => {
+    const { router } = await mount("weg");
+
+    served = server(["allgemein", "zweiter"]);
+    socket.frame({ op: "e", t: "e", s: "s1", n: 1, d: { k: "a" } });
+
+    await expect.element(page.getByText("Kanal allgemein")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/s/s1/c/allgemein");
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("says nothing to someone reading another channel", async () => {
+    await mount("zweiter");
+
+    served = server(["allgemein", "zweiter"]);
+    socket.frame({
+      op: "e",
+      t: "e",
+      s: "s1",
+      n: 1,
+      d: { k: "a", channel_deleted: "allgemein" },
+    });
+
+    await expect.element(page.getByText("Kanal zweiter")).toBeVisible();
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+});
+
+describe("a DM peer's new profile (pf)", () => {
+  it("reaches the cached server through the bridge", async () => {
+    served = {
+      ...server(["allgemein"]),
+      members: [
+        {
+          user_id: "bea",
+          name: "Bea",
+          avatar_url: null,
+          joined_at: created_at,
+          role: "member",
+          role_ids: [],
+        },
+      ],
+    };
+    const { client } = await mount("allgemein");
+
+    socket.frame({
+      op: "pf",
+      p: {
+        user_id: "bea",
+        name: "Bea Neu",
+        avatar_url: null,
+        status_text: null,
+        accent_color: null,
+        avatar_decoration: null,
+      },
+    });
+
+    await expect
+      .poll(
+        () =>
+          client.getQueryData<ServerDetail>(
+            serverKeys.detail("lena", scopeGeneration(), "s1"),
+          )?.members[0]?.name,
+      )
+      .toBe("Bea Neu");
+  });
+});

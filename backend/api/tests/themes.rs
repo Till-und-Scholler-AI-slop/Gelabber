@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use axum::http::{Method, StatusCode};
 use common::Client;
 use serde_json::{Value, json};

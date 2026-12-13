@@ -4,7 +4,7 @@
 //! not holding up sending, removal by the author and the off switch. Each
 //! link's outcome is counted for `/metrics` (#349).
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1031,6 +1031,52 @@ async fn an_edit_keeps_the_cards_of_unchanged_links(pool: PgPool) {
     let after = message(&mut client, &channel, id).await;
     assert_eq!(after["previews"], before["previews"], "{after}");
     assert_eq!(asked(&site), 1, "the unchanged link was not fetched again");
+}
+
+/// Links to the instance the message was sent to get no card and no
+/// request back: the clients draw an invite of their own instance as a join
+/// card instead (GEL-310). Another site in the same message still gets one.
+#[sqlx::test]
+async fn links_to_the_own_instance_get_no_preview(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let previews = LinkPreviews::with_policy(policy);
+    let (mut client, channel) = signed_in(pool.clone(), Some(previews.clone())).await;
+    let own = site.origin.trim_start_matches("http://").to_owned();
+    let invite = format!("{}/invite/abc123", site.origin);
+    let other = format!("{}/page", site.origin.replace("site.test", "other.test"));
+    let res = client
+        .send_with(
+            Method::POST,
+            &format!("/api/channels/{channel}/messages"),
+            Some(json!({ "content": format!("komm rein: {invite} und {other}") })),
+            |b| {
+                b.headers_mut()
+                    .unwrap()
+                    .insert(axum::http::header::HOST, own.parse().unwrap());
+            },
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    settled(&previews).await;
+
+    let message = message(&mut client, &channel, res.body["id"].as_str().unwrap()).await;
+    let cards = message["previews"].as_array().expect("previews");
+    assert_eq!(cards.len(), 1, "{message}");
+    assert_eq!(cards[0]["url"], other);
+    let stored: Vec<String> = sqlx::query_scalar("SELECT url FROM link_previews")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, [other]);
+    assert!(
+        !site
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|uri| uri.contains("/invite/")),
+        "no request back to the own instance"
+    );
 }
 
 async fn message_has_no_previews(client: &mut Client, channel: &str, id: &str) -> bool {

@@ -776,7 +776,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
         && let Some(live) = &t.live
     {
         toasts.items.retain(|x| x.id != t.id);
-        hint::join_to_watch(app, t.server, t.channel, &[live.user]);
+        hint::join_to_watch(ui.ctx(), app, t.server, t.channel, &[live.user]);
     }
     if let Some(t) = opened {
         toasts.items.retain(|x| x.id != t.id);

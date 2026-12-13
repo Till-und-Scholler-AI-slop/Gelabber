@@ -1,5 +1,5 @@
 //! Mentions in the unread rows (#241) and notification settings (#242).
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::Client;

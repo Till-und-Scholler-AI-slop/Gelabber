@@ -38,6 +38,17 @@ enum Action {
     Open(String),
     /// Copies a server fault's reference (GEL-216).
     Copy(String),
+    /// Leaves the call (GEL-290).
+    LeaveCall,
+}
+
+/// A toast's button pressed this frame, for the app to carry out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Acted {
+    /// Open this address in the app.
+    Open(String),
+    /// Leave the call.
+    LeaveCall,
 }
 
 impl Toast {
@@ -169,6 +180,19 @@ impl Toasts {
         );
     }
 
+    /// The notice that the app joined the call in `channel` again after a
+    /// crash or an update restart, with "Verlassen" (GEL-290).
+    pub fn call_resumed(&mut self, channel: &str) {
+        self.push(
+            gelabber_i18n::voice::call_resumed(channel),
+            false,
+            Some((
+                gelabber_i18n::voice::call_leave().to_owned(),
+                Action::LeaveCall,
+            )),
+        );
+    }
+
     /// The notices queued on the context since the last pass
     /// ([`crate::platform::files::notice`]): where a save went or why not,
     /// a link the system could not open.
@@ -284,9 +308,9 @@ impl Toasts {
     }
 
     /// Paints the stack; `outside_workspace` puts it 16px over the bottom
-    /// (auth pages), else 12px. Returns the address of an action pressed
-    /// this frame, for the app to open.
-    pub fn show(&mut self, ui: &Ui, outside_workspace: bool) -> Option<String> {
+    /// (auth pages), else 12px. Returns the action pressed this frame that
+    /// the app carries out.
+    pub fn show(&mut self, ui: &Ui, outside_workspace: bool) -> Option<Acted> {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
         self.advance(now);
@@ -439,7 +463,8 @@ impl Toasts {
                         );
                         if pressed.clicked() {
                             match action {
-                                Action::Open(href) => acted = Some(href.clone()),
+                                Action::Open(href) => acted = Some(Acted::Open(href.clone())),
+                                Action::LeaveCall => acted = Some(Acted::LeaveCall),
                                 Action::Copy(reference) => {
                                     copy = Some((reference.clone(), toast.text.clone()));
                                 }
@@ -597,7 +622,7 @@ mod tests {
             .build_ui(|ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
-                if let Some(href) = toasts.borrow_mut().show(ui, true) {
+                if let Some(Acted::Open(href)) = toasts.borrow_mut().show(ui, true) {
                     *opened.borrow_mut() = Some(href);
                 }
             });

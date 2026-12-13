@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, RwLock, mpsc};
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+use super::leases::SeatExit;
 use super::protocol::{
     CatchUp, Event, EventDraft, LiveTopic, REDIS_PREFIX, ServerFrame, SigEvent, Topic, TrackKind,
     VoiceEntry, plan_catch_up,
@@ -104,6 +105,9 @@ pub(super) struct VoiceSeat {
     /// When this seat began publishing its screen (ms since the epoch):
     /// Lives stand in this order (GEL-109).
     pub(super) live_since: Option<u64>,
+    /// The stamp of the take-over that seated this socket (GEL-304): a
+    /// notice stamped no later leaves this seat alone. Only on this process.
+    pub(super) taken: Option<u64>,
 }
 
 pub(super) struct Socket {
@@ -475,7 +479,7 @@ impl Gateway {
         for (channel_id, seat) in socket.rooms {
             if let Err(err) = self
                 .voice
-                .drop_seat(id, socket.user_id, channel_id, seat)
+                .drop_seat(socket.user_id, channel_id, seat, SeatExit::Disconnect)
                 .await
             {
                 warn!(error = err.code(), "voice leave on detach failed");
@@ -1203,7 +1207,21 @@ impl Gateway {
         channel_id: Uuid,
     ) -> Result<super::leases::VoiceJoin, ApiError> {
         self.voice
-            .join_voice(id, user_id, server_id, channel_id)
+            .join_voice(id, user_id, server_id, channel_id, false)
+            .await
+    }
+
+    /// [`Self::join_voice`] that moves the call here (GEL-304): every other
+    /// socket of the account, on any API process, loses its seat.
+    pub async fn take_over_voice(
+        &self,
+        id: ConnId,
+        user_id: Uuid,
+        server_id: Uuid,
+        channel_id: Uuid,
+    ) -> Result<super::leases::VoiceJoin, ApiError> {
+        self.voice
+            .join_voice(id, user_id, server_id, channel_id, true)
             .await
     }
 
@@ -1294,10 +1312,13 @@ pub(super) fn redis_err(err: redis::RedisError) -> ApiError {
 
 /// Frames for every socket of one account, whatever it subscribed to: its
 /// read positions and notification settings (`gb:u:{user}`).
-const USER_PREFIX: &str = "gb:u:";
+pub(super) const USER_PREFIX: &str = "gb:u:";
 
 /// Revocation notices between API processes, see [`Recheck`].
 const RECHECK_CHANNEL: &str = "gb:rv";
+
+/// Frames for every socket on every API process, see [`Gateway::broadcast`].
+const BROADCAST_CHANNEL: &str = "gb:all";
 
 /// Which sockets a committed revocation may concern: an account (kick, ban,
 /// leave), every socket bound to a server (server delete, lost voice
@@ -1341,6 +1362,40 @@ impl Gateway {
             })
             .await
             .map_err(redis_err)
+    }
+
+    /// Sends `frame` to every socket on every API process. Call it after
+    /// the change is committed. Best effort: a lost frame is logged, and a
+    /// client also refetches after it reconnects.
+    pub async fn broadcast(&self, frame: super::protocol::BroadcastFrame) {
+        let raw = match serde_json::to_string(&frame) {
+            Ok(raw) => raw,
+            Err(err) => {
+                warn!(error = %err, "broadcast frame not serialized");
+                return;
+            }
+        };
+        // Bounded like `announce_recheck`: a slow Redis must not hold the
+        // response to a change that is committed already.
+        let published = tokio::time::timeout(
+            Duration::from_millis(500),
+            self.connections.with_conn(|mut conn| {
+                let raw = raw.clone();
+                async move {
+                    redis::cmd("PUBLISH")
+                        .arg(BROADCAST_CHANNEL)
+                        .arg(raw)
+                        .query_async::<()>(&mut conn)
+                        .await
+                }
+            }),
+        )
+        .await;
+        match published {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => warn!(error = %err, ?frame, "broadcast frame not published"),
+            Err(_) => warn!(?frame, "broadcast frame timed out"),
+        }
     }
 }
 

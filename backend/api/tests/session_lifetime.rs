@@ -5,7 +5,7 @@
 //! through the gateway; heartbeats do not count. A voice seat holds the
 //! session past either end until the call is left.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

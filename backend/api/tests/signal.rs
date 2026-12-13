@@ -1,7 +1,7 @@
 //! Voice signaling (issue #10 + #12): own `op: "sig"`, session + join_voice,
 //! join/leave / mute/deafen / pub/unpub.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 
@@ -271,6 +271,69 @@ async fn disconnect_leaves_the_room(pool: PgPool) {
     owner_ws.close(None).await.ok();
     let left = until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "l").await;
     assert_eq!(left["u"], ada.to_string());
+}
+
+/// GEL-290: a client that died in a call without closing its socket (power
+/// loss, a network gone) leaves the call within seconds, long before the
+/// heartbeat's silent death. One that only answers the seat's pings stays.
+#[sqlx::test]
+async fn a_silent_seat_leaves_within_seconds_and_pongs_keep_one(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Ghost").await;
+    let (server_id, _) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let voice_id = create_voice(&mut owner, server_id).await;
+    let ada = owner_id(&server);
+
+    // Production timing: no text heartbeat within the test, silent death
+    // only after a minute.
+    let state = common::ws_state_with(
+        pool,
+        &[
+            ("API_WS_HEARTBEAT_MS", "20000".into()),
+            ("API_WS_DEAD_MS", "60000".into()),
+            ("API_WS_PRESENCE_TTL_MS", "45000".into()),
+        ],
+    );
+    let addr = common::serve_ws_state(state).await;
+    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
+    send(
+        &mut owner_ws,
+        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
+    )
+    .await;
+    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    let mut member_ws = connect(addr, &session_cookie(&member)).await;
+    send(
+        &mut member_ws,
+        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
+    )
+    .await;
+    until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+
+    // The owner's client dies: it reads nothing more, so it answers no Ping.
+    // The member reads on, and so answers each Ping, but sends no frame.
+    let left = ws::within(&mut member_ws, Duration::from_secs(15), |f| {
+        f["op"] == "sig" && f["t"] == "l"
+    })
+    .await
+    .expect("the silent seat left the call");
+    assert_eq!(left["u"], ada.to_string());
+    assert_eq!(left["c"], voice_id.to_string());
+    drop(owner_ws);
+
+    // The member is still in the call: a new socket's join replays it.
+    let mut observer = connect(addr, &session_cookie(&owner)).await;
+    send(
+        &mut observer,
+        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
+    )
+    .await;
+    let replayed = until(&mut observer, |f| {
+        f["op"] == "sig" && f["t"] == "j" && f["u"] != ada.to_string()
+    })
+    .await;
+    assert_eq!(replayed["c"], voice_id.to_string());
 }
 
 #[sqlx::test]
@@ -944,4 +1007,190 @@ async fn watch_needs_a_seat_another_owner_and_join_voice(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     send(&mut bob_ws, watch(server_id, voice_id, &ada, false)).await;
     assert_eq!(refused(&mut bob_ws).await, "forbidden");
+}
+
+fn join(server_id: Uuid, voice_id: Uuid) -> Value {
+    json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id })
+}
+
+/// "Hierher holen" (GEL-304): the join that moves the call to this device.
+fn take_over(server_id: Uuid, voice_id: Uuid) -> Value {
+    json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id, "x": true })
+}
+
+/// The owner's socket, seated in `voice_id` with `frame`.
+async fn seated(addr: std::net::SocketAddr, cookie: &str, frame: Value) -> Ws {
+    let mut ws = connect(addr, cookie).await;
+    send(&mut ws, frame).await;
+    until(&mut ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    ws
+}
+
+fn moved(f: &Value) -> bool {
+    f["op"] == "vm"
+}
+
+/// GEL-304: the device that takes the call over keeps its seat; the
+/// account's other device loses its own at once and hears where the call
+/// went.
+#[sqlx::test]
+async fn taking_the_call_over_drops_the_other_device_seat(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Move").await;
+    let (server_id, _) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let voice_id = create_voice(&mut owner, server_id).await;
+    let ada = owner_id(&server).to_string();
+
+    let (addr, _) = common::serve_ws(pool).await;
+    let cookie = session_cookie(&owner);
+    let mut phone = seated(addr, &cookie, join(server_id, voice_id)).await;
+    let mut member_ws = seated(addr, &session_cookie(&member), join(server_id, voice_id)).await;
+    let mut laptop = seated(addr, &cookie, take_over(server_id, voice_id)).await;
+
+    let notice = until(&mut phone, moved).await;
+    assert_eq!(
+        notice,
+        json!({ "op": "vm", "s": server_id, "c": voice_id }),
+        "where the call went, and no stamp"
+    );
+    send(
+        &mut phone,
+        json!({ "op": "sig", "t": "m", "s": server_id, "c": voice_id, "on": true }),
+    )
+    .await;
+    let err = until(&mut phone, |f| f["op"] == "err").await;
+    assert_eq!(err["e"], "bad_request", "the phone holds no seat");
+
+    // Muted on the laptop, the account reads as muted: no unmuted seat of
+    // the phone is left in the room.
+    send(
+        &mut laptop,
+        json!({ "op": "sig", "t": "m", "s": server_id, "c": voice_id, "on": true }),
+    )
+    .await;
+    let (_, before) = ws::until_skipping(&mut laptop, |f| {
+        f["op"] == "sig" && f["t"] == "m" && f["on"] == true
+    })
+    .await;
+    assert!(
+        !before.iter().any(moved),
+        "the taker keeps its call: {before:?}"
+    );
+    // The others hear the same.
+    until(&mut member_ws, |f| {
+        f["op"] == "sig" && f["t"] == "m" && f["u"] == ada.as_str() && f["on"] == true
+    })
+    .await;
+}
+
+/// "Zusätzlich beitreten", and every rejoin, is a plain join: both devices
+/// stay in the call.
+#[sqlx::test]
+async fn a_plain_second_join_keeps_the_other_device_seated(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Both").await;
+    let (server_id, _) = ids(&server);
+    let voice_id = create_voice(&mut owner, server_id).await;
+
+    let (addr, _) = common::serve_ws(pool).await;
+    let cookie = session_cookie(&owner);
+    let mut phone = seated(addr, &cookie, join(server_id, voice_id)).await;
+    let mut laptop = seated(addr, &cookie, join(server_id, voice_id)).await;
+    // The laptop's join is done once its next frame is.
+    settle(&mut laptop, server_id, voice_id, false).await;
+
+    send(
+        &mut phone,
+        json!({ "op": "sig", "t": "m", "s": server_id, "c": voice_id, "on": false }),
+    )
+    .await;
+    let (echo, before) = ws::until_skipping(&mut phone, |f| {
+        f["op"] == "err" || (f["op"] == "sig" && f["t"] == "m")
+    })
+    .await;
+    assert_eq!(echo["op"], "sig", "the phone is still seated: {echo}");
+    assert!(!before.iter().any(moved), "{before:?}");
+}
+
+/// Two take-overs in a row: the later one wins, the earlier taker leaves.
+#[sqlx::test]
+async fn the_later_take_over_wins(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Twice").await;
+    let (server_id, _) = ids(&server);
+    let lounge = create_voice(&mut owner, server_id).await;
+    let studio = create_voice(&mut owner, server_id).await;
+
+    let (addr, _) = common::serve_ws(pool).await;
+    let cookie = session_cookie(&owner);
+    let mut phone = seated(addr, &cookie, take_over(server_id, lounge)).await;
+    let mut laptop = seated(addr, &cookie, take_over(server_id, studio)).await;
+
+    let notice = until(&mut phone, |f| {
+        f["op"] == "vm" && f["c"] == studio.to_string()
+    })
+    .await;
+    assert_eq!(notice["s"], server_id.to_string());
+    send(
+        &mut phone,
+        json!({ "op": "sig", "t": "m", "s": server_id, "c": lounge, "on": true }),
+    )
+    .await;
+    let err = until(&mut phone, |f| f["op"] == "err").await;
+    assert_eq!(err["e"], "bad_request", "the earlier taker holds no seat");
+
+    send(
+        &mut laptop,
+        json!({ "op": "sig", "t": "m", "s": server_id, "c": studio, "on": true }),
+    )
+    .await;
+    let (echo, before) = ws::until_skipping(&mut laptop, |f| {
+        f["op"] == "err" || (f["op"] == "sig" && f["t"] == "m")
+    })
+    .await;
+    assert_eq!(echo["op"], "sig", "the later taker is still seated: {echo}");
+    let studio_id = studio.to_string();
+    assert!(
+        !before
+            .iter()
+            .any(|f| moved(f) && f["c"] == studio_id.as_str()),
+        "{before:?}"
+    );
+}
+
+/// A device gone offline mid-call reads nothing, yet its seat leaves the
+/// room as soon as another device takes the call over, long before its
+/// silence or its lease would end it.
+#[sqlx::test]
+async fn an_offline_device_loses_its_seat_at_once(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Offline").await;
+    let (server_id, _) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let lounge = create_voice(&mut owner, server_id).await;
+    let studio = create_voice(&mut owner, server_id).await;
+    let ada = owner_id(&server).to_string();
+
+    // Production timing: the silent seat would leave only after 10 s.
+    let state = common::ws_state_with(
+        pool,
+        &[
+            ("API_WS_HEARTBEAT_MS", "20000".into()),
+            ("API_WS_DEAD_MS", "60000".into()),
+            ("API_WS_PRESENCE_TTL_MS", "45000".into()),
+        ],
+    );
+    let addr = common::serve_ws_state(state).await;
+    let cookie = session_cookie(&owner);
+    // From here on the phone reads nothing.
+    let _phone = seated(addr, &cookie, join(server_id, lounge)).await;
+    let mut member_ws = seated(addr, &session_cookie(&member), join(server_id, lounge)).await;
+
+    let _laptop = seated(addr, &cookie, take_over(server_id, studio)).await;
+    let left = until(&mut member_ws, |f| {
+        f["op"] == "sig" && f["t"] == "l" && f["u"] == ada.as_str()
+    })
+    .await;
+    assert_eq!(left["c"], lounge.to_string());
 }

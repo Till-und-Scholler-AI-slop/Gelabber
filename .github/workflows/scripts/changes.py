@@ -2,11 +2,13 @@
 
 ci.yml pipes the pull request's changed files into this script and starts
 only the jobs of the areas it prints. `--all` (release pull requests, manual
-runs, pushes without a known starting point) starts every area. The prefixes
+runs, pushes without a known starting point) starts every area; the paths on
+its stdin, if any, only decide whether MinIO builds from source. The prefixes
 are the one list of what belongs to an area, so the deployment tests ask this
 script too.
 """
 import json
+import re
 import sys
 
 CI = '.github/workflows/ci.yml'
@@ -16,20 +18,23 @@ AREAS = {
     'backend': ('backend/', 'rust-toolchain.toml', '.dockerignore', CI,
                 '.github/workflows/scripts/previous_release.sh', '.github/workflows/scripts/upgrade-from.sh'),
     # The emoji data is generated into the backend, the web client and the
-    # desktop app, and checked in the web job; landingImage.test.mjs reads the
+    # desktop app, and checked in web-lint-build; landingImage.test.mjs reads the
     # drawn preview the landing page must not show.
     'web': ('web/', 'backend/shared/data/', 'desktop/ui/assets/emoji/',
             'docs/design/v0.10/landing-preview-en.png', CI),
     'desktop': ('desktop/', 'rust-toolchain.toml',
                 # theme.rs checks its tokens against the web's (#561).
                 'web/src/theme/tokens.fixture.json',
+                # The app shows the members' notes of each release (GEL-286).
+                'web/src/whatsNew/notes.json',
                 # The packaging tests skip or fail through it (GEL-375), and
                 # read the workflows with its neighbours (GEL-431).
                 'deploy/compose/tests/prerequisites.py', 'deploy/compose/tests/workflow_data.py',
                 'deploy/compose/tests/requirements.txt',
                 # The workflows that build, store and release the desktop app,
                 # and the scripts they install with.
-                CI, '.github/workflows/desktop-native.yml', '.github/workflows/desktop-release.yml',
+                CI, '.github/workflows/desktop-native.yml', '.github/workflows/desktop-arch-repo.yml',
+                '.github/workflows/desktop-release.yml', '.github/workflows/desktop-caches.yml',
                 '.github/workflows/libwebrtc-store.yml', '.github/workflows/scripts/apt-install.sh',
                 '.github/workflows/scripts/rust-toolchain.sh', '.github/workflows/scripts/install-nextest.sh'),
     # What the media core's own tests read (desktop-native.yml): the core, its
@@ -41,27 +46,45 @@ AREAS = {
                      '.github/workflows/scripts/rust-toolchain.sh', CI, '.github/workflows/desktop-native.yml',
                      '.github/workflows/scripts/apt-install.sh', '.github/workflows/scripts/install-nextest.sh',
                      'desktop/packaging/native/windows/loopback-address.ps1'),
-    # The deployment tests also read the backend's build, both versions, the
-    # web image's start script and Dockerfile (the PWA smoke's nginx), the
-    # updater key and the workflows, which zizmor and actionlint check here.
-    # They test the Claude Code hooks and the Git hooks too, with the checks
-    # these read, so .claude/, .githooks/ and .agents/ are here.
-    'deploy': ('deploy/', 'backend/', 'desktop/Cargo.toml', 'rust-toolchain.toml', '.dockerignore',
+    # The deployment tests also read the backend's build, manifests,
+    # Dockerfiles, migrations, nextest profiles and its config's keys (GEL-578:
+    # no longer all of backend/; the tests that read every backend file run
+    # in the lint job too), both versions, the web image's start script and
+    # Dockerfile (the PWA smoke's nginx), the updater key and the workflows,
+    # which zizmor and actionlint check here. They test the Claude Code hooks
+    # and the Git hooks too, with the checks these read, so .claude/,
+    # .githooks/ and .agents/ are here.
+    'deploy': ('deploy/', 'backend/build/', 'backend/Cargo.toml', 'backend/Cargo.lock',
+               'backend/api/Cargo.toml', 'backend/media/Cargo.toml', 'backend/shared/Cargo.toml',
+               'backend/api/Dockerfile', 'backend/media/Dockerfile', 'backend/api/migrations/',
+               'backend/api/src/config.rs', 'backend/.config/nextest.toml',
+               'desktop/Cargo.toml', 'rust-toolchain.toml', '.dockerignore',
                '.claude/', '.githooks/', '.agents/', '.github/', 'web/docker-entrypoint.d/50-gelabber-public-pages.sh',
                'web/Dockerfile', 'desktop/packaging/updater.pub'),
     'minio': ('deploy/compose/minio/', 'deploy/compose/mc/', 'deploy/compose/minio-init.sh',
               'deploy/compose/compose.yaml',
               CI, '.github/workflows/minio-images.yml', '.github/workflows/publish-minio.yml'),
 }
-# What the minio job builds MinIO and mc from; otherwise it checks the
-# published pinned images (minio-images.yml).
-MINIO_BUILD = ('deploy/compose/minio/', 'deploy/compose/mc/', '.github/workflows/minio-images.yml')
+# What the minio job builds the MinIO server and mc from, each on its own;
+# otherwise it checks the published pinned image (minio-images.yml).
+MINIO_BUILD = {'minio': ('deploy/compose/minio/', '.github/workflows/minio-images.yml'),
+               'mc': ('deploy/compose/mc/', '.github/workflows/minio-images.yml')}
 # Read by no check: a change here alone starts nothing.
 NO_AREA = ('.github/ISSUE_TEMPLATE/', '.github/release-notes/')
+# The web client's unit tests: only vitest and tsc read them, in web-test and web-lint-build.
+WEB_UNIT_TESTS = re.compile(r'web/src/.+\.test\.[^/]+')
+# In an image's build context, but no image is built from them: the crates'
+# integration tests (cargo only wants a declared test target to exist, which
+# the Rust jobs check too), the web client's unit tests (the image's `npm run
+# build` type-checks them, as web-lint-build does) and the web scripts
+# other than the public pages' prerender, which `npm run build` runs.
+NOT_BUILT = (re.compile(r'backend/[^/]+/tests/.+'), WEB_UNIT_TESTS,
+             re.compile(r'web/scripts/(?!public-pages/).+'))
 # The app images a pull request builds (without pushing). Each builds when
 # one of its inputs changes: its Dockerfile, what that copies from the
 # context (test_changes.py reads the COPY lines), the context's
-# .dockerignore, the job that builds it, and the checks run on the image.
+# .dockerignore, the job that builds it, and the checks run on the image;
+# never a path of NOT_BUILT.
 IMAGES = (
     {'name': 'api', 'context': '.', 'file': 'backend/api/Dockerfile',
      'inputs': ('.dockerignore', CI, 'rust-toolchain.toml',
@@ -95,14 +118,16 @@ def areas(paths):
 
 def images(paths):
     """The names of the images whose inputs the changed paths touch."""
+    paths = [path for path in paths if path and not any(rule.fullmatch(path) for rule in NOT_BUILT)]
     return {image['name'] for image in IMAGES
-            if any(touches(path, image['inputs']) for path in paths if path)}
+            if any(touches(path, image['inputs']) for path in paths)}
 
 
-def outputs(touched, built, minio_build=False):
-    """`name=value` lines for $GITHUB_OUTPUT; `images` is the build matrix."""
+def outputs(touched, built, minio_build=frozenset()):
+    """`name=value` lines for $GITHUB_OUTPUT; `images` is the build matrix,
+    `minio-build` and `mc-build` which MinIO images build from source."""
     lines = [f'{area}={"true" if area in touched else "false"}' for area in AREAS]
-    lines.append(f'minio-build={"true" if minio_build else "false"}')
+    lines += [f'{name}-build={"true" if name in minio_build else "false"}' for name in MINIO_BUILD]
     matrix = [{key: image[key] for key in ('name', 'context', 'file')}
               for image in IMAGES if image['name'] in built]
     lines.append('images=' + json.dumps(matrix, separators=(',', ':')))
@@ -110,14 +135,17 @@ def outputs(touched, built, minio_build=False):
 
 
 def main(argv):
-    if '--all' in argv:
-        # Release candidates build MinIO from source too: operators fall back
-        # to that build, and nobody waits on it beside the desktop jobs.
-        touched, built, minio_build = set(AREAS), {image['name'] for image in IMAGES}, True
+    every = '--all' in argv
+    # `--all` typed in a terminal waits for no paths.
+    paths = [] if every and sys.stdin.isatty() else sys.stdin.read().splitlines()
+    if every:
+        touched, built = set(AREAS), {image['name'] for image in IMAGES}
     else:
-        paths = sys.stdin.read().splitlines()
         touched, built = areas(paths), images(paths)
-        minio_build = any(touches(path, MINIO_BUILD) for path in paths if path)
+    # Unchanged sources: the minio job checks the published images, and
+    # builds them only when they are missing (GEL-578; 4 minutes of Go).
+    minio_build = {name for name, prefixes in MINIO_BUILD.items()
+                   if any(touches(path, prefixes) for path in paths if path)}
     print('\n'.join(outputs(touched, built, minio_build)))
     print('areas: ' + (', '.join(sorted(touched)) or 'none')
           + '; images: ' + (', '.join(sorted(built)) or 'none'), file=sys.stderr)

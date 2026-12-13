@@ -1,8 +1,11 @@
 //! The window title. Signed out on a sign-in page it names the page and
 //! the instance ("Anmelden – chat.example.org – Gelabber"), so a password
 //! manager's auto-type can tell the sign-in from the chat and pick the
-//! entry of that instance (GEL-80). Everywhere else it carries the unread
-//! mark (`titleWith`, [`tray::Unread::title`]).
+//! entry of that instance (GEL-80). Everywhere else it names the place,
+//! as the browser tab does (GEL-315), behind the unread mark (`titleWith`,
+//! [`tray::Unread::title`]).
+
+use gelabber_client::State;
 
 use super::tray;
 use crate::route::Route;
@@ -29,12 +32,39 @@ pub fn instance_host(base: &url::Url) -> Option<String> {
     })
 }
 
-/// The title of the window on `route`.
-pub fn window_title(route: &Route, host: Option<&str>, unread: tray::Unread) -> String {
+/// The place `route` shows, as the title names it: a channel as
+/// `#Kanal · Server`, a DM as its person, settings as "Einstellungen"
+/// (`usePlaceTitle` in unreadIndicators.ts). Read from the state each time,
+/// so a rename shows at once; `None` while the names are not loaded.
+pub fn place(route: &Route, state: &State) -> Option<String> {
+    match route {
+        Route::Channel(server, channel) => {
+            let detail = state.server_details.get(server)?;
+            let channel = detail.channels.iter().find(|c| c.id == *channel)?;
+            Some(format!("#{} · {}", channel.name, detail.server.name))
+        }
+        Route::Dm(id) => state
+            .dms
+            .iter()
+            .chain(state.dm_requests.iter().flatten())
+            .find(|d| d.id == *id)
+            .map(|d| d.peer.name.clone()),
+        Route::Settings(_) => Some(gelabber_i18n::settings::title().to_owned()),
+        _ => None,
+    }
+}
+
+/// The title of the window on `route`, which shows `place`.
+pub fn window_title(
+    route: &Route,
+    host: Option<&str>,
+    place: Option<&str>,
+    unread: tray::Unread,
+) -> String {
     match (form_title(route), host) {
         (Some(page), Some(host)) => format!("{page} – {host} – Gelabber"),
         (Some(page), None) => format!("{page} – Gelabber"),
-        (None, _) => unread.title(),
+        (None, _) => unread.title(place),
     }
 }
 
@@ -72,23 +102,23 @@ mod tests {
             any: true,
         };
         assert_eq!(
-            window_title(&Route::Login, host, unread),
+            window_title(&Route::Login, host, None, unread),
             "Sign in – chat.example.org – Gelabber"
         );
         assert_eq!(
-            window_title(&Route::Register, host, unread),
+            window_title(&Route::Register, host, None, unread),
             "Create account – chat.example.org – Gelabber"
         );
         assert_eq!(
-            window_title(&Route::ForgotPassword, host, unread),
+            window_title(&Route::ForgotPassword, host, None, unread),
             "Forgot password – chat.example.org – Gelabber"
         );
         assert_eq!(
-            window_title(&Route::ResetPassword, host, unread),
+            window_title(&Route::ResetPassword, host, None, unread),
             "New password – chat.example.org – Gelabber"
         );
         assert_eq!(
-            window_title(&Route::Login, None, unread),
+            window_title(&Route::Login, None, None, unread),
             "Sign in – Gelabber"
         );
     }
@@ -100,6 +130,7 @@ mod tests {
             window_title(
                 &Route::Login,
                 Some("chat.example.org"),
+                None,
                 tray::Unread::default()
             ),
             "Anmelden – chat.example.org – Gelabber"
@@ -113,10 +144,90 @@ mod tests {
             count: 3,
             any: true,
         };
-        assert_eq!(window_title(&Route::Home, host, unread), "(3) Gelabber");
         assert_eq!(
-            window_title(&Route::Settings(None), host, tray::Unread::default()),
-            "Gelabber"
+            window_title(&Route::Home, host, None, unread),
+            "(3) Gelabber"
+        );
+        assert_eq!(
+            window_title(
+                &Route::Settings(None),
+                host,
+                Some("Einstellungen"),
+                tray::Unread::default()
+            ),
+            "Einstellungen – Gelabber"
+        );
+    }
+
+    /// GEL-315: the title names the channel and its server, the person of
+    /// a DM or the settings, behind the unread mark; a sign-in page keeps
+    /// its own (GEL-80).
+    #[test]
+    fn the_title_names_the_place() {
+        use gelabber_client::{DirectMessage, ServerDetail};
+        use serde_json::json;
+        use uuid::Uuid;
+
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let server = Uuid::from_u128(1);
+        let channel = Uuid::from_u128(2);
+        let dm = Uuid::from_u128(3);
+        let at = "2026-01-01T00:00:00Z";
+        let mut state = State::default();
+        let detail: ServerDetail = serde_json::from_value(json!({
+            "id": server, "name": "Lerngruppe", "owner_id": Uuid::from_u128(9),
+            "icon_url": null, "created_at": at, "role": "member",
+            "permissions": [], "member_permissions": [], "blocked": false,
+            "categories": [], "members": [], "roles": [],
+            "channels": [{
+                "id": channel, "server_id": server, "category_id": null,
+                "name": "allgemein", "kind": "text", "created_at": at,
+                "limited": false, "role_ids": [],
+            }],
+        }))
+        .unwrap();
+        state.server_details.insert(server, detail);
+        let conversation: DirectMessage = serde_json::from_value(json!({
+            "id": dm, "kind": "dm", "created_at": at,
+            "peer": { "id": Uuid::from_u128(4), "name": "Anna", "avatar_url": null },
+        }))
+        .unwrap();
+        state.dms.push(conversation);
+
+        let unread = tray::Unread {
+            count: 3,
+            any: true,
+        };
+        let title = |route: &Route, state: &State| {
+            let place = place(route, state);
+            window_title(route, Some("chat.example.org"), place.as_deref(), unread)
+        };
+        assert_eq!(
+            title(&Route::Channel(server, channel), &state),
+            "(3) #allgemein · Lerngruppe – Gelabber"
+        );
+        assert_eq!(title(&Route::Dm(dm), &state), "(3) Anna – Gelabber");
+        assert_eq!(
+            title(&Route::Settings(None), &state),
+            "(3) Einstellungen – Gelabber"
+        );
+        assert_eq!(title(&Route::Dms, &state), "(3) Gelabber");
+        assert_eq!(
+            title(&Route::Login, &state),
+            "Anmelden – chat.example.org – Gelabber"
+        );
+        // A rename shows on the next look.
+        let detail = state.server_details.get_mut(&server).unwrap();
+        detail.server.name = "Abi 2027".into();
+        detail.channels[0].name = "hausaufgaben".into();
+        assert_eq!(
+            title(&Route::Channel(server, channel), &state),
+            "(3) #hausaufgaben · Abi 2027 – Gelabber"
+        );
+        // Not loaded yet: the app's name alone.
+        assert_eq!(
+            title(&Route::Channel(server, Uuid::from_u128(7)), &state),
+            "(3) Gelabber"
         );
     }
 }

@@ -1,9 +1,11 @@
+import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import {
   Fragment,
   useCallback,
   useEffect,
   useMemo,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 
@@ -13,7 +15,9 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
+import { isPlainClick } from "../components/plainClick.ts";
 import { copyText } from "../servers/clipboard.ts";
+import { ownOrigin, parseAppLink } from "./appLinks.ts";
 import { emojiRuns, isJumbo } from "./emojiText.ts";
 import { loadEmojiTitles, noTitle, useEmojiTitles } from "./emojiTitles.ts";
 import { parseMessage, type Block, type Inline } from "./markdown.ts";
@@ -51,6 +55,21 @@ export function MessageContent({
   const locale = useCurrentLocale();
   const emojiTitle = useEmojiTitles();
   const loadTitles = useCallback(() => void loadEmojiTitles(locale), [locale]);
+  // Not there where the text is drawn outside the app (tests).
+  const router = useRouter({ warn: false }) as AnyRouter | undefined;
+  const openInApp = useCallback(
+    (path: string) => {
+      if (!router) return false;
+      const { pathname } = router.state.location;
+      // A message of this conversation: no second entry of the same page.
+      void router.navigate({
+        href: path,
+        replace: path.split(/[?#]/)[0] === pathname,
+      });
+      return true;
+    },
+    [router],
+  );
   // The same elements while nothing changed: a list re-renders its rows on
   // every new message, and React then skips this text instead of building
   // it again, with a span for each emoji (GEL-522).
@@ -62,6 +81,8 @@ export function MessageContent({
       jumbo,
       emojiTitle,
       loadTitles,
+      origin: ownOrigin(),
+      openInApp,
     };
     return blocks.map((block, n) => renderBlock(block, n, ctx));
   }, [
@@ -72,6 +93,7 @@ export function MessageContent({
     jumbo,
     emojiTitle,
     loadTitles,
+    openInApp,
   ]);
   return <>{nodes}</>;
 }
@@ -88,6 +110,10 @@ type Ctx = {
   emojiTitle: (emoji: string) => string | undefined;
   /** Loads the names, on the first hover over an emoji. */
   loadTitles: () => void;
+  /** This app's origin: links to its pages open in place. */
+  origin: string | null;
+  /** Goes to a page of the app; false where there is no router. */
+  openInApp: (path: string) => boolean;
 };
 
 /** Plain text, with the searched words in `<mark>` and, in interactive
@@ -208,7 +234,7 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
           <a
             key={key}
             href={node.href}
-            {...newTab(node.href)}
+            {...linkTarget(node.href, ctx)}
             className="lr-md-link"
           >
             {node.text}
@@ -231,8 +257,18 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
   });
 }
 
-/** Web links open in a new tab. A mail link would leave an empty one. */
-function newTab(href: string) {
+/** Web links open in a new tab. A mail link would leave an empty one, and
+ * a page of this app opens in place on a plain click (GEL-310); a middle or
+ * Ctrl click still gives it a tab of its own. */
+function linkTarget(href: string, ctx: Ctx) {
+  const inApp = ctx.origin ? parseAppLink(href, ctx.origin) : null;
+  if (inApp)
+    return {
+      onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+        if (isPlainClick(event) && ctx.openInApp(inApp.path))
+          event.preventDefault();
+      },
+    };
   if (/^https?:/i.test(href))
     return { target: "_blank", rel: "noopener noreferrer nofollow" };
   return {};

@@ -15,17 +15,21 @@ line by a pull request that keeps the hotfix commits.
 
 1. **Scope.** The Linear milestone vX.Y.Z has no open issue that should
    ship; move the rest to the next milestone. CI on the development line's head is
-   green, and so is the last Extended E2E push run on it (its issue "Extended
-   E2E fails on vX.Y" is closed). Compatibility code due in vX.Y fails
+   green. Verify a green full Extended E2E run for that exact head. Dispatch
+   it on vX.Y with quick disabled if the nightly run tested an older commit.
+   The short push checks cover only Chromium core and the native client. Compatibility code due in vX.Y fails
    `deploy/compose/tests/test_compat_markers.py` once the version is
    bumped; remove it with its tests in a pull request of its own to the
    development line first.
 2. **Branch.** `release/vX.Y.Z` from the development line, then
    `git merge origin/main`, so hotfixes on `main` stay in.
-3. **Version.** Bump the same files as the last release commit:
-   `git show --stat "$(git log origin/main --grep '^release: v' -1 --format=%h)"`
-   (workspace manifests and lock files, `web/src/version.ts`, the image tags
-   in `deploy/compose/compose.yaml`, `deploy/README.md`). Then
+3. **Version.** `.claude/skills/release/bump_version.py X.Y.Z --dry-run`
+   shows the diff, then `.claude/skills/release/bump_version.py X.Y.Z` sets
+   it in every file that carries it (workspace manifests and lock files,
+   `web/src/version.ts`, the image tags in `deploy/compose/compose.yaml`,
+   `deploy/README.md`). It writes nothing if a file is not where it
+   expects; fix that file or the script's `SITES`, not the files by hand.
+   Then
    `PYTHONPATH=~/.cache/gelabber-pyyaml python3 -m unittest discover -s deploy/compose/tests`
    with the PyYAML that `deploy/compose/tests/requirements.txt` pins (it
    checks that the versions agree).
@@ -43,6 +47,13 @@ line by a pull request that keeps the hotfix commits.
      pins, rollback, order (server, then clients) and what breaks older
      clients.
    - A last line linking the compare view `vPREV...vX.Y.Z`.
+
+   Then the members' notes: a first entry `{"version": "X.Y.Z", "de": …,
+   "en": …}` in `web/src/whatsNew/notes.json`, two to five sentences per
+   language on what changed for members, with "du" in German, and nothing
+   about operators, CI or the repository. Both clients show it after the
+   update, and the desktop update banner shows it before the restart. A
+   release that changes nothing members notice gets no entry and no notice.
 
    The notes describe what ships. Pending tests and follow-ups go into
    Linear issues; the notes have no "Open" section. Source:
@@ -84,7 +95,7 @@ line by a pull request that keeps the hotfix commits.
     the release shipped a migration that changes a table or column its
     `ROWS` write, the test fails on the new line and no pull request to it
     gets a green `ci-ok` (GEL-504). See it on `main` before the cut:
-    `UPGRADE_FROM=vX.Y.Z UPGRADE_FROM_MIGRATION=<its highest migration> sh backend/build/run-native-ci.sh nextest run --locked -p gelabber-api --test upgrade`.
+    `UPGRADE_FROM=vX.Y.Z UPGRADE_FROM_MIGRATION=<its highest migration> sh backend/build/run-native-ci.sh nextest run --locked -p gelabber-api --test integration -E 'test(/^upgrade::/)'`.
     Then the new line's first pull request brings `ROWS` and the
     expectations to vX.Y.Z's schema and removes tests of the step before it.
 

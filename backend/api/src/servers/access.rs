@@ -12,7 +12,8 @@
 //!
 //! [`after_change`] cuts voice that is no longer allowed before the commit;
 //! [`announce`] makes every socket of the server recheck its topics and seats
-//! and tells clients to refetch the server.
+//! and tells clients to refetch the server. Changes that alter no access
+//! (names, categories, the icon) send [`publish_changed`] alone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -141,8 +142,8 @@ pub async fn former_owner_lost_voice(
 }
 
 /// After the commit: every socket of the server rechecks its topics and
-/// seats, and clients get the server event `{"k": "a"}` ("access changed")
-/// to refetch the server detail and list.
+/// seats, and clients get the server event `{"k": "a"}` ("server detail
+/// changed") to refetch the server detail and list.
 pub async fn announce(state: &AppState, server_id: Uuid) {
     state
         .gateway
@@ -151,19 +152,28 @@ pub async fn announce(state: &AppState, server_id: Uuid) {
     publish_changed(state, server_id).await;
 }
 
-/// The `{"k": "a"}` event alone, for changes that alter no access: a role
-/// created, renamed or recoloured. Other managers' lists and chips refresh.
+/// The `{"k": "a"}` event alone ("server detail changed"), for changes that
+/// alter no access: a role, category or channel created, renamed or
+/// recoloured, the server renamed or its icon changed. Members refetch the
+/// server detail and list. Best effort, after the commit.
 pub async fn publish_changed(state: &AppState, server_id: Uuid) {
-    if let Err(err) = publish_server(
+    publish_detail(state, server_id, serde_json::json!({ "k": "a" })).await;
+}
+
+/// [`publish_changed`] for a deleted channel: `channel_deleted` tells
+/// clients that have it open that it is gone, not that they lost access.
+pub async fn publish_channel_deleted(state: &AppState, server_id: Uuid, channel_id: Uuid) {
+    publish_detail(
         state,
         server_id,
-        EventKind::E,
-        None,
-        Some(serde_json::json!({ "k": "a" })),
+        serde_json::json!({ "k": "a", "channel_deleted": channel_id }),
     )
-    .await
-    {
-        warn!(error = err.code(), %server_id, "access change event not published");
+    .await;
+}
+
+async fn publish_detail(state: &AppState, server_id: Uuid, delta: serde_json::Value) {
+    if let Err(err) = publish_server(state, server_id, EventKind::E, None, Some(delta)).await {
+        warn!(error = err.code(), %server_id, "server detail event not published");
     }
 }
 

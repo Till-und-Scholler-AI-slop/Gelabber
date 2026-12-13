@@ -10,12 +10,13 @@ import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
 import {
   dismissLostCall,
-  joinVoice,
   leaveVoice,
   retryPlayback,
   useVoice,
   type VoiceState,
 } from "../voice/session.ts";
+import { joinCall } from "../voice/joinChannel.ts";
+import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { HoldToTalk, VoiceControls } from "./VoiceControls.tsx";
 import {
   CheckIcon,
@@ -76,10 +77,7 @@ export function VoiceSessionControls() {
   // "Mikrofon sendet wieder", for a few seconds after the notice.
   const micBack = useSilentMic((s) => s.back);
   const touch = useMediaQuery("(pointer: coarse)");
-  const visible =
-    session.status === "joined" ||
-    session.playbackBlocked ||
-    session.lostCall !== null;
+  const visible = hasActiveMedia(session);
   // Leaving, the bar slides away as it was, not emptied by the leave.
   const [voice] = useLastOpen(visible, [session] as const);
   const presence = usePresence(visible, dockRef);
@@ -175,7 +173,7 @@ export function VoiceSessionControls() {
             {lostCallDiagnosable(lost.cause) ? <LostCallDetails /> : null}
             <Button
               onClick={() =>
-                joinVoice({
+                joinCall({
                   serverId: lost.serverId,
                   channelId: lost.channelId,
                   channelName: lost.channelName,
@@ -350,7 +348,7 @@ function CallStatus({
       {voice.connection === "failed" ? (
         <Button
           onClick={() =>
-            joinVoice({
+            joinCall({
               serverId: joined.serverId,
               channelId: joined.channelId,
               channelName: channel,

@@ -25,6 +25,7 @@ import { createPortal } from "react-dom";
 
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
+import { conversationPath } from "../messages/appLinks.ts";
 import { useHasDraft } from "../messages/drafts.ts";
 import { useVoice } from "../voice/session.ts";
 import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
@@ -42,6 +43,7 @@ import { liveSentence } from "../voice/roomSummary.ts";
 import { can } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
+import { copyLink } from "./copyLink.ts";
 import { NotificationRowMenu, RowMenu } from "./RowMenu.tsx";
 import type { MenuEntry } from "./rowMenuEntries.ts";
 import {
@@ -753,8 +755,8 @@ export function ChannelList({
 /**
  * A row's menu: from its "…" button, a right click, a long press or
  * Umschalt+F10. A voice channel's "Beitreten" first, the channel's
- * notifications (a voice channel's are those of its chat), then what
- * managers may do; deleting comes last.
+ * notifications (a voice channel's are those of its chat), "Link kopieren",
+ * then what managers may do; deleting comes last.
  */
 function SidebarRowMenu({
   menu,
@@ -845,6 +847,18 @@ function SidebarRowMenu({
         },
       ]
     : [];
+  const sharing: MenuEntry = {
+    kind: "item",
+    label: t("rowMenu.copyLink"),
+    icon: "link",
+    onSelect: () =>
+      void copyLink(
+        conversationPath({
+          serverId: channel.server_id,
+          channelId: channel.id,
+        }),
+      ),
+  };
   return (
     <NotificationRowMenu
       target={{
@@ -858,7 +872,7 @@ function SidebarRowMenu({
       anchor={anchor}
       onClose={onClose}
       lead={joining}
-      extra={managing}
+      extra={[sharing, ...managing]}
       onSettings={() => onNotifications(channel)}
     />
   );

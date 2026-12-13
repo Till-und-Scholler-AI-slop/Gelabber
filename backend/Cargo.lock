@@ -1258,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "gelabber-api"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1268,6 +1268,7 @@ dependencies = [
  "chrono",
  "encoding_rs",
  "futures-util",
+ "gelabber-api",
  "gelabber-shared",
  "hkdf",
  "image",
@@ -1297,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "gelabber-media"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -1317,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "gelabber-shared"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "base64 0.23.1",
  "hmac",

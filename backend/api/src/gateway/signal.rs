@@ -30,6 +30,8 @@ struct Call<'a> {
     track: Option<TrackKind>,
     on: Option<bool>,
     owner: Option<Uuid>,
+    /// The join moves the call here (GEL-304).
+    take_over: bool,
     out: &'a mut Out,
 }
 
@@ -41,7 +43,16 @@ pub async fn handle(
     frame: ClientFrame,
     out: &mut Out,
 ) -> Result<(), ApiError> {
-    let ClientFrame::Sig { s, c, t, k, on, o } = frame else {
+    let ClientFrame::Sig {
+        s,
+        c,
+        t,
+        k,
+        on,
+        o,
+        x,
+    } = frame
+    else {
         return send_err(out, "bad_request", None, None).await;
     };
     let (Some(server_id), Some(channel_id), Some(kind)) = (s, c, t) else {
@@ -59,6 +70,7 @@ pub async fn handle(
         track: k,
         on,
         owner: o,
+        take_over: x,
         out,
     };
     if let Err(err) = membership::lock_server_conn(call.db, server_id, false).await {
@@ -84,11 +96,13 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
         .gateway
         .bind_server(call.conn, &mut *call.db, call.server_id, call.user.id)
         .await?;
-    let joined = call
-        .state
-        .gateway
-        .join_voice(call.conn, call.user.id, call.server_id, call.channel_id)
-        .await?;
+    let (conn, user, server, channel) = (call.conn, call.user.id, call.server_id, call.channel_id);
+    let gateway = &call.state.gateway;
+    let joined = if call.take_over {
+        gateway.take_over_voice(conn, user, server, channel).await?
+    } else {
+        gateway.join_voice(conn, user, server, channel).await?
+    };
     // Nobody there, not even this user on another device or a socket from
     // before a reconnect: a call begins, and those who asked hear of it by
     // push (#616).

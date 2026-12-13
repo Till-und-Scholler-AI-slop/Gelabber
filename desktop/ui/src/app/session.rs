@@ -1,0 +1,128 @@
+use crate::task::{Pending, poll};
+use gelabber_client::{ApiError, Client};
+use serde_json::Value;
+
+/// `useSession` status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionStatus {
+    /// Not asked yet, or the check failed (see [`Session::failed`]).
+    Unknown,
+    Anonymous,
+    /// The signed-in user (`User` of GET /api/auth/session).
+    Authenticated(Value),
+}
+
+/// GET /api/auth/mail: whether the server sends account mail.
+pub(super) fn mail_check(client: &Client) -> Pending<Result<Value, ApiError>> {
+    let http = client.http().clone();
+    Pending::spawn(client, async move { http.get::<Value>("/auth/mail").await })
+}
+
+/// `SESSION_RETRY_MS` (session.ts).
+pub(super) const RETRY: [f64; 4] = [2.0, 5.0, 15.0, 30.0];
+
+pub struct Session {
+    pub status: SessionStatus,
+    check: Option<Pending<Result<Value, ApiError>>>,
+    failures: usize,
+    retry_at: Option<f64>,
+    /// `SessionResponse.operator`: the account may open "Betrieb".
+    operator: bool,
+}
+
+impl Session {
+    pub(crate) fn new() -> Self {
+        Self {
+            status: SessionStatus::Unknown,
+            check: None,
+            failures: 0,
+            retry_at: None,
+            operator: false,
+        }
+    }
+
+    /// Signed in as an instance operator (the session store's `operator`).
+    pub fn operator(&self) -> bool {
+        self.operator && self.user().is_some()
+    }
+
+    pub fn user(&self) -> Option<&Value> {
+        match &self.status {
+            SessionStatus::Authenticated(user) => Some(user),
+            _ => None,
+        }
+    }
+
+    pub fn checking(&self) -> bool {
+        self.check.is_some()
+    }
+
+    /// The last check failed (network, 5xx): the recovery notice shows.
+    pub fn failed(&self) -> bool {
+        self.failures > 0 && self.status == SessionStatus::Unknown
+    }
+
+    /// Seconds until the next automatic check, when one is planned.
+    pub fn retry_in(&self, now: f64) -> Option<f64> {
+        self.retry_at.map(|at| (at - now).max(0.0))
+    }
+
+    /// Starts GET /api/auth/session unless one is running.
+    pub fn check(&mut self, client: &Client) {
+        if self.check.is_some() {
+            return;
+        }
+        self.retry_at = None;
+        let http = client.http().clone();
+        self.check = Some(Pending::spawn(client, async move { http.session().await }));
+    }
+
+    /// Adopts a `SessionResponse` (login, register, reset, verify).
+    pub fn adopt(&mut self, response: &Value) {
+        self.failures = 0;
+        let id = |user: Option<&Value>| user.and_then(|u| u.get("id")).cloned();
+        let same = id(self.user()).is_some() && id(self.user()) == id(response.get("user"));
+        self.operator = match response.get("operator").and_then(Value::as_bool) {
+            Some(operator) => operator,
+            // A changed profile (`{"user": …}` alone) keeps the account's flag.
+            None => same && self.operator,
+        };
+        self.status = match response.get("user") {
+            Some(user) if !user.is_null() => SessionStatus::Authenticated(user.clone()),
+            _ => SessionStatus::Anonymous,
+        };
+    }
+
+    pub(super) fn poll(&mut self, now: f64) {
+        match poll(&mut self.check) {
+            Some(Ok(response)) => self.adopt(&response),
+            Some(Err(_)) => {
+                self.failures += 1;
+                let wait = RETRY[self.failures.clamp(1, 4) - 1];
+                self.retry_at = Some(now + wait);
+            }
+            None => {}
+        }
+    }
+}
+
+/// The signed-in account's id and language as the server last confirmed
+/// it; `None` signed out. The client's
+/// user follows the `lc` frames and saves; the session's answer is there
+/// before the client knows the account.
+pub fn account_locale(session: &Session, client: &Client) -> Option<(String, String)> {
+    let user = session.user()?;
+    let id = user.get("id").and_then(Value::as_str)?.to_owned();
+    let locale = client
+        .with_state(|s| {
+            s.me()
+                .filter(|me| me.id.to_string() == id)
+                .map(|me| me.locale.clone())
+        })
+        .or_else(|| {
+            user.get("locale")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })?;
+    Some((id, locale))
+}

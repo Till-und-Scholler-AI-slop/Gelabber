@@ -1,6 +1,15 @@
 // Emoji names on hover (GEL-177), with one subscription per message instead
 // of one per emoji (GEL-522).
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { afterEach, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { setLocale } from "../i18n/locale.ts";
@@ -61,4 +70,32 @@ it("subscribes to the names once per message, not once per emoji", async () => {
   );
   expect(screen.container.querySelectorAll(".lr-emoji")).toHaveLength(1902);
   expect(emojiTitleSubscribersForTests() - before).toBe(2);
+});
+
+it("opens a link to a page of this app in place (GEL-310)", async () => {
+  const link = `${location.origin}/settings/audio#mic`;
+  const root = createRootRoute({
+    component: () => (
+      <>
+        <MessageContent content={`Schau mal: ${link}`} />
+        <Outlet />
+      </>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/" }),
+      createRoute({
+        getParentRoute: () => root,
+        path: "/settings/audio",
+        component: () => <main>Audio</main>,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await router.load();
+  const screen = await render(<RouterProvider router={router} />);
+  await userEvent.click(screen.getByRole("link", { name: link }));
+  await expect.element(screen.getByText("Audio")).toBeVisible();
+  expect(router.state.location.href).toBe("/settings/audio#mic");
 });

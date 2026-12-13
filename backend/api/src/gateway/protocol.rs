@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::auth::user::ProfileSummary;
 use crate::i18n::Locale;
 
 /// Redis Pub/Sub channel / replay-key prefix. Keep it short.
@@ -532,6 +533,10 @@ pub enum ClientFrame {
         /// Watch (`t: "w"`): the owner of the Live.
         #[serde(default)]
         o: Option<Uuid>,
+        /// Join (`t: "j"`) that moves the call here (GEL-304): the account's
+        /// other sockets lose their seats.
+        #[serde(default)]
+        x: bool,
     },
     /// The page is in front (focused and visible) or not (#243): while one
     /// is, no Web Push goes to the account. `c` is the conversation it
@@ -706,6 +711,20 @@ pub enum ServerFrame {
     /// socket that connects while either is set.
     #[serde(rename = "nf")]
     Notifiers { front: Vec<Uuid>, native: bool },
+    /// A DM peer's profile changed (GEL-278): clients patch the DM list,
+    /// message authors and member rows of that user. Only to the sockets of
+    /// accounts that share a DM with them.
+    #[serde(rename = "pf")]
+    Profile { p: ProfileSummary },
+    /// The operators' notice changed (GEL-308): fetch `/api/notice` again.
+    /// To every socket of every account.
+    #[serde(rename = "nt")]
+    Notice,
+    /// Another socket of the account took the call over to channel `c` of
+    /// server `s` (GEL-304): this one lost its voice seat and leaves the call
+    /// without signaling. Only to that account's own sockets.
+    #[serde(rename = "vm")]
+    VoiceMoved { s: Uuid, c: Uuid },
 }
 
 /// A conversation's new read position and what is still unread after it.
@@ -960,6 +979,13 @@ pub enum UserFrame {
     Blocks,
     #[serde(rename = "nf")]
     Notifiers { front: Vec<Uuid>, native: bool },
+    #[serde(rename = "pf")]
+    Profile { p: ProfileSummary },
+    /// A take-over's notice. `n` is its stamp (Redis `TIME`, µs): a socket
+    /// whose seat took the call over at `n` or later keeps it. It stays
+    /// between API processes; sockets get [`ServerFrame::VoiceMoved`].
+    #[serde(rename = "vm")]
+    VoiceMoved { s: Uuid, c: Uuid, n: u64 },
 }
 
 impl From<UserFrame> for ServerFrame {
@@ -975,6 +1001,24 @@ impl From<UserFrame> for ServerFrame {
             UserFrame::MessageRequests => Self::MessageRequests,
             UserFrame::Blocks => Self::Blocks,
             UserFrame::Notifiers { front, native } => Self::Notifiers { front, native },
+            UserFrame::Profile { p } => Self::Profile { p },
+            UserFrame::VoiceMoved { s, c, .. } => Self::VoiceMoved { s, c },
+        }
+    }
+}
+
+/// What goes to every socket on every API process (`Gateway::broadcast`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op")]
+pub enum BroadcastFrame {
+    #[serde(rename = "nt")]
+    Notice,
+}
+
+impl From<BroadcastFrame> for ServerFrame {
+    fn from(frame: BroadcastFrame) -> Self {
+        match frame {
+            BroadcastFrame::Notice => Self::Notice,
         }
     }
 }
@@ -1545,5 +1589,86 @@ mod tests {
             );
             assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
         }
+    }
+
+    /// A DM peer's profile survives Redis and reaches the socket as `pf`,
+    /// with every field present (`null` when unset).
+    #[test]
+    fn profile_frame_wire_format() {
+        let p = crate::auth::user::ProfileSummary {
+            user_id: Uuid::from_u128(1),
+            name: "Ada".into(),
+            avatar_url: None,
+            status_text: Some("Im Urlaub".into()),
+            accent_color: Some("#3366ff".into()),
+            avatar_decoration: None,
+        };
+        let frame = super::UserFrame::Profile { p };
+        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","avatar_url":null,"status_text":"Im Urlaub","accent_color":"#3366ff","avatar_decoration":null}}"##;
+        let raw = serde_json::to_string(&frame).unwrap();
+        assert_eq!(raw, wire);
+        assert_eq!(
+            serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
+            frame
+        );
+        assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
+    }
+
+    /// A changed notice survives Redis and reaches every socket as `nt`,
+    /// with nothing else in it.
+    #[test]
+    fn notice_frame_wire_format() {
+        let frame = super::BroadcastFrame::Notice;
+        let wire = r#"{"op":"nt"}"#;
+        let raw = serde_json::to_string(&frame).unwrap();
+        assert_eq!(raw, wire);
+        assert_eq!(
+            serde_json::from_str::<super::BroadcastFrame>(&raw).unwrap(),
+            frame
+        );
+        assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
+    }
+
+    /// A take-over's notice crosses Redis with its stamp and reaches the
+    /// socket as `vm` without it.
+    #[test]
+    fn voice_moved_frame_wire_format() {
+        let (s, c) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let frame = super::UserFrame::VoiceMoved {
+            s,
+            c,
+            n: 1_765_000_000_123_456,
+        };
+        let raw = serde_json::to_string(&frame).unwrap();
+        assert_eq!(
+            raw,
+            r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002","n":1765000000123456}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
+            frame
+        );
+        assert_eq!(
+            super::ServerFrame::from(frame).to_json().unwrap(),
+            r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"}"#
+        );
+    }
+
+    /// Only the join that moves the call here carries `x`; older clients'
+    /// joins and every other one are plain.
+    #[test]
+    fn take_over_flag_defaults_to_a_plain_join() {
+        let join = |extra: &str| {
+            let raw = format!(
+                r#"{{"op":"sig","t":"j","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"{extra}}}"#
+            );
+            match serde_json::from_str::<super::ClientFrame>(&raw).unwrap() {
+                super::ClientFrame::Sig { x, .. } => x,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(!join(""));
+        assert!(!join(r#","x":false"#));
+        assert!(join(r#","x":true"#));
     }
 }

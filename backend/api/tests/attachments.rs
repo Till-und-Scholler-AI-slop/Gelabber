@@ -1,7 +1,7 @@
 //! Presign, type/size limits, bind-to-message, and auth-gated download
 //! (issue #7). Bytes go through the in-memory store — no live MinIO.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -575,6 +575,26 @@ async fn post_files(client: &mut Client, channel_id: &str, ids: &[String]) -> (S
         )
         .await;
     (res.status, res.body)
+}
+
+/// GEL-306: a send repeated with the same nonce finds its files bound to
+/// the message it already wrote; it answers with that message, not with an
+/// error about the files.
+#[sqlx::test]
+async fn a_repeated_send_with_files_answers_with_the_first_message(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let server = create_server(&mut owner, "Team").await;
+    let channel_id = text_channel_id(&server);
+    let ids = [upload(&mut owner, &channel_id, "a.png", "image/png", PNG).await];
+    let send = json!({ "content": "", "attachment_ids": ids, "nonce": uuid::Uuid::new_v4() });
+    let path = format!("/api/channels/{channel_id}/messages");
+
+    let first = owner.send(Method::POST, &path, Some(send.clone())).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let again = owner.send(Method::POST, &path, Some(send)).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["id"], first.body["id"]);
+    assert_eq!(again.body["attachments"], first.body["attachments"]);
 }
 
 /// Issue #255: several files in one message, in the order they were sent.

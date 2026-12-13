@@ -7,7 +7,7 @@
 pub(crate) mod access;
 mod blocked;
 pub mod blocks;
-mod channel_sidebar;
+pub(crate) mod channel_sidebar;
 pub(crate) mod common;
 pub mod connection;
 pub mod dialogs;
@@ -18,6 +18,7 @@ pub mod friends;
 mod home;
 mod members;
 pub(crate) mod operator;
+pub mod operator_notice;
 pub mod overlays;
 pub(crate) mod overview;
 mod rail;

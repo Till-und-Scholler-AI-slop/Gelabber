@@ -38,6 +38,12 @@ crate::strings! {
     connection_too_many = "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden."
         | "Too many Gelabber windows are open for this account. Close one to connect.";
 
+    // The operator's notice for everyone (GEL-308): its title when it
+    // names no time, and its close button.
+    operator_notice_maintenance = "Wartung" | "Maintenance";
+    operator_notice_outage = "Störung" | "Outage";
+    operator_notice_close = "Hinweis schließen" | "Close notice";
+
     user_panel_settings = "Einstellungen" | "Settings";
 
     // Manual presence (#590), web shell `presenceMode.*`.
@@ -265,6 +271,32 @@ pub fn connection_refused_with(reason: &str) -> String {
     match get() {
         Locale::De => format!("Keine Verbindung – vom Server abgelehnt ({reason})"),
         Locale::En => format!("No connection – refused by the server ({reason})"),
+    }
+}
+
+/// A scheduled maintenance's title (GEL-308): on `date` from `start` to
+/// `end`, both times of that day.
+pub fn operator_notice_scheduled(date: &str, start: &str, end: &str) -> String {
+    match get() {
+        Locale::De => format!("Geplante Wartung am {date} von {start} bis {end}"),
+        Locale::En => format!("Scheduled maintenance on {date} from {start} to {end}"),
+    }
+}
+
+/// A scheduled maintenance's title without an end (GEL-308).
+pub fn operator_notice_scheduled_open(date: &str, start: &str) -> String {
+    match get() {
+        Locale::De => format!("Geplante Wartung am {date} ab {start}"),
+        Locale::En => format!("Scheduled maintenance on {date} from {start}"),
+    }
+}
+
+/// A scheduled maintenance's title over more than one day (GEL-308):
+/// `start` and `end` each with date and time.
+pub fn operator_notice_scheduled_span(start: &str, end: &str) -> String {
+    match get() {
+        Locale::De => format!("Geplante Wartung vom {start} bis {end}"),
+        Locale::En => format!("Scheduled maintenance from {start} to {end}"),
     }
 }
 

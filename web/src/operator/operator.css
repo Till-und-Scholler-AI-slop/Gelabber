@@ -383,6 +383,30 @@
   min-width: 0;
 }
 
+/* Hinweis: the active notice, as both languages read it. */
+.operator-notice-current {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-3);
+  margin-top: var(--lr-space-4);
+  color: var(--lr-text);
+  font: var(--lr-type-body);
+}
+.operator-notice-current dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--lr-space-2) var(--lr-space-4);
+}
+.operator-notice-current dt {
+  color: var(--lr-muted);
+}
+/* The operator's text as typed: line breaks stay. */
+.operator-notice-current dd {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 /* Auslastung: labelled numbers in groups. */
 .operator-stats {
   margin-top: var(--lr-space-6);

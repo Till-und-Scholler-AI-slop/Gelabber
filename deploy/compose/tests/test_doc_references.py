@@ -5,6 +5,7 @@ it: `deploy/README.md ("Security")`, `(AGENTS.md, "Judgment")`,
 `[guide](docs/x.md#setup)`. When a file or heading is renamed or deleted,
 the pointer goes stale quietly; this test fails with the file that points.
 """
+import functools
 from pathlib import Path
 import re
 import subprocess
@@ -47,6 +48,7 @@ def target(source, path):
     return None
 
 
+@functools.cache
 def headings(path):
     """Headings and bold lead-ins of a Markdown file, lower case, outside code blocks."""
     found, fence = [], False
@@ -59,7 +61,7 @@ def headings(path):
         if m := re.match(r'#{1,6}\s+(.*)', line):
             found.append(m.group(1).strip().strip('`').lower())
         found += [b.strip().rstrip(':.').lower() for b in re.findall(r'\*\*([^*]+)\*\*', line)]
-    return found
+    return tuple(found)
 
 
 def anchor(heading):

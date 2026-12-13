@@ -6,7 +6,7 @@ import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import type { QueryClient, InfiniteData } from "@tanstack/react-query";
 import { applyMessageEdited, messageKeys } from "./queries.ts";
-import { type Message, type MessagePage, type Reaction } from "./types.ts";
+import { type Message, type Reaction } from "./types.ts";
 
 export type ReactionIntent = {
   emoji: string;
@@ -95,21 +95,18 @@ export function reactionMutationOptions(
           (row.revision ?? 0) <= (message.revision ?? 0)
             ? message
             : row;
-        client.setQueriesData<InfiniteData<MessagePage>>(
-          { queryKey: [...prefix, "message-search", channelId] },
-          (data) =>
-            data && {
-              ...data,
-              pages: data.pages.map((page) => ({
-                ...page,
-                messages: page.messages.map(update),
-              })),
-            },
-        );
-        client.setQueriesData<{ messages: Message[] }>(
-          { queryKey: [...prefix, "message-context", channelId] },
-          (data) => data && { ...data, messages: data.messages.map(update) },
-        );
+        for (const kind of ["message-search", "message-context"])
+          client.setQueriesData<InfiniteData<{ messages: Message[] }>>(
+            { queryKey: [...prefix, kind, channelId] },
+            (data) =>
+              data && {
+                ...data,
+                pages: data.pages.map((page) => ({
+                  ...page,
+                  messages: page.messages.map(update),
+                })),
+              },
+          );
       }
     },
     onError: (error: Error, intent: ReactionIntent) => {

@@ -1,15 +1,18 @@
-"""The steps of e2e-extended.yml's `faults` job that decide a result, in
-.github/workflows/scripts (GEL-471): the fault runs (e2e-faults.sh), the
-browser checks against a running app (e2e-server-checks.sh) and the PWA
-smoke (e2e-pwa-smoke.sh).
+"""The steps of e2e-extended.yml's browser jobs that decide a result, in
+.github/workflows/scripts (GEL-471): the fault runs (e2e-faults.sh, in the
+`faults` shards), the browser checks against a running app
+(e2e-server-checks.sh, in the `server-checks` jobs) and the PWA smoke
+(e2e-pwa-smoke.sh, in `pwa-smoke`).
 
 Each real script runs from a copy of .github/workflows/scripts in a scratch
 repository root, with stand-ins on PATH for the programs it starts; they
 record their calls in CALLS. `sleep` is one of them, so a wait loop
 retries at once, and READY_SECONDS=0 stands for a deadline that passed.
 """
+from contextlib import closing
 import os
 from pathlib import Path
+import re
 import shutil
 import select
 import subprocess
@@ -17,6 +20,7 @@ import tempfile
 import unittest
 
 import workflow_data
+from workflow_expressions import evaluate
 
 ROOT = workflow_data.ROOT
 SCRIPTS = ROOT / '.github/workflows/scripts'
@@ -81,7 +85,7 @@ class Scratch:
     """A scratch root with the script, its stand-ins and their record."""
 
     def __init__(self, case, script, stand_ins):
-        self.root = Path(case.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(case.enterContext(tempfile.TemporaryDirectory())).resolve()
         scripts = self.root / '.github/workflows/scripts'
         scripts.mkdir(parents=True)
         shutil.copy(SCRIPTS / script, scripts)
@@ -101,11 +105,20 @@ class Scratch:
         path.write_text(text)
         path.chmod(0o755)
 
-    def run(self, **env):
+    def run(self, *args, **env):
         env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', ROOT=str(self.root),
                    CALLS=str(self.calls), TMPDIR=str(self.tmp), **env)
         # From elsewhere: the script finds the root itself.
-        return subprocess.run(['bash', str(self.script)], cwd=self.tmp, env=env,
+        return subprocess.run(['bash', str(self.script), *args], cwd=self.tmp, env=env,
+                              capture_output=True, text=True, timeout=120)
+
+    def run_step(self, step, matrix, **env):
+        """A workflow step's `run` from the root, with its `env` for this matrix leg."""
+        env.update({name: str(evaluate(value, lambda path: matrix[path.removeprefix('matrix.')]))
+                    for name, value in step.get('env', {}).items()})
+        env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', ROOT=str(self.root),
+                   CALLS=str(self.calls), TMPDIR=str(self.tmp), **env)
+        return subprocess.run(['bash', '-c', step['run']], cwd=self.root, env=env,
                               capture_output=True, text=True, timeout=120)
 
     def recorded(self, prefix=''):
@@ -127,9 +140,9 @@ sys.exit(1 if f"{env['GELABBER_E2E_BROWSER']}/{env['GELABBER_E2E_PROFILE']}" in 
 '''
     SFU = ['/tmp/private-media-control.env', '/tmp/media-control-manifest.json']
 
-    def run_faults(self, failing=''):
+    def run_faults(self, *args, failing=''):
         scratch = Scratch(self, 'e2e-faults.sh', {'node': self.NODE})
-        result = scratch.run(GELABBER_E2E_MEDIA_FAULT_ENV=self.SFU[0],
+        result = scratch.run(*args, GELABBER_E2E_MEDIA_FAULT_ENV=self.SFU[0],
                              GELABBER_E2E_MEDIA_MANIFEST=self.SFU[1], FAILING=failing)
         lines = scratch.calls.read_text().splitlines()
         return result, [line.split('|') for line in lines if '|' in line], \
@@ -164,12 +177,109 @@ sys.exit(1 if f"{env['GELABBER_E2E_BROWSER']}/{env['GELABBER_E2E_PROFILE']}" in 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(runs), 7)
 
-    def test_the_job_runs_the_script(self):
-        steps = workflow_data.load('e2e-extended.yml')['jobs']['faults']['steps']
-        runs = [step.get('run', '') for step in steps]
-        for script in ('e2e-faults.sh', 'e2e-server-checks.sh', 'e2e-pwa-smoke.sh'):
-            with self.subTest(script=script):
-                self.assertIn(f'.github/workflows/scripts/{script}', runs)
+    def test_a_shard_runs_the_profiles_it_names_in_its_browser(self):
+        result, runs, _ = self.run_faults('chromium', 'core', 'access', failing='chromium/core')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual([run[:4] for run in runs], [['chromium', 'core', '', ''],
+                                                     ['chromium', 'access', *self.SFU]])
+        result, runs, _ = self.run_faults('firefox')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([run[:2] for run in runs], [['firefox', 'core-faults'], ['firefox', 'media-faults']])
+
+    def test_a_profile_the_browser_does_not_run_fails_before_any_run(self):
+        for args, message in ((('firefox', 'media-faults', 'core'), 'firefox runs no profile core'),
+                              (('webkit',), 'no browser webkit')):
+            with self.subTest(args=args):
+                result, runs, _ = self.run_faults(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(runs, [])
+
+
+def profile_cases():
+    """web/scripts/e2e/profiles.mjs: each profile's cases."""
+    text = (ROOT / 'web/scripts/e2e/profiles.mjs').read_text()
+    found = re.findall(r'^  "?([\w-]+)"?: \{\n(?:    .*\n)*?    cases: \[([^\]]*)\]', text, re.M)
+    return {profile: re.findall(r'"([^"]+)"', cases) for profile, cases in found}
+
+
+def server_checks():
+    """The checks web/scripts/e2e/server-checks.mjs lists, in its order."""
+    text = (ROOT / 'web/scripts/e2e/server-checks.mjs').read_text()
+    listing = re.search(r'^const scripts = \[\n(.*?)^\];', text, re.M | re.S)[1]
+    return re.findall(r'^  \[?\n?\s*"([\w/.-]+\.mjs)",', listing, re.M)
+
+
+class Shards(unittest.TestCase):
+    """The `faults` and `server-checks` jobs together run every fault case
+    and every check exactly once, each job with only its browsers (GEL-584)."""
+
+    def setUp(self):
+        self.jobs = workflow_data.load('e2e-extended.yml')['jobs']
+
+    def legs(self, job):
+        matrix = self.jobs[job]['strategy']['matrix']
+        self.assertEqual(set(matrix), {'include'}, 'every leg is listed in full')
+        self.assertFalse(self.jobs[job]['strategy']['fail-fast'])
+        return matrix['include']
+
+    def step(self, job, script):
+        return next(step for step in self.jobs[job]['steps'] if script in step.get('run', ''))
+
+    def fault_runs(self, step=None, matrix=None):
+        scratch = Scratch(self, 'e2e-faults.sh', {'node': FaultRuns.NODE})
+        sfu = dict(GELABBER_E2E_MEDIA_FAULT_ENV=FaultRuns.SFU[0], GELABBER_E2E_MEDIA_MANIFEST=FaultRuns.SFU[1])
+        result = scratch.run(**sfu) if step is None else scratch.run_step(step, matrix, **sfu)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [tuple(line.split('|')[:2]) for line in scratch.calls.read_text().splitlines() if '|' in line]
+
+    def test_the_fault_shards_run_every_case_once(self):
+        cases = profile_cases()
+        everything = self.fault_runs()
+        # e2e-faults.sh knows every profile of profiles.mjs.
+        self.assertEqual({profile for _, profile in everything}, set(cases))
+        step = self.step('faults', 'e2e-faults.sh')
+        sharded = [run for leg in self.legs('faults') for run in self.fault_runs(step, leg)]
+        self.assertEqual(sorted(sharded), sorted(everything))
+        self.assertEqual(sorted((engine, case) for engine, profile in sharded for case in cases[profile]),
+                         sorted((engine, case) for engine, profile in everything for case in cases[profile]))
+
+    def test_each_fault_shard_installs_only_its_browser(self):
+        install = self.step('faults', 'playwright-browsers.sh')
+        self.assertIn('playwright-browsers.sh "$BROWSER"', install['run'])
+        self.assertEqual(install['env']['BROWSER'], '${{ matrix.browser }}')
+        step = self.step('faults', 'e2e-faults.sh')
+        for leg in self.legs('faults'):
+            with self.subTest(leg=leg):
+                self.assertEqual({engine for engine, _ in self.fault_runs(step, leg)}, {leg['browser']})
+
+    def test_the_server_check_jobs_run_every_check_once(self):
+        checks = server_checks()
+        self.assertEqual(len(checks), 7, checks)
+        step = self.step('server-checks', 'e2e-server-checks.sh')
+        self.assertEqual(step['run'], '.github/workflows/scripts/e2e-server-checks.sh $CHECKS')
+        named = [check for leg in self.legs('server-checks')
+                 for check in evaluate(step['env']['CHECKS'], lambda path: leg[path.removeprefix('matrix.')]).split()]
+        self.assertEqual(sorted(named), sorted(checks))
+        install = self.step('server-checks', 'playwright-browsers.sh')
+        self.assertIn('playwright-browsers.sh $BROWSERS', install['run'])
+        self.assertEqual(install['env']['BROWSERS'], '${{ matrix.browsers }}')
+
+    def test_the_pwa_smoke_needs_no_server(self):
+        job = self.jobs['pwa-smoke']
+        self.assertEqual(job['needs'], 'plan')
+        self.assertNotIn('services', job)
+        self.assertEqual(self.step('pwa-smoke', 'e2e-pwa-smoke.sh')['run'],
+                         '.github/workflows/scripts/e2e-pwa-smoke.sh')
+        self.assertIn('playwright-browsers.sh chromium\n', self.step('pwa-smoke', 'playwright-browsers.sh')['run'])
+
+    def test_each_job_uploads_under_its_own_name(self):
+        for job in ('faults', 'server-checks'):
+            with self.subTest(job=job):
+                uploads = [step['with']['name'] for step in self.jobs[job]['steps']
+                           if step.get('uses', '').startswith('actions/upload-artifact@')]
+                self.assertEqual(len(uploads), 1)
+                self.assertIn('${{ strategy.job-index }}', uploads[0])
 
 
 class ServerChecks(unittest.TestCase):
@@ -221,6 +331,15 @@ class ServerChecks(unittest.TestCase):
         self.assertTrue(media.endswith('ice=10.1.2.3:0 advertised=10.1.2.3'), media)
         self.assert_stopped(scratch)
 
+    def test_the_checks_named_reach_server_checks_mjs(self):
+        scratch = self.scratch()
+        result = scratch.run('e2e/chat-workflows.mjs', 'smoke-reactions.mjs',
+                             GELABBER_SMOKE_URL='http://127.0.0.1:5174')
+        self.addCleanup(self.stop, scratch)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('npm run --prefix web test:e2e-server -- e2e/chat-workflows.mjs smoke-reactions.mjs',
+                      scratch.recorded())
+
     def test_the_checks_result_is_the_steps(self):
         scratch = self.scratch()
         result = self.run_checks(scratch, NPM_STATUS='3', VITE_LAZY='1')
@@ -240,6 +359,16 @@ class ServerChecks(unittest.TestCase):
 
 def exits(pid, within):
     """Whether the process has ended or ends within `within` seconds."""
+    if hasattr(select, 'kqueue'):
+        # macOS has no pidfd. Registering after the process exited gives ESRCH.
+        with closing(select.kqueue()) as queue:
+            event = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD,
+                                  fflags=select.KQ_NOTE_EXIT)
+            try:
+                events = queue.control([event], 1, within)
+            except ProcessLookupError:
+                return True
+            return any(e.fflags & select.KQ_NOTE_EXIT for e in events)
     try:
         fd = os.pidfd_open(pid)
     except ProcessLookupError:

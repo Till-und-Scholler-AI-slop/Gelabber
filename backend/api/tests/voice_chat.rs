@@ -2,11 +2,12 @@
 //! notification settings and gateway events of a text channel, for members
 //! who see the voice channel, whether they may join the call or not.
 
-mod common;
+use crate::common;
 
 use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
+use gelabber_api::client_version::{SERVER_VERSION, minor_of};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -403,7 +404,10 @@ async fn a_desktop_app_gets_rows_for_voice_chats_without_asking(pool: PgPool) {
     say(&mut ada, &text, "im Textkanal").await;
     let desktop = |builder: &mut axum::http::request::Builder| {
         let taken = std::mem::take(builder);
-        *builder = taken.header(USER_AGENT, "Gelabber-Desktop/0.17.0 (linux)");
+        *builder = taken.header(
+            USER_AGENT,
+            format!("Gelabber-Desktop/{SERVER_VERSION} (linux)"),
+        );
     };
 
     let app = bob
@@ -436,8 +440,10 @@ async fn the_chat_reaches_the_sockets_on_the_voice_channel(pool: PgPool) {
     let subscribed = |f: &Value| f["op"] == "ok" && f["c"] == voice.as_str();
 
     let mut web = ws::connect(addr, &bob).await;
-    let mut app = ws::connect_app(addr, "/ws?caps=vc", &bob, "0.16.0").await;
-    let mut unasked = ws::connect_app(addr, "/ws", &bob, "0.17.0").await;
+    let (major, minor) = minor_of(SERVER_VERSION).unwrap();
+    let previous = format!("{major}.{}.0", minor - 1);
+    let mut app = ws::connect_app(addr, "/ws?caps=vc", &bob, &previous).await;
+    let mut unasked = ws::connect_app(addr, "/ws", &bob, SERVER_VERSION).await;
     for socket in [&mut web, &mut app, &mut unasked] {
         ws::send(socket, json!({"op": "s", "s": server, "c": voice})).await;
         until(socket, subscribed).await;

@@ -1,0 +1,12 @@
+[
+  {
+    "version": "0.18.0",
+    "de": "Bricht beim Senden die Verbindung ab, schickt Gelabber deine Nachricht nach dem Verbinden weiter, ohne sie doppelt zu posten. Über einen Nachrichtenlink kannst du im Gespräch weiterlesen und danach an deine vorige Stelle zurückspringen. Einen laufenden Anruf kannst du jetzt auf ein anderes Gerät mitnehmen. Auch nach einer kurzen Netzunterbrechung versucht Gelabber, dich wieder mit dem Anruf zu verbinden.",
+    "en": "If you lose your connection while sending a message, Gelabber sends it when you reconnect without posting it twice. Follow a message link, read on and jump back to where you left off. You can now move a call to another device. Gelabber also tries to rejoin your call after a network interruption."
+  },
+  {
+    "version": "0.17.0",
+    "de": "Fehlermeldungen sagen in klaren Worten, was schiefging, und Limits nennen ihren Grund. Klappt ein Anruf nicht, sagt Gelabber, ob der Sprachserver nicht antwortet oder das Netz den Weg sperrt, und was du versuchen kannst. Leere Listen zeigen den nächsten Schritt, und jeder Begriff heißt in der Web-App und in der Desktop-App gleich.",
+    "en": "Error messages say in plain words what went wrong, and limits name their reason. When a call cannot connect, Gelabber says whether the voice server does not answer or the network blocks the way, and what to try. Empty lists show the next step, and each term has the same name in the web app and the desktop app."
+  }
+]

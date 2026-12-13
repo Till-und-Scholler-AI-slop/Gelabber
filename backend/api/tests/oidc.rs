@@ -1,7 +1,7 @@
 //! Issue #518: sign-in through OpenID Connect. An account may have no
 //! password; it signs in through a provider until its owner sets one.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 
@@ -517,9 +517,9 @@ mod flows {
     use sqlx::PgPool;
     use url::Url;
 
+    use super::{ADA, PASSWORD, outbox, token};
     use crate::common::mock_issuer::{MockIssuer, MockUser};
     use crate::common::{self, Client, Response};
-    use crate::{ADA, PASSWORD, outbox, token};
 
     const PUBLIC: &str = "http://localhost:5180";
     const HOST: &str = "localhost:5180";
@@ -1052,7 +1052,7 @@ mod flows {
         let mut stranger = browser(&state).await;
         let res = stranger.register(ADA, PASSWORD, "Mallory").await;
         assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
-        let link_token = crate::token(&outbox(&mailer, 1).await[0]);
+        let link_token = super::token(&outbox(&mailer, 1).await[0]);
 
         let mut client = browser(&state).await;
         let res = web_sign_in(&issuer, &mut client, sign_in(), ada()).await;

@@ -16,10 +16,16 @@
 # missing.
 set -euo pipefail
 
+export CARGO_PROFILE_DEV_DEBUG=${CARGO_PROFILE_DEV_DEBUG:-0}
+if [ -z "${RUSTC_WRAPPER+x}" ] && command -v sccache >/dev/null; then
+  export RUSTC_WRAPPER=sccache
+fi
+
 step=${1:?usage: desktop/checks.sh lint|test|build}
 manifest=desktop/Cargo.toml
 links_core=(gelabber-media-core gelabber gelabber-parity)
-media='package(gelabber-media-core) | package(gelabber-call)'
+# The tests that start the media engine run one at a time (profile ci-media).
+media='package(gelabber-media-core) | (package(gelabber-call) & test(/^media::/))'
 cross_targets=(x86_64-pc-windows-gnu x86_64-unknown-linux-gnu)
 cross_packages=(-p gelabber -p gelabber-ui -p gelabber-call -p gelabber-client -p gelabber-i18n)
 

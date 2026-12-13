@@ -2,7 +2,7 @@
 //! the owner's listing form, the search, joining, requests to join and
 //! their queue with its frames.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

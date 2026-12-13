@@ -1,6 +1,7 @@
 //! What hangs under the top bar (components/topNotices.css): the
 //! connection pill ([`super::connection`]), the version notice
-//! ([`super::version_notice`]), the update notice and, in a narrow window,
+//! ([`super::version_notice`]), the update notice, the operator's notice
+//! ([`super::operator_notice`], under the others) and, in a narrow window,
 //! the strip that says who is live (`voice::hint::strip`). Each reports
 //! where it is in the pass it draws; a new message's toast starts under
 //! one it would cover in a narrow window (GEL-513), as a phone's pop-up
@@ -56,10 +57,18 @@ pub fn report(ctx: &Context, key: &'static str, rect: Rect) {
 /// The bottom of the lowest notice of the last pass whose width meets `x`;
 /// `None` without one.
 pub fn bottom_over(ctx: &Context, x: Rangef) -> Option<f32> {
+    bottom_over_others(ctx, x, "")
+}
+
+/// [`bottom_over`] without `own`'s place: where a notice that stacks under
+/// the others starts, wherever it was in the last pass.
+pub fn bottom_over_others(ctx: &Context, x: Rangef, own: &str) -> Option<f32> {
     let viewport = ctx.viewport_id();
     ctx.with_plugin(|p: &mut TopNotices| {
         p.viewports.get(&viewport).and_then(|(_, last)| {
-            last.values()
+            last.iter()
+                .filter(|(key, _)| **key != own)
+                .map(|(_, rect)| rect)
                 .filter(|rect| rect.max.x > x.min && rect.min.x < x.max)
                 .map(|rect| rect.bottom())
                 .reduce(f32::max)

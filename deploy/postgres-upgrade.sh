@@ -101,14 +101,15 @@ wait_ready "$old_name"
 # on the volume; through a second mount of the same volume, the same folder
 # has another path and the image lets it be created.
 docker compose run -d --no-deps --name "$new_name" \
-  -v "$volume:/upgrade" -e "PGDATA=/upgrade/$new_major/docker" postgres >/dev/null
+  -v "$work:/restore:ro" -v "$volume:/upgrade" -e "PGDATA=/upgrade/$new_major/docker" postgres >/dev/null
 wait_ready "$new_name"
 
 user=$(docker exec "$new_name" printenv POSTGRES_USER)
 db=$(docker exec "$new_name" printenv POSTGRES_DB)
 
 docker exec "$old_name" pg_dump -U "$user" --format=custom "$db" > "$work/database.pgdump"
-docker exec -i "$new_name" pg_restore -U "$user" --no-owner --exit-on-error -d "$db" < "$work/database.pgdump"
+# Parallel restore needs a seekable custom archive, not standard input.
+docker exec "$new_name" pg_restore -j 4 -U "$user" --no-owner --exit-on-error -d "$db" /restore/database.pgdump
 
 # Same tables with the same number of rows on both sides.
 count_rows='SELECT format($$SELECT %L, count(*) FROM %I.%I$$, schemaname || $$.$$ || tablename, schemaname, tablename)

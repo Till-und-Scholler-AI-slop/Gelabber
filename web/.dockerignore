@@ -6,3 +6,8 @@ coverage
 .env.*
 !.env.example
 *.md
+# The unit tests (the web job type-checks them) and the scripts, except the
+# public pages' prerender, which `npm run build` runs.
+src/**/*.test.*
+scripts
+!scripts/public-pages

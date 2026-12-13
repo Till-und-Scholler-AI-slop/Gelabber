@@ -20,15 +20,15 @@ image=${image#image: }
 name=gelabber-test-postgres-$$-$RANDOM
 docker run -d --rm --name "$name" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql \
   -e POSTGRES_USER=gelabber -e POSTGRES_PASSWORD=gelabber -e POSTGRES_DB=gelabber \
-  "$image" -c fsync=off >/dev/null
+  "$image" -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=200 >/dev/null
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 # Over TCP: the image's first start initialises the database through a
 # server that listens on its socket only, then restarts it.
-for _ in $(seq 60); do
+for attempt in $(seq 300); do
   docker exec "$name" pg_isready -q -h 127.0.0.1 -U gelabber -d gelabber && break
-  sleep 1
+  if [ "$attempt" = 300 ]; then echo "Postgres did not start" >&2; exit 1; fi
+  sleep 0.2
 done
-docker exec "$name" pg_isready -q -h 127.0.0.1 -U gelabber -d gelabber
 port=$(docker port "$name" 5432/tcp | head -1)
 
 # One run at a time starts the shared ones, or two would replace each other's MinIO.

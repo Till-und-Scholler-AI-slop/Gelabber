@@ -9,3 +9,4 @@ Categories=Network;Chat;InstantMessaging;AudioVideo;
 Keywords=voice;chat;discord;screenshare;
 StartupNotify=true
 StartupWMClass=gelabber
+MimeType=x-scheme-handler/gelabber;

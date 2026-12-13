@@ -11,6 +11,8 @@
 ; With /DUNINSTFINALIZE=<command> makensis runs the command on the uninstaller
 ; it made (%1) before it packs it: one that copies it out to be signed, or one
 ; that copies the signed file over it. A command that fails stops makensis.
+; /DEXPORT_UNINSTALLER leaves the app's files out, for a build that only
+; hands out its uninstaller (build-installer.ps1 -ExportUninstaller).
 ; Arguments of the setup: /S silent, /P progress only, /UPDATE keeps the
 ; shortcuts as they are, /R starts the app afterwards with what follows
 ; /ARGS, /D=<folder> (last) installs elsewhere.
@@ -46,6 +48,8 @@ RequestExecutionLevel user
 ; Where Tauri's installer notes the folder it installed to.
 !define MANUPRODUCTKEY "Software\${MANUFACTURER}\${PRODUCTNAME}"
 !define AUMIDKEY "Software\Classes\AppUserModelId\${BUNDLEID}"
+; gelabber:// links open in the app (GEL-312, ui/src/links.rs SCHEME).
+!define SCHEMEKEY "Software\Classes\gelabber"
 
 Name "${PRODUCTNAME}"
 OutFile "${OUTFILE}"
@@ -274,6 +278,9 @@ Section "Install"
   SetShellVarContext current
   Call CloseApps
   SetOutPath "$INSTDIR"
+  ; A build that only hands out its uninstaller packs none of the app: the
+  ; uninstaller is the same, and 95 MB less to compress (GEL-586).
+  !ifndef EXPORT_UNINSTALLER
   File "${SOURCE}\${MAINBINARY}"
   File "${SOURCE}\gelabber_media.dll"
   ; icon.png names the toasts (ui/src/platform/notify/toast.rs).
@@ -281,6 +288,7 @@ Section "Install"
   File "${SOURCE}\icon.ico"
   File "${SOURCE}\README.txt"
   File "${SOURCE}\THIRD-PARTY-NOTICES.txt"
+  !endif
   ; The Tauri app this one replaces.
   Delete "$INSTDIR\${TAURIBINARY}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -299,6 +307,12 @@ Section "Install"
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
+
+  ; The link reaches the app as one argument; it reads no other one then.
+  WriteRegStr HKCU "${SCHEMEKEY}" "" "URL:Gelabber"
+  WriteRegStr HKCU "${SCHEMEKEY}" "URL Protocol" ""
+  WriteRegStr HKCU "${SCHEMEKEY}\DefaultIcon" "" "$\"$INSTDIR\icon.ico$\""
+  WriteRegStr HKCU "${SCHEMEKEY}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARY}$\" $\"%1$\""
 
   ; An update keeps the shortcuts the user has, pointed at the new binary
   ; (the Tauri app's led to gelabber-desktop.exe).
@@ -364,6 +378,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNINSTKEY}"
   ; Written by the app at every start; gone with the app, as Tauri's hook did.
   DeleteRegKey HKCU "${AUMIDKEY}"
+  DeleteRegKey HKCU "${SCHEMEKEY}"
 
   ; Settings and sign-in stay unless the user asks, never in a silent run.
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(deleteData)" /SD IDNO IDNO keep

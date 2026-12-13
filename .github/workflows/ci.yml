@@ -42,6 +42,7 @@ jobs:
       deploy: ${{ steps.areas.outputs.deploy }}
       minio: ${{ steps.areas.outputs.minio }}
       minio-build: ${{ steps.areas.outputs.minio-build }}
+      mc-build: ${{ steps.areas.outputs.mc-build }}
       images: ${{ steps.areas.outputs.images }}
     steps:
       - name: Checkout
@@ -89,18 +90,25 @@ jobs:
       # --no-renames lists a move's source too; quotePath=false leaves non-ASCII paths unquoted.
       # A push runs the areas its commits touch, as a pull request does (GEL-360);
       # the caches of the others stay valid. Without a starting point, or on main: all.
+      # Dependabot's pull requests to main are never merged (.github/dependabot.yml):
+      # none of their areas runs, and ci-ok passes (GEL-578).
       - name: Areas
         id: areas
         env:
           EVENT: ${{ github.event_name }}
+          NEVER_MERGED: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.base_ref == 'main' }}
           CANDIDATE: ${{ steps.candidate.outputs.candidate }}
           REUSED_RUN: ${{ steps.reuse.outputs.run }}
           BEFORE: ${{ steps.reuse.outputs.since || github.event.before }}
         run: |
           set -euo pipefail
-          if [ "$CANDIDATE" = true ]; then
+          if [ "$NEVER_MERGED" = true ]; then
+            echo "Dependabot's pull requests to main are never merged: no area runs." | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 .github/workflows/scripts/changes.py < /dev/null >> "$GITHUB_OUTPUT"
+          elif [ "$CANDIDATE" = true ]; then
+            # Its diff only decides whether MinIO builds from source.
             echo "Release candidate: every area runs, so that main can reuse this run." | tee -a "$GITHUB_STEP_SUMMARY"
-            python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
+            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = pull_request ]; then
             git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py >> "$GITHUB_OUTPUT"
           elif [ -n "$REUSED_RUN" ]; then
@@ -108,13 +116,13 @@ jobs:
             python3 .github/workflows/scripts/changes.py < /dev/null >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "A push to main that reuses no run checks every area." | tee -a "$GITHUB_STEP_SUMMARY"
-            python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
+            python3 .github/workflows/scripts/changes.py --all < /dev/null >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = push ] && [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
               && git fetch --quiet --depth=1 origin "$BEFORE" && git cat-file -e "$BEFORE^{commit}"; then
             echo "Areas changed since $BEFORE." | tee -a "$GITHUB_STEP_SUMMARY"
             git -c core.quotePath=false diff --no-renames --name-only "$BEFORE" HEAD | python3 .github/workflows/scripts/changes.py >> "$GITHUB_OUTPUT"
           else
-            python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
+            python3 .github/workflows/scripts/changes.py --all < /dev/null >> "$GITHUB_OUTPUT"
           fi
 
       # Deleted or loosened assertions, skips, raised limits, sleeps and retries (GEL-387);
@@ -153,6 +161,10 @@ jobs:
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    env:
+      # Clippy compiles only build scripts and proc macros; as in the test
+      # build, they need no debug info, and the cache is smaller.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -161,6 +173,13 @@ jobs:
 
       - name: Rust toolchain
         run: .github/workflows/scripts/rust-toolchain.sh rustfmt clippy
+
+      # Clippy's dependencies (GEL-585). Pushes save, pull requests only read.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+          workspaces: backend -> target
 
       - name: Format
         run: cargo fmt --manifest-path backend/Cargo.toml --all -- --check
@@ -171,52 +190,36 @@ jobs:
           DOCS_RS: "1"
         run: cargo clippy --locked --manifest-path backend/Cargo.toml --workspace --all-targets -- -D warnings
 
-  # Two runners take half of the tests each, which halves their time.
-  rust:
-    name: Rust tests (${{ matrix.part }}/2)
+      # The deployment tests that read every tracked file: a backend change
+      # starts deploy only for the files it lists (changes.py, GEL-578).
+      - name: Repository rules
+        working-directory: deploy/compose/tests
+        run: python3 -m unittest -v test_compat_markers test_doc_references test_shared_redis test_skip_markers
+
+  # Builds the tests once, in the media image's base stage, and hands them
+  # to rust-test as a nextest archive (GEL-585). Only this job saves the
+  # Rust cache.
+  rust-build:
+    name: Rust test build
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
-    services:
-      postgres:
-        image: postgres:19.0-alpine3.24
-        env:
-          POSTGRES_USER: gelabber
-          POSTGRES_PASSWORD: gelabber
-          POSTGRES_DB: gelabber
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U gelabber -d gelabber"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-      redis:
-        image: redis:8.10.3-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
+    outputs:
+      all: ${{ steps.select.outputs.all }}
+      filter: ${{ steps.select.outputs.filter }}
+      packages: ${{ steps.select.outputs.packages }}
+      upgrade-from: ${{ steps.upgrade.outputs.upgrade-from }}
+      upgrade-from-migration: ${{ steps.upgrade.outputs.upgrade-from-migration }}
     env:
-      DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
-      REDIS_URL: redis://127.0.0.1:6379
       # No debug info: a panic still names its file and line, and nothing here
       # reads a backtrace; line tables doubled the test binaries (GEL-477).
       CARGO_PROFILE_DEV_DEBUG: "0"
-      MINIO_ENDPOINT: http://127.0.0.1:9000
-      MINIO_ROOT_USER: gelabber-ci
-      MINIO_ROOT_PASSWORD: gelabber-ci-test-password
+      # Incremental builds only grow the target directory in CI.
+      CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -245,42 +248,26 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: .github/workflows/scripts/upgrade-from.sh
 
-      - name: Login to GHCR for pinned test MinIO
+      - name: Upgrade boundary for the test jobs
+        id: upgrade
+        run: |
+          set -euo pipefail
+          echo "upgrade-from=$UPGRADE_FROM" | tee -a "$GITHUB_OUTPUT"
+          echo "upgrade-from-migration=$UPGRADE_FROM_MIGRATION" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR for the media image's layer cache
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Start real pinned MinIO for storage regressions
-        env:
-          MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
-        run: |
-          set -euo pipefail
-          repo="${GITHUB_REPOSITORY,,}"
-          pin="ghcr.io/${repo}/minio:${MINIO_RELEASE}"
-          grep -F "MINIO_RELEASE: ${MINIO_RELEASE}" deploy/compose/compose.yaml
-          grep -F "ghcr.io/${repo}/minio:${MINIO_RELEASE}" deploy/compose/compose.yaml
-          docker pull "$pin"
-          docker run -d --name gelabber-rust-minio -p 127.0.0.1:9000:9000 \
-            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD -e MINIO_API_CORS_ALLOW_ORIGIN='*' "$pin" server /data
-          deadline=$((SECONDS + 120))
-          until curl -fsS "$MINIO_ENDPOINT/minio/health/ready" >/dev/null; do
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "Required MinIO did not become ready within 120s"
-              exit 1
-            fi
-            sleep 2
-          done
-
-      - name: Rust toolchain
-        run: .github/workflows/scripts/rust-toolchain.sh
-
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # The media image's base stage; its layers come from the media image cache
-      # that main writes, so most runs skip the apt and wheel downloads.
+      # The media image's base stage, with cargo-nextest; its layers come from
+      # the media image caches that main and the development line write, so
+      # most runs skip the apt and wheel downloads.
       - name: Build verified Debian native CI toolchain
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -290,9 +277,11 @@ jobs:
           load: true
           provenance: false
           tags: gelabber-native-ci-toolchain:local
-          cache-from: type=registry,ref=ghcr.io/till-und-scholler-ai-slop/gelabber/media:buildcache
+          cache-from: |
+            type=registry,ref=ghcr.io/till-und-scholler-ai-slop/gelabber/media:buildcache-dev
+            type=registry,ref=ghcr.io/till-und-scholler-ai-slop/gelabber/media:buildcache
 
-      # zizmor's cache-poisoning: the image above is only loaded for the tests, never published.
+      # zizmor's cache-poisoning: the image above is only loaded for the build, never published.
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
         with:
@@ -302,32 +291,131 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
           # Off, the key had no Cargo.lock hash: a push never saved a newer
           # cache, and the tests rebuilt every updated crate. The Rust in the
-          # key is the pinned toolchain above, the image's by the shared-key.
+          # key is the image's: rust-cache runs rustc, rustup and cargo
+          # metadata in it, so the runner needs no toolchain (GEL-585).
           add-rust-environment-hash-key: true
           shared-key: native-debian-${{ hashFiles('backend/media/Dockerfile', 'backend/build/mediasoup-*', 'backend/build/install-mediasoup-debian-build-tools.sh') }}
           workspaces: backend -> target/native-debian
+          cmd-format: sh ${{ github.workspace }}/backend/build/run-native-ci.sh -- {0}
 
-      # Runs the test binaries side by side instead of one after another.
+      # Every test binary of the workspace; rust-test picks the selected tests.
+      - name: Build the tests
+        run: |
+          sh backend/build/run-native-ci.sh nextest archive --locked --workspace --all-targets \
+            --archive-file "$GITHUB_WORKSPACE/rust-tests.tar.zst"
+
+      - name: Upload the tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-tests
+          path: rust-tests.tar.zst
+          if-no-files-found: error
+          # The archive is zstd already.
+          compression-level: 0
+          retention-days: 1
+
+  # Four runners take a quarter of the tests each: count gives each runner
+  # every fourth test of each binary, which evens their times out (hash did
+  # not, by up to 70 s, GEL-585). They run on the runner from rust-build's
+  # archive, without its image or a Rust toolchain.
+  rust-test:
+    name: Rust tests (${{ matrix.part }}/4)
+    needs: rust-build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      flaky: ${{ steps.flaky.outputs.flaky }}
+    env:
+      DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
+      REDIS_URL: redis://127.0.0.1:6379
+      MINIO_ENDPOINT: http://127.0.0.1:9000
+      MINIO_ROOT_USER: gelabber-ci
+      MINIO_ROOT_PASSWORD: gelabber-ci-test-password
+      UPGRADE_FROM: ${{ needs.rust-build.outputs.upgrade-from }}
+      UPGRADE_FROM_MIGRATION: ${{ needs.rust-build.outputs.upgrade-from-migration }}
+    steps:
+      # The tests read files of the checkout, at the path they were built at.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Install cargo-nextest
         run: .github/workflows/scripts/install-nextest.sh
 
-      - name: Test workspace
+      - name: Download the tests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-tests
+
+      - name: Login to GHCR for pinned test MinIO
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Postgres keeps its data in memory and never syncs it: the tests'
+      # databases need no durability (GEL-585).
+      - name: Start Postgres, Redis and real pinned MinIO
         env:
-          SELECTED: ${{ steps.select.outputs.filter }}
+          POSTGRES_IMAGE: postgres:19.0-alpine3.24
+          REDIS_IMAGE: redis:8.10.3-alpine
+          MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
         run: |
           set -euo pipefail
-          test -n "$MINIO_ENDPOINT"
-          test -n "$MINIO_ROOT_USER"
-          test -n "$MINIO_ROOT_PASSWORD"
-          curl -fsS "$MINIO_ENDPOINT/minio/health/ready" >/dev/null
+          repo="${GITHUB_REPOSITORY,,}"
+          minio="ghcr.io/${repo}/minio:${MINIO_RELEASE}"
+          grep -F "MINIO_RELEASE: ${MINIO_RELEASE}" deploy/compose/compose.yaml
+          grep -F "ghcr.io/${repo}/minio:${MINIO_RELEASE}" deploy/compose/compose.yaml
+          pids=()
+          for image in "$POSTGRES_IMAGE" "$REDIS_IMAGE" "$minio"; do
+            docker pull --quiet "$image" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do
+            wait "$pid"
+          done
+          docker run -d --name gelabber-rust-postgres -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql \
+            -e POSTGRES_USER=gelabber -e POSTGRES_PASSWORD=gelabber -e POSTGRES_DB=gelabber \
+            "$POSTGRES_IMAGE" -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+          docker run -d --name gelabber-rust-redis -p 127.0.0.1:6379:6379 "$REDIS_IMAGE"
+          docker run -d --name gelabber-rust-minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD -e MINIO_API_CORS_ALLOW_ORIGIN='*' "$minio" server /data
+          # Over TCP: the entrypoint's setup server listens only on its socket.
+          deadline=$((SECONDS + 120))
+          until docker exec gelabber-rust-postgres pg_isready -q -h 127.0.0.1 -U gelabber -d gelabber \
+              && docker exec gelabber-rust-redis redis-cli ping >/dev/null \
+              && curl -fsS "$MINIO_ENDPOINT/minio/health/ready" >/dev/null; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "Postgres, Redis and MinIO were not all ready within 120s"
+              exit 1
+            fi
+            sleep 1
+          done
+
+      - name: Test workspace
+        env:
+          PART: ${{ matrix.part }}
+          SELECTED: ${{ needs.rust-build.outputs.filter }}
+        run: |
+          set -euo pipefail
           # The 100 ms typing assertion runs alone in the next step.
           # Profile ci retries a failed test once, ends a hung one and writes JUnit (backend/.config/nextest.toml).
-          sh backend/build/run-native-ci.sh nextest run --profile ci --locked --workspace --all-targets --no-fail-fast \
-            --partition hash:${{ matrix.part }}/2 \
+          # A quarter of a pull request's few tests can be none.
+          cargo-nextest nextest run --profile ci --archive-file rust-tests.tar.zst --workspace-remap backend \
+            --no-fail-fast --no-tests=warn --partition "count:$PART/4" \
             -E "($SELECTED) and not test(typing_broadcasts_fast_and_clears_on_stop)"
 
       - name: Test typing latency in isolation
-        if: matrix.part == 1 && (steps.select.outputs.all == 'true' || contains(fromJSON(steps.select.outputs.packages), 'gelabber-api'))
+        if: matrix.part == 4 && (needs.rust-build.outputs.all == 'true' || contains(fromJSON(needs.rust-build.outputs.packages), 'gelabber-api'))
         env:
           VERIFY_TYPING_STABILITY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_typing_stability }}
         run: |
@@ -338,15 +426,17 @@ jobs:
           fi
           for ((iteration=1; iteration<=repetitions; iteration++)); do
             echo "Isolated typing latency check ${iteration}/${repetitions}"
-            # Same flags as above, so the built tests are reused.
-            sh backend/build/run-native-ci.sh test --locked --workspace --all-targets typing_broadcasts_fast_and_clears_on_stop -- --exact --test-threads=1
+            # The default profile: no retry, and the step above's report stays.
+            cargo-nextest nextest run --archive-file rust-tests.tar.zst --workspace-remap backend --test-threads 1 \
+              -E 'binary_id(gelabber-api::integration) and test(=gateway::typing_broadcasts_fast_and_clears_on_stop)'
           done
 
       # A test that passed only on retry passes the run, but never silently.
       - name: Flaky tests
+        id: flaky
         if: ${{ !cancelled() }}
         env:
-          JOB_LABEL: Rust tests (${{ matrix.part }}/2)
+          JOB_LABEL: Rust tests (${{ matrix.part }}/4)
         run: python3 .github/workflows/scripts/flaky_tests.py summary backend/target/nextest/ci/junit.xml
 
       - name: Upload the test report
@@ -358,16 +448,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Dump test MinIO logs
+      - name: Dump test service logs
         if: failure()
-        run: docker logs gelabber-rust-minio
+        run: |
+          for service in postgres redis minio; do
+            echo "::group::$service"
+            docker logs "gelabber-rust-$service" || true
+            echo "::endgroup::"
+          done
 
-      - name: Stop owned test MinIO
+      - name: Stop owned test services
         if: always()
         run: |
-          if docker container inspect gelabber-rust-minio >/dev/null 2>&1; then
-            docker rm -f gelabber-rust-minio
-          fi
+          for service in postgres redis minio; do
+            if docker container inspect "gelabber-rust-$service" >/dev/null 2>&1; then
+              docker rm -f "gelabber-rust-$service"
+            fi
+          done
 
   deploy:
     name: Deploy config
@@ -381,78 +478,76 @@ jobs:
         with:
           persist-credentials: false
 
-      # A new version needs its archive's SHA-256: the release asset's digest on GitHub.
-      - name: Install Caddy
+      # The job's tools, downloaded at the same time (GEL-581). A new version
+      # needs its archive's SHA-256: the release asset's digest on GitHub.
+      # backup.sh encrypts with age; in CI the two tests with the real one
+      # fail without it instead of skipping (GEL-375).
+      - name: Install the tools
         env:
           CADDY_VERSION: 2.11.9
           CADDY_SHA256: 5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
+          ZIZMOR_VERSION: 1.32.0
+          ZIZMOR_SHA256: bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          SHELLCHECK_VERSION: 0.11.0
+          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+          AGE_VERSION: 1.3.2
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
         run: |
           set -euo pipefail
-          caddy_archive="$(mktemp)"
-          trap 'rm -f "$caddy_archive"' EXIT
-          curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" -o "$caddy_archive"
-          echo "${CADDY_SHA256}  ${caddy_archive}" | sha256sum --check
-          tar -xzf "$caddy_archive" -C /usr/local/bin caddy
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          downloads=(
+            "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" caddy.tar.gz
+            "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" zizmor.tar.gz
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" actionlint.tar.gz
+            "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" shellcheck.tar.xz
+            "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz" age.tar.gz
+          )
+          pids=()
+          for ((i = 0; i < ${#downloads[@]}; i += 2)); do
+            curl -fsSL "${downloads[i]}" -o "$tools/${downloads[i + 1]}" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          printf '%s  %s\n' \
+            "$CADDY_SHA256" "$tools/caddy.tar.gz" \
+            "$ZIZMOR_SHA256" "$tools/zizmor.tar.gz" \
+            "$ACTIONLINT_SHA256" "$tools/actionlint.tar.gz" \
+            "$SHELLCHECK_SHA256" "$tools/shellcheck.tar.xz" \
+            "$AGE_SHA256" "$tools/age.tar.gz" | sha256sum --check
+          tar -xzf "$tools/caddy.tar.gz" -C /usr/local/bin caddy
           chmod +x /usr/local/bin/caddy
+          tar -xzf "$tools/zizmor.tar.gz" -C /usr/local/bin zizmor
+          tar -xzf "$tools/actionlint.tar.gz" -C "$tools" actionlint
+          tar -xJf "$tools/shellcheck.tar.xz" -C "$tools" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          tar -xzf "$tools/age.tar.gz" -C /usr/local/bin --strip-components=1 age/age age/age-keygen
           caddy version
           test "$(caddy version | cut -d ' ' -f 1)" = "v${CADDY_VERSION}"
+          zizmor --version
+          "$tools/actionlint" --version
+          "$tools/shellcheck" --version
+          test "$(age --version)" = "v${AGE_VERSION}"
 
       # Security mistakes in the workflows (template injection, risky triggers,
       # credentials, permissions); exceptions with reasons in .github/zizmor.yml.
       - name: Check workflows with zizmor
         env:
-          ZIZMOR_VERSION: 1.32.0
-          ZIZMOR_SHA256: bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          archive="$(mktemp)"
-          trap 'rm -f "$archive"' EXIT
-          curl -fsSL "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" -o "$archive"
-          echo "${ZIZMOR_SHA256}  ${archive}" | sha256sum --check
-          tar -xzf "$archive" -C /usr/local/bin zizmor
-          zizmor --version
-          zizmor --format github .github/workflows
+        run: zizmor --format github .github/workflows
 
       # Expressions, needs/outputs, runner labels and shell scripts in the
       # workflows, and the workflows' own scripts (scripts/*.sh); shellcheck
       # at warning level, its style notes are not gated.
       - name: Check workflows with actionlint
         env:
-          ACTIONLINT_VERSION: 1.7.12
-          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-          SHELLCHECK_VERSION: 0.11.0
-          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
           SHELLCHECK_OPTS: --severity=warning
         run: |
           set -euo pipefail
-          tools="$(mktemp -d)"
-          trap 'rm -rf "$tools"' EXIT
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$tools/actionlint.tar.gz"
-          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$tools/shellcheck.tar.xz"
-          echo "${ACTIONLINT_SHA256}  $tools/actionlint.tar.gz" | sha256sum --check
-          echo "${SHELLCHECK_SHA256}  $tools/shellcheck.tar.xz" | sha256sum --check
-          tar -xzf "$tools/actionlint.tar.gz" -C "$tools" actionlint
-          tar -xJf "$tools/shellcheck.tar.xz" -C "$tools" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-          "$tools/actionlint" --version
-          "$tools/shellcheck" --version
+          tools="$RUNNER_TEMP/tools"
           "$tools/actionlint" -shellcheck "$tools/shellcheck" -pyflakes=
           "$tools/shellcheck" .github/workflows/scripts/*.sh
-
-      # backup.sh encrypts with age; in CI the two tests with the real one
-      # fail without it instead of skipping (GEL-375).
-      - name: Install age
-        env:
-          AGE_VERSION: 1.3.2
-          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
-        run: |
-          set -euo pipefail
-          archive="$(mktemp)"
-          trap 'rm -f "$archive"' EXIT
-          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz" -o "$archive"
-          echo "${AGE_SHA256}  ${archive}" | sha256sum --check
-          tar -xzf "$archive" -C /usr/local/bin --strip-components=1 age/age age/age-keygen
-          test "$(age --version)" = "v${AGE_VERSION}"
 
       # The deployment tests read the workflows with this PyYAML (GEL-403);
       # --target leaves the runner's own Python packages alone.
@@ -461,18 +556,27 @@ jobs:
           python3 -m pip install --quiet --require-hashes --only-binary=:all: \
             --target "$RUNNER_TEMP/python" -r deploy/compose/tests/requirements.txt
 
-      # Also checks that every workflow action is pinned to a commit SHA.
+      # cargo in the tests makes rustup install rust-toolchain.toml's toolchain
+      # on first use, and two test processes doing that at once collide.
+      - name: Rust toolchain for the tests
+        run: .github/workflows/scripts/rust-toolchain.sh rustfmt
+
+      # Also checks that every workflow action is pinned to a commit SHA. The
+      # same tests as unittest discover, one class per process (GEL-581).
       - name: Test deployment config
         env:
           PYTHONPATH: ${{ runner.temp }}/python
-        run: python3 -m unittest discover -s deploy/compose/tests -v
+        run: python3 deploy/compose/tests/run_parallel.py -s deploy/compose/tests -v
 
-  web:
-    name: Frontend
+  # Frontend: three jobs side by side (GEL-580). Lint, types and the build
+  # need no browser; the unit tests and the script checks each install
+  # Chromium, and the script checks build the app once for their smokes.
+  web-lint-build:
+    name: Frontend lint and build
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: web
@@ -489,6 +593,7 @@ jobs:
 
       # Pull requests only read the npm cache; pushes save it (setup-node's
       # cache saved per-PR copies, which cache-cleanup.yml then deleted).
+      # The other web jobs restore the same key and leave saving to this one.
       - name: Restore the npm cache
         id: npm-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -512,12 +617,84 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Types
+        run: npx tsc --noEmit
+
+      # npm run build without its tsc, which the step above ran.
+      - name: Build
+        run: npm run build:vite
+
+  web-test:
+    name: Frontend tests
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+
+      - name: Restore the npm cache
+        id: npm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: node-cache-Linux-x64-npm-${{ hashFiles('web/package-lock.json') }}
+
+      - name: Install
+        run: npm ci
+
       # npm test mounts components in it (*.browser.test.tsx, GEL-385).
+      # Only Ubuntu's apt sources, not --with-deps (GEL-404).
       - name: Chromium
-        run: npx playwright install --with-deps chromium-headless-shell
+        run: ../.github/workflows/scripts/playwright-browsers.sh chromium-headless-shell
 
       - name: Test
         run: npm test
+
+  web-checks:
+    name: Frontend checks
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+
+      - name: Restore the npm cache
+        id: npm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: node-cache-Linux-x64-npm-${{ hashFiles('web/package-lock.json') }}
+
+      - name: Install
+        run: npm ci
+
+      # Only Ubuntu's apt sources, not --with-deps (GEL-404).
+      - name: Chromium
+        run: ../.github/workflows/scripts/playwright-browsers.sh chromium-headless-shell
 
       # The E2E harness checks, then the smokes that need only Chromium (GEL-377).
       - name: Script checks and browser smokes
@@ -534,9 +711,6 @@ jobs:
           name: field-gallery
           path: web/field-gallery-out/
           if-no-files-found: ignore
-
-      - name: Build
-        run: npm run build
 
   # The app images a pull request touches, built without pushing;
   # publish-images.yml pushes them from main.
@@ -584,12 +758,67 @@ jobs:
             OCI_VERSION=${{ env.GELABBER_VERSION }}
             OCI_CREATED=${{ env.OCI_CREATED }}
             OCI_SOURCE=https://github.com/${{ github.repository }}
-          # Pull requests read the layer cache; main writes it.
-          cache-from: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache
+          # Pull requests read the layer caches: the development line's
+          # (image-cache below) and main's (publish-images.yml).
+          cache-from: |
+            type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache-dev
+            type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache
 
       - name: Verify actual media image readiness and normal shutdown
         if: matrix.name == 'media'
         run: python3 backend/build/check-media-image.py --image "${GHCR_IMAGE}:${IMAGE_TAG}" --revision "$GITHUB_SHA"
+
+  # A push to the development line writes the layer cache of the images it
+  # changes, which its pull requests and the release's publish-images.yml
+  # read: before, only main wrote one, and a dependency change missed it on
+  # every pull request until the release (GEL-587). Pushes only: pull
+  # requests keep read-only tokens. Nothing is pushed but the cache.
+  image-cache:
+    name: Image cache ${{ matrix.name }}
+    needs: changes
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main' && needs.changes.outputs.images != '[]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.images) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Image name
+        id: image
+        env:
+          IMAGE: ${{ matrix.name }}
+        run: echo "ghcr=ghcr.io/${GITHUB_REPOSITORY,,}/${IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and write the layer cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          provenance: false
+          outputs: type=cacheonly
+          cache-from: |
+            type=registry,ref=${{ steps.image.outputs.ghcr }}:buildcache-dev
+            type=registry,ref=${{ steps.image.outputs.ghcr }}:buildcache
+          cache-to: type=registry,ref=${{ steps.image.outputs.ghcr }}:buildcache-dev,mode=max
 
   # Checks the pinned MinIO and mc images, built from source when their
   # Dockerfiles change; publish-minio.yml publishes them from main.
@@ -599,7 +828,8 @@ jobs:
     if: github.event_name == 'pull_request' && needs.changes.outputs.minio == 'true'
     uses: ./.github/workflows/minio-images.yml
     with:
-      build: ${{ needs.changes.outputs.minio-build == 'true' }}
+      build_minio: ${{ needs.changes.outputs.minio-build == 'true' }}
+      build_mc: ${{ needs.changes.outputs.mc-build == 'true' }}
 
   desktop:
     name: Desktop
@@ -635,13 +865,15 @@ jobs:
       windows-key: ${{ needs.desktop.outputs.libwebrtc-windows-store }}
 
   # After a push, every flaky test goes to its issue (flaky_tests.py), from
-  # a job of its own: the tests' jobs keep read-only tokens.
+  # a job of its own: the tests' jobs keep read-only tokens. The backend's
+  # reports only when one of them names a flake (GEL-585); desktop's jobs
+  # say no such thing.
   flaky-tests:
     name: Record flaky tests
-    needs: [rust, desktop]
+    needs: [rust-test, desktop]
     if: >-
       !cancelled() && github.event_name == 'push' &&
-      (needs.rust.result != 'skipped' || needs.desktop.result != 'skipped')
+      (needs.rust-test.outputs.flaky == 'true' || needs.desktop.result != 'skipped')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -689,7 +921,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, pr-rules, lint, rust, web, deploy, images, minio, desktop, flaky-tests, libwebrtc-store]
+    needs: [changes, pr-rules, lint, rust-build, rust-test, web-lint-build, web-test, web-checks, deploy, images, image-cache, minio, desktop, flaky-tests, libwebrtc-store]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

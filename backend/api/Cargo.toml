@@ -5,6 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "Gelabber HTTP API (Axum, sqlx/Postgres, Redis, JSON tracing)"
+# The integration tests are one binary, tests/integration.rs (GEL-566).
+autotests = false
+
+[features]
+# Argon2id at its minimum cost (8 KiB, one pass) instead of OWASP's 19 MiB,
+# for tests: a debug build only, release builds ignore it. The crate's own
+# tests turn it on (dev-dependencies); a debug E2E server opts in with
+# `cargo build -p gelabber-api --features test-fast-password-hashing`.
+test-fast-password-hashing = []
 
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
@@ -53,9 +62,15 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 gelabber-shared.workspace = true
 
 [dev-dependencies]
+# The unit and integration tests hash with the fast parameters above.
+gelabber-api = { path = ".", features = ["test-fast-password-hashing"] }
 # A paused clock for tests whose timers are the behaviour under test.
 tokio = { version = "1.53.1", features = ["test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
 # Tests only. axum 0.8's `ws` still uses 0.29, so this compiles a second
 # copy until axum moves to 0.30.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

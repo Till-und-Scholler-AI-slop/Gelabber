@@ -43,8 +43,8 @@ def pull_request_workflows(event='pull_request'):
 class PullRequestTokens(unittest.TestCase):
     def test_the_walk_finds_ci_and_what_it_calls(self):
         self.assertEqual(set(pull_request_workflows()),
-                         {'ci.yml', 'e2e-extended.yml', 'desktop-native.yml', 'minio-images.yml',
-                          'mutation-web.yml'})
+                         {'ci.yml', 'e2e-extended.yml', 'desktop-native.yml', 'desktop-arch-repo.yml',
+                          'minio-images.yml', 'mutation-web.yml'})
 
     def test_untrusted_jobs_get_read_only_tokens(self):
         for event in UNTRUSTED:
@@ -130,6 +130,30 @@ class PushWiring(unittest.TestCase):
     """The writes above get what they write: a broken link here fails nothing
     visibly, the package or image is simply never stored."""
 
+    def test_each_line_writes_its_own_image_cache_and_every_build_reads_both(self):
+        # GEL-587: main's release writes buildcache, pushes to the development
+        # line buildcache-dev; pull requests read both and write none.
+        def cache(job):
+            build = next(step['with'] for step in job['steps']
+                         if step.get('uses', '').startswith('docker/build-push-action@'))
+            image = build['cache-from'].split('ref=', 1)[1].split(':buildcache', 1)[0]
+            reads = [line.strip() for line in build['cache-from'].splitlines() if line.strip()]
+            return image, reads, build.get('cache-to')
+
+        ci, publish = load('ci.yml')['jobs'], load('publish-images.yml')['jobs']['publish']
+        for job, tag in ((ci['images'], None), (ci['image-cache'], 'buildcache-dev'), (publish, 'buildcache')):
+            image, reads, written = cache(job)
+            with self.subTest(job=job['name'] if 'name' in job else 'publish'):
+                self.assertEqual(reads, [f'type=registry,ref={image}:buildcache-dev',
+                                         f'type=registry,ref={image}:buildcache'])
+                self.assertEqual(written, tag and f'type=registry,ref={image}:{tag},mode=max')
+                self.assertEqual(writes(job.get('permissions')), set() if tag is None else {'packages'})
+        writer = ci['image-cache']
+        self.assertTrue(skips(writer, 'pull_request'))
+        self.assertIn("github.ref != 'refs/heads/main'", writer['if'])
+        self.assertEqual(writer['strategy']['matrix'], ci['images']['strategy']['matrix'])
+        self.assertIn('image-cache', ci['ci-ok']['needs'])
+
     def test_a_missing_libwebrtc_package_reaches_the_store(self):
         native = load('desktop-native.yml')
         for system in ('linux', 'windows'):
@@ -153,21 +177,26 @@ class PushWiring(unittest.TestCase):
     def test_both_minio_images_reach_the_registry(self):
         workflow = load('publish-minio.yml')
         images, publish = workflow['jobs']['images'], workflow['jobs']['publish']
-        self.assertEqual(images['with']['keep'], "${{ github.ref == 'refs/heads/main' }}")
-        self.assertIn("needs.images.outputs.built == 'true'", publish['if'])
+        # GEL-587: each image builds when the plan does not keep it.
+        self.assertEqual(images['with'], {'build_minio': "${{ needs.plan.outputs.minio != 'keep' }}",
+                                          'build_mc': "${{ needs.plan.outputs.mc != 'keep' }}"})
+        for name in ('minio', 'mc'):
+            with self.subTest(built=name):
+                self.assertIn(f"needs.images.outputs.{name}-built == 'true'", publish['if'])
         uploaded = [step['with']['name'] for _, step in steps(load('minio-images.yml'))
                     if step.get('uses', '').startswith('actions/upload-artifact@')]
-        downloaded = [step['with']['name'] for step in publish['steps']
+        downloaded = [step['with']['pattern'] for step in publish['steps']
                       if step.get('uses', '').startswith('actions/download-artifact@')]
-        self.assertEqual(len(uploaded), 1)
-        self.assertEqual(downloaded, uploaded)
+        self.assertEqual(uploaded, ['minio-image-${{ matrix.name }}'])
+        self.assertEqual(downloaded, ['minio-image-*'])
+        self.assertEqual({leg['name'] for leg in load('minio-images.yml')['jobs']['build']['strategy']['matrix']['include']},
+                         {'minio', 'mc'})
         # test_minio_source.py runs plan and publish; here, the plan reaches the push.
         plan = workflow['jobs']['plan']
         self.assertIn('minio_source.py plan', next(step['run'] for step in plan['steps'] if step.get('id') == 'plan'))
-        self.assertEqual(images['with']['build'], "${{ needs.plan.outputs.build == 'true' }}")
         pushed = ' '.join(script for _, _, script in scripts({'jobs': {'publish': publish}}))
         self.assertIn('minio_source.py publish "$MINIO_ACTION" "$MC_ACTION"', pushed)
-        for name in ('build', 'minio', 'mc'):
+        for name in ('minio', 'mc'):
             with self.subTest(output=name):
                 self.assertEqual(plan['outputs'][name], f'${{{{ steps.plan.outputs.{name} }}}}')
         for name, env in (('minio', 'MINIO_ACTION'), ('mc', 'MC_ACTION')):

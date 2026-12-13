@@ -1,6 +1,10 @@
 import { Fragment, useId } from "react";
 
-import { useConfirm, type ConfirmRequest } from "./confirm.ts";
+import {
+  useConfirm,
+  type ConfirmAnswer,
+  type ConfirmRequest,
+} from "./confirm.ts";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
@@ -17,7 +21,7 @@ export function ConfirmDialog({
   answer,
 }: {
   pending: (ConfirmRequest & { id: number }) | null;
-  answer: (id: number, ok: boolean) => void;
+  answer: (id: number, answer: ConfirmAnswer) => void;
 }) {
   const t = useT(common);
   const messageId = useId();
@@ -43,6 +47,11 @@ export function ConfirmDialog({
             <Button variant="ghost" onClick={cancel} initialFocus={danger}>
               {t("cancel")}
             </Button>
+            {pending.alternateLabel ? (
+              <Button onClick={() => answer(pending.id, "alternate")}>
+                {pending.alternateLabel}
+              </Button>
+            ) : null}
             <Button
               type="submit"
               form={formId}

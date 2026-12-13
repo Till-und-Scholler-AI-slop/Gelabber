@@ -566,15 +566,9 @@ impl Http {
 
     /// The newest files of the server's text channels and voice channel
     /// chats the user may read, newest message first (the overview's
-    /// "Geteilt"); `limit` 1..=50. `voice=1`: this app shows the chats of
-    /// voice channels (GEL-211), so their files too (GEL-512); for v0.16
-    /// servers, remove in v0.18, as for [`Self::unread`].
+    /// "Geteilt"); `limit` 1..=50.
     pub async fn shared_files(&self, server: Uuid, limit: u32) -> Result<Vec<SharedFile>> {
-        let qs = query(&[
-            ("limit", Some(limit.to_string())),
-            ("voice", Some("1".to_owned())),
-        ]);
-        self.get(&format!("/servers/{server}/attachments{qs}"))
+        self.get(&format!("/servers/{server}/attachments?limit={limit}"))
             .await
             .map(|Lenient(v)| v)
     }
@@ -813,13 +807,9 @@ impl Http {
 
     // -------------------------------------------------------- read state
 
-    /// `voice=1`: this app shows the chats of voice channels (GEL-211) and
-    /// takes their rows. A v0.16 server sends them only to an app that
-    /// asks; from v0.17 on every app gets them. remove in v0.18.
+    /// Every text channel, voice channel chat (GEL-211) and DM.
     pub async fn unread(&self) -> Result<Vec<ReadState>> {
-        self.get("/messages/unread?voice=1")
-            .await
-            .map(|Lenient(v)| v)
+        self.get("/messages/unread").await.map(|Lenient(v)| v)
     }
 
     /// Up to the newest message (`None`) or to `message`; forward only.
@@ -1102,6 +1092,20 @@ impl Http {
             .unwrap_or_default())
     }
 
+    // --------------------------------------------------------------- notice
+
+    /// `GET /api/notice` (GEL-308): the operator's notice for everyone,
+    /// if one is up. A server before v0.18 answers 404, which means none:
+    /// the app may talk to a server one minor version older (remove in
+    /// v0.19).
+    pub async fn notice(&self) -> Result<Option<OperatorNotice>> {
+        match self.get::<NoticeAnswer>("/notice").await {
+            Ok(answer) => Ok(answer.notice),
+            Err(error) if error.status() == Some(404) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn withdraw_request(&self, server: Uuid) -> Result<()> {
         self.send_empty(
             Method::DELETE,
@@ -1298,6 +1302,45 @@ mod tests {
         assert_eq!(fetch(&closed), PublicPages::default());
     }
 
+    /// `GET /api/notice` (GEL-308): the notice up, none, and none from a
+    /// server older than the notice, which has no such route. Any other
+    /// failure stays one.
+    #[test]
+    fn the_notice_of_an_older_server_is_none() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let notice = |reply: &'static str| {
+            let (base, seen) = serve(reply);
+            let answer = runtime.block_on(Http::new(&base).unwrap().notice());
+            let head = seen.lock()[0].clone();
+            assert!(head.starts_with("GET /api/notice "), "{head}");
+            answer
+        };
+        let ok = |body: &str| -> &'static str {
+            Box::leak(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .into_boxed_str(),
+            )
+        };
+        let up = notice(ok(
+            r#"{"notice":{"id":"00000000-0000-0000-0000-000000000007","kind":"outage","text_de":"Störung","text_en":"Outage","starts_at":null,"ends_at":null,"published_at":"2026-12-12T10:00:00Z"}}"#,
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(up.id, Uuid::from_u128(7));
+        assert_eq!(up.kind, NoticeKind::Outage);
+        assert_eq!(notice(ok(r#"{"notice":null}"#)).unwrap(), None);
+        let older =
+            notice("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert_eq!(older.unwrap(), None);
+        let failed = notice(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        assert_eq!(failed.unwrap_err().status(), Some(500));
+    }
+
     /// One request as the fake API saw it: request line and body.
     type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
@@ -1453,7 +1496,7 @@ mod tests {
         assert!(files[1].attachment.thumbnail);
         assert_eq!(
             seen.lock()[0].0,
-            format!("GET /api/servers/{server}/attachments?limit=12&voice=1 HTTP/1.1")
+            format!("GET /api/servers/{server}/attachments?limit=12 HTTP/1.1")
         );
     }
 

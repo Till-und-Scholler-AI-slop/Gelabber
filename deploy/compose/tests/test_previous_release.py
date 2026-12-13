@@ -104,6 +104,14 @@ class PreviousRelease(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.boundary(base_ref, ref_name), expected)
 
+    def test_local_feature_branch_uses_the_fetched_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / 'git.log'
+            env = dict(os.environ, CI='', GITHUB_ACTIONS='', BASE_REF='', REF_NAME='fix/local', GIT_TRACE=str(trace))
+            result = subprocess.run(['sh', str(self.full / SCRIPT_PATH)], env=env, text=True, capture_output=True)
+            self.assertEqual(result.stdout.strip(), 'v0.14.0 4', result.stderr)
+            self.assertNotIn('ls-remote', trace.read_text())
+
     def test_a_shallow_checkout_needs_the_tags_fetched(self):
         shallow = self.base / 'shallow'
         git(self.base, 'clone', '-q', '--depth=1', '--no-tags', '--branch', 'v0.14',
@@ -203,7 +211,7 @@ class PreviousRelease(unittest.TestCase):
         return repo
 
     def test_ci_runs_upgrade_from_for_the_upgrade_test(self):
-        step = next(step for step in workflow_data.load('ci.yml')['jobs']['rust']['steps']
+        step = next(step for step in workflow_data.load('ci.yml')['jobs']['rust-build']['steps']
                     if step.get('name') == 'Previous release for the upgrade test')
         self.assertEqual(step['run'], UPGRADE_PATH)
         self.assertEqual(step['env'], {'BASE_REF': '${{ github.base_ref }}', 'REF_NAME': '${{ github.ref_name }}'})

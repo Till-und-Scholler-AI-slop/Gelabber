@@ -324,11 +324,11 @@ export function isContinued(
 /** The original was edited (`original`) or deleted (`null`): update the
  *  preview of every loaded reply to it. Pages without one stay the same
  *  object. */
-export function refreshReplies(
-  pages: MessagePage[],
+export function refreshReplies<Page extends { messages: Message[] }>(
+  pages: Page[],
   id: string,
   original: Message | null,
-): MessagePage[] {
+): Page[] {
   const preview = original ? replyTo(original) : { id, deleted: true };
   return pages.map((page) =>
     page.messages.some((row) => row.reply?.id === id)

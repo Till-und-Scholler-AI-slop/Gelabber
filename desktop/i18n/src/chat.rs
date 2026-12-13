@@ -17,6 +17,7 @@ crate::strings! {
     pane_mark_read = "Als gelesen markieren" | "Mark as read";
     pane_back_to_chat = "Zurück zum Chat" | "Back to chat";
     pane_to_latest = "Zu den neuesten Nachrichten" | "Jump to the latest messages";
+    pane_to_previous = "Zurück zur vorherigen Stelle" | "Back to where you were";
     list_label = "Nachrichten" | "Messages";
     list_failed = "Nachrichten konnten nicht geladen werden." | "Couldn’t load messages.";
     list_older_failed = "Ältere Nachrichten konnten nicht geladen werden." | "Couldn’t load older messages.";
@@ -49,6 +50,8 @@ crate::strings! {
     row_sending = "Wird gesendet…" | "Sending…";
     row_not_sent = "Nicht gesendet" | "Not sent";
     row_unclear = "Status unklar – Verlauf prüfen" | "Status unclear – check the history";
+    /// A send that waits for the connection; it goes by itself (GEL-306).
+    row_queued = "Wird gesendet, sobald die Verbindung steht" | "Will be sent once connected";
     row_uncertain_hint = "Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest."
         | "The message may already be saved. Check the history before you send it again.";
     row_resend = "Erneut senden" | "Send again";
@@ -61,7 +64,9 @@ crate::strings! {
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     menu_copy_text = "Text kopieren" | "Copy text";
-    menu_copy_link = "Link kopieren" | "Copy link";
+    /// The address of the link that was right-clicked (GEL-310: "Link
+    /// kopieren" is the message's own link).
+    menu_copy_link = "Linkadresse kopieren" | "Copy link address";
     menu_open_link = "Link öffnen" | "Open link";
     menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
 
@@ -218,6 +223,20 @@ crate::strings! {
     // The invite link's copy line (web servers `invite.copyFailed`).
     link_copy_failed = "Kopieren fehlgeschlagen. Kopiere den Link manuell." | "Couldn’t copy. Copy the link by hand.";
 
+    // The link to a channel or a message (GEL-310): the message menu and a
+    // channel row's menu copy it, a link to a place without access says so.
+    place_link_copy = "Link kopieren" | "Copy link";
+    place_link_copied = "Link kopiert." | "Link copied.";
+    place_link_copy_failed = "Der Link konnte nicht kopiert werden." | "Couldn’t copy the link.";
+    no_access_title = "Kein Zugriff" | "No access";
+    no_access_line = "Du hast keinen Zugriff auf diesen Kanal oder diese Unterhaltung."
+        | "You don’t have access to this channel or conversation.";
+
+    // The card under a message with an invite link of this instance
+    // (GEL-310); join, members and "Kein Zutritt" are the invite page's.
+    invite_card_open = "Öffnen" | "Open";
+    invite_card_invalid = "Einladung ungültig" | "Invalid invite";
+
     // Shared widgets (web shell `password.*`, `discard.*`, `presence.i`).
     password_show = "Passwort anzeigen" | "Show password";
     password_hide = "Passwort verbergen" | "Hide password";
@@ -299,6 +318,15 @@ pub fn send_upload_rate_limited_wait(time: &str) -> String {
     match get() {
         Locale::De => format!("Upload-Limit erreicht. Versuch es um {time} noch mal."),
         Locale::En => format!("Upload limit reached. Try again at {time}."),
+    }
+}
+
+/// A send kept across a restart without its files, whose bytes the app
+/// does not keep: their names, joined (GEL-306).
+pub fn send_files_lost(names: &str) -> String {
+    match get() {
+        Locale::De => format!("Die Anhänge gingen beim Neustart verloren: {names}."),
+        Locale::En => format!("The attachments were lost when the app restarted: {names}."),
     }
 }
 

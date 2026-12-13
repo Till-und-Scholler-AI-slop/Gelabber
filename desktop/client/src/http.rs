@@ -22,7 +22,10 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Uploads of attachment bytes (web `messages/api.ts`).
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
-#[derive(Debug, thiserror::Error, Clone)]
+/// Serialized for the unsent messages the app keeps across a restart
+/// (`store::StoredSend`).
+#[derive(Debug, thiserror::Error, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ApiError {
     /// No answer: the sentence comes from `fault`; `detail` is what the
     /// system said, for "Details" and the log (GEL-540).
@@ -52,7 +55,8 @@ pub enum ApiError {
 
 /// The limit a `429 rate_limited` names in its `scope`; a scope this app
 /// does not know reads as none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LimitScope {
     /// `"uploads"`: the hourly upload limit.
     Uploads,

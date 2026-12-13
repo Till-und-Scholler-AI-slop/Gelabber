@@ -1058,11 +1058,12 @@ fn watching_from_outside_joins_watches_or_only_opens() {
         toasts: &mut toasts,
         public_pages: None,
     };
+    let ctx = egui::Context::default();
     let label = |channel| hint::watch_label(call.with_state(session::joined), SERVER, channel);
     let sofa_page = format!("/s/{SERVER}/c/{SOFA}");
 
     assert_eq!(label(SOFA), "Zuschauen");
-    hint::join_to_watch(&mut app, SERVER, SOFA, &[JONAS]);
+    hint::join_to_watch(&ctx, &mut app, SERVER, SOFA, &[JONAS]);
     assert_eq!(call.join_attempts(), 1);
     // Watching from outside never opens the microphone (GEL-114).
     assert_eq!(call.last_join(), Some((SERVER, SOFA, true)));
@@ -1072,13 +1073,13 @@ fn watching_from_outside_joins_watches_or_only_opens() {
     call.set_state(in_sofa(MicStatus::Live));
     app.nav.navigate("/");
     assert_eq!(label(SOFA), "Zuschauen");
-    hint::join_to_watch(&mut app, SERVER, SOFA, &[JONAS]);
+    hint::join_to_watch(&ctx, &mut app, SERVER, SOFA, &[JONAS]);
     assert_eq!(call.join_attempts(), 1, "already there: watch, no join");
     assert_eq!(app.toasts.texts(), ["Stumm beigetreten"], "no new notice");
     assert_eq!(app.nav.location().path, sofa_page);
 
     assert_eq!(label(kino), "Zum Kanal");
-    hint::join_to_watch(&mut app, SERVER, kino, &[JONAS]);
+    hint::join_to_watch(&ctx, &mut app, SERVER, kino, &[JONAS]);
     assert_eq!(call.join_attempts(), 1, "the room asks before it switches");
     assert_eq!(app.nav.location().path, format!("/s/{SERVER}/c/{kino}"));
     assert_eq!(call.with_state(session::joined), Some((SERVER, SOFA)));

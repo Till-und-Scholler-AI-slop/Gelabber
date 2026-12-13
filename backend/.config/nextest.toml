@@ -22,5 +22,5 @@ path = "junit.xml"
 # The upgrade test says how many migrations it applied after the previous
 # release (GEL-413), also when it passes.
 [[profile.ci.overrides]]
-filter = "binary(upgrade)"
+filter = "binary_id(gelabber-api::integration) and test(/^upgrade::/)"
 success-output = "final"

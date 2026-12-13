@@ -1,4 +1,4 @@
-"""Native bootstrap integrity and image-smoke failure contracts; no Docker starts."""
+"""Native bootstrap integrity and image-smoke failure contracts; the affinity check uses Linux in Docker on macOS."""
 import copy
 import hashlib
 import importlib.util
@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,7 @@ class NativeBootstrap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported"):
             build.debian_packages("armv7l")
 
+    @patch.object(build.platform, "machine", lambda: "aarch64")
     def test_checksum_mismatch_cannot_create_or_run_an_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "new"
@@ -61,6 +63,7 @@ class NativeBootstrap(unittest.TestCase):
                 self.assertFalse((destination / "verified.json").exists())
                 self.assertEqual(list((destination / "wheelhouse").iterdir()), [])
 
+    @patch.object(build.platform, "machine", lambda: "aarch64")
     def test_existing_environment_is_never_rewritten(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "marker"
@@ -81,19 +84,39 @@ class NativeBootstrap(unittest.TestCase):
             build.selected_wheels(lock, "armv7l")
 
     def test_native_python_restricts_inherited_affinity_and_refuses_more_than_two_jobs(self):
+        if sys.platform == "darwin":
+            # Exercise the actual kernel affinity API in the same Linux image
+            # as the web teardown checks. The host has no sched_getaffinity.
+            image = next(line.split()[1] for line in (ROOT / "web/Dockerfile").read_text().splitlines()
+                         if line.startswith("FROM node:") and line.endswith(" AS build"))
+            subprocess.run(["docker", "run", "--rm", "--network=none",
+                            "--mount", f"type=bind,src={ROOT},dst=/repo,readonly",
+                            "-w", "/repo/deploy/compose/tests", image, "python3", "-m", "unittest",
+                            f"test_media_native_build.NativeBootstrap.{self._testMethodName}"],
+                           check=True, timeout=120)
+            return
+        # Cargo's own job count is no longer the native build's: rustc may use every core.
+        cores = len(os.sched_getaffinity(0))
         with tempfile.TemporaryDirectory() as directory:
             launcher = Path(directory) / "native-python"
             launcher.write_text(build.native_launcher_source(sys.executable))
             launcher.chmod(0o755)
-            for jobs in ("1", "2"):
-                result = subprocess.run([str(launcher), "-c", "import os;print(len(os.sched_getaffinity(0)))"],
-                                        env={**os.environ, "CARGO_BUILD_JOBS": jobs}, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(int(result.stdout), min(int(jobs), len(os.sched_getaffinity(0))))
-            result = subprocess.run([str(launcher), "-c", "raise SystemExit('must not execute')"],
-                                    env={**os.environ, "CARGO_BUILD_JOBS": "3"}, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("one or two concurrent jobs", result.stderr)
+            environment = {key: value for key, value in os.environ.items() if key != "MEDIASOUP_BUILD_JOBS"}
+            for jobs, expected in ((None, 2), ("1", 1), ("2", 2)):
+                with self.subTest(jobs=jobs):
+                    result = subprocess.run([str(launcher), "-c", "import os;print(len(os.sched_getaffinity(0)))"],
+                                            env={**environment, "CARGO_BUILD_JOBS": "64",
+                                                 **({"MEDIASOUP_BUILD_JOBS": jobs} if jobs else {})},
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(int(result.stdout), min(expected, cores))
+            for jobs in ("0", "3"):
+                with self.subTest(jobs=jobs):
+                    result = subprocess.run([str(launcher), "-c", "raise SystemExit('must not execute')"],
+                                            env={**environment, "MEDIASOUP_BUILD_JOBS": jobs},
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("one or two concurrent jobs", result.stderr)
 
 
 class DebianArchiveIntegrity(unittest.TestCase):
@@ -153,9 +176,10 @@ class DebianArchiveIntegrity(unittest.TestCase):
 
 class NativeCiBoundary(unittest.TestCase):
     """Execute the wrapper with a recording Docker boundary, never a daemon."""
-    def run_wrapper(self, *, image="sha256:" + "a" * 64, exit_code=0):
+    def run_wrapper(self, *, image="sha256:" + "a" * 64, exit_code=0,
+                    arguments=("test", "--locked", "--workspace", "--", "--exact", "literal;argument")):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             workspace = root / "checkout with spaces"
             (workspace / "backend").mkdir(parents=True)
             (workspace / "backend/Cargo.toml").write_text("[workspace]\n")
@@ -169,8 +193,7 @@ class NativeCiBoundary(unittest.TestCase):
                               "if sys.argv[1:3]==['image','inspect']: print(os.environ['CI_TEST_IMAGE'])\n"
                               "else: sys.exit(int(os.environ['CI_TEST_EXIT']))\n")
             docker.chmod(0o755)
-            result = subprocess.run(["sh", str(ROOT / "backend/build/run-native-ci.sh"), "test", "--locked",
-                                     "--workspace", "--", "--exact", "literal;argument"],
+            result = subprocess.run(["sh", str(ROOT / "backend/build/run-native-ci.sh"), *arguments],
                                     env={**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
                                          "GITHUB_WORKSPACE": str(workspace), "CARGO_HOME": str(cache),
                                          "PYTHON": "/foreign/host/python", "CI_TEST_CALLS": str(calls),
@@ -188,12 +211,21 @@ class NativeCiBoundary(unittest.TestCase):
         self.assertEqual(run[run.index("--workdir") + 1], str(workspace / "backend"))
         self.assertIn(str(workspace) + ":" + str(workspace), run)
         self.assertIn(str(cache) + ":/cargo", run)
+        self.assertIn("/cargo/bin", run)
         self.assertIn("CARGO_TARGET_DIR=" + str(workspace / "backend/target/native-debian"), run)
         self.assertIn("RUSTUP_HOME=/usr/local/rustup", run)
         self.assertIn("CARGO_HOME=/cargo", run)
         self.assertNotIn("PYTHON", run)
         self.assertNotIn("/foreign/host/python", run)
         self.assertEqual(run[-8:], ["sha256:" + "a" * 64, "cargo", "test", "--locked", "--workspace", "--", "--exact", "literal;argument"])
+
+    def test_a_command_after_a_double_dash_runs_in_the_image_instead_of_cargo(self):
+        # Swatinem/rust-cache's cmd-format in ci.yml's rust-build (GEL-585).
+        result, calls, workspace, _ = self.run_wrapper(arguments=("--", "rustc", "-vV"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = calls[1]
+        self.assertEqual(run[run.index("--workdir") + 1], str(workspace / "backend"))
+        self.assertEqual(run[-3:], ["sha256:" + "a" * 64, "rustc", "-vV"])
 
     def test_cargo_failure_propagates_without_retry(self):
         result, calls, _, _ = self.run_wrapper(exit_code=42)
@@ -207,6 +239,31 @@ class NativeCiBoundary(unittest.TestCase):
                 result, calls, _, _ = self.run_wrapper(image=image)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(len(calls), 1)
+
+
+class NextestPin(unittest.TestCase):
+    """The test image's cargo-nextest (backend/media/Dockerfile) is the one
+    install-nextest.sh installs on the runners, for x86_64 and aarch64 Linux
+    (GEL-585): one version, the same checksums."""
+
+    def test_the_image_installs_the_pinned_nextest_for_both_linux_architectures(self):
+        script = (ROOT / ".github/workflows/scripts/install-nextest.sh").read_text()
+        version = re.search(r"^version=(\S+)$", script, re.M).group(1)
+        pinned = dict(re.findall(r"target=(\S+)\n\s*sha256=([0-9a-f]{64})", script))
+        dockerfile = (ROOT / "backend/media/Dockerfile").read_text()
+        stage = dockerfile.split("FROM toolchain AS nextest\n", 1)[1].split("\nFROM ", 1)[0]
+        added = re.findall(r"^ADD https://github\.com/nextest-rs/nextest/releases/download/cargo-nextest-([\d.]+)/"
+                           r"cargo-nextest-([\d.]+)-((\w+)-unknown-linux-musl)\.tar\.gz \\\n\s+/tmp/nextest/(\w+)\.tar\.gz$",
+                           stage, re.M)
+        checked = dict((name, sha256) for sha256, name in re.findall(r"^\s+([0-9a-f]{64}) (\w+)\.tar\.gz", stage, re.M))
+        self.assertEqual({(arch, saved) for _, _, _, arch, saved in added}, {("x86_64", "x86_64"), ("aarch64", "aarch64")})
+        self.assertIn('tar -xzf "$(uname -m).tar.gz" --no-same-owner', stage)
+        for tag, release, target, arch, _ in added:
+            with self.subTest(arch=arch):
+                self.assertEqual((tag, release), (version, version))
+                self.assertEqual(checked[arch], pinned[target])
+        self.assertIn("COPY --from=nextest /usr/local/bin/cargo-nextest /usr/local/cargo/bin/cargo-nextest\n",
+                      dockerfile.split("FROM toolchain AS base\n", 1)[1].split("\nFROM ", 1)[0])
 
 
 class FakeRuntime:

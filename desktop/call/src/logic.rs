@@ -1147,8 +1147,24 @@ pub fn stream_volume(volume: f64, muted: bool, deafened: bool) -> f64 {
 
 // ------------------------------------------------------------ recovery
 
-/// Seat rebuild attempts before giving up (`MediaRetry`).
+/// Seat rebuild attempts before giving up on a seat that never connected in
+/// this join (`MediaRetry`): a blocked path, not a lost connection.
 pub const SEAT_RETRIES: u32 = 7;
+/// How long a lost seat that had connected in this join is rebuilt,
+/// counted from the first failure of the current run (GEL-290).
+pub const SEAT_RECONNECT_WINDOW: Duration = Duration::from_secs(180);
+
+/// Whether rebuild `attempt` (0-based, of the current run of failures)
+/// still runs: until [`SEAT_RECONNECT_WINDOW`] has passed since the run's
+/// first failure (`failing_for`) when a transport connected in this join
+/// (`connected`), else [`SEAT_RETRIES`] times.
+pub fn seat_retry(attempt: u32, connected: bool, failing_for: Duration) -> bool {
+    if connected {
+        failing_for < SEAT_RECONNECT_WINDOW
+    } else {
+        attempt < SEAT_RETRIES
+    }
+}
 
 /// Wait before rebuild `attempt` (0-based): 250 ms doubling up to 4 s,
 /// times `jitter` in 0.8..1.2.
@@ -1317,6 +1333,107 @@ pub fn lost_cause(path: MediaPath) -> LostCause {
         Some(Signalling::Silent) => LostCause::ServerDown,
         Some(Signalling::Answered) if !path.connected => LostCause::NetworkBlocked,
         _ => LostCause::ConnectionLost,
+    }
+}
+
+// --------------------------------------------------------- call intent
+
+/// A start finds an intent at most this old and rejoins it (GEL-290).
+pub const CALL_INTENT_MAX_AGE_MS: i64 = 5 * 60 * 1000;
+/// While the call runs its intent's time is renewed this often, so that a
+/// crash leaves a recent one.
+pub const CALL_INTENT_REFRESH_MS: i64 = 30 * 1000;
+
+/// Being in a call, as it outlives the process (GEL-290, the web's call
+/// intent): stored while a call runs, gone once the call ends in any other
+/// way than the process ending, joined again by the next start.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CallIntent {
+    pub server_id: Uuid,
+    pub channel_id: Uuid,
+    /// For the notice that the call was resumed.
+    pub channel_name: String,
+    /// The microphone choice without deafen (`pre_deafen_muted`).
+    pub muted: bool,
+    pub deafened: bool,
+    pub user_id: Uuid,
+    /// Milliseconds since 1970 of the last write.
+    pub at: i64,
+}
+
+impl CallIntent {
+    /// The intent of the call `state` shows for `user` at `now`; `None`
+    /// while no call runs (never joined, left, removed, failed for good).
+    /// `channel_name` names the channel by server and id.
+    pub fn of(
+        state: &crate::CallState,
+        user: Uuid,
+        channel_name: impl FnOnce(Uuid, Uuid) -> String,
+        now: i64,
+    ) -> Option<Self> {
+        use crate::CallStatus::{Connected, Connecting, Reconnecting};
+        if !matches!(state.status, Connecting | Connected | Reconnecting) {
+            return None;
+        }
+        let (server_id, channel_id) = (state.server?, state.channel?);
+        Some(Self {
+            server_id,
+            channel_id,
+            channel_name: channel_name(server_id, channel_id),
+            muted: state.pre_deafen_muted,
+            deafened: state.deafened,
+            user_id: user,
+            at: now,
+        })
+    }
+}
+
+/// The stored intent after a look at the call (`current`, from
+/// [`CallIntent::of`]): the running call's, written again when anything
+/// changed or [`CALL_INTENT_REFRESH_MS`] passed; none once no call runs.
+pub fn follow_call(stored: Option<&CallIntent>, current: Option<CallIntent>) -> Option<CallIntent> {
+    let current = current?;
+    match stored {
+        Some(stored)
+            if current.at - stored.at < CALL_INTENT_REFRESH_MS
+                && CallIntent {
+                    at: current.at,
+                    ..stored.clone()
+                } == current =>
+        {
+            Some(stored.clone())
+        }
+        _ => Some(current),
+    }
+}
+
+/// What a start does with the intent it found, each pass until it acts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resume {
+    /// Not yet: the gateway is not ready.
+    Wait,
+    /// Join its channel with its microphone and deafen, and say so.
+    Join,
+    /// Not this one: too old, another account's, or a call runs already.
+    Drop,
+}
+
+/// [`Resume`] for `intent` at `now`, signed in as `user`. A clock set back
+/// counts as age too, so that a wrong clock cannot keep one forever.
+pub fn resume(
+    intent: &CallIntent,
+    user: Uuid,
+    now: i64,
+    gateway_ready: bool,
+    in_call: bool,
+) -> Resume {
+    let fresh = (now - intent.at).abs() <= CALL_INTENT_MAX_AGE_MS;
+    if intent.user_id != user || !fresh || in_call {
+        Resume::Drop
+    } else if gateway_ready {
+        Resume::Join
+    } else {
+        Resume::Wait
     }
 }
 
@@ -2408,6 +2525,131 @@ mod tests {
             .collect();
         assert_eq!(waits, vec![250, 500, 1000, 2000, 4000, 4000, 4000]);
         assert_eq!(seat_backoff(0, 0.5).as_millis(), 200);
+    }
+
+    /// A seat that never connected in this join has a blocked path: seven
+    /// rebuilds, however quick.
+    #[test]
+    fn a_seat_that_never_connected_is_rebuilt_seven_times() {
+        let quick = Duration::from_secs(1);
+        assert!(seat_retry(0, false, quick));
+        assert!(seat_retry(SEAT_RETRIES - 1, false, quick));
+        assert!(!seat_retry(SEAT_RETRIES, false, quick));
+    }
+
+    /// GEL-290: a seat that had connected is rebuilt for three minutes from
+    /// the first failure of the run, however many attempts that takes.
+    #[test]
+    fn a_lost_seat_that_had_connected_is_rebuilt_for_three_minutes() {
+        assert!(seat_retry(SEAT_RETRIES, true, Duration::from_secs(20)));
+        assert!(seat_retry(50, true, Duration::from_secs(179)));
+        assert!(!seat_retry(50, true, Duration::from_secs(180)));
+        assert!(!seat_retry(0, true, Duration::from_secs(181)));
+    }
+
+    fn running_call(status: crate::CallStatus) -> crate::CallState {
+        crate::CallState {
+            status,
+            server: Some(Uuid::from_u128(1)),
+            channel: Some(Uuid::from_u128(2)),
+            muted: true,
+            deafened: true,
+            pre_deafen_muted: false,
+            ..crate::CallState::default()
+        }
+    }
+
+    fn intent_of(state: &crate::CallState, now: i64) -> Option<CallIntent> {
+        CallIntent::of(state, Uuid::from_u128(9), |_, _| "Lounge".into(), now)
+    }
+
+    /// GEL-290: a running call is stored with the microphone choice under
+    /// deafen, and written again on a change and every 30 seconds.
+    #[test]
+    fn a_running_call_keeps_its_intent_current() {
+        use crate::CallStatus::Connected;
+        let call = running_call(Connected);
+        let stored = follow_call(None, intent_of(&call, 1_000)).unwrap();
+        assert_eq!(
+            stored,
+            CallIntent {
+                server_id: Uuid::from_u128(1),
+                channel_id: Uuid::from_u128(2),
+                channel_name: "Lounge".into(),
+                muted: false,
+                deafened: true,
+                user_id: Uuid::from_u128(9),
+                at: 1_000,
+            }
+        );
+        let later = 1_000 + CALL_INTENT_REFRESH_MS - 1;
+        assert_eq!(
+            follow_call(Some(&stored), intent_of(&call, later)),
+            Some(stored.clone())
+        );
+        let renewed = follow_call(Some(&stored), intent_of(&call, later + 1)).unwrap();
+        assert_eq!(renewed.at, later + 1);
+        // Undeafened: written at once.
+        let undeafened = crate::CallState {
+            deafened: false,
+            muted: false,
+            ..call.clone()
+        };
+        let changed = follow_call(Some(&stored), intent_of(&undeafened, 2_000)).unwrap();
+        assert_eq!((changed.deafened, changed.at), (false, 2_000));
+        // Reconnecting is still the call.
+        let reconnecting = running_call(crate::CallStatus::Reconnecting);
+        assert!(follow_call(Some(&stored), intent_of(&reconnecting, 3_000)).is_some());
+    }
+
+    /// GEL-290: whatever ended the call — "Verlassen", a kick or ban, a
+    /// refused seat, signing out or switching the instance (each leaves the
+    /// call), the connection lost for good — the intent goes with it.
+    #[test]
+    fn every_end_of_the_call_clears_its_intent() {
+        let stored = intent_of(&running_call(crate::CallStatus::Connected), 1_000);
+        let ends = [
+            // `leave`: deliberate, removed, signed out, another instance.
+            crate::CallState::default(),
+            // `give_up`: refused, or lost after the retries.
+            crate::CallState {
+                status: crate::CallStatus::Failed("Verbindung verloren".into()),
+                ..crate::CallState::default()
+            },
+            // No media core: the channel stays, the call does not run.
+            running_call(crate::CallStatus::Failed("kein Medienkern".into())),
+        ];
+        for end in ends {
+            assert_eq!(
+                follow_call(stored.as_ref(), intent_of(&end, 2_000)),
+                None,
+                "{end:?}"
+            );
+        }
+    }
+
+    /// GEL-290: a start rejoins its account's intent of the last five
+    /// minutes once the gateway is ready, and drops any other.
+    #[test]
+    fn a_start_rejoins_a_fresh_intent_of_the_same_account() {
+        let intent = intent_of(&running_call(crate::CallStatus::Connected), 1_000_000).unwrap();
+        let me = intent.user_id;
+        let at = intent.at;
+        assert_eq!(resume(&intent, me, at + 60_000, false, false), Resume::Wait);
+        assert_eq!(resume(&intent, me, at + 60_000, true, false), Resume::Join);
+        let oldest = at + CALL_INTENT_MAX_AGE_MS;
+        assert_eq!(resume(&intent, me, oldest, true, false), Resume::Join);
+        assert_eq!(resume(&intent, me, oldest + 1, false, false), Resume::Drop);
+        // Another account's.
+        assert_eq!(
+            resume(&intent, Uuid::from_u128(8), at, true, false),
+            Resume::Drop
+        );
+        // Joined somewhere else before the gateway was ready.
+        assert_eq!(resume(&intent, me, at, true, true), Resume::Drop);
+        // A clock set back far does not keep it.
+        let back = at - CALL_INTENT_MAX_AGE_MS - 1;
+        assert_eq!(resume(&intent, me, back, true, false), Resume::Drop);
     }
 
     #[test]

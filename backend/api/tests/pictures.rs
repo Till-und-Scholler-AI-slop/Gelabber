@@ -2,7 +2,7 @@
 //! shown in the JSON, thumbnails and placeholder from the media worker.
 //! Bytes go through the in-memory store.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

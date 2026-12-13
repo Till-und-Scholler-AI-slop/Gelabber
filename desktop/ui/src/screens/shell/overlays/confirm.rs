@@ -148,6 +148,39 @@ pub fn dialog(
     neutral: bool,
     escape: bool,
 ) -> Option<bool> {
+    ask(ctx, title, message, label, None, neutral, escape).map(|a| a == Answer::Confirm)
+}
+
+/// The answer to a question with two ways to go on (`ConfirmAnswer`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Confirm,
+    Alternate,
+    /// "Abbrechen", Esc or the backdrop.
+    Cancel,
+}
+
+/// [`dialog`] with `alternate` as a second way to go on between
+/// "Abbrechen" and the neutral confirm button (`chooseAction`).
+pub fn choose(
+    ctx: &egui::Context,
+    title: &str,
+    label: &str,
+    alternate: &str,
+    escape: bool,
+) -> Option<Answer> {
+    ask(ctx, title, None, label, Some(alternate), true, escape)
+}
+
+fn ask(
+    ctx: &egui::Context,
+    title: &str,
+    message: Option<&str>,
+    label: &str,
+    alternate: Option<&str>,
+    neutral: bool,
+    escape: bool,
+) -> Option<Answer> {
     let theme = Theme::of(ctx);
     let first = crate::widgets::field::mounted(ctx, egui::Id::unique(("gelabber-confirm", title)));
     let mut answer = None;
@@ -166,22 +199,25 @@ pub fn dialog(
             let width = |label: &str, style: text::TextStyle| {
                 text::Block::single(ui, label, style, theme.c.text).width() + 34.0
             };
-            let total =
-                width(common::cancel(), text::UI) + 8.0 + width(label, text::UI.weight(600.0));
-            let (no, yes) = ui
+            let total = width(common::cancel(), text::UI)
+                + alternate.map_or(0.0, |a| 8.0 + width(a, text::UI))
+                + 8.0
+                + width(label, text::UI.weight(600.0));
+            let (no, other, yes) = ui
                 .allocate_ui_with_layout(
                     egui::vec2(total, 36.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let no = ui.add(Button::new(common::cancel()).ghost());
+                        let other = alternate.map(|a| ui.add(Button::new(a)));
                         let confirm = Button::new(label);
                         let confirm = if neutral {
                             confirm.primary()
                         } else {
                             confirm.danger()
                         };
-                        (no, ui.add(confirm))
+                        (no, other, ui.add(confirm))
                     },
                 )
                 .inner;
@@ -193,15 +229,18 @@ pub fn dialog(
                 }
             }
             if yes.clicked() {
-                answer = Some(true);
+                answer = Some(Answer::Confirm);
+            }
+            if other.is_some_and(|o| o.clicked()) {
+                answer = Some(Answer::Alternate);
             }
             if no.clicked() {
-                answer = Some(false);
+                answer = Some(Answer::Cancel);
             }
         }),
     );
     if output.close_requested || escape {
-        answer.get_or_insert(false);
+        answer.get_or_insert(Answer::Cancel);
     }
     answer
 }

@@ -7,6 +7,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { useUserId } from "../auth/scope.ts";
 import { HashIcon, LockIcon, SpeakerIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
+import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
@@ -20,11 +21,14 @@ import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
-import { peekMessageJump } from "../messages/messageJump.ts";
+import { conversationPath } from "../messages/appLinks.ts";
+import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
+import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
 import { membersWhoSee } from "../servers/roles.ts";
+import { channelOrder } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 
@@ -38,6 +42,9 @@ export function ChannelPage() {
   const userId = useUserId();
   const remember = useLastChannel((s) => s.remember);
   const channel = server?.channels.find((c) => c.id === channelId);
+  usePlaceTitle(
+    server && channel ? channelPlace(channel.name, server.name) : null,
+  );
 
   useEffect(() => {
     if (channel && userId) remember(userId, serverId, channel.id);
@@ -55,7 +62,20 @@ export function ChannelPage() {
     );
   if (!server) return <MainSkeleton kind="chat" />;
   if (!channel) {
-    return <Redirect to="/s/$serverId" params={{ serverId }} />;
+    // Opened from a link to one of its messages: a channel this member does
+    // not see, said so instead of moving on.
+    if (peekMessageJump(channelId) !== null) return <NoAccess />;
+    // Deleted, out of sight or never there: the first channel the user can
+    // see takes its place, never an error.
+    const first = channelOrder(server)[0];
+    return first ? (
+      <Redirect
+        to="/s/$serverId/c/$channelId"
+        params={{ serverId, channelId: first.id }}
+      />
+    ) : (
+      <Redirect to="/s/$serverId" params={{ serverId }} />
+    );
   }
 
   const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
@@ -133,12 +153,15 @@ function VoiceChannel({
   pill: ReactNode;
 }) {
   useVoiceChatLink(channel.id);
+  const wanted = useMessageJump(
+    (state) => state.jump?.channelId === channel.id,
+  );
   return (
     <VoiceChatFrame
       channelId={channel.id}
       channelName={channel.name}
       // A message asked for from outside opens the chat at it.
-      wanted={peekMessageJump(channel.id) !== null}
+      wanted={wanted}
       stage={(toggle) => {
         const actions = (
           <>
@@ -225,6 +248,7 @@ function TextChat({
       actions={actions}
       channelId={channel.id}
       channelName={channel.name}
+      path={conversationPath({ serverId: server.id, channelId: channel.id })}
       voice={voice}
       canSend={canWrite}
       canSendFiles={can(server, "send_files")}

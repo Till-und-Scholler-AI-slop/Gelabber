@@ -1,15 +1,18 @@
-# The real app against Postgres, Redis, MinIO and the SFU: the fault matrix in
-# Chromium and Firefox, the core, media and access scenarios in Chromium, the
-# chat workflows (GEL-31), the PWA smoke and the desktop app's tests against
-# the seeded stack (GEL-376). Not a PR gate (GEL-378): it runs
-# after pushes to a version branch that touch the app, on release and hotfix
-# pull requests to main, and by hand; a push starts only the jobs its paths
-# concern (scripts/e2e_jobs.py). A push run opens, updates or closes an issue.
+# Pushes to version branches exercise Chromium core and the native client
+# against a real API. The full browser, media and desktop compatibility
+# suites run nightly on the development line, for releases/hotfixes and by hand.
 name: Extended E2E
+run-name: ${{ (github.event_name == 'push' || inputs.quick == true) && 'Quick E2E' || 'Extended E2E' }} · ${{ github.event_name == 'schedule' && 'development line' || github.ref_name }}
 
 on:
+  schedule:
+    - cron: '23 2 * * *'
   workflow_dispatch:
     inputs:
+      quick:
+        description: Run the push checks only
+        type: boolean
+        default: false
       version_line:
         description: >-
           The version line a run by hand stands for (vX.Y). Empty: a version branch
@@ -41,9 +44,13 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request replaces its run; pushes to a branch queue.
+# A new push to a pull request replaces its run. Pushes to a branch queue:
+# the running one finishes, so rapid merges cannot starve the queue, and
+# GitHub replaces a pending one with the newest. The newest's plan counts
+# from the last green push run (scripts/e2e_jobs.py), so it also checks
+# what the replaced one would have (GEL-583).
 concurrency:
-  group: e2e-extended-${{ github.ref }}
+  group: e2e-extended-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -52,14 +59,22 @@ env:
 jobs:
   plan:
     name: Which jobs run
-    # Of the pull requests to main, only a release or hotfix (Dependabot's go there too).
+    # Of the pull requests to main, only a release or hotfix (Dependabot's go there too,
+    # and are never merged).
     if: >-
       github.event_name != 'pull_request' ||
       startsWith(github.head_ref, 'release/') ||
       startsWith(github.head_ref, 'hotfix/')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    # read: the push runs before this one and the plans they recorded.
+    permissions:
+      actions: read
+      contents: read
     outputs:
+      quick: ${{ github.event_name == 'push' || inputs.quick == true }}
+      sha: ${{ steps.jobs.outputs.sha || github.sha }}
+      branch: ${{ steps.jobs.outputs.branch || github.ref_name }}
       faults: ${{ steps.jobs.outputs.faults }}
       desktop: ${{ steps.jobs.outputs.desktop }}
     steps:
@@ -68,35 +83,53 @@ jobs:
         with:
           persist-credentials: false
 
-      # A push starts the jobs its commits concern; anything else starts both.
+      # A push starts the jobs its changes since the last green push run
+      # concern; anything else starts both.
       - name: Jobs
         id: jobs
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 .github/workflows/scripts/e2e_jobs.py plan "$EVENT" "$BEFORE" | tee -a "$GITHUB_OUTPUT"
+          if [[ "$EVENT" == schedule ]]; then
+            python3 .github/workflows/scripts/e2e_jobs.py nightly | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 .github/workflows/scripts/e2e_jobs.py plan "$EVENT" | tee -a "$GITHUB_OUTPUT"
 
-  faults:
-    name: Fault acceptance (Chromium, Firefox)
+      # The push runs after this one count from it only once it passed.
+      - name: Record the push's plan
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quick-e2e-plan
+          path: quick-e2e-plan.json
+          if-no-files-found: error
+
+  quick:
+    name: Push checks (API, Chromium core, desktop client)
     needs: plan
-    if: needs.plan.outputs.faults == 'true'
+    if: needs.plan.outputs.quick == 'true' && (needs.plan.outputs.faults == 'true' || needs.plan.outputs.desktop == 'true')
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
-    services:
+    # Postgres in memory and without waiting for the disk: a test database
+    # that outlives no run (GEL-583). Service containers take no command, so
+    # initdb writes the settings into postgresql.conf (initdb -c).
+    services: &services
       postgres:
         image: postgres:19.0-alpine3.24
         env:
           POSTGRES_USER: gelabber
           POSTGRES_PASSWORD: gelabber
           POSTGRES_DB: gelabber
+          POSTGRES_INITDB_ARGS: -c fsync=off -c synchronous_commit=off -c full_page_writes=off
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd "pg_isready -U gelabber -d gelabber"
           --health-interval 5s
           --health-timeout 3s
@@ -110,32 +143,134 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
-    env:
+    env: &storage
       DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
       REDIS_URL: redis://127.0.0.1:6379
       MINIO_ENDPOINT: http://127.0.0.1:9000
       MINIO_ROOT_USER: gelabber-ci
       MINIO_ROOT_PASSWORD: gelabber-ci-test-password
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
 
-      - name: Login to GHCR for pinned test MinIO
+      - &login
+        name: Login to GHCR for pinned test MinIO
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Start real pinned MinIO for storage regressions
+      - &minio
+        name: Start real pinned MinIO for storage regressions
         env:
           MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
         run: .github/workflows/scripts/start-minio.sh gelabber-rust-minio -e MINIO_API_CORS_ALLOW_ORIGIN='*'
 
-      - name: Rust toolchain
+      - &rust
+        name: Rust toolchain
         run: .github/workflows/scripts/rust-toolchain.sh rustfmt
+
+      - &node
+        name: Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+
+      # The web job's cache, saved by pushes to main and the version branches;
+      # setup-node's cache saved a copy for every branch run here (GEL-578).
+      - &npm-cache
+        name: Restore the npm cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: node-cache-Linux-x64-npm-${{ hashFiles('web/package-lock.json') }}
+
+      - name: Cache dependencies of the API and desktop client
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            backend -> target
+            desktop -> target
+          shared-key: e2e-quick
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Build the API and install the client
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path backend/Cargo.toml -p gelabber-api
+          npm ci --prefix web
+
+      - name: Prepare the browser stack
+        if: needs.plan.outputs.faults == 'true'
+        run: |
+          set -euo pipefail
+          .github/workflows/scripts/apt-install.sh postgresql-client
+          .github/workflows/scripts/playwright-browsers.sh chromium
+          node web/scripts/e2e/ci-fault-prepare.mjs
+
+      - name: Chromium core scenarios
+        if: needs.plan.outputs.faults == 'true'
+        env:
+          GELABBER_E2E_BROWSER: chromium
+          GELABBER_E2E_PROFILE: core
+          GELABBER_E2E_REPORT: /tmp/gelabber-e2e/chromium-core.json
+        run: node web/scripts/e2e/fault-run.mjs
+
+      - name: Native client and recorded fixtures against the seeded API
+        if: needs.plan.outputs.desktop == 'true'
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+          MINIO_PUBLIC_ENDPOINT: http://127.0.0.1:9000
+          MINIO_BUCKET: gelabber-desktop-live
+          GELABBER_TEST_SERVER: http://127.0.0.1:5180
+          API_ADDR: 127.0.0.1:8080
+          API_OPERATOR_EMAILS: lena@example.test
+          API_DIRECTORY: "true"
+          APP_PUBLIC_URL: http://127.0.0.1:5180
+          OIDC_GOOGLE_CLIENT_ID: parity.apps.googleusercontent.com
+          OIDC_GOOGLE_CLIENT_SECRET: parity
+          GELABBER_DEV_PUBLIC_PAGES: scripts/parity/public-pages.json
+          API_RATE_AUTH_PER_MIN: "0"
+        run: desktop/live-stack.sh "$RUNNER_TEMP/desktop-live-logs" --client-only
+
+      - name: Upload the push checks' reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quick-e2e
+          path: |
+            /tmp/gelabber-e2e/*.json
+            ${{ runner.temp }}/desktop-live-logs/
+          if-no-files-found: warn
+
+      - name: Stop owned test MinIO
+        if: always()
+        run: docker rm -f gelabber-rust-minio || true
+
+  # The full suite's Rust, built once for its jobs (GEL-583): cached, on
+  # every core (MEDIASOUP_BUILD_JOBS caps only mediasoup's Meson, GEL-579) and
+  # without debug info. The schedule saves the caches under main, which every
+  # branch reads; runs by hand save their own, which caches.py prunes.
+  build-backend:
+    name: Build the API and the media server
+    needs: plan
+    if: needs.plan.outputs.quick != 'true' && (needs.plan.outputs.faults == 'true' || needs.plan.outputs.desktop == 'true')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - *checkout
+      - *rust
 
       - name: Native build tools (Ubuntu)
         run: |
@@ -145,7 +280,7 @@ jobs:
           import json, subprocess
           commands = {"gcc": ["gcc", "--version"], "g++": ["g++", "--version"],
                       "python": ["python3", "--version"]}
-          print(json.dumps({"scope": "Ubuntu fault diagnostics; separate from the Debian PR gate",
+          print(json.dumps({"scope": "Ubuntu E2E build diagnostics; separate from the Debian PR gate",
                             "versions": {name: subprocess.check_output(command, text=True).splitlines()[0]
                                          for name, command in commands.items()},
                             "packages": subprocess.check_output(["dpkg-query", "-W", "build-essential",
@@ -158,154 +293,52 @@ jobs:
           import sys
           from pathlib import Path
           root = Path(sys.argv[1]).resolve()
-          values = {"PYTHON": root / "native-python", "CARGO_BUILD_JOBS": "2", "PIP_NO_INDEX": "1",
+          values = {"PYTHON": root / "native-python", "PIP_NO_INDEX": "1",
                     "PIP_FIND_LINKS": root / "wheelhouse", "PIP_CONSTRAINT": root / "constraints.txt",
                     "MESON_VERSION": "1.12.0", "NINJA_VERSION": "1.13.2"}
           with open(sys.argv[2], "a") as output:
               output.writelines(f"{name}={value}\n" for name, value in values.items())
           PY
 
-      - name: Build owned API and SFU for isolated fault acceptance
-        run: cargo build --locked --manifest-path backend/Cargo.toml -p gelabber-api -p gelabber-media
-
-      - name: Node for owned core fault acceptance
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Cache the backend's dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          node-version: 26.13.1
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          workspaces: backend -> target
+          shared-key: e2e-backend
+          save-if: ${{ github.event_name != 'pull_request' }}
 
-      # PulseAudio: Firefox runs an AudioContext only with an audio output (GEL-417).
-      - name: Install real browsers, SQL fixture client and sound server
-        run: |
-          set -euo pipefail
-          .github/workflows/scripts/apt-install.sh postgresql-client pulseaudio pulseaudio-utils
-          npm ci --prefix web
-          .github/workflows/scripts/playwright-browsers.sh chromium firefox
+      # Argon2 at its minimum cost in this debug build (GEL-579): no E2E check
+      # reads the cost, the API's own tests check both parameter sets, and
+      # sign-ins stop waiting on 19 MiB hashes.
+      - name: Build the API and the media server
+        run: >-
+          cargo build --locked --manifest-path backend/Cargo.toml -p gelabber-api -p gelabber-media
+          --features gelabber-api/test-fast-password-hashing
 
-      - name: Prepare dedicated fault database, bucket and immutable API/SFU copies
-        env:
-          GELABBER_E2E_PREPARE_MEDIA: "true"
-        run: node web/scripts/e2e/ci-fault-prepare.mjs
-
-      # The faults in both browsers, the scenarios without faults in Chromium.
-      - name: Real app scenarios and faults in both browsers
-        run: .github/workflows/scripts/e2e-faults.sh
-
-      - name: Upload redacted owned fault results
-        if: always()
+      - name: Upload the API and the media server
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: app-acceptance-core-faults
-          path: /tmp/gelabber-e2e/*.json
-          if-no-files-found: warn
+          name: backend-binaries
+          path: |
+            backend/target/debug/gelabber-api
+            backend/target/debug/gelabber-media
+          if-no-files-found: error
+          retention-days: 3
 
-      # web/scripts/e2e/server-checks.mjs lists the checks; they run even when a
-      # fault run failed.
-      - name: Browser checks against the API, gateway and SFU
-        if: ${{ !cancelled() }}
-        env:
-          API_ADDR: 127.0.0.1:8080
-          MINIO_PUBLIC_ENDPOINT: http://127.0.0.1:9000
-          MINIO_BUCKET: gelabber-server-checks
-          GELABBER_SMOKE_URL: http://127.0.0.1:5174
-          GELABBER_SERVER_CHECKS_REPORT: /tmp/gelabber-server-checks
-        run: .github/workflows/scripts/e2e-server-checks.sh
-
-      - name: Upload the browser checks' screenshots and reports
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: server-checks
-          path: /tmp/gelabber-server-checks/
-          if-no-files-found: warn
-
-      # The service worker, manifest and install flow against the production
-      # nginx with the built client, as docs/v0.6-pwa.md describes.
-      - name: PWA smoke against the production nginx (Chromium)
-        if: ${{ !cancelled() }}
-        run: .github/workflows/scripts/e2e-pwa-smoke.sh
-
-      - name: Dump test MinIO logs
-        if: failure()
-        run: docker logs gelabber-rust-minio
-
-      - name: Stop owned test MinIO
-        if: always()
-        run: |
-          for name in gelabber-rust-minio gelabber-pwa-test; do
-            if docker container inspect "$name" >/dev/null 2>&1; then
-              docker rm -f "$name"
-            fi
-          done
-
-  # The desktop app's tests against the same kind of stack, seeded like the
-  # parity scenes (desktop/live-tests.sh, GEL-376). Beside the faults, so it adds no wall time.
-  # Against a server of this tree and of the previous minor version: the app
-  # supports both (AGENTS.md, "Judgment"; GEL-436).
-  desktop-live:
-    name: Desktop app against the stack (${{ matrix.server }})
+  # The desktop app's live test binaries for both desktop-live legs, in one
+  # cargo call (desktop/live-tests.sh --build): separate calls resolved the
+  # media crates' features apart and built tract and deep_filter twice.
+  build-desktop-tests:
+    name: Build the desktop live tests
     needs: plan
-    if: needs.plan.outputs.desktop == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        server: [this tree, previous minor]
+    if: needs.plan.outputs.quick != 'true' && needs.plan.outputs.desktop == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: read
-    services:
-      postgres:
-        image: postgres:19.0-alpine3.24
-        env:
-          POSTGRES_USER: gelabber
-          POSTGRES_PASSWORD: gelabber
-          POSTGRES_DB: gelabber
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U gelabber -d gelabber"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-      redis:
-        image: redis:8.10.3-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
+    timeout-minutes: 45
     env:
-      DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
-      REDIS_URL: redis://127.0.0.1:6379
-      MINIO_ENDPOINT: http://127.0.0.1:9000
-      MINIO_PUBLIC_ENDPOINT: http://127.0.0.1:9000
-      MINIO_ROOT_USER: gelabber-ci
-      MINIO_ROOT_PASSWORD: gelabber-ci-test-password
-      MINIO_BUCKET: gelabber-desktop-live
+      CARGO_PROFILE_DEV_DEBUG: '0'
       GELABBER_LIBWEBRTC_DIR: /mnt/libwebrtc-package
-      GELABBER_TEST_SERVER: http://127.0.0.1:5180
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Login to GHCR for pinned test MinIO
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Start pinned MinIO
-        env:
-          MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
-        run: .github/workflows/scripts/start-minio.sh gelabber-desktop-minio
+      - *checkout
 
       # The package desktop-native.yml builds and stores: its cache, else the
       # libwebrtc-packages release, only with the SHA-256 the repository lists.
@@ -315,7 +348,7 @@ jobs:
           echo "key=libwebrtc-linux-x64-${{ hashFiles('desktop/native/libwebrtc.env', 'desktop/native/scripts/build-libwebrtc-linux.sh', 'desktop/native/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare package directory
-        run: sudo mkdir -p /mnt/libwebrtc-package /mnt/desktop-target && sudo chown -R "$USER" /mnt/libwebrtc-package /mnt/desktop-target
+        run: sudo mkdir -p /mnt/libwebrtc-package && sudo chown -R "$USER" /mnt/libwebrtc-package
 
       - name: Restore libwebrtc package
         id: cache
@@ -331,30 +364,273 @@ jobs:
           KEY: ${{ steps.key.outputs.key }}
         run: desktop/native/scripts/libwebrtc-fetch.sh "$KEY" /mnt/libwebrtc-package
 
-      # rustfmt: mediasoup-sys formats the code it generates.
       - name: Rust toolchain
-        run: .github/workflows/scripts/rust-toolchain.sh rustfmt
+        run: .github/workflows/scripts/rust-toolchain.sh
 
+      # The media core builds with CMake and Ninja.
       - name: Native build tools
+        run: .github/workflows/scripts/apt-install.sh build-essential ninja-build
+
+      - name: Cache the desktop tests' dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop -> target
+          shared-key: e2e-desktop
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Build the desktop live tests
+        run: desktop/live-tests.sh --build "$RUNNER_TEMP/desktop-live-tests"
+
+      - name: Upload the desktop live tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-live-tests
+          path: ${{ runner.temp }}/desktop-live-tests/
+          if-no-files-found: error
+          retention-days: 3
+
+  # The faults in both browsers and the scenarios without faults in Chromium
+  # (scripts/e2e-faults.sh), one shard per job: about four minutes each
+  # instead of 18 in a row (GEL-584). Each installs only its browser.
+  # test_e2e_faults_steps.py checks that the shards run every case once.
+  faults:
+    name: Faults (${{ matrix.browser }} / ${{ matrix.profiles }})
+    needs: [plan, build-backend]
+    if: needs.plan.outputs.quick != 'true' && needs.plan.outputs.faults == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chromium
+            profiles: core-faults
+          - browser: chromium
+            profiles: media
+          - browser: chromium
+            profiles: core access media-faults
+          - browser: firefox
+            profiles: core-faults
+          - browser: firefox
+            profiles: media-faults
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    services: *services
+    env: *storage
+    steps:
+      - *checkout
+      - *login
+      - *minio
+      - &backend-binaries
+        name: The API and the media server of build-backend
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-binaries
+          path: backend/target/debug
+
+      # An artifact keeps no file modes.
+      - &executable
+        name: Make the servers executable
+        run: chmod +x backend/target/debug/gelabber-api backend/target/debug/gelabber-media
+
+      - *node
+      - *npm-cache
+
+      # PulseAudio: Firefox runs an AudioContext only with an audio output (GEL-417).
+      - name: Install the shard's browser, SQL fixture client and sound server
+        env:
+          BROWSER: ${{ matrix.browser }}
         run: |
           set -euo pipefail
-          .github/workflows/scripts/apt-install.sh build-essential python3-venv ninja-build
-          native_build_dir="${RUNNER_TEMP}/gelabber-native-build"
-          python3 backend/build/mediasoup-build-tools.py --destination "$native_build_dir"
-          python3 - "$native_build_dir" "$GITHUB_ENV" <<'PY'
-          import sys
-          from pathlib import Path
-          root = Path(sys.argv[1]).resolve()
-          values = {"PYTHON": root / "native-python", "PIP_NO_INDEX": "1",
-                    "PIP_FIND_LINKS": root / "wheelhouse", "PIP_CONSTRAINT": root / "constraints.txt",
-                    "MESON_VERSION": "1.12.0", "NINJA_VERSION": "1.13.2"}
-          with open(sys.argv[2], "a") as output:
-              output.writelines(f"{name}={value}\n" for name, value in values.items())
-          PY
+          .github/workflows/scripts/apt-install.sh postgresql-client pulseaudio pulseaudio-utils
+          npm ci --prefix web
+          .github/workflows/scripts/playwright-browsers.sh "$BROWSER"
 
-      - name: Build the API and the media server
+      - name: Prepare dedicated fault database, bucket and immutable API/SFU copies
+        env:
+          GELABBER_E2E_PREPARE_MEDIA: "true"
+        run: node web/scripts/e2e/ci-fault-prepare.mjs
+
+      # PROFILES unquoted: one argument each.
+      - name: The shard's app scenarios and faults
+        env:
+          BROWSER: ${{ matrix.browser }}
+          PROFILES: ${{ matrix.profiles }}
+        run: .github/workflows/scripts/e2e-faults.sh "$BROWSER" $PROFILES
+
+      - name: Upload redacted owned fault results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-acceptance-${{ matrix.browser }}-${{ strategy.job-index }}
+          path: /tmp/gelabber-e2e/*.json
+          if-no-files-found: warn
+
+      - &minio-logs
+        name: Dump test MinIO logs
+        if: failure()
+        run: docker logs gelabber-rust-minio
+
+      - &stop-minio
+        name: Stop owned test MinIO
+        if: always()
+        run: docker rm -f gelabber-rust-minio || true
+
+  # The browser checks against the API, gateway and SFU
+  # (web/scripts/e2e/server-checks.mjs lists them), in two jobs of about two
+  # minutes (GEL-584); only the second needs Firefox.
+  server-checks:
+    name: Server checks (${{ matrix.browsers }})
+    needs: [plan, build-backend]
+    if: needs.plan.outputs.quick != 'true' && needs.plan.outputs.faults == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browsers: chromium
+            checks: e2e/chat-workflows.mjs e2e/search-context.mjs e2e/webapp-accessibility.mjs smoke-source-audio.mjs
+          - browsers: chromium firefox
+            checks: smoke-reactions.mjs smoke-call-sounds.mjs smoke-audio-processing.mjs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    services: *services
+    env: *storage
+    steps:
+      - *checkout
+      - *login
+      - *minio
+      - *backend-binaries
+      - *executable
+      - *node
+      - *npm-cache
+
+      # e2e-server-checks.sh starts PulseAudio for Firefox (GEL-417).
+      # BROWSERS unquoted: one argument each.
+      - name: Install the job's browsers and sound server
+        env:
+          BROWSERS: ${{ matrix.browsers }}
+        run: |
+          set -euo pipefail
+          .github/workflows/scripts/apt-install.sh pulseaudio pulseaudio-utils
+          npm ci --prefix web
+          .github/workflows/scripts/playwright-browsers.sh $BROWSERS
+
+      - name: Browser checks against the API, gateway and SFU
+        env:
+          API_ADDR: 127.0.0.1:8080
+          MINIO_PUBLIC_ENDPOINT: http://127.0.0.1:9000
+          MINIO_BUCKET: gelabber-server-checks
+          GELABBER_SMOKE_URL: http://127.0.0.1:5174
+          GELABBER_SERVER_CHECKS_REPORT: /tmp/gelabber-server-checks
+          CHECKS: ${{ matrix.checks }}
+        run: .github/workflows/scripts/e2e-server-checks.sh $CHECKS
+
+      - name: Upload the browser checks' screenshots and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-checks-${{ strategy.job-index }}
+          path: /tmp/gelabber-server-checks/
+          if-no-files-found: warn
+
+      - *minio-logs
+      - *stop-minio
+
+  # The service worker, manifest and install flow against the production
+  # nginx with the built client, as docs/v0.6-pwa.md describes. It needs no
+  # server, so it starts with the plan (GEL-584).
+  pwa-smoke:
+    name: PWA smoke against the production nginx (Chromium)
+    needs: plan
+    if: needs.plan.outputs.quick != 'true' && needs.plan.outputs.faults == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - *npm-cache
+
+      - name: Install Chromium
+        run: |
+          set -euo pipefail
+          npm ci --prefix web
+          .github/workflows/scripts/playwright-browsers.sh chromium
+
+      - name: PWA smoke
+        run: .github/workflows/scripts/e2e-pwa-smoke.sh
+
+      - name: Stop the nginx
+        if: always()
+        run: docker rm -f gelabber-pwa-test || true
+
+  # The desktop app's tests against the same kind of stack, seeded like the
+  # parity scenes (desktop/live-tests.sh, GEL-376). Beside the faults, so it adds no wall time.
+  # Against a server of this tree and of the previous minor version: the app
+  # supports both (AGENTS.md, "Judgment"; GEL-436). Both run the binaries of
+  # build-desktop-tests and compile nothing (GEL-583).
+  desktop-live:
+    name: Desktop app against the stack (${{ matrix.server }})
+    needs: [plan, build-backend, build-desktop-tests]
+    if: needs.plan.outputs.quick != 'true' && needs.plan.outputs.desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [this tree, previous minor]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    services: *services
+    env:
+      DATABASE_URL: postgres://gelabber:gelabber@127.0.0.1:5432/gelabber
+      REDIS_URL: redis://127.0.0.1:6379
+      MINIO_ENDPOINT: http://127.0.0.1:9000
+      MINIO_PUBLIC_ENDPOINT: http://127.0.0.1:9000
+      MINIO_ROOT_USER: gelabber-ci
+      MINIO_ROOT_PASSWORD: gelabber-ci-test-password
+      MINIO_BUCKET: gelabber-desktop-live
+      GELABBER_TEST_SERVER: http://127.0.0.1:5180
+      GELABBER_LIVE_TEST_BINARIES: ${{ github.workspace }}/desktop/target/live-tests
+    steps:
+      - *checkout
+
+      - name: Login to GHCR for pinned test MinIO
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start pinned MinIO
+        env:
+          MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
+        run: .github/workflows/scripts/start-minio.sh gelabber-desktop-minio
+
+      - name: The desktop live tests of build-desktop-tests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-live-tests
+          path: ${{ env.GELABBER_LIVE_TEST_BINARIES }}
+
+      - name: Make the desktop live tests executable
+        run: chmod +x "$GELABBER_LIVE_TEST_BINARIES"/*
+
+      # The previous minor's leg runs that release's images instead.
+      - name: The API and the media server of build-backend
         if: matrix.server == 'this tree'
-        run: cargo build --locked --manifest-path backend/Cargo.toml -p gelabber-api -p gelabber-media
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-binaries
+          path: backend/target/debug
+
+      - name: Make the servers executable
+        if: matrix.server == 'this tree'
+        run: chmod +x backend/target/debug/gelabber-api backend/target/debug/gelabber-media
 
       # The newest release of the previous minor (the rule of the upgrade
       # test): its published API and media images, its web client and seed.
@@ -363,7 +639,7 @@ jobs:
         if: matrix.server == 'previous minor'
         env:
           BASE_REF: ${{ github.base_ref || inputs.version_line }}
-          REF_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ needs.plan.outputs.branch }}
         run: |
           set -euo pipefail
           release=$(.github/workflows/scripts/previous_release.sh --fetch)
@@ -376,38 +652,21 @@ jobs:
           git archive "$tag" web | tar -x -C "$RUNNER_TEMP/previous"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - name: Build the desktop tests
-        env:
-          CARGO_TARGET_DIR: /mnt/desktop-target
-        run: |
-          set -euo pipefail
-          cargo test --locked --manifest-path desktop/Cargo.toml -p gelabber-client --test live --no-run
-          cargo test --locked --manifest-path desktop/Cargo.toml -p gelabber-ui --features media --lib --no-run
-          cargo test --locked --manifest-path desktop/Cargo.toml -p gelabber-call --features media --test live --no-run
+      - *node
+      - *npm-cache
 
-      - name: Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.13.1
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      # Its Vite, seed and call.mjs, with the Chromium of its Playwright.
-      - name: The previous minor's web client
-        if: matrix.server == 'previous minor'
-        working-directory: ${{ runner.temp }}/previous/web
-        run: |
-          set -euo pipefail
-          npm ci
-          npx playwright install chromium
-
+      # Vite, the seed and call.mjs of the web client the leg's server goes
+      # with, and the Chromium of its Playwright with that Chromium's packages.
+      # live-stack.sh takes the previous minor's from its web/, so that leg
+      # installs nothing of this tree's.
       - name: Vite and Chromium for the call's people
+        env:
+          WEB: ${{ matrix.server == 'previous minor' && format('{0}/previous/web', runner.temp) || format('{0}/web', github.workspace) }}
         run: |
           set -euo pipefail
-          npm ci --prefix web
-          .github/workflows/scripts/playwright-browsers.sh chromium
-          cd web
-          echo "GELABBER_PARITY_BROWSER=$(node -e 'console.log(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
+          npm ci --prefix "$WEB"
+          .github/workflows/scripts/playwright-browsers.sh --web "$WEB" chromium
+          echo "GELABBER_PARITY_BROWSER=$(cd "$WEB" && node -e 'console.log(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
 
       # The parity stack (desktop/README.md "Native app"): API, media server and
       # Vite on 5180, seeded by web/scripts/parity/seed.mjs.
@@ -416,7 +675,6 @@ jobs:
       - name: Desktop tests against the seeded stack
         timeout-minutes: 20
         env:
-          CARGO_TARGET_DIR: /mnt/desktop-target
           API_ADDR: 127.0.0.1:8080
           API_OPERATOR_EMAILS: lena@example.test
           API_DIRECTORY: "true"
@@ -449,54 +707,69 @@ jobs:
         run: docker rm -f gelabber-desktop-minio || true
 
   # The run's outcome from its jobs (scripts/e2e_jobs.py): a timed-out job
-  # fails it, a skipped one leaves it open. Read-only, so every run shows it.
+  # fails it, a skipped one leaves it open. Pull requests and runs by hand
+  # only show it, read-only; a pull request that plans nothing starts no
+  # runner (GEL-578). Pushes and the nightly run report it in `report`
+  # instead, so every run has one closing job (GEL-584).
   outcome:
     name: The run's outcome
-    needs: [plan, faults, desktop-live]
-    if: ${{ !cancelled() }}
+    needs: &tests [plan, quick, build-backend, build-desktop-tests, faults, server-checks, pwa-smoke, desktop-live]
+    if: >-
+      !cancelled() && needs.plan.result != 'skipped' &&
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    outputs:
-      result: ${{ steps.result.outputs.result }}
     steps:
-      - name: Checkout
+      - &trusted-checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Result
+      - &result
+        name: Result
         id: result
         env:
           PLAN: ${{ needs.plan.result }}
+          QUICK: ${{ needs.plan.outputs.quick }}
+          SMOKE: ${{ needs.quick.result }}
+          BOTH: ${{ needs.plan.outputs.faults == 'true' && needs.plan.outputs.desktop == 'true' }}
+          BACKEND_BUILD: ${{ needs.build-backend.result }}
+          DESKTOP_BUILD: ${{ needs.build-desktop-tests.result }}
           FAULTS: ${{ needs.faults.result }}
+          SERVER_CHECKS: ${{ needs.server-checks.result }}
+          PWA_SMOKE: ${{ needs.pwa-smoke.result }}
           DESKTOP: ${{ needs.desktop-live.result }}
         run: |
           set -euo pipefail
-          echo "result=$(python3 .github/workflows/scripts/e2e_jobs.py result "$PLAN" "$FAULTS" "$DESKTOP")" \
+          echo "result=$(python3 .github/workflows/scripts/e2e_jobs.py outcome)" \
             | tee -a "$GITHUB_OUTPUT"
 
-  # Who looks at a red push run: an open issue per branch, which the Linear
-  # sync brings to the team; the next green push run closes it. Pull requests
-  # show their result themselves, runs by hand serve debug branches.
+  # The outcome as `outcome` takes it, and the issue for it: one per branch
+  # and suite. Only a green run covering both areas of the same suite closes
+  # it. Manual and PR runs never touch issues.
   report:
-    name: Issue for the push run's result
-    needs: outcome
-    if: ${{ !cancelled() && needs.outcome.result == 'success' && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' }}
+    name: The run's outcome and its issue
+    needs: *tests
+    if: >-
+      !cancelled() && needs.plan.result != 'skipped' &&
+      github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
       issues: write
     steps:
-      # Pushes only: the script is the version branch's own, no pull request's.
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # The trusted workflow ref handles reporting, including on schedules.
+      - *trusted-checkout
+      - *result
 
       - name: Open, update or close the issue
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ needs.outcome.outputs.result }}
+          RESULT: ${{ steps.result.outputs.result }}
+          SUITE: ${{ github.event_name == 'push' && 'quick' || 'full' }}
+          TEST_BRANCH: ${{ needs.plan.outputs.branch }}
+          TEST_SHA: ${{ needs.plan.outputs.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 .github/workflows/scripts/e2e_jobs.py report "$RESULT"

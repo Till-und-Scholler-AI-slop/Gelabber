@@ -2,6 +2,7 @@
 // operators' area "Betrieb" (v0.10, #517).
 
 import type { EntryContext, FeedbackKind } from "../feedback/types.ts";
+import type { NoticeKind } from "../notice/notice.ts";
 
 export type RegistrationMode = "open" | "invitation";
 
@@ -267,4 +268,16 @@ export type FeedbackQuery = {
   status?: FeedbackListStatus;
   kind?: FeedbackKind;
   offset?: number;
+};
+
+// ---------------------------------------------------------------------------
+// Hinweis (GEL-308)
+
+/** `PUT /api/operator/notice`. Times are RFC 3339 in UTC; `null`: none. */
+export type NoticeInput = {
+  kind: NoticeKind;
+  text_de: string;
+  text_en: string;
+  starts_at: string | null;
+  ends_at: string | null;
 };

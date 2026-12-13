@@ -49,21 +49,37 @@ pub fn set_close_to_tray(enabled: bool) -> Result<(), String> {
 }
 
 /// The Tauri app's choice, first match wins: `--server <url>` (or
-/// `--server=<url>`), `GELABBER_SERVER`, then `desktop.json`.
-pub fn configured_server(
-    args: impl IntoIterator<Item = String>,
-    env: Option<String>,
-) -> Option<String> {
-    let mut args = args.into_iter();
+/// `--server=<url>`), `GELABBER_SERVER`, then `desktop.json`. A start by a
+/// link reads no `--server`: the link is someone else's text, which the
+/// system puts on the command line.
+pub fn configured_server(args: &[String], env: Option<String>) -> Option<String> {
+    let args = if link_argument(args).is_some() {
+        &[]
+    } else {
+        args
+    };
+    let mut args = args.iter();
     while let Some(arg) = args.next() {
         if arg == "--server" {
-            return args.next();
+            return args.next().cloned();
         }
         if let Some(value) = arg.strip_prefix("--server=") {
             return Some(value.to_owned());
         }
     }
     env.filter(|v| !v.is_empty()).or_else(server)
+}
+
+/// The `gelabber://` link the system started the app with (GEL-312):
+/// gelabber.desktop's `%U`, the installer's `"%1"`.
+pub fn link_argument(args: &[String]) -> Option<&str> {
+    let scheme = format!("{}:", crate::links::SCHEME);
+    args.iter()
+        .find(|a| {
+            a.get(..scheme.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(&scheme))
+        })
+        .map(String::as_str)
 }
 
 #[cfg(test)]
@@ -97,20 +113,58 @@ mod tests {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let env = Some("https://env.example".to_owned());
         assert_eq!(
-            configured_server(args(&["--server", "https://arg.example"]), env.clone()).as_deref(),
+            configured_server(&args(&["--server", "https://arg.example"]), env.clone()).as_deref(),
             Some("https://arg.example")
         );
         assert_eq!(
-            configured_server(args(&["--server=https://eq.example"]), env.clone()).as_deref(),
+            configured_server(&args(&["--server=https://eq.example"]), env.clone()).as_deref(),
             Some("https://eq.example")
         );
         assert_eq!(
-            configured_server(args(&[]), env).as_deref(),
+            configured_server(&args(&[]), env).as_deref(),
             Some("https://env.example")
         );
         assert_eq!(
-            configured_server(args(&[]), Some(String::new())).as_deref(),
+            configured_server(&args(&[]), Some(String::new())).as_deref(),
             Some("https://file.example")
         );
+    }
+
+    /// The system hands the link over as an argument; it never chooses
+    /// the server, nor do the other arguments of such a start.
+    #[test]
+    fn a_link_is_an_argument_of_its_own() {
+        let _config = TempConfig::new("link-argument");
+        set_server("https://file.example").unwrap();
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let link = "gelabber://chat.example.org/invite/Ab3x";
+        assert_eq!(link_argument(&args(&[link])), Some(link));
+        assert_eq!(
+            link_argument(&args(&[
+                "--server",
+                "https://a.example",
+                "GELABBER://x/invite/y"
+            ])),
+            Some("GELABBER://x/invite/y")
+        );
+        assert_eq!(
+            link_argument(&args(&["--server", "https://a.example"])),
+            None
+        );
+        assert_eq!(link_argument(&args(&["gelabbe"])), None);
+        assert_eq!(
+            configured_server(&args(&[link]), None).as_deref(),
+            Some("https://file.example")
+        );
+        for injected in [
+            [link, "--server", "https://evil.example"],
+            ["--server", "https://evil.example", link],
+        ] {
+            assert_eq!(
+                configured_server(&args(&injected), None).as_deref(),
+                Some("https://file.example"),
+                "{injected:?}"
+            );
+        }
     }
 }

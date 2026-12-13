@@ -291,6 +291,8 @@ crate::strings! {
     about_app_copy = "Version kopieren" | "Copy version";
     about_app_copy_failed = "Kopieren nicht möglich." | "Could not copy.";
     about_app_release_notes = "Versionshinweise" | "Release notes";
+    // What changed for members in the latest versions (GEL-286).
+    about_whats_new_title = "Was ist neu" | "What’s new";
     about_instance_title = "Instanz" | "Instance";
     about_instance_address = "Adresse" | "Address";
     about_legal_none = "Diese Instanz hat kein Impressum, keine Datenschutzerklärung und keine Nutzungsbedingungen veröffentlicht."
@@ -349,6 +351,14 @@ pub fn upload_quota_unlimited(used: &str) -> String {
     match get() {
         Locale::De => format!("Heute hochgeladen: {used}. Kein Tageslimit."),
         Locale::En => format!("Uploaded today: {used}. No daily limit."),
+    }
+}
+
+/// Über → "Was ist neu": the title of one version's entry (GEL-286).
+pub fn about_whats_new_version(version: &str) -> String {
+    match get() {
+        Locale::De => format!("Version {version}"),
+        Locale::En => format!("Version {version}"),
     }
 }
 

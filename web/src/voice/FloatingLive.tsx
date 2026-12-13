@@ -386,8 +386,9 @@ function useMoveReport(corner: FloatCorner, size: FloatSize): string {
 
 /**
  * In a bottom corner the view takes the end of the page's width: "Zu den
- * neuesten Nachrichten" centres in what is left beside it (chat.css
- * `.lr-jump-latest`, `--lr-live-float-shift`).
+ * neuesten Nachrichten" and "Zurück zur vorherigen Stelle" centre in what
+ * is left beside it (chat.css
+ * `.lr-jump-pills`, `--lr-live-float-shift`).
  */
 function useJumpShift(view: { current: HTMLElement | null }, corner: string) {
   useLayoutEffect(() => {

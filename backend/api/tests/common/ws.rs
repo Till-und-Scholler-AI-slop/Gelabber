@@ -177,6 +177,30 @@ async fn skipping(
     }
 }
 
+/// The subscribed socket `ws` gets server `s`'s events in order, so what
+/// came before a marker event published now is all that a request which
+/// already returned sent there. Returns the deltas of the events on the
+/// server topic itself (not a channel's) before the marker.
+#[allow(dead_code)]
+pub async fn server_deltas(
+    state: &gelabber_api::AppState,
+    ws: &mut Ws,
+    s: uuid::Uuid,
+) -> Vec<Value> {
+    let marker = uuid::Uuid::new_v4();
+    gelabber_api::publish_server(state, s, gelabber_api::EventKind::C, Some(marker), None)
+        .await
+        .expect("marker published");
+    let marker = marker.to_string();
+    let s = s.to_string();
+    let (_, before) = until_skipping(ws, |f| f["op"] == "e" && f["i"] == marker.as_str()).await;
+    before
+        .into_iter()
+        .filter(|f| f["op"] == "e" && f["s"] == s.as_str() && f.get("c").is_none())
+        .map(|f| f["d"].clone())
+        .collect()
+}
+
 /// The first frame `want` accepts within `wait`, or `None`. For a check
 /// that something does not arrive, `wait` should follow an event that
 /// proves the work is done, so the check cannot be early.

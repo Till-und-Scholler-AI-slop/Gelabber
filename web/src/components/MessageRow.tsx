@@ -73,7 +73,13 @@ import {
   toWire,
 } from "../messages/mentions.ts";
 import { plainText } from "../messages/markdown.ts";
-import { AttemptActionsContext, JumpTo } from "./messagePaneContext.ts";
+import {
+  AttemptActionsContext,
+  ConversationPath,
+  JumpTo,
+} from "./messagePaneContext.ts";
+import { copyLink } from "./copyLink.ts";
+import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -329,6 +335,7 @@ function MessageRowContent({
     null,
   );
 
+  const conversation = useContext(ConversationPath);
   const copy = async () => {
     if (await copyText(fromWire(message.content, members)))
       notify(translate(chat, "row.copied"));
@@ -345,6 +352,9 @@ function MessageRowContent({
             : undefined,
           edit: showEdit ? startEdit : undefined,
           copy: message.content ? () => void copy() : undefined,
+          copyLink: conversation
+            ? () => void copyLink(conversation, message.id)
+            : undefined,
           remove: showDelete ? onDelete : undefined,
         };
   const hasMenu =
@@ -354,6 +364,7 @@ function MessageRowContent({
       canReply ||
       showEdit ||
       showDelete ||
+      conversation !== null ||
       Boolean(message.content));
   const myReactions = message.reactions
     .filter((entry) => entry.user_ids.includes(reaction.userId))
@@ -515,7 +526,7 @@ function MessageRowContent({
   const rowClass = [
     "lr-message-row group flex items-start gap-3",
     continued ? "lr-message-continued" : "",
-    sendState === "sending" ? "is-sending" : "",
+    sendState === "sending" || sendState === "queued" ? "is-sending" : "",
     sendState === "failed" || sendState === "uncertain" ? "is-failed" : "",
     mentioned ? "is-mentioned" : "",
   ].join(" ");
@@ -568,6 +579,7 @@ function MessageRowContent({
             previews={message.previews}
             canRemove={canDelete && !pending}
           />
+          {pending ? null : <InviteCards content={message.content} />}
           <ReactionBar
             message={message}
             canSend={canSend}
@@ -714,6 +726,9 @@ function MessageRowContent({
             canRemove={canDelete && !pending}
           />
         ) : null}
+        {!editing && !pending ? (
+          <InviteCards content={message.content} />
+        ) : null}
         {!editing && (
           <ReactionBar
             message={message}
@@ -745,6 +760,8 @@ function SendStatus({ state }: { state: SendAttempt["status"] }) {
         {t("row.sending")}
       </span>
     );
+  if (state === "queued")
+    return <span className="lr-message-status">{t("row.queued")}</span>;
   return (
     <span className="lr-message-status is-failed">
       <WarningIcon size={13} />
@@ -753,10 +770,23 @@ function SendStatus({ state }: { state: SendAttempt["status"] }) {
   );
 }
 
-/** Why a message was not sent, and what to do about it, on its row. */
+/** Why a message was not sent, and what to do about it, on its row. A
+ *  queued one goes by itself: it can only be cancelled. */
 function SendFailure({ attempt }: { attempt: SendAttempt }) {
   const t = useT(chat);
   const actions = useContext(AttemptActionsContext);
+  if (attempt.status === "queued")
+    return (
+      <div className="lr-message-failure-actions">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => discardAttempt(attempt.id)}
+        >
+          {t("row.cancel")}
+        </Button>
+      </div>
+    );
   return (
     <div className="lr-message-failure">
       <p>

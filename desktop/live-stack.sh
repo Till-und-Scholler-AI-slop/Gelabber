@@ -6,6 +6,7 @@
 #   live-stack.sh <logs>                 API and media server built from this
 #                                        tree (backend/target/debug), and its
 #                                        web client; the fixtures are checked
+#   live-stack.sh <logs> --client-only  this tree, without media or UI tests
 #   live-stack.sh <logs> <tag> <web>     the published images of release <tag>
 #                                        and that release's web/ in <web>
 #
@@ -13,8 +14,13 @@
 # settings come from the environment (API_ADDR, MEDIA_ADDR, ...);
 # GELABBER_TEST_SERVER is Vite's origin. Logs land in <logs>.
 set -euo pipefail
-logs=${1:?usage: live-stack.sh <logs> [<tag> <web>]}
+logs=${1:?usage: live-stack.sh <logs> [--client-only | <tag> <web>]}
 tag=${2:-}
+client_only=
+if [ "$tag" = --client-only ]; then
+  tag=
+  client_only=--client-only
+fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
 web=${3:-$root/web}
 : "${GELABBER_TEST_SERVER:?the web origin of the stack, e.g. http://127.0.0.1:5180}"
@@ -66,8 +72,10 @@ if [ -n "$tag" ]; then
 else
   "$root/backend/target/debug/gelabber-api" >"$logs/api.log" 2>&1 &
   pids+=($!)
-  "$root/backend/target/debug/gelabber-media" >"$logs/media.log" 2>&1 &
-  pids+=($!)
+  if [ -z "$client_only" ]; then
+    "$root/backend/target/debug/gelabber-media" >"$logs/media.log" 2>&1 &
+    pids+=($!)
+  fi
 fi
 (cd "$web" && exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$port" --strictPort) \
   >"$logs/vite.log" 2>&1 &
@@ -94,7 +102,7 @@ status=0
 if [ -z "$tag" ]; then
   node "$root/desktop/client/tests/record-fixtures.mjs" "$GELABBER_TEST_SERVER" --check || status=1
 fi
-"$root/desktop/live-tests.sh" || status=1
+"$root/desktop/live-tests.sh" ${client_only:+"$client_only"} || status=1
 if [ "$status" -ne 0 ]; then
   show_logs 100
 fi

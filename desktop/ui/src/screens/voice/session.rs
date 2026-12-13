@@ -53,19 +53,76 @@ fn may_join(s: &State, server: Uuid) -> bool {
 /// voice/joinChannel.ts): what "Beitreten" and the free seats on the
 /// channel's page do, and its row in the channel list. Without the
 /// permission it does nothing and returns `false`.
-pub fn join(app: &AppCtx, server: Uuid, channel: Uuid) -> bool {
+pub fn join(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) -> bool {
     if !can_join(app, server) {
         return false;
     }
-    app.call.join(server, channel);
+    ask(ctx, app, Join::new(server, channel));
     true
 }
 
 /// [`join`], and the channel's page opens with it, as "Beitreten" on the
 /// page leaves the user there.
-pub fn join_and_open(app: &mut AppCtx, server: Uuid, channel: Uuid) {
-    if join(app, server, channel) {
+pub fn join_and_open(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) {
+    if join(ctx, app, server, channel) {
         app.nav.navigate(&format!("/s/{server}/c/{channel}"));
+    }
+}
+
+/// A join the person asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Join {
+    pub server: Uuid,
+    pub channel: Uuid,
+    /// "Zuschauen" from outside a call: joined muted (GEL-114), these
+    /// people's Lives watched from the start.
+    pub watch: Option<Vec<Uuid>>,
+}
+
+impl Join {
+    pub fn new(server: Uuid, channel: Uuid) -> Self {
+        Self {
+            server,
+            channel,
+            watch: None,
+        }
+    }
+}
+
+/// Every join the person asks for goes through here (`joinCall`,
+/// GEL-304): while the account sits in a call on another device, a
+/// question offers to move that call here, to join as well or not at all;
+/// otherwise the join starts. A rejoin nobody asked for (a start's, a new
+/// socket's) never asks.
+pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
+    let here = app.call.with_state(joined);
+    match app.client.with_state(|s| s.seat_elsewhere(here)) {
+        Some((_, channel)) => {
+            let name = app
+                .client
+                .with_state(|s| s.channel(channel).map(|c| c.name.clone()))
+                .unwrap_or_else(|| texts::call_voice_channel().to_owned());
+            super::dialogs::ask_move(ctx, join, texts::call_elsewhere(&name));
+        }
+        None => start(app, &join, false),
+    }
+}
+
+/// Starts `join`; `move_here` takes the call from the account's other
+/// devices ("Hierher holen").
+pub(super) fn start(app: &mut AppCtx, join: &Join, move_here: bool) {
+    let (server, channel) = (join.server, join.channel);
+    let muted = join.watch.is_some();
+    match (move_here, muted) {
+        (true, _) => app.call.move_here(server, channel, muted),
+        (false, true) => app.call.join_muted(server, channel),
+        (false, false) => app.call.join(server, channel),
+    }
+    if let Some(people) = &join.watch {
+        app.toasts.notify(texts::watch_joined_muted());
+        for user in people {
+            app.call.watch(*user, true);
+        }
     }
 }
 

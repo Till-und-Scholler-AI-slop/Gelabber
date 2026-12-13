@@ -1,6 +1,6 @@
 //! Server-side rate limits and upload quotas (issue #16).
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 

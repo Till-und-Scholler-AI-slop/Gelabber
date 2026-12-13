@@ -1,13 +1,12 @@
 // `/invite/$code`: what an invite link opens. The route guard makes sure the
 // visitor is signed in (register/login bounce back here), then one click
-// joins and lands in the server.
+// joins and lands in the server. On Windows and Linux the desktop app can
+// open the same invite (GEL-312).
 
-import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import type { CSSProperties } from "react";
 
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
-import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import {
   apiErrorMessage,
   errorMessage,
@@ -23,9 +22,10 @@ import { SkeletonCard } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
-import { previewInvite } from "../servers/api.ts";
+import { desktopAppLink } from "../pwa/desktopApp.ts";
+import { useInstallation } from "../pwa/install.ts";
 import { inviteExpiry } from "../servers/inviteCode.ts";
-import { serverKeys, useJoinInvite } from "../servers/queries.ts";
+import { useInvitePreview, useJoinInvite } from "../servers/queries.ts";
 import type { InvitePreview } from "../servers/types.ts";
 
 /** Answers that say the link itself is no good, not that loading failed. */
@@ -48,15 +48,9 @@ export function InvitePage() {
   const tc = useT(common);
   const { code } = useParams({ from: "/auth/invite/$code" });
   const navigate = useNavigate();
-  const userId = useUserId();
-  const generation = scopeGeneration();
-  const preview = useQuery({
-    queryKey: serverKeys.invite(userId, generation, code),
-    queryFn: ({ signal }) => previewInvite(code, signal),
-    enabled: userId.length > 0,
-    retry: false,
-  });
+  const preview = useInvitePreview(code);
   const join = useJoinInvite();
+  const desktop = useInstallation((state) => state.desktop);
   const joinFailure = join.error ? errorCode(join.error) : null;
 
   if (preview.isPending) {
@@ -141,6 +135,15 @@ export function InvitePage() {
             </SubmitButton>
           </form>
         )}
+        {desktop ? (
+          // The app joins only after its own click on "Beitreten".
+          <a
+            href={desktopAppLink(location.host, `/invite/${code}`)}
+            className={buttonClass({ size: "lg" })}
+          >
+            {t("invite.openInDesktopApp")}
+          </a>
+        ) : null}
         <Link to="/" className={buttonClass({ variant: "ghost", size: "lg" })}>
           {tc("cancel")}
         </Link>

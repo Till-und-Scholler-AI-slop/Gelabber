@@ -18,16 +18,25 @@ import {
 import { encodeCursor, flattenPages } from "../messages/pages.ts";
 import type { Message, MessagePage } from "../messages/types.ts";
 import { Gateway, type SocketLike } from "./client.ts";
+import { applyProfileChanged, parseProfileChange } from "../profile/changes.ts";
 import { getServer } from "../servers/api.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { ChatEvent } from "./protocol.ts";
+import { dmKeys } from "../dms/queries.ts";
+import type { DirectMessage } from "../dms/types.ts";
+import { profileKeys } from "../profile/queries.ts";
+import { resetMalformedReports } from "../api/wire.ts";
+import type { ServerDetail } from "../servers/types.ts";
+import type { AccountFrame, ChatEvent } from "./protocol.ts";
 import {
+  ACCESS_CHANGE_QUIET_MS,
   READY_SPREAD_MS,
   applyAccessChange,
   applyAccountDeleted,
   applyGatewayEvent,
   attachRealtimeRecovery,
   cachedServerName,
+  changedProfile,
+  deletedChannel,
   isAccessChange,
   isOwnerChange,
   joinedMember,
@@ -1643,5 +1652,325 @@ describe("member left on their own (GEL-22)", () => {
     expect(
       queryClient.getQueryData<{ id: string }[]>(serverKeys.list("user-a", 1)),
     ).toEqual([{ id: "s1" }]);
+  });
+});
+
+describe("server detail changes (GEL-278)", () => {
+  const change = (overrides: Partial<ChatEvent> = {}): ChatEvent => ({
+    op: "e",
+    t: "e",
+    s: "s1",
+    n: 8,
+    d: { k: "a" },
+    ...overrides,
+  });
+
+  it("reads the server once after a burst of changes has been quiet", async () => {
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    const queryClient = client();
+    let reads = 0;
+    const observer = new QueryObserver(queryClient, {
+      queryKey: serverKeys.detail("user-a", 1, "s1"),
+      queryFn: () => {
+        reads += 1;
+        return { id: "s1", channels: [], members: [] };
+      },
+      staleTime: Infinity,
+    });
+    const off = observer.subscribe(() => undefined);
+    cleanups.push(() => {
+      off();
+      observer.destroy();
+    });
+    const list = serverKeys.list("user-a", 1);
+    queryClient.setQueryData(list, []);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+
+    // A rename, a new category and a moved channel, 100 ms apart.
+    for (const n of [8, 9, 10]) {
+      applyGatewayEvent(queryClient, "user-a", 1, change({ n }));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(ACCESS_CHANGE_QUIET_MS - 101);
+    expect(reads).toBe(1);
+    expect(queryClient.getQueryState(list)?.isInvalidated).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads).toBe(2);
+    expect(queryClient.getQueryState(list)?.isInvalidated).toBe(true);
+    await vi.advanceTimersByTimeAsync(ACCESS_CHANGE_QUIET_MS * 4);
+    expect(reads).toBe(2);
+  });
+
+  it("reads which channel was deleted, apart from a lost one", () => {
+    expect(
+      deletedChannel(change({ d: { k: "a", channel_deleted: "weg" } })),
+    ).toBe("weg");
+    expect(deletedChannel(change())).toBeNull();
+    expect(
+      deletedChannel(change({ d: { k: "o", channel_deleted: "weg" } })),
+    ).toBeNull();
+    expect(
+      deletedChannel(
+        change({ c: "weg", d: { k: "a", channel_deleted: "weg" } }),
+      ),
+    ).toBeNull();
+  });
+
+  it("takes a deleted channel out of the cached server at once", () => {
+    const queryClient = client();
+    const detail = serverKeys.detail("user-a", 1, "s1");
+    queryClient.setQueryData(detail, {
+      id: "s1",
+      channels: [{ id: "allgemein" }, { id: "weg" }],
+      members: [],
+    });
+
+    applyGatewayEvent(
+      queryClient,
+      "user-a",
+      1,
+      change({ d: { k: "a", channel_deleted: "weg" } }),
+    );
+
+    expect(
+      queryClient
+        .getQueryData<ServerDetail>(detail)
+        ?.channels.map((channel) => channel.id),
+    ).toEqual(["allgemein"]);
+  });
+});
+
+describe("live profile changes (GEL-278)", () => {
+  const profile = (overrides: Record<string, unknown> = {}) => ({
+    user_id: "user-b",
+    name: "Bea Neu",
+    avatar_url: "/api/avatars/neu.webp",
+    status_text: "Im Urlaub",
+    accent_color: "#ff8800",
+    avatar_decoration: "glow",
+    ...overrides,
+  });
+  const changed = (
+    raw: unknown = profile(),
+    overrides: Partial<ChatEvent> = {},
+  ): ChatEvent => ({
+    op: "e",
+    t: "e",
+    s: "s1",
+    n: 9,
+    i: "user-b",
+    d: { k: "m", profile: raw },
+    ...overrides,
+  });
+  const member = (user_id: string, name: string) => ({
+    user_id,
+    name,
+    avatar_url: null,
+    joined_at: "2026-11-17T10:00:00Z",
+    status_text: null,
+    accent_color: null,
+    avatar_decoration: null,
+    role_ids: ["r1"],
+    role: "owner",
+  });
+  const message = (id: string, author: string, name: string): Message => ({
+    ...rows(1)[0]!,
+    id,
+    author: { id: author, name, avatar_url: null },
+  });
+  const history = (messages: Message[]) => ({
+    pages: [{ messages, has_more: false }],
+    pageParams: [undefined],
+  });
+  const peer = { id: "user-b", name: "Bea", avatar_url: null };
+  const dm: DirectMessage = {
+    id: "dm-b",
+    kind: "dm",
+    created_at: "2026-11-17T10:00:00Z",
+    peer,
+  };
+  /** Bea in two servers, in a channel's history, in a reply and a DM. */
+  const seeded = () => {
+    const queryClient = client();
+    for (const server of ["s1", "s2"])
+      queryClient.setQueryData(serverKeys.detail("user-a", 1, server), {
+        id: server,
+        channels: [],
+        members: [member("user-a", "Ada"), member("user-b", "Bea")],
+      });
+    const reply = {
+      ...message("m3", "user-a", "Ada"),
+      reply: {
+        id: "m1",
+        deleted: false,
+        author: { id: "user-b", name: "Bea" },
+        excerpt: "hallo",
+      },
+    };
+    queryClient.setQueryData(
+      messageKeys.channel("user-a", 1, "channel"),
+      history([
+        message("m1", "user-b", "Bea"),
+        message("m2", "user-a", "Ada"),
+        reply,
+      ]),
+    );
+    queryClient.setQueryData(dmKeys.list("user-a", 1), [dm]);
+    queryClient.setQueryData(dmKeys.detail("user-a", 1, "dm-b"), dm);
+    queryClient.setQueryData(profileKeys.detail("user-a", 1, "user-b"), {
+      id: "user-b",
+      name: "Bea",
+      bio: "alt",
+    });
+    return queryClient;
+  };
+  const members = (queryClient: QueryClient, server: string) =>
+    queryClient.getQueryData<ServerDetail>(
+      serverKeys.detail("user-a", 1, server),
+    )?.members;
+  const messages = (queryClient: QueryClient) =>
+    queryClient
+      .getQueryData<InfiniteData<MessagePage>>(
+        messageKeys.channel("user-a", 1, "channel"),
+      )
+      ?.pages.flatMap((page) => page.messages);
+  /** What a reader of the cache sees of Bea, everywhere. */
+  const shown = (queryClient: QueryClient) => ({
+    members: ["s1", "s2"].map((server) =>
+      members(queryClient, server)?.find((row) => row.user_id === "user-b"),
+    ),
+    others: ["s1", "s2"].map(
+      (server) =>
+        members(queryClient, server)?.find((row) => row.user_id === "user-a")
+          ?.name,
+    ),
+    authors: messages(queryClient)?.map(
+      (row) => `${row.author.name}:${row.author.avatar_url}`,
+    ),
+    reply: messages(queryClient)?.[2]?.reply?.author?.name,
+    dms: queryClient
+      .getQueryData<DirectMessage[]>(dmKeys.list("user-a", 1))
+      ?.map((row) => row.peer),
+    dm: queryClient.getQueryData<DirectMessage>(
+      dmKeys.detail("user-a", 1, "dm-b"),
+    )?.peer,
+    card: queryClient.getQueryState(profileKeys.detail("user-a", 1, "user-b"))
+      ?.isInvalidated,
+  });
+  const updated = {
+    members: [0, 1].map(() => ({
+      ...member("user-b", "Bea Neu"),
+      avatar_url: "/api/avatars/neu.webp",
+      status_text: "Im Urlaub",
+      accent_color: "#ff8800",
+      avatar_decoration: "glow",
+    })),
+    others: ["Ada", "Ada"],
+    authors: ["Bea Neu:/api/avatars/neu.webp", "Ada:null", "Ada:null"],
+    reply: "Bea Neu",
+    dms: [
+      { id: "user-b", name: "Bea Neu", avatar_url: "/api/avatars/neu.webp" },
+    ],
+    dm: { id: "user-b", name: "Bea Neu", avatar_url: "/api/avatars/neu.webp" },
+    card: true,
+  };
+
+  it('shows a member\'s new profile everywhere on {"k":"m"}, keeping their roles', () => {
+    const queryClient = seeded();
+
+    expect(applyGatewayEvent(queryClient, "user-a", 1, changed())).toBeNull();
+
+    expect(shown(queryClient)).toEqual(updated);
+  });
+
+  it("shows a DM peer's new profile everywhere on pf", () => {
+    const queryClient = seeded();
+    const { gateway: ws, socket } = gateway();
+    const frames: AccountFrame[] = [];
+    cleanups.push(ws.onAccount((frame) => frames.push(frame)));
+
+    socket.frame({ op: "pf", p: profile() });
+    expect(frames).toEqual([{ op: "pf", p: profile() }]);
+    const parsed = parseProfileChange(frames[0]!.op === "pf" && frames[0]!.p);
+    applyProfileChanged(queryClient, "user-a", 1, parsed!);
+
+    expect(shown(queryClient)).toEqual(updated);
+  });
+
+  it("shows the same rows when the same profile comes from every server and pf", () => {
+    const queryClient = seeded();
+    applyGatewayEvent(queryClient, "user-a", 1, changed());
+    const before = {
+      s1: members(queryClient, "s1"),
+      s2: members(queryClient, "s2"),
+      history: queryClient.getQueryData(
+        messageKeys.channel("user-a", 1, "channel"),
+      ),
+      dms: queryClient.getQueryData(dmKeys.list("user-a", 1)),
+      dm: queryClient.getQueryData(dmKeys.detail("user-a", 1, "dm-b")),
+    };
+
+    applyGatewayEvent(
+      queryClient,
+      "user-a",
+      1,
+      changed(profile(), { s: "s2" }),
+    );
+    applyProfileChanged(
+      queryClient,
+      "user-a",
+      1,
+      parseProfileChange(profile())!,
+    );
+
+    expect(members(queryClient, "s1")).toBe(before.s1);
+    expect(members(queryClient, "s2")).toBe(before.s2);
+    expect(
+      queryClient.getQueryData(messageKeys.channel("user-a", 1, "channel")),
+    ).toBe(before.history);
+    expect(queryClient.getQueryData(dmKeys.list("user-a", 1))).toBe(before.dms);
+    expect(queryClient.getQueryData(dmKeys.detail("user-a", 1, "dm-b"))).toBe(
+      before.dm,
+    );
+    expect(shown(queryClient)).toEqual(updated);
+  });
+
+  it("ignores a profile it cannot read, and says so once", () => {
+    resetMalformedReports();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const queryClient = seeded();
+    const untouched = shown(queryClient);
+
+    for (const raw of [
+      profile({ name: undefined }),
+      profile({ avatar_url: 7 }),
+      profile({ user_id: "user-c" }),
+      null,
+    ])
+      expect(
+        applyGatewayEvent(queryClient, "user-a", 1, changed(raw)),
+      ).toBeNull();
+    expect(parseProfileChange({ op: "pf" })).toBeNull();
+
+    expect(shown(queryClient)).toEqual(untouched);
+    expect(warn).toHaveBeenCalled();
+    expect(
+      warn.mock.calls.every(([text]) =>
+        String(text).includes("malformed profile"),
+      ),
+    ).toBe(true);
+  });
+
+  it("reads the profile a member's change carries, and nothing else", () => {
+    // A decoration this client does not know shows as none.
+    expect(
+      changedProfile(changed(profile({ avatar_decoration: "sparkles" }))),
+    ).toMatchObject({ user_id: "user-b", avatar_decoration: null });
+    expect(changedProfile(changed(profile(), { c: "channel" }))).toBeNull();
+    expect(changedProfile(changed(profile(), { t: "c" }))).toBeNull();
+    expect(changedProfile(changed(profile(), { d: { k: "a" } }))).toBeNull();
   });
 });

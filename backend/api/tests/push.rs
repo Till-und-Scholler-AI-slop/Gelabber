@@ -1,6 +1,6 @@
 //! Web Push (#243): subscriptions, who gets a push and what it carries. A
 //! fake push service on loopback plays the browser vendor.
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

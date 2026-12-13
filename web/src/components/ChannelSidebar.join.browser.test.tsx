@@ -28,6 +28,10 @@ vi.mock("../messages/useBadge.ts", async (importOriginal) => ({
   useBadge: ({ channelId }: { channelId?: string }) =>
     session.badges[channelId ?? ""] ?? { count: 0, dot: false },
 }));
+const clipboard = vi.hoisted(() => ({
+  copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true),
+}));
+vi.mock("../servers/clipboard.ts", () => clipboard);
 vi.mock("../voice/session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../voice/session.ts")>()),
   joinVoice: session.joinVoice,
@@ -248,6 +252,21 @@ describe("joining a voice channel from the channel list", () => {
     expect(joined()).toEqual(["sofa"]);
     expect(await settled()).toBe("/s/s1/c/sofa");
     await expect.element(menu).not.toBeInTheDocument();
+  });
+
+  it("copies a link to the channel from the row's menu (GEL-310)", async () => {
+    clipboard.copyText.mockClear();
+    await mount({ permissions: [] });
+    for (const name of ["allgemein", "sofa"]) {
+      await userEvent.click(row(name), { button: "right" });
+      await userEvent.click(
+        page.getByRole("menu").getByRole("menuitem", { name: "Link kopieren" }),
+      );
+    }
+    expect(clipboard.copyText.mock.calls).toEqual([
+      [`${location.origin}/s/s1/c/allgemein`],
+      [`${location.origin}/s/s1/c/sofa`],
+    ]);
   });
 
   it("offers no join without the permission", async () => {

@@ -1,6 +1,7 @@
 // The app's frame: the shared controls in components/ui, the sidebars,
 // server rail, user panel, quick switcher, shortcuts, toasts, row menus,
-// connection notices and the workspace pages. Direct messages have `dms`.
+// connection notices, the operators' notice and the workspace pages. Direct
+// messages have `dms`.
 import { defineCatalog } from "../catalog.ts";
 
 export const shell = defineCatalog(
@@ -34,6 +35,8 @@ export const shell = defineCatalog(
     "version.newVersionInCall":
       "Neue Version verfügbar. Lade die Seite nach dem Anruf neu.",
     "version.reload": "Neu laden",
+    "whatsNew.notice": "Neu in Gelabber {version}",
+    "whatsNew.view": "Ansehen",
     "version.unsupportedTitle": "Diese Seite ist veraltet",
     "version.unsupported":
       "Der Server läuft mit einer neueren Version von Gelabber. Lade die Seite neu, um weiterzumachen.",
@@ -71,6 +74,13 @@ export const shell = defineCatalog(
     "connection.limited":
       "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden.",
     "connection.restored": "Verbindung wiederhergestellt",
+    "notice.kind.maintenance": "Wartung",
+    "notice.kind.outage": "Störung",
+    "notice.scheduledSameDay":
+      "Geplante Wartung am {date} von {start} bis {end}",
+    "notice.scheduledFrom": "Geplante Wartung am {date} ab {start}",
+    "notice.scheduledSpan": "Geplante Wartung vom {start} bis {end}",
+    "notice.close": "Hinweis schließen",
     "userPanel.settings": "Einstellungen",
     "userPanel.menuLabel": "Benutzermenü",
     "userPanel.accountLabel": "Benutzerkonto",
@@ -78,7 +88,7 @@ export const shell = defineCatalog(
     "userPanel.signOut": "Abmelden",
     "userPanel.reload": "Neu laden",
     "userPanel.reloadInCallTitle": "Während des Anrufs neu laden?",
-    "userPanel.reloadInCallMessage": "Damit verlässt du den Anruf.",
+    "userPanel.reloadInCallMessage": "Der Anruf bricht kurz ab, danach trittst du ihm wieder bei.",
     "userPanel.status": "Statustext",
     "userPanel.saving": "Speichert…",
     "userPanel.operator": "Betrieb",
@@ -175,6 +185,7 @@ export const shell = defineCatalog(
     "rowMenu.renameCategory": "Kategorie umbenennen",
     "rowMenu.editChannel": "Kanal bearbeiten",
     "rowMenu.join": "Beitreten",
+    "rowMenu.copyLink": "Link kopieren",
     "participant.deafened": "taub",
     "participant.muted": "stumm",
     "participant.ownProfile": "Dein Profil",
@@ -248,6 +259,7 @@ export const shell = defineCatalog(
     "recovery.retryNow": "Jetzt erneut versuchen",
     "recovery.signingOut": "Wird abgemeldet…",
     "recovery.signOutAgain": "Erneut abmelden",
+    "recovery.status": "Status ansehen",
     "typing.one": "{name} tippt…",
     "typing.two": "{first} und {second} tippen…",
     "typing.more": {
@@ -258,6 +270,7 @@ export const shell = defineCatalog(
     "removed.kicked": "Du wurdest vom Server entfernt.",
     "removed.bannedFrom": "Du wurdest in {server} gesperrt.",
     "removed.kickedFrom": "Du wurdest aus {server} entfernt.",
+    "removed.channelDeleted": "Dieser Kanal wurde gelöscht.",
     "welcome.title": "Willkommen",
     "welcome.titleNamed": "Willkommen, {name}",
     "welcome.loadFailed": "Die Server konnten nicht geladen werden.",
@@ -281,6 +294,9 @@ export const shell = defineCatalog(
     "drawer.openLabelOver99":
       "Navigation öffnen, mehr als 99 Benachrichtigungen",
     serverGone: "Server nicht gefunden oder kein Zugriff.",
+    "noAccess.title": "Kein Zugriff",
+    "noAccess.body":
+      "Du hast keinen Zugriff auf diesen Kanal oder diese Unterhaltung.",
     "channels.loadFailed": "Die Kanäle konnten nicht geladen werden.",
     dmsLoadFailed: "Die Direktnachrichten konnten nicht geladen werden.",
   },
@@ -312,6 +328,8 @@ export const shell = defineCatalog(
     "version.newVersionInCall":
       "A new version is available. Reload the page after the call.",
     "version.reload": "Reload",
+    "whatsNew.notice": "New in Gelabber {version}",
+    "whatsNew.view": "View",
     "version.unsupportedTitle": "This page is out of date",
     "version.unsupported":
       "The server runs a newer version of Gelabber. Reload the page to carry on.",
@@ -348,6 +366,13 @@ export const shell = defineCatalog(
     "connection.limited":
       "Too many Gelabber windows are open for this account. Close one to connect.",
     "connection.restored": "Connection restored",
+    "notice.kind.maintenance": "Maintenance",
+    "notice.kind.outage": "Outage",
+    "notice.scheduledSameDay":
+      "Scheduled maintenance on {date} from {start} to {end}",
+    "notice.scheduledFrom": "Scheduled maintenance on {date} from {start}",
+    "notice.scheduledSpan": "Scheduled maintenance from {start} to {end}",
+    "notice.close": "Close notice",
     "userPanel.settings": "Settings",
     "userPanel.menuLabel": "User menu",
     "userPanel.accountLabel": "User account",
@@ -355,7 +380,7 @@ export const shell = defineCatalog(
     "userPanel.signOut": "Sign out",
     "userPanel.reload": "Reload",
     "userPanel.reloadInCallTitle": "Reload during the call?",
-    "userPanel.reloadInCallMessage": "You will leave the call.",
+    "userPanel.reloadInCallMessage": "The call drops for a moment, then you rejoin it.",
     "userPanel.status": "Status text",
     "userPanel.saving": "Saving…",
     "userPanel.operator": "Operations",
@@ -449,6 +474,7 @@ export const shell = defineCatalog(
     "rowMenu.renameCategory": "Rename category",
     "rowMenu.editChannel": "Edit channel",
     "rowMenu.join": "Join",
+    "rowMenu.copyLink": "Copy link",
     "participant.deafened": "deafened",
     "participant.muted": "muted",
     "participant.ownProfile": "Your profile",
@@ -521,6 +547,7 @@ export const shell = defineCatalog(
     "recovery.retryNow": "Try again now",
     "recovery.signingOut": "Signing out…",
     "recovery.signOutAgain": "Sign out again",
+    "recovery.status": "View status",
     "typing.one": "{name} is typing…",
     "typing.two": "{first} and {second} are typing…",
     "typing.more": {
@@ -531,6 +558,7 @@ export const shell = defineCatalog(
     "removed.kicked": "You were removed from the server.",
     "removed.bannedFrom": "You were banned from {server}.",
     "removed.kickedFrom": "You were removed from {server}.",
+    "removed.channelDeleted": "This channel was deleted.",
     "welcome.title": "Welcome",
     "welcome.titleNamed": "Welcome, {name}",
     "welcome.loadFailed": "Couldn’t load the servers.",
@@ -553,6 +581,8 @@ export const shell = defineCatalog(
     },
     "drawer.openLabelOver99": "Open navigation, more than 99 notifications",
     serverGone: "Server not found, or you have no access.",
+    "noAccess.title": "No access",
+    "noAccess.body": "You don’t have access to this channel or conversation.",
     "channels.loadFailed": "Couldn’t load the channels.",
     dmsLoadFailed: "Couldn’t load your direct messages.",
   },

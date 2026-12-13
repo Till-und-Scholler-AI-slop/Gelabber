@@ -32,7 +32,7 @@ if ! curl -fs http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then
     docker run -d --name gelabber-test-minio -p 127.0.0.1:9000:9000 \
       -e MINIO_ROOT_USER="$(env_value MINIO_ROOT_USER)" -e MINIO_ROOT_PASSWORD="$(env_value MINIO_ROOT_PASSWORD)" \
       "$minio_image" server /data >/dev/null
-    for _ in $(seq 30); do curl -fs http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 && break; sleep 1; done
+    for _ in $(seq 150); do curl -fs http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 && break; sleep 0.2; done
   else
     note "MinIO is not running and Docker is missing: storage and avatar tests will fail."
   fi

@@ -1,6 +1,8 @@
 // What this instance published (issue #522, "/public-pages.json"): the web
 // container writes the file at start. The sign-in pages link the legal
 // pages from it, and the brand leads to the landing page while it is on.
+// The card "Server antwortet nicht" links the status address in it
+// (GEL-308).
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -13,6 +15,8 @@ export type LegalPageUrls = Partial<Record<Locale, string>>;
 export type PublicPages = {
   readonly landing: boolean;
   readonly legal: Partial<Record<LegalPageId, LegalPageUrls>>;
+  /** Where this instance says how it is doing (`GELABBER_STATUS_URL`). */
+  readonly statusUrl?: string;
 };
 
 /** A missing, broken or unknown file: nothing is published. */
@@ -32,6 +36,17 @@ function isLocalPath(value: unknown): value is string {
   );
 }
 
+// Only an http(s) address: it opens in a new tab.
+function isWebUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 /** The file's contents, read as version 1; anything else publishes nothing. */
 export function parsePublicPages(json: unknown): PublicPages {
   if (!isRecord(json) || json.version !== 1) return NO_PUBLIC_PAGES;
@@ -45,7 +60,11 @@ export function parsePublicPages(json: unknown): PublicPages {
     if (isLocalPath(entry.en)) urls.en = entry.en;
     if (urls.de || urls.en) legal[id] = urls;
   }
-  return { landing: json.landing === true, legal };
+  return {
+    landing: json.landing === true,
+    legal,
+    ...(isWebUrl(json.status_url) ? { statusUrl: json.status_url } : {}),
+  };
 }
 
 /** Not under /api: nginx serves the file next to the pages. */

@@ -1,8 +1,9 @@
 //! Updates as the Tauri app (up to 0.8) did them: shortly after the start
 //! and every six hours the manifest of the latest release is read, and a
 //! newer version shows the notice of its `BANNER` ([`Notice`];
-//! desktop/parity/reference/update-banner.js). Never during a call
-//! ([`CallLock`]).
+//! desktop/parity/reference/update-banner.js). A call does not hold it: the
+//! restart keeps the call, and the new version joins it again (GEL-290,
+//! [`restarting`]).
 //!
 //! What the notice offers depends on how the app was installed ([`Install`]):
 //! the Windows setup downloads the installer named in the manifest, checks its
@@ -28,6 +29,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 
 use crate::text::{Block, TextStyle};
+use crate::whats_new::Localized;
 
 pub(crate) const REPOSITORY: &str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber";
 /// The native app's manifest; `latest.json` is the Tauri apps'.
@@ -60,13 +62,6 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 pub const RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 /// No installer of ours comes near it; an endless body stops here.
 const MAX_DOWNLOAD: u64 = 512 << 20;
-/// How long after a call (or the microphone test) the app still counts as
-/// in one, as media.rs `BUSY_AFTER`: a quick rejoin is not cut off.
-pub const BUSY_AFTER: Duration = Duration::from_secs(60);
-/// The Tauri app's refusal of an install during a call.
-pub fn in_call() -> &'static str {
-    gelabber_i18n::app::update_in_call()
-}
 
 /// The releases' key, or the build's own (`GELABBER_UPDATER_PUBKEY`, CI
 /// test builds); the 0.8 Tauri apps check their updates with the same key.
@@ -80,13 +75,26 @@ pub fn pubkey() -> &'static str {
 }
 
 /// The manifest as desktop-release.yml writes it (the Tauri app's format).
+/// Keys it does not know are left alone: the apps up to 0.17 read `notes`,
+/// which the release never wrote.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Latest {
     pub version: String,
-    #[serde(default)]
-    pub notes: Option<String>,
+    /// What is new for members in this version (GEL-286); absent when the
+    /// release has no text for them.
+    #[serde(rename = "whatsNew", default, deserialize_with = "whats_new")]
+    pub whats_new: Option<Localized>,
     #[serde(default)]
     pub platforms: std::collections::HashMap<String, Platform>,
+}
+
+/// `whatsNew` with both languages, else none: a text that does not parse
+/// costs the text, not the update.
+fn whats_new<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Localized>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<Localized>(value)
+        .ok()
+        .filter(|t| !t.de.trim().is_empty() && !t.en.trim().is_empty()))
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -99,7 +107,8 @@ pub struct Platform {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub version: String,
-    pub notes: Option<String>,
+    /// The version's text for members, shown with the offer.
+    pub whats_new: Option<Localized>,
     /// The signed package for this system (url, signature), when the
     /// release has one.
     pub package: Option<(String, String)>,
@@ -123,7 +132,7 @@ pub fn newer(latest: &Latest, current: &str, target: &str) -> Option<Found> {
     }
     Some(Found {
         version: next.to_string(),
-        notes: latest.notes.clone(),
+        whats_new: latest.whats_new.clone(),
         package: latest
             .platforms
             .get(target)
@@ -299,9 +308,6 @@ pub struct SetupView {
     /// The update found: what it offers and how far its install is, also
     /// after "Später".
     pub notice: Option<Notice>,
-    /// A call holds the app ([`CallLock`]): no install starts, and the
-    /// notice and the user menu's entry wait for its end.
-    pub in_call: bool,
 }
 
 impl SetupView {
@@ -340,12 +346,11 @@ impl SetupView {
 
     /// The update found while it waits for a click, also after "Später":
     /// the install or the release page; not pacman's, which the app does
-    /// not install, nor while an install is at work or a call holds the
-    /// app (a click then would only fail, unseen).
+    /// not install, nor while an install is at work.
     pub fn waiting(&self) -> Option<&Notice> {
         self.notice
             .as_ref()
-            .filter(|n| !self.in_call && n.offer.action().is_some() && n.enabled())
+            .filter(|n| n.offer.action().is_some() && n.enabled())
     }
 
     /// An install at work (downloading, then installing).
@@ -609,6 +614,11 @@ pub fn installer_parameters(app_args: &[String], dir: &Path) -> String {
 /// The installer to run once the app has ended, and the folder it installs to.
 static PENDING: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
 
+/// The app ends for an update's installer, which starts the new version.
+pub fn restarting() -> bool {
+    PENDING.lock().is_some()
+}
+
 /// After the window closed (main.rs): runs the installer an accepted update
 /// left, which replaces the binary and starts the new version. `Ok(false)`
 /// when there is none.
@@ -662,41 +672,6 @@ fn start_installer(installer: &Path, _parameters: &str) -> Result<(), String> {
         "{}: only the Windows setup installs", // i18n-ok
         installer.display()
     ))
-}
-
-/// Whether the app is in a call: the Tauri app's `Media::busy` (a transport
-/// or a source, or one less than [`BUSY_AFTER`] ago). Restarting would end it.
-#[derive(Debug, Default)]
-pub struct CallLock {
-    last_busy: Option<Instant>,
-}
-
-impl CallLock {
-    /// `busy`: a call or the microphone test right now.
-    pub fn locked(&mut self, busy: bool, now: Instant) -> bool {
-        if busy {
-            self.last_busy = Some(now);
-        }
-        self.last_busy
-            .is_some_and(|last| now.saturating_duration_since(last) < BUSY_AFTER)
-    }
-}
-
-/// A call or the microphone test holds the devices.
-pub fn call_busy(call: &gelabber_call::Call) -> bool {
-    use gelabber_call::{CallStatus, MicTestPhase};
-    let in_call = call.with_state(|s| {
-        s.channel.is_some()
-            || matches!(
-                s.status,
-                CallStatus::Connecting | CallStatus::Connected | CallStatus::Reconnecting
-            )
-    });
-    in_call
-        || matches!(
-            call.mic_test().phase,
-            MicTestPhase::Pending | MicTestPhase::Active
-        )
 }
 
 /// What the notice's main button does.
@@ -761,6 +736,8 @@ pub struct Notice {
     pub version: String,
     pub offer: Offer,
     pub phase: Phase,
+    /// The version's text for members ([`Found::whats_new`]).
+    pub whats_new: Option<Localized>,
 }
 
 /// The shell header's height: the notice sits below it, clear of the
@@ -768,6 +745,11 @@ pub struct Notice {
 const HEADER: f32 = 52.0;
 /// Disabled buttons while the update is at work: dimmed, as `opacity: .5`.
 const DIMMED: f32 = 0.5;
+/// What is new under the offer's line: a size smaller, muted.
+const DETAIL: TextStyle = TextStyle::new(13.0, 400.0, 1.45);
+const DETAIL_GAP: f32 = 4.0;
+/// The text wraps at this width at least, however short the line.
+const DETAIL_WIDTH: f32 = 420.0;
 
 impl Notice {
     pub fn new(version: &str, offer: Offer) -> Self {
@@ -775,7 +757,15 @@ impl Notice {
             version: version.to_owned(),
             offer,
             phase: Phase::Offer,
+            whats_new: None,
         }
+    }
+
+    /// What is new in the version, in the interface's language, under the
+    /// line while it is offered (GEL-286); not while it installs.
+    pub fn detail(&self) -> Option<&str> {
+        let text = self.whats_new.as_ref()?;
+        matches!(self.phase, Phase::Offer).then(|| text.current())
     }
 
     /// The line, as the BANNER's `show` and `progress` write it.
@@ -853,12 +843,23 @@ impl Notice {
             "gelabber-update-notice",
             HEADER + 8.0,
             &self.text(),
-            self.progress(),
+            self.progress()
+                .map(Under::Progress)
+                .or_else(|| self.detail().map(Under::Text)),
             &labels,
             self.enabled(),
         )
         .map(|i| buttons[i].1)
     }
+}
+
+/// What [`paint_notice`] shows under its line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Under<'a> {
+    /// A thin bar: how much of the download is in, 0 to 1.
+    Progress(f32),
+    /// More text, muted and wrapped: what is new in the version offered.
+    Text(&'a str),
 }
 
 /// A button of [`paint_notice`].
@@ -870,15 +871,15 @@ pub struct NoticeButton<'a> {
 }
 
 /// The BANNER's box (14px/1.4, padding 10px 12px, gap 10px) in the theme's
-/// colours, centred at `top`: a line of `text`, an optional progress bar
-/// under it and `buttons`. Returns the index of the button clicked. The update notice and the version notice
+/// colours, centred at `top`: a line of `text`, optionally something
+/// [`Under`] it, and `buttons`. Returns the index of the button clicked. The update notice and the version notice
 /// (`screens::shell::version_notice`) share it.
 pub fn paint_notice(
     ctx: &Context,
     key: &'static str,
     top: f32,
     text: &str,
-    progress: Option<f32>,
+    under: Option<Under>,
     buttons: &[NoticeButton],
     enabled: bool,
 ) -> Option<usize> {
@@ -941,16 +942,32 @@ pub fn paint_notice(
             if block.width() > room {
                 block = Block::wrapped(ui, text, style, c.text, room);
             }
+            // As wide as the line, and at least a readable measure.
+            let detail = match under {
+                Some(Under::Text(detail)) => {
+                    let width = block.width().max(DETAIL_WIDTH).min(room);
+                    Some(Block::wrapped(ui, detail, DETAIL, c.muted, width))
+                }
+                _ => None,
+            };
+            let text_w = detail
+                .as_ref()
+                .map_or(block.width(), |d| d.width().max(block.width()));
+            let text_h = block.height() + detail.as_ref().map_or(0.0, |d| DETAIL_GAP + d.height());
             let row_h = buttons
                 .iter()
                 .map(|(b, _, button)| button_size(b, button).y)
-                .fold(block.height(), f32::max);
+                .fold(text_h, f32::max);
             let size = Vec2::new(
-                block.width() + buttons_w + 2.0 * (pad_x + 1.0),
+                text_w + buttons_w + 2.0 * (pad_x + 1.0),
                 row_h + 2.0 * (pad_y + 1.0),
             );
             let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-            crate::widgets::announce(&response, egui::Role::Status, text);
+            let said = match under {
+                Some(Under::Text(detail)) => format!("{text} {detail}"),
+                _ => text.to_owned(),
+            };
+            crate::widgets::announce(&response, egui::Role::Status, &said);
             crate::screens::shell::top_notices::report(ctx, key, rect);
             let painter = ui.painter();
             // box-shadow: 0 6px 24px rgba(0,0,0,.35).
@@ -972,10 +989,13 @@ pub fn paint_notice(
             );
             let middle = rect.top() + 1.0 + pad_y + row_h / 2.0;
             let mut x = rect.left() + 1.0 + pad_x;
-            let text_top = middle - block.height() / 2.0;
+            let text_top = middle - text_h / 2.0;
             block.paint(painter, pos2(x, text_top));
+            if let Some(detail) = &detail {
+                detail.paint(painter, pos2(x, text_top + block.height() + DETAIL_GAP));
+            }
             // A thin bar under the line while the download runs.
-            if let Some(done) = progress {
+            if let Some(Under::Progress(done)) = under {
                 let track = Rect::from_min_size(
                     pos2(
                         x,
@@ -988,7 +1008,7 @@ pub fn paint_notice(
                 bar.set_width(track.width() * done);
                 painter.rect_filled(bar, CornerRadius::same(2), c.accent);
             }
-            x += block.width();
+            x += text_w;
             for (label, click, look) in &buttons {
                 x += gap;
                 let size = button_size(label, look);
@@ -1052,8 +1072,6 @@ pub struct Updater {
     ready: Option<PathBuf>,
     /// "Update installieren" was clicked; the next tick starts the download.
     requested: bool,
-    lock: CallLock,
-    locked: bool,
     /// The key a download must be signed with: [`pubkey`], a test's own.
     key: &'static str,
     /// Why the last check failed, for the setup section.
@@ -1086,8 +1104,6 @@ impl Updater {
             downloading: None,
             ready: None,
             requested: false,
-            lock: CallLock::default(),
-            locked: false,
             key: pubkey(),
             error: None,
             detail: None,
@@ -1135,6 +1151,7 @@ impl Updater {
             version: found.version.clone(),
             offer: Offer::for_install(&self.install, found),
             phase: self.phase.clone(),
+            whats_new: found.whats_new.clone(),
         });
         show_setup(
             ctx,
@@ -1148,7 +1165,6 @@ impl Updater {
                 detail: self.detail.clone(),
                 installs: self.updates_itself(),
                 notice,
-                in_call: self.locked,
             }),
         );
     }
@@ -1163,11 +1179,11 @@ impl Updater {
     }
 
     /// Every pass with the app: checks when due, runs an accepted update and
-    /// says when the app is to end for its installer. `busy`: [`call_busy`].
-    pub fn tick(&mut self, client: &Client, now: Instant, busy: bool) -> bool {
+    /// says when the app is to end for its installer.
+    pub fn tick(&mut self, client: &Client, now: Instant) -> bool {
         let repaint = client.clone();
         let wake: Wake = Arc::new(move || repaint.repaint());
-        if self.advance(&wake, busy) {
+        if self.advance(&wake) {
             return true;
         }
         if self.checking.is_none() && self.at_rest() && now >= self.next {
@@ -1191,44 +1207,25 @@ impl Updater {
     /// install asked for ("Update installieren") runs at once; true when the
     /// app is to end for its installer.
     pub fn tick_setup(&mut self, ctx: &Context) -> bool {
-        // The way to setup left the call: its minute after does not hold.
-        self.lock = CallLock::default();
         let repaint = ctx.clone();
-        self.advance(
-            &(Arc::new(move || repaint.request_repaint()) as Wake),
-            false,
-        )
+        self.advance(&(Arc::new(move || repaint.request_repaint()) as Wake))
     }
 
     /// An accepted update: downloads it, and once it is checked hands the
-    /// installer to main.rs ([`PENDING`]) unless a call holds the app.
-    fn advance(&mut self, wake: &Wake, busy: bool) -> bool {
-        self.locked = self.lock.locked(busy, Instant::now());
+    /// installer to main.rs ([`PENDING`]).
+    fn advance(&mut self, wake: &Wake) -> bool {
         self.take_check();
         self.take_download();
         if self.requested {
             self.requested = false;
-            if self.locked {
-                self.phase = Phase::Failed(in_call().into());
-            } else if self.ready.is_some() {
-                // The installer refused by a call is not loaded again.
-                self.phase = Phase::Ready;
-            } else {
-                self.start_download(wake.clone());
-            }
+            self.start_download(wake.clone());
         }
         if self.phase == Phase::Ready
             && let (Some(installer), Install::Setup { dir }) = (self.ready.clone(), &self.install)
         {
-            // A call that began during the download refuses, as in the Tauri
-            // app: the installer stays for the next "Update installieren".
-            if self.locked {
-                self.phase = Phase::Failed(in_call().into());
-            } else {
-                *PENDING.lock() = Some((installer, dir.clone()));
-                self.phase = Phase::Installing;
-                return true;
-            }
+            *PENDING.lock() = Some((installer, dir.clone()));
+            self.phase = Phase::Installing;
+            return true;
         }
         false
     }
@@ -1376,14 +1373,15 @@ impl Updater {
     /// The notice as it stands, `None` while there is none to show.
     pub fn notice(&self) -> Option<Notice> {
         let found = self.found.as_ref()?;
-        // Not over a call, as the Tauri app's notice; nor once put away.
-        if self.locked || self.dismissed.as_deref() == Some(found.version.as_str()) {
+        // Not once put away.
+        if self.dismissed.as_deref() == Some(found.version.as_str()) {
             return None;
         }
         Some(Notice {
             version: found.version.clone(),
             offer: Offer::for_install(&self.install, found),
             phase: self.phase.clone(),
+            whats_new: found.whats_new.clone(),
         })
     }
 
@@ -1485,7 +1483,8 @@ mod tests {
         .unwrap();
         let found = newer(&latest, "0.9.0", "windows-x86_64").unwrap();
         assert_eq!(found.version, "0.9.1");
-        assert_eq!(found.notes.as_deref(), Some("Neu"));
+        // A manifest without `whatsNew`, and with keys no app reads, is fine.
+        assert_eq!(found.whats_new, None);
         assert_eq!(
             found.package,
             Some(("https://x/setup.exe".into(), "sig".into()))
@@ -1890,11 +1889,11 @@ mod tests {
             updater.next = Instant::now() + Duration::from_secs(3600);
             updater.set_found(Some(Found {
                 version: "0.9.1".into(),
-                notes: None,
+                whats_new: None,
                 package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
             }));
             updater.requested = true;
-            assert!(!updater.tick(&client, Instant::now(), false));
+            assert!(!updater.tick(&client, Instant::now()));
             assert!(!until_downloaded(&mut updater, &client));
             assert_eq!(updater.phase, Phase::Failed(text.into()), "{text}");
             let shown = updater.detail.clone().expect("the detail");
@@ -1997,7 +1996,7 @@ mod tests {
 
         let found = Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: Some(("u".into(), "s".into())),
         };
         let unsigned = Found {
@@ -2079,70 +2078,6 @@ mod tests {
         assert_eq!(pacman.buttons(), [("Später", Click::Later)]);
     }
 
-    #[test]
-    fn the_call_lock_holds_during_a_call_and_a_minute_after() {
-        let mut lock = CallLock::default();
-        let t = Instant::now();
-        assert!(!lock.locked(false, t));
-        assert!(lock.locked(true, t));
-        assert!(lock.locked(false, t + Duration::from_secs(59)));
-        assert!(!lock.locked(false, t + BUSY_AFTER));
-        // A clock read out of order does not lift it early.
-        assert!(lock.locked(true, t + BUSY_AFTER));
-        assert!(lock.locked(false, t));
-    }
-
-    #[test]
-    fn a_call_hides_the_notice_and_refuses_the_install_as_the_tauri_app() {
-        let _pending = PENDING_TESTS.lock();
-        let _config = crate::platform::paths::testing::TempConfig::new("update-lock");
-        let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
-        let dir = temp_dir("lock");
-        let mut updater = Updater::new(Install::Setup { dir: dir.clone() });
-        updater.set_found(Some(Found {
-            version: "0.9.1".into(),
-            notes: None,
-            package: Some(("http://127.0.0.1:9/setup.exe".into(), SIG_A.into())),
-        }));
-        updater.next = Instant::now() + Duration::from_secs(3600);
-        assert!(!updater.tick(&client, Instant::now(), false));
-        assert_eq!(updater.notice().unwrap().offer, Offer::Restart);
-        // In a call: no notice, and "Update installieren" cannot have been clicked.
-        assert!(!updater.tick(&client, Instant::now(), true));
-        assert_eq!(updater.notice(), None);
-        // Nor an entry in the user menu, whose click would fail unseen.
-        let ctx = egui::Context::default();
-        updater.setup(&ctx);
-        let view = setup_view(&ctx).unwrap();
-        assert!(view.in_call);
-        assert_eq!(view.waiting(), None);
-        // The download was done when a call began: refused, not put off.
-        updater.ready = Some(dir.join("setup.exe"));
-        updater.phase = Phase::Ready;
-        assert!(!updater.tick(&client, Instant::now(), true));
-        assert_eq!(*PENDING.lock(), None);
-        assert_eq!(updater.phase, Phase::Failed(in_call().into()));
-        // A minute after the call the notice says so, and nothing installs.
-        updater.lock.last_busy = Some(Instant::now() - BUSY_AFTER);
-        assert!(!updater.tick(&client, Instant::now(), false));
-        assert_eq!(*PENDING.lock(), None);
-        let notice = updater.notice().unwrap();
-        assert_eq!(notice.text(), in_call());
-        assert!(notice.enabled());
-        // "Update installieren" again: the loaded installer, into the same folder.
-        updater.requested = true;
-        assert!(updater.tick(&client, Instant::now(), false));
-        assert_eq!(updater.phase, Phase::Installing);
-        assert_eq!(
-            PENDING.lock().take(),
-            Some((dir.join("setup.exe"), dir.clone()))
-        );
-        assert_eq!(
-            updater.notice().unwrap().text(),
-            "Update wird installiert, Gelabber startet neu …"
-        );
-    }
-
     /// The update controls (Settings › App, the setup screen): the line as
     /// setup.js writes it, the switch into update.json, and whether the app
     /// installs updates itself.
@@ -2190,6 +2125,7 @@ mod tests {
                 downloaded: 1,
                 total: Some(4),
             },
+            whats_new: None,
         });
         assert_eq!(downloading.status(), "Update wird geladen … 25 %");
         assert!(downloading.installing() && !downloading.can_install());
@@ -2209,7 +2145,7 @@ mod tests {
         // Its update links the release page; "Update installieren" does nothing.
         manual.set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: None,
         }));
         ask(&ctx, SetupAsk::Install);
@@ -2243,7 +2179,7 @@ mod tests {
         let mut end = false;
         while matches!(updater.phase, Phase::Downloading { .. }) {
             std::thread::sleep(Duration::from_millis(10));
-            end = updater.tick(client, Instant::now(), false);
+            end = updater.tick(client, Instant::now());
         }
         end
     }
@@ -2259,11 +2195,11 @@ mod tests {
         updater.next = Instant::now() + Duration::from_secs(3600);
         updater.set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.requested = true;
-        assert!(!updater.tick(&client, Instant::now(), false));
+        assert!(!updater.tick(&client, Instant::now()));
         // The pass that sees it checked ends the app and leaves the
         // installer to main.rs.
         assert!(until_downloaded(&mut updater, &client));
@@ -2287,12 +2223,10 @@ mod tests {
         updater.key = KEY_A;
         updater.set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.dismissed = Some("0.9.1".into());
-        // The call left on the way here ("Instanz wechseln …") ended just now.
-        assert!(updater.lock.locked(true, Instant::now()));
         ask(&ctx, SetupAsk::Install);
         updater.setup(&ctx);
         assert!(updater.requested);
@@ -2324,11 +2258,11 @@ mod tests {
         updater.next = Instant::now() + Duration::from_secs(3600);
         updater.set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
         }));
         updater.requested = true;
-        assert!(!updater.tick(&client, Instant::now(), false));
+        assert!(!updater.tick(&client, Instant::now()));
         assert!(matches!(updater.phase, Phase::Downloading { .. }));
         assert!(!updater.notice().unwrap().enabled());
         // The releases' key refuses the test installer: the notice says so
@@ -2354,7 +2288,7 @@ mod tests {
         let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
         updater.lock().set_found(Some(Found {
             version: "0.9.1".into(),
-            notes: None,
+            whats_new: None,
             package: None,
         }));
         let u = updater.clone();
@@ -2378,6 +2312,77 @@ mod tests {
             (waiting.version.as_str(), waiting.offer),
             ("0.9.1", Offer::Download)
         );
+    }
+
+    /// The manifest as release.yml writes it for a version with a text for
+    /// members (GEL-286).
+    const WITH_WHATS_NEW: &str = r#"{"version":"0.18.0","pub_date":"2026-12-01T00:00:00Z",
+        "whatsNew":{"de":"Neu: Räume.","en":"New: rooms."},
+        "platforms":{"linux-x86_64":{"signature":"sig","url":"https://x/a.tar.gz"}}}"#;
+
+    #[test]
+    fn the_manifest_carries_what_is_new_into_the_update_found() {
+        let latest: Latest = serde_json::from_str(WITH_WHATS_NEW).unwrap();
+        let found = newer(&latest, "0.17.0", "linux-x86_64").unwrap();
+        assert_eq!(
+            found.whats_new,
+            Some(Localized {
+                de: "Neu: Räume.".into(),
+                en: "New: rooms.".into(),
+            })
+        );
+        // A text that does not parse costs the text, not the update.
+        for broken in [
+            r#""Neu""#,
+            r#"{"de":"Neu"}"#,
+            r#"{"de":"Neu","en":" "}"#,
+            "null",
+        ] {
+            let json = format!(r#"{{"version":"0.18.0","whatsNew":{broken}}}"#);
+            let latest: Latest = serde_json::from_str(&json).expect(&json);
+            let found = newer(&latest, "0.17.0", "linux-x86_64").expect(&json);
+            assert_eq!(found.whats_new, None, "{json}");
+        }
+    }
+
+    /// GEL-286: the update notice says what is new in the version it
+    /// offers, in the interface's language, before the restart; not once
+    /// the download runs.
+    #[test]
+    fn the_offer_says_what_is_new_in_the_interfaces_language() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let latest: Latest = serde_json::from_str(WITH_WHATS_NEW).unwrap();
+        let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
+        updater
+            .lock()
+            .set_found(newer(&latest, "0.17.0", "linux-x86_64"));
+        let status = |locale| {
+            let _locale = gelabber_i18n::on_this_thread(locale);
+            let u = updater.clone();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1280.0, 800.0))
+                .build_ui(move |ui| {
+                    crate::fonts::install(ui.ctx());
+                    u.lock().paint(ui.ctx());
+                });
+            harness.run_steps(3);
+            let node = harness.get_by_role(egui::accesskit::Role::Status);
+            node.accesskit_node().label().unwrap_or_default()
+        };
+        assert_eq!(
+            status(gelabber_i18n::Locale::De),
+            "Gelabber 0.18.0 ist da. Neu: Räume."
+        );
+        assert_eq!(
+            status(gelabber_i18n::Locale::En),
+            "Gelabber 0.18.0 is here. New: rooms."
+        );
+        updater.lock().phase = Phase::Downloading {
+            downloaded: 1,
+            total: Some(2),
+        };
+        let notice = updater.lock().notice().unwrap();
+        assert_eq!(notice.detail(), None);
     }
 
     #[test]

@@ -1,0 +1,71 @@
+// A person's changed profile (GEL-278), as the server topic's `{"k":"m"}`
+// and the account frame `pf` carry it, into every cache that shows it.
+
+import type { QueryClient } from "@tanstack/react-query";
+
+import { record, reportMalformed, text, textOrNull } from "../api/shapes.ts";
+import type { AvatarDecoration } from "../auth/types.ts";
+import { isDecoration } from "../components/profileStyle.ts";
+import { applyPeerProfile } from "../dms/queries.ts";
+import { applyAuthorProfile } from "../messages/queries.ts";
+import { applyMemberProfile } from "../servers/queries.ts";
+import { profileKeys } from "./queries.ts";
+
+/** The parts of a profile that member rows, authors and DM peers show. */
+export type ProfileChange = {
+  user_id: string;
+  name: string;
+  avatar_url: string | null;
+  status_text: string | null;
+  accent_color: string | null;
+  avatar_decoration: AvatarDecoration | null;
+};
+
+/** The profile a frame carries, or `null` (reported once) for a shape this
+ * client cannot show. A decoration it does not know shows as none. */
+export function parseProfileChange(raw: unknown): ProfileChange | null {
+  if (
+    !record(raw) ||
+    !text(raw.user_id) ||
+    raw.user_id.length === 0 ||
+    !text(raw.name) ||
+    !textOrNull(raw.avatar_url) ||
+    !textOrNull(raw.status_text) ||
+    !textOrNull(raw.accent_color) ||
+    !textOrNull(raw.avatar_decoration)
+  ) {
+    reportMalformed("profile", raw);
+    return null;
+  }
+  return {
+    user_id: raw.user_id,
+    name: raw.name,
+    avatar_url: raw.avatar_url as string | null,
+    status_text: raw.status_text as string | null,
+    accent_color: raw.accent_color as string | null,
+    avatar_decoration: isDecoration(raw.avatar_decoration)
+      ? raw.avatar_decoration
+      : null,
+  };
+}
+
+/**
+ * Shows `profile` wherever it is cached: the person's member rows, their
+ * messages and replies, the DM with them. The same profile comes from every
+ * shared server and from `pf`; applying it again changes nothing. Their
+ * full card holds more than the frame carries; it is read again.
+ */
+export function applyProfileChanged(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  profile: ProfileChange,
+): void {
+  applyMemberProfile(client, userId, generation, profile);
+  applyAuthorProfile(client, userId, generation, profile);
+  applyPeerProfile(client, userId, generation, profile);
+  void client.invalidateQueries({
+    queryKey: profileKeys.detail(userId, generation, profile.user_id),
+    exact: true,
+  });
+}

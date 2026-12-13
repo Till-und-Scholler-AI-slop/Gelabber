@@ -16,6 +16,7 @@ export const chat = defineCatalog(
     "pane.markRead": "Als gelesen markieren",
     "pane.backToChat": "Zurück zum Chat",
     "pane.toLatest": "Zu den neuesten Nachrichten",
+    "pane.toPrevious": "Zurück zur vorherigen Stelle",
     // `n` is the count as shown ("99+" past 99).
     "pane.newMessages": {
       one: "{n} neue Nachricht",
@@ -53,6 +54,13 @@ export const chat = defineCatalog(
     "row.editedAt": "Bearbeitet am {when}",
     "row.copied": "Text kopiert.",
     "row.copyFailed": "Der Text konnte nicht kopiert werden.",
+    // Links to a channel or a message (GEL-310), and invites in a message.
+    "link.copy": "Link kopieren",
+    "link.copied": "Link kopiert.",
+    "link.copyFailed": "Der Link konnte nicht kopiert werden.",
+    "inviteCard.open": "Öffnen",
+    "inviteCard.invalid": "Einladung ungültig",
+    "inviteCard.loadFailed": "Die Einladung konnte nicht geladen werden.",
     "row.editHint": "Esc bricht ab · Enter speichert",
     "row.editFailed": "Änderung nicht gespeichert.",
     "row.sending": "Wird gesendet…",
@@ -63,6 +71,9 @@ export const chat = defineCatalog(
     "row.resend": "Erneut senden",
     "row.edit": "Bearbeiten",
     "row.discard": "Verwerfen",
+    // A message that waits for the connection and then goes by itself.
+    "row.queued": "Wird gesendet, sobald die Verbindung steht",
+    "row.cancel": "Abbrechen",
     "row.replyDeleted": "Die ursprüngliche Nachricht wurde gelöscht.",
     "row.replyAttachment": "Anhang",
     "row.replyLabel": "Antwort auf {name}: {summary}. Zur Nachricht springen",
@@ -132,6 +143,8 @@ export const chat = defineCatalog(
     "send.presignFailed": "Dateifreigabe fehlgeschlagen.",
     "send.uploadFailed": "Dateiübertragung fehlgeschlagen.",
     "send.bindFailed": "Nachricht speichern fehlgeschlagen.",
+    // `names` lists the files, comma separated.
+    "send.filesLost": "Die Anhänge gingen beim Neuladen verloren: {names}.",
     "send.gifGone": "Dieses GIF ist nicht mehr verfügbar.",
     "send.gifRateLimited": "Zu viele GIFs. Warte einen Moment.",
     "send.gifRateLimitedWait": {
@@ -280,6 +293,8 @@ export const chat = defineCatalog(
       "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr.",
     "context.failed": "Der Nachrichtenkontext konnte nicht geladen werden.",
     "context.foundLabel": "Gefundene Nachricht von {name}",
+    "context.loadingNewer": "Neuere Nachrichten…",
+    "context.newerFailed": "Neuere Nachrichten konnten nicht geladen werden.",
 
     // Message toasts and notifications.
     "toast.newCount": "{where} · {count} neu",
@@ -324,6 +339,7 @@ export const chat = defineCatalog(
     "pane.markRead": "Mark as read",
     "pane.backToChat": "Back to chat",
     "pane.toLatest": "Jump to the latest messages",
+    "pane.toPrevious": "Back to where you were",
     "pane.newMessages": {
       one: "{n} new message",
       other: "{n} new messages",
@@ -359,6 +375,12 @@ export const chat = defineCatalog(
     "row.editedAt": "Edited on {when}",
     "row.copied": "Text copied.",
     "row.copyFailed": "Couldn’t copy the text.",
+    "link.copy": "Copy link",
+    "link.copied": "Link copied.",
+    "link.copyFailed": "Couldn’t copy the link.",
+    "inviteCard.open": "Open",
+    "inviteCard.invalid": "Invalid invite",
+    "inviteCard.loadFailed": "Couldn’t load the invite.",
     "row.editHint": "Esc cancels · Enter saves",
     "row.editFailed": "Change not saved.",
     "row.sending": "Sending…",
@@ -369,6 +391,8 @@ export const chat = defineCatalog(
     "row.resend": "Send again",
     "row.edit": "Edit",
     "row.discard": "Discard",
+    "row.queued": "Will be sent once connected",
+    "row.cancel": "Cancel",
     "row.replyDeleted": "The original message was deleted.",
     "row.replyAttachment": "Attachment",
     "row.replyLabel": "Reply to {name}: {summary}. Jump to message",
@@ -427,6 +451,8 @@ export const chat = defineCatalog(
     "send.presignFailed": "Preparing the upload failed.",
     "send.uploadFailed": "File upload failed.",
     "send.bindFailed": "Saving the message failed.",
+    "send.filesLost":
+      "The attachments were lost when the page reloaded: {names}.",
     "send.gifGone": "This GIF is no longer available.",
     "send.gifRateLimited": "Too many GIFs. Wait a moment.",
     "send.gifRateLimitedWait": {
@@ -563,6 +589,8 @@ export const chat = defineCatalog(
       "This message is no longer available, or you no longer have access to it.",
     "context.failed": "Couldn’t load the message context.",
     "context.foundLabel": "Found message from {name}",
+    "context.loadingNewer": "Newer messages…",
+    "context.newerFailed": "Couldn’t load newer messages.",
 
     "toast.newCount": "{where} · {count} new",
     "toast.mentionedYou": "mentioned you",

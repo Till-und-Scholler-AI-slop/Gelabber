@@ -58,6 +58,11 @@ pub struct VoiceJoin {
     pub opened: bool,
 }
 
+pub(super) enum SeatExit {
+    Leave,
+    Disconnect,
+}
+
 // All indexes are leases too. Reads atomically prune expired/missing seats;
 // no unbounded counter can survive an API crash or a partial join.
 const WRITE_SEAT: &str = r#"
@@ -121,22 +126,56 @@ local function watches()
   for i,owner in ipairs(owners) do list=list..(i>1 and ',' or '')..'"'..owner..'"' end
   send('w',',"w":'..list..']')
 end
+-- A lost socket may reannounce its Live from another API process. Keep
+-- only the pending unpublishes, never a departed seat. Each kind carries
+-- the seat id so an older timer cannot end a later reconnect.
+local pending=0
+local function unpublish(kind)
+  if pubs[kind] then return end
+  if kind=='s' or kind=='sa' then
+    if ARGV[4]=='detach' then
+      redis.call('HSET',KEYS[3],kind,ARGV[7])
+      redis.call('PEXPIRE',KEYS[3],tonumber(ARGV[8])*2)
+      pending=1
+      return
+    end
+    redis.call('HDEL',KEYS[3],kind)
+  end
+  send('u',',"k":"'..kind..'"')
+end
 if ARGV[4]=='j' and count>0 then send('j',',"m":'..tostring(muted)..',"d":'..tostring(deafened))
 elseif ARGV[4]=='m' and count>0 then send('m',',"on":'..tostring(muted))
 elseif (ARGV[4]=='d' or ARGV[4]=='d+') and count>0 then
   send('d',',"on":'..tostring(deafened)); if ARGV[4]=='d+' then send('m',',"on":'..tostring(muted)) end
-elseif ARGV[4]=='leave' then
-  if count==0 then send('l') else
+elseif ARGV[4]=='leave' or ARGV[4]=='detach' then
+  if count==0 then redis.call('DEL',KEYS[3]); send('l') else
     flags()
-    for _,kind in ipairs(cjson.decode(ARGV[6])) do if not pubs[kind] then send('u',',"k":"'..kind..'"') end end
+    for _,kind in ipairs(cjson.decode(ARGV[6])) do unpublish(kind) end
     watches()
   end
+elseif ARGV[4]=='expire' and count>0 then
+  for _,kind in ipairs({'s','sa'}) do
+    if redis.call('HGET',KEYS[3],kind)==ARGV[7] then unpublish(kind) end
+  end
 elseif ARGV[4]=='u' then
-  for _,kind in ipairs(cjson.decode(ARGV[6])) do if not pubs[kind] then send('u',',"k":"'..kind..'"') end end
-elseif ARGV[4]=='p' and pubs[ARGV[5]] then send('p',',"k":"'..ARGV[5]..'"')
+  for _,kind in ipairs(cjson.decode(ARGV[6])) do unpublish(kind) end
+elseif ARGV[4]=='p' and pubs[ARGV[5]] then
+  if ARGV[5]=='s' or ARGV[5]=='sa' then redis.call('HDEL',KEYS[3],ARGV[5]) end
+  send('p',',"k":"'..ARGV[5]..'"')
 elseif ARGV[4]=='w' and count>0 then watches()
 end
-return 1
+return pending
+"#;
+
+// A take-over's stamp (Redis `TIME`, µs) and its notice in one Redis turn:
+// the notices go out in the order of their stamps, so the later take-over
+// wins on every API process. Digits by hand: Lua prints a large number in
+// exponent form.
+const TAKE_OVER: &str = r#"
+local now=redis.call('TIME')
+local n=now[1]..string.format('%06d',tonumber(now[2]))
+redis.call('PUBLISH',KEYS[1],'{"op":"vm","s":"'..ARGV[1]..'","c":"'..ARGV[2]..'","n":'..n..'}')
+return n
 "#;
 
 /// The earlier of two start times that may be missing.
@@ -181,6 +220,12 @@ impl VoiceRoster {
             .get(&id)
             .is_some_and(|socket| socket.rooms.values().any(|seat| !seat.deafened))
     }
+    fn lease_ms(&self) -> u64 {
+        self.connections
+            .inner
+            .voice_lease_ms
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
     async fn write_seat(
         &self,
         _id: ConnId,
@@ -199,11 +244,7 @@ impl VoiceRoster {
             w: seat.watches.clone(),
             ls: seat.live_since,
         })?;
-        let lease = self
-            .connections
-            .inner
-            .voice_lease_ms
-            .load(std::sync::atomic::Ordering::Relaxed);
+        let lease = self.lease_ms();
         self.connections
             .with_conn(|mut conn| {
                 let raw = raw.clone();
@@ -243,6 +284,8 @@ impl VoiceRoster {
             })
             .collect()
     }
+    /// Returns true only when a disconnected seat needs a check after
+    /// the reconnect grace. Redis also sees publications on other gateways.
     async fn aggregate_signal(
         &self,
         u: Uuid,
@@ -250,7 +293,9 @@ impl VoiceRoster {
         c: Uuid,
         mode: &str,
         kinds: &HashSet<TrackKind>,
-    ) -> Result<(), ApiError> {
+        seat_id: Option<Uuid>,
+    ) -> Result<bool, ApiError> {
+        let lease = self.lease_ms();
         let mode = mode.to_owned();
         let kinds_raw = encode(kinds)?;
         let kind = kinds
@@ -266,19 +311,21 @@ impl VoiceRoster {
                     redis::Script::new(AGGREGATE_SIGNAL)
                         .key(room_key(c))
                         .key(super::hub::voice_redis_channel(c))
+                        .key(format!("gb:voice:pending:{c}:{u}"))
                         .arg(u.to_string())
                         .arg(s.to_string())
                         .arg(c.to_string())
                         .arg(mode)
                         .arg(kind)
                         .arg(kinds_raw)
-                        .invoke_async::<i32>(&mut conn)
+                        .arg(seat_id.map(|id| id.to_string()).unwrap_or_default())
+                        .arg(lease)
+                        .invoke_async::<bool>(&mut conn)
                         .await
                 }
             })
             .await
-            .map_err(redis_err)?;
-        Ok(())
+            .map_err(redis_err)
     }
     pub async fn join_voice(
         &self,
@@ -286,6 +333,7 @@ impl VoiceRoster {
         u: Uuid,
         s: Uuid,
         c: Uuid,
+        take_over: bool,
     ) -> Result<VoiceJoin, ApiError> {
         let _guard = self.connections.inner.voice_ops.lock().await;
         let old = {
@@ -303,7 +351,7 @@ impl VoiceRoster {
                 .collect::<Vec<_>>()
         };
         for (cid, seat) in old {
-            self.drop_seat(id, u, cid, seat).await?;
+            self.drop_seat(u, cid, seat, SeatExit::Leave).await?;
         }
         let (seat, fresh) = {
             let mut sockets = self.connections.inner.sockets.write().await;
@@ -320,6 +368,7 @@ impl VoiceRoster {
                     deafened: false,
                     watches: HashSet::new(),
                     live_since: None,
+                    taken: None,
                 })
                 .clone();
             (seat, fresh)
@@ -373,7 +422,25 @@ impl VoiceRoster {
                 watching.replay = true;
                 events.push(watching);
             }
-            self.aggregate_signal(u, s, c, "j", &HashSet::new()).await?;
+            self.aggregate_signal(u, s, c, "j", &HashSet::new(), None)
+                .await?;
+            // Stamped before `voice_ops` is free: this process's handling of
+            // the notice ([`super::hub::ConnTable::voice_moved`]) waits for
+            // it and finds this seat the taker.
+            if take_over {
+                let n = self.take_over(u, s, c).await?;
+                if let Some(seat) = self
+                    .connections
+                    .inner
+                    .sockets
+                    .write()
+                    .await
+                    .get_mut(&id)
+                    .and_then(|socket| socket.rooms.get_mut(&c))
+                {
+                    seat.taken = Some(n);
+                }
+            }
             Ok(VoiceJoin {
                 snapshot: events,
                 opened,
@@ -384,9 +451,24 @@ impl VoiceRoster {
             if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
                 socket.rooms.remove(&c);
             }
-            let _ = self.drop_seat(id, u, c, seat).await;
+            let _ = self.drop_seat(u, c, seat, SeatExit::Leave).await;
         }
         result
+    }
+    /// Publishes the take-over notice to every socket of `u`; returns its
+    /// stamp.
+    async fn take_over(&self, u: Uuid, s: Uuid, c: Uuid) -> Result<u64, ApiError> {
+        self.connections
+            .with_conn(|mut conn| async move {
+                redis::Script::new(TAKE_OVER)
+                    .key(format!("{}{u}", super::hub::USER_PREFIX))
+                    .arg(s.to_string())
+                    .arg(c.to_string())
+                    .invoke_async::<u64>(&mut conn)
+                    .await
+            })
+            .await
+            .map_err(redis_err)
     }
     pub async fn leave_voice(
         &self,
@@ -406,15 +488,15 @@ impl VoiceRoster {
             }
             socket.rooms.remove(&c).expect("checked")
         };
-        self.drop_seat(id, u, c, seat).await?;
+        self.drop_seat(u, c, seat, SeatExit::Leave).await?;
         Ok(true)
     }
     pub(super) async fn drop_seat(
         &self,
-        _id: ConnId,
         u: Uuid,
         c: Uuid,
         seat: VoiceSeat,
+        exit: SeatExit,
     ) -> Result<(), ApiError> {
         self.connections
             .with_conn(|mut conn| async move {
@@ -427,8 +509,30 @@ impl VoiceRoster {
             })
             .await
             .map_err(redis_err)?;
-        self.aggregate_signal(u, seat.server_id, c, "leave", &seat.pubs)
-            .await?;
+        let (s, id) = (seat.server_id, seat.id);
+        let mode = match exit {
+            SeatExit::Leave => "leave",
+            SeatExit::Disconnect => "detach",
+        };
+        if self
+            .aggregate_signal(u, s, c, mode, &seat.pubs, Some(id))
+            .await?
+        {
+            let voice = self.clone();
+            let grace = std::time::Duration::from_millis(self.lease_ms());
+            tokio::spawn(async move {
+                tokio::time::sleep(grace).await;
+                if let Err(err) = voice
+                    .aggregate_signal(u, s, c, "expire", &HashSet::new(), Some(id))
+                    .await
+                {
+                    tracing::warn!(
+                        error = err.code(),
+                        "voice unpublish after disconnect failed"
+                    );
+                }
+            });
+        }
         Ok(())
     }
     pub async fn set_voice_mute(
@@ -491,6 +595,7 @@ impl VoiceRoster {
                 "m"
             },
             &HashSet::new(),
+            None,
         )
         .await?;
         Ok(true)
@@ -543,7 +648,7 @@ impl VoiceRoster {
         }
         if on {
             if let Err(err) = self
-                .aggregate_signal(u, s, c, "p", &HashSet::from([kind]))
+                .aggregate_signal(u, s, c, "p", &HashSet::from([kind]), None)
                 .await
             {
                 if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
@@ -559,7 +664,7 @@ impl VoiceRoster {
             {
                 removed.insert(audio);
             }
-            self.aggregate_signal(u, s, c, "u", &removed).await?;
+            self.aggregate_signal(u, s, c, "u", &removed, None).await?;
         }
         Ok(true)
     }
@@ -603,7 +708,8 @@ impl VoiceRoster {
         if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
             socket.rooms.insert(c, seat);
         }
-        self.aggregate_signal(u, s, c, "w", &HashSet::new()).await?;
+        self.aggregate_signal(u, s, c, "w", &HashSet::new(), None)
+            .await?;
         Ok(true)
     }
     pub async fn voice_snapshot(&self, s: Uuid) -> Result<Vec<VoiceEntry>, ApiError> {
@@ -1207,7 +1313,7 @@ mod tests {
         g.join_voice(id, u, s, c).await.unwrap();
         let new = g.connections.inner.sockets.read().await[&id].rooms[&c].clone();
         assert_ne!(old.id, new.id);
-        g.voice.drop_seat(id, u, c, old).await.unwrap();
+        g.voice.drop_seat(u, c, old, SeatExit::Leave).await.unwrap();
         assert_eq!(g.voice_snapshot(s).await.unwrap().len(), 1);
         g.detach(id).await;
     }

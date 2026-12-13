@@ -1,5 +1,5 @@
 //! Marking whole servers and everything as read (#245).
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::Client;

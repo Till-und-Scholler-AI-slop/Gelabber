@@ -445,6 +445,8 @@ async fn update_server(
     tx.commit().await?;
     if before.is_some() {
         access::announce(&state, server_id).await;
+    } else {
+        access::publish_changed(&state, server_id).await;
     }
     Ok(Json(Membership { server, ..member }.into()))
 }

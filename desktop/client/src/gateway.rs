@@ -885,13 +885,10 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        // `vc`: this client shows the chats of voice channels (GEL-211), so
-        // their events and typing come here too. A v0.16 server sends them
-        // only to an app that asks; from v0.17 on every app gets them.
-        // remove in v0.18. `limit`: over the
-        // account's socket limit, close with TOO_MANY_CONNECTIONS rather
-        // than answer 429 (GEL-541).
-        .ws_url("/ws?caps=vc,limit")
+        // `limit`: over the account's socket limit, a v0.17 server closes
+        // with TOO_MANY_CONNECTIONS rather than answer 429 (GEL-541); from
+        // v0.18 every socket gets the close. remove in v0.19.
+        .ws_url("/ws?caps=limit")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();
@@ -950,6 +947,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ProfileUpdate;
 
     fn id(n: u128) -> Uuid {
         Uuid::from_u128(n)
@@ -1124,6 +1122,51 @@ mod tests {
             assert_eq!(f, frame);
             assert_eq!(serde_json::to_string(&f).unwrap(), text);
         }
+    }
+
+    /// `pf` (GEL-278) as the server sends it reads as a profile; one whose
+    /// profile does not read is not a frame, and an op this client does
+    /// not know stays unknown whatever it carries.
+    #[test]
+    fn a_profile_frame_decodes_like_the_server_sends_it() {
+        let pf = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","avatar_url":null,"status_text":"da","accent_color":"#aabbcc","avatar_decoration":null}}"##;
+        let f: ServerFrame = serde_json::from_str(pf).unwrap();
+        assert_eq!(
+            f,
+            ServerFrame::Profile {
+                p: ProfileUpdate {
+                    user_id: id(1),
+                    name: "Ada".into(),
+                    avatar_url: None,
+                    status_text: Some("da".into()),
+                    accent_color: Some("#aabbcc".into()),
+                    avatar_decoration: None,
+                }
+            }
+        );
+        let bad = r#"{"op":"pf","p":{"user_id":"ada","name":"Ada"}}"#;
+        assert!(serde_json::from_str::<ServerFrame>(bad).is_err());
+        assert_eq!(undecodable_topic(bad), None);
+        let unknown =
+            r#"{"op":"pz","p":{"user_id":"00000000-0000-0000-0000-000000000001"},"s":"x","n":[1]}"#;
+        let f: ServerFrame = serde_json::from_str(unknown).unwrap();
+        assert_eq!(f, ServerFrame::Unknown);
+    }
+
+    /// `vm` (GEL-304) as the server sends it names where the call went;
+    /// without both it is not a frame.
+    #[test]
+    fn a_voice_moved_frame_decodes_like_the_server_sends_it() {
+        let vm = r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"}"#;
+        let f: ServerFrame = serde_json::from_str(vm).unwrap();
+        assert_eq!(f, ServerFrame::VoiceMoved { s: id(1), c: id(2) });
+        assert_eq!(serde_json::to_string(&f).unwrap(), vm);
+        assert!(
+            serde_json::from_str::<ServerFrame>(
+                r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001"}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1490,7 +1533,7 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        assert!(uri.ends_with("/ws?caps=vc,limit"), "{uri}");
+        assert!(uri.ends_with("/ws?caps=limit"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.
         assert!(upgrades.recv_timeout(Duration::from_millis(500)).is_err());
@@ -1600,8 +1643,34 @@ mod tests {
                     k: Some(crate::models::TrackKind::Sa),
                     on: None,
                     o: None,
+                    x: false,
                 },
                 serde_json::json!({"op":"sig","t":"p","s":s,"c":c,"k":"sa"}),
+            ),
+            // "Hierher holen" (GEL-304); a plain join says nothing of it.
+            (
+                ClientFrame::Sig {
+                    t: crate::models::SigKind::J,
+                    s,
+                    c,
+                    k: None,
+                    on: None,
+                    o: None,
+                    x: true,
+                },
+                serde_json::json!({"op":"sig","t":"j","s":s,"c":c,"x":true}),
+            ),
+            (
+                ClientFrame::Sig {
+                    t: crate::models::SigKind::J,
+                    s,
+                    c,
+                    k: None,
+                    on: None,
+                    o: None,
+                    x: false,
+                },
+                serde_json::json!({"op":"sig","t":"j","s":s,"c":c}),
             ),
         ];
         for (frame, json) in cases {

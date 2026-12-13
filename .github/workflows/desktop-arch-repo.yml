@@ -1,0 +1,106 @@
+# The pacman repository (Arch/Omarchy): package, signed database, a user's
+# install, upgrade and removal, as the artifact arch-repo. Publishing is
+# desktop-release.yml's. desktop-native.yml calls it after merge;
+# desktop-release.yml calls it for a release beside the uploads of the apps,
+# so the Windows app does not wait for the Arch container (GEL-582).
+name: Arch package and repository
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release to build the repository for (repository key, release URL); empty for checks
+        type: string
+        required: false
+        default: ""
+    secrets:
+      ARCH_REPO_GPG_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.release_tag }}
+
+jobs:
+  arch-repo:
+    name: Arch package and repository
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    env:
+      # Releases sign with the repository key; everything else with a
+      # throwaway key that only this job trusts.
+      ARCH_REPO_GPG_KEY: ${{ inputs.release_tag != '' && secrets.ARCH_REPO_GPG_KEY || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the native app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gelabber-native-linux-x64
+
+      # Xvfb, lavapipe and the X11 libraries winit loads, for the native app's
+      # start after its install.
+      - name: Check PKGBUILD and .SRCINFO
+        run: |
+          pacman -Syu --noconfirm --needed git xorg-server-xvfb xorg-xauth vulkan-swrast \
+            libxkbcommon-x11 libxcursor libxrandr libxi
+          useradd -m builder
+          cp -r desktop/packaging/arch /tmp/arch && chown -R builder /tmp/arch
+          cd /tmp/arch/native
+          sudo -u builder makepkg --printsrcinfo | diff -u .SRCINFO -
+
+      - name: Build package and repository
+        env:
+          TAG: ${{ env.RELEASE_TAG }}
+          PUBLISH: ${{ vars.ARCH_REPO_PUBLISH }}
+        run: |
+          set -euo pipefail
+          if [ -n "$TAG" ]; then
+            # The package must be built from the released source.
+            if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+              echo "release $TAG must be built from its tag, not $GITHUB_REF"; exit 1
+            fi
+            if [ "$PUBLISH" = true ] && [ -z "$ARCH_REPO_GPG_KEY" ]; then
+              echo "ARCH_REPO_PUBLISH is on but the ARCH_REPO_GPG_KEY secret is missing"; exit 1
+            fi
+            # The package gets its version from the tag, the app in it from the
+            # desktop workspace: the same, or the release is not built.
+            desktop/packaging/native/version.sh --tag "$TAG" >/dev/null
+            version="$TAG"
+            url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/gelabber-native-linux-x64.tar.gz"
+          else
+            # Test builds: the workspace version plus the run number.
+            version="$(desktop/packaging/native/version.sh).r${GITHUB_RUN_NUMBER}"
+            url=""
+          fi
+          desktop/packaging/arch/repo.sh build "$version" gelabber-native-linux-x64.tar.gz site $url
+          cp desktop/packaging/arch/README.md site/README.md
+
+      # On a copy: the upgrade test adds a newer pkgrel to the repository it
+      # installs from. The manifest is the repository as built and signed.
+      - name: Install, upgrade and remove like a user
+        run: |
+          set -euo pipefail
+          find site ! -type d -exec sha256sum {} + | sort -k2 > site.sha256
+          rm -rf site-test
+          cp -a site site-test
+          desktop/packaging/arch/repo.sh test site-test gelabber-native-linux-x64.tar.gz
+
+      # What goes out is what was built and signed once, not what the test changed.
+      - name: The repository is as built
+        run: |
+          set -euo pipefail
+          find site ! -type d -exec sha256sum {} + | sort -k2 | diff -u site.sha256 -
+
+      - name: Upload the repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arch-repo
+          path: site
+          retention-days: 14

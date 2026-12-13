@@ -2,13 +2,15 @@
 //! Every route goes through the [`Operator`] extractor: `401` without a
 //! session, `404` for anyone who is not an operator. The one route outside
 //! the area, `POST /api/servers/{id}/reports`, lives in [`reports`] beside
-//! the operators' side of reports.
+//! the operators' side of reports, and `GET /api/notice` in [`notice`]
+//! beside publishing it.
 
 pub mod access;
 pub mod accounts;
 pub mod admission;
 pub mod audit;
 pub mod invitations;
+pub mod notice;
 pub mod reports;
 pub mod servers;
 pub mod usage;
@@ -30,6 +32,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/operator", get(overview))
         .merge(accounts::router())
         .merge(invitations::router())
+        .merge(notice::router())
         .merge(servers::router())
         .merge(reports::router())
         .merge(usage::router())

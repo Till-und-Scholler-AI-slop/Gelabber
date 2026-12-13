@@ -16,6 +16,8 @@ crate::strings! {
     recovery_retry_now = "Jetzt erneut versuchen" | "Try again now";
     recovery_signing_out = "Wird abgemeldet…" | "Signing out…";
     recovery_sign_out_again = "Erneut abmelden" | "Sign out again";
+    /// The instance's status page, in the browser (GEL-308).
+    recovery_status = "Status ansehen" | "View status";
 
     // The instance setup (native only). "Instanz": the Gelabber
     // installation the app connects to; "Server" is a community there.
@@ -56,14 +58,20 @@ crate::strings! {
     setup_switch_in_call_message = "Du verlässt dabei den Sprachkanal."
         | "This makes you leave the voice channel.";
     setup_switch_in_call_confirm = "Instanz wechseln" | "Switch instance";
+
+    // `gelabber://` links (GEL-312, native only).
+    link_refused = "Diesen Link kann Gelabber nicht öffnen."
+        | "Gelabber can’t open this link.";
+    link_switch_message = "Der Link gehört zu einer anderen Instanz. Du wechselst dafür dorthin."
+        | "The link belongs to another instance. Opening it switches you there.";
+    link_switch_in_call = "Der Link gehört zu einer anderen Instanz. Du verlässt dafür den Sprachkanal."
+        | "The link belongs to another instance. Opening it makes you leave the voice channel.";
     setup_updates_title = "Updates" | "Updates";
     setup_installing = "Wird installiert…" | "Installing…";
     setup_check_updates = "Nach Updates suchen" | "Check for updates";
     setup_checking_updates = "Suche läuft…" | "Checking…";
 
     // Updates (native only).
-    update_in_call = "Während eines Anrufs startet Gelabber nicht neu. Das Update kommt nach dem Auflegen."
-        | "Gelabber doesn’t restart during a call. The update comes after you hang up.";
     update_line_checking = " Suche läuft …" | " Checking…";
     update_line_latest = " Das ist die neueste Version." | " This is the latest version.";
     /// The update server answered with an error (GEL-540); the status sits
@@ -94,6 +102,8 @@ crate::strings! {
     /// The user menu's button while an update waits for a click.
     update_ready = "Update bereit" | "Update ready";
     update_later = "Später" | "Later";
+    // After an update, once (GEL-286): its button opens Settings › About.
+    whats_new_view = "Ansehen" | "View";
     // This app and the server more than one minor version apart (GEL-283).
     version_app_too_old = "Diese App ist zu alt für diesen Server. Lade die neue Version herunter."
         | "This app is too old for this server. Download the new version.";
@@ -172,6 +182,14 @@ pub fn recovery_retry_in(seconds: u64) -> String {
     match get() {
         Locale::De => format!("Neuer Versuch in {seconds} s"),
         Locale::En => format!("Trying again in {seconds} s"),
+    }
+}
+
+/// The question before a `gelabber://` link switches to its instance.
+pub fn link_switch_title(host: &str) -> String {
+    match get() {
+        Locale::De => format!("Zu {host} wechseln?"),
+        Locale::En => format!("Switch to {host}?"),
     }
 }
 
@@ -263,6 +281,14 @@ pub fn update_entry(action: &str, version: &str) -> String {
     match get() {
         Locale::De => format!("{action} ({version})"),
         Locale::En => format!("{action} ({version})"),
+    }
+}
+
+/// The notice after an update to `version` (GEL-286).
+pub fn whats_new_notice(version: &str) -> String {
+    match get() {
+        Locale::De => format!("Neu in Gelabber {version}"),
+        Locale::En => format!("New in Gelabber {version}"),
     }
 }
 

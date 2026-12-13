@@ -820,6 +820,7 @@ describe("composer long text (GEL-185)", () => {
       stamp: { generation: 0, userId: "u1" },
       content: "Nochmal",
       files: [],
+      createdAt: 0,
       status: "failed",
       stage: "bind",
       retry: true,

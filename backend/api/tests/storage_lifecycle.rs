@@ -1,5 +1,5 @@
 //! Real DB quotas/cascades, plus a local S3 failure proxy backed by real MinIO.
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

@@ -59,12 +59,20 @@ select_records
 # independent lock also rejects a changed archive even if its version is reused.
 apt-get update -o APT::Update::Error-Mode=any
 media_tab=$(printf '\t')
+set --
 while IFS="$media_tab" read -r target package version archive_arch checksum filename; do
     case "$package" in ''|*[!a-z0-9+.-]*) fail "invalid locked package name" ;; esac
-    download_directory="$media_debian_workspace/$package"
-    mkdir "$download_directory"
-    (cd "$download_directory" && apt-get download "$package:$target=$version")
-    set -- "$download_directory/"*.deb
+    set -- "$@" "$package:$target=$version"
+done < "$media_debian_records"
+# One download for every archive. APT names each file
+# <package>_<version>_<architecture>.deb, and a package name has no '_'.
+download_directory="$media_debian_workspace/download"
+mkdir "$download_directory"
+(cd "$download_directory" && apt-get download "$@")
+set -- "$download_directory/"*.deb
+[ "$#" -eq "$(wc -l < "$media_debian_records")" ] || fail "unexpected downloaded archive count"
+while IFS="$media_tab" read -r target package version archive_arch checksum filename; do
+    set -- "$download_directory/${package}_"*"_$archive_arch.deb"
     [ "$#" -eq 1 ] && [ -f "$1" ] || fail "unexpected downloaded archive count: $package"
     mv "$1" "$media_debian_archives/$package.deb"
 done < "$media_debian_records"

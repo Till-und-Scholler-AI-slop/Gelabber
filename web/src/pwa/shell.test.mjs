@@ -47,6 +47,16 @@ describe("app shell", () => {
     });
   });
 
+  it("asks Chromium to open links in the installed app", () => {
+    // GEL-312: a link of the instance opens the installed app, and a
+    // running window takes it through launchQueue (pwa/launch.ts) instead
+    // of loading the page again.
+    expect(manifest).toMatchObject({
+      handle_links: "preferred",
+      launch_handler: { client_mode: ["focus-existing", "auto"] },
+    });
+  });
+
   it("names icons that exist at the size it states", () => {
     const icons = [...link("apple-touch-icon"), ...link("icon")];
     for (const icon of icons) {

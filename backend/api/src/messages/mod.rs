@@ -376,7 +376,37 @@ async fn create_message(
 ) -> Result<Response, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     access.require_send()?;
+    let Some(nonce) = body.nonce else {
+        return send_message(state, user, channel_id, access, headers, body).await;
+    };
+    // A send repeated by a client that could not tell whether the first
+    // one arrived (GEL-306) answers with that message, before the checks
+    // and side effects of a new one: its uploads are bound by now.
+    let (db, author) = (state.db.clone(), user.id);
+    if let Some(sent) = sent_before(&db, channel_id, author, nonce).await? {
+        return Ok(Json(sent).into_response());
+    }
+    match send_message(state, user, channel_id, access, headers, body).await {
+        // The same attempt, sent again while this one ran, was written
+        // first; the unique index fails this insert, or its uploads are
+        // bound already.
+        Err(err) => match sent_before(&db, channel_id, author, nonce).await? {
+            Some(sent) => Ok(Json(sent).into_response()),
+            None => Err(err),
+        },
+        created => created,
+    }
+}
 
+/// A new message: `201 Created`.
+async fn send_message(
+    state: AppState,
+    user: User,
+    channel_id: Uuid,
+    access: MessagingChannel,
+    headers: HeaderMap,
+    body: CreateBody,
+) -> Result<Response, ApiError> {
     let mut errors = FieldErrors::new();
     let content = validate::content_optional(&body.content, &mut errors);
     let attachment_ids =
@@ -501,8 +531,8 @@ async fn create_message(
         other => other,
     };
     let row = sqlx::query_as::<_, MessageInsert>(
-        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
          RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone",
     )
     .bind(channel_id)
@@ -515,6 +545,7 @@ async fn create_message(
     .bind(&mentioned.here_users)
     .bind(sender_only)
     .bind(&mentioned.hidden)
+    .bind(body.nonce)
     .fetch_one(&mut *tx)
     .await?;
     let bound =
@@ -1512,11 +1543,53 @@ async fn message_for(
         return Err(ApiError::NotFound);
     }
     let access = messaging_channel(db, row.channel_id, user_id).await?;
+    Ok((access, read_by(db, row, user_id).await?))
+}
+
+/// `row` with its attachments, quote and link previews, as `viewer` reads
+/// them.
+async fn read_by(db: &PgPool, row: MessageRow, viewer: Uuid) -> Result<Message, ApiError> {
     let mut message = Message::from(row);
     message.attach(attachments::for_message(db, message.id).await?);
-    replies::for_messages(db, std::slice::from_mut(&mut message), Some(user_id)).await?;
+    replies::for_messages(db, std::slice::from_mut(&mut message), Some(viewer)).await?;
     previews::for_messages(db, std::slice::from_mut(&mut message)).await?;
-    Ok((access, message))
+    Ok(message)
+}
+
+/// `$1` the author, who reads it ([`message_columns`]); `$2` the nonce.
+const MESSAGE_BY_NONCE_SQL: &str = concat!(
+    "SELECT ",
+    message_columns!("1"),
+    ", m.hidden_mentions, m.sender_only \
+     FROM messages m JOIN users u ON u.id = m.author_id \
+     WHERE m.author_id = $1 AND m.client_nonce = $2"
+);
+
+/// The message `author` already sent with `nonce` (GEL-306), as its create
+/// answer shows it. The same attempt in another channel is no repeat of
+/// it: `nonce` is `taken`.
+async fn sent_before(
+    db: &PgPool,
+    channel_id: Uuid,
+    author: Uuid,
+    nonce: Uuid,
+) -> Result<Option<Message>, ApiError> {
+    let Some(row) = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_NONCE_SQL)
+        .bind(author)
+        .bind(nonce)
+        .fetch_optional(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if row.channel_id != channel_id {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "nonce", "taken",
+        )])));
+    }
+    let mut message = read_by(db, row, author).await?;
+    message.nonce = Some(nonce);
+    Ok(Some(message))
 }
 
 async fn load_page(

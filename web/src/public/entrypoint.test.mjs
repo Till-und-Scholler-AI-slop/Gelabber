@@ -366,6 +366,49 @@ onPosix("public pages at start", { timeout: TEST_LIMIT_MS }, () => {
     );
   });
 
+  // GEL-308: the card "Server antwortet nicht" links it.
+  it("names a status address in public-pages.json, written as JSON can read it", () => {
+    const url = "https://status.example.org/gelabber?view=1&x=%20";
+    const result = publish({ GELABBER_STATUS_URL: ` ${url} ` });
+    expect(result.json).toEqual({
+      version: 1,
+      landing: false,
+      legal: {},
+      status_url: url,
+    });
+    expect(result.log).toContain(`the app links the status page ${url}`);
+    // Beside published pages too.
+    expect(
+      publish({ ...OPERATOR, GELABBER_STATUS_URL: url }).json,
+    ).toMatchObject({
+      legal: { imprint: expect.any(Object) },
+      status_url: url,
+    });
+  });
+
+  it("leaves out a status address that is not a plain http(s) URL", () => {
+    for (const value of [
+      "javascript:alert(1)",
+      "status.example.org",
+      'https://status.example.org/"}, "landing": true, "x": "',
+      "https://status.example.org/a\\b",
+      "https://status.example.org/a b",
+      "https://status.example.org/\tb",
+      "https://stätus.example.org/",
+    ]) {
+      const result = publish({ GELABBER_STATUS_URL: value });
+      expect(result.json, value).toEqual({
+        version: 1,
+        landing: false,
+        legal: {},
+      });
+      expect(result.log, value).toContain(
+        "warning: GELABBER_STATUS_URL is not an http(s):// URL",
+      );
+    }
+    expect(publish().log).not.toContain("status");
+  });
+
   it("links no legal page that could not be written", () => {
     // A broken privacy template makes its render fail after the flags are set.
     const broken = brokenTemplates();

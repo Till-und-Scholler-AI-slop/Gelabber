@@ -1,5 +1,5 @@
 //! Adversarial authorization transitions with sockets deliberately left open.
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::ws::{self, Ws, connect, send, until};

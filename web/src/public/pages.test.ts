@@ -63,6 +63,35 @@ describe("parsePublicPages", () => {
   });
 });
 
+describe("the status address (GEL-308)", () => {
+  it("is read when it is an http(s) URL", () => {
+    expect(
+      parsePublicPages({ ...ALL, status_url: "https://status.example.org/" })
+        .statusUrl,
+    ).toBe("https://status.example.org/");
+    expect(
+      parsePublicPages({ version: 1, status_url: "http://status.lan/x?y=1" }),
+    ).toEqual({ ...NO_PUBLIC_PAGES, statusUrl: "http://status.lan/x?y=1" });
+  });
+
+  it("is left out when absent or anything else", () => {
+    expect(parsePublicPages(ALL)).not.toHaveProperty("statusUrl");
+    for (const status_url of [
+      "javascript:alert(1)",
+      "/status",
+      "status.example.org",
+      "ftp://status.example.org/",
+      "",
+      7,
+      null,
+    ])
+      expect(
+        parsePublicPages({ ...ALL, status_url }),
+        String(status_url),
+      ).not.toHaveProperty("statusUrl");
+  });
+});
+
 describe("fetchPublicPages", () => {
   afterEach(() => vi.unstubAllGlobals());
 

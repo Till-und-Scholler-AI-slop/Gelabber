@@ -2,7 +2,7 @@
 //! local Klipy stand-in: the key stays on the server, media only from the
 //! allowlisted origin, GIFs as ordinary messages in channels and DMs.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

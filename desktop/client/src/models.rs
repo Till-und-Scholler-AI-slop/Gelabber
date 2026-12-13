@@ -844,6 +844,19 @@ pub struct Peer {
     pub avatar_url: Option<String>,
 }
 
+/// Someone's profile as it is now, as the gateway announces a change
+/// (GEL-278): `d.profile` of a member event `k: "m"` and `p` of `pf`.
+/// Bio, banner and pronouns are not in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProfileUpdate {
+    pub user_id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub status_text: Option<String>,
+    pub accent_color: Option<String>,
+    pub avatar_decoration: Option<String>,
+}
+
 // ----------------------------------------------------------------- messages
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1837,6 +1850,52 @@ pub struct ImageStaged {
     pub image: Uuid,
 }
 
+// ----------------------------------------------------------- operator notice
+
+/// What an operator's notice announces (GEL-308).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind {
+    Maintenance,
+    Outage,
+}
+
+/// The notice an operator published for everyone signed in (GEL-308).
+/// Changing it publishes a new one with a new id, so a dismissal holds
+/// for one version of the text. The texts are plain text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OperatorNotice {
+    pub id: Uuid,
+    pub kind: NoticeKind,
+    pub text_de: String,
+    pub text_en: String,
+    pub starts_at: Option<Timestamp>,
+    pub ends_at: Option<Timestamp>,
+    pub published_at: Timestamp,
+}
+
+impl OperatorNotice {
+    /// The text in `locale`.
+    pub fn text(&self, locale: gelabber_i18n::Locale) -> &str {
+        match locale {
+            gelabber_i18n::Locale::De => &self.text_de,
+            gelabber_i18n::Locale::En => &self.text_en,
+        }
+    }
+
+    /// Whether its end has come by `now`; the server stops sending it
+    /// then, and a client that still holds it hides it.
+    pub fn ended(&self, now: Timestamp) -> bool {
+        self.ends_at.is_some_and(|end| end <= now)
+    }
+}
+
+/// `GET /api/notice`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoticeAnswer {
+    pub notice: Option<OperatorNotice>,
+}
+
 // ------------------------------------------------------------------ gateway
 
 /// Presence as the gateway spells it.
@@ -2024,6 +2083,10 @@ pub enum ClientFrame {
         /// The owner of the Live a `w` watches.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         o: Option<Uuid>,
+        /// On a join: "Hierher holen" (GEL-304), the account's other devices
+        /// lose their seats. Only the one join the person asked for says it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        x: bool,
     },
     /// In front or not; `c` the conversation shown there, `n` that this app
     /// shows system notifications itself (GEL-125).
@@ -2144,6 +2207,18 @@ pub enum ServerFrame {
         #[serde(default)]
         native: bool,
     },
+    /// Someone the account shares a DM with changed their profile
+    /// (GEL-278); applied as the member event `k: "m"` is.
+    #[serde(rename = "pf")]
+    Profile { p: ProfileUpdate },
+    /// An operator published or removed the notice for everyone
+    /// (GEL-308): fetch `/notice` again.
+    #[serde(rename = "nt")]
+    OperatorNotice,
+    /// The account took its call to another device (GEL-304): the gateway
+    /// dropped this socket's seat. `s`/`c` name where the call went.
+    #[serde(rename = "vm")]
+    VoiceMoved { s: Uuid, c: Uuid },
     #[serde(other)]
     Unknown,
 }
@@ -2189,8 +2264,9 @@ impl EventFrame {
         Some(message)
     }
 
-    /// The server-topic event "access changed" (`t: "e"`, no `c`,
-    /// `d: {"k": "a"}`): roles, rights or a channel's access changed.
+    /// The server-topic event "server detail changed" (`t: "e"`, no `c`,
+    /// `d: {"k": "a"}`): roles, rights, a channel's access, the channels,
+    /// the categories, the server's name or icon changed.
     pub fn is_access_change(&self) -> bool {
         self.t == EventKind::E
             && self.c.is_none()
@@ -2202,8 +2278,33 @@ impl EventFrame {
                 == Some("a")
     }
 
+    /// The channel a "server detail changed" event says was deleted
+    /// (`d.channel_deleted`, GEL-278). A channel that leaves the detail
+    /// without it was taken from the user (a role changed).
+    pub fn deleted_channel(&self) -> Option<Uuid> {
+        if !self.is_access_change() {
+            return None;
+        }
+        self.d
+            .as_ref()?
+            .get("channel_deleted")?
+            .as_str()?
+            .parse()
+            .ok()
+    }
+
+    /// The profile a member event (`t: "e"`, no `c`, `k: "m"`, GEL-278)
+    /// carries, when it reads as one.
+    pub fn profile(&self) -> Option<ProfileUpdate> {
+        if self.t != EventKind::E || self.c.is_some() || self.kind() != Some("m") {
+            return None;
+        }
+        serde_json::from_value(self.d.as_ref()?.get("profile")?.clone()).ok()
+    }
+
     /// `d.k` of a server-level event: why a member left (`k` kick, `b`
-    /// ban, `x` account deleted) or what changed (`a` access, `o` owner).
+    /// ban, `x` account deleted) or what changed (`a` the server's
+    /// detail, `o` owner, `m` a member's profile).
     pub fn kind(&self) -> Option<&str> {
         self.d.as_ref()?.get("k")?.as_str()
     }
@@ -2338,6 +2439,10 @@ pub struct PublicPages {
     pub landing: bool,
     /// The published legal pages, in [`LegalPageKind::ALL`]'s order.
     pub legal: Vec<(LegalPageKind, LegalPage)>,
+    /// The instance's status page (`GELABBER_STATUS_URL`, GEL-308), which
+    /// the "Server antwortet nicht" card links to: an http or https
+    /// address only.
+    pub status_url: Option<String>,
 }
 
 impl PublicPages {
@@ -2365,9 +2470,16 @@ impl PublicPages {
                 (page.de.is_some() || page.en.is_some()).then_some((kind, page))
             })
             .collect();
+        let status_url = json
+            .get("status_url")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|address| url::Url::parse(address).ok())
+            .filter(|address| matches!(address.scheme(), "http" | "https"))
+            .map(String::from);
         Self {
             landing: json.get("landing") == Some(&serde_json::Value::Bool(true)),
             legal,
+            status_url,
         }
     }
 }

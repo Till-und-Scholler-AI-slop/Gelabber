@@ -59,17 +59,33 @@ def version_change(context):
 
 def feature_change(context, package):
     manifest = context / "backend" / package / "Cargo.toml"
-    content, changed = re.subn(r'(?m)^(serde = .*features = \[)"derive"(\].*)$',
-                             r'\1"derive", "rc"\2', manifest.read_text())
+    content, changed = re.subn(r'(?m)^(serde = .*features = \["derive")',
+                             r'\1, "alloc"', manifest.read_text())
     if changed != 1:
         raise RuntimeError("expected serde derive feature declaration")
     manifest.write_text(content)
 
 
+def test_manifest_change(context, package):
+    """A comment, a test target and a dev-dependency feature: nothing a release build reads."""
+    manifest = context / "backend" / package / "Cargo.toml"
+    content, changed = re.subn(r'(?m)^(tokio = .*features = \["test-util")',
+                             r'\1, "io-util"', manifest.read_text())
+    if changed != 1:
+        raise RuntimeError("expected tokio test-util dev-dependency declaration")
+    manifest.write_text(content + '\n# Local Docker cache acceptance test target.\n'
+                        '[[test]]\nname = "cache-acceptance"\npath = "tests/cache_acceptance.rs"\n')
+
+
+def test_source_change(context, package):
+    with (context / "backend" / package / "tests" / "integration.rs").open("a") as stream:
+        stream.write("\n// Local Docker cache acceptance test mutation.\n")
+
+
 def cache_evidence(log, package):
     stages = {}
     for match in re.finditer(r'(?m)^#(\d+) \[(dependencies|build) [^\]]+\] '
-                            r'RUN cargo build --locked --release -p gelabber-' + package, log):
+                            r'RUN [^\n]*?cargo build (?:--locked )?--release -p gelabber-' + package, log):
         vertex, stage = match[1], match[2]
         stages[stage] = {"vertex": vertex,
                          "cached": bool(re.search(r'(?m)^#' + vertex + r' CACHED$', log)),
@@ -171,7 +187,9 @@ class Runner:
                     ("other-source", lambda: source_change(context, "media" if package == "api" else "api"), True, True),
                     ("shared-source", lambda: source_change(context, "shared"), True, False),
                     ("release-version", lambda: version_change(context), True, False),
-                    ("external-feature", lambda: feature_change(context, package), False, False)]
+                    ("external-feature", lambda: feature_change(context, package), False, False),
+                    ("test-manifest", lambda: test_manifest_change(context, package), True, False),
+                    ("test-source", lambda: test_source_change(context, package), True, True)]
         for phase, mutate, dependency_cached, build_cached in variants:
             shutil.rmtree(context)
             shutil.copytree(snapshot, context)

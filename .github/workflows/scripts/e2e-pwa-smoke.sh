@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The PWA smoke of e2e-extended.yml's `faults` job: the service worker,
+# The PWA smoke of e2e-extended.yml's `pwa-smoke` job: the service worker,
 # manifest and install flow against the production nginx with the built
 # client, as docs/v0.6-pwa.md describes (`npm run test:pwa-smoke`).
 #

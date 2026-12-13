@@ -2,7 +2,7 @@
 //! server's text channels and voice channel chats (GEL-512), as far as
 //! each channel's history shows them.
 
-mod common;
+use crate::common;
 
 use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};

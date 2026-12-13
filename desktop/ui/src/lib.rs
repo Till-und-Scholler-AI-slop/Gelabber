@@ -7,6 +7,7 @@ pub mod icons;
 mod icons_generated;
 pub mod images;
 pub mod initials;
+pub mod links;
 pub mod platform;
 pub mod route;
 pub mod rules;
@@ -18,6 +19,7 @@ pub mod task;
 pub mod text;
 pub mod theme;
 pub mod toasts;
+pub mod whats_new;
 pub mod widgets;
 
 pub use app::{AppCtx, GelabberApp, Location, Nav};

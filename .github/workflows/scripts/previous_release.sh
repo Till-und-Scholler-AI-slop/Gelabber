@@ -47,6 +47,12 @@ version_line() {
       sed -n 's/^version = "\([0-9]*\.[0-9]*\)\..*"/v\1/p' "$root/backend/Cargo.toml" | head -1
       return ;;
   esac
+  # A local worktree already has the version branches from its last fetch.
+  if [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
+    local_line=$(git -C "$root" for-each-ref --sort=-version:refname --format='%(refname:lstrip=3)' 'refs/remotes/origin/v*' |
+      grep -E '^v[0-9]+\.[0-9]+$' | head -1)
+    if [ -n "$local_line" ]; then echo "$local_line"; return; fi
+  fi
   # The development line: the newest version branch on origin.
   { git -C "$root" ls-remote --heads origin 'v*' 2>/dev/null \
       || git -C "$root" for-each-ref --format='refs/heads/%(refname:lstrip=3)' 'refs/remotes/origin/v*'; } \

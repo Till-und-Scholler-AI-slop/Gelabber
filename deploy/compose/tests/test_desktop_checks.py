@@ -22,7 +22,7 @@ CARGO = """#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ['CALLS'], 'a') as out:
     out.write(json.dumps({'program': os.path.basename(sys.argv[0]), 'args': sys.argv[1:],
-                          'core': os.environ.get('GELABBER_MEDIA_LIB_DIR')}) + '\\n')
+                          'wrapper': os.environ.get('RUSTC_WRAPPER'), 'core': os.environ.get('GELABBER_MEDIA_LIB_DIR')}) + '\\n')
 sys.exit(1 if os.environ.get('FAIL_ON') in sys.argv[1:] else 0)
 """
 
@@ -68,6 +68,12 @@ class Checks(unittest.TestCase):
 
     def notes(self, result):
         return [line for line in result.stdout.splitlines() if line.startswith('pre-push: ')]
+
+    def test_uses_available_cache_without_requiring_it(self):
+        self.tool('sccache', '#!/bin/sh\n')
+        result, calls = self.run_step('Linux', 'lint')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[1]['wrapper'], os.environ.get('RUSTC_WRAPPER', 'sccache'))
 
     def test_macos_lints_every_crate_against_an_empty_core(self):
         result, calls = self.run_step('Darwin', 'lint')
@@ -147,7 +153,7 @@ class Checks(unittest.TestCase):
     def test_linux_runs_the_media_core_tests_and_builds_the_app(self):
         _, tests = self.run_step('Linux', 'test')
         self.assertIn(['--profile', 'ci-media'], [call['args'][2:4] for call in tests])
-        self.assertTrue(any('package(gelabber-media-core) | package(gelabber-call)' in call['args'] for call in tests))
+        self.assertTrue(any('package(gelabber-media-core) | (package(gelabber-call) & test(/^media::/))' in call['args'] for call in tests))
         self.assertTrue(all('--exclude' not in call['args'] and call['core'] is None for call in tests))
         result, builds = self.run_step('Linux', 'build')
         self.assertEqual([call['args'] for call in builds], [ ['build', '--locked', '--manifest-path', 'desktop/Cargo.toml', '-p', 'gelabber']])

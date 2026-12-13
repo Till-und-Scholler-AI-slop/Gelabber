@@ -1,5 +1,5 @@
-/* The notices under the top bar: the connection pill, the version pill and
-   the offer to turn notifications on (AppShell.tsx). One stack over the
+/* The notices under the top bar: the connection pill, the version pill, the
+   operators' notice and the offer to turn notifications on (AppShell.tsx). One stack over the
    page: each takes the place of those above it that are not up, so none
    hangs under an empty slot, and nothing below moves when one comes. */
 .gel-top-notices {
@@ -22,7 +22,12 @@
    (floating.css) and, on a phone, a new message's pop-up (ui.css) start
    under it. */
 @supports (anchor-name: --lr-top-notices) {
-  .gel-top-notices:has(.gel-offer, .gel-version__pill, .gel-connection__pill) {
+  .gel-top-notices:has(
+    .gel-offer,
+    .gel-version__pill,
+    .gel-connection__pill,
+    .gel-notice
+  ) {
     anchor-name: --lr-top-notices;
   }
 }

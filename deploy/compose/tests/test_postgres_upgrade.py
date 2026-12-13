@@ -41,6 +41,11 @@ class PostgresUpgrade(unittest.TestCase):
             calls = log.read_text().splitlines() if log.exists() else []
         return result, calls
 
+    def test_parallel_restore_reads_the_dump_by_filename(self):
+        script = SCRIPT.read_text()
+        self.assertIn('"$work:/restore:ro"', script)
+        self.assertIn('pg_restore -j 4 -U "$user" --no-owner --exit-on-error -d "$db" /restore/database.pgdump', script)
+
     def test_same_major_stops_nothing(self):
         result, calls = self.run_script('postgres:18.6-alpine3.24', 'old')
         self.assertEqual(result.returncode, 1)

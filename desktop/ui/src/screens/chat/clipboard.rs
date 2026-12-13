@@ -46,6 +46,15 @@ pub fn copy_message(ctx: &egui::Context, text: &str, toasts: &mut Toasts) {
     }
 }
 
+/// "Link kopieren" of a message or a channel (GEL-310): a toast either way.
+pub fn copy_place_link(ctx: &egui::Context, link: &str, toasts: &mut Toasts) {
+    if copy(ctx, link) {
+        toasts.notify(texts::place_link_copied());
+    } else {
+        toasts.error(texts::place_link_copy_failed());
+    }
+}
+
 /// "Link kopieren" of the invite dialog (InviteDialog.tsx): its status
 /// line, and whether the link went out.
 pub fn copy_link(ctx: &egui::Context, link: &str, summary: &str) -> (String, StatusTone, bool) {
@@ -79,5 +88,14 @@ mod tests {
         let mut toasts = Toasts::default();
         copy_message(&ctx, "Hallo", &mut toasts);
         assert_eq!(toasts.texts(), ["Text kopiert."]);
+    }
+
+    #[test]
+    fn a_place_link_that_could_not_be_copied_says_so() {
+        let ctx = egui::Context::default();
+        set_copier(&ctx, |_, _| false);
+        let mut toasts = Toasts::default();
+        copy_place_link(&ctx, "https://x/s/a/c/b", &mut toasts);
+        assert_eq!(toasts.texts(), ["Der Link konnte nicht kopiert werden."]);
     }
 }

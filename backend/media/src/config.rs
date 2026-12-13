@@ -25,8 +25,10 @@ const DEFAULT_READY_TIMEOUT_MS: u64 = 2000;
 const DEFAULT_JOIN_DEADLINE_MS: u64 = 10_000;
 const DEFAULT_PENDING_PER_IP: usize = 16;
 const DEFAULT_PENDING_MAX: usize = 1024;
-const DEFAULT_HEARTBEAT_MS: u64 = 20_000;
-const DEFAULT_IDLE_TIMEOUT_MS: u64 = 60_000;
+/// A peer whose client died without a close leaves the call within about
+/// 15 s (GEL-290): at most one heartbeat after the idle timeout.
+const DEFAULT_HEARTBEAT_MS: u64 = 5_000;
+const DEFAULT_IDLE_TIMEOUT_MS: u64 = 10_000;
 const DEFAULT_ICE_BIND: &str = "0.0.0.0:10000";
 /// Each worker is one native thread with its own UDP port.
 const MAX_WORKERS: usize = 64;
@@ -307,8 +309,8 @@ mod tests {
         assert_eq!(config.ice_ports(), Some(10000..=10000));
         assert_eq!(config.pending_per_ip, 16);
         assert_eq!(config.pending_max, 1024);
-        assert_eq!(config.heartbeat, Duration::from_secs(20));
-        assert_eq!(config.idle_timeout, Duration::from_secs(60));
+        assert_eq!(config.heartbeat, Duration::from_secs(5));
+        assert_eq!(config.idle_timeout, Duration::from_secs(10));
         assert!(config.layer_probe);
     }
 

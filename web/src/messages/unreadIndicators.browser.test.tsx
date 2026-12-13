@@ -1,6 +1,7 @@
-// The tab title follows the switch for the unread dot (GEL-204), with the
-// hook as the app shell mounts it.
+// The tab title follows the switch for the unread dot (GEL-204) and names
+// the place a page shows (GEL-315), with the hook as the app shell mounts it.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 
@@ -8,7 +9,11 @@ import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { readKey, type ReadState } from "./readState.ts";
-import { useUnreadIndicators } from "./unreadIndicators.ts";
+import {
+  channelPlace,
+  usePlaceTitle,
+  useUnreadIndicators,
+} from "./unreadIndicators.ts";
 
 const before = document.title;
 
@@ -34,7 +39,7 @@ afterEach(() => {
 });
 
 /** The hook's place in the app, with the account's read state loaded. */
-async function mount(rows: ReadState[]) {
+async function mount(rows: ReadState[], page?: ReactNode) {
   const client = new QueryClient();
   client.setQueryData(
     readKey({ userId: "lena", generation: scopeGeneration() }),
@@ -44,16 +49,24 @@ async function mount(rows: ReadState[]) {
     useUnreadIndicators();
     return <p>Gelabber</p>;
   }
-  return render(
+  const tree = (page?: ReactNode) => (
     <QueryClientProvider client={client}>
       <Shell />
-    </QueryClientProvider>,
+      {page}
+    </QueryClientProvider>
   );
+  const screen = await render(tree(page));
+  return { screen, show: (next?: ReactNode) => screen.rerender(tree(next)) };
+}
+
+function Channel({ name, server }: { name: string; server: string }) {
+  usePlaceTitle(channelPlace(name, server));
+  return <h1>{name}</h1>;
 }
 
 it("shows the dot for plain unread messages only while its switch is on", async () => {
   useMediaSettings.getState().patch({ unreadDot: false });
-  const screen = await mount([
+  const { screen } = await mount([
     {
       channel_id: "allgemein",
       server_id: "s1",
@@ -72,4 +85,34 @@ it("shows the dot for plain unread messages only while its switch is on", async 
   await expect.poll(() => document.title).toBe("• Gelabber");
   useMediaSettings.getState().patch({ unreadDot: false });
   await expect.poll(() => document.title).toBe("Gelabber");
+});
+
+const unread: ReadState = {
+  channel_id: "dm",
+  server_id: null,
+  read_message_id: null,
+  read_at: null,
+  read_order: null,
+  membership_at: "2026-01-01T00:00:00.000Z",
+  latest_order: 2,
+  unread_count: 2,
+  mention_count: 0,
+};
+
+it("names the shown channel and its server behind the unread mark", async () => {
+  const { show } = await mount(
+    [unread],
+    <Channel name="allgemein" server="Lerngruppe" />,
+  );
+  await expect
+    .poll(() => document.title)
+    .toBe("(2) #allgemein · Lerngruppe – Gelabber");
+  // A rename reaches the page, and the page the title.
+  await show(<Channel name="hausaufgaben" server="Lerngruppe" />);
+  await expect
+    .poll(() => document.title)
+    .toBe("(2) #hausaufgaben · Lerngruppe – Gelabber");
+  // A page that names no place leaves the app's name with its mark.
+  await show();
+  await expect.poll(() => document.title).toBe("(2) Gelabber");
 });

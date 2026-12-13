@@ -14,9 +14,12 @@ import { useAccountLocaleBridge } from "../i18n/account.ts";
 import { useDirectoryBridge } from "../discover/queries.ts";
 import { useBlocksBridge } from "../blocks/queries.ts";
 import { useFriendsBridge } from "../friends/queries.ts";
+import { NoticeBanner } from "../notice/NoticeBanner.tsx";
+import { useNoticeBridge } from "../notice/queries.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
 import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
+import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { useLiveNotices } from "../voice/useLiveNotices.ts";
 import { useCallWakeLock } from "../voice/wakeLock.ts";
 import {
@@ -29,6 +32,7 @@ import { useNotifiersBridge } from "../pwa/notifiers.ts";
 import { usePresenceModeBridge } from "../presence/mode.ts";
 import { useMessageToastsBridge } from "../messages/useMessageToasts.ts";
 import { RouteErrorPage } from "../pages/RouteErrorPage.tsx";
+import { useWhatsNewNotice } from "../whatsNew/useWhatsNewNotice.ts";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { ConnectionNotice } from "./ConnectionNotice.tsx";
 import { NotificationOffer } from "./NotificationOffer.tsx";
@@ -45,6 +49,7 @@ import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { useOutbox } from "../messages/queries.ts";
 
 function AuthenticatedRealtime() {
   useAuthenticatedSubscriptions();
@@ -55,6 +60,7 @@ function AuthenticatedRealtime() {
   useDirectoryBridge();
   useFriendsBridge();
   useBlocksBridge();
+  useNoticeBridge();
   return null;
 }
 
@@ -71,12 +77,7 @@ export function AppShell() {
   const bare = useRouterState({
     select: (state) => state.matches.some((match) => match.staticData.bare),
   });
-  const activeMedia = useVoice(
-    (state) =>
-      state.status === "joined" ||
-      state.playbackBlocked ||
-      state.lostCall !== null,
-  );
+  const activeMedia = useVoice(hasActiveMedia);
   useGatewaySession(user?.id ?? null);
   useIdlePresence(user?.id ?? null);
   // The conversation on screen, said with the focus (GEL-125).
@@ -84,10 +85,13 @@ export function AppShell() {
   // The channel on the page: the floating view stays off its call's page.
   const shownChannel = useParams({ strict: false }).channelId ?? null;
   useNotifiersBridge(user?.id ?? null);
+  // Sends that wait for the connection go once it is back (GEL-306).
+  useOutbox(user?.id ?? null);
   usePresenceModeBridge(user?.id ?? null);
   usePushSubscription(user?.id ?? null);
   useMessageToastsBridge();
   useLiveNotices();
+  useWhatsNewNotice(user?.id ?? null);
   useCallWakeLock(useVoice((state) => state.status === "joined"));
   // On a phone the offer sits at the bottom, with the toasts (GEL-514).
   const offerAtBottom = useOfferAtBottom();
@@ -127,6 +131,7 @@ export function AppShell() {
       <div className="gel-top-notices">
         {user ? <ConnectionNotice /> : null}
         <VersionNotice />
+        {user ? <NoticeBanner key={user.id} /> : null}
         {offerAtBottom ? null : offer}
       </div>
       <div id="app-content" tabIndex={workspace ? undefined : -1}>

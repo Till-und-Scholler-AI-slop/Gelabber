@@ -1,7 +1,7 @@
 //! Feedback (#542), the routes of signed-in people: the status, staging an
 //! image, creating entries, the list, replies, read marks and the image.
 
-mod common;
+use crate::common;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

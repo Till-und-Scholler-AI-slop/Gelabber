@@ -21,6 +21,7 @@ import {
   useUserId,
 } from "../auth/scope.ts";
 import { notifyError } from "../components/toasts.ts";
+import type { ProfileChange } from "../profile/changes.ts";
 import * as remote from "./api.ts";
 import type { DirectMessage } from "./types.ts";
 import { translate } from "../i18n/catalog.ts";
@@ -138,6 +139,34 @@ export function countRequestSend(
     );
   if (shown) void client.invalidateQueries({ queryKey: detail, exact: true });
   if (listed) void client.invalidateQueries({ queryKey: list, exact: true });
+}
+
+/** The DM with `profile`'s person, in the list and opened, shows their
+ * name and picture (GEL-278). */
+export function applyPeerProfile(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  profile: ProfileChange,
+): void {
+  const theirs = (dm: DirectMessage) => dm.peer.id === profile.user_id;
+  const patched = (dm: DirectMessage): DirectMessage => ({
+    ...dm,
+    peer: { ...dm.peer, name: profile.name, avatar_url: profile.avatar_url },
+  });
+  const list = dmKeys.list(userId, generation);
+  const rows = client.getQueryData<DirectMessage[]>(list);
+  if (rows?.some(theirs))
+    client.setQueryData<DirectMessage[]>(
+      list,
+      rows.map((dm) => (theirs(dm) ? patched(dm) : dm)),
+    );
+  for (const query of client
+    .getQueryCache()
+    .findAll({ queryKey: [...dmKeys.all(userId, generation), "detail"] })) {
+    const dm = query.state.data as DirectMessage | undefined;
+    if (dm && theirs(dm)) client.setQueryData(query.queryKey, patched(dm));
+  }
 }
 
 export function findCachedDm(

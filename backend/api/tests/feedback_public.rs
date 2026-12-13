@@ -1,7 +1,7 @@
 //! Feedback (#542), the public form: posting it, the confirmation link, the
 //! limits around both and the sweeper of pending entries.
 
-mod common;
+use crate::common;
 
 use std::collections::HashSet;
 use std::sync::Arc;

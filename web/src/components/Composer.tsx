@@ -385,7 +385,10 @@ export function Composer({
       composerInput.current?.focus();
     },
   }));
-  const unsent = attempts.filter((attempt) => attempt.status !== "sending");
+  // Queued ones go by themselves once the connection is back.
+  const unsent = attempts.filter(
+    (attempt) => attempt.status === "failed" || attempt.status === "uncertain",
+  );
 
   const insertText = (text: string) => {
     const input = composerInput.current;

@@ -8,6 +8,7 @@ import { useSession } from "./auth/session.ts";
 import { directoryKeys } from "./discover/queries.ts";
 import { validateDiscoverSearch } from "./discover/search.ts";
 import { feedbackKeys } from "./feedback/queries.ts";
+import { clearMessageJump, peekMessageJump } from "./messages/messageJump.ts";
 import { OPERATOR_PAGES } from "./operator/areas.ts";
 import { SETTINGS_AREAS } from "./pages/settingsAreas.ts";
 import { settingsOrigin } from "./pages/settingsClose.ts";
@@ -250,13 +251,6 @@ describe("where a signed-in visitor of the login page goes", () => {
         oidc_error: "failed",
       }),
     ).toBe("/settings/security?delete=1&oidc_error=failed");
-    // A flow a tab of the previous version started names the old area.
-    expect(
-      signedInTarget({
-        redirect: "/settings/konto?delete=1",
-        oidc_error: "failed",
-      }),
-    ).toBe("/settings/security?delete=1&oidc_error=failed");
     expect(signedInTarget({ redirect: "/d", oidc_error: "failed" })).toBe("/d");
   });
 });
@@ -410,7 +404,11 @@ describe("operator routes", () => {
 
   it("gives every page of Betrieb its own address inside the workspace", async () => {
     signIn(true);
-    expect(OPERATOR_PAGES).toEqual(OLD_PAGES.map(([, now]) => now));
+    // Hinweis (GEL-308) came after the move and has no old address.
+    expect(OPERATOR_PAGES).toEqual([
+      ...OLD_PAGES.map(([, now]) => now),
+      "notice",
+    ]);
     for (const page of OPERATOR_PAGES) {
       const matches = router.matchRoutes(`/operator/${page}`, {});
       expect(matches.map((match) => match.routeId)).toEqual([
@@ -559,6 +557,42 @@ describe("the friends page", () => {
     expect(tabOf("add")).toEqual({ tab: "add" });
     expect(tabOf("pending")).toEqual({ tab: "pending" });
     expect(tabOf("blocked")).toEqual({ tab: undefined });
+  });
+});
+
+describe("a link to a message", () => {
+  const server = "5b1c3f0e-8a2d-4c7e-9f10-2b3c4d5e6f70";
+  const channel = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const message = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+  afterEach(() => clearMessageJump(channel));
+
+  it("opens the conversation at the message and drops it from the address", () => {
+    for (const [routeId, path, params] of [
+      [
+        "/workspace/s/$serverId/c/$channelId",
+        `/s/${server}/c/${channel}`,
+        { serverId: server, channelId: channel },
+      ],
+      ["/workspace/d/$channelId", `/d/${channel}`, { channelId: channel }],
+    ] as const) {
+      const search = router.matchRoutes(path, { m: message }).at(-1)?.search;
+      expect(search).toEqual({ m: message });
+      expect(
+        redirectedTo(guard(routeId, params, { search, hash: "chat" })),
+      ).toBe(`${path}#chat`);
+      expect(peekMessageJump(channel)).toBe(message);
+      clearMessageJump(channel);
+    }
+  });
+
+  it("opens the conversation as usual without a message, or with a broken one", () => {
+    const path = `/s/${server}/c/${channel}`;
+    const search = router.matchRoutes(path, { m: "abc" }).at(-1)?.search;
+    expect(search).toMatchObject({ m: undefined });
+    expect(
+      guard("/workspace/s/$serverId/c/$channelId", {}, { search }),
+    ).toBeUndefined();
+    expect(peekMessageJump(channel)).toBeNull();
   });
 });
 

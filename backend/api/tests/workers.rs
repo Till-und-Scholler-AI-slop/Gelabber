@@ -2,7 +2,7 @@
 //! switch workers off or run their passes by hand, so a worker that a server
 //! never starts would pass all of them.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

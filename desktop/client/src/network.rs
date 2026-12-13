@@ -5,7 +5,8 @@
 use gelabber_i18n::{auth, shell as texts};
 
 /// A request that got no answer from the server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NetworkFault {
     /// No connection came about: refused, no such host, no route.
     Unreachable,

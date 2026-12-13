@@ -887,7 +887,7 @@ fn calls_block(
                 // As "Beitreten" on the voice page: the page opens and the
                 // call starts.
                 open(app);
-                app.call.join(server, room.channel);
+                voice::session::join(ui.ctx(), app, server, room.channel);
             }
         } else {
             let button = Button::new(servers::overview_open()).small();
@@ -1179,7 +1179,7 @@ fn streams_block(
             // Outside a call this joins it with the Live watched from the
             // start; in another call only the page opens.
             if !st.own && !st.here && st.allowed {
-                voice::hint::join_to_watch(app, server, st.channel, &[st.owner]);
+                voice::hint::join_to_watch(ui.ctx(), app, server, st.channel, &[st.owner]);
             } else {
                 app.nav.navigate(&format!("/s/{server}/c/{}", st.channel));
             }

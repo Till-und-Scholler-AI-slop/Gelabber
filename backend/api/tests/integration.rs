@@ -1,0 +1,96 @@
+//! The integration tests of gelabber-api, built as one test binary
+//! (GEL-566). Each file in `tests/` is a module of it, so a change to
+//! gelabber-api links one test executable instead of one per file.
+//! `autotests = false` in `Cargo.toml` stops Cargo from building each file
+//! on its own, and `every_test_file_is_a_module` fails when a file here is
+//! not declared below.
+
+mod common;
+
+mod access_revocation;
+mod account_deletion;
+mod account_export;
+mod account_mail;
+mod account_security;
+mod alt_text;
+mod attachments;
+mod auth;
+mod avatars;
+mod blocks;
+mod channel_access;
+mod chat_workflows;
+mod client_version;
+mod devices;
+mod directory;
+mod dms;
+mod feedback;
+mod feedback_operator;
+mod feedback_public;
+mod friends;
+mod gateway;
+mod gifs;
+mod http;
+mod limits;
+mod locale;
+mod media_ticket;
+mod member_list_events;
+mod messages;
+mod moderation;
+mod notice;
+mod notifications;
+mod oidc;
+mod operator;
+mod outbox_fairness;
+mod pictures;
+mod presence_mode;
+mod presence_race;
+mod previews;
+mod profile_card;
+mod push;
+mod reactions;
+mod read_sync;
+mod replies;
+mod roles;
+mod server_icons;
+mod servers;
+mod session_lifetime;
+mod shared_files;
+mod signal;
+mod storage_lifecycle;
+mod themes;
+mod upgrade;
+mod voice_aggregate;
+mod voice_chat;
+mod workers;
+
+/// A file or folder in `tests/` that this file does not declare would
+/// never be compiled; this test names it instead.
+#[test]
+fn every_test_file_is_a_module() {
+    let declared: Vec<&str> = include_str!("integration.rs")
+        .lines()
+        .filter_map(|line| line.strip_prefix("mod ")?.strip_suffix(';'))
+        .collect();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut missing: Vec<String> = std::fs::read_dir(&folder)
+        .expect("tests folder")
+        .map(|entry| entry.expect("tests folder entry").path())
+        .filter_map(|path| {
+            let module = if path.is_dir() {
+                path.file_name()?
+            } else if path.extension()? == "rs" {
+                path.file_stem()?
+            } else {
+                return None;
+            };
+            let module = module.to_str()?;
+            (module != "integration" && !declared.contains(&module))
+                .then(|| path.strip_prefix(&folder).unwrap().display().to_string())
+        })
+        .collect();
+    missing.sort();
+    assert!(
+        missing.is_empty(),
+        "not compiled: {missing:?}; declare each as `mod <name>;` in tests/integration.rs"
+    );
+}

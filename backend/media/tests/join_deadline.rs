@@ -1,7 +1,5 @@
-#[path = "support/authority.rs"]
-mod authority;
-#[path = "support/control.rs"]
-mod control;
+use crate::support::authority;
+use crate::support::control;
 // `/media/ws` closes sockets that hold no joined room past MEDIA_JOIN_DEADLINE_MS.
 
 use std::time::Duration;

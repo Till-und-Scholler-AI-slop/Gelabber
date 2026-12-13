@@ -2,7 +2,7 @@
 //! account changes it with `PUT /api/me/locale`, and the account's sockets
 //! hear about it (`lc`).
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

@@ -108,13 +108,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     let http = app.client.http().clone();
                     let body = json!({ "token": s.token, "password": s.password });
                     s.request = Some(Pending::spawn(app.client, async move {
-                        let done: Value = http
+                        #[derive(serde::Deserialize)]
+                        struct Done {
+                            providers_removed: u64,
+                        }
+                        let done: Done = http
                             .send(Method::POST, "/auth/password-reset/confirm", &body)
                             .await?;
-                        // Servers before v0.17 do not say; remove in v0.18.
-                        let removed = done["providers_removed"].as_u64().unwrap_or(0);
                         // A new session: take its user and CSRF token.
-                        Ok((http.session().await?, removed))
+                        Ok((http.session().await?, done.providers_removed))
                     }));
                 }
             }
