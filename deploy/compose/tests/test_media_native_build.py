@@ -211,6 +211,7 @@ class NativeCiBoundary(unittest.TestCase):
         self.assertEqual(run[run.index("--workdir") + 1], str(workspace / "backend"))
         self.assertIn(str(workspace) + ":" + str(workspace), run)
         self.assertIn(str(cache) + ":/cargo", run)
+        self.assertIn("/cargo/bin", run)
         self.assertIn("CARGO_TARGET_DIR=" + str(workspace / "backend/target/native-debian"), run)
         self.assertIn("RUSTUP_HOME=/usr/local/rustup", run)
         self.assertIn("CARGO_HOME=/cargo", run)

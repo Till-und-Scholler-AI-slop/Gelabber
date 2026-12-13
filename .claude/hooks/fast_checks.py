@@ -6,6 +6,7 @@ what failed (stderr shows why), once: when Claude stops again right after
 Checks whose tools are missing are skipped, and the slow ones (clippy, test
 suites) stay with CI and AGENTS.md.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -33,13 +34,14 @@ def changed_files(root):
         code, out = run(args, root, timeout=30)
         if code == 0:
             paths.update(line for line in out.splitlines() if line)
-    return sorted(path for path in paths if (root / path).exists())
+    return sorted(paths)
 
 
 def checks(root, paths):
     """(name, command, working directory) of each check the changed paths need."""
     found = []
-    has_rustfmt = shutil.which('cargo') and run(['cargo', 'fmt', '--version'], root, 30)[0] == 0
+    has_rustfmt = (any(p.endswith('.rs') for p in paths) and shutil.which('cargo')
+                   and run(['cargo', 'fmt', '--version'], root, 30)[0] == 0)
     for workspace in ('backend', 'desktop'):
         if has_rustfmt and any(p.startswith(workspace + '/') and p.endswith('.rs') for p in paths):
             found.append((f'{workspace}: cargo fmt',
@@ -51,6 +53,7 @@ def checks(root, paths):
     if scripts and (web / 'node_modules').is_dir() and shutil.which('node'):
         found.append(('web: eslint',
                       ['node', '--require', './eslint-ts6-register.cjs', './node_modules/eslint/bin/eslint.js',
+                       '--cache', '--cache-strategy', 'content', '--cache-location', 'node_modules/.cache/.eslintcache',
                        '--no-warn-ignored', *scripts], web))
         if any(p.endswith(('.ts', '.tsx')) for p in scripts):
             found.append(('web: tsc', ['node', './node_modules/typescript/bin/tsc', '--noEmit'], web))
@@ -61,6 +64,29 @@ def checks(root, paths):
     return found
 
 
+def fingerprint(root, paths):
+    # HEAD covers clean dependencies. Hash dirty files too, including config
+    # and untracked inputs. Never share successful runs across worktrees.
+    code, info = run(['git', 'rev-parse', '--absolute-git-dir', 'HEAD'], root)
+    if code or not paths:
+        return None, None
+    directory, head = info.splitlines()
+    digest = hashlib.sha256(head.encode())
+    digest.update(Path(__file__).read_bytes())
+    for name in paths:
+        path = root / name
+        if not path.is_file():
+            return None, None
+        digest.update(os.fsencode(name) + b'\0')
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    for tool in ('node', 'cargo', 'rustfmt'):
+        binary = shutil.which(tool)
+        digest.update(str((binary, Path(binary).stat().st_mtime_ns if binary else None)).encode())
+    modules = root / 'web/node_modules'
+    digest.update(str(modules.stat().st_mtime_ns if modules.is_dir() else None).encode())
+    return Path(directory) / 'gelabber-fast-checks', digest.hexdigest()
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -69,14 +95,30 @@ def main():
     retried = isinstance(data, dict) and bool(data.get('stop_hook_active'))
     root = Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.').resolve()
     failures = []
-    for name, args, cwd in checks(root, changed_files(root)):
+    paths = changed_files(root)
+    try:
+        cache, key = fingerprint(root, paths)
+        if cache and cache.exists() and cache.read_text() == key:
+            return 0
+    except OSError:
+        cache = None
+    selected = checks(root, [p for p in paths if (root / p).exists()])
+    if any(p.endswith('.rs') for p in paths) and not any('cargo fmt' in name for name, _, _ in selected):
+        cache = None
+    for name, args, cwd in selected:
         code, out = run(args, cwd)
         if code is None:
+            cache = None
             continue  # the tool could not start: not this change's fault
         if code != 0:
             failures.append(f'## {name} failed: {" ".join(args)} (in {cwd.relative_to(root) or "."})\n'
                             + '\n'.join(out.splitlines()[-TAIL:]))
     if not failures:
+        if cache:
+            try:
+                cache.write_text(key)
+            except OSError:
+                pass  # The cache is optional.
         return 0
     if retried:
         # Claude was sent back once; a failure it could not fix must not loop.

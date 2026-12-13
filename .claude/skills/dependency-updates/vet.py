@@ -51,6 +51,7 @@ commits are fetched into a temporary ref that is deleted at the end; the
 objects stay for the cherry-picks.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -370,7 +371,7 @@ def advisories(ecosystem, name, version):
     return [a.get("ghsa_id") for a in found]
 
 
-def vet(number, problems, ref):
+def vet(number, problems, ref, repo):
     say = lambda msg: problems.append(f"#{number}: {msg}")
     pr = gh_json("pr", "view", str(number), "--json",
                  "number,author,isCrossRepository,headRefName,headRefOid,state,commits")
@@ -388,15 +389,18 @@ def vet(number, problems, ref):
     head = run("git", "rev-parse", ref).strip()
     if head != pr["headRefOid"]:
         say(f"fetched head {head} is not the pull request's head {pr['headRefOid']}")
-    repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
     commits, updates, files = [], [], set()
-    for c in pr["commits"]:
+    def commit_details(commit):
+        return gh_json("api", f"repos/{repo}/commits/{commit['oid']}")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        details = list(pool.map(commit_details, pr["commits"]))
+    for c, api in zip(pr["commits"], details):
         sha = c["oid"]
         commits.append(sha)
         authors = [a["login"] for a in c["authors"]]
         if authors != [BOT]:
             say(f"commit {sha[:10]} has authors {authors}")
-        api = gh_json("api", f"repos/{repo}/commits/{sha}")
         verification = api["commit"]["verification"]
         if not verification["verified"]:
             say(f"commit {sha[:10]} is not verified ({verification['reason']})")
@@ -445,11 +449,12 @@ def vet(number, problems, ref):
 def main():
     if len(sys.argv) < 2 or not all(a.isdigit() for a in sys.argv[1:]):
         sys.exit(__doc__)
+    repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
     problems, results = [], []
     ref = f"refs/dependabot-vet-{os.getpid()}"
     try:
         for arg in sys.argv[1:]:
-            results.append(vet(int(arg), problems, ref))
+            results.append(vet(int(arg), problems, ref, repo))
     finally:
         subprocess.run(["git", "update-ref", "-d", ref], capture_output=True)
     for r in results:

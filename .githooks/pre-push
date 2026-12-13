@@ -16,10 +16,12 @@ each from its own worktree; the others wait for a free slot.
 A check's output goes to a log, shown when it fails; its lines that start
 with "pre-push: " are shown always, such as what it left out and why.
 """
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -114,7 +116,26 @@ def slot(count, folder):
         if not waiting:
             print(f'pre-push: all {count} check slots are busy, waiting for one', file=sys.stderr)
             waiting = True
-        time.sleep(5)
+        time.sleep(0.5)
+
+
+def check_package(root, logs, package, commands):
+    for step, command in commands:
+        log = logs / f'{package}-{step}.log'
+        start = time.monotonic()
+        with log.open('w') as out:
+            code = subprocess.run(['bash', '-c', command], cwd=root, stdin=subprocess.DEVNULL,
+                                  stdout=out, stderr=subprocess.STDOUT).returncode
+        result = 'ok' if code == 0 else f'FAILED (exit {code})'
+        print(f'pre-push: {package} {step}: {result} in {time.monotonic() - start:.0f}s', file=sys.stderr)
+        output = log.read_text(errors='replace').splitlines()
+        for line in output:
+            if line.startswith(NOTE):
+                print(line, file=sys.stderr)
+        if code != 0:
+            tail = '\n'.join(output[-TAIL:])
+            return (f'## {package} {step} failed: {command}\n(full log: {log})\n{tail}')
+    return None
 
 
 def main():
@@ -138,25 +159,15 @@ def main():
     lock = slot(int(os.environ.get('GELABBER_HOOK_SLOTS') or 3), folder)
     logs = root / git(root, 'rev-parse', '--git-path', 'gelabber-pre-push').strip()
     logs.mkdir(parents=True, exist_ok=True)
-    failures, failed = [], set()
+    if 'RUSTC_WRAPPER' not in os.environ and shutil.which('sccache'):
+        os.environ['RUSTC_WRAPPER'] = 'sccache'
+    packages = {}
     for package, step, command in todo:
-        if package in failed:
-            continue
-        log = logs / f'{package}-{step}.log'
-        start = time.monotonic()
-        with log.open('w') as out:
-            code = subprocess.run(['bash', '-c', command], cwd=root, stdin=subprocess.DEVNULL,
-                                  stdout=out, stderr=subprocess.STDOUT).returncode
-        result = 'ok' if code == 0 else f'FAILED (exit {code})'
-        print(f'pre-push: {package} {step}: {result} in {time.monotonic() - start:.0f}s', file=sys.stderr)
-        output = log.read_text(errors='replace').splitlines()
-        for line in output:
-            if line.startswith(NOTE):
-                print(line, file=sys.stderr)
-        if code != 0:
-            failed.add(package)
-            tail = '\n'.join(output[-TAIL:])
-            failures.append(f'## {package} {step} failed: {command}\n(full log: {log})\n{tail}')
+        packages.setdefault(package, []).append((step, command))
+    with ThreadPoolExecutor(max_workers=len(packages)) as pool:
+        jobs = [pool.submit(check_package, root, logs, package, commands)
+                for package, commands in packages.items()]
+        failures = [error for job in jobs if (error := job.result())]
     lock.close()
     if failures:
         print('\n\n'.join(failures) + '\n\npre-push: fix these, or push with --no-verify.', file=sys.stderr)

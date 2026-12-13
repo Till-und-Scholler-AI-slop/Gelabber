@@ -51,11 +51,40 @@ test -n "$restore_minio_volume"
 printf '%s\n' "$restore_minio_image" > "$restore_backup_dir/minio-image-id.txt"
 docker compose stop api web media
 docker compose stop minio
-backup_to database.pgdump \
-  docker compose exec -T postgres sh -c 'exec pg_dump -U "$POSTGRES_USER" --format=custom "$POSTGRES_DB"'
-backup_to minio-data.tgz \
-  docker run --rm --pull never --network none --read-only --user 0 \
-  --mount "type=volume,src=$restore_minio_volume,dst=/data,readonly" \
-  --entrypoint tar "$restore_minio_image" -czf - -C /data .
+dump_database() {
+  backup_to database.pgdump \
+    docker compose exec -T postgres sh -c 'exec pg_dump -U "$POSTGRES_USER" --format=custom "$POSTGRES_DB"'
+}
+archive_data() {
+  set -- docker run --rm --pull never --network none --read-only --user 0 \
+    --mount "type=volume,src=$restore_minio_volume,dst=/data,readonly" \
+    --entrypoint tar "$restore_minio_image"
+  if ! command -v pigz >/dev/null; then
+    "$@" -czf - -C /data .
+    return
+  fi
+  # Keep both exit codes even on shells without pipefail.
+  fifo="$restore_backup_dir/.tar.fifo"
+  mkfifo "$fifo"
+  pigz -c < "$fifo" &
+  compressor=$!
+  status=0
+  "$@" -cf - -C /data . > "$fifo" || status=$?
+  wait "$compressor" || status=$?
+  rm "$fifo"
+  return "$status"
+}
+if [ -n "$backup_age_recipient" ]; then
+  # An encryption failure must stop us before starting the next producer.
+  dump_database
+  backup_to minio-data.tgz archive_data
+else
+  dump_database &
+  dump_pid=$!
+  result=0
+  backup_to minio-data.tgz archive_data || result=$?
+  wait "$dump_pid" || result=$?
+  [ "$result" = 0 ] || exit "$result"
+fi
 (cd "$restore_backup_dir" && sha256sum "database.pgdump$backup_suffix" "minio-data.tgz$backup_suffix" minio-image-id.txt > SHA256SUMS)
 docker compose start minio api web media

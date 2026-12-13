@@ -149,13 +149,48 @@ class Run(unittest.TestCase):
     def push(self, local):
         env = {**os.environ, 'XDG_CACHE_HOME': self.tmp.name + '/cache'}
         return subprocess.run([sys.executable, str(HOOK), 'origin', 'url'], cwd=self.repo, env=env, text=True,
-                              input=f'refs/heads/feature {local} refs/heads/feature {ZERO}\n', capture_output=True)
+                              timeout=15, input=f'refs/heads/feature {local} refs/heads/feature {ZERO}\n', capture_output=True)
 
     def test_a_failing_check_stops_the_push_and_its_package(self):
         result = self.push(commit(self.repo, 'web/a.ts'))
         self.assertEqual(result.returncode, 1)
         self.assertIn('web lint: FAILED', result.stderr)
         self.assertNotIn('web test', result.stderr)
+
+    def test_packages_overlap_and_report_both_failures(self):
+        path = self.repo / '.agents/toolkit.json'
+        config = json.loads(path.read_text())
+        config['packages']['web']['commands']['lint'] = 'echo ready > pipe; exit 4'
+        config['packages']['desktop'] = {'path': 'desktop', 'commands': {
+            'lint': 'read line < pipe; echo "$line from web"; exit 5'}}
+        path.write_text(json.dumps(config))
+        head = commit(self.repo, 'web/main.ts', 'desktop/main.rs')
+        os.mkfifo(self.repo / 'pipe')
+        result = self.push(head)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('web lint: FAILED (exit 4)', result.stderr)
+        self.assertIn('desktop lint: FAILED (exit 5)', result.stderr)
+        self.assertIn('ready from web', result.stderr)
+        self.assertNotIn('web test', result.stderr)
+
+    def test_setup_matches_deployed_postgres_and_waits_for_all_installers(self):
+        cloud = (ROOT / '.claude/cloud-setup.sh').read_text()
+        compose = (ROOT / 'deploy/compose/compose.yaml').read_text()
+        major = compose.split('image: postgres:')[1].split('.')[0]
+        self.assertIn(f'pg_ctlcluster {major} main start', cloud)
+        self.assertIn('for pid in "$node_pid" "$rust_pid" "$postgres_pid"', cloud)
+        self.assertIn('wait "$pid" || status=$?', cloud)
+        server = (ROOT / '.claude/skills/test-services/own-postgres.sh').read_text()
+        self.assertEqual(server.count('pg_isready'), 1)
+        self.assertIn('max_connections=200', server)
+        self.assertIn('synchronous_commit=off', server)
+
+    def test_native_tests_and_single_typecheck(self):
+        packages = json.loads((ROOT / '.agents/toolkit.json').read_text())['packages']
+        backend = packages['backend']['commands']['test']
+        self.assertIn('CARGO_PROFILE_DEV_DEBUG=0', backend)
+        self.assertIn('run-native-ci.sh nextest run --locked', backend)
+        self.assertIn('build:vite', packages['web']['commands']['build'])
 
     def test_passing_checks_let_the_push_through(self):
         result = self.push(commit(self.repo, 'web/ok'))

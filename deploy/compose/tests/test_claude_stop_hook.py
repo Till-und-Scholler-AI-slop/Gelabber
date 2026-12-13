@@ -128,6 +128,28 @@ class Hook(unittest.TestCase):
         return subprocess.run([sys.executable, str(HOOK)], input=json.dumps(data), capture_output=True, text=True,
                               env={'CLAUDE_PROJECT_DIR': tmp, 'PATH': '/usr/bin:/bin'})
 
+    def test_only_unchanged_successes_are_cached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.failing_repo(tmp)
+            check = Path(tmp) / 'deploy/compose/tests/test_workflow_pins.py'
+            check.write_text("""from pathlib import Path
+import unittest
+class T(unittest.TestCase):
+    def test(self):
+        with Path('runs').open('a') as log:
+            log.write('x')
+        self.assertEqual(Path('../../../.github/workflows/ci.yml').read_text().strip(), 'on: push')
+""")
+            (Path(tmp) / '.git/info/exclude').write_text('runs\n__pycache__/\n')
+            for _ in range(2):
+                result = self.run_hook(tmp, {})
+                self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((check.parent / 'runs').read_text(), 'x')
+            (Path(tmp) / '.github/workflows/ci.yml').write_text('on: fail\n')
+            for _ in range(2):
+                self.assertEqual(self.run_hook(tmp, {}).returncode, 2)
+            self.assertEqual((check.parent / 'runs').read_text(), 'xxx')
+
     def test_a_second_stop_is_not_blocked_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.failing_repo(tmp)
