@@ -49,6 +49,9 @@ const GIF: &str = "00000000-0000-4000-8000-000000000203";
 const ORPHAN_REPLY: &str = "00000000-0000-4000-8000-000000000205";
 const BOBS_OWN: &str = "00000000-0000-4000-8000-000000000206";
 const FILE: &str = "00000000-0000-4000-8000-000000000301";
+// The client's id for the send attempt that wrote Bob's plan.
+const PLAN_NONCE: &str = "00000000-0000-4000-8000-000000000601";
+const NOTICE: &str = "00000000-0000-4000-8000-000000000701";
 
 /// The rows, in the previous release's schema. `{hash}` is the accounts'
 /// password hash, `{session}` the hash of Ada's session token. Every table
@@ -135,10 +138,10 @@ VALUES ('00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-0000000
         '00000000-0000-4000-8000-00000000000a', 'Hallo <@00000000-0000-4000-8000-00000000000b>',
         now() - interval '5 minutes', now() - interval '4 minutes',
         '{00000000-0000-4000-8000-00000000000b}');
-INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to)
+INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to, client_nonce)
 VALUES ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-000000000103',
         '00000000-0000-4000-8000-00000000000b', 'Der Plan', now() - interval '4 minutes',
-        '00000000-0000-4000-8000-000000000201');
+        '00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000601');
 INSERT INTO messages (id, channel_id, author_id, content, created_at, gif)
 VALUES ('00000000-0000-4000-8000-000000000203', '00000000-0000-4000-8000-000000000103',
         '00000000-0000-4000-8000-00000000000a', '', now() - interval '3 minutes',
@@ -215,6 +218,9 @@ INSERT INTO feedback_messages (feedback_id, author_kind, body, mail_state)
 VALUES ('00000000-0000-4000-8000-000000000501', 'operator', 'Danke!', 'sent');
 INSERT INTO beta_invitations (code, email)
 VALUES ('BETA-0001', 'frank@example.test');
+INSERT INTO operator_notices (id, kind, text_de, text_en, ends_at, created_by)
+VALUES ('00000000-0000-4000-8000-000000000701', 'maintenance', 'Wartung heute Abend',
+        'Maintenance tonight', now() + interval '1 day', '00000000-0000-4000-8000-00000000000a');
 "#;
 
 /// Tables whose rows [`ROWS`] writes but the test does not read back.
@@ -440,6 +446,17 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(orphan["reply"]["deleted"], true, "{orphan}");
     let bobs_page = get(&mut bob, &format!("/api/channels/{TEXT}/messages")).await;
     find(&bobs_page["messages"], "id", BOBS_OWN);
+    // Bob's client sends the plan again, not knowing it arrived before the
+    // upgrade: the answer is the plan, not a second message.
+    let resent = bob
+        .send(
+            Method::POST,
+            &format!("/api/channels/{TEXT}/messages"),
+            Some(json!({ "content": "Der Plan", "nonce": PLAN_NONCE })),
+        )
+        .await;
+    assert_eq!(resent.status, StatusCode::OK, "{}", resent.body);
+    assert_eq!(resent.body["id"], PLAN, "{}", resent.body);
 
     // Ada read up to Bob's plan: of what came after, Bob's reply is unread
     // (her own GIF is not, his message only for him is not hers).
@@ -483,6 +500,13 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         find(&settings, "id", SERVER)["level"],
         "mentions",
         "{settings}"
+    );
+    let notice = get(&mut ada, "/api/notice").await;
+    assert_eq!(notice["notice"]["id"], NOTICE, "{notice}");
+    assert_eq!(notice["notice"]["kind"], "maintenance", "{notice}");
+    assert_eq!(
+        notice["notice"]["text_en"], "Maintenance tonight",
+        "{notice}"
     );
     let theme = get(&mut ada, "/api/me/themes").await;
     assert_eq!(
