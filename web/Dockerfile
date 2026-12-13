@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:26.13.1-trixie AS build
+FROM node:26.14.0-trixie AS build
 WORKDIR /src
 # `.npmrc` has `legacy-peer-deps=true` (TS 7 vs typescript-eslint 8.70).
 # Copy it before `npm ci` — Node 26's npm otherwise fails the peer check.
@@ -9,7 +9,7 @@ RUN --mount=type=cache,id=gelabber-npm,target=/root/.npm npm ci
 COPY . .
 RUN npm run build
 
-FROM nginx:1.31.9-alpine
+FROM nginx:1.31.10-alpine
 ARG OCI_REVISION=unknown
 ARG OCI_VERSION=unknown
 ARG OCI_CREATED=unknown
