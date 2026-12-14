@@ -1,10 +1,10 @@
-// Dialogs for adding a server (create or join), creating/renaming a
+// Dialogs for adding a server (create or join), creating/editing a
 // category, and creating/editing a channel. Channel and category mutations
 // are optimistic (see `servers/queries.ts`), so those dialogs close the
 // moment the form is valid.
 
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { isMalformedAnswer } from "../api/wire.ts";
 import { currentUserId, useUserId } from "../auth/scope.ts";
@@ -29,7 +29,11 @@ import {
   validateChannelName,
   validateName,
 } from "../servers/rules.ts";
-import { channelRequest } from "../servers/channelRequest.ts";
+import {
+  categoryRequest,
+  channelRequest,
+  channelsToAlign,
+} from "../servers/channelRequest.ts";
 import {
   accessOf,
   sameAccess,
@@ -50,6 +54,7 @@ import { HashIcon, LinkIcon, PlusIcon, SpeakerIcon } from "./Icons.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { SubmitButton } from "./SubmitButton.tsx";
 import { Button } from "./ui/Button.tsx";
+import { Checkbox } from "./ui/Checkbox.tsx";
 import { FormField } from "./ui/FormField.tsx";
 import { RadioCard } from "./ui/RadioCard.tsx";
 import { Select } from "./ui/Select.tsx";
@@ -336,7 +341,7 @@ export function CategoryDialog({
   const t = useT(servers);
   const title =
     state?.mode === "edit"
-      ? t("category.renameTitle")
+      ? t("category.editTitle")
       : t("category.createTitle");
   const [dirty, setDirty] = useState(false);
   return (
@@ -366,14 +371,35 @@ function CategoryForm({
 }) {
   const t = useT(servers);
   const tc = useT(common);
-  const [initialName] = useState(
-    state.mode === "edit" ? state.category.name : "",
-  );
+  const editing = state.mode === "edit" ? state.category : null;
+  const [initialName] = useState(editing?.name ?? "");
   const [name, setName] = useState(initialName);
-  useReportDirty(onDirty, name !== initialName);
+  // The lists new channels start with (GEL-95), open unless limited.
+  const [initialAccess] = useState(editing ? accessOf(editing) : null);
+  const [access, setAccess] = useState(initialAccess);
+  const [initialSend] = useState(editing ? sendAccessOf(editing) : null);
+  const [send, setSend] = useState(initialSend);
+  // "Auch auf … übertragen": the channels it would change, as chosen now.
+  const [apply, setApply] = useState(false);
+  const differing = editing
+    ? channelsToAlign(
+        server.channels.filter((ch) => !isPendingId(ch.id)),
+        editing.id,
+        { access, send, roles: server.roles },
+      )
+    : [];
+  const applying = apply && differing.length > 0;
+  useReportDirty(
+    onDirty,
+    name !== initialName ||
+      !sameAccess(access, initialAccess) ||
+      !sameAccess(send, initialSend) ||
+      applying,
+  );
   const { errors, clearField, setFields } = useFormErrors();
   const create = useCreateCategory(server.id);
   const update = useUpdateCategory(server.id);
+  const listId = useId();
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -382,11 +408,24 @@ function CategoryForm({
       setFields({ name: fieldMessage("name", code) });
       return;
     }
+    const request = categoryRequest(editing, {
+      name,
+      initialAccess,
+      access,
+      initialSend,
+      send,
+      roles: server.roles,
+      channelIds: applying ? differing.map((ch) => ch.id) : [],
+    });
     // Optimistic: the row is already in the sidebar; errors roll it back.
-    if (state.mode === "edit") {
-      update.mutate({ id: state.category.id, name });
-    } else {
-      create.mutate(name);
+    if (request?.mode === "edit") {
+      update.mutate({
+        id: request.id,
+        patch: request.patch,
+        channelIds: request.channelIds,
+      });
+    } else if (request) {
+      create.mutate(request.input);
     }
     onClose();
   };
@@ -406,11 +445,47 @@ function CategoryForm({
         }}
         error={errors.fields.name}
       />
+      <ChannelAccessField
+        server={server}
+        of="category"
+        list="see"
+        value={access}
+        onChange={setAccess}
+      />
+      <ChannelAccessField
+        server={server}
+        of="category"
+        list="write"
+        value={send}
+        onChange={setSend}
+      />
+      {differing.length > 0 ? (
+        <div>
+          <Checkbox
+            label={t("category.applyToChannels", { count: differing.length })}
+            checked={apply}
+            onChange={(event) => setApply(event.target.checked)}
+            aria-describedby={listId}
+          />
+          <ul id={listId} className="category-apply__channels">
+            {differing.map((ch) => (
+              <li key={ch.id}>
+                {ch.kind === "voice" ? (
+                  <SpeakerIcon size={12} />
+                ) : (
+                  <HashIcon size={12} />
+                )}
+                {ch.name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
         <SubmitButton pending={false} pendingLabel="">
-          {state.mode === "edit" ? tc("save") : t("form.create")}
+          {editing ? tc("save") : t("form.create")}
         </SubmitButton>
       </div>
     </form>
@@ -418,6 +493,9 @@ function CategoryForm({
 }
 
 // ---------------------------------------------------------------------------
+
+/** A channel's two role lists as its dialog edits them. */
+type Lists = { access: AccessSelection; send: AccessSelection };
 
 export type ChannelDialogState =
   | { mode: "create"; categoryId: string | null; kind?: ChannelKind }
@@ -466,22 +544,6 @@ function ChannelForm({
   const editing = state.mode === "edit" ? state.channel : null;
   const [initialName] = useState(editing?.name ?? "");
   const [name, setName] = useState(initialName);
-  // "Alle Mitglieder" (`null`) unless the channel is limited.
-  const [initialAccess] = useState<AccessSelection>(
-    editing ? accessOf(editing) : null,
-  );
-  const [access, setAccess] = useState(initialAccess);
-  // Who writes or speaks (GEL-92): everyone who sees it unless limited.
-  const [initialSend] = useState<AccessSelection>(
-    editing ? sendAccessOf(editing) : null,
-  );
-  const [send, setSend] = useState(initialSend);
-  useReportDirty(
-    onDirty,
-    name !== initialName ||
-      !sameAccess(access, initialAccess) ||
-      !sameAccess(send, initialSend),
-  );
   const [kind, setKind] = useState<ChannelKind>(
     state.mode === "edit" ? state.channel.kind : (state.kind ?? "text"),
   );
@@ -497,9 +559,28 @@ function ChannelForm({
   // optimistic create has no real id yet, and a category deleted while this
   // dialog was open is gone. Anything else falls back to "Ohne Kategorie".
   const categories = server.categories.filter((c) => !isPendingId(c.id));
-  const parentId = categories.some((c) => c.id === categoryId)
-    ? categoryId
-    : "";
+  const parent = categories.find((c) => c.id === categoryId);
+  const parentId = parent?.id ?? "";
+
+  // Who sees it ("Alle Mitglieder", `null`, unless limited) and who writes
+  // or speaks (GEL-92). A new channel starts with its category's lists
+  // (GEL-95) until either field is edited; an edit starts with the channel's.
+  const [initial] = useState<Lists | null>(
+    editing ? { access: accessOf(editing), send: sendAccessOf(editing) } : null,
+  );
+  const [own, setOwn] = useState(initial);
+  const fromCategory: Lists = {
+    access: parent ? accessOf(parent) : null,
+    send: parent ? sendAccessOf(parent) : null,
+  };
+  const { access, send } = own ?? fromCategory;
+  const baseline = initial ?? fromCategory;
+  useReportDirty(
+    onDirty,
+    name !== initialName ||
+      !sameAccess(access, baseline.access) ||
+      !sameAccess(send, baseline.send),
+  );
 
   const preview = kind === "text" ? slugifyChannelName(name) : name.trim();
 
@@ -514,9 +595,9 @@ function ChannelForm({
       name,
       kind,
       categoryId: parentId,
-      initialAccess,
+      initialAccess: baseline.access,
       access,
-      initialSend,
+      initialSend: baseline.send,
       send,
       roles: server.roles,
     });
@@ -598,13 +679,13 @@ function ChannelForm({
         server={server}
         list="see"
         value={access}
-        onChange={setAccess}
+        onChange={(next) => setOwn({ access: next, send })}
       />
       <ChannelAccessField
         server={server}
         list={kind === "voice" ? "speak" : "write"}
         value={send}
-        onChange={setSend}
+        onChange={(next) => setOwn({ access, send: next })}
       />
       <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">

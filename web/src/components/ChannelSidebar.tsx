@@ -806,7 +806,7 @@ function SidebarRowMenu({
           },
           {
             kind: "item",
-            label: t("rowMenu.renameCategory"),
+            label: t("rowMenu.editCategory"),
             icon: "pencil",
             onSelect: () => onEditCategory(category),
           },

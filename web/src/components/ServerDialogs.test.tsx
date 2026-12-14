@@ -4,7 +4,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
-import type { Channel, ServerDetail, ServerRole } from "../servers/types.ts";
+import type {
+  Category,
+  Channel,
+  ServerDetail,
+  ServerRole,
+} from "../servers/types.ts";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -18,8 +23,12 @@ vi.mock("./ui/Popover.tsx", () => ({
   ),
 }));
 
-import { channelRequest } from "../servers/channelRequest.ts";
-import { ChannelDialog } from "./ServerDialogs.tsx";
+import {
+  categoryRequest,
+  channelRequest,
+  channelsToAlign,
+} from "../servers/channelRequest.ts";
+import { CategoryDialog, ChannelDialog } from "./ServerDialogs.tsx";
 
 const created_at = "2026-11-01T00:00:00Z";
 const role = (
@@ -213,6 +222,113 @@ describe("Schreiben and Sprechen in the channel dialog (GEL-92)", () => {
   });
 });
 
+describe("the category dialog (GEL-95)", () => {
+  const planung: Category = {
+    id: "cat",
+    server_id: "s1",
+    name: "Planung",
+    created_at,
+    limited: true,
+    role_ids: ["r-mod"],
+    send_limited: false,
+    send_role_ids: [],
+  };
+  const inPlanung = (id: string, limited: boolean): Channel => ({
+    ...channel(limited, limited ? ["r-mod"] : []),
+    id,
+    name: id,
+    category_id: "cat",
+  });
+  const renderCategory = (
+    channels: Channel[],
+    state: Parameters<typeof CategoryDialog>[0]["state"],
+  ) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <CategoryDialog
+          server={{ ...withRoles, categories: [planung], channels }}
+          state={state}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+  it("offers Zugriff and Schreiben und Sprechen, saying they are for new channels", () => {
+    const html = renderCategory([], { mode: "create" });
+    expect(html.indexOf(">Zugriff</label>")).toBeLessThan(
+      html.indexOf(">Schreiben und Sprechen</label>"),
+    );
+    expect(html).toContain(
+      "Neue Kanäle in dieser Kategorie übernehmen diese Auswahl.",
+    );
+    expect(html).toContain(
+      "Für neue Kanäle: wer in Textkanälen schreibt und in Sprachkanälen spricht.",
+    );
+    expect(html).toContain(">Alle, die den Kanal sehen</span></button>");
+  });
+
+  it("starts from the category's lists when editing it", () => {
+    const html = renderCategory([], { mode: "edit", category: planung });
+    expect(html).toContain(">Moderation</span></button>");
+  });
+
+  it("offers to apply to the channels that differ, unchecked and named", () => {
+    const html = renderCategory(
+      [
+        inPlanung("termine", true),
+        inPlanung("lager", false),
+        inPlanung("kiste", false),
+      ],
+      { mode: "edit", category: planung },
+    );
+    expect(html).toContain("Auch auf 2 Kanäle übertragen");
+    const box = html.match(/<input type="checkbox"[^>]*aria-describedby[^>]*>/);
+    expect(box?.[0]).not.toContain("checked");
+    expect(html).toMatch(/<li>.*lager<\/li><li>.*kiste<\/li><\/ul>/);
+    expect(html).not.toMatch(/<li>.*termine<\/li>/);
+    expect(
+      renderCategory([inPlanung("lager", false)], {
+        mode: "edit",
+        category: planung,
+      }),
+    ).toContain("Auch auf 1 Kanal übertragen");
+  });
+
+  it("offers nothing to apply when every channel matches, or on create", () => {
+    expect(
+      renderCategory([inPlanung("termine", true)], {
+        mode: "edit",
+        category: planung,
+      }),
+    ).not.toContain("übertragen");
+    expect(
+      renderCategory([inPlanung("lager", false)], { mode: "create" }),
+    ).not.toContain("übertragen");
+  });
+
+  it("is in English too", () => {
+    setLocale("en");
+    const html = renderCategory(
+      [inPlanung("lager", false), inPlanung("kiste", false)],
+      { mode: "edit", category: planung },
+    );
+    expect(html).toContain(">Write and speak</label>");
+    expect(html).toContain(
+      "New channels in this category start with this selection.",
+    );
+    expect(html).toContain(
+      "For new channels: who writes in text channels and speaks in voice channels.",
+    );
+    expect(html).toContain("Also apply to 2 channels");
+    expect(
+      renderCategory([inPlanung("lager", false)], {
+        mode: "edit",
+        category: planung,
+      }),
+    ).toContain("Also apply to 1 channel<");
+  });
+});
+
 describe("channelRequest", () => {
   const form = {
     name: "spiele",
@@ -246,6 +362,7 @@ describe("channelRequest", () => {
         kind: "text",
         category_id: null,
         role_ids: ["r-mod"],
+        send_role_ids: [],
       },
     });
   });
@@ -311,13 +428,120 @@ describe("channelRequest", () => {
     expect(gone.mode === "edit" && gone.patch.send_role_ids).toEqual(["r-old"]);
   });
 
-  it("leaves access out while it is unchanged", () => {
+  it("leaves access out of an edit while it is unchanged", () => {
     const edit = channelRequest(
       { id: "spiele" },
       { ...form, initialAccess: [], access: [] },
     );
     expect(edit.mode === "edit" && edit.patch.role_ids).toBeUndefined();
-    const create = channelRequest(null, form);
-    expect(create.mode === "create" && create.input.role_ids).toBeUndefined();
+  });
+
+  it("sends both lists of a new channel, since one left out takes the category's (GEL-95)", () => {
+    const open = channelRequest(null, form);
+    expect(open.mode === "create" && open.input).toMatchObject({
+      role_ids: [],
+      send_role_ids: [],
+    });
+    // A category list whose roles are all gone: left out, so the channel
+    // takes it instead of `[]` opening the channel.
+    const ownerOnly = channelRequest(null, { ...form, access: [], send: [] });
+    expect(ownerOnly.mode === "create" && ownerOnly.input.role_ids).toBe(
+      undefined,
+    );
+    expect(ownerOnly.mode === "create" && ownerOnly.input.send_role_ids).toBe(
+      undefined,
+    );
+  });
+});
+
+describe("categoryRequest (GEL-95)", () => {
+  const form = {
+    name: "Planung",
+    initialAccess: null,
+    access: null,
+    initialSend: null,
+    send: null,
+    roles: [{ id: "r-mod" }, { id: "r-reg" }],
+    channelIds: [],
+  };
+  const planung = { id: "cat", name: "Planung" };
+
+  it("creates a category with its role lists, an open one left out", () => {
+    expect(
+      categoryRequest(null, { ...form, access: ["r-mod"], send: null }),
+    ).toEqual({
+      mode: "create",
+      input: { name: "Planung", role_ids: ["r-mod"] },
+    });
+  });
+
+  it("patches only what changed, and sends nothing when nothing did", () => {
+    expect(
+      categoryRequest(planung, {
+        ...form,
+        name: "Termine",
+        initialSend: ["r-reg"],
+        send: null,
+      }),
+    ).toEqual({
+      mode: "edit",
+      id: "cat",
+      patch: { name: "Termine", send_role_ids: [] },
+      channelIds: [],
+    });
+    expect(categoryRequest(planung, { ...form, name: " Planung " })).toBe(null);
+  });
+
+  it("applies to the checked channels even when the category is unchanged", () => {
+    expect(
+      categoryRequest(planung, { ...form, channelIds: ["termine", "lager"] }),
+    ).toEqual({
+      mode: "edit",
+      id: "cat",
+      patch: {},
+      channelIds: ["termine", "lager"],
+    });
+  });
+});
+
+describe("channelsToAlign (GEL-95)", () => {
+  const roles = [{ id: "r-mod" }, { id: "r-reg" }];
+  const of = (
+    id: string,
+    category_id: string | null,
+    access: string[] | null,
+    send: string[] | null,
+  ): Channel => ({
+    ...channel(access !== null, access ?? []),
+    id,
+    name: id,
+    category_id,
+    send_limited: send !== null,
+    send_role_ids: send ?? [],
+  });
+  const channels = [
+    of("gleich", "cat", ["r-mod"], null),
+    of("offen", "cat", null, null),
+    of("laut", "cat", ["r-mod"], ["r-reg"]),
+    of("anderswo", "other", null, null),
+    of("ohne", null, null, null),
+  ];
+
+  it("lists the category's channels that differ in who sees or who talks", () => {
+    const ids = channelsToAlign(channels, "cat", {
+      access: ["r-mod"],
+      send: null,
+      roles,
+    }).map((ch) => ch.id);
+    expect(ids).toEqual(["offen", "laut"]);
+  });
+
+  it("compares role sets, not order, and ignores roles deleted since", () => {
+    const ids = channelsToAlign(
+      [of("beide", "cat", ["r-reg", "r-mod"], null)],
+      "cat",
+      { access: ["r-mod", "r-old", "r-reg"], send: null, roles },
+    ).map((ch) => ch.id);
+    expect(ids).toEqual([]);
   });
 });

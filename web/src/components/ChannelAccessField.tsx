@@ -1,5 +1,6 @@
 // A channel's role lists in "Kanal erstellen" and "Kanal bearbeiten":
-// "Zugriff" (v0.10 roles, #516), and "Schreiben" or "Sprechen" (GEL-92). A
+// "Zugriff" (v0.10 roles, #516), and "Schreiben" or "Sprechen" (GEL-92),
+// and a category's in its dialog (GEL-95). A
 // field drawn like the "Kategorie" select that opens a checklist of
 // everyone ("Alle Mitglieder", "Alle, die den Kanal sehen") and the
 // server's roles.
@@ -27,18 +28,30 @@ import { Popover } from "./ui/Popover.tsx";
 import "./channelAccess.css";
 
 const COPY = {
-  see: { label: "channel.accessLabel", hint: "channel.accessHint" },
-  write: { label: "channel.writeLabel", hint: "channel.writeHint" },
-  speak: { label: "channel.speakLabel", hint: "channel.speakHint" },
-} as const satisfies Record<RoleList, object>;
+  channel: {
+    see: { label: "channel.accessLabel", hint: "channel.accessHint" },
+    write: { label: "channel.writeLabel", hint: "channel.writeHint" },
+    speak: { label: "channel.speakLabel", hint: "channel.speakHint" },
+  },
+  // A category's lists, which its new channels start with (GEL-95): one
+  // list for who writes in its text and speaks in its voice channels.
+  category: {
+    see: { label: "channel.accessLabel", hint: "category.accessHint" },
+    write: { label: "category.talkLabel", hint: "category.talkHint" },
+    speak: { label: "category.talkLabel", hint: "category.talkHint" },
+  },
+} as const satisfies Record<string, Record<RoleList, object>>;
 
 export function ChannelAccessField({
   server,
+  of = "channel",
   list,
   value,
   onChange,
 }: {
   server: Pick<ServerDetail, "roles">;
+  /** Whose lists: a channel's, or a category's for its new channels. */
+  of?: keyof typeof COPY;
   list: RoleList;
   value: AccessSelection;
   onChange: (next: AccessSelection) => void;
@@ -52,10 +65,11 @@ export function ChannelAccessField({
   const roles = rolesInOrder(server);
   const held = new Set(value ?? []);
   const summary = roleListSummary(list, value, server);
-  const label = t(COPY[list].label);
+  const copy = COPY[of][list];
+  const label = t(copy.label);
 
   return (
-    <FormField id={id} label={label} hint={t(COPY[list].hint)}>
+    <FormField id={id} label={label} hint={t(copy.hint)}>
       <span className="ui-select">
         <button
           ref={button}
