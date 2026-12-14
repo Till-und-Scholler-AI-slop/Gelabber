@@ -1127,3 +1127,85 @@ async fn category_and_channel_changes_reach_members_once(pool: PgPool) {
         vec![json!({"k": "a", "channel_deleted": chess})]
     );
 }
+
+/// A role with `administrator` (GEL-319) sees every channel: one limited to
+/// another role, one created limited afterwards, and the mentions in them.
+/// Taking the flag away hides them again.
+#[sqlx::test]
+async fn an_administrator_sees_every_channel(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let Team {
+        mut ada,
+        mut bob,
+        cara,
+        sid,
+        text,
+    } = team(&state).await;
+    let regulars = role(&mut ada, sid, "Stammgäste").await;
+    let res = patch_access(&mut ada, text, json!([regulars])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let admins = role(&mut ada, sid, "Admins").await;
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{admins}"),
+            Some(json!({"permissions": ["administrator"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    set_roles(&mut ada, sid, bob.user_id(), json!([admins])).await;
+
+    assert!(has(&detail(&mut bob, sid).await["channels"], text));
+    let res = bob
+        .send(
+            Method::POST,
+            &format!("/api/channels/{text}/messages"),
+            Some(json!({"content": "hallo"})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "Raum", "kind": "voice", "role_ids": [regulars]}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let voice = id(&res.body["id"]);
+    assert!(has(&detail(&mut bob, sid).await["channels"], voice));
+    let res = bob
+        .send(
+            Method::POST,
+            &format!("/api/channels/{voice}/media-ticket"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let (b, c) = (bob.user_id().to_owned(), cara.user_id().to_owned());
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/channels/{text}/messages"),
+            Some(json!({"content": format!("<@{b}> <@{c}>")})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["mentions"], json!([b]), "Cara does not see it");
+
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{admins}"),
+            Some(json!({"permissions": []})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let channels = detail(&mut bob, sid).await["channels"].clone();
+    assert!(!has(&channels, text) && !has(&channels, voice));
+    let res = bob
+        .send(Method::GET, &format!("/api/channels/{text}/messages"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+}

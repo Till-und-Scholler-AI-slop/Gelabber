@@ -37,7 +37,12 @@ use crate::widgets::{
 };
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
-const PERMISSIONS: [(Permission, Text, Text); 9] = [
+const PERMISSIONS: [(Permission, Text, Text); 10] = [
+    (
+        Permission::Administrator,
+        texts::permission_administrator_label,
+        texts::permission_administrator_hint,
+    ),
     (
         Permission::ManageServer,
         texts::permission_manage_server_label,
@@ -1995,7 +2000,7 @@ mod tests {
         for name in ["Inhaber", "Moderation", "Stammgäste", "Alle Mitglieder"] {
             harness.get_by_role_and_label(A11y::Button, name);
         }
-        // Moderation's panel: its name, the delete, the nine switches.
+        // Moderation's panel: its name, the delete, the ten switches.
         harness.get_by_role_and_label(A11y::Button, "Rolle löschen");
         harness.get_by_label("Name");
         click_node(&mut harness, "Server verwalten", |h| {
@@ -2023,11 +2028,95 @@ mod tests {
             h.query_by_label("Rolle löschen").is_none()
         });
         use egui_kittest::kittest::NodeT;
-        let switch = harness
-            .query_all_by_label("Server verwalten")
-            .next()
-            .expect("the switch");
-        assert!(switch.accesskit_node().is_disabled());
+        for label in ["Administrator", "Server verwalten"] {
+            let switch = harness.query_all_by_label(label).next().expect(label);
+            assert!(switch.accesskit_node().is_disabled(), "{label}");
+        }
+    }
+
+    /// "Administrator" shows on every panel but "Alle Mitglieder". Switching it on asks first: cancelled it stays off,
+    /// confirmed it saves with the role's own flags, and every other switch
+    /// shows on and fixed as included (GEL-319).
+    #[test]
+    fn the_owner_switches_administrator_on_after_asking() {
+        use crate::app::testkit::{
+            FakeApi, HOME, MODERATION, click_last, launcher, wait_for, wait_for_label,
+        };
+        use egui::accesskit::{Role as A11y, Toggled};
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("roles-administrator");
+        let log = Log::default();
+        let api = FakeApi::start(true, with_roles(log.clone()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Neue Rolle");
+        click_role(&mut harness, A11y::Link, "Rollen");
+        harness.run_steps(4);
+        let switch = |h: &egui_kittest::Harness<'_, _>, label: &str| {
+            let node = h.query_all_by_label(label).next().expect(label);
+            let node = node.accesskit_node();
+            (node.toggled(), node.is_disabled())
+        };
+        // Moderation's panel has it, off; "Alle Mitglieder"'s does not.
+        assert_eq!(
+            switch(&harness, "Administrator"),
+            (Some(Toggled::False), false)
+        );
+        click_role(&mut harness, A11y::Button, "Alle Mitglieder");
+        wait_for(&mut harness, "the base panel", |h| {
+            h.query_by_label("Rolle löschen").is_none()
+        });
+        assert!(harness.query_all_by_label("Administrator").next().is_none());
+        assert!(
+            harness
+                .query_all_by_label("Server verwalten")
+                .next()
+                .is_some()
+        );
+
+        click_role(&mut harness, A11y::Button, "Moderation");
+        let title = "„Moderation“ zum Administrator machen?";
+        let ask = |h: &mut egui_kittest::Harness<'_, _>| {
+            click_node(h, "Administrator", |h| {
+                h.query_all_by_label("Administrator").next().map(id_of)
+            });
+            wait_for_label(h, title);
+        };
+        ask(&mut harness);
+        click_last(&mut harness, A11y::Button, "Abbrechen");
+        wait_for(&mut harness, "the question gone", |h| {
+            h.query_by_label(title).is_none()
+        });
+        let path = format!("/roles/{MODERATION}");
+        assert!(logged(&log, "PATCH", &path).is_empty(), "nothing sent");
+        assert_eq!(switch(&harness, "Administrator").0, Some(Toggled::False));
+
+        ask(&mut harness);
+        click_last(&mut harness, A11y::Button, "Administrator geben");
+        wait_for(&mut harness, "the switch saved", |_| {
+            !logged(&log, "PATCH", &path).is_empty()
+        });
+        let sent: serde_json::Value =
+            serde_json::from_str(&logged(&log, "PATCH", &path)[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({"permissions": [
+                "administrator", "moderate_members", "manage_messages", "mention_everyone"
+            ]})
+        );
+        wait_for(&mut harness, "the included notes", |h| {
+            h.query_all_by_label("in „Administrator“ enthalten").count() == 9
+        });
+        assert_eq!(
+            switch(&harness, "Administrator"),
+            (Some(Toggled::True), false)
+        );
+        for other in ["Server verwalten", "Kanäle verwalten", "Live gehen"] {
+            assert_eq!(
+                switch(&harness, other),
+                (Some(Toggled::True), true),
+                "{other}"
+            );
+        }
     }
 
     /// "Rückgängig" shows next to "Gespeichert." after a switch, and a
@@ -2050,6 +2139,13 @@ mod tests {
                 .and_then(|n| n.accesskit_node().description())
                 .is_some_and(|d| d == "Speichert mit Enter oder wenn du das Feld verlässt.")
         });
+        // Administrator (GEL-319) adds a row above: bring the switch into view.
+        harness
+            .query_all_by_label("Kanäle verwalten")
+            .next()
+            .expect("the switch")
+            .scroll_to_me();
+        harness.run_steps(4);
         click_node(&mut harness, "Kanäle verwalten", |h| {
             h.query_all_by_label("Kanäle verwalten").next().map(id_of)
         });
@@ -2110,6 +2206,13 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
         wait_for_label(&mut harness, "Neue Rolle");
         click_role(&mut harness, A11y::Link, "Rollen");
+        // Administrator (GEL-319) adds a row above: bring the switch into view.
+        harness
+            .query_all_by_label("Kanäle verwalten")
+            .next()
+            .expect("the switch")
+            .scroll_to_me();
+        harness.run_steps(4);
         click_node(&mut harness, "Server verwalten", |h| {
             h.query_all_by_label("Server verwalten").next().map(id_of)
         });
@@ -2175,6 +2278,13 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
         wait_for_label(&mut harness, "Neue Rolle");
         click_role(&mut harness, A11y::Link, "Rollen");
+        // Administrator (GEL-319) adds a row above: bring the switch into view.
+        harness
+            .query_all_by_label("Kanäle verwalten")
+            .next()
+            .expect("the switch")
+            .scroll_to_me();
+        harness.run_steps(4);
         click_node(&mut harness, "Server verwalten", |h| {
             h.query_all_by_label("Server verwalten").next().map(id_of)
         });
@@ -2326,6 +2436,14 @@ mod tests {
         };
         assert!(disabled(&harness, "Kanäle verwalten"), "not held");
         assert!(!disabled(&harness, "Mitglieder moderieren"), "held");
+        // Only the owner switches "Administrator" (GEL-319).
+        assert!(disabled(&harness, "Administrator"), "the owner's alone");
+        assert!(
+            harness
+                .query_all_by_label("Nur der Inhaber")
+                .next()
+                .is_some()
+        );
     }
 
     /// The "+" on a member row lists the roles; a checkbox saves the

@@ -608,6 +608,9 @@ describe("role hierarchy refusals (GEL-317)", () => {
     expect(errorMessage("own_manage_server")).toBe(
       "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
     );
+    expect(errorMessage("administrator_owner_only")).toBe(
+      "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
+    );
     setLocale("en", { persist: false });
     expect(errorMessage("role_hierarchy")).toBe(
       "You can only do this for roles and members ranked below your highest role.",
@@ -617,6 +620,9 @@ describe("role hierarchy refusals (GEL-317)", () => {
     );
     expect(errorMessage("own_manage_server")).toBe(
       "You cannot take “Manage server” away from yourself.",
+    );
+    expect(errorMessage("administrator_owner_only")).toBe(
+      "Only the owner can grant or take away “Administrator”.",
     );
   });
 });

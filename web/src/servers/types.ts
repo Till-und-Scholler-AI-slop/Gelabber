@@ -3,6 +3,7 @@
 import type { ProfileCard } from "../auth/types.ts";
 
 export type Permission =
+  | "administrator"
   | "manage_server"
   | "manage_channels"
   | "manage_messages"

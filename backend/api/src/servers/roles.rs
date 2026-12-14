@@ -7,7 +7,8 @@
 //! role's `position`, the higher it ranks. A caller other than the owner
 //! edits, deletes, assigns, removes and moves only roles ranked below their
 //! own highest role (`403 role_hierarchy`), grants only flags they hold
-//! themselves (`403 permission_not_held`), and cannot take `manage_server`
+//! themselves (`403 permission_not_held`), never switches `administrator`
+//! (GEL-319, `403 administrator_owner_only`), and cannot take `manage_server`
 //! from themselves (`403 own_manage_server`, checked after the write so the
 //! transaction rolls back). Each route checks `404`, `forbidden`, the body
 //! (`422`), then the hierarchy, then the flags.
@@ -231,7 +232,7 @@ async fn create_role(
         color.expect("validated"),
         permissions.expect("validated"),
     );
-    member.require_held(permissions)?;
+    member.require_may_change(Permissions::NONE, permissions)?;
 
     let role = sqlx::query_as::<_, Role>(concat!(
         "INSERT INTO server_roles (server_id, name, color, permissions, hoist, mentionable, position) \
@@ -304,8 +305,7 @@ async fn update_role(
     validate::finish(errors)?;
     member.require_outranks_role(current.position)?;
     if let Some(flags) = permissions {
-        // Taking away a flag one lacks is fine; only additions are grants.
-        member.require_held(flags.minus(current.permissions))?;
+        member.require_may_change(current.permissions, flags)?;
     }
     let (hoist, mentionable) = (body.hoist, body.mentionable);
     if name.is_none()
@@ -381,7 +381,8 @@ async fn duplicate_role(
     validate::finish(errors)?;
     let name = name.expect("validated");
     member.require_outranks_role(source.position)?;
-    member.require_held(source.permissions)?;
+    // A copy of an administrator role is a new one: the owner's call (GEL-319).
+    member.require_may_change(Permissions::NONE, source.permissions)?;
 
     sqlx::query(
         "UPDATE server_roles SET position = position + 1, updated_at = now() \

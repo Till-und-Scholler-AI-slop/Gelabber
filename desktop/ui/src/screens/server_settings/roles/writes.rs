@@ -24,9 +24,10 @@ fn permission_label(flag: Permission) -> &'static str {
         .map_or("", |(_, label, _)| label())
 }
 
-/// A switch flipped, or "Rückgängig" flipping one back: switching off a
-/// voice right that people in voice would lose, or `manage_server` on a
-/// role the actor holds, asks first; anything else writes at once.
+/// A switch flipped, or "Rückgängig" flipping one back: switching
+/// `administrator` on (GEL-319), switching off a voice right that people in
+/// voice would lose, or `manage_server` on a role the actor holds, asks
+/// first; anything else writes at once.
 pub(super) fn request(
     ctx: &egui::Context,
     app: &mut AppCtx,
@@ -37,7 +38,15 @@ pub(super) fn request(
     offer_undo: bool,
 ) {
     let question = if flip.on {
-        None
+        match flip.target {
+            Choice::Role(id) if flip.flag == Permission::Administrator => Some(Confirm::danger(
+                SWITCH_QUESTION,
+                texts::roles_administrator_title(shown.role(id).map_or("", |x| x.name.as_str())),
+                Some(texts::roles_administrator_message()),
+                texts::roles_administrator_confirm(),
+            )),
+            _ => None,
+        }
     } else {
         match voice_losses(shown, in_voice, flip.target, flip.flag) {
             0 if own_manage_off(actor, shown, flip.target, flip.flag) => Some(Confirm::danger(

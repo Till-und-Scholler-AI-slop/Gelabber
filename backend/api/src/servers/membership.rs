@@ -167,8 +167,21 @@ impl Membership {
         }
     }
 
+    /// Whether a write may change a role's flags from `from` to `to`:
+    /// `403 administrator_owner_only` when it switches `administrator` on or
+    /// off and the caller is not the owner, else [`Self::require_held`] for
+    /// the flags it switches on. Taking away a flag one lacks is fine.
+    pub fn require_may_change(&self, from: Permissions, to: Permissions) -> Result<(), ApiError> {
+        let toggles =
+            from.contains(Permission::Administrator) != to.contains(Permission::Administrator);
+        if toggles && self.role() != Role::Owner {
+            return Err(ApiError::AdministratorOwnerOnly);
+        }
+        self.require_held(to.minus(from))
+    }
+
     /// `403 permission_not_held` unless the caller holds every flag in
-    /// `granted`. The owner holds them all.
+    /// `granted`. The owner and administrators hold them all.
     pub fn require_held(&self, granted: Permissions) -> Result<(), ApiError> {
         if granted.minus(self.permissions()) == Permissions::NONE {
             Ok(())
@@ -179,19 +192,25 @@ impl Membership {
 
     /// Effective flags: everything for the owner, the base role
     /// ("Alle Mitglieder", the server's member mask) plus the caller's roles
-    /// for everybody else.
+    /// for everybody else, and everything again with `administrator`. The
+    /// same rule as the SQL function `server_member_bits`.
     pub fn permissions(&self) -> Permissions {
         match self.role() {
             Role::Owner => Permissions::ALL,
-            Role::Member => self.server.member_permissions.union(self.role_permissions),
+            Role::Member => self
+                .server
+                .member_permissions
+                .union(self.role_permissions)
+                .effective(),
         }
     }
 
-    /// Whether the caller may see the channel: the owner sees every channel,
-    /// everybody else an unlimited one or one limited to a role they hold.
-    /// The same rule as the SQL function `channel_visible_to`.
+    /// Whether the caller may see the channel: the owner and administrators
+    /// see every channel, everybody else an unlimited one or one limited to
+    /// a role they hold. The same rule as the SQL function
+    /// `channel_visible_to`.
     pub fn sees(&self, channel: &Channel) -> bool {
-        self.role() == Role::Owner
+        self.can(Permission::Administrator)
             || !channel.limited
             || channel.role_ids.iter().any(|id| self.role_ids.contains(id))
     }
@@ -221,6 +240,7 @@ impl Membership {
 
 fn denied_message(permission: Permission) -> &'static str {
     match permission {
+        Permission::Administrator => "You need the administrator permission.",
         Permission::ManageServer => "You need the manage_server permission.",
         Permission::ManageChannels => "You need the manage_channels permission.",
         Permission::ManageMessages => "You need the manage_messages permission.",

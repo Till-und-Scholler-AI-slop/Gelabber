@@ -162,6 +162,8 @@ pub enum ApiError {
     PermissionNotHeld,
     /// 403: the write would take `manage_server` from the caller.
     OwnManageServer,
+    /// 403: only the owner switches `administrator` on or off (GEL-319).
+    AdministratorOwnerOnly,
 }
 
 /// A server that keeps an account from being deleted (`owns_servers`).
@@ -246,6 +248,7 @@ impl ApiError {
             Self::RoleHierarchy => "role_hierarchy",
             Self::PermissionNotHeld => "permission_not_held",
             Self::OwnManageServer => "own_manage_server",
+            Self::AdministratorOwnerOnly => "administrator_owner_only",
         }
     }
 
@@ -294,9 +297,10 @@ impl ApiError {
             Self::Blocked => StatusCode::FORBIDDEN,
             Self::BlocksFull => StatusCode::CONFLICT,
             Self::UpdateRequired(_) => StatusCode::UPGRADE_REQUIRED,
-            Self::RoleHierarchy | Self::PermissionNotHeld | Self::OwnManageServer => {
-                StatusCode::FORBIDDEN
-            }
+            Self::RoleHierarchy
+            | Self::PermissionNotHeld
+            | Self::OwnManageServer
+            | Self::AdministratorOwnerOnly => StatusCode::FORBIDDEN,
         }
     }
 
@@ -375,6 +379,9 @@ impl ApiError {
             Self::RoleHierarchy => "This role or member is ranked at or above your highest role.",
             Self::PermissionNotHeld => "You can only grant permissions you hold.",
             Self::OwnManageServer => "You cannot take manage_server away from yourself.",
+            Self::AdministratorOwnerOnly => {
+                "Only the server owner can switch the administrator permission."
+            }
         }
     }
 

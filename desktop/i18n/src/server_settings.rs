@@ -29,6 +29,9 @@ crate::strings! {
     icon_removing = "Entfernt…" | "Removing…";
     icon_pick_label = "Serverbild auswählen" | "Choose server picture";
 
+    permission_administrator_label = "Administrator" | "Administrator";
+    permission_administrator_hint = "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es, der Server bleibt seiner."
+        | "Every permission and every channel, including limited and new ones. Only the owner grants it, and the server stays theirs.";
     permission_manage_server_label = "Server verwalten" | "Manage server";
     permission_manage_server_hint = "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat."
         | "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.";
@@ -94,6 +97,11 @@ crate::strings! {
     roles_not_held = "Hast du selbst nicht" | "You don't hold this";
     roles_own_manage_server = "Du würdest dir „Server verwalten“ selbst wegnehmen."
         | "You would take “Manage server” away from yourself.";
+    roles_owner_only = "Nur der Inhaber" | "Owner only";
+    roles_included_administrator = "in „Administrator“ enthalten" | "included in “Administrator”";
+    roles_administrator_message = "Wer diese Rolle hat, bekommt jedes Recht und sieht jeden Kanal, auch eingeschränkte und neue. Den Server löschen oder übertragen kann weiter nur der Inhaber."
+        | "Whoever has this role gets every permission and sees every channel, including limited and new ones. Only the owner can still delete or transfer the server.";
+    roles_administrator_confirm = "Administrator geben" | "Grant Administrator";
     roles_order_hint = "Höhere Rollen stehen oben. Du kannst Rollen und Mitglieder unter deiner höchsten Rolle bearbeiten."
         | "Higher roles are on top. You can manage roles and members ranked below your highest role.";
     roles_name_hint = "Speichert mit Enter oder wenn du das Feld verlässt."
@@ -389,6 +397,14 @@ pub fn roles_filter_none(query: &str) -> String {
     match get() {
         Locale::De => format!("Keine Rolle passt zu „{query}“"),
         Locale::En => format!("No role matches “{query}”"),
+    }
+}
+
+/// "„{name}“ zum Administrator machen?"
+pub fn roles_administrator_title(name: &str) -> String {
+    match get() {
+        Locale::De => format!("„{name}“ zum Administrator machen?"),
+        Locale::En => format!("Make “{name}” an administrator?"),
     }
 }
 

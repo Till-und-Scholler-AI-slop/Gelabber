@@ -27,6 +27,7 @@ import {
   outranksRole,
   pickerRoles,
   addLock,
+  duplicateLock,
   removeLock,
   roleHolders,
   roleCandidates,
@@ -194,6 +195,17 @@ describe("seesChannel", () => {
     expect(seesChannel(member("jonas", ["r-mod"]), channel(true), server)).toBe(
       false,
     );
+  });
+
+  it("lets an administrator see every limited channel (GEL-319)", () => {
+    const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+    const withAdmins = { ...server, roles: [...server.roles, admins] };
+    const ida = member("ida", ["r-adm"]);
+    expect(seesChannel(ida, limited, withAdmins)).toBe(true);
+    expect(seesChannel(ida, channel(true), withAdmins)).toBe(true);
+    expect(
+      membersWhoSee({ ...withAdmins, members: [ida] }, channel(true)),
+    ).toEqual([ida]);
   });
 });
 
@@ -375,6 +387,16 @@ describe("effectivePermissions", () => {
       ALL_PERMISSIONS,
     );
   });
+
+  it("is everything for a member with an administrator role (GEL-319)", () => {
+    const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+    expect(
+      effectivePermissions(member("ida", ["r-adm"]), {
+        ...server,
+        roles: [...server.roles, admins],
+      }),
+    ).toEqual(ALL_PERMISSIONS);
+  });
 });
 
 describe("role colours", () => {
@@ -477,6 +499,14 @@ describe("roles editor helpers", () => {
     expect(togglePermission(["manage_messages", "go_live"], "go_live")).toEqual(
       ["manage_messages"],
     );
+    // Administrator covers the stored flags without replacing them.
+    expect(
+      togglePermission(["administrator", "go_live"], "send_files"),
+    ).toEqual(["administrator", "send_files", "go_live"]);
+    expect(togglePermission(["go_live"], "administrator")).toEqual([
+      "administrator",
+      "go_live",
+    ]);
   });
 
   it("adds or takes away one role of a member", () => {
@@ -699,6 +729,54 @@ describe("rank (GEL-317)", () => {
     expect(
       switchLock(who("lena"), ranked, "r-reg", "moderate_members"),
     ).toBeNull();
+  });
+
+  it("lets only the owner switch administrator, on or off (GEL-319)", () => {
+    const top = role("r-top", "Leitung", 0, "coral", ["administrator"]);
+    const withAdmin: ServerDetail = {
+      ...ranked,
+      roles: [
+        top,
+        ...ranked.roles.map((r) => ({ ...r, position: r.position + 1 })),
+      ],
+      members: [...ranked.members, member("ida", ["r-top"])],
+    };
+    const ida = actorIn(withAdmin, "ida");
+    // Ida acts with every flag, administrator included, yet may not switch it.
+    expect(canGrant(ida, "moderate_members", withAdmin)).toBe(true);
+    expect(switchLock(ida, withAdmin, "r-reg", "moderate_members")).toBeNull();
+    expect(switchLock(ida, withAdmin, "r-reg", "administrator")).toBe(
+      "ownerOnly",
+    );
+    expect(switchLock(who("ari"), ranked, "r-guest", "administrator")).toBe(
+      "ownerOnly",
+    );
+    expect(
+      switchLock(who("lena"), withAdmin, "r-reg", "administrator"),
+    ).toBeNull();
+    expect(
+      switchLock(who("lena"), withAdmin, "r-top", "administrator"),
+    ).toBeNull();
+  });
+
+  it("lets only the owner duplicate an administrator role (GEL-319)", () => {
+    const top = role("r-top", "Leitung", 0, "coral", ["administrator"]);
+    const below = role("r-low", "Admins", 1, "amber", ["administrator"]);
+    const withAdmin: ServerDetail = {
+      ...ranked,
+      roles: [
+        top,
+        below,
+        ...ranked.roles.map((r) => ({ ...r, position: r.position + 2 })),
+      ],
+      members: [...ranked.members, member("ida", ["r-top"])],
+    };
+    const ida = actorIn(withAdmin, "ida");
+    // Ida holds every flag and outranks Admins, yet its copy is the owner's.
+    expect(addLock(ida, below, withAdmin)).toBeNull();
+    expect(duplicateLock(ida, below, withAdmin)).toBe("ownerOnly");
+    expect(duplicateLock(ida, regs, withAdmin)).toBeNull();
+    expect(duplicateLock(who("lena"), below, withAdmin)).toBeNull();
   });
 
   it("locks a delete above the actor or of their last manage_server", () => {

@@ -4,7 +4,7 @@
 //! on a limited channel, and who may see one.
 
 use egui::{Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
-use gelabber_client::{Channel, Member, Role, ServerDetail, ServerRole};
+use gelabber_client::{Channel, Member, Permission, Role, ServerDetail, ServerRole};
 use gelabber_i18n::{roles as role_texts, servers};
 use uuid::Uuid;
 
@@ -108,9 +108,17 @@ pub fn role_ids(
 }
 
 /// Whether the member may see the channel (`seesChannel`, the server's
-/// `Membership::sees`): the owner always, everyone an open channel, a
-/// limited one needs one of its roles.
+/// `Membership::sees`): the owner and holders of a role with
+/// `administrator` (GEL-319) always, everyone an open channel, a limited
+/// one needs one of its roles.
 pub fn sees(detail: &ServerDetail, member: &Member, channel: &Channel) -> bool {
+    let administrator = || {
+        member
+            .role_ids
+            .iter()
+            .filter_map(|id| detail.role(*id))
+            .any(|r| r.permissions.contains(&Permission::Administrator))
+    };
     member.role == Role::Owner
         || member.user_id == detail.server.owner_id
         || !channel.limited
@@ -118,6 +126,7 @@ pub fn sees(detail: &ServerDetail, member: &Member, channel: &Channel) -> bool {
             .role_ids
             .iter()
             .any(|id| member.role_ids.contains(id))
+        || administrator()
 }
 
 /// Who the `@…` suggestions offer in the channel (`membersWhoSee`).
@@ -421,5 +430,12 @@ mod tests {
         // The last role deleted: the owner's alone.
         let (d, c) = detail(&[], true);
         assert_eq!(names(&d, &c), ["Lena"]);
+        // A role with `administrator` sees every channel (GEL-319).
+        let (mut d, c) = detail(&[id(1)], true);
+        let mut admin = role(7, "Admins", 0);
+        admin.permissions = vec![Permission::Administrator];
+        d.roles.push(admin);
+        d.members[2].role_ids = vec![id(7)];
+        assert_eq!(names(&d, &c), ["Lena", "Jonas", "Ada"]);
     }
 }

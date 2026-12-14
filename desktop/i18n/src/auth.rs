@@ -323,6 +323,8 @@ crate::strings! {
         | "You can only grant permissions you hold yourself.";
     error_own_manage_server = "Du kannst dir „Server verwalten“ nicht selbst wegnehmen."
         | "You cannot take “Manage server” away from yourself.";
+    error_administrator_owner_only = "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen."
+        | "Only the owner can grant or take away “Administrator”.";
     error_update_required = "Diese Version von Gelabber ist zu alt für diesen Server. Bitte lade die neue Version herunter."
         | "This version of Gelabber is too old for this server. Please download the new version.";
     field_error_self = "Das bist du selbst." | "That is you.";

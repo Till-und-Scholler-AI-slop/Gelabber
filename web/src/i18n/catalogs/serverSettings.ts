@@ -28,6 +28,9 @@ export const serverSettings = defineCatalog(
     "icon.removing": "Entfernt…",
     "icon.pickLabel": "Serverbild auswählen",
 
+    "permission.administrator.label": "Administrator",
+    "permission.administrator.hint":
+      "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es, der Server bleibt seiner.",
     "permission.manageServer.label": "Server verwalten",
     "permission.manageServer.hint":
       "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
@@ -104,6 +107,12 @@ export const serverSettings = defineCatalog(
     "roles.lockedRank":
       "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern.",
     "roles.notHeld": "Hast du selbst nicht",
+    "roles.ownerOnly": "Nur der Inhaber",
+    "roles.includedInAdmin": "in „Administrator“ enthalten",
+    "roles.adminTitle": "„{name}“ zum Administrator machen?",
+    "roles.adminMessage":
+      "Wer diese Rolle hat, bekommt jedes Recht und sieht jeden Kanal, auch eingeschränkte und neue. Den Server löschen oder übertragen kann weiter nur der Inhaber.",
+    "roles.adminConfirm": "Administrator geben",
     "roles.ownManageServer":
       "Du würdest dir „Server verwalten“ selbst wegnehmen.",
     "roles.moveUp": "„{name}“ nach oben",
@@ -125,6 +134,8 @@ export const serverSettings = defineCatalog(
     "roles.duplicateName": "{name} (Kopie)",
     "roles.duplicateNotHeld":
       "Duplizieren geht nicht: Die Rolle hat ein Recht, das du selbst nicht hast.",
+    "roles.duplicateOwnerOnly":
+      "Nur der Inhaber kann eine Administrator-Rolle duplizieren.",
     "roles.full": "Ein Server hat höchstens {max} Rollen.",
     "roles.filter": "Rollen filtern",
     "roles.noMatch": "Keine Rolle passt zu „{query}“",
@@ -248,6 +259,9 @@ export const serverSettings = defineCatalog(
     "icon.removing": "Removing…",
     "icon.pickLabel": "Choose server picture",
 
+    "permission.administrator.label": "Administrator",
+    "permission.administrator.hint":
+      "Every permission and every channel, including limited and new ones. Only the owner grants it, and the server stays theirs.",
     "permission.manageServer.label": "Manage server",
     "permission.manageServer.hint":
       "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.",
@@ -323,6 +337,12 @@ export const serverSettings = defineCatalog(
     "roles.lockedRank":
       "This role is not ranked below your highest role. Only the owner and higher roles can change it.",
     "roles.notHeld": "You don't hold this",
+    "roles.ownerOnly": "Owner only",
+    "roles.includedInAdmin": "included in “Administrator”",
+    "roles.adminTitle": "Make “{name}” an administrator?",
+    "roles.adminMessage":
+      "Whoever has this role gets every permission and sees every channel, including limited and new ones. Only the owner can still delete or transfer the server.",
+    "roles.adminConfirm": "Grant Administrator",
     "roles.ownManageServer":
       "You would take “Manage server” away from yourself.",
     "roles.moveUp": "Move “{name}” up",
@@ -344,6 +364,8 @@ export const serverSettings = defineCatalog(
     "roles.duplicateName": "{name} (copy)",
     "roles.duplicateNotHeld":
       "You can't duplicate this role: it has a permission you don't hold yourself.",
+    "roles.duplicateOwnerOnly":
+      "Only the owner can duplicate an administrator role.",
     "roles.full": "A server has at most {max} roles.",
     "roles.filter": "Filter roles",
     "roles.noMatch": "No role matches “{query}”",
