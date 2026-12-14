@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LockIcon } from "../components/Icons.tsx";
 
 import { setLocale } from "../i18n/locale.ts";
-import { ALL_PERMISSIONS } from "./permissions.ts";
+import { translateIn } from "../i18n/catalog.ts";
+import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { ALL_PERMISSIONS, PERMISSIONS } from "./permissions.ts";
 import {
   BASE_ROLE,
   ROLE_COLORS,
@@ -29,6 +31,8 @@ import {
   membersWhoSee,
   newRoleInput,
   nextColor,
+  ownManageOff,
+  voiceLosses,
   nextRoleName,
   roleColorVar,
   roleCounts,
@@ -636,5 +640,77 @@ describe("rank (GEL-317)", () => {
       "Gäste",
       "Helfer",
     ]);
+  });
+});
+
+describe("asking before a switch (GEL-325)", () => {
+  // Everyone may talk; Gäste may go live too, and so may Lena (owner).
+  const guests = role("r-guest", "Gäste", 1, "pink", ["go_live"]);
+  const crew = role("r-crew", "Crew", 0, "amber", ["go_live", "join_voice"]);
+  const voice: ServerDetail = {
+    ...server,
+    member_permissions: ["send_messages", "join_voice"],
+    roles: [guests, crew],
+    members: [
+      member("lena", [], "owner"),
+      member("mira", ["r-guest"]),
+      member("tom", ["r-guest"]),
+      member("kai", ["r-guest", "r-crew"]),
+      member("ada"),
+    ],
+  };
+  const seat = { channelId: "v1" };
+
+  it("counts who sits in voice and loses the flag by the switch", () => {
+    const inVoice = { mira: seat, tom: seat, ada: seat };
+    expect(voiceLosses(voice, inVoice, "r-guest", "go_live")).toBe(2);
+    expect(voiceLosses(voice, inVoice, BASE_ROLE, "join_voice")).toBe(3);
+    expect(voiceLosses(voice, { mira: seat }, "r-guest", "go_live")).toBe(1);
+  });
+
+  it("skips the owner and who keeps the flag through another role", () => {
+    const inVoice = { lena: seat, kai: seat };
+    expect(voiceLosses(voice, inVoice, "r-guest", "go_live")).toBe(0);
+    expect(voiceLosses(voice, inVoice, BASE_ROLE, "join_voice")).toBe(0);
+  });
+
+  it("asks nothing when nobody is in voice, for a flag switched on, or another flag", () => {
+    expect(voiceLosses(voice, {}, "r-guest", "go_live")).toBe(0);
+    const inVoice = { mira: seat, ada: seat };
+    expect(voiceLosses(voice, inVoice, BASE_ROLE, "go_live")).toBe(0);
+    expect(voiceLosses(voice, inVoice, BASE_ROLE, "send_messages")).toBe(0);
+  });
+
+  it("asks before turning off manage_server on a role the actor holds", () => {
+    const admins = role("r-admin", "Admins", 0, "amber", ["manage_server"]);
+    const helpers = role("r-help", "Helfer", 1, "violet", ["manage_server"]);
+    const managed: ServerDetail = {
+      ...server,
+      member_permissions: ["manage_server"],
+      roles: [admins, helpers],
+      members: [member("lena", [], "owner"), member("kai", ["r-help"])],
+    };
+    const kai = actorIn(managed, "kai");
+    expect(ownManageOff(kai, managed, "r-help", "manage_server")).toBe(true);
+    expect(ownManageOff(kai, managed, BASE_ROLE, "manage_server")).toBe(true);
+    expect(ownManageOff(kai, managed, "r-admin", "manage_server")).toBe(false);
+    expect(ownManageOff(kai, managed, "r-help", "send_files")).toBe(false);
+    const lena = actorIn(managed, "lena");
+    expect(ownManageOff(lena, managed, BASE_ROLE, "manage_server")).toBe(false);
+    const off = { ...managed, member_permissions: [] };
+    expect(ownManageOff(kai, off, BASE_ROLE, "manage_server")).toBe(false);
+  });
+});
+
+describe("permission hints", () => {
+  // The catalog types require each key in both languages, not that it says
+  // something.
+  it("explain every permission in both languages", () => {
+    for (const locale of ["de", "en"] as const) {
+      for (const { key } of PERMISSIONS)
+        expect(
+          translateIn(locale, serverSettings, `permission.${key}.hint`),
+        ).not.toBe("");
+    }
   });
 });

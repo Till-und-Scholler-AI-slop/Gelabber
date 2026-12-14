@@ -29,7 +29,10 @@ import { IconButton } from "../components/ui/IconButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
-import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
+import {
+  useInlineStatus,
+  type InlineStatusValue,
+} from "../components/ui/useInlineStatus.ts";
 import { PERMISSIONS } from "../servers/permissions.ts";
 import {
   isPendingId,
@@ -50,10 +53,12 @@ import {
   canMove,
   defaultRoleSelection,
   deleteLock,
+  flagsOf,
   inheritedFromBase,
   moveRole,
   newRoleInput,
   outranksRole,
+  ownManageOff,
   pickerRoles,
   roleColorVar,
   roleCounts,
@@ -64,6 +69,7 @@ import {
   syncRoleName,
   toggleMemberRole,
   togglePermission,
+  voiceLosses,
   type MoveDirection,
   type RoleLock,
   type RoleNameField,
@@ -75,9 +81,115 @@ import type {
   ServerDetail,
   ServerRole,
 } from "../servers/types.ts";
+import { useVoiceRoster } from "../voice/roster.ts";
 import "./serverRoles.css";
 
 type Status = ReturnType<typeof useInlineStatus>;
+
+/** How long "Gespeichert." offers "Rückgängig" after a switch or colour. */
+const UNDO_MS = 10_000;
+
+/** The success line, with its undo button for `UNDO_MS` when given one. */
+function savedLine(
+  message: string,
+  undo?: { label: string; onClick: () => void },
+): InlineStatusValue {
+  return undo
+    ? { tone: "success", message, action: undo, ms: UNDO_MS }
+    : { tone: "success", message };
+}
+
+/** What the flag's switch writes: the role's flags after it. */
+type WriteFlags = (
+  permissions: Permission[],
+  done: { onSuccess: () => void; onError: () => void },
+) => void;
+
+/**
+ * The switches of a custom role or of "Alle Mitglieder" (`BASE_ROLE`,
+ * GEL-325). A click turns the flag to the other side, asking first when that
+ * cuts people from voice or turns off a `manage_server` the actor holds. The
+ * line then offers to undo it, which takes the same way back.
+ */
+function useFlagSwitch(
+  server: ServerDetail,
+  target: string,
+  roleName: string,
+  status: Status,
+  write: WriteFlags,
+): (permission: Permission) => void {
+  const t = useT(serverSettings);
+  const tc = useT(common);
+  const client = useQueryClient();
+  const userId = useUserId();
+  // From the cache, not this render's props: a second click before the
+  // first write returns builds on the first one's optimistic flags.
+  const latest = () =>
+    (userId && readServer(client, userId, server.id)) || server;
+
+  const ask = (permission: Permission): Promise<boolean> | true => {
+    const now = latest();
+    const label = t(
+      `permission.${PERMISSIONS.find((p) => p.id === permission)!.key}.label`,
+    );
+    const inVoice = useVoiceRoster.getState().byServer[server.id] ?? {};
+    const losses = voiceLosses(now, inVoice, target, permission);
+    if (losses > 0)
+      return confirmAction({
+        title: t("roles.voiceOffTitle", { permission: label, role: roleName }),
+        message: t("roles.voiceOffMessage", { count: losses }),
+        confirmLabel: t("roles.voiceOffConfirm"),
+        tone: "danger",
+      });
+    if (ownManageOff(actorIn(now, userId), now, target, permission))
+      return confirmAction({
+        title: t("roles.ownManageTitle"),
+        message: t("roles.ownManageMessage"),
+        confirmLabel: t("roles.ownManageConfirm"),
+        tone: "danger",
+      });
+    return true;
+  };
+
+  /** Turns the flag `on` or off; an undo offers no undo of its own. */
+  const set = async (permission: Permission, on: boolean, undo: boolean) => {
+    if (!on && !(await ask(permission))) return;
+    // Read again: the flag may have moved while the question was open.
+    const now = latest();
+    const current = flagsOf(now, target);
+    if (current.includes(permission) === on) return;
+    // An undo may meet a lock the switch did not have (a flag the actor
+    // lost since): say it instead of sending what the server refuses.
+    const lock = switchLock(actorIn(now, userId), now, target, permission);
+    if (lock) {
+      status.show({ tone: "error", message: t(`roles.${lock}`) });
+      return;
+    }
+    status.clear();
+    write(togglePermission(current, permission), {
+      onSuccess: () =>
+        status.show(
+          savedLine(
+            tc("saved"),
+            undo
+              ? undefined
+              : {
+                  label: t("roles.undo"),
+                  onClick: () => void set(permission, !on, true),
+                },
+          ),
+        ),
+      onError: () => status.show({ tone: "error", message: tc("notSaved") }),
+    });
+  };
+
+  return (permission) =>
+    void set(
+      permission,
+      !flagsOf(latest(), target).includes(permission),
+      false,
+    );
+}
 
 /**
  * The list of roles (Inhaber, the custom roles, Alle Mitglieder) and the
@@ -349,31 +461,17 @@ function BasePanel({
   server: ServerDetail;
   status: Status;
 }) {
-  const tc = useT(common);
   const tr = useT(rolesCatalog);
-  const client = useQueryClient();
   const userId = useUserId();
   const update = useUpdateServer(server.id);
   const current = new Set<Permission>(server.member_permissions);
-
-  const toggle = (permission: Permission) => {
-    // Start from the cache, not from this render's props: a second click
-    // before the first PATCH returns must build on the first click's
-    // optimistic mask, or the later request would restore the flag.
-    const latest = (userId && readServer(client, userId, server.id)) || server;
-    update.mutate(
-      {
-        member_permissions: togglePermission(
-          latest.member_permissions,
-          permission,
-        ),
-      },
-      {
-        onSuccess: () => status.show({ tone: "success", message: tc("saved") }),
-        onError: () => status.show({ tone: "error", message: tc("notSaved") }),
-      },
-    );
-  };
+  const toggle = useFlagSwitch(
+    server,
+    BASE_ROLE,
+    tr("base"),
+    status,
+    (member_permissions, done) => update.mutate({ member_permissions }, done),
+  );
 
   return (
     <>
@@ -455,24 +553,39 @@ function CustomRolePanel({
     );
   };
 
-  const recolor = (color: RoleColor) => {
-    if (latest().color === color) return;
-    status.clear();
-    update.mutate({ id: role.id, patch: { color } }, saved);
-  };
-
-  const toggle = (permission: Permission) => {
+  /** Sets the colour; an undo offers no undo of its own. */
+  const recolor = (color: RoleColor, undo = false) => {
+    const before = latest().color;
+    if (before === color) return;
     status.clear();
     update.mutate(
+      { id: role.id, patch: { color } },
       {
-        id: role.id,
-        patch: {
-          permissions: togglePermission(latest().permissions, permission),
-        },
+        onSuccess: () =>
+          status.show(
+            savedLine(
+              tc("saved"),
+              undo
+                ? undefined
+                : {
+                    label: t("roles.undo"),
+                    onClick: () => recolor(before, true),
+                  },
+            ),
+          ),
+        onError: saved.onError,
       },
-      saved,
     );
   };
+
+  const toggle = useFlagSwitch(
+    server,
+    role.id,
+    role.name,
+    status,
+    (permissions, done) =>
+      update.mutate({ id: role.id, patch: { permissions } }, done),
+  );
 
   const deleteRole = async () => {
     if (
@@ -535,6 +648,7 @@ function CustomRolePanel({
           }}
           onBlur={rename}
           error={errors.fields.name}
+          hint={t("roles.nameHint")}
         />
       </form>
       <div
