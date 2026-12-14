@@ -95,7 +95,7 @@ async fn mutate(
     // blocker gets `blocked` from the precheck.
     let mut hidden = false;
     if add {
-        access.require_send()?;
+        access.require_react()?;
         // A reaction answers too: not before a message request is accepted,
         // and not by someone who blocks the peer (#565).
         if let super::MessagingChannel::Dm { .. } = &access {

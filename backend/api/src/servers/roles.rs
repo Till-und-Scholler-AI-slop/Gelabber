@@ -44,7 +44,7 @@ use crate::state::AppState;
 
 use super::access;
 use super::membership::{self, Role as MemberRole};
-use super::permissions::{CREATE_INVITES_SINCE, Permission, Permissions};
+use super::permissions::{NEW_FLAGS_SINCE, Permission, Permissions};
 use super::validate;
 
 pub fn router() -> Router<AppState> {
@@ -298,11 +298,11 @@ async fn update_role(
     let color = body
         .color
         .and_then(|raw| validate::role_color(Some(&raw), &mut errors));
-    let before_create_invites = client_version::predates(&headers, CREATE_INVITES_SINCE);
+    let before_new_flags = client_version::predates(&headers, NEW_FLAGS_SINCE);
     let permissions = body
         .permissions
         .and_then(|names| validate::permissions(&names, "permissions", &mut errors))
-        .map(|flags| flags.as_meant(current.permissions, before_create_invites));
+        .map(|flags| flags.as_meant(current.permissions, before_new_flags));
     if let Some(name) = &name {
         check_name_free(&mut tx, server_id, name, Some(role_id), &mut errors).await?;
     }

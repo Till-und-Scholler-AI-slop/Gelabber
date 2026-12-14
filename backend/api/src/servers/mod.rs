@@ -41,7 +41,7 @@ use crate::state::AppState;
 
 use self::channel::{Category, Channel, ChannelKind};
 use self::membership::{Membership, Role};
-use self::permissions::{CREATE_INVITES_SINCE, Permission, Permissions};
+use self::permissions::{NEW_FLAGS_SINCE, Permission, Permissions};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -410,11 +410,11 @@ async fn update_server(
 
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| validate::name(&raw, &mut errors));
-    let before_create_invites = client_version::predates(&headers, CREATE_INVITES_SINCE);
+    let before_new_flags = client_version::predates(&headers, NEW_FLAGS_SINCE);
     let member_permissions = body
         .member_permissions
         .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors))
-        .map(|flags| flags.as_meant(member.server.member_permissions, before_create_invites));
+        .map(|flags| flags.as_meant(member.server.member_permissions, before_new_flags));
     if member_permissions.is_some_and(|flags| flags.contains(Permission::Administrator)) {
         // Only custom roles carry it (GEL-319): everyone would be one.
         errors.insert("member_permissions", "invalid");

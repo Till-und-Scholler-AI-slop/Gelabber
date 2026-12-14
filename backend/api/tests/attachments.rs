@@ -1097,3 +1097,51 @@ async fn proxied_upload_link_expires_with_put_ttl(pool: PgPool) {
     let (status, _) = owner.put_upload(&signed, PNG.to_vec(), |_| {}).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+/// GEL-329: without `read_history` a file of a message from before the
+/// member joined is not found; one sent since is.
+#[sqlx::test]
+async fn without_read_history_older_files_are_not_found(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let channel_id = text_channel_id(&server);
+    let old = upload(&mut owner, &channel_id, "alt.png", "image/png", PNG).await;
+    let (status, body) = post_files(&mut owner, &channel_id, std::slice::from_ref(&old)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let new = upload(&mut owner, &channel_id, "neu.png", "image/png", PNG).await;
+    let (status, since) = post_files(&mut owner, &channel_id, std::slice::from_ref(&new)).await;
+    assert_eq!(status, StatusCode::CREATED, "{since}");
+    sqlx::query(
+        "UPDATE server_members SET joined_at = (SELECT created_at FROM messages WHERE id = $1::uuid) \
+         WHERE server_id = $2::uuid AND user_id = $3::uuid",
+    )
+    .bind(since["id"].as_str().unwrap())
+    .bind(server_id)
+    .bind(member.user_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut base = async |flags: Value| {
+        let res = owner
+            .send(
+                Method::PATCH,
+                &format!("/api/servers/{server_id}"),
+                Some(json!({ "member_permissions": flags })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    };
+    let status_of = async |client: &mut Client, id: &str| {
+        let (status, _, _) = client
+            .send_raw(Method::GET, &format!("/api/attachments/{id}"), None)
+            .await;
+        status
+    };
+
+    base(json!(["send_messages"])).await;
+    assert_eq!(status_of(&mut member, &old).await, StatusCode::NOT_FOUND);
+    assert_eq!(status_of(&mut member, &new).await, StatusCode::OK);
+    base(json!(["send_messages", "read_history"])).await;
+    assert_eq!(status_of(&mut member, &old).await, StatusCode::OK);
+}

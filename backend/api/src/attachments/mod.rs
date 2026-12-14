@@ -104,7 +104,7 @@ async fn shared_in_server(
     crate::path::Id(server_id): crate::path::Id,
     Query(params): Query<SharedParams>,
 ) -> Result<Json<Vec<SharedFile>>, ApiError> {
-    crate::servers::membership::load(&state.db, server_id, user.id).await?;
+    let member = crate::servers::membership::load(&state.db, server_id, user.id).await?;
     let limit = match params.limit {
         None => SHARED_DEFAULT,
         Some(n) if (1..=SHARED_MAX).contains(&n) => n,
@@ -131,6 +131,7 @@ async fn shared_in_server(
                  JOIN messages m ON m.id = a.message_id \
                  WHERE a.channel_id = c.id AND a.message_id IS NOT NULL \
                    AND (NOT m.sender_only OR m.author_id = $2) \
+                   AND ($4::timestamptz IS NULL OR m.created_at >= $4) \
                  ORDER BY a.created_at DESC, a.id DESC \
                  LIMIT $3 \
              ) recent \
@@ -146,6 +147,9 @@ async fn shared_in_server(
     .bind(server_id)
     .bind(user.id)
     .bind(limit)
+    // Without `read_history` only files sent since the caller joined
+    // (GEL-329).
+    .bind(member.history_from())
     .fetch_all(&state.db)
     .await?;
     Ok(Json(
@@ -460,7 +464,20 @@ async fn download(
     if row.message_id.is_none() && row.uploader_id != user.id {
         return Err(ApiError::NotFound);
     }
-    messages::messaging_channel(&state.db, row.channel_id, user.id).await?;
+    let access = messages::messaging_channel(&state.db, row.channel_id, user.id).await?;
+    // A file of a message from before the caller joined, without
+    // `read_history` (GEL-329), is not there for them.
+    if let (Some(from), Some(message_id)) = (access.history_from(), row.message_id) {
+        let older: bool = sqlx::query_scalar("SELECT created_at < $2 FROM messages WHERE id = $1")
+            .bind(message_id)
+            .bind(from)
+            .fetch_optional(&state.db)
+            .await?
+            .unwrap_or(false);
+        if older {
+            return Err(ApiError::NotFound);
+        }
+    }
 
     // Pictures and media play in the page; everything else is only ever a
     // download, whichever link asked for it.
