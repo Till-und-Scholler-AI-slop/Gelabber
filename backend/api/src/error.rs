@@ -155,6 +155,13 @@ pub enum ApiError {
     /// (`client_version`). The message is in the request's language, since
     /// apps from before the code show it as it is.
     UpdateRequired(Locale),
+    /// 403: the role or member is ranked at or above the caller's highest
+    /// role (GEL-317, `servers::membership::Rank`).
+    RoleHierarchy,
+    /// 403: the write would grant a flag the caller does not hold.
+    PermissionNotHeld,
+    /// 403: the write would take `manage_server` from the caller.
+    OwnManageServer,
 }
 
 /// A server that keeps an account from being deleted (`owns_servers`).
@@ -236,6 +243,9 @@ impl ApiError {
             Self::Blocked => "blocked",
             Self::BlocksFull => "blocks_full",
             Self::UpdateRequired(_) => "update_required",
+            Self::RoleHierarchy => "role_hierarchy",
+            Self::PermissionNotHeld => "permission_not_held",
+            Self::OwnManageServer => "own_manage_server",
         }
     }
 
@@ -284,6 +294,9 @@ impl ApiError {
             Self::Blocked => StatusCode::FORBIDDEN,
             Self::BlocksFull => StatusCode::CONFLICT,
             Self::UpdateRequired(_) => StatusCode::UPGRADE_REQUIRED,
+            Self::RoleHierarchy | Self::PermissionNotHeld | Self::OwnManageServer => {
+                StatusCode::FORBIDDEN
+            }
         }
     }
 
@@ -359,6 +372,9 @@ impl ApiError {
             Self::UpdateRequired(Locale::En) => {
                 "This version of the Gelabber app is too old for this server. Please download the new version."
             }
+            Self::RoleHierarchy => "This role or member is ranked at or above your highest role.",
+            Self::PermissionNotHeld => "You can only grant permissions you hold.",
+            Self::OwnManageServer => "You cannot take manage_server away from yourself.",
         }
     }
 

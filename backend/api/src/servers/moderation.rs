@@ -1,6 +1,7 @@
 //! Kick, ban, unban (issue #15). They need `moderate_members` (v0.10; before,
-//! `manage_server`). A ban row survives membership, so an invite cannot bring
-//! the user back.
+//! `manage_server`). Kick and ban reach only members ranked below the caller
+//! (GEL-317, [`membership::Rank`]); the owner reaches everyone. A ban row
+//! survives membership, so an invite cannot bring the user back.
 
 use axum::Router;
 use axum::extract::State;
@@ -71,7 +72,7 @@ async fn kick_member(
     let actor = membership::load(&mut *tx, server_id, user.id).await?;
     actor.require(Permission::ModerateMembers)?;
     let target_id = parse_target(&body.user_id)?;
-    guard_target(&actor, user.id, target_id)?;
+    guard_target(&mut tx, &actor, target_id).await?;
 
     let removed = sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2")
         .bind(server_id)
@@ -104,7 +105,7 @@ async fn ban_member(
     let actor = membership::load(&mut *tx, server_id, user.id).await?;
     actor.require(Permission::ModerateMembers)?;
     let target_id = parse_target(&body.user_id)?;
-    guard_target(&actor, user.id, target_id)?;
+    guard_target(&mut tx, &actor, target_id).await?;
     ensure_user_exists(&mut tx, target_id).await?;
 
     sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2")
@@ -184,8 +185,15 @@ async fn unban_member(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn guard_target(actor: &Membership, actor_id: Uuid, target_id: Uuid) -> Result<(), ApiError> {
-    if target_id == actor_id {
+/// Whom the caller may kick or ban: not themselves, not the owner, and a
+/// member only when ranked below the caller. Someone who is no member passes;
+/// a kick then finds nobody and a ban still bans them.
+async fn guard_target(
+    db: &mut sqlx::PgConnection,
+    actor: &Membership,
+    target_id: Uuid,
+) -> Result<(), ApiError> {
+    if target_id == actor.user_id {
         return Err(ApiError::Forbidden("You cannot kick or ban yourself."));
     }
     if target_id == actor.server.owner_id {
@@ -193,7 +201,11 @@ fn guard_target(actor: &Membership, actor_id: Uuid, target_id: Uuid) -> Result<(
             "The server owner cannot be kicked or banned.",
         ));
     }
-    Ok(())
+    match membership::load(db, actor.server.id, target_id).await {
+        Ok(target) => actor.require_outranks(&target),
+        Err(ApiError::NotFound) => Ok(()),
+        Err(err) => Err(err),
+    }
 }
 
 async fn ensure_user_exists(db: &mut sqlx::PgConnection, user_id: Uuid) -> Result<(), ApiError> {

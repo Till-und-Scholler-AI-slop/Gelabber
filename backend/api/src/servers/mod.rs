@@ -412,6 +412,10 @@ async fn update_server(
         .member_permissions
         .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors));
     validate::finish(errors)?;
+    if let Some(flags) = member_permissions {
+        // Only a flag switched on is a grant (GEL-317).
+        member.require_held(flags.minus(member.server.member_permissions))?;
+    }
     if name.is_none() && member_permissions.is_none() {
         return Ok(Json(member.into()));
     }
@@ -439,6 +443,7 @@ async fn update_server(
         info!(server_id = %server_id, member_permissions = %flags, "member permissions changed");
     }
     if let Some(before) = &before {
+        membership::require_still_manages(&mut tx, server_id, user.id).await?;
         let after = access::snapshot(&mut tx, server_id).await?;
         access::after_change(&state, server_id, before, &after).await?;
     }
