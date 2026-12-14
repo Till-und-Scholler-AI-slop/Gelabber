@@ -3,8 +3,8 @@
 //! unreachable server.
 
 use egui::{Rect, Ui, pos2, vec2};
-use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, HarnessBuilder};
 use gelabber_call::{Call, CallState, CallStatus, LiveSound, MicStatus, Participant, VideoKey};
 use gelabber_client::{Client, Permission};
 
@@ -49,12 +49,26 @@ fn harness_at(
     ppp: f32,
     client: Client,
     call: Call,
+    draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static,
+) -> H {
+    harness_from(
+        Harness::builder().with_pixels_per_point(ppp),
+        client,
+        call,
+        draw,
+    )
+}
+
+/// The same from `builder`'s settings.
+fn harness_from(
+    builder: HarnessBuilder<Probe>,
+    client: Client,
+    call: Call,
     mut draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static,
 ) -> H {
     let images = Images::new(client.clone());
-    Harness::builder()
+    builder
         .with_size(vec2(1280.0, 800.0))
-        .with_pixels_per_point(ppp)
         .renderer(crate::app::testkit::gpu_renderer())
         .build_eframe(move |cc| {
             crate::fonts::install(&cc.egui_ctx);
@@ -1427,6 +1441,40 @@ fn the_large_view_of_a_received_picture_keeps_the_screen_on() {
             "own: {own}"
         );
     }
+}
+
+/// GEL-606: a double click on the picture leaves the large view it
+/// opened, as in the web; a single click keeps it.
+#[test]
+fn a_double_click_leaves_the_large_view() {
+    use crate::app::testkit::press_at;
+    use crate::screens::voice::{page as room_page, session};
+    let mut state = super::joined();
+    let key = VideoKey(7);
+    state.participants[1].camera = Some(key);
+    let room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
+    let (client, call) = offline();
+    call.set_state(state);
+    show_picture(&call, key);
+    // A frame per step, as in the app: two presses in a row are a double
+    // click.
+    let builder = Harness::builder().with_step_dt(1.0 / 60.0);
+    let mut h = harness_from(builder, client, call, move |ui, app| {
+        let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(744.0, 744.0));
+        room_page::draw(ui, app, &room, rect);
+    });
+    let jonas = PicId {
+        user: JONAS,
+        kind: Kind::Camera,
+    };
+    room_page::open_fullscreen(&h.ctx, jonas);
+    h.run_steps(2);
+    // Above the strip at the bottom: the picture itself.
+    let picture = h.ctx.content_rect().center();
+    press_at(&mut h, picture);
+    assert_eq!(room_page::large_view(&h.ctx), Some(jonas), "one click");
+    press_at(&mut h, picture);
+    assert_eq!(room_page::large_view(&h.ctx), None);
 }
 
 /// An audio call: people on the stage, no picture, and the screen is the

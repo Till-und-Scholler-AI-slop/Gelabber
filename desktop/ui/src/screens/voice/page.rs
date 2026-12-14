@@ -998,7 +998,8 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         .show(&ctx, |ui| {
             let painter = ui.painter().clone();
             painter.rect_filled(screen, 0.0, Color32::BLACK);
-            ui.allocate_rect(screen, Sense::click());
+            // A double click on the picture leaves, as it came in.
+            leave |= ui.allocate_rect(screen, Sense::click()).double_clicked();
             if let Some(frame) = pic.key.and_then(|k| app.call.frame(k)) {
                 if let Some(key) = pic.key {
                     video::request_fit(ui, app.call, key, screen, Some(&frame), Fit::Contain, 60);
