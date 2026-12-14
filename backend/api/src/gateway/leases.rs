@@ -1116,9 +1116,12 @@ mod tests {
         let (u, s, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (id, _rx) = socket(&a, u).await;
         // Watching before the seat is taken, so only the roster pass runs
-        // within its lease.
+        // within its lease. The empty roster comes first: here, or from the
+        // process's own pass once a second.
         let (watcher, mut rx) = socket(&b, Uuid::new_v4()).await;
         b.watch_server(watcher, s).await;
+        b.refresh_rosters().await;
+        assert!(next_roster(&mut rx).await.is_empty());
         a.join_voice(id, u, s, c).await.unwrap();
         // The seat runs out on this lease, read on Redis's clock: a test
         // process that a loaded machine stalls cannot time it (GEL-597).
