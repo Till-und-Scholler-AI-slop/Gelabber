@@ -289,7 +289,7 @@ fn role_chips(ui: &mut Ui, chips: &[(String, RoleColor)]) {
     let mut lines: Vec<Vec<(&(String, RoleColor), f32)>> = vec![Vec::new()];
     let mut used = 0.0;
     for chip in chips {
-        let w = roles::chip_width(ui, &chip.0).min(room);
+        let w = roles::chip_width(ui, &chip.0, chip.1).min(room);
         let line = lines.last_mut().expect("one line");
         if !line.is_empty() && used + 8.0 + w > room {
             lines.push(vec![(chip, w)]);

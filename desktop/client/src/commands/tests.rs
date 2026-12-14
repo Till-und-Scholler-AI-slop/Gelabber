@@ -723,6 +723,53 @@ fn a_role_order_is_in_the_detail_when_its_op_is_done() {
     );
 }
 
+/// A role's copy is in the detail right below its source by the time its
+/// op is done, before the detail is read again: the roles under the
+/// source move down one place, as the server moves them (GEL-323).
+#[test]
+fn a_duplicate_is_in_the_detail_below_its_source() {
+    let (url, _seen) = routes(|line| {
+        if line.starts_with("POST /api/roles/") {
+            (
+                "201 Created",
+                serde_json::json!({
+                    "id": Uuid::from_u128(4), "server_id": Uuid::from_u128(7),
+                    "name": "r2 (Kopie)", "color": "blue", "permissions": [],
+                    "position": 1, "created_at": "2026-10-01T00:00:00Z",
+                })
+                .to_string(),
+            )
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let server = Uuid::from_u128(7);
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "permissions": [], "member_permissions": [], "blocked": false,
+        "categories": [], "channels": [], "members": [],
+        "roles": ([2u128, 3].map(|n| serde_json::json!({
+            "id": Uuid::from_u128(n), "server_id": server, "name": format!("r{n}"),
+            "color": "blue", "permissions": [], "position": n as i32 - 2,
+            "created_at": "2026-10-01T00:00:00Z",
+        }))),
+    }))
+    .unwrap();
+    client.write(|s| {
+        s.server_details.insert(server, detail);
+    });
+    client.duplicate_role(server, Uuid::from_u128(2), "r2 (Kopie)".into());
+    let key = format!("create_role:{server}");
+    wait("the copy's answer", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
+    });
+    let order = client.with_state(|s| crate::rank::role_order(s.detail(server).unwrap()));
+    assert_eq!(order, [2, 4, 3].map(Uuid::from_u128));
+}
+
 /// Several members get a role in one write: the answer's holders are in
 /// the detail's members by the time its op is done, before the detail is
 /// read again, and someone the answer leaves out no longer holds it

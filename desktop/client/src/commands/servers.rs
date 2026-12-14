@@ -294,6 +294,31 @@ impl Client {
         });
     }
 
+    /// "Rolle duplizieren": a copy of `source` named `name`. Op key
+    /// `create_role:<server>`, as a new role's. The copy is in the detail
+    /// at once, right below its source.
+    pub fn duplicate_role(&self, server: Uuid, source: Uuid, name: String) {
+        let http = self.http().clone();
+        let this = self.clone();
+        self.role_change(format!("create_role:{server}"), server, async move {
+            let epoch = this.epoch();
+            let copy = http.duplicate_role(source, &name).await?;
+            this.write_in(epoch, |s| {
+                if let Some(detail) = s.server_details.get_mut(&server)
+                    && !detail.roles.iter().any(|r| r.id == copy.id)
+                {
+                    for role in &mut detail.roles {
+                        if role.position >= copy.position {
+                            role.position += 1;
+                        }
+                    }
+                    detail.roles.push(copy.clone());
+                }
+            });
+            Ok(copy)
+        });
+    }
+
     /// Op key `role:<id>:<seq>`: each write its own answer.
     pub fn update_role(&self, server: Uuid, role: Uuid, patch: RolePatch, seq: u64) {
         let http = self.http().clone();

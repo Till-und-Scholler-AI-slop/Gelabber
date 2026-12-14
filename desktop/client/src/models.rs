@@ -526,8 +526,9 @@ impl ServerDetail {
     }
 }
 
-/// The six role colours, as the API stores them.
-/// A colour this client does not know reads as amber.
+/// A role's colour, as the API stores it: one of the twelve palette
+/// colours, or none (GEL-323). A colour this client does not know reads as
+/// amber.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", from = "String")]
 pub enum RoleColor {
@@ -538,6 +539,15 @@ pub enum RoleColor {
     Pink,
     Violet,
     Coral,
+    Red,
+    Yellow,
+    Lime,
+    Teal,
+    Indigo,
+    Fuchsia,
+    /// "Keine Farbe": no dot, and the name keeps its own colour.
+    #[serde(rename = "none")]
+    NoColor,
 }
 
 impl From<String> for RoleColor {
@@ -559,17 +569,67 @@ impl RoleColor {
             Self::Pink => "pink",
             Self::Violet => "violet",
             Self::Coral => "coral",
+            Self::Red => "red",
+            Self::Yellow => "yellow",
+            Self::Lime => "lime",
+            Self::Teal => "teal",
+            Self::Indigo => "indigo",
+            Self::Fuchsia => "fuchsia",
+            Self::NoColor => "none",
         }
     }
 
-    /// The order of the swatches.
-    pub const ALL: [RoleColor; 6] = [
+    /// The colour as `0xRRGGBB`, the same in every theme; `None` for
+    /// [`RoleColor::NoColor`].
+    pub const fn hex(self) -> Option<u32> {
+        Some(match self {
+            Self::Amber => 0xe0a04a,
+            Self::Blue => 0x6fb3d9,
+            Self::Green => 0x85d69b,
+            Self::Pink => 0xd98fb8,
+            Self::Violet => 0xb29ae6,
+            Self::Coral => 0xe08f6f,
+            Self::Red => 0xef8a8a,
+            Self::Yellow => 0xd9c95a,
+            Self::Lime => 0xa8d65e,
+            Self::Teal => 0x5ccdb8,
+            Self::Indigo => 0x8f9cf2,
+            Self::Fuchsia => 0xd77fe0,
+            Self::NoColor => return None,
+        })
+    }
+
+    /// The twelve colours, in the order "Neue Rolle" hands them out.
+    pub const PALETTE: [RoleColor; 12] = [
         Self::Amber,
         Self::Blue,
         Self::Green,
         Self::Pink,
         Self::Violet,
         Self::Coral,
+        Self::Red,
+        Self::Yellow,
+        Self::Lime,
+        Self::Teal,
+        Self::Indigo,
+        Self::Fuchsia,
+    ];
+
+    /// The swatches in order: the palette, then "Keine Farbe".
+    pub const ALL: [RoleColor; 13] = [
+        Self::Amber,
+        Self::Blue,
+        Self::Green,
+        Self::Pink,
+        Self::Violet,
+        Self::Coral,
+        Self::Red,
+        Self::Yellow,
+        Self::Lime,
+        Self::Teal,
+        Self::Indigo,
+        Self::Fuchsia,
+        Self::NoColor,
     ];
 }
 

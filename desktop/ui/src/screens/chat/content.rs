@@ -906,11 +906,12 @@ impl Laid {
                             }
                             Span::Mention { me } | Span::Role { me, .. } => {
                                 // A role's chip takes its colour at 16 %
-                                // (GEL-107).
+                                // (GEL-107), a role without one muted
+                                // (GEL-323).
                                 let (base, alpha) = match section.span {
                                     _ if me => (c.warning, 66),
                                     Span::Role { color, .. } => {
-                                        (crate::theme::role_color(color), 41)
+                                        (crate::theme::role_color(color).unwrap_or(c.muted), 41)
                                     }
                                     _ => (c.accent, 46),
                                 };

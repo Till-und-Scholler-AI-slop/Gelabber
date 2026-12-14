@@ -5,11 +5,14 @@ use gelabber_client::{RoleColor, RolePatch, ServerDetail, ServerRole};
 use gelabber_i18n::{common, roles as role_texts, server_settings as texts};
 use uuid::Uuid;
 
-use super::super::hierarchy::{delete_lock, role_lock, switch_lock};
+use super::super::hierarchy::{add_lock, delete_lock, role_lock, switch_lock};
 use super::members::{members_tab, shown_holders};
 use super::switches::{permission_row, switches};
 use super::writes::{request, write_color, write_toggle};
-use super::{Choice, Flip, NameField, Roles, Tab, Toggle, Write, color_name};
+use super::{
+    Choice, Flip, NameField, Offer, Roles, Tab, Toggle, Write, color_name, duplicate_name,
+    may_create,
+};
 use crate::app::AppCtx;
 use crate::rules::{FormErrors, ROLE_NAME_MAX, field_message, validate_role_name};
 use crate::screens::settings::controls::{self, Confirm};
@@ -17,12 +20,14 @@ use crate::text::{self, Block};
 use crate::theme::{Theme, role_color};
 use crate::widgets::{Button, ButtonVariant, TextField};
 
-/// `.roles-editor__header`: the title, and an action at the right.
-fn panel_header(ui: &mut Ui, title: &str) -> Rect {
+/// `.roles-editor__header`: the title, and `actions` wide at the right
+/// for its buttons.
+fn panel_header(ui: &mut Ui, title: &str, actions: f32) -> Rect {
     let theme = Theme::of(ui.ctx());
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
-    let b = Block::wrapped(ui, title, text::TITLE_SM, theme.c.text, width - 140.0);
+    let room = width - (actions + 12.0).max(140.0);
+    let b = Block::wrapped(ui, title, text::TITLE_SM, theme.c.text, room);
     b.paint(
         ui.painter(),
         pos2(rect.left(), rect.center().y - b.height() / 2.0),
@@ -39,7 +44,7 @@ pub(super) fn group_label(ui: &mut Ui, label: &str) {
 
 pub(super) fn owner_panel(ui: &mut Ui) {
     let theme = Theme::of(ui.ctx());
-    panel_header(ui, role_texts::owner());
+    panel_header(ui, role_texts::owner(), 0.0);
     ui.add_space(16.0);
     let w = ui.available_width();
     controls::paragraph(ui, texts::roles_owner_text(), text::BODY, theme.c.muted, w);
@@ -54,7 +59,7 @@ pub(super) fn base_panel(
     (actor, detail): (Uuid, &ServerDetail),
     in_voice: &HashSet<Uuid>,
 ) {
-    panel_header(ui, role_texts::base());
+    panel_header(ui, role_texts::base(), 0.0);
     ui.add_space(16.0);
     // `detail` holds the value ahead of the server already.
     let current = detail.server.member_permissions.clone();
@@ -82,12 +87,21 @@ pub(super) fn custom_panel(
     (actor, detail): (Uuid, &ServerDetail),
     in_voice: &HashSet<Uuid>,
     role: &ServerRole,
+    offer: Offer,
 ) {
-    let locked = role_lock(actor, role, detail).is_some();
     let delete_locked = delete_lock(actor, role, detail);
-    let header = panel_header(ui, &role.name);
+    // A copy has the role's rank and flags: the actor must outrank it and
+    // hold them, as for giving it.
+    let duplicate_locked = add_lock(actor, role, detail);
     let label = texts::roles_delete();
-    let bw = Block::single(ui, label, text::UI, Color32::WHITE).width() + 26.0;
+    let button_w = |label: &str| Block::single(ui, label, text::UI, Color32::WHITE).width() + 26.0;
+    let bw = button_w(label);
+    let dw = if offer.duplicate {
+        button_w(texts::roles_duplicate()) + 8.0
+    } else {
+        0.0
+    };
+    let header = panel_header(ui, &role.name, bw + dw);
     let br = Rect::from_min_size(pos2(header.right() - bw, header.top()), vec2(bw, 32.0));
     let delete = controls::place(ui, UiBuilder::new().max_rect(br), |ui| {
         ui.add(
@@ -98,6 +112,29 @@ pub(super) fn custom_panel(
         )
         .clicked()
     });
+    if offer.duplicate {
+        let dr = Rect::from_min_size(pos2(br.left() - dw, header.top()), vec2(dw - 8.0, 32.0));
+        let blocked = duplicate_locked.is_some() || !may_create(r, detail);
+        let clicked = controls::place(ui, UiBuilder::new().max_rect(dr), |ui| {
+            let button = Button::new(texts::roles_duplicate())
+                .small()
+                .variant(ButtonVariant::Outline)
+                .disabled(blocked);
+            match duplicate_locked {
+                Some(lock) => ui
+                    .add(button.unavailable_focusable())
+                    .on_hover_text(lock.note()),
+                None => ui.add(button),
+            }
+            .clicked()
+        });
+        if clicked && !blocked {
+            r.reset_line();
+            let name = duplicate_name(&detail.roles, &role.name);
+            r.track(app, detail.server.id, Write::Create(name.clone()));
+            app.client.duplicate_role(detail.server.id, role.id, name);
+        }
+    }
     // Why the role or its deletion is off: a role ranked too high, or one
     // whose deletion would take the actor's own `manage_server`.
     if let Some(lock) = delete_locked {
@@ -139,7 +176,7 @@ pub(super) fn custom_panel(
     );
     ui.add_space(16.0);
     match r.tab {
-        Tab::Settings => settings_tab(ui, app, r, (actor, detail), in_voice, role, locked),
+        Tab::Settings => settings_tab(ui, app, r, (actor, detail), in_voice, role, offer.colors),
         Tab::Members => members_tab(ui, app, r, (actor, detail), role),
     }
     if let Some(i) = tab {
@@ -156,9 +193,10 @@ fn settings_tab(
     (actor, detail): (Uuid, &ServerDetail),
     in_voice: &HashSet<Uuid>,
     role: &ServerRole,
-    locked: bool,
+    colors: &[RoleColor],
 ) {
     let server = detail.server.id;
+    let locked = role_lock(actor, role, detail).is_some();
     // The name: saved on Enter or when the field is left, if changed.
     if r.name.as_ref().is_none_or(|f| f.role != role.id) {
         r.name = Some(NameField {
@@ -245,10 +283,10 @@ fn settings_tab(
     r.name_errors.focus = None;
     ui.add_space(16.0);
 
-    // "Farbe": six swatches as a radio group.
+    // "Farbe": the swatches as a radio group.
     group_label(ui, texts::roles_color_label());
     let current = r.color(role);
-    if let Some(color) = swatches(ui, role.id, current, locked)
+    if let Some(color) = swatches(ui, role.id, current, colors, locked)
         && color != current
     {
         write_color(app, r, server, role.id, color, Some(current));
@@ -322,17 +360,31 @@ fn settings_tab(
     }
 }
 
-/// The six swatches (`.role-swatch`): 26px, 10 apart; the chosen one gets
-/// a ring, `disabled` ones are faded. Returns the one clicked.
-fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor, disabled: bool) -> Option<RoleColor> {
+/// The swatches of `colors` (`.role-swatch`): 26px, 10 apart both ways,
+/// in as many rows as the width needs; the chosen one gets a ring,
+/// `disabled` ones are faded. "Keine Farbe" is an empty circle with a
+/// stroke across. Returns the one clicked.
+fn swatches(
+    ui: &mut Ui,
+    role: Uuid,
+    current: RoleColor,
+    colors: &[RoleColor],
+    disabled: bool,
+) -> Option<RoleColor> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let (row, _) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
+    let per_row = (((width + 10.0) / 36.0).floor() as usize).max(1);
+    let rows = colors.len().div_ceil(per_row);
+    let height = rows as f32 * 36.0 - 10.0;
+    let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let mut picked = None;
-    for (i, color) in RoleColor::ALL.into_iter().enumerate() {
+    for (i, color) in colors.iter().copied().enumerate() {
         let rect = Rect::from_min_size(
-            pos2(row.left() + i as f32 * 36.0, row.top()),
+            pos2(
+                area.left() + (i % per_row) as f32 * 36.0,
+                area.top() + (i / per_row) as f32 * 36.0,
+            ),
             vec2(26.0, 26.0),
         );
         let name = color_name(color);
@@ -353,16 +405,25 @@ fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor, disabled: bool) -> Opti
         });
         let painter = ui.painter();
         let center = rect.center();
-        let fill = role_color(color);
-        painter.circle_filled(
-            center,
-            13.0,
+        let fade = |color: Color32| {
             if disabled {
-                fill.gamma_multiply(0.5)
+                color.gamma_multiply(0.5)
             } else {
-                fill
-            },
-        );
+                color
+            }
+        };
+        match role_color(color) {
+            Some(fill) => {
+                painter.circle_filled(center, 13.0, fade(fill));
+            }
+            None => {
+                let d = 12.5 * std::f32::consts::FRAC_1_SQRT_2;
+                painter.line_segment(
+                    [center + vec2(-d, d), center + vec2(d, -d)],
+                    Stroke::new(1.5, fade(c.muted)),
+                );
+            }
+        }
         painter.circle_stroke(center, 12.5, Stroke::new(1.0, c.border));
         if checked {
             // `0 0 0 2px bg, 0 0 0 4px text`.

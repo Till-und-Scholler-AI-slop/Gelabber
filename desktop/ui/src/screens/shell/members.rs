@@ -20,7 +20,8 @@ use crate::widgets::{hairline_h, hairline_v};
 struct Entry {
     id: Uuid,
     presence: PresenceStatus,
-    /// The colour of the member's highest role (GEL-321).
+    /// The colour of the member's highest role that has one (GEL-321,
+    /// GEL-323).
     role: Option<RoleColor>,
     owner: bool,
     name: String,
@@ -146,7 +147,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                         Entry {
                             id: m.user_id,
                             presence,
-                            role: gelabber_client::rank::top_role(m, detail).map(|r| r.color),
+                            role: gelabber_client::rank::color_role(m, detail).map(|r| r.color),
                             owner: m.user_id == detail.server.owner_id
                                 || m.role == gelabber_client::Role::Owner,
                             name: own.map_or_else(|| m.name.clone(), |u| u.name.clone()),
