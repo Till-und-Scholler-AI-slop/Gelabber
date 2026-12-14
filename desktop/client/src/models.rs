@@ -819,6 +819,20 @@ pub struct Category {
     pub server_id: Uuid,
     pub name: String,
     pub created_at: Timestamp,
+    /// Who sees it, as a channel's `limited` and `role_ids` (GEL-95). New
+    /// channels in it start with its lists; channels already in it keep
+    /// theirs. A v0.18 server sends none of the four fields, and the
+    /// category is open; remove the defaults in v0.20.
+    #[serde(default)]
+    pub limited: bool,
+    #[serde(default)]
+    pub role_ids: Vec<Uuid>,
+    /// Who writes in its text channels and speaks in its voice channels,
+    /// as a channel's `send_limited` and `send_role_ids`.
+    #[serde(default)]
+    pub send_limited: bool,
+    #[serde(default)]
+    pub send_role_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -931,6 +945,19 @@ pub struct ChannelPatch {
     pub role_ids: Option<Vec<Uuid>>,
     /// Who writes or speaks in it (GEL-92), as `role_ids`: `[]` lets all
     /// who see it, a list limits it to those roles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_role_ids: Option<Vec<Uuid>>,
+}
+
+/// `POST /api/servers/{id}/categories` and `PATCH /api/categories/{id}`
+/// (GEL-95): absent = unchanged (on create: open), `[]` opens the list,
+/// roles limit it, as on a channel.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CategoryPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_ids: Option<Vec<Uuid>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub send_role_ids: Option<Vec<Uuid>>,
 }

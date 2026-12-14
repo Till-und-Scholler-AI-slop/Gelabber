@@ -1,11 +1,11 @@
 //! Channels limited to roles (v0.10 roles, #516; web servers/roles.ts,
 //! servers/channelRequest.ts, components/ChannelAccessField.tsx,
 //! channelAccess.css): the "Zugriff" field of the channel dialog and its
-//! "Schreiben" or "Sprechen" (GEL-92), the lock on a limited channel, and
-//! who may see one.
+//! "Schreiben" or "Sprechen" (GEL-92), the same lists of a category
+//! (GEL-95), the lock on a limited channel, and who may see one.
 
 use egui::{Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
-use gelabber_client::{Channel, Member, Permission, Role, ServerDetail, ServerRole};
+use gelabber_client::{Category, Channel, Member, Permission, Role, ServerDetail, ServerRole};
 use gelabber_i18n::{roles as role_texts, servers};
 use uuid::Uuid;
 
@@ -25,12 +25,15 @@ pub type Selection = Option<Vec<Uuid>>;
 
 /// Which of a channel's role lists a field edits: who sees it
 /// ("Zugriff"), or of those who writes in a text channel ("Schreiben") or
-/// speaks in a voice channel ("Sprechen", GEL-92). The lists work alike.
+/// speaks in a voice channel ("Sprechen", GEL-92). A category has "Zugriff"
+/// and, for both kinds of channel, "Schreiben und Sprechen" (`Talk`,
+/// GEL-95). The lists work alike; the last three are the same list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum List {
     See,
     Write,
     Speak,
+    Talk,
 }
 
 impl List {
@@ -43,9 +46,20 @@ impl List {
     pub fn of(self, channel: &Channel) -> Selection {
         match self {
             Self::See => channel.limited.then(|| channel.role_ids.clone()),
-            Self::Write | Self::Speak => {
+            Self::Write | Self::Speak | Self::Talk => {
                 channel.send_limited.then(|| channel.send_role_ids.clone())
             }
+        }
+    }
+
+    /// The category's list as the field edits it, and what a new channel
+    /// in it starts with.
+    pub fn of_category(self, category: &Category) -> Selection {
+        match self {
+            Self::See => category.limited.then(|| category.role_ids.clone()),
+            Self::Write | Self::Speak | Self::Talk => category
+                .send_limited
+                .then(|| category.send_role_ids.clone()),
         }
     }
 
@@ -54,14 +68,17 @@ impl List {
             Self::See => servers::channel_access_label(),
             Self::Write => servers::channel_write_label(),
             Self::Speak => servers::channel_speak_label(),
+            Self::Talk => servers::category_talk_label(),
         }
     }
 
-    fn hint(self) -> &'static str {
+    /// The hint under the field; a category's "Zugriff" has its own.
+    pub fn hint(self) -> &'static str {
         match self {
             Self::See => servers::channel_access_hint(),
             Self::Write => servers::channel_write_hint(),
             Self::Speak => servers::channel_speak_hint(),
+            Self::Talk => servers::category_talk_hint(),
         }
     }
 
@@ -69,7 +86,7 @@ impl List {
     fn everyone(self) -> &'static str {
         match self {
             Self::See => role_texts::base(),
-            Self::Write | Self::Speak => servers::channel_send_everyone(),
+            Self::Write | Self::Speak | Self::Talk => servers::channel_send_everyone(),
         }
     }
 
@@ -77,7 +94,7 @@ impl List {
     fn none_left(self) -> &'static str {
         match self {
             Self::See => role_texts::owner_only(),
-            Self::Write | Self::Speak => servers::channel_send_admins_only(),
+            Self::Write | Self::Speak | Self::Talk => servers::channel_send_admins_only(),
         }
     }
 }
@@ -162,6 +179,41 @@ pub fn role_ids(
     Some(access.unwrap_or_default())
 }
 
+/// What a new channel sends for one list (GEL-95). In a category the list
+/// goes along even when it is everyone (`[]`), as the server gives an
+/// absent one the category's: the channel gets what the dialog showed.
+/// A list with no roles left, which only a category limited to roles all
+/// since deleted prefills, stays absent: `[]` would open it, absent copies
+/// the category's.
+pub fn new_channel_ids(
+    in_category: bool,
+    selection: &Selection,
+    roles: &[ServerRole],
+) -> Option<Vec<Uuid>> {
+    match selection {
+        None if in_category => Some(Vec::new()),
+        Some(ids) if ids.is_empty() => None,
+        _ => role_ids(&None, selection, roles),
+    }
+}
+
+/// The channels of `category` in `detail` (those the user sees) that the
+/// form's `access` and `talk` would change (GEL-95): what "Auch auf {n}
+/// Kanäle übertragen" applies to.
+pub fn differing<'a>(
+    detail: &'a ServerDetail,
+    category: Uuid,
+    access: &Selection,
+    talk: &Selection,
+) -> Vec<&'a Channel> {
+    detail
+        .channels
+        .iter()
+        .filter(|c| c.category_id == Some(category))
+        .filter(|c| !same(&List::See.of(c), access) || !same(&List::Talk.of(c), talk))
+        .collect()
+}
+
 /// Whether the member may see the channel (`seesChannel`, the server's
 /// `Membership::sees`): the owner and holders of a role with
 /// `administrator` (GEL-319) always, everyone an open channel, a limited
@@ -214,10 +266,17 @@ pub fn lock(ui: &Ui, painter: &Painter, id: Id, x: f32, mid: f32) -> Rect {
     rect
 }
 
-/// "Zugriff", "Schreiben" or "Sprechen": a `FormField` with a trigger
-/// drawn like the "Kategorie" select, which opens a checklist of everyone
-/// and the roles, and the hint under it.
-pub fn field(ui: &mut Ui, id: Id, list: List, roles: &[ServerRole], value: &mut Selection) {
+/// "Zugriff", "Schreiben", "Sprechen" or "Schreiben und Sprechen": a
+/// `FormField` with a trigger drawn like the "Kategorie" select, which
+/// opens a checklist of everyone and the roles, and the `hint` under it.
+pub fn field(
+    ui: &mut Ui,
+    id: Id,
+    list: List,
+    hint: &str,
+    roles: &[ServerRole],
+    value: &mut Selection,
+) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     ui.vertical(|ui| {
@@ -231,7 +290,7 @@ pub fn field(ui: &mut Ui, id: Id, list: List, roles: &[ServerRole], value: &mut 
         let shown = summary(list, value, roles);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         // `aria-describedby`: the summary, then the hint.
-        let described = format!("{shown} {}", list.hint());
+        let described = format!("{shown} {hint}");
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_description(described));
         if response.hovered() {
@@ -263,7 +322,7 @@ pub fn field(ui: &mut Ui, id: Id, list: List, roles: &[ServerRole], value: &mut 
             14.0,
             c.muted,
         );
-        let hint = Block::wrapped(ui, list.hint(), text::META, c.muted, ui.available_width());
+        let hint = Block::wrapped(ui, hint, text::META, c.muted, ui.available_width());
         text::show(ui, &hint);
         if open {
             let picked = Popover::new(id, rect)
@@ -460,6 +519,85 @@ mod tests {
             role_ids(&None, &Some(vec![id(9)]), &roles),
             Some(vec![id(9)])
         );
+    }
+
+    /// GEL-95: a category's "Schreiben und Sprechen" reads like a
+    /// channel's "Schreiben"; a new channel in a category sends both lists
+    /// even when they are everyone, as an absent one takes the category's.
+    #[test]
+    fn a_new_channel_in_a_category_sends_its_lists() {
+        let roles = [role(1, "Moderation", 0), role(2, "Stammgäste", 1)];
+        let category: Category = serde_json::from_value(serde_json::json!({
+            "id": id(80), "server_id": Uuid::nil(), "name": "Plaudern",
+            "created_at": "2026-01-01T00:00:00Z",
+            "limited": true, "role_ids": [id(1)],
+            "send_limited": true, "send_role_ids": [id(2)],
+        }))
+        .expect("category");
+        assert_eq!(List::See.of_category(&category), Some(vec![id(1)]));
+        assert_eq!(List::Talk.of_category(&category), Some(vec![id(2)]));
+        assert_eq!(
+            summary(List::Talk, &None, &roles),
+            "Alle, die den Kanal sehen"
+        );
+        assert_eq!(
+            summary(List::Talk, &Some(vec![]), &roles),
+            "Nur Administratoren"
+        );
+
+        // In a category: everyone goes along as `[]`.
+        assert_eq!(new_channel_ids(true, &None, &roles), Some(vec![]));
+        assert_eq!(new_channel_ids(false, &None, &roles), None);
+        for in_category in [true, false] {
+            assert_eq!(
+                new_channel_ids(in_category, &Some(vec![id(2)]), &roles),
+                Some(vec![id(2)])
+            );
+            // No roles left: absent, never `[]`, which would open it.
+            assert_eq!(new_channel_ids(in_category, &Some(vec![]), &roles), None);
+        }
+        // A role deleted meanwhile drops out; all gone: the ids go along.
+        assert_eq!(
+            new_channel_ids(true, &Some(vec![id(1), id(9)]), &roles),
+            Some(vec![id(1)])
+        );
+        assert_eq!(
+            new_channel_ids(true, &Some(vec![id(9)]), &roles),
+            Some(vec![id(9)])
+        );
+    }
+
+    /// GEL-95: "Auch auf {n} Kanäle übertragen" offers exactly the channels
+    /// of the category whose lists differ from the form's, in either list.
+    #[test]
+    fn only_differing_channels_are_offered() {
+        let (mut d, _) = detail(&[], false);
+        let channel = |n: u128, category: u128, limited: &[Uuid], talk: &[Uuid]| {
+            serde_json::from_value::<Channel>(serde_json::json!({
+                "id": id(n), "server_id": Uuid::nil(), "category_id": id(category),
+                "name": format!("k{n}"), "kind": "text", "created_at": "2026-01-01T00:00:00Z",
+                "limited": !limited.is_empty(), "role_ids": limited,
+                "send_limited": !talk.is_empty(), "send_role_ids": talk,
+            }))
+            .expect("channel")
+        };
+        d.channels = vec![
+            channel(1, 80, &[id(1)], &[]),
+            channel(2, 80, &[], &[]),
+            channel(3, 80, &[id(1)], &[id(2)]),
+            // Another category's channel is never offered.
+            channel(4, 81, &[], &[]),
+        ];
+        let ids = |access: Selection, talk: Selection| {
+            differing(&d, id(80), &access, &talk)
+                .into_iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None, None), [id(1), id(3)]);
+        assert_eq!(ids(Some(vec![id(1)]), None), [id(2), id(3)]);
+        assert_eq!(ids(Some(vec![id(1)]), Some(vec![id(2)])), [id(1), id(2)]);
+        assert_eq!(differing(&d, id(81), &None, &None).len(), 0);
     }
 
     fn detail(channel_roles: &[Uuid], limited: bool) -> (ServerDetail, Channel) {

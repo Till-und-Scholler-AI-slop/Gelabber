@@ -1,7 +1,7 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    ChannelKind, ChannelPatch, NewRole, Permission, RolePatch, Server, ServerPatch,
+    CategoryPatch, ChannelKind, ChannelPatch, NewRole, Permission, RolePatch, Server, ServerPatch,
 };
 use crate::store::{OpState, State};
 use uuid::Uuid;
@@ -226,19 +226,32 @@ impl Client {
         });
     }
 
-    pub fn create_category(&self, server: Uuid, name: &str) {
+    pub fn create_category(&self, server: Uuid, category: CategoryPatch) {
         let http = self.http().clone();
-        let name = name.to_owned();
         self.server_change("create_category", server, async move {
-            http.create_category(server, &name).await
+            http.create_category(server, &category).await
         });
     }
 
-    pub fn rename_category(&self, server: Uuid, category: Uuid, name: &str) {
+    /// Saves the category's dialog (GEL-95): the `patch` when there is
+    /// one, then the category's lists onto the `apply` channels, in this
+    /// order, as the apply copies what the category holds once patched.
+    pub fn update_category(
+        &self,
+        server: Uuid,
+        category: Uuid,
+        patch: Option<CategoryPatch>,
+        apply: Vec<Uuid>,
+    ) {
         let http = self.http().clone();
-        let name = name.to_owned();
         self.server_change(format!("category:{category}"), server, async move {
-            http.rename_category(category, &name).await
+            if let Some(patch) = patch {
+                http.update_category(category, &patch).await?;
+            }
+            if !apply.is_empty() {
+                http.apply_category_access(category, &apply).await?;
+            }
+            Ok(())
         });
     }
 

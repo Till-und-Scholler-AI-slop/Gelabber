@@ -456,7 +456,7 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 Act::AddChannel,
             ));
             out.push(item(
-                shell::row_menu_rename_category(),
+                shell::row_menu_edit_category(),
                 Icon::Pencil,
                 Act::RenameCategory,
             ));
