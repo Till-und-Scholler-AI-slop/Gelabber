@@ -147,6 +147,9 @@ const regulars = role("r-reg", "Stammgäste", 1, "green");
 const BASE: Permission[] = [
   "send_messages",
   "send_files",
+  "add_reactions",
+  "embed_links",
+  "read_history",
   "join_voice",
   "go_live",
 ];
@@ -341,7 +344,7 @@ describe("roles editor", () => {
     expect(html).toMatch(/<button[^>]*>.*Neue Rolle<\/button>/);
   });
 
-  it("edits the first custom role: name, colour and the eleven switches", () => {
+  it("edits the first custom role: name, colour and the fourteen switches", () => {
     const html = page(["manage_server"], withRoles);
     expect(html).toContain("<h3>Moderation</h3>");
     expect(html).toMatch(/<button[^>]*>Rolle löschen<\/button>/);
@@ -401,6 +404,9 @@ describe("roles editor", () => {
         disabled: true,
       },
       { label: "Dateien senden", note: via, checked: true, disabled: true },
+      { label: "Reagieren", note: via, checked: true, disabled: true },
+      { label: "Link-Vorschauen", note: via, checked: true, disabled: true },
+      { label: "Verlauf lesen", note: via, checked: true, disabled: true },
       {
         label: "Sprachkanälen beitreten",
         note: via,
@@ -435,6 +441,9 @@ describe("roles editor", () => {
       true,
       true,
       true,
+      true,
+      true,
+      true,
     ]);
     expect(rows.every((row) => !row.disabled && row.note === "")).toBe(true);
   });
@@ -452,7 +461,7 @@ describe("roles editor", () => {
     );
     expect(html).not.toContain("Rolle löschen");
     const rows = switches(html);
-    expect(rows).toHaveLength(11);
+    expect(rows).toHaveLength(14);
     expect(rows.every((row) => row.checked && row.disabled)).toBe(true);
   });
 

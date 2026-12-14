@@ -1023,3 +1023,95 @@ async fn mention_roles_travel_with_the_message(pool: PgPool) {
     assert_eq!(in_dm["mention_roles"], json!([]), "{in_dm}");
     assert_eq!(in_dm["mentions"], json!([]), "{in_dm}");
 }
+
+/// Moves `user`'s join in the server of `message` to the moment the
+/// message was written: what came before it is their older history.
+async fn joined_at_message(pool: &PgPool, user: &str, message: &Value) {
+    sqlx::query(
+        "UPDATE server_members sm SET joined_at = m.created_at \
+         FROM messages m JOIN channels c ON c.id = m.channel_id \
+         WHERE m.id = $1::uuid AND sm.server_id = c.server_id AND sm.user_id = $2::uuid",
+    )
+    .bind(message["id"].as_str().unwrap())
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn ids(page: &Value) -> Vec<&str> {
+    page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect()
+}
+
+/// GEL-329: without `read_history` a member reads only what was written
+/// since they joined, in the history, around a jump, in search and when
+/// reacting. With it they read everything.
+#[sqlx::test]
+async fn without_read_history_a_member_reads_from_their_join(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let channel = text_channel_id(&server);
+    let old = post_message(&mut owner, &channel, "Kuchen von gestern").await;
+    let new = post_message(&mut owner, &channel, "Kuchen von heute").await;
+    let (old_id, new_id) = (old["id"].as_str().unwrap(), new["id"].as_str().unwrap());
+    joined_at_message(&pool, member.user_id(), &new).await;
+    let mut base = async |flags: Value| {
+        let res = owner
+            .send(
+                Method::PATCH,
+                &format!("/api/servers/{server_id}"),
+                Some(json!({ "member_permissions": flags })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    };
+    base(json!(["send_messages", "add_reactions"])).await;
+
+    let get = async |client: &mut Client, path: String| {
+        let res = client.send(Method::GET, &path, None).await;
+        (res.status, res.body)
+    };
+    let history = format!("/api/channels/{channel}/messages");
+    let (status, page) = get(&mut member, history.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(ids(&page), [new_id]);
+    assert_eq!(page["has_more"], false, "nothing older to load");
+    let (_, page) = get(&mut member, format!("{history}?before={new_id}")).await;
+    assert_eq!(ids(&page), Vec::<&str>::new());
+    assert_eq!(page["has_more"], false);
+    let (_, page) = get(&mut member, format!("{history}?after={old_id}")).await;
+    assert_eq!(ids(&page), [new_id]);
+
+    let context = |id: &str| format!("/api/channels/{channel}/messages/{id}/context");
+    let (status, _) = get(&mut member, context(old_id)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no jump before the join");
+    let (status, around) = get(&mut member, context(new_id)).await;
+    assert_eq!(status, StatusCode::OK, "{around}");
+    assert_eq!(ids(&around), [new_id]);
+
+    let search = format!("/api/channels/{channel}/messages/search?q=Kuchen");
+    let (status, found) = get(&mut member, search.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(ids(&found), [new_id]);
+
+    let react = |id: &str| format!("/api/messages/{id}/reactions/%F0%9F%91%8D");
+    let res = member.send(Method::PUT, &react(old_id), None).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = member.send(Method::PUT, &react(new_id), None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    base(json!(["send_messages", "add_reactions", "read_history"])).await;
+    let (_, page) = get(&mut member, history).await;
+    assert_eq!(ids(&page), [old_id, new_id]);
+    let (status, around) = get(&mut member, context(old_id)).await;
+    assert_eq!(status, StatusCode::OK, "{around}");
+    assert_eq!(ids(&around), [old_id, new_id]);
+    let (_, found) = get(&mut member, search).await;
+    assert_eq!(ids(&found), [old_id, new_id]);
+}

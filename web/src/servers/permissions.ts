@@ -1,5 +1,6 @@
-// The eleven coarse flags (issue #4, `moderate_members` since v0.10,
-// `administrator` since GEL-319, `create_invites` since GEL-327), in the
+// The fourteen coarse flags (issue #4, `moderate_members` since v0.10,
+// `administrator` since GEL-319, `create_invites` since GEL-327,
+// `add_reactions`, `embed_links` and `read_history` since GEL-329), in the
 // API's canonical order, with the key of the copy the settings page shows
 // (`serverSettings` `permission.<key>.label` / `.hint`). Mirrors
 // `backend/api/src/servers/permissions.rs`.
@@ -16,6 +17,9 @@ export const PERMISSIONS = [
   { id: "mention_everyone", key: "mentionEveryone" },
   { id: "send_messages", key: "sendMessages" },
   { id: "send_files", key: "sendFiles" },
+  { id: "add_reactions", key: "addReactions" },
+  { id: "embed_links", key: "embedLinks" },
+  { id: "read_history", key: "readHistory" },
   { id: "join_voice", key: "joinVoice" },
   { id: "go_live", key: "goLive" },
 ] as const satisfies ReadonlyArray<{ id: Permission; key: string }>;

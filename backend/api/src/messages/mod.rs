@@ -357,7 +357,7 @@ async fn list_messages(
     Id(channel_id): Id,
     Query(params): Query<ListParams>,
 ) -> Result<Json<MessagePage>, ApiError> {
-    messaging_channel(&state.db, channel_id, user.id).await?;
+    let access = messaging_channel(&state.db, channel_id, user.id).await?;
 
     let mut errors = FieldErrors::new();
     let before = validate::cursor(params.before.as_deref(), "before", &mut errors);
@@ -367,7 +367,16 @@ async fn list_messages(
     validate::both_bounds_rejected(before, after)?;
     let limit = limit.expect("validated");
 
-    let mut page = load_page(&state.db, channel_id, user.id, before, after, limit).await?;
+    let mut page = load_page(
+        &state.db,
+        channel_id,
+        user.id,
+        access.history_from(),
+        before,
+        after,
+        limit,
+    )
+    .await?;
     attachments::for_messages(&state.db, &mut page.messages).await?;
     replies::for_messages(&state.db, &mut page.messages, Some(user.id)).await?;
     previews::for_messages(&state.db, &mut page.messages).await?;
@@ -628,17 +637,20 @@ async fn send_message(
             }
         }
     }
-    previews::enqueue(
-        &state,
-        user.id,
-        previews::Job {
-            message_id: message.id,
-            channel_id,
-            server_id: access.event_server_id(),
-            urls: preview_urls(&message.content),
-            own_host: previews::request_host(&headers),
-        },
-    );
+    // Without `embed_links` the author's links stay plain (GEL-329).
+    if access.embeds_links() {
+        previews::enqueue(
+            &state,
+            user.id,
+            previews::Job {
+                message_id: message.id,
+                channel_id,
+                server_id: access.event_server_id(),
+                urls: preview_urls(&message.content),
+                own_host: previews::request_host(&headers),
+            },
+        );
+    }
     Ok((StatusCode::CREATED, Json(message)).into_response())
 }
 
@@ -856,7 +868,7 @@ async fn update_message(
     reactions::populate_for(&mut tx, &mut message, Some(user.id)).await?;
     tx.commit().await?;
     delivery::wake(&state);
-    if !suppressed {
+    if !suppressed && access.embeds_links() {
         previews::enqueue(
             &state,
             user.id,
@@ -1439,6 +1451,31 @@ impl MessagingChannel {
         }
     }
 
+    /// Reacting has its own flag (GEL-329); DMs need none.
+    pub(crate) fn require_react(&self) -> Result<(), ApiError> {
+        match self {
+            Self::Server { member, .. } => member.require(Permission::AddReactions),
+            Self::Dm { .. } => Ok(()),
+        }
+    }
+
+    /// Whether links in the caller's messages get previews (GEL-329).
+    pub(crate) fn embeds_links(&self) -> bool {
+        match self {
+            Self::Server { member, .. } => member.can(Permission::EmbedLinks),
+            Self::Dm { .. } => true,
+        }
+    }
+
+    /// The oldest moment the caller reads messages from
+    /// ([`Membership::history_from`]); a DM shows its whole history.
+    pub(crate) fn history_from(&self) -> Option<DateTime<Utc>> {
+        match self {
+            Self::Server { member, .. } => member.history_from(),
+            Self::Dm { .. } => None,
+        }
+    }
+
     pub(crate) fn require_send_files(&self) -> Result<(), ApiError> {
         match self {
             Self::Server { member, .. } => member.require(Permission::SendFiles),
@@ -1537,6 +1574,23 @@ macro_rules! readable_by {
     };
 }
 
+/// SQL condition: message `m` was written at or after the moment bound at
+/// `$n` (a nullable `timestamptz`, [`MessagingChannel::history_from`]):
+/// what a member without `read_history` reads (GEL-329). `NULL` is every
+/// message.
+macro_rules! written_from {
+    ($n:literal) => {
+        concat!(
+            "($",
+            $n,
+            "::timestamptz IS NULL OR m.created_at >= $",
+            $n,
+            ")"
+        )
+    };
+}
+pub(crate) use written_from;
+
 async fn message_for(
     db: &PgPool,
     message_id: Uuid,
@@ -1553,6 +1607,13 @@ async fn message_for(
         return Err(ApiError::NotFound);
     }
     let access = messaging_channel(db, row.channel_id, user_id).await?;
+    // Nor does one from before the caller joined, without `read_history`.
+    if access
+        .history_from()
+        .is_some_and(|from| row.created_at < from)
+    {
+        return Err(ApiError::NotFound);
+    }
     Ok((access, read_by(db, row, user_id).await?))
 }
 
@@ -1606,6 +1667,7 @@ async fn load_page(
     db: &PgPool,
     channel_id: Uuid,
     viewer: Uuid,
+    from: Option<DateTime<Utc>>,
     before: Option<Cursor>,
     after: Option<Cursor>,
     limit: i64,
@@ -1619,6 +1681,8 @@ async fn load_page(
             " FROM messages m JOIN users u ON u.id = m.author_id \
              WHERE m.channel_id = $1 AND (m.created_at, m.id) < ($2, $3) AND ",
             readable_by!("5"),
+            " AND ",
+            written_from!("6"),
             " ORDER BY m.created_at DESC, m.id DESC \
              LIMIT $4",
         ))
@@ -1627,6 +1691,7 @@ async fn load_page(
         .bind(id)
         .bind(take)
         .bind(viewer)
+        .bind(from)
         .fetch_all(db)
         .await?
     } else if let Some(cursor) = after {
@@ -1637,6 +1702,8 @@ async fn load_page(
             " FROM messages m JOIN users u ON u.id = m.author_id \
              WHERE m.channel_id = $1 AND (m.created_at, m.id) > ($2, $3) AND ",
             readable_by!("5"),
+            " AND ",
+            written_from!("6"),
             " ORDER BY m.created_at ASC, m.id ASC \
              LIMIT $4",
         ))
@@ -1645,6 +1712,7 @@ async fn load_page(
         .bind(id)
         .bind(take)
         .bind(viewer)
+        .bind(from)
         .fetch_all(db)
         .await?;
         // `has_more` is computed on this order; then flip to oldest → newest
@@ -1664,12 +1732,15 @@ async fn load_page(
             " FROM messages m JOIN users u ON u.id = m.author_id \
              WHERE m.channel_id = $1 AND ",
             readable_by!("3"),
+            " AND ",
+            written_from!("4"),
             " ORDER BY m.created_at DESC, m.id DESC \
              LIMIT $2",
         ))
         .bind(channel_id)
         .bind(take)
         .bind(viewer)
+        .bind(from)
         .fetch_all(db)
         .await?
     };

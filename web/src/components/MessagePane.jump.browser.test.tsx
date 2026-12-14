@@ -173,6 +173,7 @@ async function renderPane() {
           channelName="allgemein"
           path="/servers/s1/c1"
           canSend
+          canReact
         />
       </div>
     </QueryClientProvider>,

@@ -1477,3 +1477,60 @@ fn a_role_is_mentioned_and_its_chip_opens_its_card() {
     let body = sent.lock()[0].clone();
     assert!(body.contains(&format!("<@&{MODERATION}>")), "{body}");
 }
+
+/// GEL-329: whether Lena may join Jonas's 👍 follows `add_reactions`, also
+/// without `send_messages`. A server before v0.19, or one that has not
+/// named its version, has no such flag and lets react whoever may write.
+#[test]
+fn reacting_follows_add_reactions() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use egui_kittest::kittest::NodeT;
+    for (flags, version, may) in [
+        (&["add_reactions"][..], Some("0.19.0"), true),
+        (&["send_messages"][..], Some("0.19.0"), false),
+        (&["send_messages"][..], Some("0.18.3"), true),
+        (&["send_messages"][..], None, true),
+        (&[][..], None, false),
+    ] {
+        let _config = TempConfig::new("react-permission");
+        let api = FakeApi::start(true, move |method, path, _| {
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": version
+                    })));
+                }
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                    let mut message = history_message(1, "Hallo");
+                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+                    return Some(Reply::json(
+                        json!({"messages": [message], "has_more": false}),
+                    ));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply.body.get_mut("permissions") {
+                *list = json!(flags);
+            }
+            if path == "/servers"
+                && let Some(servers) = reply.body.as_array_mut()
+            {
+                for server in servers {
+                    server["permissions"] = json!(flags);
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        harness.run_steps(2);
+        let chip = harness.get_by_label("👍: 1 Reaktion");
+        assert_eq!(
+            !chip.accesskit_node().is_disabled(),
+            may,
+            "{flags:?} on {version:?}"
+        );
+    }
+}

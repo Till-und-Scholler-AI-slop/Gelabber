@@ -108,6 +108,7 @@ function tree(
             newAfter={null}
             canModerate={false}
             canSend
+            canReact
             hasOlder={false}
             loadingOlder={false}
             reading={false}

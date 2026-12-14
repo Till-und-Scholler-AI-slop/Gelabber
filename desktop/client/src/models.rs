@@ -455,6 +455,12 @@ pub enum Permission {
     ModerateMembers,
     /// Create invite links (GEL-327).
     CreateInvites,
+    /// React to messages, without `send_messages` too (GEL-329).
+    AddReactions,
+    /// Link previews for the member's own messages (GEL-329).
+    EmbedLinks,
+    /// Read the messages from before one joined (GEL-329).
+    ReadHistory,
     /// A permission this client does not know yet.
     #[serde(other)]
     Unknown,
@@ -462,7 +468,7 @@ pub enum Permission {
 
 impl Permission {
     /// The canonical order the server serialises (`servers/permissions.rs`).
-    pub const ALL: [Permission; 11] = [
+    pub const ALL: [Permission; 14] = [
         Self::Administrator,
         Self::ManageServer,
         Self::ModerateMembers,
@@ -472,6 +478,9 @@ impl Permission {
         Self::MentionEveryone,
         Self::SendMessages,
         Self::SendFiles,
+        Self::AddReactions,
+        Self::EmbedLinks,
+        Self::ReadHistory,
         Self::JoinVoice,
         Self::GoLive,
     ];
@@ -516,6 +525,17 @@ impl Server {
     pub fn may_invite(&self, server_version: Option<&str>) -> bool {
         self.can(Permission::CreateInvites)
             || !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19))
+    }
+
+    /// Whether the caller may add a reaction here (GEL-329); taking one's
+    /// own away needs no flag. A server before v0.19 has no
+    /// `add_reactions` and lets react whoever may write; one that has not
+    /// named its version yet counts as such.
+    /// Serves v0.18 servers; remove in v0.20.
+    pub fn may_react(&self, server_version: Option<&str>) -> bool {
+        self.can(Permission::AddReactions)
+            || (self.can(Permission::SendMessages)
+                && !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19)))
     }
 }
 

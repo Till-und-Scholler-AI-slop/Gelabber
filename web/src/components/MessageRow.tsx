@@ -94,6 +94,8 @@ type MessageRowProps = {
   arrival?: Arrival;
   mine: boolean;
   canSend: boolean;
+  /** May add reactions (`add_reactions`); independent of `canSend`. */
+  canReact: boolean;
   canDelete: boolean;
   /** The send attempt of a `tmp:` row. */
   attempt?: SendAttempt;
@@ -161,6 +163,7 @@ function MessageRowContent({
   arrival,
   mine,
   canSend,
+  canReact,
   canDelete,
   attempt,
   onEdit,
@@ -307,7 +310,7 @@ function MessageRowContent({
       setMenu("row");
     }),
   );
-  const reaction = useReaction(message, canSend);
+  const reaction = useReaction(message, canReact);
 
   const when = formatWhen(message.created_at);
   const fullWhen = formatFull(message.created_at);
@@ -332,7 +335,7 @@ function MessageRowContent({
     asPreviewList(message.previews),
   );
   const showEdit = mine && canSend && !pending && !editing && !gif;
-  const canReact = canSend && !pending && !editing;
+  const offerReactions = canReact && !pending && !editing;
   const canReply = canSend && !pending && !editing;
   const reply = asReply(message.reply);
   const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
@@ -349,8 +352,10 @@ function MessageRowContent({
     pending || editing
       ? {}
       : {
-          react: canReact ? reaction.toggle : undefined,
-          moreReactions: canReact ? () => reaction.setPicking(true) : undefined,
+          react: offerReactions ? reaction.toggle : undefined,
+          moreReactions: offerReactions
+            ? () => reaction.setPicking(true)
+            : undefined,
           reply: canReply
             ? () => setReplyTarget(message.channel_id, message)
             : undefined,
@@ -364,7 +369,7 @@ function MessageRowContent({
   const hasMenu =
     !pending &&
     !editing &&
-    (canReact ||
+    (offerReactions ||
       canReply ||
       showEdit ||
       showDelete ||
@@ -433,7 +438,7 @@ function MessageRowContent({
 
   const actions = hasMenu ? (
     <span className="lr-message-actions">
-      {canReact
+      {offerReactions
         ? quickReactionsFor(reaction.userId, message.channel_id).map(
             (emoji) => {
               const given = myReactions.includes(emoji);
@@ -586,7 +591,7 @@ function MessageRowContent({
           {pending ? null : <InviteCards content={message.content} />}
           <ReactionBar
             message={message}
-            canSend={canSend}
+            canReact={canReact}
             reaction={reaction}
             addSlot={reactionSlot}
           />
@@ -736,7 +741,7 @@ function MessageRowContent({
         {!editing && (
           <ReactionBar
             message={message}
-            canSend={canSend}
+            canReact={canReact}
             reaction={reaction}
             addSlot={reactionSlot}
           />

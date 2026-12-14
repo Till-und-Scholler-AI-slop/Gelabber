@@ -90,7 +90,7 @@ pub(super) fn overlays(
             return;
         };
         let mine = message.author.id == me;
-        let can_react = conv.can_send;
+        let can_react = conv.can_react;
         let can_edit = mine && conv.can_send && message.gif.is_none();
         let can_delete = mine || conv.can_moderate;
         let reacted: Vec<String> = message

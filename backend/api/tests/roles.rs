@@ -139,6 +139,9 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
             "create_invites",
             "send_messages",
             "send_files",
+            "add_reactions",
+            "embed_links",
+            "read_history",
             "join_voice",
             "go_live"
         ])
@@ -149,7 +152,7 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
     let regulars = insert_role(&pool, sid, "Stammgäste", 0, 0).await;
     assign(&pool, sid, bob, moderation).await;
     assign(&pool, sid, bob, regulars).await;
-    assert_eq!(member_bits(&pool, sid, bob).await, 1084 | 64 | 256);
+    assert_eq!(member_bits(&pool, sid, bob).await, 15420 | 64 | 256);
 
     let union = json!([
         "moderate_members",
@@ -157,6 +160,9 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
         "manage_messages",
         "send_messages",
         "send_files",
+        "add_reactions",
+        "embed_links",
+        "read_history",
         "join_voice",
         "go_live"
     ]);
@@ -169,6 +175,9 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
             "create_invites",
             "send_messages",
             "send_files",
+            "add_reactions",
+            "embed_links",
+            "read_history",
             "join_voice",
             "go_live"
         ]),
@@ -188,7 +197,7 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(member_bits(&pool, sid, bob).await, 1084);
+    assert_eq!(member_bits(&pool, sid, bob).await, 15420);
     let mine = member.send(Method::GET, "/api/servers", None).await;
     assert_eq!(
         mine.body[0]["permissions"],
@@ -196,6 +205,9 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
             "create_invites",
             "send_messages",
             "send_files",
+            "add_reactions",
+            "embed_links",
+            "read_history",
             "join_voice",
             "go_live"
         ])
@@ -225,7 +237,7 @@ async fn channels_carry_their_access_and_the_visibility_rule_holds(pool: PgPool)
     assert!(!visible(&pool, cid, bob).await);
     assert_eq!(
         member_bits(&pool, sid, bob).await,
-        1084,
+        15420,
         "visibility is no permission"
     );
 
@@ -743,6 +755,9 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
             "create_invites",
             "send_messages",
             "send_files",
+            "add_reactions",
+            "embed_links",
+            "read_history",
             "join_voice",
             "go_live"
         ])
@@ -782,6 +797,9 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
             "create_invites",
             "send_messages",
             "send_files",
+            "add_reactions",
+            "embed_links",
+            "read_history",
             "join_voice",
             "go_live"
         ])
@@ -1126,6 +1144,9 @@ async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
             "create_invites",
             "send_messages",
             "send_files",
+            "add_reactions",
+            "embed_links",
+            "read_history",
             "join_voice",
             "go_live"
         ])
@@ -2182,7 +2203,7 @@ async fn an_administrator_holds_every_flag_and_sees_every_channel(pool: PgPool) 
     limit(&pool, sid, cid, &[regulars]).await;
     let admins = insert_role(&pool, sid, "Admins", Permission::Administrator as i32, 0).await;
     assert!(!visible(&pool, cid, bob).await);
-    assert_eq!(member_bits(&pool, sid, bob).await, 1084);
+    assert_eq!(member_bits(&pool, sid, bob).await, 15420);
 
     assign(&pool, sid, bob, admins).await;
     assert!(visible(&pool, cid, bob).await, "limited to another role");

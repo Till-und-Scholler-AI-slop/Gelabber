@@ -81,12 +81,22 @@ beforeEach(() => {
   });
 });
 
-type RowProps = { mine?: boolean; canSend?: boolean; canDelete?: boolean };
+type RowProps = {
+  mine?: boolean;
+  canSend?: boolean;
+  canReact?: boolean;
+  canDelete?: boolean;
+};
 
 function rowElement(
   shown: Message,
   onDelete: (skipConfirm: boolean) => void,
-  { mine = true, canSend = true, canDelete = true }: RowProps = {},
+  {
+    mine = true,
+    canSend = true,
+    canReact = true,
+    canDelete = true,
+  }: RowProps = {},
   onEdit: () => void = () => {},
 ) {
   return (
@@ -96,6 +106,7 @@ function rowElement(
         continued={false}
         mine={mine}
         canSend={canSend}
+        canReact={canReact}
         canDelete={canDelete}
         onEdit={onEdit}
         onDelete={onDelete}
@@ -238,7 +249,7 @@ describe("message menu", () => {
             ],
           },
           () => {},
-          { mine: false, canSend: false, canDelete: false },
+          { mine: false, canSend: false, canReact: false, canDelete: false },
         )}
       </ConversationPath.Provider>,
     );
@@ -375,6 +386,7 @@ describe("a row that cannot be drawn", () => {
       continued={false}
       mine={shown.author.id === "u1"}
       canSend
+      canReact
       canDelete={false}
       onEdit={() => {}}
       onDelete={() => {}}
@@ -531,7 +543,7 @@ describe("hover bar", () => {
     barButtons().map((button) => button.getAttribute("aria-label"));
 
   it("starts with three quick reactions", async () => {
-    const { screen, onDelete } = await renderRow();
+    await renderRow();
     expect(barLabels()).toEqual([
       "Mit 👍 reagieren",
       "Mit ❤️ reagieren",
@@ -541,11 +553,35 @@ describe("hover bar", () => {
       "Nachricht bearbeiten",
       "Weitere Aktionen",
     ]);
-    await screen.rerender(rowElement(message, onDelete, { canSend: false }));
+  });
+
+  it("reacts without send_messages, and only with add_reactions (GEL-329)", async () => {
+    const mineGiven = {
+      ...message,
+      reactions: [{ emoji: "🎉", user_ids: ["u1"] }],
+    };
+    const { screen, onDelete } = await renderRow(mineGiven, {
+      canSend: false,
+    });
+    expect(barLabels()).toEqual([
+      "Mit 👍 reagieren",
+      "Mit ❤️ reagieren",
+      "Mit 😂 reagieren",
+      "Reaktion hinzufügen",
+      "Weitere Aktionen",
+    ]);
+    await screen.rerender(
+      rowElement(mineGiven, onDelete, { canSend: true, canReact: false }),
+    );
     await expect
-      .element(screen.getByRole("button", { name: "Antworten" }))
+      .element(screen.getByRole("button", { name: "Reaktion hinzufügen" }))
       .not.toBeInTheDocument();
     expect(barLabels().some((label) => label?.startsWith("Mit "))).toBe(false);
+    expect(barLabels()).toContain("Antworten");
+    // The own reaction can still be taken back.
+    await userEvent.click(screen.getByRole("button", { name: /^🎉/ }));
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "DELETE" });
   });
 
   // GEL-250: the tooltip says what the menu says; the name keeps the object.
@@ -644,6 +680,7 @@ describe("hover bar", () => {
               continued={false}
               mine={shown === message}
               canSend
+              canReact
               canDelete
               onEdit={() => {}}
               onDelete={() => {}}
@@ -733,6 +770,7 @@ describe("a message that is only a picture link (GEL-159)", () => {
         continued={false}
         mine
         canSend
+        canReact
         canDelete
         onEdit={() => {}}
         onDelete={() => {}}
@@ -796,6 +834,7 @@ describe("a message that was not sent (GEL-216)", () => {
           continued={false}
           mine
           canSend
+          canReact
           canDelete
           onEdit={() => {}}
           onDelete={() => {}}

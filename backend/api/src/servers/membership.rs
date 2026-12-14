@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
@@ -15,14 +16,14 @@ use super::channel::Channel;
 use super::permissions::{Permission, Permissions};
 
 /// The select list that builds a [`Membership`], over `servers s` joined
-/// with the caller's `server_members m`: the server row, the caller, their
-/// custom role ids by position, the bit-or of those roles' flags, the
-/// smallest position among those roles and whether an operator blocked the
-/// server.
+/// with the caller's `server_members m`: the server row, the caller, when
+/// they joined, their custom role ids by position, the bit-or of those
+/// roles' flags, the smallest position among those roles and whether an
+/// operator blocked the server.
 macro_rules! membership_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
-         m.user_id, s.blocked_at IS NOT NULL AS blocked, \
+         m.user_id, m.joined_at, s.blocked_at IS NOT NULL AS blocked, \
          ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                  JOIN server_roles r ON r.id = mr.role_id \
                 WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id \
@@ -53,6 +54,7 @@ pub struct Membership {
     #[sqlx(flatten)]
     pub server: ServerRow,
     pub user_id: Uuid,
+    pub joined_at: DateTime<Utc>,
     /// An operator blocked the server (`servers.blocked_at`). Only
     /// [`load_even_blocked`] and the server list hand out such a membership.
     pub blocked: bool,
@@ -127,10 +129,11 @@ impl Membership {
         }
     }
 
-    /// A membership that holds no custom role: the owner, or a member right
-    /// after creating or joining the server.
+    /// A membership that holds no custom role: the creator right after
+    /// creating the server, who joined as it was made.
     pub fn base(server: ServerRow, user_id: Uuid) -> Self {
         Self {
+            joined_at: server.created_at,
             server,
             user_id,
             blocked: false,
@@ -215,6 +218,12 @@ impl Membership {
             || channel.role_ids.iter().any(|id| self.role_ids.contains(id))
     }
 
+    /// The oldest moment the caller reads messages from: `None` with
+    /// `read_history`, else when they joined (GEL-329).
+    pub fn history_from(&self) -> Option<DateTime<Utc>> {
+        (!self.can(Permission::ReadHistory)).then_some(self.joined_at)
+    }
+
     pub fn can(&self, permission: Permission) -> bool {
         self.permissions().contains(permission)
     }
@@ -251,6 +260,9 @@ fn denied_message(permission: Permission) -> &'static str {
         Permission::MentionEveryone => "You need the mention_everyone permission.",
         Permission::ModerateMembers => "You need the moderate_members permission.",
         Permission::CreateInvites => "You need the create_invites permission.",
+        Permission::AddReactions => "You need the add_reactions permission.",
+        Permission::EmbedLinks => "You need the embed_links permission.",
+        Permission::ReadHistory => "You need the read_history permission.",
     }
 }
 

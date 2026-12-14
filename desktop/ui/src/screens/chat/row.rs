@@ -144,6 +144,8 @@ pub struct RowCx<'a> {
     pub mentioned: bool,
     pub send: Option<SendState>,
     pub can_send: bool,
+    /// Add reactions (GEL-329); taking one's own away needs no flag.
+    pub can_react: bool,
     pub can_delete: bool,
     pub me: Uuid,
     /// Name by token key (`mentions::Member::key`), for mentions.
@@ -674,12 +676,13 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
         return Vec::new();
     }
     let editing = cx.edit.is_some();
-    let can_react = cx.can_send && !cx.pending() && !editing;
+    let can_react = cx.can_react && !cx.pending() && !editing;
+    let can_reply = cx.can_send && !cx.pending() && !editing;
     let show_edit = cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.gif.is_none();
     let show_delete = cx.can_delete && !cx.pending() && !editing;
     let has_menu = !cx.pending()
         && !editing
-        && (can_react || show_edit || show_delete || !cx.msg.content.is_empty());
+        && (can_react || can_reply || show_edit || show_delete || !cx.msg.content.is_empty());
     if !has_menu {
         return Vec::new();
     }
@@ -707,6 +710,8 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
             BarItem::Picker,
             texts::reactions_add().to_owned(),
         ));
+    }
+    if can_reply {
         out.push(BarButton::named(
             BarItem::Reply,
             texts::row_reply().to_owned(),
@@ -1068,7 +1073,7 @@ pub fn paint(
             pos2(x, top + y),
             id,
             cx.me,
-            match (cx.actions, cx.can_send) {
+            match (cx.actions, cx.can_react) {
                 (false, _) => reactions::Toggle::None,
                 (true, true) => reactions::Toggle::Any,
                 (true, false) => reactions::Toggle::Mine,
@@ -1492,6 +1497,7 @@ mod tests {
             mentioned: false,
             send: None,
             can_send: true,
+            can_react: true,
             can_delete: true,
             me,
             names: &names,
@@ -1570,6 +1576,7 @@ mod tests {
                 mentioned: false,
                 send: None,
                 can_send: true,
+                can_react: true,
                 can_delete: true,
                 me: self.me,
                 names: &self.names,
@@ -1652,12 +1659,37 @@ mod tests {
 
         let silent = RowCx {
             can_send: false,
+            can_react: false,
             ..f.cx()
         };
         assert!(
             !items(&silent)
                 .iter()
                 .any(|i| matches!(i, BarItem::React { .. } | BarItem::Picker | BarItem::Reply))
+        );
+
+        // GEL-329: reacting follows add_reactions, not send_messages.
+        let reader = RowCx {
+            can_send: false,
+            ..f.cx()
+        };
+        assert_eq!(
+            items(&reader),
+            [
+                react("👍", false),
+                react("❤️", false),
+                react("😂", false),
+                BarItem::Picker,
+                BarItem::More,
+            ]
+        );
+        let writer = RowCx {
+            can_react: false,
+            ..f.cx()
+        };
+        assert_eq!(
+            items(&writer),
+            [BarItem::Reply, BarItem::Edit, BarItem::More]
         );
     }
 
@@ -1786,6 +1818,7 @@ mod tests {
                     mentioned: false,
                     send: None,
                     can_send: true,
+                    can_react: true,
                     can_delete: true,
                     me,
                     names: &names,
@@ -1880,6 +1913,7 @@ mod tests {
                         mentioned: false,
                         send: None,
                         can_send: true,
+                        can_react: true,
                         can_delete: true,
                         me: ME,
                         names: &names,
@@ -2083,6 +2117,7 @@ mod tests {
                     mentioned: false,
                     send: None,
                     can_send: true,
+                    can_react: true,
                     can_delete: true,
                     me,
                     names: &names,
@@ -2367,6 +2402,7 @@ mod tests {
                         mentioned: false,
                         send: Some(send.clone()),
                         can_send: true,
+                        can_react: true,
                         can_delete: true,
                         me,
                         names,

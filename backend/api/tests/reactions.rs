@@ -240,6 +240,52 @@ async fn removal_requires_read_but_does_not_require_write(pool: PgPool) {
     );
 }
 
+/// GEL-329: reacting follows `add_reactions`, not `send_messages`, so a
+/// member who may not write still reacts.
+#[sqlx::test]
+async fn reacting_needs_add_reactions_and_not_send_messages(pool: PgPool) {
+    let (mut a, mut b) = users(&pool, false).await;
+    let (server, ch) = channel(&mut a, &mut b).await;
+    let m = message(&mut a, &ch).await;
+    let base = async |a: &mut Client, flags: Value| {
+        let res = a
+            .send(
+                Method::PATCH,
+                &format!("/api/servers/{server}"),
+                Some(json!({ "member_permissions": flags })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    };
+
+    base(&mut a, json!(["add_reactions", "read_history"])).await;
+    let reacted = b.send(Method::PUT, &path(&m, "😀"), None).await;
+    assert_eq!(reacted.status, StatusCode::OK, "{}", reacted.body);
+    let written = b
+        .send(
+            Method::POST,
+            &format!("/api/channels/{ch}/messages"),
+            Some(json!({"content": "darf ich nicht"})),
+        )
+        .await;
+    assert_eq!(written.status, StatusCode::FORBIDDEN, "still read-only");
+
+    base(&mut a, json!(["send_messages", "read_history"])).await;
+    let refused = b.send(Method::PUT, &path(&m, "👍"), None).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(
+        refused.body["message"], "You need the add_reactions permission.",
+        "{}",
+        refused.body
+    );
+    let removed = b.send(Method::DELETE, &path(&m, "😀"), None).await;
+    assert_eq!(
+        removed.status,
+        StatusCode::OK,
+        "taking one's own back is free"
+    );
+}
+
 #[sqlx::test]
 async fn dm_votes_are_private_and_invalid_sequences_are_rejected(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;

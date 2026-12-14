@@ -37,7 +37,7 @@ use crate::widgets::{
 };
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
-const PERMISSIONS: [(Permission, Text, Text); 11] = [
+const PERMISSIONS: [(Permission, Text, Text); 14] = [
     (
         Permission::Administrator,
         texts::permission_administrator_label,
@@ -82,6 +82,21 @@ const PERMISSIONS: [(Permission, Text, Text); 11] = [
         Permission::SendFiles,
         texts::permission_send_files_label,
         texts::permission_send_files_hint,
+    ),
+    (
+        Permission::AddReactions,
+        texts::permission_add_reactions_label,
+        texts::permission_add_reactions_hint,
+    ),
+    (
+        Permission::EmbedLinks,
+        texts::permission_embed_links_label,
+        texts::permission_embed_links_hint,
+    ),
+    (
+        Permission::ReadHistory,
+        texts::permission_read_history_label,
+        texts::permission_read_history_hint,
     ),
     (
         Permission::JoinVoice,
@@ -2125,7 +2140,7 @@ mod tests {
             ]})
         );
         wait_for(&mut harness, "the included notes", |h| {
-            h.query_all_by_label("in „Administrator“ enthalten").count() == 10
+            h.query_all_by_label("in „Administrator“ enthalten").count() == 13
         });
         assert_eq!(
             switch(&harness, "Administrator"),

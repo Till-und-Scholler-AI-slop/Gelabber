@@ -10,7 +10,7 @@ import type { Message } from "../messages/types.ts";
 
 /** The viewer's reaction to one message, shared by its chips, the toolbar
  *  and the action sheet, so each shows the same pending vote. */
-export function useReaction(message: Message, canSend: boolean) {
+export function useReaction(message: Message, canReact: boolean) {
   const client = useQueryClient();
   const userId = useSession((state) => state.user?.id ?? "");
   const mutation = useMutation(
@@ -28,7 +28,7 @@ export function useReaction(message: Message, canSend: boolean) {
   const [popped, setPopped] = useState<string | null>(null);
   const react = (emoji: string, add: boolean) => {
     const scope = takeStamp();
-    if (!scope || scope.userId !== userId || busy || (add && !canSend)) return;
+    if (!scope || scope.userId !== userId || busy || (add && !canReact)) return;
     mutation.mutate({ emoji, add, scope });
     // The one place a reaction is counted, for the picker's "Frequently
     // used"; one taken back is not a use.

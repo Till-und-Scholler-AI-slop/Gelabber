@@ -525,7 +525,7 @@ Message { "id", "from": "you"|"operators", "text", "created_at", "new": bool }
 
 ### 4.1 Shapes
 
-`Permission` names, in the canonical order the server serialises (`servers/permissions.rs`, `Permission::ALL`): `administrator`, `manage_server`, `moderate_members`, `create_invites`, `manage_channels`, `manage_messages`, `mention_everyone`, `send_messages`, `send_files`, `join_voice`, `go_live`. Bits: manage_server 1, manage_channels 2, send_messages 4, send_files 8, join_voice 16, go_live 32, manage_messages 64, mention_everyone 128, moderate_members 256, administrator 512, create_invites 1024. New server default member mask = `create_invites, send_messages, send_files, join_voice, go_live` (1084); migration 0058 gave every existing server `create_invites`. Owner always holds all eleven.
+`Permission` names, in the canonical order the server serialises (`servers/permissions.rs`, `Permission::ALL`): `administrator`, `manage_server`, `moderate_members`, `create_invites`, `manage_channels`, `manage_messages`, `mention_everyone`, `send_messages`, `send_files`, `add_reactions`, `embed_links`, `read_history`, `join_voice`, `go_live`. Bits: manage_server 1, manage_channels 2, send_messages 4, send_files 8, join_voice 16, go_live 32, manage_messages 64, mention_everyone 128, moderate_members 256, administrator 512, create_invites 1024, add_reactions 2048, embed_links 4096, read_history 8192. New server default member mask = `create_invites, send_messages, send_files, add_reactions, embed_links, read_history, join_voice, go_live` (15420); migration 0058 gave every existing server `create_invites`, migration 0059 gave every base role `read_history` and every role with `send_messages` `add_reactions` and `embed_links` (custom roles with it also `read_history`). Owner always holds all fourteen. A server before v0.19 has none of `create_invites`, `add_reactions`, `embed_links`, `read_history`; there every member may invite and whoever holds `send_messages` may react (desktop `Server::may_invite`, `Server::may_react`; remove in v0.20). A desktop app before v0.19 leaves the four out of every set it sends, and the server keeps the stored ones.
 
 German labels (`web/src/servers/permissions.ts:6-51`):
 
@@ -538,6 +538,9 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 | create_invites | Einladen | Einladungslinks erstellen. Links, die schon da sind, gelten weiter, auch wenn das Recht wegfällt. |
 | send_messages | Nachrichten schreiben | In Textkanälen schreiben. |
 | send_files | Dateien senden | Anhänge hochladen. |
+| add_reactions | Reagieren | Mit Emojis auf Nachrichten reagieren, auch ohne Nachrichten schreiben zu dürfen. Die eigene Reaktion lässt sich immer zurücknehmen. |
+| embed_links | Link-Vorschauen | Links in den eigenen Nachrichten bekommen eine Vorschau mit Titel und Bild. |
+| read_history | Verlauf lesen | Nachrichten von vor dem eigenen Beitritt lesen, durchsuchen und ihre Dateien sehen. Ohne das Recht beginnt der Verlauf beim Beitritt. |
 | join_voice | Sprachkanälen beitreten | In Sprachkanälen reden, zuhören und die Kamera zeigen. |
 | go_live | Live gehen | Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen. |
 
@@ -840,7 +843,7 @@ Wire-shape caveat: live events re-encoded through Redis Lua cjson may turn `[]` 
 - `after`: rows `> bound` ASC; `has_more` = more newer rows.
 - Response always oldest → newest. Attachments, replies and previews are filled in.
 - `404` for an unknown channel or a non-member.
-- A voice channel has a chat of its own (v0.16, GEL-211): every route of this section, of search (`scope: channel`), reactions, attachments, read state (§7) and notification settings (§8) takes a voice channel's id as it takes a text channel's, with the same permissions (`send_messages`, `send_files`, `manage_messages`, `mention_everyone`) and for the members who may see the channel. Joining the call is not needed. A server before v0.16 answers `404` for a voice channel on all of them.
+- A voice channel has a chat of its own (v0.16, GEL-211): every route of this section, of search (`scope: channel`), reactions, attachments, read state (§7) and notification settings (§8) takes a voice channel's id as it takes a text channel's, with the same permissions (`send_messages`, `send_files`, `add_reactions`, `embed_links`, `read_history`, `manage_messages`, `mention_everyone`) and for the members who may see the channel. Joining the call is not needed. A server before v0.16 answers `404` for a voice channel on all of them.
 
 Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): first page `?limit=50`; older pages `?before={oldest.created_at}|{oldest.id}&limit=50` while `has_more`. **Encode query values** (`URLSearchParams`): the cursor contains `:`/`|` and, for context cursors, `+` which must become `%2B`.
 
@@ -852,8 +855,8 @@ Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): fir
 | `PATCH /api/messages/{id}` | `updateMessage` (48) | `{content?, attachment_descriptions?: {uuid: string\|null}}` (no `content`: the text stays; `""`/`null` clears an alt text) | `200 Message` (nothing changed returns current; alt texts alone keep `edited_at`, but bump `revision` and send the edit event) | author only (`403 You can only edit your own messages.`); `send_messages`; `422 gif: not_editable`, `system: not_editable`, `content …` |
 | `DELETE /api/messages/{id}` | `deleteMessage` (51) | — | `204` (also if already gone) | author, or `manage_messages` on a server; in a DM non-author → `403 You can only delete your own messages.` |
 | `DELETE /api/messages/{id}/previews` | `removePreviews` (55) | — | `204`; previews removed for good (`suppress_embeds`) | author or `manage_messages` |
-| `PUT /api/messages/{id}/reactions/{emoji}` | `messages/reactions.ts:71-76` | — ; `{emoji}` = `encodeURIComponent(emoji)` | `200 Message` (full, updated) | add needs `send_messages`; `422 emoji: invalid` (not in Unicode 18 emoji list, FE0F-insensitive) / `emoji: limit` (20 distinct emoji per message); idempotent |
-| `DELETE /api/messages/{id}/reactions/{emoji}` | same | — | `200 Message` | idempotent |
+| `PUT /api/messages/{id}/reactions/{emoji}` | `messages/reactions.ts:71-76` | — ; `{emoji}` = `encodeURIComponent(emoji)` | `200 Message` (full, updated) | add needs `add_reactions` on a server, also without `send_messages` (GEL-329; before v0.19 `send_messages`), and no permission in a DM; `422 emoji: invalid` (not in Unicode 18 emoji list, FE0F-insensitive) / `emoji: limit` (20 distinct emoji per message); idempotent |
+| `DELETE /api/messages/{id}/reactions/{emoji}` | same | — | `200 Message` | takes away one's own reaction, needs no permission; idempotent |
 
 Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic UI: the web inserts a `tmp:<nonce>` row and replaces it by the response or the live event carrying the same `nonce`. Reaction/edit responses should be merged only if `revision` ≥ cached revision (`messages/reactions.ts:78-90`).
 

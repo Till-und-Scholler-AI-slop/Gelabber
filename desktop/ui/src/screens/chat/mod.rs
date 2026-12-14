@@ -300,6 +300,9 @@ struct Conversation {
     mention: char,
     start: Start,
     can_send: bool,
+    /// Add reactions: `Server::may_react` in a server (GEL-329), no flag
+    /// in a DM. Taking one's own away needs none.
+    can_react: bool,
     can_send_files: bool,
     can_moderate: bool,
     can_everyone: bool,
@@ -611,6 +614,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             names: &names,
             roles: &roles,
             can_send: conv.can_send,
+            can_react: conv.can_react,
             can_moderate: conv.can_moderate,
             start: conv.start.clone(),
             now,
@@ -677,6 +681,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             names: &names,
             roles: &roles,
             can_send: conv.can_send,
+            can_react: conv.can_react,
             can_moderate: conv.can_moderate,
             start: conv.start.clone(),
             now,
