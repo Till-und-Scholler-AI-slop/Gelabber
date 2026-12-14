@@ -1761,3 +1761,82 @@ async fn nobody_leaves_the_role_that_gives_them_manage_server(pool: PgPool) {
         "rolled back"
     );
 }
+
+/// GEL-321: "In der Mitgliederliste getrennt anzeigen" is the role's
+/// `hoist`, off for a new role, set on create and edit like the name, and
+/// seen by every member in the server's detail.
+#[sqlx::test]
+async fn hoist_round_trips_and_follows_the_rank(pool: PgPool) {
+    let Ranked {
+        mut owner,
+        mut bob,
+        mut cara,
+        sid,
+        lead,
+        regulars,
+        ..
+    } = ranked(&pool).await;
+    assert_eq!(role_row(&mut cara, sid, &regulars).await["hoist"], false);
+
+    let res = create_role(
+        &mut owner,
+        sid,
+        json!({ "name": "Gäste", "color": "green", "hoist": true }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["hoist"], true);
+    let guests = res.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(role_row(&mut cara, sid, &guests).await["hoist"], true);
+
+    // Bob manages the server below "Leitung": he lists "Stammgäste" apart,
+    // not "Leitung". Only `hoist` changes.
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "hoist": true })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["hoist"], true);
+    assert_eq!(res.body["name"], "Stammgäste");
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{lead}"),
+            Some(json!({ "hoist": true })),
+        )
+        .await;
+    refused(&res, "role_hierarchy");
+    assert_eq!(role_row(&mut cara, sid, &lead).await["hoist"], false);
+
+    // Another edit keeps it; `false` takes it back.
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "color": "pink" })),
+        )
+        .await;
+    assert_eq!(res.body["hoist"], true, "{}", res.body);
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "hoist": false })),
+        )
+        .await;
+    assert_eq!(res.body["hoist"], false, "{}", res.body);
+    assert_eq!(role_row(&mut cara, sid, &regulars).await["hoist"], false);
+
+    // Not a boolean: the body does not match.
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "hoist": "yes" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.body);
+}
