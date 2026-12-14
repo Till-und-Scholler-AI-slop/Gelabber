@@ -2058,6 +2058,16 @@ async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_m
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
+    let res = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/categories"),
+            Some(json!({ "name": "Intern", "role_ids": [rid], "send_role_ids": [rid] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let category = res.body["id"].clone();
+
     let res = duplicate(&mut owner, &rid, "  Moderation (Kopie) ").await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let copy = res.body;
@@ -2091,6 +2101,20 @@ async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_m
     let mut talks: Vec<Value> = limited["send_role_ids"].as_array().unwrap().clone();
     talks.sort_by_key(|id| id.as_str().unwrap().to_owned());
     assert_eq!(talks, expected, "and writes where the original writes");
+    let detail = owner
+        .send(Method::GET, &format!("/api/servers/{sid}"), None)
+        .await;
+    let limited = detail.body["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == category)
+        .unwrap();
+    for field in ["role_ids", "send_role_ids"] {
+        let mut ids: Vec<Value> = limited[field].as_array().unwrap().clone();
+        ids.sort_by_key(|id| id.as_str().unwrap().to_owned());
+        assert_eq!(ids, expected, "the copy is in the category's {field}");
+    }
     assert_eq!(
         roles_of(&mut member, sid, &bob.to_string()).await,
         json!([rid]),

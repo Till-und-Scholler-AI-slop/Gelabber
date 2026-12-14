@@ -192,6 +192,21 @@ pub fn role_ids(
     Some(ids)
 }
 
+/// The channels a category's lists go to (GEL-95), sorted, duplicates gone.
+/// Missing or a malformed id is `invalid`; whether they are channels of the
+/// category is checked against the database.
+pub fn channel_ids(raw: Option<&[String]>, errors: &mut FieldErrors) -> Option<Vec<Uuid>> {
+    let parsed: Option<Vec<Uuid>> =
+        raw.and_then(|raw| raw.iter().map(|id| id.trim().parse().ok()).collect());
+    let Some(mut ids) = parsed else {
+        errors.insert("channel_ids", "invalid");
+        return None;
+    };
+    ids.sort_unstable();
+    ids.dedup();
+    Some(ids)
+}
+
 /// `None` = unlimited.
 pub fn max_uses(raw: Option<i64>, errors: &mut FieldErrors) -> Option<Option<i32>> {
     match raw {
