@@ -559,7 +559,11 @@ function InvitesSection({ server }: { server: ServerDetail }) {
   return (
     <Section id="einladungen" hint={t("invites.hint")}>
       <div className="settings-actions">
-        <Button onClick={() => setInviting(true)}>{t("invites.create")}</Button>
+        {can(server, "create_invites") ? (
+          <Button onClick={() => setInviting(true)}>
+            {t("invites.create")}
+          </Button>
+        ) : null}
         <InlineStatus status={status.status} />
       </div>
       <InviteDialog

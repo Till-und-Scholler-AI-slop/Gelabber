@@ -50,13 +50,15 @@ pub fn show(
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let Some((detail, can_manage, can_settings)) = app.client.with_state(|s| {
+    let version = app.client.http().server_version();
+    let Some((detail, can_manage, can_settings, can_invite)) = app.client.with_state(|s| {
         s.detail(server).map(|d| {
             let me = s.server(server).unwrap_or(&d.server);
             (
                 d.clone(),
                 me.can(Permission::ManageChannels),
                 me.can(Permission::ManageServer),
+                me.may_invite(version.as_deref()),
             )
         })
     }) else {
@@ -77,11 +79,13 @@ pub fn show(
     };
     let painter = ui.painter().clone();
 
-    // Header: menu button (name + chevron) and the invite button.
+    // Header: menu button (name + chevron) and, for those who may, the
+    // invite button; without it the menu button takes its place.
     let menu_open = state::with(ui.ctx(), |s| s.server_menu);
+    let invite_w = if can_invite { 30.0 + 2.0 } else { 0.0 };
     let button = Rect::from_min_max(
         pos2(rect.left() + 8.0, rect.top() + 6.5),
-        pos2(rect.right() - 1.0 - 6.0 - 30.0 - 2.0, rect.top() + 44.5),
+        pos2(rect.right() - 1.0 - 6.0 - invite_w, rect.top() + 44.5),
     );
     let response = common::click(ui, button, Id::unique(("server-menu", server)))
         .on_hover_text(&detail.server.name);
@@ -143,15 +147,16 @@ pub fn show(
         pos2(rect.right() - 1.0 - 6.0 - 30.0, rect.top() + 8.5),
         Vec2::new(30.0, 34.0),
     );
-    if shell_icon_button(
-        ui,
-        invite,
-        Icon::Link,
-        16.0,
-        shell::server_menu_invite(),
-        Id::unique("invite-button"),
-    )
-    .clicked()
+    if can_invite
+        && shell_icon_button(
+            ui,
+            invite,
+            Icon::Link,
+            16.0,
+            shell::server_menu_invite(),
+            Id::unique("invite-button"),
+        )
+        .clicked()
     {
         super::dialogs::open_invite(ui.ctx(), server, &detail.server.name);
     }
@@ -170,6 +175,7 @@ pub fn show(
             server,
             &detail.server.name,
             muted,
+            can_invite,
             can_manage,
             can_settings,
             detail.server.role == gelabber_client::Role::Owner,
@@ -1142,20 +1148,22 @@ fn server_menu(
     server: Uuid,
     name: &str,
     muted: bool,
+    can_invite: bool,
     can_manage: bool,
     can_settings: bool,
     owner: bool,
 ) {
     /// The one red row.
     const LEAVE: u8 = 5;
-    let mut items: Vec<(Icon, &str, u8)> = vec![
-        (Icon::Link, shell::server_menu_invite(), 0),
-        (
-            if muted { Icon::BellOff } else { Icon::Bell },
-            shell::server_menu_notifications(),
-            1,
-        ),
-    ];
+    let mut items: Vec<(Icon, &str, u8)> = Vec::new();
+    if can_invite {
+        items.push((Icon::Link, shell::server_menu_invite(), 0));
+    }
+    items.push((
+        if muted { Icon::BellOff } else { Icon::Bell },
+        shell::server_menu_notifications(),
+        1,
+    ));
     if can_manage {
         items.push((Icon::Plus, shell::server_menu_create_channel(), 2));
         items.push((Icon::Plus, shell::server_menu_create_category(), 3));
@@ -1620,6 +1628,48 @@ mod tests {
         let leave = format!("POST /servers/{HOME}/leave");
         wait_for(&mut harness, "the leave", |_| api.saw(&leave));
         wait_for_path(&mut harness, "/");
+    }
+
+    /// GEL-327: a member without `create_invites` gets neither the
+    /// header's invite button nor the menu's row; on a v0.18 server, which
+    /// has no such flag and lets everyone invite, they get both.
+    #[test]
+    fn a_member_without_create_invites_is_offered_no_invite() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+
+        use crate::app::testkit::{
+            FakeApi, HOME, Reply, launcher, lena, member_workspace, wait_for_label,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let invites = |version: &'static str| {
+            let _config = TempConfig::new(&format!("server-menu-invite-{version}"));
+            let api = FakeApi::start(true, move |method, path, _| {
+                if (method, path) == ("GET", "/auth/session") {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": version
+                    })));
+                }
+                let mut reply = member_workspace(method, path)?;
+                match path {
+                    "/servers" => reply.body[0]["permissions"] = json!([]),
+                    p if p == format!("/servers/{HOME}") => reply.body["permissions"] = json!([]),
+                    _ => {}
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            wait_for_label(&mut harness, "allgemein");
+            click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+            wait_for_label(&mut harness, "Server verlassen");
+            harness.query_all_by_label("Leute einladen").count()
+        };
+        assert_eq!(invites("0.19.0"), 0);
+        // The header's button and the menu's first row.
+        assert_eq!(invites("0.18.2"), 2);
     }
 
     /// The owner cannot leave their server, so their menu has no

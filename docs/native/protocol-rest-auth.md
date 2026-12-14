@@ -525,7 +525,7 @@ Message { "id", "from": "you"|"operators", "text", "created_at", "new": bool }
 
 ### 4.1 Shapes
 
-`Permission` names, in the canonical order the server serialises (`servers/permissions.rs:28-37`): `manage_server`, `manage_channels`, `manage_messages`, `mention_everyone`, `send_messages`, `send_files`, `join_voice`, `go_live`. Bits: manage_server 1, manage_channels 2, send_messages 4, send_files 8, join_voice 16, go_live 32, manage_messages 64, mention_everyone 128. New server default member mask = `send_messages, send_files, join_voice, go_live` (60). Owner always holds all eight.
+`Permission` names, in the canonical order the server serialises (`servers/permissions.rs`, `Permission::ALL`): `administrator`, `manage_server`, `moderate_members`, `create_invites`, `manage_channels`, `manage_messages`, `mention_everyone`, `send_messages`, `send_files`, `join_voice`, `go_live`. Bits: manage_server 1, manage_channels 2, send_messages 4, send_files 8, join_voice 16, go_live 32, manage_messages 64, mention_everyone 128, moderate_members 256, administrator 512, create_invites 1024. New server default member mask = `create_invites, send_messages, send_files, join_voice, go_live` (1084); migration 0058 gave every existing server `create_invites`. Owner always holds all eleven.
 
 German labels (`web/src/servers/permissions.ts:6-51`):
 
@@ -535,6 +535,7 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 | manage_channels | Kanäle verwalten | Kategorien und Kanäle anlegen, umbenennen, löschen. |
 | manage_messages | Nachrichten löschen | Fremde Nachrichten im Chat löschen. |
 | mention_everyone | @everyone und @here | Alle Mitglieder auf einmal erwähnen und benachrichtigen. |
+| create_invites | Einladen | Einladungslinks erstellen. Links, die schon da sind, gelten weiter, auch wenn das Recht wegfällt. |
 | send_messages | Nachrichten schreiben | In Textkanälen schreiben. |
 | send_files | Dateien senden | Anhänge hochladen. |
 | join_voice | Sprachkanälen beitreten | In Sprachkanälen reden, zuhören und die Kamera zeigen. |

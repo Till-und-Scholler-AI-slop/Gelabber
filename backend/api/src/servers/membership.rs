@@ -250,6 +250,7 @@ fn denied_message(permission: Permission) -> &'static str {
         Permission::GoLive => "You need the go_live permission.",
         Permission::MentionEveryone => "You need the mention_everyone permission.",
         Permission::ModerateMembers => "You need the moderate_members permission.",
+        Permission::CreateInvites => "You need the create_invites permission.",
     }
 }
 
@@ -484,7 +485,7 @@ mod tests {
         assert!(flags.contains(Permission::ModerateMembers), "from the role");
         assert!(flags.contains(Permission::ManageMessages), "from the role");
         assert!(!flags.contains(Permission::ManageServer));
-        assert_eq!(flags.bits(), 60 | 64 | 256);
+        assert_eq!(flags.bits(), Permissions::DEFAULT_MEMBER.bits() | 64 | 256);
         assert!(m.require(Permission::ModerateMembers).is_ok());
 
         // Roles add nothing for the owner, who already holds everything.

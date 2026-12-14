@@ -26,7 +26,7 @@
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{patch, post, put};
 use chrono::{DateTime, Utc};
@@ -36,6 +36,7 @@ use tracing::info;
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
+use crate::client_version;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::path::{Id, Ids};
@@ -43,7 +44,7 @@ use crate::state::AppState;
 
 use super::access;
 use super::membership::{self, Role as MemberRole};
-use super::permissions::{Permission, Permissions};
+use super::permissions::{CREATE_INVITES_SINCE, Permission, Permissions};
 use super::validate;
 
 pub fn router() -> Router<AppState> {
@@ -281,6 +282,7 @@ async fn update_role(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(role_id): Id,
+    headers: HeaderMap,
     Body(body): Body<UpdateRoleBody>,
 ) -> Result<Json<Role>, ApiError> {
     let server_id = role_server(&state, role_id).await?;
@@ -296,9 +298,11 @@ async fn update_role(
     let color = body
         .color
         .and_then(|raw| validate::role_color(Some(&raw), &mut errors));
+    let before_create_invites = client_version::predates(&headers, CREATE_INVITES_SINCE);
     let permissions = body
         .permissions
-        .and_then(|names| validate::permissions(&names, "permissions", &mut errors));
+        .and_then(|names| validate::permissions(&names, "permissions", &mut errors))
+        .map(|flags| flags.as_meant(current.permissions, before_create_invites));
     if let Some(name) = &name {
         check_name_free(&mut tx, server_id, name, Some(role_id), &mut errors).await?;
     }

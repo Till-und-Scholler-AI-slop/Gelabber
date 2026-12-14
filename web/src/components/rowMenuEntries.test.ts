@@ -187,7 +187,10 @@ describe("a server's own entries", () => {
 
   it("gives a member's server invite and, last and red, leave", () => {
     const a = acts();
-    const entries = serverEntries({ role: "member" }, a);
+    const entries = serverEntries(
+      { role: "member", permissions: ["create_invites"] },
+      a,
+    );
     expect(outline(entries)).toEqual([
       "Leute einladen",
       "—",
@@ -205,8 +208,19 @@ describe("a server's own entries", () => {
   });
 
   it("hides leave from the owner", () => {
-    expect(outline(serverEntries({ role: "owner" }, acts()))).toEqual([
-      "Leute einladen",
-    ]);
+    expect(
+      outline(serverEntries({ role: "owner", permissions: [] }, acts())),
+    ).toEqual(["Leute einladen"]);
+  });
+
+  it("hides invite from a member without create_invites (GEL-327)", () => {
+    expect(
+      outline(
+        serverEntries(
+          { role: "member", permissions: ["send_messages"] },
+          acts(),
+        ),
+      ),
+    ).toEqual(["Server verlassen"]);
   });
 });

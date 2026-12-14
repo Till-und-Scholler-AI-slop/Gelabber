@@ -404,7 +404,11 @@ describe("server menu", () => {
     }));
 
   it("ends with Server verlassen, in danger colour, for a member", () => {
-    const entries = items({ ...server, role: "member", permissions: [] });
+    const entries = items({
+      ...server,
+      role: "member",
+      permissions: ["create_invites"],
+    });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
       "Benachrichtigungen…",
@@ -416,6 +420,15 @@ describe("server menu", () => {
       false,
       false,
       true,
+    ]);
+  });
+
+  it("offers no invite to a member without create_invites (GEL-327)", () => {
+    const entries = items({ ...server, role: "member", permissions: [] });
+    expect(entries.map((entry) => entry.text)).toEqual([
+      "Benachrichtigungen…",
+      "Mitglieder",
+      "Server verlassen",
     ]);
   });
 

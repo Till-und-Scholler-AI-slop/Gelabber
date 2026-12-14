@@ -42,14 +42,15 @@ pub(super) fn group_label(ui: &mut Ui, label: &str) {
     ui.add_space(8.0);
 }
 
-pub(super) fn owner_panel(ui: &mut Ui) {
+pub(super) fn owner_panel(ui: &mut Ui, offer: Offer) {
     let theme = Theme::of(ui.ctx());
     panel_header(ui, role_texts::owner(), 0.0);
     ui.add_space(16.0);
     let w = ui.available_width();
     controls::paragraph(ui, texts::roles_owner_text(), text::BODY, theme.c.muted, w);
     ui.add_space(16.0);
-    switches(ui, "owner", true, |_| true, |_| None, |_| None, true);
+    let offered = |p| offer.shows(p);
+    switches(ui, "owner", offered, |_| true, |_| None, |_| None, true);
 }
 
 pub(super) fn base_panel(
@@ -58,6 +59,7 @@ pub(super) fn base_panel(
     r: &mut Roles,
     (actor, detail): (Uuid, &ServerDetail),
     in_voice: &HashSet<Uuid>,
+    offer: Offer,
 ) {
     panel_header(ui, role_texts::base(), 0.0);
     ui.add_space(16.0);
@@ -66,7 +68,7 @@ pub(super) fn base_panel(
     if let Some(flag) = switches(
         ui,
         "base",
-        false,
+        |p| p != Permission::Administrator && offer.shows(p),
         |p| current.contains(&p),
         |_| None,
         |p| switch_lock(actor, Choice::Base, p, detail),
@@ -175,7 +177,7 @@ pub(super) fn custom_panel(
     );
     ui.add_space(16.0);
     match r.tab {
-        Tab::Settings => settings_tab(ui, app, r, (actor, detail), in_voice, role, offer.colors),
+        Tab::Settings => settings_tab(ui, app, r, (actor, detail), in_voice, role, offer),
         Tab::Members => members_tab(ui, app, r, (actor, detail), role),
     }
     if let Some(i) = tab {
@@ -192,7 +194,7 @@ fn settings_tab(
     (actor, detail): (Uuid, &ServerDetail),
     in_voice: &HashSet<Uuid>,
     role: &ServerRole,
-    colors: &[RoleColor],
+    offer: Offer,
 ) {
     let server = detail.server.id;
     let locked = role_lock(actor, role, detail).is_some();
@@ -285,7 +287,7 @@ fn settings_tab(
     // "Farbe": the swatches as a radio group.
     group_label(ui, texts::roles_color_label());
     let current = r.color(role);
-    if let Some(color) = swatches(ui, role.id, current, colors, locked)
+    if let Some(color) = swatches(ui, role.id, current, offer.colors, locked)
         && color != current
     {
         write_color(app, r, server, role.id, color, Some(current));
@@ -356,7 +358,7 @@ fn settings_tab(
     if let Some(flag) = switches(
         ui,
         role.id,
-        true,
+        |p| offer.shows(p),
         |p| flags.contains(&p),
         fixed,
         lock,

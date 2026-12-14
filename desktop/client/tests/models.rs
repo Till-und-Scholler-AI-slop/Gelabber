@@ -485,10 +485,27 @@ fn roles_and_limited_channels() {
     );
 
     // The canonical order of the server: administrator first (GEL-319),
-    // moderate_members after manage_server.
-    assert_eq!(Permission::ALL.len(), 10);
+    // moderate_members after manage_server, create_invites after it
+    // (GEL-327).
+    assert_eq!(Permission::ALL.len(), 11);
     assert_eq!(Permission::ALL[0], Permission::Administrator);
     assert_eq!(Permission::ALL[2], Permission::ModerateMembers);
+    assert_eq!(Permission::ALL[3], Permission::CreateInvites);
+    assert_eq!(
+        serde_json::to_value(Permission::CreateInvites).unwrap(),
+        "create_invites"
+    );
+
+    // GEL-327: who may invite. A v0.18 server, or one that has not named
+    // its version, has no such flag and lets everyone.
+    let mut member = decoded.server.clone();
+    member.permissions = vec![Permission::SendMessages];
+    assert!(!member.may_invite(Some("0.19.0")));
+    assert!(!member.may_invite(Some("0.20.1")));
+    assert!(member.may_invite(Some("0.18.2")));
+    assert!(member.may_invite(None));
+    member.permissions.push(Permission::CreateInvites);
+    assert!(member.may_invite(Some("0.19.0")));
     assert_eq!(
         serde_json::to_value(Permission::ModerateMembers).unwrap(),
         "moderate_members"

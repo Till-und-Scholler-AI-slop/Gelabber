@@ -37,7 +37,7 @@ use crate::widgets::{
 };
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
-const PERMISSIONS: [(Permission, Text, Text); 10] = [
+const PERMISSIONS: [(Permission, Text, Text); 11] = [
     (
         Permission::Administrator,
         texts::permission_administrator_label,
@@ -52,6 +52,11 @@ const PERMISSIONS: [(Permission, Text, Text); 10] = [
         Permission::ModerateMembers,
         texts::permission_moderate_members_label,
         texts::permission_moderate_members_hint,
+    ),
+    (
+        Permission::CreateInvites,
+        texts::permission_create_invites_label,
+        texts::permission_create_invites_hint,
     ),
     (
         Permission::ManageChannels,
@@ -1092,8 +1097,14 @@ pub(crate) fn invite_line(invite: &Invite, now_ms: f64) -> String {
 fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
+    let version = app.client.http().server_version();
+    let may_invite = app.client.with_state(|s| {
+        s.server(detail.server.id)
+            .unwrap_or(&detail.server)
+            .may_invite(version.as_deref())
+    });
     controls::row(ui, 12.0, 36.0, |ui| {
-        if ui.add(Button::new(texts::invites_create())).clicked() {
+        if may_invite && ui.add(Button::new(texts::invites_create())).clicked() {
             s.inviting = Some(Box::new(crate::screens::shell::dialogs::InviteState::new(
                 detail.server.id,
                 &detail.server.name,
@@ -2046,7 +2057,17 @@ mod tests {
         use egui_kittest::kittest::{NodeT, Queryable};
         let _config = crate::platform::paths::testing::TempConfig::new("roles-administrator");
         let log = Log::default();
-        let api = FakeApi::start(true, with_roles(log.clone()));
+        let roles_api = with_roles(log.clone());
+        // A v0.19 server: it has "Einladen" (GEL-327).
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(crate::app::testkit::Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.19.0"
+                })));
+            }
+            roles_api(method, path, body)
+        });
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
         wait_for_label(&mut harness, "Neue Rolle");
         click_role(&mut harness, A11y::Link, "Rollen");
@@ -2104,7 +2125,7 @@ mod tests {
             ]})
         );
         wait_for(&mut harness, "the included notes", |h| {
-            h.query_all_by_label("in „Administrator“ enthalten").count() == 9
+            h.query_all_by_label("in „Administrator“ enthalten").count() == 10
         });
         assert_eq!(
             switch(&harness, "Administrator"),

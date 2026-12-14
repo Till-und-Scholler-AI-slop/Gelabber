@@ -135,7 +135,13 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
     let mine = member.send(Method::GET, "/api/servers", None).await;
     assert_eq!(
         mine.body[0]["permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"])
+        json!([
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "join_voice",
+            "go_live"
+        ])
     );
 
     // Bit 256 is moderate_members, 64 manage_messages.
@@ -143,10 +149,11 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
     let regulars = insert_role(&pool, sid, "Stammgäste", 0, 0).await;
     assign(&pool, sid, bob, moderation).await;
     assign(&pool, sid, bob, regulars).await;
-    assert_eq!(member_bits(&pool, sid, bob).await, 60 | 64 | 256);
+    assert_eq!(member_bits(&pool, sid, bob).await, 1084 | 64 | 256);
 
     let union = json!([
         "moderate_members",
+        "create_invites",
         "manage_messages",
         "send_messages",
         "send_files",
@@ -158,7 +165,13 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
     assert_eq!(mine.body[0]["permissions"], union);
     assert_eq!(
         mine.body[0]["member_permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"]),
+        json!([
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "join_voice",
+            "go_live"
+        ]),
         "the base role is unchanged"
     );
     assert_eq!(mine.body[0]["role"], "member");
@@ -175,11 +188,17 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(member_bits(&pool, sid, bob).await, 60);
+    assert_eq!(member_bits(&pool, sid, bob).await, 1084);
     let mine = member.send(Method::GET, "/api/servers", None).await;
     assert_eq!(
         mine.body[0]["permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"])
+        json!([
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "join_voice",
+            "go_live"
+        ])
     );
 }
 
@@ -206,7 +225,7 @@ async fn channels_carry_their_access_and_the_visibility_rule_holds(pool: PgPool)
     assert!(!visible(&pool, cid, bob).await);
     assert_eq!(
         member_bits(&pool, sid, bob).await,
-        60,
+        1084,
         "visibility is no permission"
     );
 
@@ -721,6 +740,7 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
         detail.body["permissions"],
         json!([
             "moderate_members",
+            "create_invites",
             "send_messages",
             "send_files",
             "join_voice",
@@ -758,7 +778,13 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
     let mine = member.send(Method::GET, "/api/servers", None).await;
     assert_eq!(
         mine.body[0]["permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"])
+        json!([
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "join_voice",
+            "go_live"
+        ])
     );
 }
 
@@ -1096,7 +1122,13 @@ async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
         .await;
     assert_eq!(
         res.body["member_permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"])
+        json!([
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "join_voice",
+            "go_live"
+        ])
     );
     let res = bob
         .send(
@@ -2150,7 +2182,7 @@ async fn an_administrator_holds_every_flag_and_sees_every_channel(pool: PgPool) 
     limit(&pool, sid, cid, &[regulars]).await;
     let admins = insert_role(&pool, sid, "Admins", Permission::Administrator as i32, 0).await;
     assert!(!visible(&pool, cid, bob).await);
-    assert_eq!(member_bits(&pool, sid, bob).await, 60);
+    assert_eq!(member_bits(&pool, sid, bob).await, 1084);
 
     assign(&pool, sid, bob, admins).await;
     assert!(visible(&pool, cid, bob).await, "limited to another role");

@@ -1,7 +1,7 @@
-// The ten coarse flags (issue #4, `moderate_members` since v0.10,
-// `administrator` since GEL-319), in the API's canonical order, with the key
-// of the copy the settings page shows (`serverSettings`
-// `permission.<key>.label` / `.hint`). Mirrors
+// The eleven coarse flags (issue #4, `moderate_members` since v0.10,
+// `administrator` since GEL-319, `create_invites` since GEL-327), in the
+// API's canonical order, with the key of the copy the settings page shows
+// (`serverSettings` `permission.<key>.label` / `.hint`). Mirrors
 // `backend/api/src/servers/permissions.rs`.
 
 import type { Permission, Server } from "./types.ts";
@@ -10,6 +10,7 @@ export const PERMISSIONS = [
   { id: "administrator", key: "administrator" },
   { id: "manage_server", key: "manageServer" },
   { id: "moderate_members", key: "moderateMembers" },
+  { id: "create_invites", key: "createInvites" },
   { id: "manage_channels", key: "manageChannels" },
   { id: "manage_messages", key: "manageMessages" },
   { id: "mention_everyone", key: "mentionEveryone" },

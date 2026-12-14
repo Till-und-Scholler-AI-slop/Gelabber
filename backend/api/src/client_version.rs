@@ -57,16 +57,32 @@ pub fn desktop_version(agent: &str) -> Option<Minor> {
     minor_of(version)
 }
 
+/// Whether the client behind `headers` is a desktop app from before
+/// `since`, the version that brought a change. On a development line the
+/// app and the server share the last release's version, so an app only
+/// predates `since` once it is also older than the server.
+pub fn predates(headers: &HeaderMap, since: Minor) -> bool {
+    let server = minor_of(SERVER_VERSION).expect("the workspace version is semver");
+    app_predates(desktop_app(headers), since, server)
+}
+
+fn app_predates(app: Option<Minor>, since: Minor, server: Minor) -> bool {
+    app.is_some_and(|app| app < since && app < server)
+}
+
+fn desktop_app(headers: &HeaderMap) -> Option<Minor> {
+    headers
+        .get(USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .and_then(desktop_version)
+}
+
 /// Whether `server` refuses the client behind `headers`.
 pub fn outdated(headers: &HeaderMap, server: Minor) -> bool {
     let Some(oldest) = oldest_supported(server) else {
         return false;
     };
-    headers
-        .get(USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .and_then(desktop_version)
-        .is_some_and(|app| app < oldest)
+    desktop_app(headers).is_some_and(|app| app < oldest)
 }
 
 /// The layer in front of `/api` and `/ws`.
@@ -158,5 +174,18 @@ mod tests {
         assert_eq!(oldest_supported((1, 0)), None);
         assert!(!outdated(&agent("Gelabber-Desktop/0.1.0 (linux)"), (1, 0)));
         assert_eq!(oldest_supported((1, 3)), Some((1, 2)));
+    }
+
+    #[test]
+    fn an_app_predates_a_change_once_the_server_has_it() {
+        // Released: a 0.18 app talks to a 0.19 server.
+        assert!(app_predates(Some((0, 18)), (0, 19), (0, 19)));
+        assert!(!app_predates(Some((0, 19)), (0, 19), (0, 19)));
+        assert!(!app_predates(Some((0, 20)), (0, 19), (0, 20)));
+        // The development line: app and server still say 0.18.
+        assert!(!app_predates(Some((0, 18)), (0, 19), (0, 18)));
+        // A browser or an unreadable version.
+        assert!(!app_predates(None, (0, 19), (0, 19)));
+        assert!(!predates(&agent("Mozilla/5.0"), (0, 19)));
     }
 }

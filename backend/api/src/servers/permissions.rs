@@ -14,6 +14,11 @@ use std::fmt;
 use serde::ser::SerializeSeq;
 use serde::{Serialize, Serializer};
 
+use crate::client_version::Minor;
+
+/// The version that brought `create_invites` (GEL-327). remove in v0.20
+pub const CREATE_INVITES_SINCE: Minor = (0, 19);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum Permission {
@@ -34,13 +39,17 @@ pub enum Permission {
     MentionEveryone = 128,
     /// Kick and ban members, list and lift bans.
     ModerateMembers = 256,
+    /// Create invite links (GEL-327). Links already made keep working when
+    /// the flag is taken away.
+    CreateInvites = 1024,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 10] = [
+    pub const ALL: [Permission; 11] = [
         Self::Administrator,
         Self::ManageServer,
         Self::ModerateMembers,
+        Self::CreateInvites,
         Self::ManageChannels,
         Self::ManageMessages,
         Self::MentionEveryone,
@@ -62,6 +71,7 @@ impl Permission {
             Self::JoinVoice => "join_voice",
             Self::GoLive => "go_live",
             Self::ModerateMembers => "moderate_members",
+            Self::CreateInvites => "create_invites",
         }
     }
 
@@ -77,9 +87,9 @@ pub struct Permissions(i32);
 impl Permissions {
     pub const NONE: Permissions = Permissions(0);
     /// What a fresh server grants its members: talk, share, join voice, go
-    /// live — but not manage anything. Mirrored by the column default.
-    pub const DEFAULT_MEMBER: Permissions = Permissions(4 | 8 | 16 | 32);
-    pub const ALL: Permissions = Permissions(1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512);
+    /// live, invite — but not manage anything. Mirrored by the column default.
+    pub const DEFAULT_MEMBER: Permissions = Permissions(4 | 8 | 16 | 32 | 1024);
+    pub const ALL: Permissions = Permissions(1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 1024);
 
     pub fn contains(self, permission: Permission) -> bool {
         self.0 & permission as i32 != 0
@@ -118,6 +128,20 @@ impl Permissions {
         Permission::ALL
             .into_iter()
             .filter(move |p| self.contains(*p))
+    }
+
+    /// `self`, a whole set a client sent in place of `stored`, as the
+    /// client means it. A desktop app from before v0.19
+    /// (`client_version::predates`) does not know `create_invites` and
+    /// leaves it out of every set it sends, so the flag stays as `stored`
+    /// has it instead of switching off with every other change.
+    /// remove in v0.20
+    pub fn as_meant(self, stored: Permissions, before_create_invites: bool) -> Self {
+        if before_create_invites && stored.contains(Permission::CreateInvites) {
+            self.with(Permission::CreateInvites)
+        } else {
+            self
+        }
     }
 
     /// Parses the JSON-array shape. Unknown names are reported back so the
@@ -173,11 +197,11 @@ mod tests {
     }
 
     #[test]
-    fn all_holds_the_ten_flags_in_canonical_order() {
-        assert_eq!(Permissions::ALL.bits(), 1023);
+    fn all_holds_the_eleven_flags_in_canonical_order() {
+        assert_eq!(Permissions::ALL.bits(), 2047);
         assert_eq!(
             Permission::ALL.iter().fold(0, |bits, p| bits | *p as i32),
-            1023
+            2047
         );
         let names: Vec<&str> = Permissions::ALL.iter().map(Permission::name).collect();
         assert_eq!(
@@ -186,6 +210,7 @@ mod tests {
                 "administrator",
                 "manage_server",
                 "moderate_members",
+                "create_invites",
                 "manage_channels",
                 "manage_messages",
                 "mention_everyone",
@@ -196,7 +221,7 @@ mod tests {
             ]
         );
         assert!(Permissions::from(256).contains(Permission::ModerateMembers));
-        assert_eq!(Permissions::from(1024 | 256).bits(), 256);
+        assert_eq!(Permissions::from(2048 | 256).bits(), 256);
     }
 
     #[test]
@@ -217,10 +242,27 @@ mod tests {
         assert!(set.contains(Permission::SendFiles));
         assert!(set.contains(Permission::JoinVoice));
         assert!(set.contains(Permission::GoLive));
+        assert!(set.contains(Permission::CreateInvites));
         assert!(!set.contains(Permission::ManageServer));
         assert!(!set.contains(Permission::ManageChannels));
         assert!(!set.contains(Permission::ModerateMembers));
-        assert_eq!(set.bits(), 60, "matches the column default");
+        assert_eq!(set.bits(), 1084, "matches the column default");
+    }
+
+    #[test]
+    fn an_app_before_create_invites_keeps_the_stored_flag() {
+        let stored = Permissions::DEFAULT_MEMBER;
+        let sent = Permissions::NONE.with(Permission::SendMessages);
+        assert_eq!(
+            sent.as_meant(stored, true),
+            sent.with(Permission::CreateInvites)
+        );
+        assert_eq!(sent.as_meant(stored, false), sent, "a current app means it");
+        assert_eq!(
+            sent.as_meant(Permissions::NONE, true),
+            sent,
+            "nothing to keep"
+        );
     }
 
     #[test]
@@ -249,7 +291,7 @@ mod tests {
 
     #[test]
     fn serialises_as_name_array_and_masks_unknown_bits() {
-        let json = serde_json::to_value(Permissions::from(1 | 4 | 1024)).unwrap();
+        let json = serde_json::to_value(Permissions::from(1 | 4 | 2048)).unwrap();
         assert_eq!(json, serde_json::json!(["manage_server", "send_messages"]));
         assert_eq!(
             serde_json::to_value(Permissions::NONE).unwrap(),

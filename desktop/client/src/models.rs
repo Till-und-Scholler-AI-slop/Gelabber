@@ -453,6 +453,8 @@ pub enum Permission {
     GoLive,
     /// Kick and ban.
     ModerateMembers,
+    /// Create invite links (GEL-327).
+    CreateInvites,
     /// A permission this client does not know yet.
     #[serde(other)]
     Unknown,
@@ -460,10 +462,11 @@ pub enum Permission {
 
 impl Permission {
     /// The canonical order the server serialises (`servers/permissions.rs`).
-    pub const ALL: [Permission; 10] = [
+    pub const ALL: [Permission; 11] = [
         Self::Administrator,
         Self::ManageServer,
         Self::ModerateMembers,
+        Self::CreateInvites,
         Self::ManageChannels,
         Self::ManageMessages,
         Self::MentionEveryone,
@@ -504,6 +507,15 @@ pub struct Server {
 impl Server {
     pub fn can(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
+    }
+
+    /// Whether the caller may create invite links here (GEL-327). A server
+    /// before v0.19 has no `create_invites` and lets every member invite;
+    /// one that has not named its version yet counts as such, and refuses
+    /// a link it does not allow. Serves v0.18 servers; remove in v0.20.
+    pub fn may_invite(&self, server_version: Option<&str>) -> bool {
+        self.can(Permission::CreateInvites)
+            || !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19))
     }
 }
 

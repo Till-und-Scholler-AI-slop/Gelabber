@@ -341,7 +341,7 @@ describe("roles editor", () => {
     expect(html).toMatch(/<button[^>]*>.*Neue Rolle<\/button>/);
   });
 
-  it("edits the first custom role: name, colour and the ten switches", () => {
+  it("edits the first custom role: name, colour and the eleven switches", () => {
     const html = page(["manage_server"], withRoles);
     expect(html).toContain("<h3>Moderation</h3>");
     expect(html).toMatch(/<button[^>]*>Rolle löschen<\/button>/);
@@ -380,6 +380,7 @@ describe("roles editor", () => {
         checked: true,
         disabled: false,
       },
+      { label: "Einladen", note: "", checked: false, disabled: false },
       { label: "Kanäle verwalten", note: "", checked: false, disabled: false },
       {
         label: "Nachrichten löschen",
@@ -429,6 +430,7 @@ describe("roles editor", () => {
       false,
       false,
       false,
+      false,
       true,
       true,
       true,
@@ -450,7 +452,7 @@ describe("roles editor", () => {
     );
     expect(html).not.toContain("Rolle löschen");
     const rows = switches(html);
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(11);
     expect(rows.every((row) => row.checked && row.disabled)).toBe(true);
   });
 

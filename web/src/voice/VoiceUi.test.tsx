@@ -170,7 +170,7 @@ const stream = { id: "source-from-a" } as MediaStream;
 const server = {
   id: "a",
   role: "member",
-  permissions: ["join_voice"],
+  permissions: ["join_voice", "create_invites"],
   members: [],
 } as unknown as ServerDetail;
 /** The opening tag of the control with this name, or null. */
@@ -1180,6 +1180,20 @@ describe("active media UI", () => {
     } finally {
       resetUserVolumesForTests();
     }
+  });
+
+  it("asks no company of a member without create_invites (GEL-327)", () => {
+    fixture.live = {};
+    const html = renderToStaticMarkup(
+      <VoiceRoom
+        server={{ ...server, permissions: ["join_voice"] }}
+        channelId="stage"
+        channelName="Stage"
+      />,
+    );
+    expect(html).toContain("voice-room-actions");
+    expect(html).not.toContain("voice-room-invite");
+    expect(html).not.toContain("Fehlt noch jemand?");
   });
 
   it("asks for company under a room nobody else is in", () => {

@@ -221,12 +221,17 @@ fn danger(label: &str, act: Act) -> Entry {
     })
 }
 
-/// `serverEntries`: invite, and for everyone but the owner a separator and
-/// leave.
-fn server_entries(owner: bool) -> Vec<Entry> {
-    let mut entries = vec![item(shell::server_menu_invite(), Icon::Link, Act::Invite)];
+/// `serverEntries`: invite for those who may, and for everyone but the
+/// owner a separator and leave.
+fn server_entries(owner: bool, can_invite: bool) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if can_invite {
+        entries.push(item(shell::server_menu_invite(), Icon::Link, Act::Invite));
+    }
     if !owner {
-        entries.push(Entry::Leaf(Leaf::Separator));
+        if !entries.is_empty() {
+            entries.push(Entry::Leaf(Leaf::Separator));
+        }
         entries.push(Entry::Leaf(Leaf::Item {
             label: shell::server_menu_leave().to_owned(),
             icon: Some(Icon::ArrowRight),
@@ -462,12 +467,17 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             ));
         }
         Owner::Server(id, _) => {
-            let owner = app.client.with_state(|s| {
-                s.server(*id)
-                    .is_some_and(|me| me.role == gelabber_client::Role::Owner)
+            let version = app.client.http().server_version();
+            let (owner, can_invite) = app.client.with_state(|s| {
+                s.server(*id).map_or((false, false), |me| {
+                    (
+                        me.role == gelabber_client::Role::Owner,
+                        me.may_invite(version.as_deref()),
+                    )
+                })
             });
             out.push(Entry::Leaf(Leaf::Separator));
-            out.extend(server_entries(owner));
+            out.extend(server_entries(owner, can_invite));
         }
         // `listingMenuActions`: "Melden" always, also to members, and
         // "Anfrage zurückziehen" while a request waits.
@@ -1187,11 +1197,11 @@ mod tests {
         assert_eq!(until_next_minute(now, soon).as_secs(), 5);
     }
 
-    /// `serverEntries` (rowMenuEntries.ts): invite for everyone; a
+    /// `serverEntries` (rowMenuEntries.ts): invite for those who may; a
     /// separator and a red "Server verlassen" for all but the owner.
     #[test]
     fn a_server_offers_invite_and_leave() {
-        let member = server_entries(false);
+        let member = server_entries(false, true);
         assert_eq!(
             outline(&member),
             ["Leute einladen", "—", "Server verlassen"]
@@ -1214,7 +1224,9 @@ mod tests {
                 ..
             }))
         ));
-        assert_eq!(outline(&server_entries(true)), ["Leute einladen"]);
+        assert_eq!(outline(&server_entries(true, true)), ["Leute einladen"]);
+        // GEL-327: without create_invites only leaving is left.
+        assert_eq!(outline(&server_entries(false, false)), ["Server verlassen"]);
     }
 
     #[test]

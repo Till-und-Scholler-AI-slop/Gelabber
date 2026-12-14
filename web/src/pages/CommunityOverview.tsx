@@ -174,7 +174,9 @@ function Greeting({
           </span>
         ) : null}
       </div>
-      {allRead && server.members.length === 1 ? (
+      {allRead &&
+      server.members.length === 1 &&
+      can(server, "create_invites") ? (
         <Alone server={server} />
       ) : null}
     </div>

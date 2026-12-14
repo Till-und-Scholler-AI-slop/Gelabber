@@ -177,7 +177,8 @@ async fn create_invite(
     Id(server_id): Id,
     Body(body): Body<CreateInviteBody>,
 ) -> Result<Response, ApiError> {
-    membership::load(&state.db, server_id, user.id).await?;
+    let member = membership::load(&state.db, server_id, user.id).await?;
+    member.require(Permission::CreateInvites)?;
 
     let mut errors = FieldErrors::new();
     let max_uses = validate::max_uses(body.max_uses, &mut errors);

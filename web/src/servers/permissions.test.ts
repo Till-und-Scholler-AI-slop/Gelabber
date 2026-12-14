@@ -31,15 +31,16 @@ describe("permissions", () => {
       normalisePermissions(["go_live", "send_messages", "go_live"]),
     ).toEqual(["send_messages", "go_live"]);
     expect(normalisePermissions(ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
-    expect(ALL_PERMISSIONS).toHaveLength(10);
+    expect(ALL_PERMISSIONS).toHaveLength(11);
     expect(ALL_PERMISSIONS).toContain("manage_messages");
   });
 
-  it("holds the ten flags in the Rust order, administrator first", () => {
+  it("holds the eleven flags in the Rust order, administrator first", () => {
     expect(ALL_PERMISSIONS).toEqual([
       "administrator",
       "manage_server",
       "moderate_members",
+      "create_invites",
       "manage_channels",
       "manage_messages",
       "mention_everyone",
@@ -83,6 +84,15 @@ describe("permissions", () => {
     expect(translate(serverSettings, "permission.administrator.hint")).toBe(
       "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es, der Server bleibt seiner.",
     );
+  });
+
+  it("calls create_invites Einladen, and the invites hint names it (GEL-327)", () => {
+    expect(translate(serverSettings, "permission.createInvites.label")).toBe(
+      "Einladen",
+    );
+    const hint = translate(serverSettings, "invites.hint");
+    expect(hint).toContain("„Einladen“");
+    expect(hint).not.toMatch(/Jedes Mitglied/);
   });
 
   it("keeps the go_live id and calls it Live gehen", () => {

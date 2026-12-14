@@ -59,6 +59,9 @@ crate::strings! {
     permission_moderate_members_label = "Mitglieder moderieren" | "Moderate members";
     permission_moderate_members_hint = "Mitglieder unter der eigenen höchsten Rolle entfernen und sperren, Sperren aufheben und Beitrittsanfragen annehmen oder ablehnen."
         | "Remove and ban members ranked below your own highest role, lift bans, and accept or decline join requests.";
+    permission_create_invites_label = "Einladen" | "Create invites";
+    permission_create_invites_hint = "Einladungslinks erstellen. Links, die schon da sind, gelten weiter, auch wenn das Recht wegfällt."
+        | "Create invite links. Links that already exist keep working when the permission is taken away.";
 
     roles_hint = "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen."
         | "A role bundles permissions. Whoever has several roles gets all of them together.";
@@ -121,8 +124,8 @@ crate::strings! {
     roles_members_limit = "Höchstens 50 auf einmal." | "At most 50 at once.";
     roles_members_confirm = "Hinzufügen" | "Add";
 
-    invites_hint = "Alle aktiven Links. Jedes Mitglied kann Links erstellen."
-        | "All active links. Any member can create links.";
+    invites_hint = "Alle aktiven Links. Neue Links erstellt, wer das Recht „Einladen“ hat."
+        | "All active links. Anyone with the “Create invites” permission can create links.";
     invites_create = "Neuen Link erstellen" | "Create new link";
     invites_loading = "Lade Einladungen…" | "Loading invites…";
     invites_load_failed = "Die Einladungen konnten nicht geladen werden." | "The invites couldn’t be loaded.";

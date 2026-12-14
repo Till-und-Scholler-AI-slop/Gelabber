@@ -179,7 +179,7 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
 }
 
 /**
- * The entries of the server menu: invite, notifications, creating channels
+ * The entries of the server menu: invite for those who may, notifications, creating channels
  * and categories for those who may, the settings (or the member list), and
  * for everyone but the owner, last and red, leaving.
  */
@@ -204,10 +204,12 @@ export function ServerMenuItems({
   const manageServer = can(server, "manage_server");
   return (
     <>
-      <button type="button" className="shell-menu-item" onClick={onInvite}>
-        <LinkIcon size={16} />
-        {t("serverMenu.invite")}
-      </button>
+      {can(server, "create_invites") ? (
+        <button type="button" className="shell-menu-item" onClick={onInvite}>
+          <LinkIcon size={16} />
+          {t("serverMenu.invite")}
+        </button>
+      ) : null}
       <button
         type="button"
         className="shell-menu-item"
@@ -356,9 +358,11 @@ export function ChannelSidebar({
             />
           </nav>
         </details>
-        <IconButton label={t("serverMenu.invite")} onClick={invite}>
-          <LinkIcon />
-        </IconButton>
+        {can(server, "create_invites") ? (
+          <IconButton label={t("serverMenu.invite")} onClick={invite}>
+            <LinkIcon />
+          </IconButton>
+        ) : null}
       </header>
 
       <Link

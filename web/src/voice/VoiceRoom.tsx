@@ -25,6 +25,7 @@ import {
 
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { can } from "../servers/permissions.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
@@ -455,8 +456,10 @@ export function VoiceRoom({
           lives: occupants.filter(([id]) => isLive(id)).length,
         })
       : roomSummary(others, { here });
-  // Nobody else here: the space under the room asks for company.
-  const askCompany = !staged && others.length === 0;
+  // Nobody else here: the space under the room asks for company, of those
+  // who may invite.
+  const askCompany =
+    !staged && others.length === 0 && can(server, "create_invites");
   // No pictures, and company: the people fill the stage, in the grid the
   // pictures use. Alone, the card and the invite stay.
   const peopleStage = here && !staged && occupants.length >= 2;
