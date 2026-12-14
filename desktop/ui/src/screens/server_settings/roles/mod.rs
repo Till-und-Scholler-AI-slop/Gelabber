@@ -324,7 +324,7 @@ fn counts(detail: &ServerDetail) -> HashMap<Uuid, usize> {
 
 /// What the server takes of the editor. A server before v0.19 knows the
 /// first six colours, no "Keine Farbe" and no "Rolle duplizieren"
-/// (GEL-323); remove in v0.20.
+/// (GEL-323).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Offer {
     /// The swatches, in order.
@@ -334,6 +334,7 @@ struct Offer {
 
 impl Offer {
     /// For the server of `version`; one that named none yet counts as old.
+    /// Serves v0.18 servers; remove in v0.20.
     fn of(version: Option<&str>) -> Self {
         if version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 19)) {
             Self {
