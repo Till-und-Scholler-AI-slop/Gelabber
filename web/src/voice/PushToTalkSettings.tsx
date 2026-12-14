@@ -16,6 +16,7 @@ import {
 } from "./pushToTalk.ts";
 import { useMediaSettings } from "./settings.ts";
 import { SettingRow, Slider } from "./settingsLayout.tsx";
+import { useVoicePolicy } from "./voicePolicy.ts";
 
 const MODES = {
   activity: {
@@ -38,6 +39,9 @@ export function PushToTalkSettings() {
   const pttKeyLabel = useMediaSettings((s) => s.pttKeyLabel);
   const releaseDelay = useMediaSettings((s) => s.pttReleaseDelay);
   const patch = useMediaSettings((s) => s.patch);
+  // The call's server may allow push-to-talk only (GEL-84): the choice here
+  // stays the user's, and the key is needed all the same.
+  const policy = useVoicePolicy();
   const [recording, setRecording] = useState(false);
 
   useEffect(() => {
@@ -88,8 +92,13 @@ export function PushToTalkSettings() {
           onChange={(mode) => patch({ voiceInput: mode })}
         />
         <p className="media-hint">{t(MODES[voiceInput].hint)}</p>
+        {!policy.voiceActivity ? (
+          <p role="status" className="media-hint">
+            {t("ptt.onlyHere")}
+          </p>
+        ) : null}
       </SettingRow>
-      {voiceInput === "ptt" && (
+      {policy.input === "ptt" && (
         <SettingRow label={t("ptt.key")} htmlFor="ptt-key">
           <Button
             id="ptt-key"
@@ -109,7 +118,7 @@ export function PushToTalkSettings() {
           </p>
         </SettingRow>
       )}
-      {voiceInput === "ptt" && (
+      {policy.input === "ptt" && (
         <SettingRow label={t("ptt.releaseDelay")} htmlFor="ptt-release-delay">
           <Slider
             id="ptt-release-delay"

@@ -58,8 +58,15 @@ export const serverSettings = defineCatalog(
     "permission.readHistory.hint":
       "Nachrichten von vor dem eigenen Beitritt lesen, durchsuchen und ihre Dateien sehen. Ohne das Recht beginnt der Verlauf beim Beitritt.",
     "permission.joinVoice.label": "Sprachkanälen beitreten",
-    "permission.joinVoice.hint":
-      "Sprachkanälen beitreten, dort reden, zuhören und die Kamera zeigen.",
+    "permission.joinVoice.hint": "Sprachkanälen beitreten und dort zuhören.",
+    "permission.speak.label": "Sprechen",
+    "permission.speak.hint":
+      "Im Sprachkanal sprechen. Ohne diese Berechtigung hören Mitglieder nur zu.",
+    "permission.camera.label": "Kamera",
+    "permission.camera.hint": "Im Sprachkanal die Kamera einschalten.",
+    "permission.voiceActivity.label": "Sprachaktivität",
+    "permission.voiceActivity.hint":
+      "Das Mikrofon öffnet sich, sobald man spricht. Ohne diese Berechtigung gilt in diesem Server nur Push-to-Talk.",
     "permission.goLive.label": "Live gehen",
     "permission.goLive.hint":
       "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen.",
@@ -302,8 +309,15 @@ export const serverSettings = defineCatalog(
     "permission.readHistory.hint":
       "Read, search and see the files of messages from before you joined. Without it, the history starts when you joined.",
     "permission.joinVoice.label": "Join voice channels",
-    "permission.joinVoice.hint":
-      "Join voice channels to talk, listen and show your camera.",
+    "permission.joinVoice.hint": "Join voice channels and listen there.",
+    "permission.speak.label": "Speak",
+    "permission.speak.hint":
+      "Speak in voice channels. Without it, members only listen.",
+    "permission.camera.label": "Camera",
+    "permission.camera.hint": "Turn on the camera in voice channels.",
+    "permission.voiceActivity.label": "Voice activity",
+    "permission.voiceActivity.hint":
+      "The microphone opens as soon as you speak. Without it, only push-to-talk works in this server.",
     "permission.goLive.label": "Go Live",
     "permission.goLive.hint":
       "Show a screen or window to everyone in the voice channel.",

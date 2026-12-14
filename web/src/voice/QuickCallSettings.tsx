@@ -58,6 +58,7 @@ import { createMicrophoneSession, sentLevelMeter } from "./microphone.ts";
 import type { VoiceInputMode } from "./pushToTalk.ts";
 import { useVoice, voiceMicrophones } from "./session.ts";
 import { useSilentMic } from "./silentMic.ts";
+import { useVoicePolicy } from "./voicePolicy.ts";
 import {
   AUDIO_PROCESSING,
   PLAYBACK_SLIDER_MAX,
@@ -332,19 +333,7 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
         disabled={settings.sourceAudioMuted}
         onChange={(sourceAudioVolume) => settings.patch({ sourceAudioVolume })}
       />
-      <ChipGroup<VoiceInputMode>
-        label={t("ptt.modeLabel")}
-        className="voice-quick-mode"
-        options={[
-          { value: "activity", label: t("ptt.activity") },
-          { value: "ptt", label: t("ptt.ptt") },
-        ]}
-        value={settings.voiceInput}
-        onChange={(voiceInput) => settings.patch({ voiceInput })}
-      />
-      {settings.voiceInput === "ptt" && !settings.pttKey ? (
-        <p className="voice-quick-note">{t("quick.noKey")}</p>
-      ) : null}
+      <InputModeChoice />
       <Button
         size="sm"
         variant="ghost"
@@ -357,6 +346,42 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
         {t("quick.allSettings")}
       </Button>
     </div>
+  );
+}
+
+/** How the microphone opens: voice activity or push-to-talk. Where the
+ * call's server allows no voice activity it shows push-to-talk and says why;
+ * the user's choice stays for the servers that do (GEL-84). */
+function InputModeChoice() {
+  const t = useT(voiceSettings);
+  const pttKey = useMediaSettings((s) => s.pttKey);
+  const patch = useMediaSettings((s) => s.patch);
+  const policy = useVoicePolicy();
+  return (
+    <>
+      <ChipGroup<VoiceInputMode>
+        label={t("ptt.modeLabel")}
+        className="voice-quick-mode"
+        options={[
+          {
+            value: "activity",
+            label: t("ptt.activity"),
+            disabled: !policy.voiceActivity,
+          },
+          { value: "ptt", label: t("ptt.ptt") },
+        ]}
+        value={policy.input}
+        onChange={(voiceInput) => {
+          if (policy.voiceActivity) patch({ voiceInput });
+        }}
+      />
+      {!policy.voiceActivity ? (
+        <p className="voice-quick-note">{t("ptt.onlyHere")}</p>
+      ) : null}
+      {policy.input === "ptt" && !pttKey ? (
+        <p className="voice-quick-note">{t("quick.noKey")}</p>
+      ) : null}
+    </>
   );
 }
 
@@ -462,19 +487,7 @@ export function MicrophoneSettings({
         <span className="voice-quick-caption" aria-hidden="true">
           {t("ptt.modeLabel")}
         </span>
-        <ChipGroup<VoiceInputMode>
-          label={t("ptt.modeLabel")}
-          className="voice-quick-mode"
-          options={[
-            { value: "activity", label: t("ptt.activity") },
-            { value: "ptt", label: t("ptt.ptt") },
-          ]}
-          value={settings.voiceInput}
-          onChange={(voiceInput) => settings.patch({ voiceInput })}
-        />
-        {settings.voiceInput === "ptt" && !settings.pttKey ? (
-          <p className="voice-quick-note">{t("quick.noKey")}</p>
-        ) : null}
+        <InputModeChoice />
       </div>
       <NoiseFilterField id={`${ids}-filter`} />
       <div className="voice-quick-links">

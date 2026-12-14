@@ -151,6 +151,9 @@ const BASE: Permission[] = [
   "embed_links",
   "read_history",
   "join_voice",
+  "speak",
+  "camera",
+  "voice_activity",
   "go_live",
 ];
 const MEMBERS = [
@@ -344,7 +347,7 @@ describe("roles editor", () => {
     expect(html).toMatch(/<button[^>]*>.*Neue Rolle<\/button>/);
   });
 
-  it("edits the first custom role: name, colour and the fourteen switches", () => {
+  it("edits the first custom role: name, colour and the seventeen switches", () => {
     const html = page(["manage_server"], withRoles);
     expect(html).toContain("<h3>Moderation</h3>");
     expect(html).toMatch(/<button[^>]*>Rolle löschen<\/button>/);
@@ -413,7 +416,39 @@ describe("roles editor", () => {
         checked: true,
         disabled: true,
       },
+      { label: "Sprechen", note: via, checked: true, disabled: true },
+      { label: "Kamera", note: via, checked: true, disabled: true },
+      { label: "Sprachaktivität", note: via, checked: true, disabled: true },
       { label: "Live gehen", note: via, checked: true, disabled: true },
+    ]);
+  });
+
+  it("lists speaking, the camera and voice activity with their hints (GEL-84)", () => {
+    const html = page(["manage_server"], {
+      member_permissions: BASE,
+      members: MEMBERS,
+    });
+    const rows = [
+      ...html.matchAll(
+        /<label class="[^"]*roles-permission">.*?<span class="ui-choice-text">([^<]*)<small>([^<]*)<\/small>/g,
+      ),
+    ].map((match) => [match[1], match[2]]);
+    const at = rows.findIndex(([label]) => label === "Sprachkanälen beitreten");
+    expect(rows.slice(at, at + 5)).toEqual([
+      ["Sprachkanälen beitreten", "Sprachkanälen beitreten und dort zuhören."],
+      [
+        "Sprechen",
+        "Im Sprachkanal sprechen. Ohne diese Berechtigung hören Mitglieder nur zu.",
+      ],
+      ["Kamera", "Im Sprachkanal die Kamera einschalten."],
+      [
+        "Sprachaktivität",
+        "Das Mikrofon öffnet sich, sobald man spricht. Ohne diese Berechtigung gilt in diesem Server nur Push-to-Talk.",
+      ],
+      [
+        "Live gehen",
+        "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen.",
+      ],
     ]);
   });
 
@@ -444,6 +479,9 @@ describe("roles editor", () => {
       true,
       true,
       true,
+      true,
+      true,
+      true,
     ]);
     expect(rows.every((row) => !row.disabled && row.note === "")).toBe(true);
   });
@@ -461,7 +499,7 @@ describe("roles editor", () => {
     );
     expect(html).not.toContain("Rolle löschen");
     const rows = switches(html);
-    expect(rows).toHaveLength(14);
+    expect(rows).toHaveLength(17);
     expect(rows.every((row) => row.checked && row.disabled)).toBe(true);
   });
 

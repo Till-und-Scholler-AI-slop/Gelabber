@@ -42,6 +42,11 @@ import type {
 } from "./mediasoupConnection.ts";
 import type { TrackKind } from "../ws/protocol.ts";
 import { resetSessionForTests, useSession } from "../auth/session.ts";
+import { scopeGeneration } from "../auth/scope.ts";
+import { queryClient, setQueryScope } from "../queryClient.ts";
+import { serverKeys } from "../servers/queries.ts";
+import type { Permission, ServerDetail } from "../servers/types.ts";
+import { usePushToTalk } from "./pushToTalk.ts";
 import { ApiError } from "../api/client.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import {
@@ -5750,5 +5755,129 @@ describe("GEL-304: a call moved to another device of the account", () => {
     expect(joins(f.sent)).toStrictEqual([
       { op: "sig", t: "j", s: "srv", c: "voice" },
     ]);
+  });
+});
+
+describe("what the call's server allows (GEL-84)", () => {
+  /** The server "srv" as the cache holds it, with these flags. */
+  const allow = (...permissions: Permission[]) =>
+    queryClient.setQueryData(
+      serverKeys.detail("u-self", scopeGeneration(), "srv"),
+      { id: "srv", role: "member", permissions } as unknown as ServerDetail,
+    );
+  const ALL: Permission[] = ["join_voice", "speak", "camera", "voice_activity"];
+  const produced = (frames: { op: string; k?: string }[]) =>
+    frames.filter((frame) => frame.op === "produce").map((frame) => frame.k);
+  const flags = (sent: ClientFrame[]) =>
+    sent.flatMap((frame) =>
+      frame.op === "sig" && frame.t !== "j" && frame.t !== "l"
+        ? [
+            `${frame.t}${"k" in frame ? ` ${frame.k}` : ""}${"on" in frame ? ` ${frame.on}` : ""}`,
+          ]
+        : [],
+    );
+
+  beforeEach(() => setQueryScope("u-self", scopeGeneration()));
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    queryClient.clear();
+    setQueryScope(null, 0);
+    trackSeq = 0;
+    vi.restoreAllMocks();
+  });
+
+  it("without speak: joins muted, captures and publishes no microphone, and stays muted", async () => {
+    allow("join_voice", "camera", "voice_activity");
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    // The others see the member muted from the join on.
+    expect(useVoice.getState().muted).toBe(true);
+    expect(flags(f.sent)).toEqual(["m true"]);
+    await until(() => expect(useVoice.getState().connection).toBe("connected"));
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(f.getUserMediaCalls()).toBe(0);
+    expect(produced(f.mediaSent)).toEqual([]);
+    // Neither the button nor a shortcut opens it.
+    toggleMute();
+    expect(useVoice.getState().muted).toBe(true);
+    // Deafening and back keeps it shut.
+    toggleDeafen();
+    toggleDeafen();
+    expect(useVoice.getState().muted).toBe(true);
+    expect(flags(f.sent)).toEqual(["m true", "d true", "d false"]);
+    // The choice for the next join stays the user's.
+    expect(useMediaSettings.getState().joinMuted).toBe(false);
+    expect(f.getUserMediaCalls()).toBe(0);
+  });
+
+  it("drops the microphone when speak is taken mid-call, and captures it again muted", async () => {
+    allow(...ALL);
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    await until(() => expect(flags(f.sent)).toEqual(["p a"]));
+    const mic = f.streams[0]!;
+
+    allow("join_voice", "camera", "voice_activity");
+    expect(useVoice.getState().muted).toBe(true);
+    expect(streamStopped(mic)).toBe(true);
+    expect(flags(f.sent)).toEqual(["p a", "u a", "m true"]);
+    expect(f.peers[0]?.sender("a")).toBeUndefined();
+    expect(useMediaSettings.getState().joinMuted).toBe(false);
+
+    // Given back: captured again, still muted until the user opens it.
+    allow(...ALL);
+    await until(() => expect(f.getUserMediaCalls()).toBe(2));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+    expect(useVoice.getState().muted).toBe(true);
+    toggleMute();
+    expect(useVoice.getState().muted).toBe(false);
+  });
+
+  it("without voice_activity: push-to-talk holds, the user's choice stays", async () => {
+    allow("join_voice", "speak", "camera");
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    expect(usePushToTalk.getState().active).toBe(true);
+    expect(useVoice.getState().mic).toBe("ptt-idle");
+    expect(f.peers[0]?.audio?.enabled).toBe(false);
+    expect(useMediaSettings.getState().voiceInput).toBe("activity");
+
+    // The role gives voice activity: the user's choice applies again.
+    allow(...ALL);
+    expect(usePushToTalk.getState().active).toBe(false);
+    expect(f.peers[0]?.audio?.enabled).toBe(true);
+  });
+
+  it("without speak, push-to-talk opens nothing", async () => {
+    useMediaSettings.getState().patch({ voiceInput: "ptt", pttKey: "F13" });
+    allow("join_voice");
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await until(() => expect(useVoice.getState().connection).toBe("connected"));
+    expect(usePushToTalk.getState().active).toBe(false);
+    expect(f.getUserMediaCalls()).toBe(0);
+  });
+
+  it("without camera: the camera does not turn on, and goes when taken", async () => {
+    allow(...ALL);
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    toggleCamera();
+    await until(() => expect(f.peers[0]?.sender("v")).toBeTruthy());
+
+    allow("join_voice", "speak", "voice_activity");
+    expect(useVoice.getState().camera).toBe(false);
+    expect(useVoice.getState().localCamera).toBeNull();
+    expect(flags(f.sent)).toContain("u v");
+
+    toggleCamera();
+    expect(useVoice.getState().camera).toBe(false);
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(f.getUserMediaCalls()).toBe(2);
   });
 });

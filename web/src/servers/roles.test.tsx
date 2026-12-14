@@ -912,6 +912,17 @@ describe("asking before a switch (GEL-325)", () => {
     expect(voiceLosses(voice, { mira: seat }, "r-guest", "go_live")).toBe(1);
   });
 
+  it("asks before taking speak or camera, not voice activity (GEL-84)", () => {
+    const talking: ServerDetail = {
+      ...voice,
+      member_permissions: ["join_voice", "speak", "camera", "voice_activity"],
+    };
+    const inVoice = { mira: seat, ada: seat };
+    expect(voiceLosses(talking, inVoice, BASE_ROLE, "speak")).toBe(2);
+    expect(voiceLosses(talking, inVoice, BASE_ROLE, "camera")).toBe(2);
+    expect(voiceLosses(talking, inVoice, BASE_ROLE, "voice_activity")).toBe(0);
+  });
+
   it("skips the owner and who keeps the flag through another role", () => {
     const inVoice = { lena: seat, kai: seat };
     expect(voiceLosses(voice, inVoice, "r-guest", "go_live")).toBe(0);

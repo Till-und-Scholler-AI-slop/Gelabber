@@ -31,11 +31,11 @@ describe("permissions", () => {
       normalisePermissions(["go_live", "send_messages", "go_live"]),
     ).toEqual(["send_messages", "go_live"]);
     expect(normalisePermissions(ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
-    expect(ALL_PERMISSIONS).toHaveLength(14);
+    expect(ALL_PERMISSIONS).toHaveLength(17);
     expect(ALL_PERMISSIONS).toContain("manage_messages");
   });
 
-  it("holds the fourteen flags in the Rust order, administrator first", () => {
+  it("holds the seventeen flags in the Rust order, administrator first", () => {
     expect(ALL_PERMISSIONS).toEqual([
       "administrator",
       "manage_server",
@@ -50,6 +50,9 @@ describe("permissions", () => {
       "embed_links",
       "read_history",
       "join_voice",
+      "speak",
+      "camera",
+      "voice_activity",
       "go_live",
     ]);
     const hint = (key: (typeof PERMISSIONS)[number]["key"]) =>
@@ -112,6 +115,22 @@ describe("permissions", () => {
     expect(translate(serverSettings, "permission.readHistory.label")).toBe(
       "Verlauf lesen",
     );
+  });
+
+  it("splits speaking, the camera and voice activity from joining (GEL-84)", () => {
+    const text = (key: (typeof PERMISSIONS)[number]["key"]) =>
+      translate(serverSettings, `permission.${key}.hint`);
+    expect(text("joinVoice")).not.toMatch(/reden|Kamera/);
+    expect(translate(serverSettings, "permission.speak.label")).toBe(
+      "Sprechen",
+    );
+    expect(text("speak")).toMatch(/hören Mitglieder nur zu/);
+    expect(translate(serverSettings, "permission.camera.label")).toBe("Kamera");
+    expect(translate(serverSettings, "permission.voiceActivity.label")).toBe(
+      "Sprachaktivität",
+    );
+    // The ticket's "Nur Push-to-Talk" is this flag switched off.
+    expect(text("voiceActivity")).toMatch(/nur Push-to-Talk/);
   });
 
   it("keeps the go_live id and calls it Live gehen", () => {

@@ -33,6 +33,7 @@ export const voice = defineCatalog(
     "controls.camera": "Kamera",
     "controls.cameraOn": "Kamera einschalten",
     "controls.cameraOff": "Kamera ausschalten",
+    "controls.speakNotAllowed": "Du darfst in diesem Server nicht sprechen.",
     "mic.none": "Kein Mikrofon",
     "mic.notFound": "Mikrofon nicht gefunden oder belegt.",
     "mic.blocked":
@@ -326,6 +327,7 @@ export const voice = defineCatalog(
     "controls.camera": "Camera",
     "controls.cameraOn": "Turn camera on",
     "controls.cameraOff": "Turn camera off",
+    "controls.speakNotAllowed": "You can’t speak on this server.",
     "mic.none": "No microphone",
     "mic.notFound": "Microphone not found or in use.",
     "mic.blocked":
