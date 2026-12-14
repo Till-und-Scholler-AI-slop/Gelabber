@@ -378,8 +378,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .server
         .and_then(|server| client.with_state(|s| s.detail(server).map(content::role_tags)))
         .unwrap_or_default();
-    // Author names take their highest role's colour in a server channel
-    // (GEL-321); a DM has none.
+    // Author names take the colour of their highest role that has one in a
+    // server channel (GEL-321, GEL-323); a DM has none.
     let author_roles: HashMap<Uuid, gelabber_client::RoleColor> = conv
         .server
         .and_then(|server| {
@@ -390,7 +390,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                         .members
                         .iter()
                         .filter_map(|m| {
-                            gelabber_client::rank::top_role(m, detail).map(|r| (m.user_id, r.color))
+                            gelabber_client::rank::color_role(m, detail)
+                                .map(|r| (m.user_id, r.color))
                         })
                         .collect(),
                 )

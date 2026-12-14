@@ -14,9 +14,15 @@ use crate::widgets::{Checkbox, Popover, TextField};
 
 // --------------------------------------------------------- member rows
 
-/// `.role-chip`'s width: 8, the dot, 6, the name, 10.
-pub(crate) fn chip_width(ui: &Ui, name: &str) -> f32 {
-    8.0 + 10.0 + 6.0 + Block::single(ui, name, text::META, Color32::WHITE).width() + 10.0
+/// Where a `.role-chip`'s name starts: after 8, the dot and 6; after 10
+/// for a role without a colour, which has no dot.
+fn chip_inset(color: RoleColor) -> f32 {
+    if color.hex().is_some() { 24.0 } else { 10.0 }
+}
+
+/// `.role-chip`'s width: the inset, the name, 10.
+pub(crate) fn chip_width(ui: &Ui, name: &str, color: RoleColor) -> f32 {
+    chip_inset(color) + Block::single(ui, name, text::META, Color32::WHITE).width() + 10.0
 }
 
 /// `.role-chip`: 24 high, round, the surface fill; dot and name.
@@ -33,7 +39,10 @@ pub(crate) fn chip(ui: &Ui, rect: Rect, name: &str, color: RoleColor) {
     let b = Block::single(ui, name, text::META, theme.c.text);
     b.paint(
         painter,
-        pos2(rect.left() + 24.0, rect.center().y - b.height() / 2.0),
+        pos2(
+            rect.left() + chip_inset(color),
+            rect.center().y - b.height() / 2.0,
+        ),
     );
 }
 
@@ -169,10 +178,21 @@ enum Choose {
 /// From how many roles on the picker has a search (GEL-88).
 const SEARCH_FROM: usize = 8;
 
-/// Whether `name` holds the search `query`, ignoring case; an empty one
-/// holds everything.
+/// Whether `name` holds the search `query`, ignoring case and accents
+/// ("gaste" finds "Stammgäste"); an empty one holds everything.
 pub(super) fn matches(name: &str, query: &str) -> bool {
-    name.to_lowercase().contains(&query.trim().to_lowercase())
+    fold(name).contains(&fold(query.trim()))
+}
+
+/// `text` in lower case without its accents: decomposed, without the
+/// combining diacritical marks.
+fn fold(text: &str) -> String {
+    icu_normalizer::DecomposingNormalizerBorrowed::new_nfd()
+        .normalize(text)
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .collect::<String>()
+        .to_lowercase()
 }
 
 /// `.role-picker`: the title, from [`SEARCH_FROM`] roles on a search, a

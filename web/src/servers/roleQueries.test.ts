@@ -8,6 +8,7 @@ import {
   createChannelOptions,
   createRoleOptions,
   deleteRoleOptions,
+  duplicateRoleOptions,
   isPendingId,
   refetchOnAccessChange,
   reorderRolesOptions,
@@ -190,6 +191,55 @@ describe("useCreateRole", () => {
     );
     await observer.mutate({ name: "Neu", color: "amber" }).catch(() => null);
     expect(cachedDetail().roles).toEqual([moderation, regulars]);
+  });
+});
+
+describe("useDuplicateRole (GEL-323)", () => {
+  it("puts the copy right below its role and in its channels, once", async () => {
+    const copy = role("r-copy", "Moderation (Kopie)", 1, ["moderate_members"]);
+    respond = () => json(copy, 201);
+    const observer = new MutationObserver(
+      client,
+      duplicateRoleOptions(client, "s1"),
+    );
+    await observer.mutate({ id: "r-mod", name: "Moderation (Kopie)" });
+
+    expect(requests.at(-1)).toEqual({
+      method: "POST",
+      path: "/api/roles/r-mod/duplicate",
+      body: { name: "Moderation (Kopie)" },
+    });
+    expect(cachedDetail().roles).toEqual([
+      moderation,
+      { ...regulars, position: 2 },
+      copy,
+    ]);
+    expect(cachedDetail().channels[0]!.role_ids).toEqual(["r-mod", "r-copy"]);
+    // Nobody holds the copy.
+    expect(cachedDetail().members.map((m) => m.role_ids)).toEqual([
+      [],
+      ["r-mod"],
+      [],
+    ]);
+
+    // A read that brought the copy already is left as it is.
+    await observer.mutate({ id: "r-mod", name: "Moderation (Kopie)" });
+    expect(cachedDetail().roles).toHaveLength(3);
+    expect(cachedDetail().roles[1]!.position).toBe(2);
+  });
+
+  it("says so and changes nothing when the server refuses", async () => {
+    clearToasts();
+    respond = failure;
+    const observer = new MutationObserver(
+      client,
+      duplicateRoleOptions(client, "s1"),
+    );
+    await observer
+      .mutate({ id: "r-mod", name: "Moderation (Kopie)" })
+      .catch(() => null);
+    expect(cachedDetail()).toEqual(detail);
+    expect(useToasts.getState().toasts).toHaveLength(1);
   });
 });
 

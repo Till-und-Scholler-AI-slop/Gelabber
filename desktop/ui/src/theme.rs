@@ -124,11 +124,11 @@ pub struct Colors {
     pub speaking: Color32,
     /// `--lr-tile-1` … `--lr-tile-8`.
     pub tiles: [Color32; 8],
-    /// `--lr-role-*-name`, by [`gelabber_client::RoleColor::ALL`]: the
+    /// `--lr-role-*-name`, by [`gelabber_client::RoleColor::PALETTE`]: the
     /// role's colour for a name where it reads at 4.5:1 on every surface
     /// names sit on, rows on hover included; `None` keeps the name's own
     /// colour and shows the role's dot (GEL-321).
-    pub role_names: [Option<Color32>; 6],
+    pub role_names: [Option<Color32>; 12],
 }
 
 /// `--lr-radius-*` in px.
@@ -251,12 +251,12 @@ impl Theme {
                 .find(|next| contrast(c.text, *next) >= 4.5)
                 .unwrap_or(c.background)
         });
-        let role_names = gelabber_client::RoleColor::ALL.map(|role| {
-            let color = role_color(role);
-            [c.background, c.panel, c.surface, hover]
-                .iter()
-                .all(|bg| contrast(color, *bg) >= 4.5)
-                .then_some(color)
+        let role_names = gelabber_client::RoleColor::PALETTE.map(|role| {
+            role_color(role).filter(|color| {
+                [c.background, c.panel, c.surface, hover]
+                    .iter()
+                    .all(|bg| contrast(*color, *bg) >= 4.5)
+            })
         });
         let colors = Colors {
             bg: c.background,
@@ -362,12 +362,11 @@ impl Theme {
     /// `--lr-tile-N` for a 1-based tone from `initials::tile_tone`/`person_tint`.
     /// A name's colour for its role (GEL-321): the role's colour where the
     /// theme reads it as text, else `None` (the name keeps its own colour
-    /// and the role's dot follows it).
+    /// and the role's dot follows it). A role without a colour gives none.
     pub fn role_name(&self, color: gelabber_client::RoleColor) -> Option<Color32> {
-        let at = gelabber_client::RoleColor::ALL
+        let at = gelabber_client::RoleColor::PALETTE
             .iter()
-            .position(|c| *c == color)
-            .unwrap_or(0);
+            .position(|c| *c == color)?;
         self.c.role_names[at]
     }
 
@@ -705,19 +704,12 @@ pub mod motion {
     pub const PRESS_SCALE: f32 = 0.97;
 }
 
-/// `--lr-role-*` (index.css): the six role colours, the same in every
-/// theme, for dots and swatches; dots get an inset `border` ring so they
-/// stay visible on light themes. A name takes [`Theme::role_name`].
-pub const fn role_color(color: gelabber_client::RoleColor) -> Color32 {
-    use gelabber_client::RoleColor;
-    match color {
-        RoleColor::Amber => hex(0xe0a04a),
-        RoleColor::Blue => hex(0x6fb3d9),
-        RoleColor::Green => hex(0x85d69b),
-        RoleColor::Pink => hex(0xd98fb8),
-        RoleColor::Violet => hex(0xb29ae6),
-        RoleColor::Coral => hex(0xe08f6f),
-    }
+/// `--lr-role-*` (index.css): a role's colour, the same in every theme,
+/// for dots and swatches; dots get an inset `border` ring so they stay
+/// visible on light themes. `None` for a role without a colour, which
+/// shows no dot. A name takes [`Theme::role_name`].
+pub fn role_color(color: gelabber_client::RoleColor) -> Option<Color32> {
+    color.hex().map(hex)
 }
 
 #[cfg(test)]
@@ -780,7 +772,7 @@ mod tests {
             out.insert(format!("--lr-tile-{}", i + 1), h(*tile));
         }
         // Only the colours a name takes; the others are `inherit` there.
-        for role in gelabber_client::RoleColor::ALL {
+        for role in gelabber_client::RoleColor::PALETTE {
             if let Some(name) = t.role_name(role) {
                 out.insert(format!("--lr-role-{}-name", role.name()), h(name));
             }
@@ -932,14 +924,32 @@ mod tests {
         }
     }
 
-    // index.css `--lr-role-*`, sampled from roles-editor.png.
+    // index.css `--lr-role-*`: the first six sampled from roles-editor.png,
+    // six more and "Keine Farbe" since GEL-323.
     #[test]
     fn role_colours() {
         assert_eq!(
-            gelabber_client::RoleColor::ALL.map(|c| h(role_color(c))),
+            gelabber_client::RoleColor::ALL.map(|c| role_color(c).map(h)),
             [
-                "#e0a04a", "#6fb3d9", "#85d69b", "#d98fb8", "#b29ae6", "#e08f6f"
+                "#e0a04a", "#6fb3d9", "#85d69b", "#d98fb8", "#b29ae6", "#e08f6f", "#ef8a8a",
+                "#d9c95a", "#a8d65e", "#5ccdb8", "#8f9cf2", "#d77fe0", "",
             ]
+            .map(|x| (!x.is_empty()).then(|| x.to_owned()))
         );
+    }
+
+    // GEL-323: on the dark preset every colour reads as a name; no preset
+    // colours a name for a role without a colour.
+    #[test]
+    fn role_names_per_theme() {
+        use gelabber_client::RoleColor;
+        let dark = Theme::dark();
+        for color in RoleColor::PALETTE {
+            assert_eq!(dark.role_name(color), role_color(color), "{color:?}");
+        }
+        for preset in crate::screens::settings::themes::presets() {
+            let theme = Theme::from_definition(preset);
+            assert_eq!(theme.role_name(RoleColor::NoColor), None);
+        }
     }
 }

@@ -20,7 +20,7 @@ use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
-use crate::rules::FormErrors;
+use crate::rules::{FormErrors, ROLE_NAME_MAX, ROLES_MAX};
 use crate::screens::settings::controls::{self, Status};
 use crate::theme::Theme;
 use list::side_list;
@@ -63,7 +63,7 @@ const SETTLE_SECS: f64 = 3.0;
 /// number: each settles from its own request's answer.
 #[derive(Clone, Debug, PartialEq)]
 enum Write {
-    /// "Neue Rolle", with the name it sent.
+    /// "Neue Rolle" or "Rolle duplizieren", with the name it sent.
     Create(String),
     /// A role's permissions; each write sends the whole list.
     Permissions(Uuid, u64),
@@ -283,6 +283,8 @@ pub(crate) struct Roles {
     picker: Option<Uuid>,
     /// The picker's search, from [`SEARCH_FROM`] roles on.
     picker_query: String,
+    /// The role list's filter, from [`FILTER_FROM`] roles on (GEL-323).
+    filter: String,
     tab: Tab,
     adding: Option<Adding>,
     /// The switch waiting for its question's answer, and whether its
@@ -320,12 +322,83 @@ fn counts(detail: &ServerDetail) -> HashMap<Uuid, usize> {
     counts
 }
 
-/// The colour for a new role: the first one no role uses, else amber.
-fn next_color(roles: &[ServerRole]) -> RoleColor {
-    RoleColor::ALL
-        .into_iter()
+/// What the server takes of the editor. A server before v0.19 knows the
+/// first six colours, no "Keine Farbe" and no "Rolle duplizieren"
+/// (GEL-323).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Offer {
+    /// The swatches, in order.
+    colors: &'static [RoleColor],
+    duplicate: bool,
+}
+
+impl Offer {
+    /// For the server of `version`; one that named none yet counts as old.
+    /// Serves v0.18 servers; remove in v0.20.
+    fn of(version: Option<&str>) -> Self {
+        if version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 19)) {
+            Self {
+                colors: &RoleColor::ALL,
+                duplicate: true,
+            }
+        } else {
+            Self {
+                colors: &RoleColor::PALETTE[..6],
+                duplicate: false,
+            }
+        }
+    }
+}
+
+/// From how many custom roles on the list has a filter (GEL-323).
+const FILTER_FROM: usize = 10;
+
+/// What the role list filters by: nothing below [`FILTER_FROM`] roles or
+/// for a blank query.
+fn list_filter(count: usize, query: &str) -> Option<&str> {
+    let query = query.trim();
+    (count >= FILTER_FROM && !query.is_empty()).then_some(query)
+}
+
+/// Whether "Neue Rolle" and "Rolle duplizieren" may make a role: none on
+/// its way, and fewer than [`ROLES_MAX`] (the API's limit).
+fn may_create(r: &Roles, detail: &ServerDetail) -> bool {
+    !r.writes.iter().any(|w| matches!(w, Write::Create(_))) && detail.roles.len() < ROLES_MAX
+}
+
+/// The colour for a new role: the first of `offered` with a colour that no
+/// role uses, else amber.
+fn next_color(roles: &[ServerRole], offered: &[RoleColor]) -> RoleColor {
+    offered
+        .iter()
+        .copied()
+        .filter(|c| c.hex().is_some())
         .find(|c| !roles.iter().any(|r| r.color == *c))
         .unwrap_or(RoleColor::Amber)
+}
+
+/// The copy's name for "Rolle duplizieren": "{name} (Kopie)", the name cut
+/// so the whole fits [`ROLE_NAME_MAX`], then numbered like [`next_name`]
+/// while a role has it, again within the limit.
+fn duplicate_name(roles: &[ServerRole], name: &str) -> String {
+    let taken: HashSet<String> = roles.iter().map(|r| r.name.to_lowercase()).collect();
+    (1..)
+        .map(|n| {
+            let named = |cut: &str| {
+                let copy = texts::roles_duplicate_name(cut);
+                if n == 1 { copy } else { format!("{copy} {n}") }
+            };
+            let mut cut: Vec<char> = name.chars().collect();
+            loop {
+                let candidate = named(cut.iter().collect::<String>().trim_end());
+                if candidate.chars().count() <= ROLE_NAME_MAX || cut.is_empty() {
+                    return candidate;
+                }
+                cut.pop();
+            }
+        })
+        .find(|candidate| !taken.contains(&candidate.to_lowercase()))
+        .unwrap_or_default()
 }
 
 /// `name`, or `name 2`, `name 3` … when a role has it (ignoring case).
@@ -373,12 +446,20 @@ fn color_name(color: RoleColor) -> &'static str {
         RoleColor::Pink => texts::roles_color_name_pink(),
         RoleColor::Violet => texts::roles_color_name_violet(),
         RoleColor::Coral => texts::roles_color_name_coral(),
+        RoleColor::Red => texts::roles_color_name_red(),
+        RoleColor::Yellow => texts::roles_color_name_yellow(),
+        RoleColor::Lime => texts::roles_color_name_lime(),
+        RoleColor::Teal => texts::roles_color_name_teal(),
+        RoleColor::Indigo => texts::roles_color_name_indigo(),
+        RoleColor::Fuchsia => texts::roles_color_name_fuchsia(),
+        RoleColor::NoColor => texts::roles_color_none(),
     }
 }
 
 /// `RoleDot`: 10px, with a 1px inset ring in `border` so it shows on
-/// light themes.
-pub(crate) fn dot(painter: &Painter, center: Pos2, fill: Color32, theme: &Theme) {
+/// light themes; nothing for a role without a colour.
+pub(crate) fn dot(painter: &Painter, center: Pos2, fill: Option<Color32>, theme: &Theme) {
+    let Some(fill) = fill else { return };
     painter.circle_filled(center, 5.0, fill);
     painter.circle_stroke(center, 4.5, Stroke::new(1.0, theme.c.border));
 }
@@ -545,6 +626,7 @@ pub(super) fn editor(
     let stacked = width <= 640.0;
     let list_w = if stacked { width } else { 232.0 };
     let actor = crate::screens::settings::me(app).map_or(Uuid::nil(), |u| u.id);
+    let offer = Offer::of(app.client.http().server_version().as_deref());
     let shown = r.shown(detail);
     let roles = shown.roles.clone();
     // Who sits in the server's voice channels, by the roster.
@@ -569,7 +651,7 @@ pub(super) fn editor(
             .max_rect(side)
             .layout(egui::Layout::top_down(egui::Align::Min)),
         |ui| {
-            side_list(ui, app, r, (actor, &shown), &roles, chosen);
+            side_list(ui, app, r, (actor, &shown), &roles, chosen, offer);
             ui.min_rect()
         },
     );
@@ -593,7 +675,7 @@ pub(super) fn editor(
             match chosen {
                 Choice::Role(id) => {
                     if let Some(role) = roles.iter().find(|x| x.id == id) {
-                        custom_panel(ui, app, r, (actor, &shown), &in_voice, role);
+                        custom_panel(ui, app, r, (actor, &shown), &in_voice, role, offer);
                     }
                 }
                 Choice::Owner => owner_panel(ui),
@@ -620,6 +702,7 @@ pub(super) fn editor(
 
 #[cfg(test)]
 mod tests {
+    use super::picker::matches;
     use super::*;
 
     /// A write's op key was never used before, also by a panel opened
@@ -665,15 +748,16 @@ mod tests {
             in_order(&roles, &HashSet::from([Uuid::from_u128(1)])).len(),
             1
         );
-        assert_eq!(next_color(&roles), RoleColor::Amber);
-        assert_eq!(next_color(&[]), RoleColor::Amber);
-        let all: Vec<ServerRole> = RoleColor::ALL
+        let offered = &RoleColor::ALL;
+        assert_eq!(next_color(&roles, offered), RoleColor::Amber);
+        assert_eq!(next_color(&[], offered), RoleColor::Amber);
+        let all: Vec<ServerRole> = RoleColor::PALETTE
             .into_iter()
             .enumerate()
             .map(|(i, c)| role(i as u128 + 10, c.name(), c, i as i32))
             .collect();
-        assert_eq!(next_color(&all), RoleColor::Amber);
-        assert_eq!(next_color(&all[..2]), RoleColor::Green);
+        assert_eq!(next_color(&all, offered), RoleColor::Amber);
+        assert_eq!(next_color(&all[..2], offered), RoleColor::Green);
         assert_eq!(next_name(&roles, "Neue Rolle"), "Neue Rolle");
         let taken = vec![
             role(3, "neue rolle", RoleColor::Amber, 2),
@@ -699,5 +783,100 @@ mod tests {
         let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
         assert_eq!(toggle_role(&[a], b), [a, b]);
         assert_eq!(toggle_role(&[a, b], a), [b]);
+    }
+
+    /// GEL-323: "Neue Rolle" hands out the twelve colours in order and
+    /// never "Keine Farbe"; a v0.18 server gets the first six only, no
+    /// "Keine Farbe" and no duplicate.
+    #[test]
+    fn new_roles_take_the_palette_the_server_knows() {
+        let now = Offer::of(Some("0.19.0"));
+        assert_eq!(now.colors, RoleColor::ALL);
+        assert!(now.duplicate);
+        let used = |colors: &[RoleColor]| -> Vec<ServerRole> {
+            colors
+                .iter()
+                .enumerate()
+                .map(|(i, c)| role(i as u128 + 10, c.name(), *c, i as i32))
+                .collect()
+        };
+        let six = used(&RoleColor::PALETTE[..6]);
+        assert_eq!(next_color(&six, now.colors), RoleColor::Red);
+        let eleven = used(&RoleColor::ALL[..11]);
+        assert_eq!(next_color(&eleven, now.colors), RoleColor::Fuchsia);
+        let without_fuchsia: Vec<RoleColor> = RoleColor::ALL
+            .into_iter()
+            .filter(|c| *c != RoleColor::Fuchsia)
+            .collect();
+        assert_eq!(
+            next_color(&used(&without_fuchsia), now.colors),
+            RoleColor::Fuchsia
+        );
+        assert_eq!(
+            next_color(&used(&RoleColor::ALL), now.colors),
+            RoleColor::Amber,
+            "all twelve used, and never none"
+        );
+
+        for version in [Some("0.18.4"), Some("custom"), None] {
+            let old = Offer::of(version);
+            assert_eq!(old.colors, &RoleColor::PALETTE[..6], "{version:?}");
+            assert!(!old.colors.contains(&RoleColor::NoColor));
+            assert!(!old.duplicate);
+            assert_eq!(next_color(&six, old.colors), RoleColor::Amber);
+        }
+    }
+
+    /// GEL-323: the copy is "{name} (Kopie)" in at most 32 characters, the
+    /// original name cut and its trailing space dropped, then numbered
+    /// while a role has it.
+    #[test]
+    fn a_copy_is_named_after_its_role() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let roles = vec![role(1, "Moderation", RoleColor::Blue, 0)];
+        assert_eq!(duplicate_name(&roles, "Moderation"), "Moderation (Kopie)");
+        let taken = vec![
+            role(1, "Moderation", RoleColor::Blue, 0),
+            role(2, "moderation (kopie)", RoleColor::Blue, 1),
+            role(3, "Moderation (Kopie) 2", RoleColor::Blue, 2),
+        ];
+        assert_eq!(duplicate_name(&taken, "Moderation"), "Moderation (Kopie) 3");
+
+        let long = "Spieleabend am Freitag und Samstag";
+        let copy = duplicate_name(&roles, long);
+        assert_eq!(copy, "Spieleabend am Freitag u (Kopie)");
+        assert_eq!(copy.chars().count(), ROLE_NAME_MAX);
+        let copies = vec![role(4, &copy, RoleColor::Amber, 3)];
+        assert_eq!(
+            duplicate_name(&copies, long),
+            "Spieleabend am Freitag (Kopie) 2"
+        );
+        assert_eq!(
+            duplicate_name(&roles, "Spieleabend am Freitag, Samstag"),
+            "Spieleabend am Freitag, (Kopie)",
+            "the cut's trailing space goes"
+        );
+
+        let full = "Ääääääääääääääääääääääääääääääää";
+        assert_eq!(full.chars().count(), ROLE_NAME_MAX);
+        let copy = duplicate_name(&[], full);
+        assert_eq!(copy.chars().count(), ROLE_NAME_MAX);
+        assert!(copy.ends_with("ä (Kopie)"));
+
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(duplicate_name(&roles, "Moderation"), "Moderation (copy)");
+    }
+
+    /// GEL-323: the role list filters from ten custom roles on, by name,
+    /// ignoring case and accents; a blank query filters nothing.
+    #[test]
+    fn the_role_list_filters_from_ten_roles_on() {
+        assert_eq!(list_filter(9, "mod"), None);
+        assert_eq!(list_filter(10, " mod "), Some("mod"));
+        assert_eq!(list_filter(10, "   "), None);
+        assert!(matches("Stammgäste", "GASTE"));
+        assert!(matches("Gaeste", "gae"));
+        assert!(matches("Café", "cafe"));
+        assert!(!matches("Moderation", "gast"));
     }
 }

@@ -16,6 +16,9 @@
   font: var(--lr-type-meta);
   color: var(--lr-text);
 }
+.role-chip .role-dot--none {
+  display: none;
+}
 .ui-icon-button.role-picker-button {
   width: 24px;
   height: 24px;

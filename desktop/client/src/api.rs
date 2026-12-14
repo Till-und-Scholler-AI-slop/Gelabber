@@ -997,6 +997,18 @@ impl Http {
             .await
     }
 
+    /// `POST /api/roles/{id}/duplicate` (v0.19, GEL-323): a copy named
+    /// `name` with the role's colour, flags, listing apart and channels,
+    /// ranked right below it, without its members.
+    pub async fn duplicate_role(&self, id: Uuid, name: &str) -> Result<ServerRole> {
+        self.send(
+            Method::POST,
+            &format!("/roles/{id}/duplicate"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
     pub async fn update_role(&self, id: Uuid, patch: &RolePatch) -> Result<ServerRole> {
         self.send(Method::PATCH, &format!("/roles/{id}"), patch)
             .await
@@ -1674,6 +1686,41 @@ mod tests {
                 "PUT /api/servers/00000000-0000-0000-0000-000000000001/roles/order HTTP/1.1"
                     .to_owned(),
                 format!(r#"{{"role_ids":["{b}","{a}"]}}"#),
+            )]
+        );
+    }
+
+    /// "Rolle duplizieren" sends the copy's name to the source's route and
+    /// reads the copy from the answer (GEL-323).
+    #[test]
+    fn a_duplicate_goes_to_its_route() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|_| {
+            (
+                "201 Created",
+                serde_json::json!({
+                    "id": Uuid::from_u128(4), "server_id": Uuid::from_u128(1),
+                    "name": "Moderation (Kopie)", "color": "none", "permissions": [],
+                    "position": 1, "hoist": true, "created_at": "2026-10-01T00:00:00Z",
+                })
+                .to_string(),
+            )
+        });
+        let http = Http::new(&base).unwrap();
+        let copy = runtime
+            .block_on(http.duplicate_role(Uuid::from_u128(2), "Moderation (Kopie)"))
+            .unwrap();
+        assert_eq!(
+            (copy.id, copy.color, copy.position),
+            (Uuid::from_u128(4), RoleColor::NoColor, 1)
+        );
+        let seen = seen.lock();
+        assert_eq!(
+            seen.as_slice(),
+            [(
+                "POST /api/roles/00000000-0000-0000-0000-000000000002/duplicate HTTP/1.1"
+                    .to_owned(),
+                r#"{"name":"Moderation (Kopie)"}"#.to_owned(),
             )]
         );
     }

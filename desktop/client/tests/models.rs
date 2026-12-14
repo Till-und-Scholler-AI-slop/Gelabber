@@ -457,7 +457,7 @@ fn roles_and_limited_channels() {
         {"id": role, "server_id": server, "name": "Moderation", "color": "blue",
          "permissions": ["moderate_members", "manage_messages", "mention_everyone"],
          "position": 0, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": other, "server_id": server, "name": "Stammgäste", "color": "teal",
+        {"id": other, "server_id": server, "name": "Stammgäste", "color": "olive",
          "permissions": [], "position": 1, "created_at": "2026-01-01T00:00:00Z"},
         {"id": "nope"}
     ]);
@@ -491,10 +491,18 @@ fn roles_and_limited_channels() {
         serde_json::to_value(Permission::ModerateMembers).unwrap(),
         "moderate_members"
     );
-    assert_eq!(
-        serde_json::to_value(RoleColor::ALL).unwrap(),
-        json!(["amber", "blue", "green", "pink", "violet", "coral"])
-    );
+    // GEL-323: twelve colours, then "Keine Farbe" as "none" (not `null`,
+    // which a v0.18 app cannot read); each name reads back as its colour.
+    let names = json!([
+        "amber", "blue", "green", "pink", "violet", "coral", "red", "yellow", "lime", "teal",
+        "indigo", "fuchsia", "none"
+    ]);
+    assert_eq!(serde_json::to_value(RoleColor::ALL).unwrap(), names);
+    let read: Vec<RoleColor> = serde_json::from_value(names).unwrap();
+    assert_eq!(read, RoleColor::ALL);
+    assert_eq!(RoleColor::NoColor.hex(), None);
+    assert!(RoleColor::PALETTE.iter().all(|c| c.hex().is_some()));
+    assert_eq!(&RoleColor::ALL[..12], &RoleColor::PALETTE);
 
     // Request bodies: absent stays absent, `[]` opens a channel again.
     let patch = ChannelPatch {

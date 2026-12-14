@@ -11,7 +11,7 @@ import { useT } from "../i18n/catalog.ts";
 import { members as membersCatalog } from "../i18n/catalogs/members.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
-import { topRole } from "../servers/roles.ts";
+import { nameColor } from "../servers/roles.ts";
 import type { Member, ServerDetail } from "../servers/types.ts";
 import {
   EMPTY_LIVE,
@@ -418,9 +418,7 @@ function MemberRow({
       />
       <span className="member-description">
         <strong>
-          <RoleName color={topRole(member, server)?.color ?? null}>
-            {member.name}
-          </RoleName>
+          <RoleName color={nameColor(member, server)}>{member.name}</RoleName>
           {owner && (
             <span className="member-owner" title={tr("owner")}>
               <CrownIcon size={14} />

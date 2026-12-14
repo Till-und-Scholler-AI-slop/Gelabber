@@ -1,4 +1,4 @@
-// The six role colours (v0.10, #516) are fixed tokens on :root, the same in
+// The twelve role colours (v0.10, #516; GEL-323) are fixed tokens on :root, the same in
 // every theme, so the dots and swatches of servers/roles.ts always resolve.
 // A name takes its role's colour only where the theme reads it at 4.5:1
 // (GEL-321); else it keeps the text colour and the role shows as a dot.
@@ -17,18 +17,25 @@ import { BUILTIN_THEMES } from "./theme/presets.ts";
 const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 
 describe("role colour tokens", () => {
-  it("defines --lr-role-* for each of the six colours", () => {
-    for (const [color, hex] of Object.entries({
+  it("defines --lr-role-* for each of the twelve colours", () => {
+    const palette = {
       amber: "#e0a04a",
       blue: "#6fb3d9",
       green: "#85d69b",
       pink: "#d98fb8",
       violet: "#b29ae6",
       coral: "#e08f6f",
-    })) {
+      red: "#ef8a8a",
+      yellow: "#d9c95a",
+      lime: "#a8d65e",
+      teal: "#5ccdb8",
+      indigo: "#8f9cf2",
+      fuchsia: "#d77fe0",
+    };
+    for (const [color, hex] of Object.entries(palette)) {
       expect(css).toContain(`--lr-role-${color}: ${hex};`);
-      expect(ROLE_HEX[color]).toBe(hex);
     }
+    expect(ROLE_HEX).toEqual(palette);
   });
 
   it.each(BUILTIN_THEMES.map((theme) => [theme.id, theme]))(

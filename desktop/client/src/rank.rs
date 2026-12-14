@@ -80,9 +80,9 @@ fn highest<'a>(
 }
 
 /// The role whose colour the member's name takes (GEL-321, web
-/// `topRole`): their highest custom role.
-pub fn top_role<'a>(member: &Member, server: &'a ServerDetail) -> Option<&'a ServerRole> {
-    highest(member, server, |_| true)
+/// `topRole`): their highest custom role that has a colour (GEL-323).
+pub fn color_role<'a>(member: &Member, server: &'a ServerDetail) -> Option<&'a ServerRole> {
+    highest(member, server, |r| r.color.hex().is_some())
 }
 
 /// The role the member is listed under while online (GEL-321, web
@@ -252,7 +252,7 @@ mod tests {
                 .unwrap()
                 .clone()
         };
-        let top = |s: &ServerDetail, n: u128| top_role(&member(s, n), s).map(|r| r.id);
+        let top = |s: &ServerDetail, n: u128| color_role(&member(s, n), s).map(|r| r.id);
         let group = |s: &ServerDetail, n: u128| group_role(&member(s, n), s).map(|r| r.id);
         assert_eq!(top(&s, MOD), Some(id(MOD_ROLE)));
         assert_eq!(top(&s, REGULAR), Some(id(REGULAR_ROLE)));
@@ -264,6 +264,15 @@ mod tests {
         assert_eq!(group(&s, MOD), Some(id(REGULAR_ROLE)));
         assert_eq!(top(&s, MOD), Some(id(MOD_ROLE)));
         assert_eq!(group(&s, PLAIN), None);
+        // GEL-323: a role without a colour gives none; the highest role
+        // that has one colours the name.
+        for r in &mut s.roles {
+            if r.id == id(MOD_ROLE) {
+                r.color = crate::RoleColor::NoColor;
+            }
+        }
+        assert_eq!(top(&s, MOD), Some(id(REGULAR_ROLE)));
+        assert_eq!(top(&s, ALSO_MOD), None);
     }
 
     #[test]

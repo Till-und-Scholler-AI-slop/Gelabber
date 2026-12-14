@@ -58,6 +58,8 @@ const orders: unknown[] = [];
 const patches: [string, unknown][] = [];
 /** The server the test starts from; a role PATCH answers with its role. */
 let detail = SERVER;
+/** Each `POST /api/roles/{id}/duplicate`: the role id and the body. */
+const duplicates: [string, unknown][] = [];
 /** The bodies of `POST /api/roles/{id}/members`, by role. */
 const memberWrites: { role: string; body: unknown }[] = [];
 /** The stub server's holders of each role, after the writes so far. */
@@ -66,6 +68,7 @@ const holdersOf = new Map<string, string[]>();
 beforeEach(() => {
   orders.length = 0;
   patches.length = 0;
+  duplicates.length = 0;
   detail = SERVER;
   memberWrites.length = 0;
   holdersOf.clear();
@@ -93,6 +96,18 @@ beforeEach(() => {
         const patch = JSON.parse(String(init.body)) as object;
         patches.push([roleId, patch]);
         body = { ...detail.roles.find((r) => r.id === roleId)!, ...patch };
+      }
+      const copied = /^\/api\/roles\/([^/]+)\/duplicate$/.exec(path)?.[1];
+      if (copied && init.method === "POST") {
+        const sent = JSON.parse(String(init.body)) as { name: string };
+        duplicates.push([copied, sent]);
+        const source = detail.roles.find((r) => r.id === copied)!;
+        body = {
+          ...source,
+          id: "r-copy",
+          name: sent.name,
+          position: source.position + 1,
+        };
       }
       const holders = path.match(/^\/api\/roles\/([^/]+)\/members$/);
       if (holders) {
@@ -485,4 +500,94 @@ it("lets anyone mention a role from its switch (GEL-107)", async () => {
   // A role above one's own stays as it is.
   await page.getByRole("button", { name: /^Admins/ }).click();
   await expect.element(mentionable).toBeDisabled();
+});
+
+it("duplicates a role below itself and opens the copy (GEL-323)", async () => {
+  await renderEditor(SERVER, "r-reg");
+  // Four roles: no filter field yet.
+  await expect
+    .element(page.getByRole("searchbox", { name: "Rollen filtern" }))
+    .not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Rolle duplizieren" }).click();
+
+  await expect
+    .element(page.getByRole("heading", { name: "Stammgäste (Kopie)" }))
+    .toBeInTheDocument();
+  expect(duplicates).toEqual([["r-reg", { name: "Stammgäste (Kopie)" }]]);
+  expect(names()).toEqual([
+    "Inhaber",
+    "Admins",
+    "Moderation",
+    "Stammgäste",
+    "Stammgäste (Kopie)",
+    "Gäste",
+    "Alle Mitglieder",
+  ]);
+  await expect
+    .element(page.getByRole("textbox", { name: "Name" }))
+    .toHaveFocus();
+});
+
+it("does not duplicate a role above one's own or with a right one lacks", async () => {
+  await openTeam("max", "r-admin");
+  await expect
+    .element(page.getByRole("button", { name: "Rolle duplizieren" }))
+    .toBeDisabled();
+
+  await page.getByRole("button", { name: /^Streamer/ }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Rolle duplizieren" }))
+    .toBeDisabled();
+  await expect.element(page.getByText(/^Duplizieren geht nicht/)).toBeVisible();
+  expect(duplicates).toEqual([]);
+});
+
+it("leaves a role without a colour and its dot (GEL-323)", async () => {
+  await renderEditor(SERVER, "r-reg");
+  await page.getByRole("radio", { name: "Keine Farbe" }).click();
+  await expect
+    .element(page.getByRole("radio", { name: "Keine Farbe" }))
+    .toBeChecked();
+  await expect.poll(() => patches).toEqual([["r-reg", { color: "none" }]]);
+  const row = page.getByRole("button", { name: /^Stammgäste/ }).element();
+  expect(row.querySelector(".role-dot")?.className).toBe(
+    "role-dot role-dot--none",
+  );
+});
+
+it("filters ten roles by name, with no moving meanwhile (GEL-323)", async () => {
+  const more = ["Spieler", "Gästebuch", "DJs", "Bots", "Presse", "Alumni"];
+  await renderEditor(
+    {
+      ...SERVER,
+      roles: [
+        ...SERVER.roles,
+        ...more.map((name, i) => role(`r-${i}`, name, 4 + i)),
+      ],
+    },
+    "r-reg",
+  );
+  await expect
+    .element(page.getByRole("button", { name: "„Gäste“ nach oben" }))
+    .toBeInTheDocument();
+
+  const filter = page.getByRole("searchbox", { name: "Rollen filtern" });
+  await filter.fill("GAST");
+  await expect
+    .poll(names)
+    .toEqual([
+      "Inhaber",
+      "Stammgäste",
+      "Gäste",
+      "Gästebuch",
+      "Alle Mitglieder",
+    ]);
+  expect(document.querySelector("[data-move]")).toBeNull();
+
+  await filter.fill("xyz");
+  await expect
+    .element(page.getByText("Keine Rolle passt zu „xyz“"))
+    .toBeVisible();
+  expect(names()).toEqual(["Inhaber", "Alle Mitglieder"]);
 });

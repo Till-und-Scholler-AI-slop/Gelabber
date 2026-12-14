@@ -103,6 +103,12 @@
   --lr-role-pink: #d98fb8;
   --lr-role-violet: #b29ae6;
   --lr-role-coral: #e08f6f;
+  --lr-role-red: #ef8a8a;
+  --lr-role-yellow: #d9c95a;
+  --lr-role-lime: #a8d65e;
+  --lr-role-teal: #5ccdb8;
+  --lr-role-indigo: #8f9cf2;
+  --lr-role-fuchsia: #d77fe0;
 
   /* Type scale: font shorthands, used as `font: var(--lr-type-ui)`. */
   --lr-type-caps: 600 11px / 1.3 var(--lr-font);

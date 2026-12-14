@@ -5,13 +5,17 @@ use gelabber_i18n::{roles as role_texts, server_settings as texts};
 use uuid::Uuid;
 
 use super::super::hierarchy::role_lock;
-use super::{Ahead, Choice, Roles, Write, counts, dot, next_color, next_name};
+use super::picker::matches;
+use super::{
+    Ahead, Choice, FILTER_FROM, Offer, Roles, Write, counts, dot, list_filter, may_create,
+    next_color, next_name,
+};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::controls;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, role_color};
-use crate::widgets::{Button, ButtonVariant, IconButton, eased};
+use crate::widgets::{Button, ButtonVariant, IconButton, TextField, eased};
 
 /// The two move buttons of a role row, 24 square, 2 apart.
 const MOVES_W: f32 = 24.0 + 2.0 + 24.0;
@@ -23,16 +27,28 @@ pub(super) fn side_list(
     (actor, detail): (Uuid, &ServerDetail),
     roles: &[ServerRole],
     chosen: Choice,
+    offer: Offer,
 ) {
     let theme = Theme::of(ui.ctx());
     let counts = counts(detail);
     let mut pick = None;
     let mut order = None;
+    if roles.len() >= FILTER_FROM {
+        let name = texts::roles_filter();
+        TextField::new("role-list-filter", &mut r.filter)
+            .name(name)
+            .placeholder(name)
+            .show(ui);
+        ui.add_space(8.0);
+    } else {
+        r.filter.clear();
+    }
+    let filter = list_filter(roles.len(), &r.filter).map(str::to_owned);
     if list_row(
         ui,
         row(
             "owner".into(),
-            theme.c.accent,
+            Some(theme.c.accent),
             role_texts::owner(),
             1,
             true,
@@ -43,12 +59,29 @@ pub(super) fn side_list(
     {
         pick = Some(Choice::Owner);
     }
-    for role in roles {
+    let listed: Vec<&ServerRole> = roles
+        .iter()
+        .filter(|role| filter.as_ref().is_none_or(|q| matches(&role.name, q)))
+        .collect();
+    if let Some(query) = filter.as_deref()
+        && listed.is_empty()
+    {
+        ui.add_space(2.0);
+        let w = ui.available_width();
+        let none = texts::roles_filter_none(query);
+        let at = controls::paragraph(ui, &none, text::META, theme.c.muted, w);
+        ui.interact(at, Id::unique("gelabber-role-filter-none"), Sense::hover())
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &none));
+    }
+    for role in listed {
         ui.add_space(2.0);
         let count = counts.get(&role.id).copied().unwrap_or(0);
         let locked = role_lock(actor, role, detail).is_some();
-        let moves =
-            [Direction::Up, Direction::Down].map(|d| rank::moved(actor, role.id, d, detail));
+        // A filtered list has gaps: no moves while it filters.
+        let moves = [Direction::Up, Direction::Down].map(|d| match filter {
+            Some(_) => None,
+            None => rank::moved(actor, role.id, d, detail),
+        });
         let movable = moves.iter().any(Option::is_some);
         let (clicked, actions) = list_row(
             ui,
@@ -96,7 +129,7 @@ pub(super) fn side_list(
         ui,
         row(
             "base".into(),
-            theme.c.muted,
+            Some(theme.c.muted),
             role_texts::base(),
             detail.members.len(),
             false,
@@ -120,21 +153,21 @@ pub(super) fn side_list(
         r.adding = None;
     }
     ui.add_space(16.0);
-    let creating = r.writes.iter().any(|w| matches!(w, Write::Create(_)));
+    let blocked = !may_create(r, detail);
     if ui
         .add(
             Button::new(texts::roles_new())
                 .variant(ButtonVariant::Outline)
                 .icon(Icon::Plus)
                 .fill()
-                .disabled(creating),
+                .disabled(blocked),
         )
         .clicked()
-        && !creating
+        && !blocked
     {
         r.reset_line();
         let name = next_name(&detail.roles, texts::roles_new());
-        let color = next_color(&detail.roles);
+        let color = next_color(&detail.roles, offer.colors);
         r.track(app, server, Write::Create(name.clone()));
         app.client.create_role(
             server,
@@ -153,7 +186,7 @@ pub(super) fn side_list(
 /// A row of the roles list.
 struct Row<'a> {
     id: String,
-    color: Color32,
+    color: Option<Color32>,
     name: &'a str,
     count: usize,
     /// The lock: the owner, a role the actor does not outrank.
@@ -165,7 +198,7 @@ struct Row<'a> {
 
 fn row(
     id: String,
-    color: Color32,
+    color: Option<Color32>,
     name: &str,
     count: usize,
     locked: bool,

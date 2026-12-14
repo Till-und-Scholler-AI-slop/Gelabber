@@ -2,15 +2,15 @@
 
 import { createContext } from "react";
 import { type SendAttempt } from "../messages/pending.ts";
-import type { RoleColor } from "../servers/types.ts";
+import type { PaletteColor } from "../servers/types.ts";
 
 // Shows an answered message: in the list when it is loaded, else in its
 // context from the server.
 export const JumpTo = createContext<(id: string) => void>(() => {});
 
-/** The colour of each author's highest role, by user id, for their name
- * (GEL-321). A server channel's; a DM has none. */
-export const AuthorColors = createContext<ReadonlyMap<string, RoleColor>>(
+/** Each author's name colour (`nameColor`), by user id (GEL-321). A server
+ * channel's; a DM has none. */
+export const AuthorColors = createContext<ReadonlyMap<string, PaletteColor>>(
   new Map(),
 );
 

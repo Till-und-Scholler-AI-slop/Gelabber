@@ -588,14 +588,16 @@ Text-channel name normalisation (server, `servers/validate.rs:30-62`; web previe
 
 ### 4.2a Roles and their order (v0.10, `servers/roles.rs`; hierarchy v0.19, GEL-317)
 
-`ServerRole`: `{id, server_id, name, color, permissions: Permission[], position: integer, created_at}`. `ServerDetail.roles` lists them by `position`, then id; a member row carries `role_ids` in the same order. "Alle Mitglieder" is no row: it is `member_permissions`.
+`ServerRole`: `{id, server_id, name, color, permissions: Permission[], position: integer, hoist: boolean, created_at}`. `ServerDetail.roles` lists them by `position`, then id; a member row carries `role_ids` in the same order. "Alle Mitglieder" is no row: it is `member_permissions`.
+
+`color` is always a string, one of `amber`, `blue`, `green`, `pink`, `violet`, `coral`, and from v0.19 (GEL-323) `red`, `yellow`, `lime`, `teal`, `indigo`, `fuchsia` and `none`. `none` is a role without colour; it is a string and not `null`, because a v0.18 desktop app drops a role whose `color` is `null`. A server before v0.19 accepts only the first six.
 
 Rank (`servers/membership.rs` `Rank`). The lower a role's `position`, the higher it ranks. A member ranks by their highest custom role; the owner ranks above every role, a member without custom roles below all of them, and "Alle Mitglieder" below every member. A member **outranks a role** when their highest role has a lower `position`, so not their own highest role; they **outrank a member** when their rank is strictly higher, so not an equal. A new role gets `max(position) + 1`, so on servers from before v0.19 the oldest role ranks highest until the order changes.
 
 Rules for everyone but the owner, who is exempt:
 
 - Create a role, switch on a flag of a role or of "Alle Mitglieder": only flags the caller holds (`403 permission_not_held`). Switching off a flag one lacks is fine.
-- Edit or delete a role: only one the caller outranks (`403 role_hierarchy`).
+- Edit, delete or duplicate a role: only one the caller outranks (`403 role_hierarchy`). Duplicating also needs every flag of the role (`403 permission_not_held`).
 - Set a member's roles: every role added or removed must be outranked (`403 role_hierarchy`), and an added role may carry only flags the caller holds (`403 permission_not_held`). The target may be the caller.
 - Add or remove a role's members (v0.19, GEL-88): the role must be outranked (`403 role_hierarchy`) and, when someone gains it, carry only flags the caller holds (`403 permission_not_held`). A call that changes nothing checks neither. The caller may be among the members.
 - No write may leave the caller without `manage_server` (`403 own_manage_server`; nothing is written).
@@ -608,6 +610,7 @@ Every route answers `404` for a server or role the caller is not part of, then `
 | `POST /api/servers/{id}/roles` | `{name, color, permissions?: Permission[]}` | `201 ServerRole`, ranked last | `422 name: required/too_long/invalid/taken`, `color: invalid`, `permissions: invalid`, `roles: too_many` (50) |
 | `PATCH /api/roles/{id}` | `{name?, color?, permissions?: Permission[]}` (`permissions` replaces the set) | `200 ServerRole` | as create |
 | `DELETE /api/roles/{id}` | — | `204`; holders lose its flags, channels limited to it stay limited | — |
+| `POST /api/roles/{id}/duplicate` (v0.19, GEL-323) | `{name}`, the copy's name; the client picks it (`{Name} (Kopie)`) | `201 ServerRole`: a copy with the role's `color`, `permissions`, `hoist`, `mentionable` and channel access (`role_ids` of the channels limited to it), without its members, ranked directly below it (the roles below move down one) | as create, without `color` and `permissions` |
 | `PUT /api/servers/{id}/members/{user_id}/roles` | `{role_ids: string[]}`, the full new set; duplicates collapse | `200 {user_id, role_ids}` | `403 forbidden` when the target is the owner; `404` target not a member; `422 role_ids: invalid` (missing, unparseable, more than 50, or not a role of this server) |
 | `POST /api/roles/{id}/members` (v0.19) | `{add?: string[], remove?: string[]}`, user ids; missing or `null` is `[]`, duplicates collapse | `200 {role_id, user_ids}`: every holder after the change, by user id. Adding a holder or removing a non-holder changes nothing; a call that changes nothing sends no `{"k":"a"}` | `422 add: invalid` (not a list of UUID strings, or an id that is not a member of the server or is the owner), `remove: invalid` (not a list of UUID strings, or an id also in `add`), `members: too_many` (more than 50 distinct ids in both lists together) |
 | `PUT /api/servers/{id}/roles/order` | `{role_ids: string[]}`: every role of the server exactly once, highest first | `200 ServerRole[]` in the new order, `position` renumbered 0..n-1; `{"k":"a"}` only when the order changed | `422 role_ids: invalid` unless the list is exactly the server's roles (missing, extra, duplicate, foreign, unparseable, not a list). Below the owner, every role down to the caller's own highest role keeps its place (`403 role_hierarchy`); a caller without a role may only send the current order. The current order is always `200` and changes nothing |

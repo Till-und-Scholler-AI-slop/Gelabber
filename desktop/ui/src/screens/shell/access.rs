@@ -232,7 +232,7 @@ fn checklist(ui: &mut Ui, roles: &[ServerRole], value: &Selection) -> Option<Opt
     let width = ui.available_width();
     let mut pressed = None;
     let base = role_texts::base();
-    let rows = std::iter::once((None, base, c.muted, value.is_none())).chain(
+    let rows = std::iter::once((None, base, Some(c.muted), value.is_none())).chain(
         in_order(roles).into_iter().map(|r| {
             (
                 Some(r.id),

@@ -7,25 +7,48 @@ import type { FieldCode } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { ALL_PERMISSIONS, can, normalisePermissions } from "./permissions.ts";
-import { validateRoleName } from "./rules.ts";
+import { ROLE_NAME_MAX, validateRoleName } from "./rules.ts";
 import type {
   Channel,
   Member,
+  PaletteColor,
   Permission,
   RoleColor,
   ServerDetail,
   ServerRole,
 } from "./types.ts";
 
-/** The six role colours, in the order "Neue Rolle" hands them out. */
-export const ROLE_COLORS: readonly RoleColor[] = [
+/** The twelve palette colours, in the order "Neue Rolle" hands them out. */
+export const PALETTE_COLORS: readonly PaletteColor[] = [
   "amber",
   "blue",
   "green",
   "pink",
   "violet",
   "coral",
+  "red",
+  "yellow",
+  "lime",
+  "teal",
+  "indigo",
+  "fuchsia",
 ];
+
+/** The colour swatches of the role editor: the palette, then "Keine
+ * Farbe". */
+export const ROLE_COLORS: readonly RoleColor[] = [...PALETTE_COLORS, "none"];
+
+const PALETTE = new Set<string>(PALETTE_COLORS);
+
+function inPalette(color: string): color is PaletteColor {
+  return PALETTE.has(color);
+}
+
+/** The colour a role shows, or `null` for "none" (and for a colour a newer
+ * server knows and this client does not). */
+export function paletteColor(color: RoleColor): PaletteColor | null {
+  return inPalette(color) ? color : null;
+}
 
 /** Custom roles of a server and the role ids of a member. */
 export const ROLES_MAX = 50;
@@ -62,14 +85,18 @@ export function rolesOf(
   return server.roles.filter((role) => held.has(role.id)).sort(byPosition);
 }
 
-/** The role whose colour the member's name takes (GEL-321): their highest
- * custom role. Every role has a colour; without one the name keeps the
- * text colour. */
-export function topRole(
+/** The colour the member's name takes (GEL-321): that of their highest
+ * custom role with a colour, so a role without one ("none") is passed
+ * over (GEL-323). `null`: the name keeps the text colour. */
+export function nameColor(
   member: Pick<Member, "role_ids">,
   server: Roles,
-): ServerRole | null {
-  return rolesOf(member, server)[0] ?? null;
+): PaletteColor | null {
+  for (const role of rolesOf(member, server)) {
+    const color = paletteColor(role.color);
+    if (color) return color;
+  }
+  return null;
 }
 
 /** The role the member is listed under while online (GEL-321): their
@@ -184,10 +211,11 @@ export function inheritedFromBase(
   return server.member_permissions.includes(permission);
 }
 
-/** The colour for a new role: the first one no role uses, else amber. */
-export function nextColor(server: Roles): RoleColor {
-  const used = new Set(server.roles.map((role) => role.color));
-  return ROLE_COLORS.find((color) => !used.has(color)) ?? "amber";
+/** The colour for a new role: the first palette colour no role uses, else
+ * amber; never "none". */
+export function nextColor(server: Roles): PaletteColor {
+  const used = new Set<RoleColor>(server.roles.map((role) => role.color));
+  return PALETTE_COLORS.find((color) => !used.has(color)) ?? "amber";
 }
 
 /** `name`, or `name 2`, `name 3` … when a role already has it (names are
@@ -197,6 +225,37 @@ export function nextRoleName(server: Roles, name: string): string {
   if (!taken.has(name.toLowerCase())) return name;
   for (let n = 2; ; n++) {
     const candidate = `${name} ${n}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
+/** `build(name)`, with `name` cut from the end (and trailing spaces
+ * trimmed) until the whole fits `ROLE_NAME_MAX` characters. */
+function fitRoleName(name: string, build: (name: string) => string): string {
+  const kept = Array.from(name);
+  let out = build(name);
+  while (Array.from(out).length > ROLE_NAME_MAX && kept.length > 0) {
+    kept.pop();
+    out = build(kept.join("").trimEnd());
+  }
+  return out;
+}
+
+/**
+ * The name of a role's copy (GEL-323): `copyName(name)`, "{name} (Kopie)" in
+ * the interface's language, with the original name shortened so the whole
+ * fits `ROLE_NAME_MAX`; numbered like `nextRoleName` when a role has it,
+ * shortened again to fit with the number.
+ */
+export function duplicateRoleName(
+  server: Roles,
+  name: string,
+  copyName: (name: string) => string,
+): string {
+  const taken = new Set(server.roles.map((role) => role.name.toLowerCase()));
+  for (let n = 1; ; n++) {
+    const number = n === 1 ? "" : ` ${n}`;
+    const candidate = fitRoleName(name, (cut) => `${copyName(cut)}${number}`);
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
 }
@@ -217,7 +276,7 @@ export function effectivePermissions(
 
 /** The CSS colour of a role's dot or swatch (`--lr-role-*` in index.css).
  * The owner's dot is `--lr-accent`, the base role's `--lr-muted`. */
-export function roleColorVar(color: RoleColor): string {
+export function roleColorVar(color: PaletteColor): string {
   return `var(--lr-role-${color})`;
 }
 
@@ -258,7 +317,7 @@ export function toggleId(ids: readonly string[], id: string): string[] {
 export function newRoleInput(
   server: Roles,
   name: string,
-): { name: string; color: RoleColor; permissions: Permission[] } {
+): { name: string; color: PaletteColor; permissions: Permission[] } {
   return {
     name: nextRoleName(server, name),
     color: nextColor(server),
@@ -582,6 +641,10 @@ export function addLock(
   return role.permissions.every((p) => mine.has(p)) ? null : "notHeld";
 }
 
+/** Why the actor may not duplicate the role (GEL-323): the server's checks
+ * are those of giving it to someone, since the copy carries its flags. */
+export const duplicateLock = addLock;
+
 /** Why the actor may not take the role from the member: it is not ranked
  * below them (`lockedRank`), or it would take their own `manage_server`
  * (`ownManageServer`); `null` when they may. */
@@ -632,11 +695,20 @@ export const ROLE_SEARCH_FROM = 8;
 /** Members added to or taken from a role in one request, at most. */
 export const ROLE_MEMBERS_MAX = 50;
 
-/** Whether a search finds the name: the query, trimmed, anywhere in it,
- * ignoring case. An empty query finds everything. */
-export function matchesQuery(name: string, query: string): boolean {
-  return name.toLowerCase().includes(query.trim().toLowerCase());
+/** A text as a search compares it: lower case, without accents. */
+function folded(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
+
+/** Whether a search finds the name: the query, trimmed, anywhere in it,
+ * ignoring case and accents. An empty query finds everything. */
+export function matchesQuery(name: string, query: string): boolean {
+  return folded(name).includes(folded(query.trim()));
+}
+
+/** From this many custom roles on, the role editor has a filter field
+ * (GEL-323). */
+export const ROLE_FILTER_FROM = 10;
 
 /** Who holds the role, in the order of the member list. The owner holds
  * no custom role. */

@@ -71,6 +71,9 @@ pub fn validate_name(raw: &str) -> Option<&'static str> {
 
 pub const ROLE_NAME_MAX: usize = 32;
 
+/// How many custom roles a server may have (the API's `ROLES_MAX`).
+pub const ROLES_MAX: usize = 50;
+
 /// Names of the two fixed roles in both languages; no custom role takes one.
 pub const RESERVED_ROLE_NAMES: [&str; 4] = [
     "Alle Mitglieder", // i18n-ok: compared, never shown

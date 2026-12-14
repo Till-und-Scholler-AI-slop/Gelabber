@@ -12,6 +12,9 @@
 //! transaction rolls back). Each route checks `404`, `forbidden`, the body
 //! (`422`), then the hierarchy, then the flags.
 //!
+//! A copy of a role (GEL-323) takes its colour, flags, `hoist`, `mentionable`
+//! and channel access, not its members, and ranks directly below it.
+//!
 //! A member's roles are set whole, one member at a time; a role's members
 //! change in bulk (GEL-88), up to [`ROLE_MEMBERS_MAX`] added or removed per
 //! call.
@@ -52,6 +55,7 @@ pub fn router() -> Router<AppState> {
             put(set_member_roles),
         )
         .route("/api/roles/{id}/members", post(change_role_members))
+        .route("/api/roles/{id}/duplicate", post(duplicate_role))
 }
 
 /// The most distinct members one [`change_role_members`] call may name.
@@ -70,7 +74,7 @@ pub struct Role {
     pub id: Uuid,
     pub server_id: Uuid,
     pub name: String,
-    /// One of [`validate::ROLE_COLORS`].
+    /// One of [`validate::ROLE_COLORS`]; `none` is a role without colour.
     pub color: String,
     #[sqlx(try_from = "i32")]
     pub permissions: Permissions,
@@ -102,6 +106,13 @@ pub struct UpdateRoleBody {
     pub permissions: Option<Vec<String>>,
     pub hoist: Option<bool>,
     pub mentionable: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DuplicateRoleBody {
+    /// The copy's name; the client picks it, as "{name} (Kopie)".
+    #[serde(default)]
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -177,6 +188,22 @@ async fn check_name_free(
     Ok(())
 }
 
+/// `roles too_many` when the server already has [`validate::ROLES_MAX`].
+async fn check_room(
+    db: &mut PgConnection,
+    server_id: Uuid,
+    errors: &mut FieldErrors,
+) -> Result<(), ApiError> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM server_roles WHERE server_id = $1")
+        .bind(server_id)
+        .fetch_one(db)
+        .await?;
+    if count >= validate::ROLES_MAX as i64 {
+        errors.insert("roles", "too_many");
+    }
+    Ok(())
+}
+
 async fn create_role(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -197,13 +224,7 @@ async fn create_role(
     if let Some(name) = &name {
         check_name_free(&mut tx, server_id, name, None, &mut errors).await?;
     }
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM server_roles WHERE server_id = $1")
-        .bind(server_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    if count >= validate::ROLES_MAX as i64 {
-        errors.insert("roles", "too_many");
-    }
+    check_room(&mut tx, server_id, &mut errors).await?;
     validate::finish(errors)?;
     let (name, color, permissions) = (
         name.expect("validated"),
@@ -335,6 +356,68 @@ async fn update_role(
         access::publish_changed(&state, server_id).await;
     }
     Ok(Json(role))
+}
+
+/// The copy has no holders, so no one's access changes and it publishes
+/// `{"k": "a"}` alone.
+async fn duplicate_role(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(role_id): Id,
+    Body(body): Body<DuplicateRoleBody>,
+) -> Result<Response, ApiError> {
+    let server_id = role_server(&state, role_id).await?;
+    let mut tx = membership::lock_server(&state.db, server_id, true).await?;
+    let member = membership::load(&mut *tx, server_id, user.id).await?;
+    let source = locked_role(&mut tx, role_id).await?;
+    member.require(Permission::ManageServer)?;
+
+    let mut errors = FieldErrors::new();
+    let name = validate::role_name(&body.name, &mut errors);
+    if let Some(name) = &name {
+        check_name_free(&mut tx, server_id, name, None, &mut errors).await?;
+    }
+    check_room(&mut tx, server_id, &mut errors).await?;
+    validate::finish(errors)?;
+    let name = name.expect("validated");
+    member.require_outranks_role(source.position)?;
+    member.require_held(source.permissions)?;
+
+    sqlx::query(
+        "UPDATE server_roles SET position = position + 1, updated_at = now() \
+         WHERE server_id = $1 AND position > $2",
+    )
+    .bind(server_id)
+    .bind(source.position)
+    .execute(&mut *tx)
+    .await?;
+    let role = sqlx::query_as::<_, Role>(concat!(
+        "INSERT INTO server_roles (server_id, name, color, permissions, hoist, mentionable, position) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+         RETURNING ",
+        role_columns!()
+    ))
+    .bind(server_id)
+    .bind(&name)
+    .bind(&source.color)
+    .bind(source.permissions.bits())
+    .bind(source.hoist)
+    .bind(source.mentionable)
+    .bind(source.position + 1)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO channel_roles (server_id, channel_id, role_id) \
+         SELECT server_id, channel_id, $2 FROM channel_roles WHERE role_id = $1",
+    )
+    .bind(role_id)
+    .bind(role.id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    info!(server_id = %server_id, role_id = %role.id, source = %role_id, "role duplicated");
+    access::publish_changed(&state, server_id).await;
+    Ok((StatusCode::CREATED, Json(role)).into_response())
 }
 
 /// Members lose the role's flags; its assignments and channel rows go by

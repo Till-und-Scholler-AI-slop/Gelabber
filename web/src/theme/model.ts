@@ -1,5 +1,5 @@
 import { randomUuid } from "../lib/uuid.ts";
-import type { RoleColor } from "../servers/types.ts";
+import type { PaletteColor } from "../servers/types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { themes } from "../i18n/catalogs/themes.ts";
 
@@ -215,15 +215,21 @@ const TILE_HUES = [18, 42, 88, 145, 188, 214, 258, 322];
  * the accent colour use `accentText`, which is darkened or lightened until
  * it reads on every surface.
  */
-/** The six role colours (index.css `--lr-role-*`), the same in every
- * theme. */
-export const ROLE_HEX: Readonly<Record<RoleColor, string>> = {
+/** The twelve role colours (index.css `--lr-role-*`), the same in every
+ * theme. A role without a colour ("none") has no entry. */
+export const ROLE_HEX: Readonly<Record<PaletteColor, string>> = {
   amber: "#e0a04a",
   blue: "#6fb3d9",
   green: "#85d69b",
   pink: "#d98fb8",
   violet: "#b29ae6",
   coral: "#e08f6f",
+  red: "#ef8a8a",
+  yellow: "#d9c95a",
+  lime: "#a8d65e",
+  teal: "#5ccdb8",
+  indigo: "#8f9cf2",
+  fuchsia: "#d77fe0",
 };
 export function derivedColors(theme: ThemeDefinition) {
   const c = theme.colors,
@@ -296,7 +302,7 @@ export function derivedColors(theme: ThemeDefinition) {
           ? hex
           : null,
       ]),
-    ) as Record<RoleColor, string | null>,
+    ) as Record<PaletteColor, string | null>,
     tiles: TILE_HUES.map((hue) => {
       const tile = dark ? hsl(hue, 0.3, 0.3) : hsl(hue, 0.45, 0.85);
       for (let step = 0; step <= 100; step += 5) {

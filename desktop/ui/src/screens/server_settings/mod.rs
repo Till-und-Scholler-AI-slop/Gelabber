@@ -1282,7 +1282,7 @@ fn members(
             if !held.is_empty() {
                 let widths: Vec<f32> = held
                     .iter()
-                    .map(|(name, _)| roles::chip_width(ui, name))
+                    .map(|(name, color)| roles::chip_width(ui, name, *color))
                     .collect();
                 let total = widths.iter().sum::<f32>() + 8.0 * (widths.len() - 1) as f32;
                 let mut x = right - total;

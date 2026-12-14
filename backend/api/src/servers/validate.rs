@@ -18,8 +18,13 @@ pub const ROLES_MAX: usize = 50;
 /// Names of the two fixed roles, in German and English. A custom role may
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
-/// The six role colours, as stored in `server_roles.color`.
-pub const ROLE_COLORS: [&str; 6] = ["amber", "blue", "green", "pink", "violet", "coral"];
+/// The role colours, as stored in `server_roles.color`, in swatch order.
+/// `none` is a role without colour (GEL-323); the first six are all a
+/// server before v0.19 knows.
+pub const ROLE_COLORS: [&str; 13] = [
+    "amber", "blue", "green", "pink", "violet", "coral", "red", "yellow", "lime", "teal", "indigo",
+    "fuchsia", "none",
+];
 
 /// Server and category names: trimmed, 1–100 characters, no control chars.
 pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
@@ -150,7 +155,7 @@ pub fn role_name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// One of the six role colours. A missing colour is `invalid` too.
+/// One of [`ROLE_COLORS`]. A missing colour is `invalid` too.
 pub fn role_color(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'static str> {
     match raw.and_then(|raw| ROLE_COLORS.into_iter().find(|color| *color == raw)) {
         Some(color) => Some(color),
@@ -319,14 +324,13 @@ mod tests {
         for color in ROLE_COLORS {
             assert_eq!(run(|e| role_color(Some(color), e)).0, Some(color));
         }
-        assert_eq!(
-            run(|e| role_color(Some("red"), e)).1.get("color"),
-            Some(&"invalid")
-        );
-        assert_eq!(
-            run(|e| role_color(Some("Blue"), e)).1.get("color"),
-            Some(&"invalid")
-        );
+        for raw in ["Blue", "black", "None", "", "#e0a04a"] {
+            assert_eq!(
+                run(|e| role_color(Some(raw), e)).1.get("color"),
+                Some(&"invalid"),
+                "{raw:?}"
+            );
+        }
         assert_eq!(
             run(|e| role_color(None, e)).1.get("color"),
             Some(&"invalid")

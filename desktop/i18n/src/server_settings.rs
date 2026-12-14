@@ -80,6 +80,15 @@ crate::strings! {
     roles_color_name_pink = "Rosa" | "Pink";
     roles_color_name_violet = "Violett" | "Violet";
     roles_color_name_coral = "Koralle" | "Coral";
+    roles_color_name_red = "Rot" | "Red";
+    roles_color_name_yellow = "Gelb" | "Yellow";
+    roles_color_name_lime = "Limette" | "Lime";
+    roles_color_name_teal = "Türkis" | "Teal";
+    roles_color_name_indigo = "Indigo" | "Indigo";
+    roles_color_name_fuchsia = "Fuchsie" | "Fuchsia";
+    roles_color_none = "Keine Farbe" | "No colour";
+    roles_duplicate = "Rolle duplizieren" | "Duplicate role";
+    roles_filter = "Rollen filtern" | "Filter roles";
     roles_locked_rank = "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern."
         | "This role is not ranked below your highest role. Only the owner and higher roles can change it.";
     roles_not_held = "Hast du selbst nicht" | "You don't hold this";
@@ -364,6 +373,22 @@ pub fn roles_members_remove(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} entfernen"),
         Locale::En => format!("Remove {name}"),
+    }
+}
+
+/// "{name} (Kopie)": the name "Rolle duplizieren" gives the copy.
+pub fn roles_duplicate_name(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} (Kopie)"),
+        Locale::En => format!("{name} (copy)"),
+    }
+}
+
+/// "Keine Rolle passt zu „{query}“": the role list's filter found none.
+pub fn roles_filter_none(query: &str) -> String {
+    match get() {
+        Locale::De => format!("Keine Rolle passt zu „{query}“"),
+        Locale::En => format!("No role matches “{query}”"),
     }
 }
 
