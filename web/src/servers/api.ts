@@ -89,6 +89,9 @@ export const createChannel = (serverId: string, input: CreateChannelInput) =>
       kind: input.kind,
       category_id: input.category_id ?? "",
       ...(input.role_ids !== undefined ? { role_ids: input.role_ids } : {}),
+      ...(input.send_role_ids !== undefined
+        ? { send_role_ids: input.send_role_ids }
+        : {}),
     },
   }).then(wholeChannel);
 
@@ -101,6 +104,9 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
         ? { category_id: patch.category_id ?? "" }
         : {}),
       ...(patch.role_ids !== undefined ? { role_ids: patch.role_ids } : {}),
+      ...(patch.send_role_ids !== undefined
+        ? { send_role_ids: patch.send_role_ids }
+        : {}),
     },
   }).then(wholeChannel);
 

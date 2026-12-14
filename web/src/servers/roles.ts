@@ -6,6 +6,7 @@
 import type { FieldCode } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
+import { formatList } from "../i18n/format.ts";
 import {
   ALL_PERMISSIONS,
   can,
@@ -132,16 +133,26 @@ export function seesChannel(
   );
 }
 
-/** What the "Zugriff" field reads: "Alle Mitglieder", the role names in
- * position order, or "Nur Inhaber" for a limited channel without roles. */
-export function accessSummary(
-  channel: Pick<Channel, "limited" | "role_ids">,
+/**
+ * A channel's role lists: who sees it ("Zugriff"), and who writes in a text
+ * channel ("Schreiben") or speaks in a voice channel ("Sprechen", GEL-92).
+ */
+export type RoleList = "see" | "write" | "speak";
+
+/** What a role list's field reads: everyone ("Alle Mitglieder", or "Alle,
+ * die den Kanal sehen"), the role names in position order, or for a list
+ * whose roles were all deleted who is left ("Nur Inhaber", "Nur
+ * Administratoren"). */
+export function roleListSummary(
+  list: RoleList,
+  selection: AccessSelection,
   server: Roles,
 ): string {
-  if (!channel.limited) return translate(rolesCatalog, "base");
-  const names = rolesOf(channel, server).map((role) => role.name);
-  if (names.length === 0) return translate(rolesCatalog, "ownerOnly");
-  return names.join(", ");
+  if (selection === null)
+    return translate(rolesCatalog, list === "see" ? "base" : "everyoneWhoSees");
+  const names = rolesOf({ role_ids: selection }, server).map((r) => r.name);
+  if (names.length > 0) return names.join(", ");
+  return translate(rolesCatalog, list === "see" ? "ownerOnly" : "adminsOnly");
 }
 
 /** The "Alle Mitglieder" row of an access selection. */
@@ -158,6 +169,13 @@ export function accessOf(
   channel: Pick<Channel, "limited" | "role_ids">,
 ): AccessSelection {
   return channel.limited ? [...channel.role_ids] : null;
+}
+
+/** Who writes or speaks in the channel (GEL-92), as its field edits it. */
+export function sendAccessOf(
+  channel: Pick<Channel, "send_limited" | "send_role_ids">,
+): AccessSelection {
+  return channel.send_limited ? [...(channel.send_role_ids ?? [])] : null;
 }
 
 /**
@@ -209,6 +227,53 @@ export function membersWhoSee(
   return server.members.filter((member) =>
     seesChannel(member, channel, server),
   );
+}
+
+/** Whether the signed-in user talks in a channel (GEL-92): writes in a text
+ * channel, speaks in a voice channel. Where they do not, `roles` names the
+ * roles that do, in position order, for "Nur … können hier …". */
+export type Talk = { talks: true } | { talks: false; roles: string[] };
+
+/** Talks: where nothing stops the user. */
+export const TALKS: Talk = { talks: true };
+
+/**
+ * Whether the signed-in user `userId` talks in the channel, the server's
+ * rule: the owner and administrators always, everyone where the channel is
+ * not `send_limited`, else holders of one of its `send_role_ids`. A channel
+ * of a server before v0.19 has no list: everyone talks. The server-wide
+ * flags (`send_messages`, `speak`) apply on top and are not asked here.
+ */
+export function talksIn(
+  server: Pick<ServerDetail, "role" | "permissions" | "members" | "roles">,
+  userId: string | null | undefined,
+  channel: Pick<Channel, "send_limited" | "send_role_ids">,
+): Talk {
+  if (!channel.send_limited || can(server, "administrator")) return TALKS;
+  const allowed = channel.send_role_ids ?? [];
+  const own = server.members.find((m) => m.user_id === userId);
+  if (own?.role_ids.some((id) => allowed.includes(id))) return TALKS;
+  return {
+    talks: false,
+    roles: rolesOf({ role_ids: allowed }, server).map((role) => role.name),
+  };
+}
+
+/** "Nur Moderation und Team können hier schreiben.", or "Nur
+ * Administratoren …" where no role is left: why the user does not write or
+ * speak in a channel (GEL-92). */
+export function onlyRolesNote(
+  list: Exclude<RoleList, "see">,
+  roles: readonly string[],
+): string {
+  if (roles.length === 0)
+    return translate(
+      rolesCatalog,
+      list === "write" ? "onlyAdminsWrite" : "onlyAdminsSpeak",
+    );
+  return translate(rolesCatalog, list === "write" ? "onlyWrite" : "onlySpeak", {
+    roles: formatList(roles),
+  });
 }
 
 /** Whether "Alle Mitglieder" grants the flag, so a custom role shows it on

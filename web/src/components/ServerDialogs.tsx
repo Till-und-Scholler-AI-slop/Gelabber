@@ -33,6 +33,7 @@ import { channelRequest } from "../servers/channelRequest.ts";
 import {
   accessOf,
   sameAccess,
+  sendAccessOf,
   type AccessSelection,
 } from "../servers/roles.ts";
 import type {
@@ -470,9 +471,16 @@ function ChannelForm({
     editing ? accessOf(editing) : null,
   );
   const [access, setAccess] = useState(initialAccess);
+  // Who writes or speaks (GEL-92): everyone who sees it unless limited.
+  const [initialSend] = useState<AccessSelection>(
+    editing ? sendAccessOf(editing) : null,
+  );
+  const [send, setSend] = useState(initialSend);
   useReportDirty(
     onDirty,
-    name !== initialName || !sameAccess(access, initialAccess),
+    name !== initialName ||
+      !sameAccess(access, initialAccess) ||
+      !sameAccess(send, initialSend),
   );
   const [kind, setKind] = useState<ChannelKind>(
     state.mode === "edit" ? state.channel.kind : (state.kind ?? "text"),
@@ -508,6 +516,8 @@ function ChannelForm({
       categoryId: parentId,
       initialAccess,
       access,
+      initialSend,
+      send,
       roles: server.roles,
     });
     if (request.mode === "edit") {
@@ -584,7 +594,18 @@ function ChannelForm({
           ))}
         </Select>
       </FormField>
-      <ChannelAccessField server={server} value={access} onChange={setAccess} />
+      <ChannelAccessField
+        server={server}
+        list="see"
+        value={access}
+        onChange={setAccess}
+      />
+      <ChannelAccessField
+        server={server}
+        list={kind === "voice" ? "speak" : "write"}
+        value={send}
+        onChange={setSend}
+      />
       <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>

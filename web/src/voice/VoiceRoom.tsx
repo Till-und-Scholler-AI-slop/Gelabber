@@ -95,7 +95,7 @@ import {
   type StageView,
 } from "./stageView.ts";
 import { useMediaSettings } from "./settings.ts";
-import { voicePolicy } from "./voicePolicy.ts";
+import { channelTalk, speakLockHint, voicePolicy } from "./voicePolicy.ts";
 import { useWake } from "./useWake.ts";
 import { watchersOf } from "./watchers.ts";
 import "./room.css";
@@ -549,7 +549,9 @@ export function VoiceRoom({
               {t("room.noPermission")}
             </p>
           )}
-          {allowed ? <JoinAudioToggles server={server} /> : null}
+          {allowed ? (
+            <JoinAudioToggles server={server} channelId={channelId} />
+          ) : null}
           <IconButton
             variant="secondary"
             label={t("room.testMicrophone")}
@@ -842,12 +844,20 @@ const COMPACT_HEADER = 640;
  * changes; null before the first measure. */
 /** Beside "Beitreten" (GEL-114): the microphone and headset the call starts
  * with, as this device keeps them; in a call elsewhere, that call's, which a
- * switch keeps. The call bar's names, icons and rule. Where the server lets
- * the user only listen, the microphone shows muted and locked (GEL-84). */
-function JoinAudioToggles({ server }: { server: ServerDetail }) {
+ * switch keeps. The call bar's names, icons and rule. Where the server
+ * (GEL-84) or the channel (GEL-92) lets the user only listen, the
+ * microphone shows muted and locked. */
+function JoinAudioToggles({
+  server,
+  channelId,
+}: {
+  server: ServerDetail;
+  channelId: string;
+}) {
   const t = useT(texts);
   const chosen = useMediaSettings((s) => s.voiceInput);
-  const mayspeak = voicePolicy(server, chosen).speak;
+  const policy = voicePolicy(server, chosen, channelTalk(server, channelId));
+  const mayspeak = policy.speak;
   const joined = useVoice((s) => s.status === "joined");
   const callMuted = useVoice((s) => s.muted || s.deafened);
   const callDeafened = useVoice((s) => s.deafened);
@@ -873,8 +883,8 @@ function JoinAudioToggles({ server }: { server: ServerDetail }) {
           label={t("controls.mute")}
           pressed
           aria-disabled="true"
-          aria-description={t("controls.speakNotAllowed")}
-          title={t("controls.speakNotAllowed")}
+          aria-description={speakLockHint(policy)}
+          title={speakLockHint(policy)}
           icon={<MicOffIcon size={18} />}
           className="voice-room-join-toggle"
         />

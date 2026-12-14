@@ -63,6 +63,13 @@ export type Channel = {
   limited: boolean;
   /** The roles a limited channel is for; empty when it is not limited. */
   role_ids: string[];
+  /** Who writes in a text channel, who speaks in a voice channel (GEL-92):
+   * only the owner, administrators and holders of one of `send_role_ids`.
+   * A list whose last role was deleted leaves the owner and administrators.
+   * Absent from a server before v0.19: everyone who sees the channel. */
+  send_limited?: boolean;
+  /** The roles of a `send_limited` channel; empty when it is not. */
+  send_role_ids?: string[];
 };
 
 export type Member = Pick<
@@ -155,6 +162,9 @@ export type CreateChannelInput = {
   category_id: string | null;
   /** Limits the new channel to these roles; absent or `[]`: everyone. */
   role_ids?: string[];
+  /** Lets only these roles write (text) or speak (voice); absent or `[]`:
+   * everyone who sees it. */
+  send_role_ids?: string[];
 };
 
 export type UpdateChannelInput = {
@@ -163,6 +173,9 @@ export type UpdateChannelInput = {
   category_id?: string | null;
   /** `[]` opens the channel to everyone; a list limits it to those roles. */
   role_ids?: string[];
+  /** `[]` lets everyone who sees it write or speak; a list only those
+   * roles. */
+  send_role_ids?: string[];
 };
 
 export type UpdateServerInput = {

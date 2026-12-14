@@ -13,7 +13,6 @@ import {
   ROLE_COLORS,
   accessOf,
   accessRoleIds,
-  accessSummary,
   actorIn,
   canGrant,
   canMove,
@@ -39,6 +38,7 @@ import {
   membersWhoSee,
   nameColor,
   newRoleInput,
+  onlyRolesNote,
   nextColor,
   ownManageOff,
   paletteColor,
@@ -48,10 +48,13 @@ import {
   roleCounts,
   roleRename,
   syncRoleName,
+  roleListSummary,
   rolesInOrder,
   rolesOf,
   sameAccess,
   seesChannel,
+  sendAccessOf,
+  talksIn,
   toggleAccess,
   toggleId,
   togglePermission,
@@ -209,22 +212,123 @@ describe("seesChannel", () => {
   });
 });
 
-describe("accessSummary", () => {
+describe("roleListSummary", () => {
   it("reads Alle Mitglieder, the role names in position order, or Nur Inhaber", () => {
-    expect(accessSummary(channel(false), server)).toBe("Alle Mitglieder");
-    expect(accessSummary(channel(true, ["r-reg", "r-mod"]), server)).toBe(
+    expect(roleListSummary("see", null, server)).toBe("Alle Mitglieder");
+    expect(roleListSummary("see", ["r-reg", "r-mod"], server)).toBe(
       "Moderation, Stammgäste",
     );
-    expect(accessSummary(channel(true), server)).toBe("Nur Inhaber");
-    expect(accessSummary(channel(true, ["r-gone"]), server)).toBe(
-      "Nur Inhaber",
+    expect(roleListSummary("see", [], server)).toBe("Nur Inhaber");
+    expect(roleListSummary("see", ["r-gone"], server)).toBe("Nur Inhaber");
+  });
+
+  it("reads who writes or speaks: everyone who sees it, or the administrators when no role is left (GEL-92)", () => {
+    for (const list of ["write", "speak"] as const) {
+      expect(roleListSummary(list, null, server)).toBe(
+        "Alle, die den Kanal sehen",
+      );
+      expect(roleListSummary(list, ["r-reg", "r-mod"], server)).toBe(
+        "Moderation, Stammgäste",
+      );
+      expect(roleListSummary(list, ["r-gone"], server)).toBe(
+        "Nur Administratoren",
+      );
+    }
+  });
+
+  it("follows the language", () => {
+    setLocale("en");
+    expect(roleListSummary("see", null, server)).toBe("All members");
+    expect(roleListSummary("see", [], server)).toBe("Owner only");
+    expect(roleListSummary("write", null, server)).toBe(
+      "Everyone who sees the channel",
+    );
+    expect(roleListSummary("speak", [], server)).toBe("Administrators only");
+  });
+});
+
+describe("talksIn (GEL-92)", () => {
+  const team = role("r-team", "Team", 2);
+  // As a member sees the server: the union of their roles' flags.
+  const asMember = {
+    ...server,
+    role: "member" as const,
+    permissions: ["send_messages" as const],
+    roles: [...server.roles, team],
+  };
+  const sendLimited = (send_role_ids: string[]): Channel => ({
+    ...channel(false),
+    send_limited: true,
+    send_role_ids,
+  });
+
+  it("lets everyone talk where the channel has no list, from an older server too", () => {
+    expect(talksIn(asMember, "ada", channel(false))).toEqual({ talks: true });
+    expect(
+      talksIn(asMember, "ada", {
+        ...channel(false),
+        send_limited: false,
+        send_role_ids: [],
+      }),
+    ).toEqual({ talks: true });
+  });
+
+  it("needs one of the list's roles, and names the roles that talk in position order", () => {
+    const limited = sendLimited(["r-team", "r-reg", "r-mod"]);
+    expect(talksIn(asMember, "mira", limited)).toEqual({ talks: true });
+    expect(talksIn(asMember, "ada", limited)).toEqual({
+      talks: false,
+      roles: ["Moderation", "Stammgäste", "Team"],
+    });
+    expect(talksIn(asMember, "ada", sendLimited(["r-gone"]))).toEqual({
+      talks: false,
+      roles: [],
+    });
+    // Not among the members the cache knows: no roles held.
+    expect(talksIn(asMember, null, sendLimited(["r-reg"])).talks).toBe(false);
+  });
+
+  it("always lets the owner and administrators talk", () => {
+    const limited = sendLimited([]);
+    expect(talksIn({ ...asMember, role: "owner" }, "lena", limited)).toEqual({
+      talks: true,
+    });
+    expect(
+      talksIn({ ...asMember, permissions: ["administrator"] }, "ada", limited),
+    ).toEqual({ talks: true });
+  });
+
+  it("reads a channel's list for its field", () => {
+    expect(sendAccessOf(channel(false))).toBeNull();
+    expect(sendAccessOf(sendLimited(["r-reg"]))).toEqual(["r-reg"]);
+    expect(sendAccessOf(sendLimited([]))).toEqual([]);
+  });
+});
+
+describe("onlyRolesNote (GEL-92)", () => {
+  it("joins the roles the German way, or names the administrators", () => {
+    expect(onlyRolesNote("write", ["Moderation"])).toBe(
+      "Nur Moderation können hier schreiben.",
+    );
+    expect(onlyRolesNote("write", ["Moderation", "Stammgäste", "Team"])).toBe(
+      "Nur Moderation, Stammgäste und Team können hier schreiben.",
+    );
+    expect(onlyRolesNote("speak", ["Moderation", "Team"])).toBe(
+      "Nur Moderation und Team können hier sprechen.",
+    );
+    expect(onlyRolesNote("write", [])).toBe(
+      "Nur Administratoren können hier schreiben.",
+    );
+    expect(onlyRolesNote("speak", [])).toBe(
+      "Nur Administratoren können hier sprechen.",
     );
   });
 
   it("follows the language", () => {
     setLocale("en");
-    expect(accessSummary(channel(false), server)).toBe("All members");
-    expect(accessSummary(channel(true), server)).toBe("Owner only");
+    expect(onlyRolesNote("speak", ["Moderation", "Stammgäste", "Team"])).toBe(
+      "Only Moderation, Stammgäste and Team can speak here.",
+    );
   });
 });
 

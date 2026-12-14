@@ -921,6 +921,8 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
         created_at: now(),
         limited: (input.role_ids?.length ?? 0) > 0,
         role_ids: input.role_ids ?? [],
+        send_limited: (input.send_role_ids?.length ?? 0) > 0,
+        send_role_ids: input.send_role_ids ?? [],
       };
       patchDetail(
         client,
@@ -974,6 +976,10 @@ function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
     next.limited = patch.role_ids.length > 0;
     next.role_ids = patch.role_ids;
   }
+  if (patch.send_role_ids !== undefined) {
+    next.send_limited = patch.send_role_ids.length > 0;
+    next.send_role_ids = patch.send_role_ids;
+  }
   return next;
 }
 
@@ -995,6 +1001,13 @@ function unpatchChannel(
   if (patch.role_ids !== undefined && sameIds(ch.role_ids, ours.role_ids)) {
     next.limited = was.limited;
     next.role_ids = was.role_ids;
+  }
+  if (
+    patch.send_role_ids !== undefined &&
+    sameIds(ch.send_role_ids ?? [], ours.send_role_ids ?? [])
+  ) {
+    next.send_limited = was.send_limited;
+    next.send_role_ids = was.send_role_ids;
   }
   return next;
 }
@@ -1641,14 +1654,20 @@ const withCopy =
     };
     return {
       ...next,
-      channels: detail.channels.map((channel) =>
-        channel.role_ids.includes(sourceId)
-          ? {
-              ...channel,
-              role_ids: inRoleOrder(next, [...channel.role_ids, copy.id]),
-            }
-          : channel,
-      ),
+      channels: detail.channels.map((channel) => {
+        const sends = channel.send_role_ids ?? [];
+        if (!channel.role_ids.includes(sourceId) && !sends.includes(sourceId))
+          return channel;
+        return {
+          ...channel,
+          role_ids: channel.role_ids.includes(sourceId)
+            ? inRoleOrder(next, [...channel.role_ids, copy.id])
+            : channel.role_ids,
+          ...(sends.includes(sourceId)
+            ? { send_role_ids: inRoleOrder(next, [...sends, copy.id]) }
+            : {}),
+        };
+      }),
     };
   };
 
@@ -1748,7 +1767,8 @@ export function updateRoleOptions(
   });
 }
 
-/** Members lose the role's flags; a channel limited to it stays limited. */
+/** Members lose the role's flags; a channel limited to it stays limited,
+ * for seeing and for writing or speaking. */
 const withoutRole =
   (id: string) =>
   (detail: ServerDetail): ServerDetail => ({
@@ -1760,8 +1780,14 @@ const withoutRole =
         : member,
     ),
     channels: detail.channels.map((channel) =>
-      channel.role_ids.includes(id)
-        ? { ...channel, role_ids: channel.role_ids.filter((r) => r !== id) }
+      channel.role_ids.includes(id) || channel.send_role_ids?.includes(id)
+        ? {
+            ...channel,
+            role_ids: channel.role_ids.filter((r) => r !== id),
+            ...(channel.send_role_ids
+              ? { send_role_ids: channel.send_role_ids.filter((r) => r !== id) }
+              : {}),
+          }
         : channel,
     ),
   });

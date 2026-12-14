@@ -11,8 +11,9 @@
 // Camera and Live start only where this client can capture
 // (voice/capabilities.ts), Live only with the server's go_live, the camera
 // only with its `camera`. Stopping a Live is always offered. Whether a Live
-// carries sound is decided in its menu. Without `speak` the microphone shows
-// muted and locked (voice/voicePolicy.ts).
+// carries sound is decided in its menu. Without `speak`, or in a channel
+// where only other roles speak, the microphone shows muted and locked
+// (voice/voicePolicy.ts).
 
 import {
   useEffect,
@@ -49,7 +50,7 @@ import {
   useVoice,
 } from "../voice/session.ts";
 import { useCapabilities } from "../voice/capabilities.ts";
-import { useVoicePolicy } from "../voice/voicePolicy.ts";
+import { speakLockHint, useVoicePolicy } from "../voice/voicePolicy.ts";
 import { LiveWatchersPopover } from "../voice/LiveWatchers.tsx";
 import { useLiveWatchers, watchersTitle } from "../voice/useLiveWatchers.ts";
 import { formatNumber } from "../i18n/format.ts";
@@ -137,8 +138,10 @@ export function VoiceAudioToggles({
       : muteCall,
   );
   const deafenTip = useTooltip(callTip("deafen", deafened));
-  const mayspeak = useVoicePolicy().speak;
-  const lockTip = useTooltip({ label: t("controls.speakNotAllowed") });
+  const policy = useVoicePolicy();
+  const mayspeak = policy.speak;
+  const lockHint = speakLockHint(policy);
+  const lockTip = useTooltip({ label: lockHint });
   // Closed, each says so in a word beside its icon, as "Kein Mikrofon"
   // does: "Stumm", or "Taub" for both (Participant's order). The name
   // stays; aria-pressed carries the state.
@@ -189,7 +192,7 @@ export function VoiceAudioToggles({
         aria-pressed
         aria-disabled="true"
         aria-label={t("controls.mute")}
-        aria-description={t("controls.speakNotAllowed")}
+        aria-description={lockHint}
         className={`${className} is-off`}
       >
         <MicOffIcon size={17} />

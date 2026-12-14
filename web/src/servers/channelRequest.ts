@@ -20,11 +20,29 @@ function liveAccess(
   return selection.filter((id) => live.has(id));
 }
 
+/** The ids a role list sends: only when it changed, since `[]` would open
+ * a list whose roles were all deleted. Roles deleted while the dialog was
+ * open drop out; when every chosen role is gone, the ids go along so the
+ * server refuses rather than the list opening. */
+function listIds(
+  initialSelection: AccessSelection,
+  selection: AccessSelection,
+  roles: readonly Pick<ServerRole, "id">[],
+): string[] | undefined {
+  const initial = liveAccess(initialSelection, roles);
+  const live = liveAccess(selection, roles);
+  const gone =
+    live !== null &&
+    live.length === 0 &&
+    selection !== null &&
+    selection.length > 0 &&
+    !sameAccess(initial, live);
+  return gone ? [...selection] : accessRoleIds(initial, live);
+}
+
 /** What the channel form's submit sends: a patch of the channel, or the
- * new channel. Access goes along only when it changed: `[]` would open an
- * owner-only channel. Roles deleted while the dialog was open drop out;
- * when every chosen role is gone, the ids go along so the server refuses
- * rather than the channel opening. */
+ * new channel, with who sees it (`role_ids`) and who writes or speaks in
+ * it (`send_role_ids`, GEL-92) where they changed. */
 export function channelRequest(
   editing: Pick<Channel, "id"> | null,
   form: {
@@ -33,30 +51,31 @@ export function channelRequest(
     categoryId: string;
     initialAccess: AccessSelection;
     access: AccessSelection;
+    initialSend: AccessSelection;
+    send: AccessSelection;
     /** The server's roles now. */
     roles: readonly Pick<ServerRole, "id">[];
   },
 ):
   | { mode: "edit"; id: string; patch: UpdateChannelInput }
   | { mode: "create"; input: CreateChannelInput } {
-  const initial = liveAccess(form.initialAccess, form.roles);
-  const access = liveAccess(form.access, form.roles);
-  const gone =
-    access !== null &&
-    access.length === 0 &&
-    form.access !== null &&
-    form.access.length > 0 &&
-    !sameAccess(initial, access);
-  const role_ids = gone ? [...form.access!] : accessRoleIds(initial, access);
+  const role_ids = listIds(form.initialAccess, form.access, form.roles);
+  const send_role_ids = listIds(form.initialSend, form.send, form.roles);
   const category_id = form.categoryId || null;
   if (editing)
     return {
       mode: "edit",
       id: editing.id,
-      patch: { name: form.name, category_id, role_ids },
+      patch: { name: form.name, category_id, role_ids, send_role_ids },
     };
   return {
     mode: "create",
-    input: { name: form.name, kind: form.kind, category_id, role_ids },
+    input: {
+      name: form.name,
+      kind: form.kind,
+      category_id,
+      role_ids,
+      send_role_ids,
+    },
   };
 }

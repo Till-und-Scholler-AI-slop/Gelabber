@@ -99,7 +99,9 @@ export const isChannel: Check<Channel> = (value): value is Channel =>
   text(value.kind) &&
   text(value.created_at) &&
   flag(value.limited) &&
-  texts(value.role_ids);
+  texts(value.role_ids) &&
+  absentOr(value.send_limited, flag) &&
+  absentOr(value.send_role_ids, texts);
 
 export const isMember: Check<Member> = (value): value is Member =>
   record(value) &&

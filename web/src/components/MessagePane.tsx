@@ -119,6 +119,7 @@ export function MessagePane({
   channelName,
   path,
   canSend,
+  readOnlyNote,
   canReact,
   canSendFiles = false,
   canModerate = false,
@@ -146,6 +147,9 @@ export function MessagePane({
   /** The conversation's address (`appLinks.conversationPath`). */
   path: string;
   canSend: boolean;
+  /** Why the user does not write here, where `canSend` is false and the
+   * channel says why (GEL-92). */
+  readOnlyNote?: string;
   /** May add reactions; in a server channel `add_reactions`, which a
    * member can hold without `send_messages` (GEL-329). */
   canReact: boolean;
@@ -838,6 +842,7 @@ export function MessagePane({
             channelId={channelId}
             channelName={channelName}
             canSend={canSend}
+            readOnlyNote={readOnlyNote}
             canSendFiles={canSendFiles}
             mention={voice ? "" : mention}
             voice={voice}

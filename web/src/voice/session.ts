@@ -82,6 +82,7 @@ import {
 import { configurePushToTalk, onPushToTalkGate } from "./pushToTalk.ts";
 import {
   callVoicePolicy,
+  channelTalk,
   knownMembership,
   onServerCacheChange,
   voicePolicy,
@@ -1466,11 +1467,14 @@ export function joinVoice(input: {
     prev.status === "joined"
       ? prev.deafened
       : useMediaSettings.getState().joinDeafened;
-  // Without `speak` the call starts muted, and the others see it (GEL-84);
-  // the choice kept for the next join stays the user's.
+  // Without `speak`, or in a channel where only other roles speak (GEL-92),
+  // the call starts muted, and the others see it (GEL-84); the choice kept
+  // for the next join stays the user's.
+  const known = knownMembership(input.serverId);
   const mayspeak = voicePolicy(
-    knownMembership(input.serverId),
+    known,
     useMediaSettings.getState().voiceInput,
+    channelTalk(known, input.channelId),
   ).speak;
   const muted =
     (prev.status === "joined"

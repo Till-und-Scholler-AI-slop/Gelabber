@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Permission } from "../servers/types.ts";
-import { voicePolicy } from "./voicePolicy.ts";
+import { speakLockHint, voicePolicy } from "./voicePolicy.ts";
 
 const member = (...permissions: Permission[]) => ({
   role: "member" as const,
@@ -13,6 +13,7 @@ describe("voice policy (GEL-84)", () => {
     const all = member("join_voice", "speak", "camera", "voice_activity");
     expect(voicePolicy(all, "activity")).toEqual({
       speak: true,
+      speakers: null,
       camera: true,
       voiceActivity: true,
       input: "activity",
@@ -39,16 +40,54 @@ describe("voice policy (GEL-84)", () => {
 
   it("lets the owner do everything", () => {
     expect(voicePolicy({ role: "owner", permissions: [] }, "activity")).toEqual(
-      { speak: true, camera: true, voiceActivity: true, input: "activity" },
+      {
+        speak: true,
+        speakers: null,
+        camera: true,
+        voiceActivity: true,
+        input: "activity",
+      },
     );
   });
 
   it("allows everything for a server not read yet, which refuses itself", () => {
     expect(voicePolicy(undefined, "activity")).toEqual({
       speak: true,
+      speakers: null,
       camera: true,
       voiceActivity: true,
       input: "activity",
     });
+  });
+});
+
+describe("voice policy in a channel that lets only some roles speak (GEL-92)", () => {
+  const all = member("join_voice", "speak", "camera", "voice_activity");
+  const others = { talks: false as const, roles: ["Moderation", "Team"] };
+
+  it("locks the microphone and names the roles that speak", () => {
+    expect(voicePolicy(all, "activity", others)).toEqual({
+      speak: false,
+      speakers: ["Moderation", "Team"],
+      camera: true,
+      voiceActivity: true,
+      input: "activity",
+    });
+    expect(speakLockHint(voicePolicy(all, "activity", others))).toBe(
+      "Nur Moderation und Team können hier sprechen.",
+    );
+  });
+
+  it("lets a member on the list speak", () => {
+    expect(voicePolicy(all, "activity", { talks: true }).speak).toBe(true);
+  });
+
+  it("keeps the server's hint where speak itself is missing", () => {
+    const listener = member("join_voice");
+    const policy = voicePolicy(listener, "activity", others);
+    expect(policy).toMatchObject({ speak: false, speakers: null });
+    expect(speakLockHint(policy)).toBe(
+      "Du darfst in diesem Server nicht sprechen.",
+    );
   });
 });

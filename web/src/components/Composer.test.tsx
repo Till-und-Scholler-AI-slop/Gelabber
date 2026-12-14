@@ -41,6 +41,32 @@ function markup(props: {
 }
 
 describe("composer", () => {
+  // GEL-92: a channel that lets only some roles write says who does.
+  it("shows why the user does not write here in place of the field", () => {
+    const readOnly = (readOnlyNote?: string) =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={new QueryClient()}>
+          <Composer
+            handle={null}
+            channelId="c1"
+            channelName="allgemein"
+            canSend={false}
+            readOnlyNote={readOnlyNote}
+            canSendFiles
+            mention="#"
+            author={{ id: "u1", name: "Ada", avatar_url: null }}
+            attempts={[]}
+            onSent={() => {}}
+            onShowAttempt={() => {}}
+          />
+        </QueryClientProvider>,
+      );
+    const limited = readOnly("Nur Moderation können hier schreiben.");
+    expect(limited).toContain("Nur Moderation können hier schreiben.");
+    expect(limited).not.toContain("<textarea");
+    expect(readOnly()).toContain("Du kannst in diesem Kanal nicht schreiben.");
+  });
+
   it("keeps its picker dialogs outside the form", () => {
     const client = new QueryClient();
     const html = renderToStaticMarkup(
