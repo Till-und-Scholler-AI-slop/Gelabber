@@ -1450,6 +1450,66 @@ async fn a_former_owner_without_voice_rights_is_detected(pool: PgPool) {
     );
 }
 
+/// GEL-92: the same for a voice room whose "who speaks" list leaves the
+/// former owner out; as owner they spoke everywhere.
+#[sqlx::test]
+async fn a_former_owner_who_may_no_longer_speak_in_a_room_is_detected(pool: PgPool) {
+    use gelabber_api::servers::access;
+
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let sid: uuid::Uuid = id.parse().unwrap();
+    let ada: uuid::Uuid = owner.user_id().parse().unwrap();
+    let bob = member.user_id().to_owned();
+    let voice = server["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| channel["kind"] == "voice")
+        .expect("a voice channel")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let res = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{id}/roles"),
+            Some(json!({ "name": "Bühne", "color": "blue" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{voice}"),
+            Some(json!({ "send_role_ids": [res.body["id"]] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(
+        !access::former_owner_lost_voice(&mut conn, sid, ada)
+            .await
+            .unwrap(),
+        "the owner speaks in every room"
+    );
+    let res = owner
+        .send(
+            Method::POST,
+            &transfer_path(&id),
+            Some(json!({ "user_id": bob })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert!(
+        access::former_owner_lost_voice(&mut conn, sid, ada)
+            .await
+            .unwrap()
+    );
+}
+
 /// A rename reaches a member's socket as one `{"k": "a"}` (GEL-278); with
 /// a change of the member flags it is still one event.
 #[sqlx::test]

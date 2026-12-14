@@ -2049,6 +2049,14 @@ async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_m
         .unwrap()["id"]
         .clone();
     limit(&pool, sid, uuid(&channel), &[uuid(&source["id"])]).await;
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{}", channel.as_str().unwrap()),
+            Some(json!({ "send_role_ids": [rid] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     let res = duplicate(&mut owner, &rid, "  Moderation (Kopie) ").await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
@@ -2080,6 +2088,9 @@ async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_m
     let mut expected = vec![source["id"].clone(), copy["id"].clone()];
     expected.sort_by_key(|id| id.as_str().unwrap().to_owned());
     assert_eq!(access, expected, "the copy reaches the same channels");
+    let mut talks: Vec<Value> = limited["send_role_ids"].as_array().unwrap().clone();
+    talks.sort_by_key(|id| id.as_str().unwrap().to_owned());
+    assert_eq!(talks, expected, "and writes where the original writes");
     assert_eq!(
         roles_of(&mut member, sid, &bob.to_string()).await,
         json!([rid]),

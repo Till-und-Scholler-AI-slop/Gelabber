@@ -3,8 +3,10 @@
 //! hold one bitmask each; a member holds the union of the base role and their
 //! roles, and the owner always has every flag. A custom role with
 //! `administrator` (GEL-319) gives every flag and every channel; only the
-//! owner switches it, and the base role never holds it. There are no per-channel
-//! overwrites: a channel is only limited to roles or not (`channels.limited`).
+//! owner switches it, and the base role never holds it. There are no general
+//! per-channel overwrites: a channel only has two role lists, who sees it
+//! (`channels.limited`) and who writes or speaks in it
+//! (`channels.send_limited`, GEL-92), and the flags still apply on top.
 //!
 //! On the wire a set is a JSON array of names (`["send_messages", …]`); in
 //! Postgres it is the `INTEGER` bitmask.

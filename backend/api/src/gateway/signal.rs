@@ -158,8 +158,9 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
     let Some(track) = call.track else {
         return bad(call).await;
     };
-    // The microphone (`a`) needs `speak`, the camera (`v`) `camera`, going
-    // live (a screen `s` and its sound) `go_live`. Stopping is free.
+    // The microphone (`a`) needs `speak` and the room's "who speaks" list
+    // (GEL-92), the camera (`v`) `camera`, going live (a screen `s` and its
+    // sound) `go_live`. Stopping is free.
     if call.kind == SigKind::P {
         let needed = match track {
             TrackKind::A => Permission::Speak,
@@ -172,6 +173,16 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
         };
         if let Err(err) = member.require(needed) {
             return reject(call, err).await;
+        }
+        if track == TrackKind::A {
+            let channel = match load_channel(&mut *call.db, call.server_id, call.channel_id).await {
+                Ok(channel) => channel,
+                Err(err) => return reject(call, err).await,
+            };
+            if !member.talks_in(&channel) {
+                let err = ApiError::Forbidden("Only some roles can speak in this channel.");
+                return reject(call, err).await;
+            }
         }
     }
     let ok = call

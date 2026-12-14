@@ -1,6 +1,7 @@
 //! Channels limited to roles (v0.10, issue #516): `role_ids` on channel
 //! create and PATCH, the filtered server detail, and the 404 every lookup
-//! gives a member who cannot see the channel.
+//! gives a member who cannot see the channel. Who writes and who speaks
+//! (`send_role_ids`, GEL-92).
 
 use crate::common;
 
@@ -1162,6 +1163,8 @@ async fn category_and_channel_changes_reach_members_once(pool: PgPool) {
         json!({"category_id": cat}),
         // Access and name together: still one event.
         json!({"name": "muehle", "role_ids": []}),
+        // Who writes (GEL-92) is access too.
+        json!({"send_role_ids": []}),
     ] {
         let res = ada
             .send(Method::PATCH, &format!("/api/channels/{chess}"), Some(body))
@@ -1278,4 +1281,326 @@ async fn an_administrator_sees_every_channel(pool: PgPool) {
         .send(Method::GET, &format!("/api/channels/{text}/messages"), None)
         .await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+}
+
+async fn patch_talk(client: &mut Client, channel: Uuid, roles: Value) -> common::Response {
+    client
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{channel}"),
+            Some(json!({"send_role_ids": roles})),
+        )
+        .await
+}
+
+/// The channel `cid` as the server detail shows it to `client`.
+async fn channel_of(client: &mut Client, sid: Uuid, cid: Uuid) -> Value {
+    detail(client, sid).await["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| channel["id"] == cid.to_string())
+        .expect("the channel in the detail")
+        .clone()
+}
+
+/// GEL-92: `send_role_ids` sets who writes or speaks, with the semantics of
+/// `role_ids` and apart from them.
+#[sqlx::test]
+async fn send_role_ids_limit_who_talks_on_create_and_patch(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let Team {
+        mut ada,
+        mut bob,
+        sid,
+        text,
+        ..
+    } = team(&state).await;
+    let r = role(&mut ada, sid, "Moderation").await;
+    let s = role(&mut ada, sid, "Stammgäste").await;
+    let mut wanted = vec![r.to_string(), s.to_string()];
+    wanted.sort();
+
+    let fresh = channel_of(&mut bob, sid, text).await;
+    assert_eq!(
+        (&fresh["send_limited"], &fresh["send_role_ids"]),
+        (&json!(false), &json!([]))
+    );
+
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "ansagen", "kind": "text", "send_role_ids": [s, r, r]}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["send_limited"], true);
+    assert_eq!(
+        res.body["send_role_ids"],
+        json!(wanted),
+        "sorted, duplicates gone"
+    );
+    assert_eq!(res.body["limited"], false, "everyone still sees it");
+    assert_eq!(res.body["role_ids"], json!([]));
+    let news = id(&res.body["id"]);
+    assert_eq!(
+        channel_of(&mut bob, sid, news).await,
+        res.body,
+        "the detail agrees"
+    );
+
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "Bühne", "kind": "voice", "role_ids": [r], "send_role_ids": []}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(
+        (&res.body["limited"], &res.body["send_limited"]),
+        (&json!(true), &json!(false))
+    );
+
+    // A name or the other list leaves who writes as it is.
+    for body in [json!({"name": "news"}), json!({"role_ids": [s]})] {
+        let res = ada
+            .send(
+                Method::PATCH,
+                &format!("/api/channels/{news}"),
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{body}: {}", res.body);
+        assert_eq!(res.body["send_limited"], true, "{body}");
+        assert_eq!(res.body["send_role_ids"], json!(wanted), "{body}");
+    }
+
+    let res = patch_talk(&mut ada, news, json!([r])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["send_role_ids"], json!([r]));
+    assert_eq!(res.body["role_ids"], json!([s]), "sight is apart");
+
+    let res = patch_talk(&mut ada, news, json!([])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        (&res.body["send_limited"], &res.body["send_role_ids"]),
+        (&json!(false), &json!([]))
+    );
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM channel_send_roles WHERE channel_id = $1")
+            .bind(news)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, 0);
+
+    // Unknown, malformed and foreign role ids, under their own field.
+    let other = ada
+        .send(Method::POST, "/api/servers", Some(json!({"name": "Other"})))
+        .await;
+    let foreign = role(&mut ada, id(&other.body["id"]), "Fremd").await;
+    for bad in [
+        json!([Uuid::new_v4()]),
+        json!(["nope"]),
+        json!([r, foreign]),
+    ] {
+        let res = patch_talk(&mut ada, news, bad.clone()).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(
+            res.body["fields"]["send_role_ids"], "invalid",
+            "{}",
+            res.body
+        );
+        let res = create_channel(
+            &mut ada,
+            sid,
+            json!({"name": "neu", "kind": "text", "send_role_ids": bad}),
+        )
+        .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(
+            res.body["fields"]["send_role_ids"], "invalid",
+            "{}",
+            res.body
+        );
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM channels WHERE name = 'neu'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0, "a rejected create leaves no channel");
+
+    let res = patch_access(&mut ada, news, json!([])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = patch_talk(&mut bob, news, json!([r])).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+
+    // Deleting its last role leaves it limited, to the owner and administrators.
+    let res = patch_talk(&mut ada, news, json!([r])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = ada
+        .send(Method::DELETE, &format!("/api/roles/{r}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+    let kept = channel_of(&mut bob, sid, news).await;
+    assert_eq!(
+        (&kept["send_limited"], &kept["send_role_ids"]),
+        (&json!(true), &json!([]))
+    );
+}
+
+async fn post(client: &mut Client, channel: Uuid, content: &str) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/messages"),
+            Some(json!({ "content": content })),
+        )
+        .await
+}
+
+/// GEL-92: in a text channel limited to roles for writing, only the owner,
+/// administrators and holders of one of them post and edit; everyone who
+/// sees it still reads and reacts. A voice channel's list is who speaks and
+/// leaves its chat alone, and `send_messages` still applies.
+#[sqlx::test]
+async fn who_writes_limits_messages_in_a_text_channel(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let Team {
+        mut ada,
+        mut bob,
+        mut cara,
+        sid,
+        text,
+    } = team(&state).await;
+    let r = role(&mut ada, sid, "Redaktion").await;
+    set_roles(&mut ada, sid, cara.user_id(), json!([r])).await;
+    let res = post(&mut bob, text, "vorher").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let earlier = id(&res.body["id"]);
+    let res = patch_talk(&mut ada, text, json!([r])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let res = post(&mut bob, text, "hallo").await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "forbidden");
+    assert_eq!(
+        res.body["message"],
+        "Only some roles can write in this channel."
+    );
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{earlier}"),
+            Some(json!({"content": "anders"})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = bob
+        .send(
+            Method::PUT,
+            &format!("/api/messages/{earlier}/reactions/%F0%9F%98%80"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "reacting stays: {}", res.body);
+    let res = bob
+        .send(Method::GET, &format!("/api/channels/{text}/messages"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    for writer in [&mut cara, &mut ada] {
+        let res = post(writer, text, "hallo").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "Bühne", "kind": "voice", "send_role_ids": [r]}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = post(&mut bob, id(&res.body["id"]), "aus dem Publikum").await;
+    assert_eq!(
+        res.status,
+        StatusCode::CREATED,
+        "the voice chat: {}",
+        res.body
+    );
+
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({"member_permissions": ["join_voice", "add_reactions"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = post(&mut cara, text, "hallo").await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(
+        res.body["message"],
+        "You need the send_messages permission."
+    );
+
+    let admins = role(&mut ada, sid, "Admins").await;
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{admins}"),
+            Some(json!({"permissions": ["administrator"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    set_roles(&mut ada, sid, bob.user_id(), json!([admins])).await;
+    let res = post(&mut bob, text, "als Admin").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+}
+
+/// GEL-92: in a voice room limited to roles for speaking, everyone who may
+/// join still joins and listens; only the owner, administrators and
+/// holders of one of the roles get the microphone, from the ticket and the
+/// gateway alike. The camera is not the list's.
+#[sqlx::test]
+async fn who_speaks_limits_the_microphone_in_a_voice_room(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let Team {
+        mut ada,
+        mut bob,
+        mut cara,
+        sid,
+        ..
+    } = team(&state).await;
+    let r = role(&mut ada, sid, "Bühne").await;
+    set_roles(&mut ada, sid, cara.user_id(), json!([r])).await;
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "Bühne", "kind": "voice", "send_role_ids": [r]}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let room = id(&res.body["id"]);
+
+    let mut ws = join_voice(addr, &bob, sid, room).await;
+    let claim = ticket_claim(&mut bob, room).await;
+    assert_eq!((&claim["a"], &claim["v"]), (&json!(false), &json!(true)));
+    let denied = publish_track(&mut ws, sid, room, "a").await;
+    assert_eq!(denied["e"], "forbidden", "{denied}");
+    let video = publish_track(&mut ws, sid, room, "v").await;
+    assert_eq!(video["op"], "sig", "{video}");
+
+    let mut speaker = join_voice(addr, &cara, sid, room).await;
+    assert_eq!(ticket_claim(&mut cara, room).await["a"], true);
+    let mic = publish_track(&mut speaker, sid, room, "a").await;
+    assert_eq!(mic["op"], "sig", "{mic}");
+    assert_eq!(ticket_claim(&mut ada, room).await["a"], true, "the owner");
+
+    // Opened to everyone, Bob speaks too.
+    let res = patch_talk(&mut ada, room, json!([])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(ticket_claim(&mut bob, room).await["a"], true);
+    let mic = publish_track(&mut ws, sid, room, "a").await;
+    assert_eq!(mic["op"], "sig", "{mic}");
 }

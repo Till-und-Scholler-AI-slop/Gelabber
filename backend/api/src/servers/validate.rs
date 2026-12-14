@@ -166,22 +166,26 @@ pub fn role_color(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'stati
     }
 }
 
-/// Role ids of an assignment or a channel's access: duplicates collapse,
-/// first occurrence kept; more than [`ROLES_MAX`] or a malformed id is
-/// `invalid`. Whether they are roles of the server is checked against the
-/// database.
-pub fn role_ids(raw: &[String], errors: &mut FieldErrors) -> Option<Vec<Uuid>> {
+/// Role ids of an assignment or a channel's role list, from the body field
+/// `field`: duplicates collapse, first occurrence kept; more than
+/// [`ROLES_MAX`] or a malformed id is `invalid`. Whether they are roles of
+/// the server is checked against the database.
+pub fn role_ids(
+    raw: &[String],
+    field: &'static str,
+    errors: &mut FieldErrors,
+) -> Option<Vec<Uuid>> {
     let mut ids: Vec<Uuid> = Vec::with_capacity(raw.len().min(ROLES_MAX));
     for value in raw {
         let Ok(id) = value.trim().parse::<Uuid>() else {
-            errors.insert("role_ids", "invalid");
+            errors.insert(field, "invalid");
             return None;
         };
         if !ids.contains(&id) {
             ids.push(id);
         }
         if ids.len() > ROLES_MAX {
-            errors.insert("role_ids", "invalid");
+            errors.insert(field, "invalid");
             return None;
         }
     }
@@ -341,23 +345,25 @@ mod tests {
     fn role_ids_collapse_duplicates_and_cap_the_count() {
         let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let raw = [a.to_string(), b.to_string(), a.to_string()];
-        assert_eq!(run(|e| role_ids(&raw, e)).0, Some(vec![a, b]));
-        assert_eq!(run(|e| role_ids(&[], e)).0, Some(vec![]));
+        assert_eq!(run(|e| role_ids(&raw, "role_ids", e)).0, Some(vec![a, b]));
+        assert_eq!(run(|e| role_ids(&[], "role_ids", e)).0, Some(vec![]));
         assert_eq!(
-            run(|e| role_ids(&["nope".to_owned()], e)).1.get("role_ids"),
+            run(|e| role_ids(&["nope".to_owned()], "role_ids", e))
+                .1
+                .get("role_ids"),
             Some(&"invalid")
         );
         let many: Vec<String> = (0..=ROLES_MAX as u128)
             .map(|n| Uuid::from_u128(n).to_string())
             .collect();
         assert_eq!(
-            run(|e| role_ids(&many[..ROLES_MAX], e))
+            run(|e| role_ids(&many[..ROLES_MAX], "role_ids", e))
                 .0
                 .map(|ids| ids.len()),
             Some(ROLES_MAX)
         );
         assert_eq!(
-            run(|e| role_ids(&many, e)).1.get("role_ids"),
+            run(|e| role_ids(&many, "role_ids", e)).1.get("role_ids"),
             Some(&"invalid")
         );
     }

@@ -6,8 +6,8 @@
 //! other member holds the base role "Alle Mitglieder" (`member_permissions`)
 //! plus their custom roles (`roles`, v0.10), and their flags are the union.
 //! Kick/ban need `moderate_members`; deleting someone else's message needs
-//! `manage_messages`. No per-channel overwrites: a channel is only limited to
-//! roles or not.
+//! `manage_messages`. No general per-channel overwrites: a channel only has
+//! two role lists, who sees it and who writes or speaks in it (GEL-92).
 
 pub mod access;
 pub mod channel;
